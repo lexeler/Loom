@@ -145,6 +145,20 @@ final class MotionRepaintTests: XCTestCase {
         for kind in ["TextField(\"a\")", "Particles(count: 3)"] { XCTAssertFalse(alone(dirty(try self.view(kind), .opacity)), kind) }
     }
 
+    func testARingStandsAloneWhenOnlyItsProgressChanged() throws {
+        let ring = try change("RadialProgress(\"fetching\", progress: on ? 0.7 : 0.1).frame(width: 40, height: 40)")
+        XCTAssertEqual(ring.dirty, .paint)
+        XCTAssertTrue(alone(ring, recolors: false))
+        XCTAssertEqual(repaint(ring, .special).route, .full)
+        XCTAssertEqual(repaint(ring, .special).steps, [])
+        let faded = try change("RadialProgress(\"fetching\", progress: on ? 0.7 : 0.1).opacity(on ? 1 : 0.5)")
+        XCTAssertTrue(alone(faded, recolors: false))
+        for other in ["RadialProgress(on ? \"play\" : \"fetching\", progress: on ? 0.7 : 0.1)", "RadialProgress(\"fetching\", progress: on ? 0.7 : 0.1).background(on ? \"#ff0000\" : \"#00ff00\")",
+                      "RadialProgress(\"fetching\", progress: on ? 0.7 : 0.1).frame(width: on ? 40 : 30)"] {
+            XCTAssertFalse(alone(try change(other)), other)
+        }
+    }
+
     func testAShadedViewStandsAloneWhenOnlyItsUniformsChanged() throws {
         let view = try view("Rect()")
         view.uniformPaint = true

@@ -57,7 +57,7 @@ struct LoomMotionRepaint: Equatable {
             return
         }
         let chart = e.kind == .chart || e.kind == .chartPreview
-        var drawn: Steps = paints ? .background : []
+        var drawn: Steps = paints && e.kind != .radialProgress ? .background : []
         if moves, chart { drawn.insert(.chartRange) }
         if shaded || surfaced {
             route = .full
@@ -89,7 +89,7 @@ struct LoomMotionRepaint: Equatable {
     static func standsAlone(_ e: Element, shaded: Bool, surfaced: Bool, recolors: @autoclosure () -> Bool, carriesChildren: @autoclosure () -> Bool) -> Bool {
         let paints = e.dirty.contains(.paint)
         guard e.rendered, e.dirty.rawValue != 0, e.dirty.isSubset(of: [.paint, .opacity, .transform]),
-              shaded ? paints && e.uniformPaint : !paints || (e.backgroundPaint && recolors()),
+              shaded ? paints && e.uniformPaint : !paints || (e.backgroundPaint && recolors()) || (e.progressPaint && e.kind == .radialProgress),
               e.children.isEmpty || (!paints && carriesChildren()) else { return false }
         return (!surfaced || e.dirty == .paint) && e.kind != .textField && e.kind != .particles
     }
