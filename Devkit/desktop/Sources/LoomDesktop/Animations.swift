@@ -548,6 +548,7 @@ final class Animations {
         var rest: Rest?
         var lent = false
         var played: Rest?
+        var arrival: Int?
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
         var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<Insets>, shadow: MovingShadow
@@ -637,6 +638,8 @@ final class Animations {
     private var size = CGSize.zero
     private var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
     private var slides: [ObjectIdentifier: Slide] = [:]
+    private let matching: Set<Int32>
+    private var matched = MatchedViews()
     private var carriers: Set<ObjectIdentifier> = []
     var scrolled = Scrolled()
     private(set) var lag = 0.0
@@ -644,7 +647,8 @@ final class Animations {
     weak var reordered: Element?
 
     init(_ document: Document) {
-        let covered = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes])
+        let covered = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes, .matchedGeometry])
+        matching = Self.nodes(of: document, with: [.matchedGeometry])
         nodes = covered.isEmpty ? [] : document.nodes.indices.map { covered.contains(Int32($0)) }
         timed = Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
     }
@@ -713,7 +717,27 @@ final class Animations {
         shifts[ObjectIdentifier(e)] = (e, carried + (known?.carried ?? .zero), slid + (known?.slid ?? .zero))
     }
 
-    func begin(at time: Double, size: CGSize, tracking: Bool) {
+    func matches(_ e: Element) -> Bool { !matching.isEmpty && lag == 0 && matching.contains(e.node) && !e.style.matchedGeometry.isEmpty }
+
+    func note(_ e: Element, _ frame: CGRect, _ radii: Radii) {
+        matched.note(e, frame, radii)
+    }
+
+    func arrive(_ e: Element, in place: Affine, _ model: @autoclosure () -> Shown) {
+        guard !matching.isEmpty, lag == 0, matching.contains(e.node), motion(of: e) == nil, left[ObjectIdentifier(e)] == nil,
+              curves(e.style).move != nil, let old = matched.take(e.style.matchedGeometry), let back = place.inverse else { return }
+        var look = model()
+        look.frame = back.bounds(old.frame).offsetBy(dx: -CGFloat(look.turn.x), dy: -CGFloat(look.turn.y))
+        look.radii = old.radii
+        track(e, look).arrival = paint
+    }
+
+    var matchesViews: Bool { !matching.isEmpty }
+
+    func isTaken(_ e: Element) -> Bool { matching.contains(e.node) && matched.isTaken(e) }
+
+    func begin(_ root: Element, at time: Double, size: CGSize, tracking: Bool, leaving: Bool) {
+        if !matching.isEmpty { matched.begin(root, leaving: leaving) }
         if !slides.isEmpty { slides = slides.filter { $0.value.element != nil } }
         if painted < motions.count { motions = motions.filter { $0.value.paint == paint } }
         if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
@@ -852,14 +876,14 @@ final class Animations {
         let keeps = motion.lent && !lands
         let recolor = lands ? nil : s.colorCurve ?? dress
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
-        let slides = reordered != nil && e.layoutParent === reordered
-        if slides || scrolled.moved && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
-        if scrolled.carry != .zero, !motion.origin.isNear(look.frame.origin), !isCarried(e) {
+        let arrives = motion.arrival == paint, slides = reordered != nil && e.layoutParent === reordered
+        if !arrives, slides || scrolled.moved && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
+        if !arrives, scrolled.carry != .zero, !motion.origin.isNear(look.frame.origin), !isCarried(e) {
             let carried = motion.center.target + scrolled.carry
             motion.center.carry(to: carried.isNear(center) ? center : carried)
             carriers.insert(ObjectIdentifier(e))
         }
-        let hollow = motion.lent && motion.origin.isNear(look.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
+        let hollow = !arrives && motion.lent && motion.origin.isNear(look.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
         var out = look
@@ -871,7 +895,7 @@ final class Animations {
         out.padding = motion.padding.aim(look.padding, curve, at: time, keeps: keeps, tail: tail)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
         out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail)
-        out.radii = motion.radii.aim(look.radii, dress, at: time, keeps: keeps, tail: tail)
+        out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time, keeps: keeps, tail: tail)
         out.border = max(0, motion.border.aim(look.border, dress, at: time, keeps: keeps, tail: tail))
         out.edge = motion.edge.aim(look.edge, recolor, at: time, keeps: keeps, tail: tail)
