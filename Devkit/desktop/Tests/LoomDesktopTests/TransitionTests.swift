@@ -187,13 +187,11 @@ final class TransitionTests: XCTestCase {
         XCTAssertEqual(stage.draw(5), [])
     }
 
-    func testAContentTransitionContainerAndAMatchedViewTakeNoExit() throws {
-        for (view, container) in [("", ".contentTransition(\"fade\")"), (".matchedGeometry(\"a\")", "")] {
-            let stage = try Stage("state on = true\nZStack { if on { Image(\"a\").frame(width: 40, height: 40).transition(\"|fade/1/linear\")\(view) } }\(container).fillWidth().fillHeight()")
-            stage.draw(0)
-            XCTAssertEqual(stage.draw(1, on: false), [], view + container)
-            XCTAssertNil(stage.wake, view + container)
-        }
+    func testAContentTransitionContainerTakesNoExit() throws {
+        let stage = try Stage("state on = true\nZStack { if on { Image(\"a\").frame(width: 40, height: 40).transition(\"|fade/1/linear\") } }.contentTransition(\"fade\").fillWidth().fillHeight()")
+        stage.draw(0)
+        XCTAssertEqual(stage.draw(1, on: false), [])
+        XCTAssertNil(stage.wake)
     }
 
     private let column = """
