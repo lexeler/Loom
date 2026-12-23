@@ -147,7 +147,7 @@ extension UserPreludeTests {
         let main = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "40")
         XCTAssertEqual(store.retainedDocuments.count, 1)
-        LoomCaches.purge()
+        LoomUserPrelude.purgeRetained()
         XCTAssertEqual(store.retainedDocuments.count, 0)
         XCTAssertEqual(store.retainedDocuments.cost, 0)
         let counts = try counted(store) { XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "40") }

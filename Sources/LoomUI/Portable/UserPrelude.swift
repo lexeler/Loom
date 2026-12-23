@@ -1,7 +1,21 @@
 import Foundation
 import LoomCore
 
+public protocol LoomUserPreludeCaches {
+    static func relieveAllocatorSoon(after delay: Double)
+}
+
+#if !canImport(ObjectiveC)
+private func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
+#endif
+
 public final class LoomUserPrelude {
+    #if LOOM_PORTABLE
+    public static var caches: LoomUserPreludeCaches.Type?
+    #else
+    public static var caches: LoomUserPreludeCaches.Type? = LoomCaches.self
+    #endif
+
     static let maxRetries = 3
     static let decodedCostFactor = 2
     static let workerStackSize = 16 << 20
@@ -80,6 +94,10 @@ public final class LoomUserPrelude {
             defer { lock.unlock() }
             return hashes
         }
+    }
+
+    private struct Weak {
+        weak var value: LoomUserPrelude?
     }
 
     private final class WorkList {
@@ -209,19 +227,20 @@ public final class LoomUserPrelude {
     private var storedLaunchIndex: Data?
 
     private static let instancesLock = NSLock()
-    private static let instances = NSHashTable<LoomUserPrelude>.weakObjects()
+    private static var instances: [Weak] = []
 
     public init() {
         let key = Data((0..<LoomOverrideSigner.keyLength).map { _ in UInt8.random(in: 0...255) })
         sessionSigner = LoomOverrideSigner { key }
         Self.instancesLock.lock()
-        Self.instances.add(self)
+        Self.instances.removeAll { $0.value == nil }
+        Self.instances.append(Weak(value: self))
         Self.instancesLock.unlock()
     }
 
-    static func purgeRetained() {
+    public static func purgeRetained() {
         instancesLock.lock()
-        let all = instances.allObjects
+        let all = instances.compactMap(\.value)
         instancesLock.unlock()
         for prelude in all { prelude.locked { prelude.dropAllRetained() } }
     }
@@ -725,7 +744,7 @@ public final class LoomUserPrelude {
     }
 
     private func relieveAllocator() {
-        DispatchQueue.main.async { LoomCaches.relieveAllocatorSoon(after: 1) }
+        DispatchQueue.main.async { Self.caches?.relieveAllocatorSoon(after: 1) }
     }
 
     private func warm(_ list: [Screen]?, skin: LoomScreenResolver.Skin?, ids: Set<String>?, prelude: LoomPreludeText, preludeKey: String, generation: Int, host: Host, started: Date) {

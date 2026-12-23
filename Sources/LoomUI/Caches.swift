@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-public enum LoomCaches {
+public enum LoomCaches: LoomUserPreludeCaches {
     private static var pressure: DispatchSourceMemoryPressure?
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }

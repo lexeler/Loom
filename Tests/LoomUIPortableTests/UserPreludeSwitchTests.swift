@@ -1,4 +1,3 @@
-import QuartzCore
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -30,18 +29,10 @@ extension UserPreludeTests {
             XCTAssertTrue(success)
             let before = store.counters.decodes
             XCTAssertNil(active)
-            var revealed = false
-            LoomView.replaceAppearance {
-                XCTAssertTrue(CATransaction.disableActions())
-                active = next
-                store.componentsChanged()
-                LoomView.afterAppearanceChange { revealed = true }
-                XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .userPrelude(next.source))
-                XCTAssertEqual(resolver.resolve(id: "settings.rows", bundled: rows).1, .userPrelude(next.source))
-                XCTAssertFalse(revealed)
-            }
-            XCTAssertTrue(revealed)
-            XCTAssertFalse(LoomView.isReplacingAppearance)
+            active = next
+            store.componentsChanged()
+            XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .userPrelude(next.source))
+            XCTAssertEqual(resolver.resolve(id: "settings.rows", bundled: rows).1, .userPrelude(next.source))
             XCTAssertEqual(store.counters.decodes, before)
             ready.fulfill()
         }
