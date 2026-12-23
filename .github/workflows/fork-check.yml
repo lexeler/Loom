@@ -1,0 +1,37 @@
+name: Fork check
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: fork-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - if: runner.os == 'macOS'
+        run: ls -d /Applications/Xcode*.app; sudo xcode-select --switch /Applications/Xcode_26.2.app || true
+      - if: runner.os == 'Linux'
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - uses: ./.github/actions/setup-ffmpeg
+      - run: swift --version
+      - name: Check
+        shell: bash
+        run: bash .github/fork-check.sh
