@@ -126,7 +126,7 @@ final class ReorderCaptureTests: XCTestCase {
                 }
                 if action == .move { loom_host_send_mouse(3, 100, 175, false, 1) }
                 if action == .edge { loom_host_send_mouse(3, 100, 239, false, 1) }
-                if action == .escape { XCTAssertTrue(loom_host_send_key(HostKeystroke.name("escape"), false)) }
+                if action == .escape { XCTAssertTrue(loom_host_send_key(HostKeystroke.name("escape"), false, false)) }
                 loom_host_send_mouse(2, 100, 150, false, 1)
             case 3:
                 time = 4

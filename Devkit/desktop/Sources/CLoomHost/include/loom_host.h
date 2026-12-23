@@ -286,7 +286,8 @@ void loom_host_send_scroll(float x, float y, float dx, float dy);
 void loom_host_send_swipe(float x, float y, float dx);
 void loom_host_send_pinch(float x, float y, float scale);
 void loom_host_send_files(float x, float y, const char *_Nonnull paths, bool released);
-bool loom_host_send_key(const char *_Nonnull text, bool typed);
+bool loom_host_send_key(const char *_Nonnull text, bool typed, bool held);
+bool loom_host_send_key_up(const char *_Nonnull text);
 void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
 bool loom_access_active(void);
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
@@ -588,6 +589,7 @@ static inline bool loom_pasteboard_take(uint8_t *_Nonnull data, size_t length) {
 }
 #endif
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
+void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));

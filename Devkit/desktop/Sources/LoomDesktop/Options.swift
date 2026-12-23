@@ -11,7 +11,7 @@ struct Options {
     struct HelpRequested: Error {}
 
     enum Step {
-        case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double), handle(String, [Value]), fill(String, String), scrollFirst(Double)
+        case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), keyDown(String), keyUp(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double), handle(String, [Value]), fill(String, String), scrollFirst(Double)
     }
 
     #if LOOM_CAPTURE && (os(Linux) || os(Windows))
@@ -35,6 +35,7 @@ struct Options {
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
                        [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose] [--fixture]
                        [--shot out.png] [--element id] [--tree out.json] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
+                       [--key-down name] [--key-up name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
@@ -254,6 +255,8 @@ struct Options {
             case "--pinch": let v = try numbers(value, 3, argument); steps.append(.pinch(v[0], v[1], v[2]))
             case "--type": steps.append(.type(value))
             case "--key": steps.append(.key(value))
+            case "--key-down": steps.append(.keyDown(value))
+            case "--key-up": steps.append(.keyUp(value))
             case "--commit": steps.append(.commit(value))
             case "--preedit":
                 steps.append(Self.preedit(value))

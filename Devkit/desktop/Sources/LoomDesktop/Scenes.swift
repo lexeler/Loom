@@ -4,6 +4,7 @@ import Foundation
 import Loom2D
 import Loom3D
 import LoomCore
+import LoomUI
 
 final class Scenes {
     private final class Shown {
@@ -93,9 +94,8 @@ final class Scenes {
     private var isHeld = false
     private var pointer: CGPoint?
     private var hoveredID = ""
-    private var heldKeys: Set<String> = []
+    let gameKeys: LoomGameKeys
     private let handlers: Set<String>
-    private let handlesKeys: Bool
 
     private let materials: [String: LoomShaderProgram]
 
@@ -103,10 +103,10 @@ final class Scenes {
         self.screen = screen
         materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
-        handlesKeys = handlers.contains("key")
+        gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
     }
 
-    var takesKeys: Bool { handlesKeys && images > 0 }
+    var hearsKeys: Bool { handlers.contains("key") && images > 0 }
     var bufferBytes: Int { shown.reduce(0) { $0 + $1.driver.bufferBytes } }
     var images: Int { shown.count { $0.image != nil } }
     var isRunning: Bool { shown.contains { $0.cancelFrames != nil } }
@@ -116,7 +116,8 @@ final class Scenes {
     }
 
     func install(in libraries: LoomLibraries) -> LoomLibraries {
-        SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
+        LoomStandardLibrary.scopedPluginQueries["g3d.keys"] = { _, origin in (origin as? Screen)?.scenes?.gameKeys.list ?? .null }
+        return SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
             guard let self else { return [] }
             if self.pendingLayout { self.sync() }
             return self.shown.map(\.driver)
@@ -214,12 +215,12 @@ final class Scenes {
         _ = screen.runtime.handle("tap3d", arguments)
     }
 
-    func key(_ name: String, isRepeat: Bool) -> Bool {
-        if isRepeat { return heldKeys.contains(name) }
-        heldKeys.remove(name)
-        guard screen.offers("key", [.string(name), .bool(true)]) else { return false }
-        heldKeys.insert(name)
-        return true
+    func pressKey(_ name: String, isRepeat: Bool) -> Bool {
+        images > 0 && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
+    }
+
+    func releaseKey(_ name: String) {
+        for event in gameKeys.release(name)?.events ?? [] { _ = screen.runtime.handle(event.name, event.arguments) }
     }
 
     func cancelPress() { (press, isHeld) = (nil, false) }

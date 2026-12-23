@@ -140,7 +140,7 @@ public class LoomPhysicsSimulation {
     var movingCount = 0
     var arrivals: [String] = []
     var scrollOffsets: [ObjectIdentifier: CGPoint] = [:]
-    var heldKeyNames: [UInt16: String] = [:]
+    public let gameKeys: LoomGameKeys
     private var shownAlpha: Float = 1
     private var tilemapSeen = Set<ObjectIdentifier>()
     weak var owner: LoomPhysicsSimulation?
@@ -169,6 +169,7 @@ public class LoomPhysicsSimulation {
         self.host = host
         self.rules = rules
         handlers = Set(document.handlers.map { $0.name })
+        gameKeys = LoomGameKeys(document, hearsKeyUp: true)
         ticking = handlers.contains("tick")
         usesJoints = uses(.joint)
         usesBodies = uses(.body)

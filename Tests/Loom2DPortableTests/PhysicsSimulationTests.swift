@@ -350,6 +350,74 @@ final class PhysicsSimulationTests: XCTestCase {
         XCTAssertTrue(host.frames.isEmpty)
     }
 
+    private static let platformer = """
+    import p2d
+    state held = []
+    on key(code, down) { held = p2d.keys() }
+    on keyUp(code) {}
+    Physics(gravity: [0, 1500], bounds: false) {
+        Rect().frame(width: 400, height: 20).offset(x: 0, y: 300).body(.static)
+        Rect().frame(width: 20, height: 40).offset(x: 40, y: 260).body(.platformer, speed: 100).id("hero")
+    }.frame(width: 400, height: 600)
+    """
+
+    func testAPlatformerWalksWhileAKeyIsHeldAndStopsAfterItsRelease() throws {
+        let host = try Host(Self.platformer)
+        func press(_ key: String, _ name: String, isRepeat: Bool = false) -> Bool {
+            host.physics.pressKey(key, name: name, isRepeat: isRepeat) { host.runtime.handle("key", $0) }
+        }
+        host.run(0.5)
+        let start = try host.place("hero")
+        XCTAssertTrue(press("124", "right"))
+        XCTAssertEqual(host.runtime.value(of: "held"), .list([.string("right")]))
+        for _ in 0..<10 {
+            XCTAssertTrue(press("124", "right", isRepeat: true))
+            host.run(0.1)
+        }
+        let walked = try host.place("hero")
+        XCTAssertEqual(walked.x - start.x, 100, accuracy: 8)
+        XCTAssertEqual(walked.y, start.y, accuracy: 0.5)
+        XCTAssertTrue(host.physics.releaseKey("124"))
+        XCTAssertEqual(host.events, ["keyUp right", "key right 0.0"])
+        XCTAssertEqual(host.runtime.value(of: "held"), .list([]))
+        host.run(0.3)
+        let stopped = try host.place("hero").x
+        XCTAssertLessThan(stopped - walked.x, 6)
+        host.run(0.5)
+        XCTAssertEqual(try host.place("hero").x, stopped, accuracy: 0.05)
+        XCTAssertFalse(host.physics.releaseKey("124"))
+        XCTAssertTrue(press("0", "a"))
+        XCTAssertTrue(press("49", "space"))
+        host.run(0.1)
+        XCTAssertLessThan(try host.place("hero").x, stopped)
+        XCTAssertLessThan(try host.place("hero").y, start.y - 10)
+    }
+
+    func testAPlatformerTakesEscapeOnlyForTheHandlerOfTheDocument() throws {
+        let host = try Host(Self.platformer)
+        XCTAssertFalse(host.physics.pressKey("53", name: "escape", isRepeat: false) { _ in false })
+        XCTAssertFalse(host.physics.releaseKey("53"))
+        XCTAssertEqual(host.physics.game.heldKeys, [])
+        XCTAssertTrue(host.physics.pressKey("53", name: "escape", isRepeat: false) { _ in true })
+        XCTAssertTrue(host.physics.releaseKey("53"))
+        XCTAssertTrue(host.physics.pressKey("12", name: "q", isRepeat: false) { _ in false })
+    }
+
+    func testAPlatformerWithItsOwnKeysOrOutOfSightLeavesThemToTheDocument() throws {
+        let own = try Host(Self.platformer.replacingOccurrences(of: "speed: 100", with: "speed: 100, keys: false"))
+        own.run(0.5)
+        let start = try own.place("hero")
+        XCTAssertFalse(own.physics.pressKey("124", name: "right", isRepeat: false) { _ in false })
+        own.run(0.5)
+        XCTAssertEqual(try own.place("hero").x, start.x, accuracy: 0.05)
+        let hidden = try Host("state shown = false\nif shown { Physics { Rect().frame(width: 20, height: 40).body(.platformer) }.frame(width: 400, height: 600) }")
+        XCTAssertFalse(hidden.physics.pressKey("124", name: "right", isRepeat: false) { _ in true })
+        XCTAssertEqual(hidden.physics.query("p2d.keys", []), .list([]))
+        hidden.set("shown", .bool(true))
+        XCTAssertTrue(hidden.physics.pressKey("124", name: "right", isRepeat: false) { _ in false })
+        XCTAssertEqual(hidden.physics.query("p2d.keys", []), .list([.string("right")]))
+    }
+
     func testRemovingTheContainerEmptiesTheWorld() throws {
         let host = try Host("state on = true\nVStack { if on { Physics { Rect().frame(width: 10, height: 10).body(.dynamic) }.frame(width: 90, height: 90) } }")
         weak var old = host.physics.world

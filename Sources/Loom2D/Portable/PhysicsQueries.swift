@@ -63,7 +63,7 @@ extension LoomPhysicsSimulation {
             func r3(_ v: Float) -> Value { .double((Double(v) * 1000).rounded() / 1000) }
             return Self.castShape.make([.string(eventID(hit.body)), r1(point.x), r1(point.y), r3(hit.fraction), r3(hit.normal.x), r3(hit.normal.y), r1(hit.velocity.x * s), r1(hit.velocity.y * s), .bool(hit.oneWay)])
         case "p2d.keys":
-            return .list(Set(heldKeyNames.values).sorted().map(Value.string))
+            return gameKeys.list
         case "p2d.body":
             guard let id = args.first?.asString, let i = body(named: id) else { return .null }
             func r1(_ v: Float) -> Value { .double((Double(v) * 10).rounded() / 10) }

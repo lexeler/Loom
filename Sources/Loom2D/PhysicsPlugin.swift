@@ -105,7 +105,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     var particles: P2Particles?
     var particleRenderer: P2ParticleRenderer?
     var movesHostedViews = false
-    var keysDown: Set<UInt16> = []
     var letterHosts: [ObjectIdentifier: LetterHost] = [:]
     var letterSets: [LetterSet] = []
     var run = BoundedRun()
@@ -690,45 +689,13 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         LoomPlugins.keyName(event)
     }
 
-    var drivesKeys: Bool { game.controllers.contains { $0.keys } }
-
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
-        let shown = peers.filter { $0.containerOnScreen }
-        guard !shown.isEmpty else { return false }
-        if !event.isARepeat { heldKeyNames[event.keyCode] = LoomPhysicsPlugin.keyName(event) }
-        let drivers = shown.filter { $0.drivesKeys }
-        let driving = !drivers.isEmpty
-        guard handlers.contains("key") || handlers.contains("keyUp") || driving else { return false }
-        if event.isARepeat { return keysDown.contains(event.keyCode) }
-        if driving {
-            keysDown.insert(event.keyCode)
-            for w in drivers {
-                w.game.heldKeys.insert(LoomPhysicsPlugin.keyName(event))
-                w.startIfNeeded()
-            }
+        pressKey(String(event.keyCode), name: LoomPhysicsPlugin.keyName(event), isRepeat: event.isARepeat) {
+            view.handleTaking("key", $0, directInput: view.routesShortcutKeys)
         }
-        guard handlers.contains("key") else {
-            if !driving, handlers.contains("keyUp") { keysDown.insert(event.keyCode) }
-            return driving
-        }
-        let taken = view.handleTaking("key", [.string(LoomPhysicsPlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys)
-        if taken { keysDown.insert(event.keyCode) }
-        for w in shown { w.startIfNeeded() }
-        return taken || driving
     }
 
-    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
-        heldKeyNames[event.keyCode] = nil
-        guard keysDown.remove(event.keyCode) != nil else { return false }
-        let name = LoomPhysicsPlugin.keyName(event)
-        for w in worlds { w.game.heldKeys.remove(name) }
-        if handlers.contains("keyUp") { _ = view.handle("keyUp", [.string(name)]) }
-        if handlers.contains("key"), let h = view.runtime.document.handlers.first(where: { $0.name == "key" }), h.parameters >= 2 {
-            _ = view.handle("key", [.string(name), .bool(false)])
-        }
-        for w in worlds { w.startIfNeeded() }
-        return true
-    }
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { releaseKey(String(event.keyCode)) }
 }
 
 extension LoomPhysicsPlugin {

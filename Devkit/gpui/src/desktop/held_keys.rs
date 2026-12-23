@@ -1,0 +1,162 @@
+use super::field;
+use gpui::KeyDownEvent;
+use safer_ffi::prelude::*;
+use std::cell::{Cell, RefCell};
+
+struct Held {
+    key: String,
+    name: String,
+}
+
+thread_local! {
+    static RELEASED: Cell<Option<extern "C" fn(char_p::Raw)>> = const { Cell::new(None) };
+    static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
+}
+
+fn is_character(key: &str) -> bool {
+    key.chars().nth(1).is_none()
+}
+
+fn take(key: &str) -> Vec<Held> {
+    HELD.with_borrow_mut(|held| {
+        let is_known = held.iter().any(|h| h.key == key);
+        held.extract_if(.., |h| if is_known { h.key == key } else { is_character(key) && is_character(&h.key) }).collect()
+    })
+}
+
+fn report(released: Vec<Held>) -> bool {
+    let Some(report) = RELEASED.get().filter(|_| !released.is_empty()) else { return false };
+    for name in released.iter().filter_map(|h| field::sanitized_c_box(&h.name)) {
+        report(name.as_ref().into());
+    }
+    true
+}
+
+pub fn press(event: &KeyDownEvent, name: &str) {
+    if event.is_held || RELEASED.get().is_none() {
+        return;
+    }
+    let key = &event.keystroke.key;
+    HELD.with_borrow_mut(|held| {
+        held.retain(|h| h.key != *key);
+        held.push(Held { key: key.clone(), name: name.to_owned() });
+    });
+}
+
+pub fn release(key: &str) -> bool {
+    report(take(key))
+}
+
+pub fn release_all() -> bool {
+    report(HELD.take())
+}
+
+pub fn forget() {
+    HELD.take();
+}
+
+#[ffi_export]
+pub fn loom_host_on_key_up(released: extern "C" fn(char_p::Raw)) {
+    RELEASED.set(Some(released));
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use super::*;
+    use crate::desktop::{media, window};
+    use gpui::{KeyUpEvent, Keystroke, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, px, size};
+
+    thread_local! {
+        static REPORTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
+    extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn key(_: u32, _: u32, _: u32) {}
+    extern "C" fn count(_: char_p::Raw) {
+        REPORTS.set(REPORTS.get() + 1);
+    }
+
+    fn with_window(run: impl FnOnce(&mut VisualTestContext)) {
+        let _guard = media::tests::exclusive();
+        window::install_hooks(frame, mouse, scroll, key);
+        loom_host_on_key_up(count);
+        REPORTS.take();
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), window::screen_view);
+        let mut visual = VisualTestContext::from_window(handle.into(), &cx);
+        visual.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        run(&mut visual);
+        RELEASED.set(None);
+    }
+
+    fn down(visual: &mut VisualTestContext, stroke: &'static str, is_held: bool) {
+        let event = KeyDownEvent { keystroke: Keystroke::parse(stroke).unwrap(), is_held, prefer_character_input: false };
+        visual.update(|window, cx| window.dispatch_event(PlatformInput::KeyDown(event), cx));
+    }
+
+    fn up(visual: &mut VisualTestContext, stroke: &'static str) -> usize {
+        let event = KeyUpEvent { keystroke: Keystroke::parse(stroke).unwrap() };
+        visual.update(|window, cx| window.dispatch_event(PlatformInput::KeyUp(event), cx));
+        REPORTS.take()
+    }
+
+    fn names() -> Vec<String> {
+        HELD.with_borrow(|held| held.iter().map(|h| h.name.clone()).collect())
+    }
+
+    #[test]
+    fn a_key_is_released_once_by_the_name_of_its_press() {
+        with_window(|visual| {
+            down(visual, "left", false);
+            down(visual, "w->Ц", false);
+            down(visual, "w->Ц", true);
+            down(visual, "enter", false);
+            assert_eq!(names(), ["left", "Ц", "enter"]);
+            assert_eq!(up(visual, "right"), 0);
+            assert_eq!(up(visual, "w"), 1);
+            assert_eq!(names(), ["left", "enter"]);
+            assert_eq!((up(visual, "w"), up(visual, "shift-left"), up(visual, "enter")), (0, 1, 1));
+            assert!(names().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_character_renamed_by_shift_or_another_layout_never_sticks() {
+        with_window(|visual| {
+            for (pressed, released) in [("1->1", "!"), ("w->w", "z"), ("z->z", "ö")] {
+                down(visual, pressed, false);
+                down(visual, "left", false);
+                assert_eq!(up(visual, released), 1);
+                assert_eq!(names(), ["left"]);
+                assert_eq!(up(visual, "left"), 1);
+            }
+        });
+    }
+
+    #[test]
+    fn a_letter_with_alt_types_nothing() {
+        with_window(|visual| {
+            down(visual, "alt-w->w", false);
+            assert_eq!(names().is_empty(), cfg!(not(target_os = "macos")));
+        });
+    }
+
+    #[test]
+    fn a_window_that_loses_focus_lets_every_key_go() {
+        with_window(|visual| {
+            down(visual, "right", false);
+            down(visual, "space", false);
+            visual.deactivate_window();
+            visual.run_until_parked();
+            assert_eq!((REPORTS.take(), names().len()), (2, 0));
+            down(visual, "right", true);
+            assert_eq!(up(visual, "right"), 0);
+        });
+    }
+}

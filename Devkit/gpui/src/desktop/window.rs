@@ -1,7 +1,7 @@
-use super::{access, drops, field, glass, glide::{Glide, Momentum}, media, shield, stage, surface, text};
+use super::{access, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds,
     WindowOptions, Pixels, canvas, div, px, size,
 };
@@ -399,7 +399,7 @@ fn typed(event: &KeyDownEvent) -> Option<&str> {
     let types = if event.prefer_character_input {
         alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
     } else {
-        !held.control && !text.chars().any(char::is_control)
+        !held.control && (cfg!(target_os = "macos") || !held.alt) && !text.chars().any(char::is_control)
     };
     (types && !text.is_empty()).then_some(text)
 }
@@ -429,14 +429,21 @@ impl Render for Screen {
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
                     paste(cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
+                    held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
+                    held_keys::press(event, text);
                     field::type_without_field(text, event.is_held);
                 } else {
                     return;
                 }
                 cx.stop_propagation();
                 settle(window, cx);
+            }))
+            .on_key_up(cx.listener(|_, event: &KeyUpEvent, window, cx| {
+                if held_keys::release(&event.keystroke.key) {
+                    settle(window, cx);
+                }
             }))
             .child(
                 access::Described(field::track(div().size_full()).child(
@@ -640,6 +647,7 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     }
     let focus = cx.focus_handle();
     field::start(&focus);
+    held_keys::forget();
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         surface::set_visible(visibility.is_visible());
@@ -648,8 +656,11 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, _| {
+    let activation = cx.observe_window_activation(window, |_, window, cx| {
         report_presence(window);
+        if !window.is_window_active() && held_keys::release_all() {
+            settle(window, cx);
+        }
         window.refresh();
     });
     report_presence(window);
@@ -954,7 +965,7 @@ const HOST: gpui::OperatingSystem = gpui::OperatingSystem::Linux;
 
 #[cfg(feature = "capture")]
 #[ffi_export]
-pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
+pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> bool {
     let text = text.to_str();
     let keystroke = if typed {
         Ok(gpui::Keystroke { modifiers: Modifiers::default(), key: text.to_lowercase(), key_char: Some(text.to_owned()) })
@@ -962,8 +973,20 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
         gpui::Keystroke::parse_with_os(text, HOST)
     };
     let Ok(keystroke) = keystroke else { return false };
-    let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
-    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyDown(event))));
+    let up = (!held).then(|| Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke: keystroke.clone() })));
+    let down = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+    QUEUE.with_borrow_mut(|q| {
+        q.push(Step::Input(gpui::PlatformInput::KeyDown(down)));
+        q.extend(up);
+    });
+    true
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_key_up(text: char_p::Ref<'_>) -> bool {
+    let Ok(keystroke) = gpui::Keystroke::parse_with_os(text.to_str(), HOST) else { return false };
+    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke }))));
     true
 }
 
