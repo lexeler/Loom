@@ -67,6 +67,16 @@ final class Card {
             id = element.style.id
         }
 
+        func moved(from old: Screen, to next: Screen) -> Anchor? {
+            guard screen === old else { return self }
+            return id.isEmpty ? nil : Anchor(screen: next, id: id)
+        }
+
+        private init(screen: Screen, id: String) {
+            self.screen = screen
+            self.id = id
+        }
+
         mutating func visibleFrame() -> CGRect? {
             guard let screen, Desktop.containsAnchorScreen(screen) else { return nil }
             if let element {
@@ -85,8 +95,8 @@ final class Card {
     }
 
     private(set) var frame = CGRect.zero
-    private var control: CGRect?
-    private var anchor: Anchor?
+    private(set) var control: CGRect?
+    private(set) var anchor: Anchor?
     private var size: CGSize?
     private var look: [String: Value] = [:]
     private var pointer: Pointer?
@@ -108,6 +118,8 @@ final class Card {
             return name == "primary" ? content.send(name) : Desktop.close(content)
         }
     }
+
+    func moveAnchor(from old: Screen, to next: Screen) { anchor = anchor?.moved(from: old, to: next) }
 
     var closesItself: Bool { !isModal && content.meta("autoclose")?.isTruthy != false }
     var followsAnchor: Bool { anchor != nil }
@@ -245,7 +257,8 @@ extension Desktop {
         var screen: Screen { card?.window ?? document }
     }
 
-    static var layers: [Layer] = []
+    static var layers: [Layer] = [] { didSet { layersChanged?() } }
+    static var layersChanged: (() -> Void)?
     private static var popoverPointer: Card.Pointer?
 
     static var card: Card? { layers.last?.card }
@@ -262,9 +275,13 @@ extension Desktop {
     static func start(with document: Screen) throws -> Screen {
         guard document.options?.isFixture != true else { return document }
         serve(document)
-        let layer = Layer(document: document, card: try Card(document, over: nil, at: nil))
+        let layer = try layer(document, over: nil)
         begin(with: layer)
         return layer.screen
+    }
+
+    private static func layer(_ document: Screen, over below: Screen?, at control: CGRect? = nil, anchor: Card.Anchor? = nil) throws -> Layer {
+        Layer(document: document, card: try Card(document, over: below, at: control, anchor: anchor))
     }
 
     static func begin(with layer: Layer) {
@@ -275,17 +292,42 @@ extension Desktop {
     }
 
     private static func push(_ layer: Layer) {
-        layer.document.hasKeyboard = { [weak document = layer.document] in reader === document }
+        giveKeyboard(to: layer.document)
         layers.append(layer)
         screen = layer.screen
     }
+
+    private static func giveKeyboard(to document: Screen) { document.hasKeyboard = { [weak document] in reader === document } }
+
+    #if os(Linux) || os(Windows)
+    static func replace(_ old: Screen, with next: Screen) throws {
+        func index() -> Int? { layers.firstIndex { $0.document === old } }
+        if old.wearsOpenerTheme, let index = index(), index > 0 { next.takeTheme(of: layers[index - 1].document) }
+        guard !next.shows(old) else { return }
+        (index().map { layers[$0].screen } ?? old).makeWay()
+        old.reportSteps()
+        next.continues(old)
+        loom_host_redraw()
+        guard let index = index() else {
+            if screen === old { screen = next }
+            return
+        }
+        let card = layers[index].card
+        let layer = try layer(next, over: index > 0 ? layers[index - 1].screen : nil, at: card?.control, anchor: card?.anchor)
+        old.served?(next)
+        giveKeyboard(to: next)
+        for card in layers[(index + 1)...].compactMap(\.card) { card.moveAnchor(from: old, to: next) }
+        layers[index] = layer
+        screen = layers.last?.screen
+    }
+    #endif
 
     static func show(_ next: Screen, from opener: Screen) throws {
         let origin = next.meta("presentation")?.asString == "popover" ? opener.popoverOrigin : (frame: nil, anchor: nil)
         guard origin.anchor == nil || origin.frame != nil else { return }
         if card?.closesItself == true { close() }
         guard let below = screen else { return }
-        let layer = Layer(document: next, card: try Card(next, over: below, at: origin.frame, anchor: origin.anchor))
+        let layer = try layer(next, over: below, at: origin.frame, anchor: origin.anchor)
         serve(next)
         push(layer)
         if let pointer = popoverPointer, let point = pointer.point, origin.frame?.contains(point) == true { layer.card?.track(pointer) }
@@ -353,6 +395,7 @@ extension Desktop {
     private static func accept(_ document: Screen) -> Bool { document.meta("returnKey")?.asString.map { document.send($0) } == true }
 
     private static func serve(_ document: Screen) {
+        document.served = serve
         document.returned = { [weak document] in _ = document.map(accept) }
         document.emitted = { [weak document] name, args in
             guard let document else { return false }
