@@ -178,6 +178,46 @@ final class GlideTests: XCTestCase {
         XCTAssertFalse(flick(screen, dx: -40))
         XCTAssertEqual(screen.runtime.root.find("strip")?.scrollOffset.x, 40)
     }
+
+    private func drag(_ screen: Screen, dx: Double, dy: Double, steps: Int, size: CGSize, scale: CGFloat) {
+        for _ in 0..<steps {
+            now += 0.016
+            screen.scroll(point, dx: dx, dy: dy, precise: true)
+            screen.frame(size, scale: scale, time: now)
+        }
+    }
+
+    private let tabs = """
+    state shown = true
+    ScrollView { VStack(spacing: 0) {
+        if shown { ScrollView(.horizontal, wheel: "horizontal") { Rect().frame(width: 300, height: 100) }.id("tabs").fillWidth().frame(height: 100) }
+        Rect().frame(width: 200, height: 900)
+    } }.id("list")
+    """
+
+    func testTheListTakesAGestureWhenItsTabsGoAway() throws {
+        for scale in [CGFloat(1), 2] {
+            let screen = try open(tabs)
+            drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
+            XCTAssertEqual(screen.runtime.root.find("tabs")?.scrollOffset.x, 16)
+            screen.runtime.set("shown", .bool(false))
+            screen.frame(size, scale: scale, time: now)
+            XCTAssertNil(screen.runtime.root.find("tabs"))
+            drag(screen, dx: -1, dy: -12, steps: 3, size: size, scale: scale)
+            XCTAssertEqual(offset(screen, "list"), 36)
+        }
+    }
+
+    func testTheListTakesAGestureWhenItsTabsFitAfterAResize() throws {
+        let wide = CGSize(width: 320, height: 200)
+        for scale in [CGFloat(1), 2] {
+            let screen = try open(tabs)
+            drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
+            screen.frame(wide, scale: scale, time: now)
+            drag(screen, dx: -1, dy: -12, steps: 3, size: wide, scale: scale)
+            XCTAssertEqual(offset(screen, "list"), 36)
+        }
+    }
 }
 
 private extension Element {

@@ -82,6 +82,14 @@ public struct ScrollRouter: Equatable, Sendable {
         claimed = true
     }
 
+    private mutating func releaseLostAxis(_ chain: [ScrollTarget]) {
+        guard let axis = lockedAxis, !chain.contains(where: {
+            $0.axis == axis && $0.maxOffset > 0 && (axis == .vertical || ownerID == nil || $0.id == ownerID)
+        }) else { return }
+        lockedAxis = nil
+        ownerID = nil
+    }
+
     public mutating func route(
         chain: [ScrollTarget],
         dx: Double,
@@ -94,6 +102,7 @@ public struct ScrollRouter: Equatable, Sendable {
 
         let withinGesture = precise && continues(at: time)
         claimed = false
+        if withinGesture { releaseLostAxis(chain) }
 
         let captured = withinGesture ? ownerID : nil
         let strip: ScrollTarget?

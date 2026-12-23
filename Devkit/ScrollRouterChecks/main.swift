@@ -183,6 +183,105 @@ private func checkRemovedChildAndReset() -> CaseResult {
     return r
 }
 
+private func checkLostHorizontalOwner() -> CaseResult {
+    var r = CaseResult(name: "lost_horizontal_owner")
+    let tabs = ScrollTarget(id: "tabs", axis: .horizontal, offset: 40, maxOffset: 300)
+    let fitting = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 0)
+    let pager = ScrollTarget(id: "pager", axis: .horizontal, offset: 0, maxOffset: 400)
+    let list = ScrollTarget(id: "list", axis: .vertical, offset: 40, maxOffset: 500)
+
+    for (name, rest) in [("removed", [list]), ("fitting", [fitting, list]), ("removed over pages", [list, pager]), ("fitting over pages", [fitting, list, pager])] {
+        var router = ScrollRouter()
+        _ = router.route(chain: [tabs] + rest.filter { $0.id != "tabs" }, dx: -8, dy: 0, precise: true, time: 0)
+        r.check(router.ownerID == "tabs" && router.lockedAxis == .horizontal, "\(name): the tabs take the gesture")
+        var moved = list
+        for step in 1...3 {
+            let result = router.route(chain: rest.map { $0.id == "list" ? moved : $0 }, dx: -1, dy: -12, precise: true, time: Double(step) * 0.016)
+            r.check(result.steps.count == 1 && result.steps.first?.targetID == "list" && router.ownerID == "list", "\(name): the list takes step \(step)")
+            moved.offset = result.steps.first?.newOffset ?? moved.offset
+        }
+        r.checkApprox(moved.offset, 76, "\(name): list offset")
+    }
+
+    var sideways = ScrollRouter()
+    _ = sideways.route(chain: [tabs, list, pager], dx: -8, dy: 0, precise: true, time: 0)
+    let page = sideways.route(chain: [list, pager], dx: -9, dy: -4, precise: true, time: 0.016)
+    r.check(page.steps.first?.targetID == "pager" && sideways.ownerID == "pager", "sideways movement goes on in the pages")
+
+    var edge = ScrollRouter()
+    _ = edge.route(chain: [ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300), list], dx: 8, dy: 0, precise: true, time: 0)
+    r.check(edge.lockedAxis == .horizontal && edge.ownerID == nil, "tabs at their edge keep the axis without moving")
+    let freed = edge.route(chain: [list], dx: 0, dy: -12, precise: true, time: 0.016)
+    r.check(freed.steps.first?.targetID == "list", "removing the tabs at their edge frees the axis")
+    return r
+}
+
+private func checkLostVerticalOwner() -> CaseResult {
+    var r = CaseResult(name: "lost_vertical_owner")
+    let inner = ScrollTarget(id: "inner", axis: .vertical, offset: 0, maxOffset: 100)
+    let outer = ScrollTarget(id: "outer", axis: .vertical, offset: 0, maxOffset: 500)
+    let tabs = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300)
+
+    var nested = ScrollRouter()
+    _ = nested.route(chain: [inner, outer, tabs], dx: 0, dy: -12, precise: true, time: 0)
+    let drift = nested.route(chain: [outer, tabs], dx: -3, dy: -2, precise: true, time: 0.016)
+    r.check(drift.steps.count == 1 && drift.steps.first?.targetID == "outer" && drift.steps.first?.newOffset == 2, "the outer list goes on through sideways drift")
+
+    for (name, rest) in [("removed", [tabs]), ("fitting", [ScrollTarget(id: "inner", axis: .vertical, offset: 0, maxOffset: 0), tabs])] {
+        var router = ScrollRouter()
+        _ = router.route(chain: [inner, tabs], dx: 0, dy: -12, precise: true, time: 0)
+        let result = router.route(chain: rest, dx: -9, dy: -1, precise: true, time: 0.016)
+        r.check(result.steps.first?.targetID == "tabs" && router.lockedAxis == .horizontal, "\(name): the tabs take the sideways movement")
+    }
+    return r
+}
+
+private func checkReplayWithResizesAndRemovals() -> CaseResult {
+    var r = CaseResult(name: "replay_resizes_and_removals")
+    for scale in [1.0, 2.0] {
+        var router = ScrollRouter()
+        var offsets = ["tabs": 0.0, "list": 0.0]
+        var expected = offsets
+        var times: [Double] = []
+        var wrongOwners = 0, wrongOffsets = 0, requests = 0, expectedRequests = 0
+        times.reserveCapacity(10_000)
+        for i in 0..<10_000 {
+            let gesture = i / 10, step = i % 10
+            let lost = step >= 4 && gesture % 3 != 0
+            let removed = lost && gesture % 3 == 1
+            let forward = gesture % 20 < 10
+            if step == 4, lost { offsets["tabs"] = 0; expected["tabs"] = 0 }
+            var chain = [ScrollTarget(id: "list", axis: .vertical, offset: offsets["list"]!, maxOffset: 200)]
+            if !removed { chain.insert(ScrollTarget(id: "tabs", axis: .horizontal, offset: offsets["tabs"]!, maxOffset: lost ? 0 : 5_000), at: 0) }
+            let dx = step < 4 ? -8 / scale : -1 / scale
+            let dy = step < 4 ? -1 / scale : (forward ? -12 : 12) / scale
+            let time = Double(gesture) + Double(step) * 0.016
+            let start = DispatchTime.now().uptimeNanoseconds
+            let result = router.route(chain: chain, dx: dx, dy: dy, precise: true, time: time)
+            times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+            let owner = lost ? "list" : "tabs"
+            let limit = lost ? 200.0 : 5_000
+            let before = expected[owner]!
+            expected[owner] = min(max(0, before - (lost ? dy : dx)), limit)
+            if owner == "list", before < limit, expected[owner] == limit { expectedRequests += 1 }
+            for change in result.steps {
+                if change.targetID == "list", offsets["list"]! < 200, change.newOffset == 200 { requests += 1 }
+                offsets[change.targetID] = change.newOffset
+            }
+            if expected[owner] != before, result.steps.map(\.targetID) != [owner] || router.ownerID != owner { wrongOwners += 1 }
+            if expected.contains(where: { abs($0.value - offsets[$0.key]!) > 1 }) { wrongOffsets += 1 }
+        }
+        times.sort()
+        let p95 = times[Int(Double(times.count - 1) * 0.95)]
+        r.check(wrongOwners == 0, "\(Int(scale))x: \(wrongOwners) events have the wrong owner")
+        r.check(wrongOffsets == 0, "\(Int(scale))x: \(wrongOffsets) events are more than a pixel off")
+        r.check(expectedRequests > 0 && requests == expectedRequests, "\(Int(scale))x: \(requests) end-of-list requests instead of \(expectedRequests)")
+        r.check(p95 < 1, String(format: "p95 routing %.4f ms must be < 1.0 ms", p95))
+        print(String(format: "  %.0fx: 10,000 events with resizes and removals, %d wrong owners, %d wrong offsets, p95=%.6f ms", scale, wrongOwners, wrongOffsets, p95))
+    }
+    return r
+}
+
 private func checkPaginationAndPaging() -> CaseResult {
     var r = CaseResult(name: "pagination_and_paging")
     r.checkApprox(ScrollRouter.pageOffset(offset: 0, maxOffset: 1000, viewportHeight: 500, direction: 1), 450, "page down")
@@ -234,6 +333,9 @@ private let results = [
     checkParentHandoffNoDoubling(),
     checkShrunkTargetHandoff(),
     checkRemovedChildAndReset(),
+    checkLostHorizontalOwner(),
+    checkLostVerticalOwner(),
+    checkReplayWithResizesAndRemovals(),
     checkPaginationAndPaging(),
     checkHighVolumeReplayLatency(),
 ]
