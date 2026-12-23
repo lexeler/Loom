@@ -20,6 +20,10 @@ LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull fa
 bool loom_label_mask_read(LoomMaskBuffer pixels) { return 0; }
 void loom_shader_argument(float x, float y, float z, float w) { }
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 1; }
+uint32_t loom_program_open(LoomProgramWords words) { return 0; }
+void loom_program_close(uint32_t program) { }
+float loom_program_cost(uint32_t program) { return 0; }
+bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, LoomMaskBuffer bgra) { return 0; }
 uint32_t loom_image_open(const char *_Nonnull path) { return 0; }
 uint32_t loom_image_state(uint32_t id) { return 0; }
 uint32_t loom_image_width(uint32_t id) { return 0; }

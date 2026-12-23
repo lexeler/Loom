@@ -78,6 +78,8 @@ mod search;
 mod secrets;
 mod shade;
 mod shader;
+mod shader_code;
+mod shader_fill;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;

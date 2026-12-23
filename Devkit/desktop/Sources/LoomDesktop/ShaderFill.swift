@@ -251,6 +251,7 @@ extension Painter {
 
     func fill(_ shader: ShaderFill, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader, !c.t.area(bounds).shared(visible).isEmpty else { return false }
+        if let name = fields["value"]?.text, fields["instances"] ?? .null == .null, portableFills.draws(name) { return portable(name, fields, e, c, bounds, radii, in: visible) }
         let animated = shader != .gradient && !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600))

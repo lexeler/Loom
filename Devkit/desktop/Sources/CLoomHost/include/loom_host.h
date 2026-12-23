@@ -184,6 +184,18 @@ static inline bool loom_label_mask_copy(uint8_t *_Nonnull data, size_t length) {
 void loom_shader_argument(float x, float y, float z, float w);
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
 
+typedef struct { const uint32_t *_Nonnull data; size_t length; } LoomProgramWords;
+uint32_t loom_program_open(LoomProgramWords words);
+static inline uint32_t loom_program_load(const uint32_t *_Nonnull words, size_t count) {
+    return loom_program_open((LoomProgramWords){words, count});
+}
+void loom_program_close(uint32_t program);
+float loom_program_cost(uint32_t program);
+bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, LoomMaskBuffer bgra);
+static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_program_picture(program, time, across, down, columns, (LoomMaskBuffer){data, length});
+}
+
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
 typedef struct { uint32_t id; uint64_t ticket; } LoomLottieImage;

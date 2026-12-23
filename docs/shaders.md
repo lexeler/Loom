@@ -64,6 +64,13 @@ GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws
 
 Animated built-in fills and moving content effects honor `clock:` (speed, named phase and media-time anchors). A phase clock at zero speed holds the current phase without requesting animation frames. Without a clock, animation runs at normal speed, including in Low Power Mode, and stands still with Reduce Motion. Fills ignore `passes:` and `animatesArgs:`. With `.mask(image:)` a fill is not drawn. LoomDesktop supports solid `quad` instances and glyph `atlas` instances with the [limits below](#instances). Custom Metal leaves the view plain.
 
+A document's own `shader` blocks run on the CPU when they are Loom shader: fills, and colour, distortion and layer effects over a view. LoomDesktop turns the checked program into a flat list of register operations (`ShaderCode.swift`). The host checks every register, table bound, loop and call, then runs the list for 16 pixels at a time (`shader_code.rs`). The result is within 1 level of `LoomShaderMachine`, except that `dfdx` and `dfdy` are real differences between neighbouring pixels.
+
+- A fill has at most 1,024 pixels a side. A costly or moving program gets fewer pixels, which GPUI scales up, and is drawn sharper when it stops. Several moving fills share the work of one frame.
+- A program that can't finish in a frame even with few pixels is not drawn, and the view of such an effect stays plain.
+- Textures read as clear. `instances:` with `place:` are drawn by `LoomShaderMachine`, at most 128 pixels a side while they move and 384 when they stand still.
+- At most 256 programs are open at once.
+
 The built-in shaders over a view's content (`grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow`, `scatter`) also run on the CPU. The host draws the view into a bitmap at the window's scale and applies the shader's formula to it. The view's own shadow and `.blur` stay outside the effect, and a shadow with `path: false` has the shape of the effect's result.
 
 Blur passes run after the shader over a view's content, also after `identity`, with `edge`, `within` and `linear`. The bitmap has fewer pixels when the blur is wide, and `scale` is ignored. A changed radius jumps. A chain with a custom pass is not drawn: the view stays plain.

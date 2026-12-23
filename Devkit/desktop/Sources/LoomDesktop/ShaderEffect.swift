@@ -4,13 +4,13 @@ import LoomCore
 import LoomGeometry
 
 enum ShaderEffect: String {
-    case grayscale, tint, shimmer, noise, wave, ripple, pixellate, mosaic, glow, identity, scatter
+    case grayscale, tint, shimmer, noise, wave, ripple, pixellate, mosaic, glow, identity, scatter, document
 
     init?(_ e: Element) {
         let shader = e.style.shader, fields = shader.fields
         guard Self.covers(e), fields?["fill"]?.isTruthy != true, fields?["instances"] ?? .null == .null, let passes = Self.passes(of: shader),
               let name = shader.asString ?? fields?["value"]?.asString, name != "identity" || !passes.isEmpty else { return nil }
-        self.init(rawValue: name)
+        self = Self(rawValue: name) ?? .document
     }
 
     fileprivate static func passes(of shader: Value) -> [LoomShaderPass]? {
@@ -42,12 +42,13 @@ enum ShaderEffect: String {
         case .glow: return 8
         case .identity: return 10
         case .scatter: return 11
+        case .document: return DocumentShader.firstCode
         }
     }
 
     fileprivate var moves: Bool {
         switch self {
-        case .shimmer, .noise, .wave, .ripple, .mosaic, .scatter: return true
+        case .shimmer, .noise, .wave, .ripple, .mosaic, .scatter, .document: return true
         case .grayscale, .tint, .pixellate, .glow, .identity: return false
         }
     }
@@ -62,7 +63,7 @@ enum ShaderEffect: String {
         case .wave: return number(0, 4)
         case .ripple: return number(1, 12)
         case .pixellate: return number(0, 6)
-        case .mosaic: return Double(max(size.width, size.height))
+        case .mosaic, .document: return Double(max(size.width, size.height))
         case .glow: return 24
         }
     }
@@ -115,9 +116,17 @@ struct EffectShade {
     }
 
     private init?(_ effect: ShaderEffect, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area, in painter: Painter) {
-        let fields = e.style.shader.fields, moves = effect.moves && fields?["animated"]?.isTruthy == true
+        let fields = e.style.shader.fields, name = e.style.shader.asString ?? fields?["value"]?.asString ?? ""
+        let program = painter.portableFills.shaders[name], effect = program == nil ? effect : .document
+        if effect == .document {
+            guard let program, program.isEffect else {
+                Log.note("no drawing for shader \(name)")
+                return nil
+            }
+        }
+        let moves = effect.moves && fields?["animated"]?.isTruthy == true
         guard !(effect == .mosaic && moves && painter.reducesMotion) else { return nil }
-        code = effect.code
+        code = effect.code + (program?.id ?? 0)
         self.moves = effect.moves
         size = bounds.size
         animated = moves && !painter.reducesMotion
@@ -126,7 +135,7 @@ struct EffectShade {
         if effect == .grayscale, passes.isEmpty, arguments.values[0].x <= 0 { return nil }
         area = c.t.area(bounds)
         let spread = passes.contains { $0.within != nil } ? Double(max(size.width, size.height)) : passes.reduce(0) { $0 + 3 * Double(max($1.radius, $1.radiusY)) }
-        reach = (effect.reach(arguments, size) + spread) * max(c.t.a, c.t.d)
+        reach = ((program?.kind == .color ? 0 : effect.reach(arguments, size)) + spread) * max(c.t.a, c.t.d)
         self.visible = Self.area(area, visible, reach)
         var starts = [Float](), columns = 0
         if effect == .mosaic, painter.trusted, let input = fields?["textures"]?.asList?.first?.fields,

@@ -1,6 +1,7 @@
 use super::{
     passes,
     shader::{Arguments, Color, mix, number, positive, premultiplied},
+    shader_fill,
     silhouette,
 };
 use std::{array::from_fn, f32::consts::TAU};
@@ -10,6 +11,7 @@ const CLEAR: Color = [0.; 4];
 const GRAY: [f32; 3] = [0.2126, 0.7152, 0.0722];
 const RINGS: usize = 3;
 const RAYS: usize = 12;
+const FIRST_PROGRAM: u32 = 1 << 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -25,12 +27,27 @@ pub enum Kind {
     Silhouette,
     Identity,
     Scatter,
+    Program(u32),
 }
 
 impl Kind {
-    pub fn new(index: u32) -> Option<Self> {
+    const EVERY: [Self; 12] = {
         use Kind::*;
-        [Grayscale, Tint, Shimmer, Noise, Wave, Ripple, Pixellate, Mosaic, Glow, Silhouette, Identity, Scatter].get(index as usize).copied()
+        [Grayscale, Tint, Shimmer, Noise, Wave, Ripple, Pixellate, Mosaic, Glow, Silhouette, Identity, Scatter]
+    };
+
+    pub fn new(index: u32) -> Option<Self> {
+        match index.checked_sub(FIRST_PROGRAM) {
+            Some(program) => Some(Self::Program(program)),
+            None => Self::EVERY.get(index as usize).copied(),
+        }
+    }
+
+    fn index(self) -> u32 {
+        match self {
+            Self::Program(program) => FIRST_PROGRAM + program,
+            kind => Self::EVERY.iter().position(|other| *other == kind).unwrap_or_default() as u32,
+        }
     }
 }
 
@@ -191,7 +208,11 @@ impl Content<'_> {
         pixel.map_or(CLEAR, |pixel| pixel.map(f32::from))
     }
 
-    fn sample(&self, position: [f32; 2]) -> Color {
+    pub fn pixel(&self, x: usize, y: usize) -> Color {
+        if x < self.columns && y < self.rows { self.texel(x as i32, y as i32).map(|v| v / 255.) } else { CLEAR }
+    }
+
+    pub fn sample(&self, position: [f32; 2]) -> Color {
         let x = position[0] * self.density[0] + self.origin[0] - 0.5;
         let y = position[1] * self.density[1] + self.origin[1] - 0.5;
         if !(x > -1. && y > -1. && x < self.columns as f32 && y < self.rows as f32) {
@@ -239,7 +260,7 @@ impl Shade<'_> {
 
     pub fn sign(&self, key: &mut Vec<u32>) {
         let time = if self.kind == Kind::Noise { self.tick() } else { self.time };
-        key.extend([self.kind as u32, time.to_bits(), self.columns as u32, self.starts.len() as u32, self.passes.len() as u32]);
+        key.extend([self.kind.index(), time.to_bits(), self.columns as u32, self.starts.len() as u32, self.passes.len() as u32]);
         key.extend(self.size.iter().chain(self.arguments.as_flattened()).chain(self.starts).chain(self.passes).map(|v| v.to_bits()));
     }
 
@@ -255,6 +276,7 @@ impl Shade<'_> {
         let blurred = passes::finest(&passes::read(self.passes), self.kind != Kind::Identity);
         match self.kind {
             Kind::Silhouette => silhouette::finest(&self.arguments),
+            Kind::Program(program) => blurred.min(shader_fill::finest(program, self.size, self.moves())),
             _ => blurred,
         }
     }
@@ -313,6 +335,7 @@ impl Shade<'_> {
             Kind::Silhouette => silhouette::draw(content, &self.arguments),
             Kind::Identity => content.pixels.as_flattened().to_vec(),
             Kind::Scatter => self.scatter(content),
+            Kind::Program(program) => shader_fill::effect(program, self, content)?,
         };
         let passes = passes::read(self.passes);
         if passes.is_empty() {

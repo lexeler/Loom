@@ -4,7 +4,7 @@ use gpui::{BgraImage, ImageFrame, RenderImage};
 use safer_ffi::prelude::*;
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
-const MAX_BYTES: usize = 1 << 16;
+const MAX_BYTES: usize = 1 << 22;
 
 fn hash_key(width: u32, bgra: &[u8]) -> u64 {
     let pixels = bgra.as_chunks::<4>().0;
