@@ -12,6 +12,7 @@ struct SceneCamera3D: Equatable {
     var offset = F3(0, 7, 7)
     var smoothing: Float = 0.15
     var ortho = false
+    var shift = SIMD2<Float>(0, 0)
 
     init(_ value: Value? = nil) {
         if case let .record(fields)? = value {
@@ -35,6 +36,9 @@ struct SceneCamera3D: Equatable {
                 position = Scene3DModel.vec(fields["position"], F3(0, 6, 10))
             }
             target = Scene3DModel.vec(fields["target"], F3(0, 0, 0))
+            if case let .list(parts)? = fields["shift"], parts.count == 2 {
+                shift = SIMD2(Scene3DModel.float(parts[0], 0), Scene3DModel.float(parts[1], 0)).clamped(lowerBound: SIMD2(repeating: -4), upperBound: SIMD2(repeating: 4))
+            }
         } else if value?.asString == "ortho" {
             kind = "ortho"
             ortho = true
@@ -44,10 +48,19 @@ struct SceneCamera3D: Equatable {
     }
 
     func projection(distance: Float, aspect: Float, fov: Float) -> M4 {
-        if ortho {
-            return M3D.ortho(halfWidth: size / 2 * aspect, halfHeight: size / 2, near: 0.1, far: distance * 4 + 100)
-        }
-        return M3D.perspective(fovY: fov * .pi / 180, aspect: aspect, near: max(0.05, distance * 0.02), far: distance * 6 + 120)
+        let lens = ortho ? M3D.ortho(halfWidth: size / 2 * aspect, halfHeight: size / 2, near: 0.1, far: distance * 4 + 100)
+            : M3D.perspective(fovY: fov * .pi / 180, aspect: aspect, near: max(0.05, distance * 0.02), far: distance * 6 + 120)
+        guard shift != .zero else { return lens }
+        var shifted = lens
+        shifted.columns.0 = Self.shifted(lens.columns.0, shift)
+        shifted.columns.1 = Self.shifted(lens.columns.1, shift)
+        shifted.columns.2 = Self.shifted(lens.columns.2, shift)
+        shifted.columns.3 = Self.shifted(lens.columns.3, shift)
+        return shifted
+    }
+
+    private static func shifted(_ column: F4, _ shift: SIMD2<Float>) -> F4 {
+        F4(column.x + shift.x * column.w, column.y + shift.y * column.w, column.z, column.w)
     }
 
     static func ray(through point: CGPoint, in size: CGSize, viewProj: M4) -> (origin: F3, direction: F3)? {

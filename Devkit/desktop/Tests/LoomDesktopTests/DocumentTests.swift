@@ -638,5 +638,204 @@ final class DocumentTests: XCTestCase {
             XCTAssertNotNil(budget["measured"] as? [String: Double], name)
         }
     }
+
+    func testContractTestAndRecordOptionRules() throws {
+        let screen = folder.appendingPathComponent("sample.loom").path
+        let contracts = folder.appendingPathComponent("contracts.json").path
+        let prelude = folder.appendingPathComponent("prelude.loom").path
+        let reference = folder.appendingPathComponent("ref.loom").path
+
+        let contractOptions = try Options(["--contract-test", contracts, "--component", "Probe", "--prelude", prelude, "--reference", reference])
+        XCTAssertEqual(contractOptions.contractTest?.path, contracts)
+        XCTAssertEqual(contractOptions.component, "Probe")
+        XCTAssertEqual(contractOptions.prelude?.path, prelude)
+        XCTAssertEqual(contractOptions.reference?.path, reference)
+        XCTAssertNil(contractOptions.screen)
+        XCTAssertFalse(contractOptions.followsSystem)
+
+        let recordOptions = try Options([screen, "--record", "--scenario", "demo", "--width", "320", "--step", "0", "--element", "title", "--anonymize"])
+        XCTAssertTrue(recordOptions.record)
+        XCTAssertEqual(recordOptions.scenario, "demo")
+        XCTAssertEqual(recordOptions.width, 320)
+        XCTAssertEqual(recordOptions.step, 0)
+        XCTAssertEqual(recordOptions.element, "title")
+        XCTAssertTrue(recordOptions.anonymize)
+        XCTAssertFalse(recordOptions.followsSystem)
+
+        XCTAssertThrowsError(try Options(["--contract-test", contracts, screen]))
+        XCTAssertThrowsError(try Options(["--contract-test", contracts, "--scenario", "dark"]))
+        XCTAssertThrowsError(try Options([screen, "--component", "Probe"]))
+        XCTAssertThrowsError(try Options([screen, "--reference", reference]))
+        XCTAssertThrowsError(try Options(["--record"]))
+        XCTAssertThrowsError(try Options([screen, "--record", "--validate"]))
+        XCTAssertThrowsError(try Options([screen, "--record", "--step", "bad"]))
+        XCTAssertThrowsError(try Options([screen, "--step", "0"]))
+        XCTAssertThrowsError(try Options([screen, "--anonymize"]))
+    }
+
+    func testContractTestVerifiesValidBrokenAndReferenceContractsOnDesktop() throws {
+        let contractsJSON = """
+        {
+          "Probe": {
+            "name": "Probe",
+            "family": "test",
+            "version": 1,
+            "summary": "probe",
+            "parameters": ["h = 32"],
+            "events": {"open": [0]},
+            "ids": ["press"],
+            "roles": ["button"],
+            "sizes": {"press": {"height": "h"}},
+            "sample": ""
+          },
+          "Opt": {
+            "family": "test",
+            "version": 1,
+            "summary": "opt",
+            "parameters": [],
+            "events": {"open": [0]},
+            "ids": ["label"],
+            "roles": [],
+            "sample": ""
+          }
+        }
+        """
+        try write("contracts.json", contractsJSON)
+        try write("valid.loom", #"""
+        component Probe(h = 32) {
+            Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") }
+        }
+        component Opt() {
+            Text("Hi").id("label")
+        }
+        """#)
+        try write("broken.loom", #"""
+        component Probe(h = 32) {
+            Text("Open").frame(height: 10).id("press")
+        }
+        """#)
+        let contractsFile = folder.appendingPathComponent("contracts.json")
+        let validPrelude = folder.appendingPathComponent("valid.loom")
+        let brokenPrelude = folder.appendingPathComponent("broken.loom")
+
+        let validOptions = try Options(["--contract-test", contractsFile.path, "--component", "Probe", "--prelude", validPrelude.path])
+        let valid = try DesktopDocumentTests.contractTest(contractsFile, options: validOptions)
+        XCTAssertEqual(valid["passed"] as? Bool, true, "\(valid)")
+        XCTAssertEqual(valid["checked"] as? Int, 1)
+        XCTAssertEqual(valid["events"] as? Int, 1)
+
+        let brokenOptions = try Options(["--contract-test", contractsFile.path, "--component", "Probe", "--prelude", brokenPrelude.path])
+        let broken = try DesktopDocumentTests.contractTest(contractsFile, options: brokenOptions)
+        XCTAssertEqual(broken["passed"] as? Bool, false, "\(broken)")
+        let failureText = String(describing: broken["failures"])
+        XCTAssertTrue(failureText.contains("event missing"), failureText)
+        XCTAssertTrue(failureText.contains("missing role"), failureText)
+        XCTAssertTrue(failureText.contains("measured"), failureText)
+
+        let refOptions = try Options(["--contract-test", contractsFile.path, "--component", "Opt", "--prelude", validPrelude.path, "--reference", validPrelude.path])
+        let compared = try DesktopDocumentTests.contractTest(contractsFile, options: refOptions)
+        XCTAssertEqual(compared["passed"] as? Bool, true, "\(compared)")
+        let conditional = try XCTUnwrap(compared["conditional"] as? [String: [String]])
+        XCTAssertEqual(conditional["Opt"], ["event missing open"])
+
+        let unknownOptions = try Options(["--contract-test", contractsFile.path, "--component", "Missing", "--prelude", validPrelude.path])
+        XCTAssertThrowsError(try DesktopDocumentTests.contractTest(contractsFile, options: unknownOptions))
+    }
+
+    func testRecordCapturesReplaysAnonymizesAndRejectsSensitiveScreens() throws {
+        try write("counter.loom", #"""
+        state count = 0
+        state label = "Start"
+        VStack(spacing: 8) {
+            Text(label).id("label")
+            Text("Count: \(count)").id("count")
+            Button("Increment") {
+                count = count + 1
+                label = "Done"
+            }.id("inc")
+        }.padding(12)
+        """#)
+        try write("counter.mock.json", #"{"scenarios":{"tap":{"actions":[{"tap":"inc"}]}}}"#)
+        let screen = folder.appendingPathComponent("counter.loom")
+
+        let lastOptions = try Options([screen.path, "--record", "--scenario", "tap", "--width", "320"])
+        let last = try DesktopDocumentTests.record(screen, options: lastOptions)
+        XCTAssertGreaterThanOrEqual(last["frames"] as? Int ?? 0, 2)
+        XCTAssertEqual(last["matched"] as? Bool, true, "\(last)")
+        XCTAssertEqual(last["geometryMatched"] as? Bool, true)
+        XCTAssertEqual(last["complete"] as? Bool, true)
+        XCTAssertEqual((last["state"] as? [String: Any])?["count"] as? Int, 1)
+        XCTAssertEqual((last["state"] as? [String: Any])?["label"] as? String, "Done")
+        XCTAssertEqual((last["size"] as? [Double])?.first, 320)
+
+        let firstOptions = try Options([screen.path, "--record", "--scenario", "tap", "--step", "0", "--element", "label"])
+        let first = try DesktopDocumentTests.record(screen, options: firstOptions)
+        XCTAssertEqual(first["step"] as? Int, 0)
+        XCTAssertEqual((first["state"] as? [String: Any])?["count"] as? Int, 0)
+        XCTAssertEqual((first["state"] as? [String: Any])?["label"] as? String, "Start")
+        let firstTree = try XCTUnwrap(first["tree"] as? [[String: Any]])
+        XCTAssertEqual(firstTree.count, 1)
+        XCTAssertEqual(firstTree.first?["id"] as? String, "label")
+
+        let anonOptions = try Options([screen.path, "--record", "--scenario", "tap", "--anonymize"])
+        let anon = try DesktopDocumentTests.record(screen, options: anonOptions)
+        XCTAssertEqual(anon["anonymized"] as? Bool, true)
+        XCTAssertEqual((anon["state"] as? [String: Any])?["label"] as? String, "xxxx")
+        let anonTree = try XCTUnwrap(anon["tree"] as? [[String: Any]])
+        XCTAssertTrue(anonTree.allSatisfy { Set($0.keys).isSubset(of: ["kind", "frame", "depth"]) })
+
+        try write("secret.loom", """
+        meta sensitive = true
+        Text("Secret")
+        """)
+        let secret = folder.appendingPathComponent("secret.loom")
+        let secretOptions = try Options([secret.path, "--record"])
+        XCTAssertThrowsError(try DesktopDocumentTests.record(secret, options: secretOptions)) { error in
+            XCTAssertTrue(String(describing: error).contains("non-sensitive"), "\(error)")
+        }
+    }
+
+    func testRecipesRunThroughRecordAndProfileReportsElements() throws {
+        let recipes = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
+        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+
+        for name in ["chat.recipe.loom", "media.recipe.loom", "profile.recipe.loom"] {
+            let screen = recipes.appendingPathComponent(name)
+            let baseline = try DesktopDocumentTests.record(screen, options: try Options([screen.path, "--record"]))
+            XCTAssertEqual(baseline["frames"] as? Int, 1, name)
+            XCTAssertEqual(baseline["complete"] as? Bool, true, name)
+            XCTAssertEqual(baseline["geometryMatched"] as? Bool, true, name)
+            XCTAssertEqual(baseline["matched"] as? Bool, true, name)
+        }
+
+        let cases: [(screen: String, scenario: String)] = [
+            ("chat.recipe.loom", "reply"),
+            ("media.recipe.loom", "selecting"),
+            ("profile.recipe.loom", "edit"),
+        ]
+        for entry in cases {
+            let screen = recipes.appendingPathComponent(entry.screen)
+            let recordOptions = try Options([screen.path, "--record", "--scenario", entry.scenario])
+            let report = try DesktopDocumentTests.record(screen, options: recordOptions)
+            XCTAssertGreaterThanOrEqual(report["frames"] as? Int ?? 0, 3, entry.screen)
+            XCTAssertEqual(report["complete"] as? Bool, true, entry.screen)
+            XCTAssertFalse((report["tree"] as? [[String: Any]] ?? []).isEmpty, entry.screen)
+            if entry.screen == "profile.recipe.loom" {
+                XCTAssertEqual(report["geometryMatched"] as? Bool, true, entry.screen)
+                XCTAssertEqual(report["matched"] as? Bool, true, entry.screen)
+            }
+        }
+
+        let chat = recipes.appendingPathComponent("chat.recipe.loom")
+        let profile = try DesktopDocumentTests.profile(chat, options: try Options([chat.path, "--profile"]))
+        let summary = profile.summary(top: 5, unavailableReason: "n/a", countUnit: "elements")
+        XCTAssertTrue(summary.contains(" elements ("), summary)
+    }
 }
 #endif

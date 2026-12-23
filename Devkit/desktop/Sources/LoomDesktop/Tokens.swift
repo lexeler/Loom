@@ -167,6 +167,7 @@ extension Painter {
         let failed = Set((s.markers.asList ?? []).compactMap(\.asInt)), selected = field?.element === e ? field?.token : nil
         let accent = palette.ink(.token("accent"), "accent"), red = palette.ink(.token("red"), "red"), text = palette.ink(.token("accentText"), "accentText")
         let chosen = palette.colors["accentSelect"] ?? accent.shaded(0.85), chosenRed = Ink(red.r + 0.1, red.g + 0.1, red.b + 0.1, red.a)
+        let clear = LoomSearchFieldIcons<SearchIcon>.clearImage(themeImage: searchImage, glyph: .glyph(.clear, text)).tinted(text.faded(0.7))
         c.clipping(bounds, Radii()) { clipped in
             var inner = clipped
             inner.t = Affine.translation(Double(origin.x), Double(origin.y)).then(clipped.t)
@@ -174,7 +175,7 @@ extension Painter {
                 let isFailed = failed.contains(token.id), isSelected = token.part == selected
                 inner.fill(token.frame, Radii(Double(token.frame.height) / 2), isSelected ? isFailed ? chosenRed : chosen : isFailed ? red : accent)
                 inner.text(token.label, x: Double(token.text.x), y: Double(token.text.y), width: Double(token.label.size.width), align: .start, tint: text)
-                icon(.clear, inner, token.clear, text.faded(0.7))
+                icon(clear, inner, token.clear)
             }
             input(clipped)
         }

@@ -60,7 +60,24 @@ final class ShaderLanguageTests: XCTestCase {
         let update = ProcessInfo.processInfo.environment["LOOM_UPDATE_SHADER_FIXTURES"] != nil
         if update { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         var expected: Set<String> = []
-        for (name, source) in try Self.builtInCorpus() {
+        let material = ("material_surface", """
+        LOOM_MATERIAL(material_surface) {
+            float3 axis = surface.model * normalize(surface.localNormal);
+            float facing = saturate(dot(surface.normal, surface.view)) + saturate(dot(surface.localNormal, surface.localView));
+            half4 behind = inputs.sample0(surface.screen);
+            float3 tint = surface.color.rgb * 0.5 + surface.local * 0.25 + surface.world * 0.25 + axis * 0.1;
+            return mix(behind, half4(half3(tint * facing + u.camera.xyz * 0.0 + u.light.xyz * u.light.w * 0.0), 1), half(loom_arg(u, 0, 0.5)));
+        }
+        """)
+        let place = ("place_orbit", """
+        float orbit(float i, float t) { return i * 0.7 + t; }
+        LOOM_PLACE(place_orbit) {
+            float a = orbit(instance.index, u.time);
+            float2 center = u.size * 0.5 + float2(cos(a), sin(a)) * u.size.y * 0.4;
+            return float4x4(float4(center, 6.0 + u.args[0].x, a), float4(1, 0.5, 0, 1), float4(0), float4(fract(a), 0, 0, 0));
+        }
+        """)
+        for (name, source) in try Self.builtInCorpus() + [material, place] {
             guard let program = try? LoomShaderLanguage.compile(source, name: name) else { continue }
             let file = dir.appendingPathComponent("\(name).wgsl")
             expected.insert(file.lastPathComponent)
@@ -69,6 +86,31 @@ final class ShaderLanguageTests: XCTestCase {
         }
         let present = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".wgsl") })
         XCTAssertEqual(present, expected)
+    }
+
+    func testPreludeFamiliesShareTheirShadersWithTheDocumentsThatUseThem() throws {
+        let prelude = #"""
+        component Plain() { Text("plain") }
+        //@family glows
+        shader familyGlow """
+        LOOM_FILL(familyGlow) { return half4(half3(loom_arg(u, 0, 0.5)), 1); }
+        """
+        component Glow(level = 0.5) { MetalView("familyGlow", args: [level]).frame(width: 40, height: 40) }
+        """#
+        let using = try LoomCompiler.compile("Glow(level: 0.25)", prelude: prelude, trust: .user)
+        let shaders = LoomShaderCode.shaders(in: using.meta)
+        XCTAssertEqual(shaders.map(\.name), ["familyGlow"])
+        XCTAssertNotNil(shaders.first?.program)
+        let other = try LoomCompiler.compile("Plain()", prelude: prelude, trust: .user)
+        XCTAssertTrue(LoomShaderCode.shaders(in: other.meta).isEmpty)
+        let own = try LoomCompiler.compile(#"""
+        shader familyGlow """
+        LOOM_FILL(familyGlow) { return half4(1, 0, half(loom_arg(u, 0, 0)), 1); }
+        """
+        Glow()
+        """#, prelude: prelude, trust: .user)
+        let replaced = try XCTUnwrap(LoomShaderCode.shaders(in: own.meta).first?.source)
+        XCTAssertNotEqual(replaced, shaders.first?.source)
     }
 
     func testRejectsEverythingOutsideTheSubset() {

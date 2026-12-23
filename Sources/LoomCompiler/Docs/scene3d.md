@@ -47,8 +47,8 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 
 ### Cameras
 
-- Cameras: `.perspective(fov: 50, position: [0, 6, 10], target: [0, 0, 0])`, `.ortho(size: 10, position:, target:)` (`size` is the visible height in world units), `.follow("id", offset: [0, 7, 7], smoothing: 0.15, fov: 45)` (looks at the node with that id from `offset`, easing towards it with a time constant of `smoothing` seconds; `size:` makes it orthographic).
-  World units: y is up, and the default camera looks towards −z.
+- Cameras: `.perspective(fov: 50, position: [0, 6, 10], target: [0, 0, 0])`, `.ortho(size: 10, position:, target:)` (`size`: visible height), `.follow("id", offset: [0, 7, 7], smoothing: 0.15, fov: 45)` (looks at that node from `offset`, eased with time constant `smoothing` s; `size:` makes it orthographic).
+  y is up; the default camera looks along −z. `shift: [x, y]`, a lens shift, moves the picture by that share of half the view, at most 4.
 
 ### Mesh
 
@@ -58,7 +58,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 
 ### Light
 
-- `Light(.ambient, color:, intensity: 0.4)`, `Light(.directional, color:, intensity: 1, direction: [x, y, z], shadow: true)` (the first one casts the scene's shadow map), `Light(.point, color:, intensity:, range: 8).position(…)` (at most 4). A scene without lights gets a soft ambient light and a sun with shadows.
+- `Light(.ambient, color:, intensity: 0.4)`, `Light(.directional, color:, intensity: 1, direction: [x, y, z], shadow: true)` (the first one casts the scene's shadow map), `Light(.point, color:, intensity:, range: 8).position(…)` (at most 4) A scene without lights gets a soft ambient light and a sun with shadows.
 
 ### Voxels
 
@@ -111,7 +111,7 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
 
 - Motion: state drives every value, so a node moves when its state changes, and `.animation(seconds)` on it tweens position, rotation and scale to the new value (eased in and out) instead of jumping.
   `.animation(duration:, curve: "linear")`, the named curves, `cubicBezier` and springs time it like in 2D. A new value mid-tween starts from where the node is; a linear leg that arrives as the last one ended continues at the same speed.
-  `.move([vx, vy, vz], wrap: [lo, hi])` moves a node at a constant velocity on the scene clock, wrapping each moving axis into `[lo, hi]`, with no work in the document: its position at scene time `t` is `position + velocity · t`. `.spin([x, y, z])` turns it in degrees per second.
+  `.move([vx, vy, vz], wrap: [lo, hi])` moves a node at a constant velocity on the scene clock, wrapping each moving axis into `[lo, hi]`, with no document work: at scene time `t` it is at `position + velocity · t`. `.spin([x, y, z])` turns it in degrees per second.
 - Handlers: `on tick(dt)` runs every frame while the scene is visible (at most 30 times per second in untrusted documents and 60 in user documents; `dt` in seconds); `on key(code, down)` as in Physics (`"left"`, `"right"`, `"up"`, `"down"`, `"space"`, letters; with one parameter only key downs);
   `on tap3d(id, x, y, z)` for a click on a node (its id or its nearest ancestor's, and the world point) or on the ground `y = 0` (`id` `""`). It runs on release, when the pointer moved at most 4 points; a longer drag goes to the scene's `.onDrag` and never taps, and control or right clicks don't tap. Clicks on interactive views above the scene go to them. A click focuses the scene for keys.
   `on hover3d(id, x, y, z)` runs only when the node under the pointer changes (`""` off nodes, over views or on exit); `.hoverable(false)` skips a node.

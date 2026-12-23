@@ -172,6 +172,9 @@ public enum LoomCompiler {
                     file.components.merge(prelude.components) { local, _ in local }
                 }
             }
+            for shader in prelude.shaders where !file.shaders.contains(where: { $0.name == shader.name }) {
+                file.shaders.append(shader)
+            }
             if !prelude.types.isEmpty {
                 preludeTypesOnly = file.types.isEmpty
                 file.types.merge(prelude.types) { local, _ in local }

@@ -96,13 +96,23 @@ do {
     }
     if options.profile, let screen = options.screen {
         let report = try DesktopDocumentTests.profile(screen, options: options)
-        print(report.summary(top: options.top ?? 15, unavailableReason: "hardware instruction counters are only available on macOS"))
+        print(report.summary(top: options.top ?? 15, unavailableReason: "hardware instruction counters are only available on macOS", countUnit: "elements"))
         exit(0)
     }
     if options.budget, let screen = options.screen {
         let report = try DesktopDocumentTests.budget(screen, options: options)
         print(try DesktopDocumentTests.jsonString(report))
         exit(report["passed"] as? Bool == true ? 0 : 1)
+    }
+    if let contracts = options.contractTest {
+        let report = try DesktopDocumentTests.contractTest(contracts, options: options)
+        print(try DesktopDocumentTests.jsonString(report))
+        exit(report["passed"] as? Bool == true ? 0 : 1)
+    }
+    if options.record, let screen = options.screen {
+        let report = try DesktopDocumentTests.record(screen, options: options)
+        print(try DesktopDocumentTests.jsonString(report))
+        exit(0)
     }
     #endif
     #if os(macOS)

@@ -110,6 +110,91 @@ final class DecodeOptimizationTests: XCTestCase {
         XCTAssertEqual(decoded.nodes[Int(root)].children.first, 4999)
     }
 
+    private func document(_ lists: [[Prop]]) -> Document {
+        Document(nodes: [Node(kind: .vstack, children: lists.indices.map { Int32($0 + 1) })] + lists.map { Node(kind: .rect, props: $0) }, root: 0)
+    }
+
+    private func arrays(_ document: Document) -> Int {
+        var kept: [[Prop]] = []
+        for node in document.nodes where !node.props.isEmpty {
+            let isKept = kept.contains { known in
+                let a = known[...], b = node.props[...]
+                return a.span.isIdentical(to: b.span)
+            }
+            if !isKept { kept.append(node.props) }
+        }
+        return kept.count
+    }
+
+    func testEqualListsShareOneArrayAndDifferentOnesKeepTheirValues() throws {
+        let shape = LoomRecord(["bold": .bool(true), "size": .int(12)])
+        let values: [Value] = [.null, .bool(false), .int(7), .int(-7_000_000_000), .int(.max), .double(1.5), .string("a"), .string("b"), .list([]), .list([.int(1), .null]),
+                               .list([.list([.int(2)]), .string("a")]), .record(shape), .list([.record(shape), .record(LoomRecord(["bold": .null, "size": .int(12)]))])]
+        let begin = (0..<6).map { Prop(.width, .constant(.int($0))) }
+        var lists: [[Prop]] = [begin, begin + begin]
+        for value in values { lists += [[Prop(.height, .constant(value))], begin + [Prop(.height, .constant(value))], [Prop(.height, .constant(value)), Prop(.width, .constant(.int(3)))]] }
+        lists += (0..<40).map { [Prop(.text, .constant(.string("row \($0)")))] }
+        lists += (0..<40).map { [Prop(.width, .constant(.int(70 + $0))), Prop(.height, .constant(.int(3))), Prop(.cornerRadius, .constant(.int(2)))] }
+        let source = document((0..<1_500).map { lists[($0 &* 31) % lists.count] } + [[]])
+        for version in UInt16(4)...Document.formatVersion {
+            let data = source.encoded(formatVersion: version), decoded = try Document(data: data)
+            XCTAssertEqual(decoded, source)
+            XCTAssertEqual(decoded.encoded(formatVersion: version), data)
+            XCTAssertEqual(arrays(decoded), lists.count)
+        }
+    }
+
+    private func recalled(_ lists: [[UInt8]], nodes: Int) -> [Bool] {
+        var reader = Reader(lists.flatMap { $0 }, limits: DecodeLimits()), pool = PropListPool(nodes: nodes), start = 0
+        return lists.map { list in
+            let beginning = pool.beginning(reader.bytes, from: start, count: 3), budget = reader.remainingValues, own = [Prop(.width, .constant(.int(Int(list[4]))))]
+            defer { start += list.count }
+            if let known = pool.recall(&reader, from: start, beginning: beginning) {
+                XCTAssertEqual(known, own)
+                XCTAssertEqual(reader.pos, start + list.count)
+                XCTAssertEqual(reader.remainingValues, budget - 3)
+                return true
+            }
+            var props = own
+            pool.share(reader.bytes, from: start, to: start + list.count, beginning: beginning, constantValues: 3, &props)
+            XCTAssertEqual(props, own)
+            return false
+        }
+    }
+
+    func testTheTwoNewestListsThatBeginAlikeAreFoundBeforeTheyAreDecoded() {
+        func list(_ own: UInt8, equal: Int = 8) -> [UInt8] { [3, 10, 0, 3, own] + [UInt8](repeating: 1, count: equal) }
+        XCTAssertEqual(recalled([8, 10, 12, 10, 14, 10, 12].map { list($0) }, nodes: 7), [false, false, false, true, false, true, false])
+        XCTAssertEqual(recalled([8, 10, 8].map { list($0, equal: 2_000) }, nodes: 3), [false, false, true])
+        XCTAssertEqual(recalled([8, 10, 8].map { list($0, equal: 2_100) }, nodes: 3), [false, false, false])
+        XCTAssertEqual(recalled([8, 10, 8, 10, 8, 10].map { list($0, equal: 1_000) }, nodes: 6), [false, false, true, true, true, true])
+        XCTAssertEqual(recalled((0..<20).map { list($0) } + [list(19)], nodes: 1), [Bool](repeating: false, count: 20) + [true])
+    }
+
+    func testAKnownListThatDoesNotFitTheBudgetFailsWhereAnUnknownOneDoes() throws {
+        let list = [Prop(.width, .constant(.list(Array(repeating: .int(1), count: 1_000))))]
+        let known = Array(repeating: list, count: LoomRuntimeLimits.valueNodes / 1_001)
+        XCTAssertNoThrow(try Document(data: document(known).encoded(formatVersion: 4)))
+        var offsets: [Int?] = []
+        for last in [list, list + list] {
+            XCTAssertThrowsError(try Document(data: document(known + [last]).encoded(formatVersion: 4))) { error in
+                XCTAssertEqual((error as? DecodeError)?.message, "too many constant values")
+                offsets.append((error as? DecodeError)?.offset)
+            }
+        }
+        XCTAssertEqual(offsets.count, 2)
+        XCTAssertEqual(offsets.first, offsets.last)
+    }
+
+    func testAFileThatEndsInsideAKnownListIsRefused() throws {
+        let list = [Prop(.width, .constant(.int(300))), Prop(.height, .constant(.double(1.5))), Prop(.cornerRadius, .constant(.list([.int(70_000), .string("a")]))), Prop(.text, .constant(.string("row")))]
+        let data = document(Array(repeating: list, count: 3)).encoded(formatVersion: 4)
+        XCTAssertNoThrow(try Document(data: data))
+        for length in data.count - 60 ..< data.count {
+            XCTAssertThrowsError(try Document(data: data.prefix(length))) { XCTAssertEqual(($0 as? DecodeError)?.message, "unexpected end", "\(length)") }
+        }
+    }
+
     func testNodeChildrenKeepElementsAcrossRunAndListForms() throws {
         var run = NodeChildren([4, 5, 6])
         let list = NodeChildren([4, 9, 6])

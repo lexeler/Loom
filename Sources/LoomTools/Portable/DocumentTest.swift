@@ -56,6 +56,11 @@ import LoomCompiler
         }
     }
 
+    public func disableTimers(on runtime: LoomRuntime) {
+        runtime.developerTimerClock = { _, _, _ in nil }
+        runtime.developerAwaitClock = { _, _ in nil }
+    }
+
     public func record(_ event: String, _ arguments: [Value]) {
         events.append(.init(name: event, arguments: arguments))
     }

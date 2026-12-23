@@ -267,12 +267,26 @@ final class TextBlock {
     func isRightToLeft(_ line: Int) -> Bool { rightToLeft.indices.contains(line) && rightToLeft[line] }
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+        (0..<lines).flatMap { rects($0, from, to, at: origin($0)) }
+    }
+
+    private func rects(_ line: Int, _ from: Int, _ to: Int, at: CGPoint) -> [CGRect] {
+        let last = end(line)
+        let a = max(from, start(line)), b = min(to, last)
+        guard a < b else { return [] }
+        guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: at)] }
+        return extents(line, a..<b).map { rect(line, $0, at: at) }
+    }
+
+    func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {
         (0..<lines).flatMap { line -> [CGRect] in
-            let last = end(line)
-            let a = max(from, start(line)), b = min(to, last)
-            guard a < b else { return [] }
-            guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: origin(line))] }
-            return extents(line, a..<b).map { rect(line, $0, at: origin(line)) }
+            let at = origin(line), last = end(line)
+            let band = LoomSelectionShapeModel.band(baseline: at.y + CGFloat(baselines[line]), lineHeight: lineHeight, metrics: lineMetrics[line])
+            var parts = rects(line, range.lowerBound, range.upperBound, at: at)
+            if parts.isEmpty, range.lowerBound <= last, range.upperBound > last, start(line + 1) > last {
+                parts = [CGRect(x: at.x + CGFloat(x(line, last)), y: 0, width: 0, height: 0)]
+            }
+            return parts.map { CGRect(x: $0.minX, y: band.y, width: $0.width, height: band.height) }
         }
     }
 
@@ -513,7 +527,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func piece(_ letter: LoomTextMorph.Letter, of block: TextBlock) -> LoomTextPiece {
-        piece(of: block, from: letter.units.lowerBound, to: letter.units.upperBound, token: false) { UInt32(letter.bytes.lowerBound)..<UInt32(letter.bytes.upperBound) }
+        piece(letter.bytes, units: letter.units, of: block)
+    }
+
+    func piece(_ bytes: Range<Int>, units: Range<Int>, of block: TextBlock) -> LoomTextPiece {
+        piece(of: block, from: units.lowerBound, to: units.upperBound, token: false) { UInt32(bytes.lowerBound)..<UInt32(bytes.upperBound) }
     }
 
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {
@@ -631,7 +649,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
         guard let laid = laid(spans, style: s, maxWidth: maxWidth, lineLimit: lineLimit) else { return (.zero, 0) }
-        return (laid.block.size, laid.block.lines)
+        guard let block = laid.block as? TextBlock, block.quotes.isEmpty, let width = block.widths.max() else { return (laid.block.size, laid.block.lines) }
+        return (CGSize(width: min(width, Double(maxWidth)), height: block.size.height), block.lines)
     }
 
     func richPlaced(_ spans: Value, style: FontSpec = .init(), ink: Ink, width: Double, lines: Int) -> Placed {
@@ -806,7 +825,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let width = maxWidth.isFinite ? maxWidth : 200
             return CGSize(width: width, height: min(tokens(element, width: width).height, TokenList.tallest))
         case .textField where s.lineLimit > 1 || Field.wrapsPlaceholder(element):
-            let width = maxWidth.isFinite ? maxWidth : 200, inner = width - Field.inset(element) - 8
+            let width = maxWidth.isFinite ? maxWidth : 200, inner = width + s.padding.horizontal - Field.inset(element) - Field.edge(element)
             let field = Field.block(element, self, width: inner)
             var lines = min(field.lines, max(1, s.lineLimit))
             if Field.wrapsPlaceholder(element) { lines = max(lines, Field.block(element, self, width: inner, text: "").lines) }

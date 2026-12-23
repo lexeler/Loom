@@ -44,13 +44,6 @@ struct Radii: Equatable {
         return r
     }
 
-    func turned(_ t: Affine) -> Radii {
-        var r = self
-        if t.a < 0 { (r.tl, r.tr, r.br, r.bl) = (r.tr, r.tl, r.bl, r.br) }
-        if t.d < 0 { (r.tl, r.tr, r.br, r.bl) = (r.bl, r.br, r.tr, r.tl) }
-        return r
-    }
-
     var isZero: Bool { tl == 0 && tr == 0 && br == 0 && bl == 0 }
 }
 
@@ -95,6 +88,13 @@ struct Canvas {
         var canvas = self
         canvas.t = Affine.translation(x, y).then(t)
         canvas.alpha *= opacity
+        return canvas
+    }
+
+    func posed(_ pose: LoomContentPose, around center: CGPoint) -> Canvas {
+        var canvas = moved(0, pose.offset, opacity: pose.opacity)
+        let x = Double(center.x), y = Double(center.y)
+        canvas.t = Affine.translation(-x, -y).then(.scale(pose.scale, pose.scale)).then(.translation(x, y)).then(canvas.t)
         return canvas
     }
 
@@ -330,6 +330,42 @@ struct Canvas {
         }
     }
 
+    func fill(selection rects: [CGRect], radius: Double, _ ink: Ink) {
+        guard alpha > 0, ink.a > 0 else { return }
+        let segments = LoomSelectionShapeModel.segments(rects, radius: CGFloat(radius))
+        guard !segments.isEmpty else { return }
+        loom_path_begin()
+        var current = CGPoint.zero
+        for segment in segments {
+            switch segment {
+            case let .move(point):
+                move(Double(point.x), Double(point.y))
+                current = point
+            case let .line(point):
+                line(Double(point.x), Double(point.y))
+                current = point
+            case let .arc(corner, next, r):
+                let dx1 = Double(corner.x - current.x), dy1 = Double(corner.y - current.y), l1 = hypot(dx1, dy1)
+                let dx2 = Double(next.x - corner.x), dy2 = Double(next.y - corner.y), l2 = hypot(dx2, dy2)
+                guard l1 > 1e-6, l2 > 1e-6 else {
+                    line(Double(corner.x), Double(corner.y))
+                    current = corner
+                    continue
+                }
+                let ux1 = dx1 / l1, uy1 = dy1 / l1, ux2 = dx2 / l2, uy2 = dy2 / l2
+                let radius = Double(r), k = Self.arc
+                let sx = Double(corner.x) - ux1 * radius, sy = Double(corner.y) - uy1 * radius
+                let ex = Double(corner.x) + ux2 * radius, ey = Double(corner.y) + uy2 * radius
+                line(sx, sy)
+                cubic(sx + ux1 * radius * k, sy + uy1 * radius * k, ex - ux2 * radius * k, ey - uy2 * radius * k, ex, ey)
+                current = CGPoint(x: ex, y: ey)
+            case .close:
+                loom_path_close()
+            }
+        }
+        loom_path_fill(ink.faded(alpha).packed, false)
+    }
+
     private func fill(block rects: [CGRect], _ ink: Ink) {
         guard rects.count > 1 else { return rects.forEach { fill($0, Radii(Double($0.height / 2)), ink) } }
         guard ink.a * alpha > 0 else { return }
@@ -469,7 +505,13 @@ struct Canvas {
 
     func shadow(_ rect: CGRect, _ radii: Radii, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
         guard ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
-        let r = t.bounds(rect), k = t.magnitude, c = radii.turned(t).map { $0 * k }
+        guard t.isStraight else {
+            loom_blur_begin()
+            moved(dx, dy, opacity: 1).fill(rect, radii, ink)
+            _ = loom_blur_end(Float(blur * t.magnitude))
+            return
+        }
+        let r = t.bounds(rect), k = t.magnitude, c = radii.map { $0 * k }
         if radii.isSmooth { loom_smooth_corners(true) }
         loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
                     Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)

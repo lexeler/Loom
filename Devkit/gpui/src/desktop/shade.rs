@@ -233,13 +233,22 @@ impl Shade<'_> {
         number(self.arguments[index][0], fallback)
     }
 
+    fn tick(&self) -> f32 {
+        (self.time * 24.).floor()
+    }
+
     pub fn sign(&self, key: &mut Vec<u32>) {
-        key.extend([self.kind as u32, self.time.to_bits(), self.columns as u32, self.starts.len() as u32, self.passes.len() as u32]);
+        let time = if self.kind == Kind::Noise { self.tick() } else { self.time };
+        key.extend([self.kind as u32, time.to_bits(), self.columns as u32, self.starts.len() as u32, self.passes.len() as u32]);
         key.extend(self.size.iter().chain(self.arguments.as_flattened()).chain(self.starts).chain(self.passes).map(|v| v.to_bits()));
     }
 
     pub fn moves(&self) -> bool {
         self.time != 0.
+    }
+
+    pub fn moves_in_steps(&self) -> bool {
+        self.moves() && self.kind == Kind::Noise
     }
 
     pub fn finest(&self) -> f32 {
@@ -269,7 +278,7 @@ impl Shade<'_> {
             }
             Kind::Shimmer => self.shimmer(content),
             Kind::Noise => {
-                let (amount, tick) = (self.number(0, 0.08).clamp(0., 1.), (self.time * 24.).floor());
+                let (amount, tick) = (self.number(0, 0.08).clamp(0., 1.), self.tick());
                 content.each(|position, color| {
                     let [x, y]: [f32; 2] = from_fn(|i| floor(position[i] * content.density[i]) + tick);
                     let grain = (random(x, y) - 0.5) * amount * color[3];
@@ -417,28 +426,85 @@ impl Shade<'_> {
         let (step, coarse, fine) = (self.number(1, 0.08), positive(self.arguments[2][0], 2.), positive(self.arguments[2][1], 4.));
         let cell: [f32; 2] = from_fn(|i| self.size[i] / grid[i]);
         let rows = self.starts.len().checked_div(self.columns).unwrap_or(0);
-        content.each(|position, color| {
-            let index: [f32; 2] = from_fn(|i| floor(position[i] / cell[i]).max(0.).min(grid[i] - 1.));
-            let start = if rows > 0 {
-                let at = |i: usize, count: usize| (((index[i] + 0.5) / grid[i] * count as f32) as usize).min(count - 1);
-                self.starts[at(1, rows) * self.columns + at(0, self.columns)]
-            } else {
-                0.
-            };
-            let stage = (self.time - start) / step;
+        let width = content.columns;
+        let point = |index: usize, axis: usize| (index as f32 + 0.5 - content.origin[axis]) / content.density[axis];
+        let mut out = vec![0; content.pixels.len() * 4];
+        let pixels = out.as_chunks_mut::<4>().0;
+        let clamp = |[r, g, b, a]: [u8; 4]| [r.min(a), g.min(a), b.min(a), a];
+        let reveal = |line: &mut [[u8; 4]], start: usize| {
+            for (pixel, &source) in line.iter_mut().zip(&content.pixels[start..]) {
+                *pixel = clamp(source);
+            }
+        };
+        let at = |v: f32, i: usize, count: usize| {
+            let index = floor(v / cell[i]).max(0.).min(grid[i] - 1.);
+            (((index + 0.5) / grid[i] * count as f32) as usize).min(count - 1)
+        };
+        let stage = self.time / step;
+        let mut runs = Vec::new();
+        if rows == 0 {
             if stage < 0. {
-                return CLEAR;
+                return out;
             }
             if stage >= 2. {
-                return color;
+                reveal(pixels, 0);
+                return out;
             }
-            let parts = if stage < 1. { coarse } else { fine };
-            content.sample(from_fn(|i| {
-                let block = cell[i] / parts;
-                let shift = self.arguments[3][i] * block;
-                (floor((position[i] - shift) / block) + 0.5) * block + shift
-            }))
-        })
+            runs.push((0, width, 0));
+        } else {
+            let mut from = 0;
+            let mut column = at(point(0, 0), 0, self.columns);
+            for x in 1..width {
+                let next = at(point(x, 0), 0, self.columns);
+                if next != column {
+                    runs.push((from, x, column));
+                    from = x;
+                    column = next;
+                }
+            }
+            runs.push((from, width, column));
+        }
+        let center = |v: f32, i: usize, parts: f32| {
+            let block = cell[i] / parts;
+            let shift = self.arguments[3][i] * block;
+            (floor((v - shift) / block) + 0.5) * block + shift
+        };
+        let mut centers: [Option<Vec<f32>>; 2] = [None, None];
+        let mut previous: Option<(usize, [u32; 2])> = None;
+        for y in 0..content.rows {
+            let py = point(y, 1);
+            let row = if rows == 0 { 0 } else { at(py, 1, rows) };
+            let cy = [coarse, fine].map(|parts| center(py, 1, parts));
+            for &(from, to, column) in &runs {
+                let stage = if rows == 0 { stage } else { (self.time - self.starts[row * self.columns + column]) / step };
+                if stage < 0. {
+                    continue;
+                }
+                let start = y * width + from;
+                let end = y * width + to;
+                if stage >= 2. {
+                    reveal(&mut pixels[start..end], start);
+                    continue;
+                }
+                let kind = if stage < 1. { 0 } else { 1 };
+                if let Some((last, ys)) = previous && last == row && ys[kind] == cy[kind].to_bits() {
+                    pixels.copy_within(start - width..end - width, start);
+                } else {
+                    let xs = centers[kind].get_or_insert_with(|| {
+                        let parts = [coarse, fine][kind];
+                        (0..width).map(|x| center(point(x, 0), 0, parts)).collect()
+                    });
+                    let mut offset = start;
+                    for span in xs[from..to].chunk_by(|a, b| a.to_bits() == b.to_bits()) {
+                        let sample = content.sample([span[0], cy[kind]]).map(|v| (v * 255. + 0.5) as u8);
+                        pixels[offset..offset + span.len()].fill(clamp(sample));
+                        offset += span.len();
+                    }
+                }
+            }
+            previous = Some((row, cy.map(f32::to_bits)));
+        }
+        out
     }
 
     fn scatter(&self, content: &Content<'_>) -> Vec<u8> {

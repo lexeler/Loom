@@ -36,7 +36,7 @@ The parser tracks function and handler names in separate sets while reading decl
 
 A compiled document is small (a typical settings screen is about 2 KB) and decodes in microseconds. The decoded form is compact as well: runs of consecutive child indices are stored as a range, identical property lists are shared across the document, and ASCII string tables skip re-validation. Decoding is bounded and validated; see [security.md](security.md).
 
-When at least eight property lists repeat in a document of 256 nodes or more, the decoder starts reusing recently validated property lists up to 128 bytes long. A hit compares the whole encoded list and charges its constant values to the document budget.
+Before it decodes a property list, the decoder compares its bytes with the two newest lists that begin like it. A hit compares the whole encoded list and charges its constant values to the document budget. Other lists are decoded, and equal ones still share one array. When comparisons have failed for 2 KB more than they saved, the decoder stops looking.
 
 Document JSON parsing scans a contiguous byte array within its 64 KiB input limit. Host UTF-8 decoding keeps the string view and accepts its existing caller-defined limit.
 

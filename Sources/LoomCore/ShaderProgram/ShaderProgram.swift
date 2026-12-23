@@ -67,9 +67,9 @@ public enum LoomShaderLimits {
 }
 
 public enum LoomShaderKind: String, CaseIterable, Sendable {
-    case color, distortion, layer, fill, instance, material
+    case color, distortion, layer, fill, instance, material, place
 
-    public var returnType: LoomShaderType { self == .distortion ? .float2 : .float4 }
+    public var returnType: LoomShaderType { self == .distortion ? .float2 : self == .place ? .matrix(4) : .float4 }
     public var macro: String {
         switch self {
         case .color: "COLOR_EFFECT"
@@ -78,6 +78,7 @@ public enum LoomShaderKind: String, CaseIterable, Sendable {
         case .fill: "FILL"
         case .instance: "INSTANCE"
         case .material: "MATERIAL"
+        case .place: "PLACE"
         }
     }
 }
@@ -87,24 +88,27 @@ public enum LoomShaderInput: Int, CaseIterable, Sendable {
     case instanceUV, instanceCellUV, instanceOpacity, instanceCell, instanceIndex, instanceArgs, instanceCellRect, instanceCellBox
     case surfaceWorld, surfaceNormal, surfaceColor, surfaceView, surfaceScreen
     case camera, light, viewport
+    case surfaceLocal, surfaceLocalNormal, surfaceLocalView, surfaceModel
 
     public var type: LoomShaderType {
         switch self {
         case .position, .size, .targetSize, .instanceUV, .instanceCellUV, .surfaceScreen, .viewport: .float2
         case .time, .scale, .instanceOpacity, .instanceCell, .instanceIndex: .float
+        case .surfaceModel: .matrix(3)
         case .color, .instanceArgs, .instanceCellRect, .instanceCellBox, .surfaceColor, .camera, .light: .float4
-        case .surfaceWorld, .surfaceNormal, .surfaceView: .float3
+        case .surfaceWorld, .surfaceNormal, .surfaceView, .surfaceLocal, .surfaceLocalNormal, .surfaceLocalView: .float3
         }
     }
 
     public func available(in kind: LoomShaderKind) -> Bool {
         switch self {
-        case .position: kind != .material
+        case .position: kind != .material && kind != .place
         case .color: kind == .color
         case .size, .targetSize: kind != .material
         case .time, .scale: true
-        case .instanceUV, .instanceCellUV, .instanceOpacity, .instanceCell, .instanceIndex, .instanceArgs, .instanceCellRect, .instanceCellBox: kind == .instance
-        case .surfaceWorld, .surfaceNormal, .surfaceColor, .surfaceView, .surfaceScreen, .camera, .light, .viewport: kind == .material
+        case .instanceUV, .instanceCellUV: kind == .instance
+        case .instanceOpacity, .instanceCell, .instanceIndex, .instanceArgs, .instanceCellRect, .instanceCellBox: kind == .instance || kind == .place
+        case .surfaceWorld, .surfaceNormal, .surfaceColor, .surfaceView, .surfaceScreen, .camera, .light, .viewport, .surfaceLocal, .surfaceLocalNormal, .surfaceLocalView, .surfaceModel: kind == .material
         }
     }
 }
@@ -114,9 +118,9 @@ public enum LoomShaderImage: Int, CaseIterable, Sendable {
 
     public func available(in kind: LoomShaderKind) -> Bool {
         switch self {
-        case .input0, .input1: true
+        case .input0, .input1: kind != .place
         case .layer: kind == .layer
-        case .source: kind != .material && kind != .instance
+        case .source: kind != .material && kind != .instance && kind != .place
         }
     }
 }
