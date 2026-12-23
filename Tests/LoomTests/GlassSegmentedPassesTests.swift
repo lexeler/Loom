@@ -73,6 +73,15 @@ final class GlassSegmentedPassesTests: XCTestCase {
         XCTAssertEqual(offscreen(try passes(control())).first, false)
     }
 
+    func testAZoomedControlKeepsTheEdgeOfItsDisplay() throws {
+        for scale in [1.0, 2, 3] {
+            let plan = { zoom in try XCTUnwrap(self.control().plan(canvas: [320, 100], scale: scale, zoom: zoom, gamma: 2.2)).plan.root }
+            var expected = try plan(1)
+            expected.scale = scale * 1.5
+            XCTAssertEqual(try plan(1.5), expected)
+        }
+    }
+
     func testDisplacementIsMeasuredInPixels() throws {
         let control = control()
         guard case let .displacement(displacement)? = try passes(control).platter.first else { return XCTFail("A lifted lens displaces the platter") }

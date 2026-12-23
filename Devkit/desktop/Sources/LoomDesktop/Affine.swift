@@ -57,6 +57,13 @@ struct Affine: Equatable {
     var isMirrored: Bool { a * d < b * c }
     var magnitude: Double { abs(a * d - b * c).squareRoot() }
 
+    var zoom: Double? {
+        guard a > 1e-3, abs(a - d) < 1e-6, abs(b) < 1e-6, abs(c) < 1e-6 else { return nil }
+        return abs(a - 1) < 1e-6 ? 1 : a
+    }
+
+    func unzoomed(_ zoom: Double) -> Affine { zoom == 1 ? self : then(.scale(1 / zoom, 1 / zoom)) }
+
     func line(_ x: Double, _ y: Double, width: Double, rise: Double) -> (x: Double, y: Double, scale: Double) {
         let across = hypot(a, b), down = hypot(c, d)
         guard isMirrored || abs(across - down) > 1e-9 * max(across, down) else {

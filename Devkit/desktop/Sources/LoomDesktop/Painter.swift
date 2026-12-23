@@ -513,7 +513,6 @@ final class Painter {
         if let scale = moving?.scale, scale != 1 { c.t = Self.scaled(scale, e, frame).then(c.t) }
         if let press = presses.current(e, at: time) {
             c.t = Self.scaled(press.scale, e, frame).then(c.t)
-            c.pressFactor *= press.scale
             if press.isMoving { again(1.0 / 60) }
         }
         if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
@@ -668,7 +667,9 @@ final class Painter {
             }
         }
         if !leaf, e.kind != .scene3D {
-            if look.groups, glass.enabled { group(e, c) }
+            if look.groups, glass.enabled {
+                if look.clips { c.clipping(bounds, radii) { group(e, $0) } } else { group(e, c) }
+            }
             let scrolls = e.kind.isScroll
             if e.isPager, e.pagerOffset == 0 { e.pagerKeep = -1 }
             if e.kind == .hscroll {

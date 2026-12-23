@@ -39,6 +39,23 @@ final class GlassSceneLayoutTests: XCTestCase {
         XCTAssertEqual(lens.frame.minY, 80 - CGFloat(plan.core.canvas[1]))
     }
 
+    func testAZoomedSceneKeepsItsRecipeAndTheScaleOfTheDisplayChoosesIt() throws {
+        for scale in [1.0, 2, 3] {
+            var layout = GlassSceneLayout(look: MetalGlassLook(), spacing: 8, single: true)
+            layout.add(CGRect(x: 120, y: 80, width: 160, height: 90), radius: 22)
+            let rest = try XCTUnwrap(layout.plan(size: size, scale: scale, gamma: 2.2, pressScale: 1, members: 0)).core
+            for zoom in [0.5, 1.25, 2] {
+                let zoomed = try XCTUnwrap(layout.plan(size: size, scale: scale, gamma: 2.2, zoom: zoom, pressScale: 1, members: 0)).core
+                var expected = rest.root
+                expected.scale = scale * zoom
+                XCTAssertEqual(zoomed.root, expected)
+                XCTAssertEqual(zoomed.rootPixels, [Int(520 * scale * zoom), Int(340 * scale * zoom)])
+                XCTAssertEqual(Double(zoomed.width), Double(rest.width) * zoom, accuracy: 3)
+                XCTAssertEqual(zoomed.pyramid.radiusL0, rest.pyramid.radiusL0 * zoom, accuracy: 1e-9)
+            }
+        }
+    }
+
     func testGroupUsesTheSmallestMemberForRefractionAndTheUnionForTheField() throws {
         var look = MetalGlassLook()
         look.dark = true

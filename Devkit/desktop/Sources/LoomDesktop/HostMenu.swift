@@ -967,13 +967,13 @@ extension Painter {
 
 extension Painter {
     private func glassPanel(_ level: HostMenu.Level, over root: Element, on canvas: Canvas) -> Bool {
-        guard glass.enabled, Self.isShift(canvas.t) else { return false }
+        guard glass.enabled, let zoom = canvas.t.zoom else { return false }
         let dark = palette.isDark, frame = level.frame, radii = Radii(HostMenu.corner).clamped(frame.size)
         var look = GlassLook()
         look.dark = dark
         look.keyWindow = glass.keyWindow()
         look.radius = CGFloat(radii.tl)
-        guard glass.glass([GlassMember(element: root, rect: canvas.t.bounds(frame), look: look)], id: ObjectIdentifier(level.panel), spacing: nil, opacity: canvas.alpha) else { return false }
+        guard glass.glass([GlassMember(element: root, rect: canvas.t.unzoomed(zoom).bounds(frame), look: look)], id: ObjectIdentifier(level.panel), spacing: nil, zoom: zoom, opacity: canvas.alpha) else { return false }
         canvas.fill(frame, radii, palette.ink(.token("background"), "background").opaque(0.35), border: 1, borderInk: Ink(1, 1, 1, dark ? 0.1 : 0.5))
         canvas.fill(frame.insetBy(dx: -0.5, dy: -0.5), Radii(radii.tl + 0.5), nil, border: 0.5, borderInk: Ink(0, 0, 0, dark ? 0.85 : 0.2))
         return true
