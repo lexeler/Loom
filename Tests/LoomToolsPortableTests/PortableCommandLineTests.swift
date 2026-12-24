@@ -59,6 +59,46 @@ final class PortableCommandLineTests: XCTestCase {
         XCTAssertTrue(duplicate.stderr.contains("already exists"))
     }
 
+    func testShadersTurnsMetalFunctionsIntoBlocksOfADocument() throws {
+        let folder = try makeDirectory()
+        let metal = """
+        #include "LoomShaderHeader.metal"
+        static float half_of(float x) { return x * 0.5; }
+        LOOM_FILL(good) { return half4(half_of(position.x)); }
+        LOOM_FILL(bad) { while (true) {} return half4(0); }
+        """
+        try Data(metal.utf8).write(to: folder.appendingPathComponent("card.metal"))
+        func run(_ words: String...) -> LoomPortableCommandLine.Result {
+            LoomPortableCommandLine.run(["loomc", "shaders"] + words, currentDirectory: folder)
+        }
+        let all = run("card.metal")
+        XCTAssertEqual(all.exitCode, 1)
+        XCTAssertTrue(all.stderr.contains("good: converted, with half_of\n"), all.stderr)
+        XCTAssertTrue(all.stderr.contains("bad: not converted. card.metal:4: "), all.stderr)
+        XCTAssertFalse(all.stdout.contains("bad"))
+        let good = run("card.metal", "good", "-o", "good.loom")
+        XCTAssertEqual(good.exitCode, 0, good.stderr)
+        XCTAssertEqual(good.stdout, "")
+        let block = try String(contentsOf: folder.appendingPathComponent("good.loom"), encoding: .utf8)
+        XCTAssertEqual(block, all.stdout)
+        XCTAssertNoThrow(try LoomCompiler.compile(block + "MetalView(\"good\").frame(width: 9, height: 9)\n", trust: .untrusted))
+        XCTAssertEqual(run("card.metal", "bad", "-o", "bad.loom").exitCode, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("bad.loom").path))
+        let json = run("card.metal", "--json")
+        let records = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.stdout.utf8)) as? [String: [[String: Any]]])["shaders"]
+        XCTAssertEqual(records?.map { $0["name"] as? String }, ["good", "bad"])
+        XCTAssertEqual((records?.last?["problem"] as? [String: Any])?["line"] as? Int, 4)
+        XCTAssertEqual(run("card.metal", "other").stderr, "card.metal: no shader other; it has good, bad\n")
+        try Data("LOOM_FILL(one) { return half4(1); }\nkernel void two() {}\n".utf8).write(to: folder.appendingPathComponent("mixed.metal"))
+        XCTAssertEqual(run("mixed.metal").exitCode, 0)
+        XCTAssertEqual(run("mixed.metal", "two").exitCode, 1)
+        try Data("kernel void two() {}\n".utf8).write(to: folder.appendingPathComponent("plain.metal"))
+        XCTAssertEqual(run("plain.metal").exitCode, 1)
+        XCTAssertEqual(run().exitCode, 2)
+        XCTAssertEqual(run("card.metal", "-o").exitCode, 2)
+        XCTAssertEqual(run("none.metal").exitCode, 1)
+    }
+
     func testCompileDumpOutputAndSkipModules() throws {
         let folder = try makeDirectory()
         let screen = folder.appendingPathComponent("hello.loom")
