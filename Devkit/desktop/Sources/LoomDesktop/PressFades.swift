@@ -8,15 +8,13 @@ struct PressFades {
         let to: Double
         let start: Double
 
-        var duration: Double { to < 1 ? PressFades.pressing : PressFades.releasing }
+        var duration: Double { LoomPressFeedback.fadeDuration(pressed: to < 1) }
 
         func opacity(at time: Double) -> Double { !isRunning(at: time) ? to : from + (to - from) * PressFades.curve.value(at: (time - start) / duration) }
 
         func isRunning(at time: Double) -> Bool { !PressFades.areInstant && time - start < duration }
     }
 
-    static let pressing = 0.05
-    static let releasing = 0.2
     static var areInstant = false
     private static let curve = LoomTimingCurve(.named("default"))
 
