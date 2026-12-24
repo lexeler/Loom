@@ -1,4 +1,4 @@
-use super::{MAX_DURATION, MAX_PIXELS, Media, Size, frames::Frames};
+use super::{MAX_DURATION, MAX_PIXELS, Media, Size, frames::Frames, shown_for};
 use gif::{ColorOutput, DecodeOptions, Decoder, DecodingError, DisposalMethod, Frame};
 use std::io::{Cursor, ErrorKind};
 
@@ -33,7 +33,7 @@ impl Patch {
             width: frame.width.into(),
             height: frame.height.into(),
             dispose: frame.dispose,
-            delay: (u64::from(frame.delay) * 10_000).max(10_000),
+            delay: shown_for(u64::from(frame.delay) * 10_000),
             colors,
             transparent: colors.contains(&0),
         }
@@ -105,6 +105,7 @@ fn ended(error: &DecodingError) -> bool {
 pub(super) fn decode(data: &[u8]) -> Option<Media> {
     let mut options = DecodeOptions::new();
     options.set_color_output(ColorOutput::Indexed);
+    options.allow_unknown_blocks(true);
     let mut gif = options.read_info(Cursor::new(data)).ok()?;
     let size = Size::new(gif.width().into(), gif.height().into())?;
     let across = size.width as usize;
@@ -215,7 +216,7 @@ mod tests {
         for frame in GifDecoder::new(Cursor::new(data)).ok()?.into_frames() {
             match frame {
                 Ok(frame) => {
-                    let delay = u64::from(frame.delay().numer_denom_ms().0 * 1000).max(10_000);
+                    let delay = shown_for(u64::from(frame.delay().numer_denom_ms().0 * 1000));
                     shown.push((delay, frame.into_buffer().into_raw()));
                 }
                 Err(error) if format!("{error:?}").contains("UnexpectedEof") => break,
@@ -228,7 +229,7 @@ mod tests {
 
     fn check(data: &[u8]) -> bool {
         let (media, expected) = (decode(data), reference(data));
-        assert_eq!(media.is_some(), expected.is_some());
+        assert!(media.is_some() || expected.is_none());
         let Some((media, expected)) = media.zip(expected) else {
             return false;
         };
