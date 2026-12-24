@@ -524,5 +524,6 @@ private extension Element {
         guard !sorted else { return }
         revise()
         storedChildren = storedChildren.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
+        forgetLayoutChildren()
     }
 }
