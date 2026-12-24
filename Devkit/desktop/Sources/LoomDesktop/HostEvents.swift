@@ -43,6 +43,8 @@ extension Desktop {
 
     static func windowEnded(_ ended: HostWindow) { inputEvents?.windowClosed(ended.stage?.window ?? ended) }
 
+    static func focusLost() { inputEvents?.focusLost() }
+
     static func beginKey(_ kind: UInt32, _ key: String, _ text: String, _ modifiers: UInt32, _ repeated: Bool) -> Bool {
         guard let events = inputEvents else { return false }
         let action: HostKeyAction = kind == 0 ? .down(isRepeat: repeated) : kind == 1 ? .up : .modifiersChanged
@@ -52,7 +54,7 @@ extension Desktop {
     static func listenToInput() {
         loom_host_on_input({ kind, key, text, modifiers, repeated in
             Desktop.beginKey(kind, String(cString: key), String(cString: text), modifiers, repeated)
-        }, { Desktop.inputEvents?.end() }, { Desktop.inputEvents?.focusLost() })
+        }, { Desktop.inputEvents?.end() }, { Desktop.focusLost() })
     }
     #else
     static func routePointer(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32, _ handle: () -> Void) { handle() }
@@ -60,6 +62,7 @@ extension Desktop {
     static func scrollStarted() {}
     static func scrollEnded(cancelled: Bool) {}
     static func windowEnded(_ ended: HostWindow) {}
+    static func focusLost() {}
     static func listenToInput() {}
     #endif
 }

@@ -288,6 +288,43 @@ final class InputEventsTests: XCTestCase {
         XCTAssertEqual(log.count, 4)
     }
 
+    func testLosingTheFocusWhileAButtonIsHeldReleasesIt() throws {
+        _ = try open(Self.tap)
+        mouse(1, 30, 40, 0, 1, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 1)
+        Desktop.focusLost()
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 0)
+    }
+
+    func testClosingTheWindowWhileAButtonIsHeldReleasesIt() throws {
+        let second = HostWindow(id: 1)
+        second.size = size
+        Desktop.windows[1] = second
+        Desktop.window = second
+        mouse(1, 30, 40, 2, 1, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 4)
+        second.ended()
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 0)
+        Desktop.window = Desktop.main
+    }
+
+    func testAMoveWithoutAHeldButtonReleasesAButtonWhoseReleaseWasLost() throws {
+        _ = try open(Self.tap)
+        mouse(1, 30, 40, 0, 1, 0)
+        mouse(0, 31, 41, 1, 0, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 1)
+        mouse(0, 32, 42, 0, 0, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 0)
+    }
+
+    func testADragOutOfTheWindowCancelsThePress() throws {
+        _ = try open(Self.tap)
+        mouse(1, 30, 40, 0, 1, 0)
+        mouse(4, 0, 0, 0, 0, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 0)
+        XCTAssertNil(Platform.current.input.currentEvent)
+    }
+
     func testAMenuTriggerIsMadeAtAPointOfTheWindowLikeHostedRows() throws {
         let window = MacLikeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
         let trigger = Platform.current.input.pointerEvent(.rightMouseDown, at: CGPoint(x: 12, y: 34), in: window)
