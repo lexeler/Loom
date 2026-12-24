@@ -59,9 +59,10 @@ extension SVGBuilder {
         guard c.verbs.count <= limits.maxPoints * 2 else { throw SVGError(message: "too many path points") }
         let vertices = c.markerVertices(shape, skipping: joins)
         var drawings: [ObjectIdentifier: SVGMarkerDrawing?] = [:]
-        let previous = markerContext
+        let previous = (markerContext, contextPaints)
         markerContext = shape
-        defer { markerContext = previous }
+        contextPaints = (.context(shape.fill), .context(shape.stroke))
+        defer { (markerContext, contextPaints) = previous }
         for (i, vertex) in vertices.enumerated() {
             if i == 0, let start = markers.start {
                 try drawMarker(start, at: vertex, start: true, drawings: &drawings)
@@ -128,7 +129,8 @@ extension SVGBuilder {
             guard [fit.a, fit.d, fit.tx, fit.ty].allSatisfy({ abs($0) < 1e7 }) else { throw SVGError(message: "bad marker viewBox") }
             viewport = bounds.size
         }
-        let ref = CGPoint(x: markerReference(p["refX"], axis: 0), y: markerReference(p["refY"], axis: 1)).applying(fit)
+        let base = box.count == 4 ? viewport : outer
+        let ref = CGPoint(x: markerReference(p["refX"], axis: 0, base: base), y: markerReference(p["refY"], axis: 1, base: base)).applying(fit)
         let placement = CGAffineTransform(translationX: -ref.x, y: -ref.y).concatenating(CGAffineTransform(scaleX: scale, y: scale))
         let index = c.nodes.count
         try spend()
@@ -139,7 +141,7 @@ extension SVGBuilder {
         for child in target.children { try element(child, style: style, pending: fit) }
         closeGroup(index)
         guard index < c.nodes.count else { return nil }
-        if p[.overflow] != "visible" {
+        if clipsOverflow(target) {
             let key = PaintKey(element: id, width: size.width, height: size.height)
             if clipIndex[key] == nil { clipIndex[key] = try rectangleClip(CGRect(origin: .zero, size: size)) }
             c.nodes[index].clip = clipIndex[key] ?? -1
@@ -150,12 +152,15 @@ extension SVGBuilder {
         return SVGMarkerDrawing(nodes: index..<c.nodes.count, placement: placement, angle: angle, reverseStart: reverse)
     }
 
-    private func markerReference(_ value: String?, axis: Int) -> CGFloat {
+    private mutating func markerReference(_ value: String?, axis: Int, base: CGSize) -> CGFloat {
         guard let value else { return 0 }
         let keywords = axis == 0 ? ["left", "center", "right"] : ["top", "center", "bottom"]
         if let index = keywords.firstIndex(of: value) {
             return CGFloat(index) * (axis == 0 ? viewport.width : viewport.height) / 2
         }
+        let inner = viewport
+        defer { viewport = inner }
+        viewport = base
         return CGFloat(length(value, axis: axis) ?? 0)
     }
 
