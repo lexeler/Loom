@@ -3,16 +3,18 @@ use std::io::{Read, Write};
 
 pub const SOUND_RATE: u32 = 48_000;
 const MAX_FRAMES: usize = SOUND_RATE as usize * 180;
+const MAX_WAVE: usize = MAX_FRAMES * 8 + 1024;
 const FULL_LEVEL_MONO: &str = "volume='if(eq(nb_channels,1),sqrt(2),1)'";
 
 pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
-    if data.is_empty() || data.len() > MAX_INPUT {
-        return None;
-    }
     if data.starts_with(b"RIFF")
+        && data.len() <= MAX_WAVE
         && let Some(samples) = Wave::parse(data).and_then(|wave| wave.samples())
     {
         return Some(samples);
+    }
+    if data.is_empty() || data.len() > MAX_INPUT {
+        return None;
     }
     let (demuxer, decoders) = format(data)?;
     let mut input = tempfile::NamedTempFile::new().ok()?;
@@ -297,6 +299,16 @@ mod tests {
             assert!(read(kind, channels, rate, bits, &[0; 24]).is_none());
         }
         assert!(read(1, 1, 4_000, 8, &vec![0; 4_000 * 181]).is_none());
+    }
+
+    #[test]
+    fn the_longest_wave_is_read_to_its_end() {
+        let mut data = vec![0; MAX_FRAMES * 8];
+        data[MAX_FRAMES * 8 - 4..].copy_from_slice(&0.5f32.to_le_bytes());
+        let samples = decode_sound(&wave(3, 2, SOUND_RATE, 32, &data)).unwrap();
+        assert_eq!((samples.len(), samples.last()), (MAX_FRAMES * 2, Some(&0.5)));
+        data.extend([0; 8]);
+        assert!(decode_sound(&wave(3, 2, SOUND_RATE, 32, &data)).is_none());
     }
 
     #[test]

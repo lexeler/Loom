@@ -525,7 +525,7 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 ## Linux sounds
 
-`Platform.current.sounds` plays files, data and named sounds through the default output device, each up to 16 MiB and three minutes. The host reads plain WAV itself and needs `ffmpeg` for Ogg, Opus, MP3, AAC, FLAC, CAF and AIFF. Up to 32 sounds play at once, and a sound plays to its end even if the caller releases it. Names and the beep come from the `freedesktop` sound theme in the XDG data folders, other themes are not read. Without the theme the beep is silent. The Mac name `Glass` maps to `complete`. `isAudible` is false when there is no output device. A muted device counts as audible.
+`Platform.current.sounds` plays files, data and named sounds through the default output device, each up to 16 MiB and three minutes. WAV and the formats that [`LoomAudioPayload.decodeFile`](../../docs/audio.md) reads, such as MP3, FLAC, M4A, AAC and CAF, are decoded in Swift and need no other program. Everything else, such as Ogg, Opus, AIFF and HE-AAC, needs `ffmpeg`. Up to 32 sounds play at once, and a sound plays to its end even if the caller releases it. Names and the beep come from the `freedesktop` sound theme in the XDG data folders, other themes are not read. Without the theme the beep is silent. The Mac name `Glass` maps to `complete`. `isAudible` is false when there is no output device. A muted device counts as audible.
 
 `LOOM_SOUND_SMOKE=1` makes `swift test --filter SoundTests` play the beep and `Glass` on the default audio device. It needs `ffmpeg` and the theme.
 
