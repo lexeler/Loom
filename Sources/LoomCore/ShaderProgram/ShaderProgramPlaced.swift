@@ -30,17 +30,22 @@ public enum LoomPlacedSprites {
             fragment.set(.instanceArgs, SIMD4(p[4], p[5], p[6], p[7]))
             fragment.set(.instanceCellBox, SIMD4(p[8], p[9], p[10], p[11]))
             for y in y0 ..< y1 {
-                for x in x0 ..< x1 {
-                    let point = SIMD2((Float(x) + 0.5) / scale.x, (Float(y) + 0.5) / scale.y), d = point - center
-                    let uv = SIMD2(d.x * turn.x + d.y * turn.y, d.y * turn.x - d.x * turn.y) / side + 0.5
-                    guard uv.x >= 0, uv.x <= 1, uv.y >= 0, uv.y <= 1 else { continue }
-                    fragment.set(.position, SIMD4(point.x, point.y, 0, 0))
-                    fragment.set(.instanceUV, SIMD4(uv.x, uv.y, 0, 0))
-                    fragment.set(.instanceCellUV, SIMD4(uv.x, uv.y, 0, 0))
-                    let v = fragment.run()
-                    guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.w.isFinite else { continue }
-                    let src = SIMD4(max(v.x, 0), max(v.y, 0), max(v.z, 0), min(max(v.w, 0), 1)), at = y * width + x
-                    color[at] = src + color[at] * (1 - src.w)
+                let dy = (Float(y) + 0.5) / scale.y - center.y, row = y * width
+                for x in stride(from: x0, to: x1, by: 4) {
+                    let columns = SIMD4<Int32>(0, 1, 2, 3) &+ Int32(x), px = (SIMD4<Float>(columns) + 0.5) / scale.x, dx = px - center.x
+                    let u = (dx * turn.x + dy * turn.y) / side + 0.5, v = (dy * turn.x - dx * turn.y) / side + 0.5
+                    let inside = (u .>= 0) .& (u .<= 1) .& (v .>= 0) .& (v .<= 1) .& (columns .< Int32(x1))
+                    guard any(inside) else { continue }
+                    fragment.set(.position, lanes: px, SIMD4(repeating: (Float(y) + 0.5) / scale.y))
+                    fragment.set(.instanceUV, lanes: u, v)
+                    fragment.set(.instanceCellUV, lanes: u, v)
+                    let made = fragment.run(inside)
+                    for i in 0 ..< 4 where inside[i] {
+                        let v = SIMD4(made.x[i], made.y[i], made.z[i], made.w[i])
+                        guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.w.isFinite else { continue }
+                        let src = SIMD4(max(v.x, 0), max(v.y, 0), max(v.z, 0), min(max(v.w, 0), 1)), at = row + x + i
+                        color[at] = src + color[at] * (1 - src.w)
+                    }
                 }
             }
         }
