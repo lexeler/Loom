@@ -630,37 +630,47 @@ final class Painter {
                 bendCapture = .cancelled
                 return
             }
+        }
+        func softened(_ body: () -> Void) {
+            guard blurs else { return body() }
             blurDepth += 1
             loom_blur_begin()
-        }
-        defer {
-            if blurs {
-                _ = loom_blur_end(Float(blur * c.t.magnitude))
-                blurDepth -= 1
-            }
+            body()
+            _ = loom_blur_end(Float(blur * c.t.magnitude))
+            blurDepth -= 1
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        if !c.t.isEven, look.blend == nil || !c.t.isStraight {
-            if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
+        let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight)
+        func drawsTurned(_ c: Canvas) -> Bool {
+            guard turns else { return false }
+            if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return true }
             rewind(seen, scrolled)
+            return false
         }
         let fadesView = c.alpha < canvas.alpha * 0.999
-        if let blend = look.blend, !leaf || look.draws || ShaderFill.hasPasses(e.style.shader) || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
+        if let blend = look.blend, turns || blurs || !leaf || look.draws || ShaderFill.hasPasses(e.style.shader) || !e.style.pathData.isEmpty || fadesView || !Self.mixesFill(e.style) {
             let mixed = c.mixed(e, blend) { canvas in
-                glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+                glass.capture {
+                    softened {
+                        if !drawsTurned(canvas) { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+                    }
+                }
             }
             if mixed { return }
             rewind(seen, scrolled)
         }
-        if fadesView, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
-            let faded = c.faded { canvas in
-                glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+        softened {
+            if drawsTurned(c) { return }
+            if fadesView, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
+                let faded = c.faded { canvas in
+                    glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+                }
+                if faded { return }
+                rewind(seen, scrolled)
             }
-            if faded { return }
-            rewind(seen, scrolled)
+            if cardPose != nil { c.alpha = max(c.alpha, 0.0019) }
+            compose(e, look, shown, c, bounds, radii, resting: resting, visible)
         }
-        if cardPose != nil { c.alpha = max(c.alpha, 0.0019) }
-        compose(e, look, shown, c, bounds, radii, resting: resting, visible)
     }
 
     private static func scaled(_ scale: Double, _ e: Element, _ frame: CGRect) -> Affine {
@@ -761,7 +771,7 @@ final class Painter {
         var blurred = false
         var plainBorder: (width: Double, ink: Ink)?
         var surface = c
-        surface.blend = !c.isFlat && c.mixing !== e ? look.blend : nil
+        surface.blend = c.mixing !== e ? look.blend : nil
         switch look.surface {
         case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
         case .none: break
@@ -1182,8 +1192,9 @@ final class Painter {
         return intervals
     }
 
-    private static func mixesFill(_ gradient: Value) -> Bool {
-        guard let fields = gradient.fields else { return true }
+    private static func mixesFill(_ style: ElementStyle) -> Bool {
+        guard style.shader == .null else { return false }
+        guard let fields = style.gradient.fields else { return true }
         let type = fields["type"]?.asString
         return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
     }

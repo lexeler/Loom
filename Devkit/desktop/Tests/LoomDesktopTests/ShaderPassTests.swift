@@ -371,7 +371,7 @@ final class ShaderPassTests: XCTestCase {
 
     private func color(_ shown: [UInt8], _ x: Int) -> [UInt8] { Array(shown[(10 * 40 + x) * 4..<(10 * 40 + x) * 4 + 3]) }
 
-    func testATurnedViewThatCannotBlendLeavesThePassesOut() throws {
+    func testATurnedViewBlendsItsPassesToo() throws {
         func card(_ turn: String) -> String {
             """
             ZStack {
@@ -384,7 +384,7 @@ final class ShaderPassTests: XCTestCase {
         let leaf = "ZStack { Rect().fill(\"#0000FF\").fillWidth().fillHeight() MetalView(\"nothing\", passes: [[\"shader\": \"ember\"]]).fillWidth().fillHeight().blend(\"plusL\") }"
         XCTAssertEqual(color(try shot(leaf + ".frame(width: 40, height: 20)"), 20), [255, 0, 255])
         XCTAssertFalse(ShaderFill.hasPasses(.record(["value": .string("aurora"), "fill": .bool(true), "passes": .list([])])))
-        XCTAssertEqual(color(try shot(card(".rotation(20)")), 20), [0, 0, 255])
+        XCTAssertEqual(color(try shot(card(".rotation(20)")), 20), [255, 0, 255])
     }
 
     func testPassesAreOnTheScreen() throws {

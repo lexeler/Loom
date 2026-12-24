@@ -938,6 +938,15 @@ pub fn loom_blend(mode: u32, linear: bool) {
     stage(|s| s.blend = Blend::new(mode, linear));
 }
 
+fn mixes(s: &Stage) -> bool {
+    loom_glass_supported() || s.layers.is_open()
+}
+
+#[ffi_export]
+pub fn loom_blend_supported() -> bool {
+    stage(|s| mixes(s))
+}
+
 #[ffi_export]
 pub fn loom_smooth_corners(on: bool) {
     stage(|s| s.curve = if on { CornerCurve::Continuous } else { CornerCurve::Circular });
@@ -1017,7 +1026,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let curve = take(&mut s.curve);
-        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
+        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && mixes(s));
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
             return;

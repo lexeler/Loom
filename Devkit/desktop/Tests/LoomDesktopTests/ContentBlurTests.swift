@@ -27,18 +27,12 @@ final class ContentBlurTests: XCTestCase {
         }
     }
 
-    func testABlurKeepsTheOpacityAndDrawsWhatItCannotBlur() throws {
+    func testABlurKeepsTheOpacityAndIsolatesTheBlendsInIt() throws {
         let square = "Rect().fill(\"red\").frame(width: 60, height: 40)"
         XCTAssertNotEqual(try shot(square + ".blur(4)"), try shot(square + ".blur(4).opacity(0.5)"))
         let mixed = "ZStack { \(square).blend(\"multiply\") }"
-        if GlassSetting.supported() {
-            XCTAssertEqual(try shot(mixed), try shot(mixed + ".blur(4)"))
-        } else {
-            let plain = "ZStack { \(square) }"
-            XCTAssertEqual(try shot(mixed), try shot(plain))
-            XCTAssertEqual(try shot(mixed + ".blur(4)"), try shot(plain + ".blur(4)"))
-            XCTAssertNotEqual(try shot(mixed), try shot(mixed + ".blur(4)"))
-        }
+        XCTAssertEqual(try shot(mixed + ".blur(4)"), try shot("ZStack { \(square) }.blur(4)"))
+        XCTAssertNotEqual(try shot(mixed), try shot(mixed + ".blur(4)"))
         let shadowed = "ZStack { \(square).shadow(radius: 6) }"
         XCTAssertNotEqual(try shot(shadowed), try shot(shadowed + ".blur(4)"))
     }
