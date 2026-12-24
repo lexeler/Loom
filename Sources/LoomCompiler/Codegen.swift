@@ -2085,7 +2085,9 @@ struct Codegen {
         var fields: [(String, ExprAST)] = []
         for a in m.args {
             guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
-            fields.append((a.label ?? "value", e))
+            let label = a.label ?? "value"
+            lintConstant(Codegen.curveUse(key, label), e, of: "." + m.name, scope: scope, loc: a.loc ?? m.loc)
+            fields.append((label, e))
         }
         props.append(Prop(key, try propValue(.record(fields), scope)))
     }
@@ -3354,11 +3356,9 @@ struct Codegen {
             return
         }
         if let message = Codegen.builtinArityProblem(fn, name: name, count: args.count) { throw Self.compileError(message, l) }
-        let takesPattern = fn == .regexMatches || fn == .regexExtract || fn == .regexFindAll
         for (index, a) in args.enumerated() {
-            let start = code.count
             try emitExpression(a, scope, &code)
-            if takesPattern, index == 1 { lintPattern(name, a, code[start...], scope: scope, loc: l) }
+            lintConstant(Codegen.patternUse(fn, index), a, of: name, scope: scope, loc: l)
         }
         code.append(.call(fn, UInt8(clamping: args.count)))
     }

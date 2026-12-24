@@ -17,27 +17,14 @@ extension Codegen {
     mutating func lintValue(_ key: PropKey, _ e: ExprAST, of subject: @autoclosure () -> String, scope: Scope, loc: Location) {
         guard collectsWarnings else { return }
         let subject = subject()
+        lintConstant(Codegen.constantUses[key], e, of: subject, scope: scope, loc: loc)
         for leaf in Codegen.valueLeaves(e) {
             guard let problem = Codegen.valueProblem(key, leaf, of: subject) else { continue }
             reportLostInput(problem, at: loc, scope: scope)
         }
     }
 
-    mutating func lintPattern(_ name: String, _ e: ExprAST, _ code: ArraySlice<Instr>, scope: Scope, loc: Location) {
-        guard collectsWarnings else { return }
-        var patterns: [String] = []
-        if code.count == 1, case let .push(.string(pattern))? = code.first {
-            patterns = [pattern]
-        } else {
-            for case let .literal(.string(pattern)) in Codegen.valueLeaves(e) { patterns.append(pattern) }
-        }
-        for pattern in patterns {
-            guard let problem = LoomRegex.problem(in: pattern) else { continue }
-            reportLostInput("\(name) can't read this pattern and always returns nil: \(problem)", at: loc, scope: scope)
-        }
-    }
-
-    private static func valueLeaves(_ e: ExprAST) -> [ExprAST] {
+    static func valueLeaves(_ e: ExprAST) -> [ExprAST] {
         switch e {
         case let .ternary(_, a, b), let .binary(.coalesce, a, b): return valueLeaves(a) + valueLeaves(b)
         case .literal, .enumCase, .record, .list: return [e]

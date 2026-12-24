@@ -31,21 +31,20 @@ final class RegexMessageTests: XCTestCase {
             for name in ["regexMatches", "regexExtract", "regexFindAll"] {
                 let found = try warnings("Text(str(\(name)(text, \"\(pattern)\")))")
                 XCTAssertEqual(found.map(\.description), ["3:10: \(name) can't read this pattern and always returns nil: \(reason)"], pattern)
-                XCTAssertTrue(found.allSatisfy(\.strict), pattern)
+                XCTAssertFalse(found.contains(where: \.strict), pattern)
             }
         }
     }
 
-    func testEveryConstantPatternIsChecked() throws {
+    func testBothSidesOfAConditionAreChecked() throws {
         let found = try warnings("""
-        let lazy = "a+?"
         func check(part) = regexMatches(part, wide ? "(?:a)" : "a+")
         VStack {
-            Text(regexExtract(text, lazy) ?? "")
-            Text(check(text) == true ? "yes" : "no").onTap { text = regexExtract(text, "[\\\\\\\\D]") ?? "" }
+            Text(check(text) == true ? "yes" : "no").onTap { text = regexExtract(text, "[\\\\S]") ?? "" }
+            Text(str(regexFindAll(text, wide ? "a+?" : "b*?")))
         }
         """)
-        XCTAssertEqual(found.map(\.line).sorted(), [4, 6, 7])
+        XCTAssertEqual(found.map(\.line).sorted(), [3, 5, 6])
         XCTAssertEqual(Set(found.map(\.message)).count, 3)
     }
 
