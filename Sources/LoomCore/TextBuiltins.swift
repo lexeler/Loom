@@ -186,7 +186,7 @@ public enum LoomText {
         return true
     }
 
-    static func identical(_ a: String, _ b: String) -> Bool {
+    package static func identical(_ a: String, _ b: String) -> Bool {
         guard a.utf8.count == b.utf8.count else { return false }
         if #available(macOS 26, *) { return identical(a.utf8.span, b.utf8.span) }
         return a.utf8.elementsEqual(b.utf8)
