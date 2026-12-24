@@ -371,7 +371,7 @@ impl Group {
                     group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.opacity, draw.data.clone()));
                 }
                 Shape::Turned(turned) => group.add(item.clip, turned.bounds(), Part::Turned(Rc::clone(turned))),
-                Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
+                Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) | Shape::CardFill(_) => return None,
                 Shape::Group(Layer::Mix(..), _) => return None,
                 Shape::Group(layer, bounds) => group.parts.push((item.clip, Part::Layer(*layer, *bounds))),
             }

@@ -301,6 +301,20 @@ extension Canvas {
     }
 }
 
+extension Canvas {
+    fileprivate func fill(_ shader: DocumentShader, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii, in fills: PortableFills) -> Bool {
+        guard t.isStraight, !isFlat, alpha > 0, loom_glass_supported(), shader.card > 0 else { return false }
+        let whole = t.area(rect), (shown, corners) = shaped(rect, radii)
+        guard shown.width > 0, shown.height > 0 else { return true }
+        let fit = fills.cardFit(shader, area: whole.width * whole.height * scale * scale)
+        for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
+        return loom_card_fill(shader.card, time, Float(rect.width), Float(rect.height), Float(fit),
+                              Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
+                              Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                              Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(alpha))
+    }
+}
+
 extension Painter {
     func fillInstances(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader else { return false }
@@ -352,6 +366,7 @@ extension Painter {
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600)), magnitude = Double(c.t.magnitude * c.scale)
         let limit = Double(trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances)
         let count = Int(max(0, min(limit, fields["instances"]?.asDouble ?? 0)))
+        if place == nil, let shader = portableFills.shaders[name], c.fill(shader, arguments, at: seconds, bounds, radii, in: portableFills) { return moving }
         let drawn = if let place { portableFills.placed(name, place: place, count: count, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
             else { portableFills.picture(name, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
         guard let picture = drawn else { return false }

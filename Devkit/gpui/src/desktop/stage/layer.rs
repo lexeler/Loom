@@ -46,7 +46,7 @@ fn reach(item: &Item) -> Option<Reach> {
         }
         Shape::Image(draw) => same(draw.bounds.intersect(&draw.image))?,
         Shape::Turned(turned) => same(turned.bounds())?,
-        Shape::Masked(..) | Shape::Pattern(_) | Shape::Glass(_) | Shape::Backdrop(_) | Shape::Group(..) => return None,
+        Shape::Masked(..) | Shape::Pattern(_) | Shape::Glass(_) | Shape::Backdrop(_) | Shape::CardFill(_) | Shape::Group(..) => return None,
     };
     Some(Reach { drawn: drawn.intersect(&item.clip), ink: ink.intersect(&item.clip) })
 }
@@ -116,7 +116,7 @@ impl Corner {
 
 fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, scale: f32) -> bool {
     let ink = match &item.shape {
-        Shape::Quad(..) | Shape::Specks(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
+        Shape::Quad(..) | Shape::Specks(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::CardFill(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
         Shape::Turned(turned) if !turned.clips.is_empty() => return false,
         Shape::Glass(glass) => glass.painted(scale).map(|painted| painted.intersect(&item.clip)),
         _ => reach(item).map(|reach| reach.ink),

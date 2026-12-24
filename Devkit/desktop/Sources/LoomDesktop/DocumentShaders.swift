@@ -8,6 +8,7 @@ final class DocumentShader {
     let id: UInt32
     let kind: LoomShaderKind
     let cost: Double
+    private var program: LoomShaderProgram?
 
     var isEffect: Bool { [.color, .distortion, .layer].contains(kind) }
 
@@ -29,7 +30,16 @@ final class DocumentShader {
             return nil
         }
         cost = Double(loom_program_cost(id))
+        self.program = program.kind == .fill ? program : nil
     }
+
+    private(set) lazy var card: UInt32 = {
+        guard let program else { return 0 }
+        self.program = nil
+        let source = Array(program.wgslSource().utf8), opened = loom_card_open(source, source.count)
+        if opened == 0 { Log.note("the CPU draws a shader that the GPU host did not take") }
+        return opened
+    }()
 
     func picture(width: Int, height: Int, size: CGSize, arguments: ShaderArguments, time: Float) -> [UInt8]? {
         for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }

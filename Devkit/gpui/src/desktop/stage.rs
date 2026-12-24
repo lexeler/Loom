@@ -8,6 +8,7 @@ pub(super) mod soft;
 use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
+    card_fill::CardFill,
     glass::{Glass, loom_glass_supported},
     group::{self, Group},
     media, pointer, shader, text,
@@ -107,6 +108,7 @@ enum Shape {
     Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
     Pattern(Box<Pattern>),
     Backdrop(Box<Backdrop>),
+    CardFill(Box<CardFill>),
     Turned(Rc<Turned>),
     Group(Group, Bounds<Pixels>),
 }
@@ -789,6 +791,7 @@ impl Shape {
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
+            Shape::CardFill(fill) => fill.paint(window),
             Shape::Turned(turned) => turned.paint(window),
             Shape::Group(group, bounds) => group.paint(*bounds, window),
             Shape::Blend(blend, bounds, radii, fill) => {
@@ -834,6 +837,16 @@ pub fn image(draw: media::Draw) {
 
 pub fn backdrop(backdrop: Backdrop) {
     stage(|s| s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop))));
+}
+
+pub fn card_fill(fill: CardFill) -> bool {
+    stage(|s| {
+        let is_seen = !s.layers.is_open();
+        if is_seen {
+            s.push(Some(fill.bounds), Shape::CardFill(Box::new(fill)));
+        }
+        is_seen
+    })
 }
 
 pub fn pattern(pattern: Pattern) {

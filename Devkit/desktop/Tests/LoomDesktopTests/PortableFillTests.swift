@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -67,6 +68,32 @@ final class PortableFillTests: XCTestCase {
             let right = (10 * 200 + 190) * 4
             XCTAssertEqual(Array(picture.bgra[right..<right + 4]), [128, 0, 0, 128])
         }
+    }
+
+    private func shot(_ body: String) throws -> (picture: Data, computed: Int) {
+        let screen = try Screen(document: LoomCompiler.compile(Self.halves.components(separatedBy: "MetalView")[0] + body), title: "", size: CGSize(width: 120, height: 80), state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["fill.loom", "--shot", file.path])))
+        return (try Data(contentsOf: file), screen.painter.portableFills.computed)
+    }
+
+    func testTheGraphicsCardDrawsAFillAndTheCPUDrawsATurnedOne() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        let fill = "MetalView(\"halves\", \"#0000FF80\").frame(width: 100, height: 60)"
+        let drawn = try shot(fill)
+        XCTAssertEqual(drawn.computed, 0)
+        XCTAssertEqual(drawn.picture, try shot("HStack(spacing: 0) { Rect().fill(\"#FF0000\").frame(width: 50, height: 60)\nRect().fill(\"#0000FF80\").frame(width: 50, height: 60) }").picture)
+        XCTAssertGreaterThan(try shot(fill + ".rotation(20)").computed, 0)
+    }
+
+    func testCostlyFillsShareTheWorkOfAFrame() throws {
+        let fills = try stage(.app).0.portableFills, shader = try XCTUnwrap(fills.shaders["halves"]), area = PortableFills.cardWork / shader.cost
+        XCTAssertEqual(fills.cardFit(shader, area: area / 2), 1)
+        XCTAssertEqual(fills.cardFit(shader, area: area * 2), 0.5, accuracy: 0.001)
+        XCTAssertEqual(fills.cardFit(shader, area: area), (1.0 / 32).squareRoot(), accuracy: 0.001)
+        fills.finish(turn: 0)
+        XCTAssertEqual(fills.cardFit(shader, area: area), 1)
     }
 
     func testLargeAndMovingFillsAreDrawnAtABoundedSize() throws {

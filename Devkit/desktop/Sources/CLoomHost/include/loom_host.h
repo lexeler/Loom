@@ -291,6 +291,12 @@ bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float
 static inline bool loom_backdrop_paint(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, const float *_Nonnull levels, size_t count) {
     return loom_backdrop(x, y, w, h, tl, tr, br, bl, look, (LoomLevels){levels, count});
 }
+typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomSource;
+uint32_t loom_card_program(LoomSource source);
+static inline uint32_t loom_card_open(const uint8_t *_Nonnull data, size_t length) {
+    return loom_card_program((LoomSource){data, length});
+}
+bool loom_card_fill(uint32_t program, float time, float across, float down, float fit, float x, float y, float w, float h, float wx, float wy, float ww, float wh, float tl, float tr, float br, float bl, float opacity);
 void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
 void loom_round_begin(void);

@@ -5,6 +5,7 @@ mod activation;
 mod audio;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod camera;
+mod card_fill;
 #[cfg(target_os = "windows")]
 mod appearance;
 #[cfg(target_os = "windows")]

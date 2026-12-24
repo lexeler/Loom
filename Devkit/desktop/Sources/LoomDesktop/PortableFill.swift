@@ -9,6 +9,7 @@ final class PortableFills {
     private static let movingWork = 2e6
     private static let stillWork = 2e7
     private static let leastWork = movingWork / 32
+    static let cardWork = 1e9
 
     private struct Key: Equatable {
         let width: Int
@@ -30,6 +31,7 @@ final class PortableFills {
     private var machines: [String: LoomShaderMachine] = [:]
     private var shown: [ObjectIdentifier: Shown] = [:]
     private var spent = 0.0
+    private var cardSpent = 0.0
     private(set) var computed = 0
     let shaders: DocumentShaders
 
@@ -72,6 +74,12 @@ final class PortableFills {
         return (bgra, width)
     }
 
+    func cardFit(_ shader: DocumentShader, area: Double) -> Double {
+        let work = max(1, shader.cost * area), left = max(Self.cardWork - cardSpent, Self.cardWork / 32)
+        cardSpent += min(work, left)
+        return min(1, (left / work).squareRoot())
+    }
+
     func placed(_ name: String, place: String, count: Int, for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (bgra: [UInt8], width: Int)? {
         guard let fragment = machine(name), let placer = machine(place), size.width > 0, size.height > 0 else { return nil }
         let wanted = max(Double(size.width), Double(size.height)) * magnitude
@@ -102,6 +110,7 @@ final class PortableFills {
 
     func finish(turn: Int) {
         spent = 0
+        cardSpent = 0
         shown = shown.filter { $0.value.turn >= turn }
     }
 }
