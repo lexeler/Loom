@@ -4,7 +4,12 @@ use std::io::Write;
 
 fn check(data: &[u8]) {
     if let Some(media) = Media::open(data) {
-        assert!(media.starts.len() <= MAX_FRAMES);
+        let most = if matches!(media.source, Source::Sticker(_)) {
+            240 * 300
+        } else {
+            MAX_FRAMES
+        };
+        assert!(media.starts.len() <= most);
         assert!(media.duration <= MAX_DURATION);
         assert!(media.size.bytes <= MAX_PIXELS * 4);
         let mut buf = vec![0; media.size.bytes];

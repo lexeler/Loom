@@ -49,6 +49,30 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertEqual(try shot(body, withManifest: false), missing)
     }
 
+    func testPlayersReadEveryFrameTimeAndKeepOnlyWhatIsShown() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
+        for name in ["anim_pin.json", "sample.gif"] {
+            try FileManager.default.copyItem(at: fixtures.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        try Data(#"{"lottie:pin": "anim_pin.json", "gif:wave": "sample.gif"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
+        try Data("state name = \"lottie:pin\"\nZStack { Media(name).frame(width: 64, height: 48) }.id(\"box\").onTap { name = \"gif:wave\" }".utf8).write(to: folder.appendingPathComponent("wave.loom"))
+        func timelines(_ steps: [String]) throws -> [LoomMediaTimeline] {
+            let options = try Options([folder.appendingPathComponent("wave.loom").path, "--media", folder.appendingPathComponent("media.json").path,
+                                       "--size", "100x80"] + steps + ["--shot", folder.appendingPathComponent("out.png").path])
+            let screen = try Screen(options)
+            XCTAssertTrue(try Desktop.run(screen, options))
+            return screen.painter.mediaPlayers.timelines.values.map(\.value)
+        }
+        let pin = try XCTUnwrap(timelines([]).first)
+        XCTAssertEqual(pin.starts.count, 3600)
+        XCTAssertEqual(pin.starts[1800], 30, accuracy: 1e-6)
+        XCTAssertEqual(pin.duration, 60, accuracy: 1e-6)
+        XCTAssertEqual(try timelines(["--tap", "box", "--wait", "1"]).map(\.starts), [[0, 0.1, 0.3, 0.6]])
+    }
+
     func testReplacingAndRemovingRegisteredLottieInvalidatesTheOpenImage() throws {
         let images = try Images(icons: nil, media: nil)
         let id = UUID().uuidString
