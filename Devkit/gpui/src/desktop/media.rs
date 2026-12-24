@@ -2,7 +2,7 @@ use super::{blur::reduce_to, panes, stage::{self, corners, rect}, window};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
-use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_share, loom_media_take_frame, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -37,6 +37,7 @@ const BLURRED: f32 = 1.1;
 const GROWING: Range<f32> = 1.005..1.5;
 const RETRY_FILE: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 struct Pixmap {
     width: u32,
     height: u32,
@@ -520,7 +521,7 @@ impl Store {
         let Some(media) = self.items.get_mut(index as usize).filter(|media| media.owners > 0) else { return false };
         media.owners -= 1;
         if media.owners > 0 { return true }
-        if media.handle == 0 || media.bytes() > CLOSED_PICTURES_BUDGET {
+        if media.handle == 0 || media.path.is_empty() || media.bytes() > CLOSED_PICTURES_BUDGET {
             self.release(index);
             return true;
         }
@@ -852,6 +853,23 @@ fn open_path(path: &str) -> u32 {
 #[ffi_export]
 pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
     open_path(path.to_str())
+}
+
+#[ffi_export]
+pub fn loom_image_copy(id: u32, keeps: bool) -> u32 {
+    STORE.with_borrow_mut(|s| {
+        let Some(source) = s.items.get(id.wrapping_sub(1) as usize).filter(|media| media.frames > 1 && media.handle != hosted::HANDLE) else { return 0 };
+        let Some(ticket) = s.last_ticket.checked_add(1) else { return 0 };
+        let handle = loom_media_share(source.handle);
+        if handle == 0 { return 0 }
+        let mut copy = Media { ticket, owners: 1, handle, duration: source.duration, frames: source.frames, size: source.size, softens: source.softens, ..Media::default() };
+        copy.extent.scales = source.extent.scales;
+        if keeps {
+            (copy.tick, copy.pixels) = (source.tick, source.pixels.clone());
+        }
+        s.last_ticket = ticket;
+        s.place(copy) + 1
+    })
 }
 
 #[ffi_export]
@@ -1349,6 +1367,44 @@ pub mod tests {
         for time in [-1., 0., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(playback_tick(time, 1.), 0);
         }
+    }
+
+    #[test]
+    fn a_copy_plays_at_its_own_time_and_closes_alone() {
+        let _guard = exclusive();
+        for name in ["sample.gif", "sample.webm", "sample-animated.webp", "plane.tgs"] {
+            reset();
+            let id = open_path(&fixture(name));
+            wait_until(|| loom_image_state(id) == 1);
+            let handle = read(id, |media| media.handle);
+            let paint = |id: u32, time: f64| loom_image_paint(id, time, 0., 0., 512., 512., 0., 0., 512., 512., 0., 0., 0., 0., 0, 1., 1.);
+            let settle = |id: u32| wait_until(|| read(id, |media| media.wanted.is_none()));
+            paint(id, 0.);
+            settle(id);
+            let (copy, kept) = (loom_image_copy(id, false), loom_image_copy(id, true));
+            assert!(copy != 0 && kept != 0 && copy != id && kept != copy, "{name}");
+            assert!(read(copy, |media| media.pixels.is_none()));
+            assert!(read(kept, |media| media.pixels.is_some()));
+            for (first, second) in [(0.05, 0.75), (0.15, 0.85), (0.45, 0.2)] {
+                paint(id, first);
+                paint(copy, second);
+                settle(id);
+                settle(copy);
+                for (id, time) in [(id, first), (copy, second)] {
+                    let expected = frame(handle, time, u32::MAX).unwrap();
+                    assert!(read(id, |media| media.pixels.as_ref().map(Pixmap::bytes) == Some(expected.bytes())), "{name} at {time}");
+                }
+            }
+            hosted::loom_image_close(copy);
+            assert_eq!(loom_image_frame_count(copy), 0);
+            assert!(loom_image_frame_count(id) > 1 && loom_image_frame_count(kept) > 1);
+            assert_eq!(loom_media_width(handle), loom_image_width(id));
+        }
+        let still = open_path(&fixture("sample.png"));
+        wait_until(|| loom_image_state(still) == 1);
+        assert_eq!((loom_image_copy(still, false), loom_image_copy(0, true), loom_image_copy(9999, true)), (0, 0, 0));
+        reset();
+        stage::reset();
     }
 
     #[test]

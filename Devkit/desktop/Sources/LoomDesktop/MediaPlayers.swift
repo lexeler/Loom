@@ -2,15 +2,16 @@ import CLoomHost
 import LoomCore
 
 final class MediaPlayers {
-    private struct Player {
+    struct Player {
         weak var element: Element?
         let revision: Int?
         var clock = LoomMediaClock()
+        var copy: PictureCopy?
     }
 
     private var sources: [String: LoomMediaSource?] = [:]
     private var timelines: [UInt32: (revision: Int?, value: LoomMediaTimeline)] = [:]
-    private var players: [ObjectIdentifier: Player] = [:]
+    private(set) var players: [ObjectIdentifier: Player] = [:]
     private static let loop = LoomMediaSource("media:loop")
     var inActiveWindow = true
     private var events: [(element: Element, event: Value)] = []
@@ -30,7 +31,7 @@ final class MediaPlayers {
         return made
     }
 
-    func show(_ e: Element, _ name: String, _ id: UInt32, revision: Int? = nil, isGone: Bool = false, at now: Double) -> (time: Double, moves: Bool)? {
+    func show(_ e: Element, _ name: String, _ id: UInt32, revision: Int? = nil, isGone: Bool = false, at now: Double) -> (id: UInt32, time: Double, moves: Bool)? {
         guard loom_image_state(id) == 1 else { return nil }
         let own = source(name).flatMap { $0.controlsPlayback ? $0 : nil }
         guard let source = own ?? (loom_image_frame_count(id) > 1 ? Self.loop : nil) else { return nil }
@@ -38,9 +39,10 @@ final class MediaPlayers {
         if players[key] == nil { players = players.filter { $0.value.element != nil } }
         var player = players[key].flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
+        if timeline.isAnimated { PictureCopy.show(shown.phase, of: id, revision: revision, in: &player.copy) }
         players[key] = player
         if own != nil, !isGone, e.style.onChange != nil { events += shown.events.map { (e, $0) } }
-        return (timeline.time(showing: shown.frame), shown.moves)
+        return (player.copy?.id ?? id, timeline.time(showing: shown.frame), shown.moves)
     }
 
     func takeEvents() -> [(element: Element, event: Value)] {

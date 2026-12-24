@@ -190,4 +190,65 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertNotEqual(tinted, blue)
         XCTAssertEqual(tinted, try picture("", ""))
     }
+
+    private func pictures(_ body: String, _ steps: [String], _ look: (Screen) -> Void = { _ in }) throws -> Data {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
+        var names: [String: String] = [:]
+        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "plane.tgs"] {
+            for copy in ["a", "b", "c"] {
+                names["\(kind):\(copy)"] = copy + file
+                try FileManager.default.copyItem(at: fixtures.appendingPathComponent(file), to: folder.appendingPathComponent(copy + file))
+            }
+        }
+        try JSONEncoder().encode(names).write(to: folder.appendingPathComponent("media.json"))
+        try Data(body.utf8).write(to: folder.appendingPathComponent("page.loom"))
+        let picture = folder.appendingPathComponent("out.png")
+        let options = try Options([folder.appendingPathComponent("page.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "200x60"] + steps + ["--shot", picture.path])
+        let screen = try Screen(options)
+        XCTAssertTrue(try Desktop.run(screen, options))
+        look(screen)
+        return try Data(contentsOf: picture)
+    }
+
+    private func page(_ second: String, _ third: String, kind: String, flags: (String, String, String)) -> String {
+        func media(_ name: String, _ flags: String) -> String { "Media(\"\(kind):\(name)\(flags)\").frame(width: 60, height: 45)" }
+        return """
+        state late = false
+        HStack(spacing: 5) {
+            \(media("a", flags.0))
+            if late { \(media(second, flags.1)) }
+            \(media(third, flags.2))
+        }.id("box").onTap { late = true }
+        """
+    }
+
+    func testEveryCopyOfAPicturePlaysAtItsOwnTime() throws {
+        let steps = ["--wait", "0.35", "--tap", "box", "--wait", "0.15", "--wait", "0.12"]
+        for kind in ["gif", "video", "webp", "lottie"] {
+            for flags in [("", "", ""), (":loop", ":once", ":paused"), (":from=1:to=2", "", ":still"), (":once", ":loop", ":last")] {
+                let same = try pictures(page("a", "a", kind: kind, flags: flags), steps)
+                XCTAssertEqual(same, try pictures(page("b", "c", kind: kind, flags: flags), steps), "\(kind) \(flags)")
+            }
+        }
+    }
+
+    func testCopiesThatRunTogetherShareTheirPicture() throws {
+        func copies(_ steps: [String]) throws -> Int {
+            var shown = 0
+            _ = try pictures("""
+            state mode = 0
+            HStack(spacing: 5) {
+                Media("gif:a").frame(width: 40, height: 30)
+                Media("gif:a").frame(width: 40, height: 30)
+                if mode == 1 { Media("gif:a").frame(width: 40, height: 30) }
+            }.id("box").onTap { mode += 1 }
+            """, steps) { shown = Set($0.painter.mediaPlayers.players.values.filter { $0.element?.parent != nil }.compactMap(\.copy?.id)).count }
+            return shown
+        }
+        XCTAssertEqual(try copies([]), 1)
+        XCTAssertEqual(try copies(["--wait", "0.25", "--tap", "box", "--wait", "0.1"]), 2)
+    }
 }

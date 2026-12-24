@@ -246,6 +246,18 @@ impl Media {
         })
     }
 
+    fn share(media: Arc<Self>) -> Arc<Self> {
+        let Source::Clip(clip) = &media.source else {
+            return media;
+        };
+        Arc::new(Self {
+            size: media.size,
+            starts: media.starts.clone(),
+            duration: media.duration,
+            source: Source::Clip(clip.another()),
+        })
+    }
+
     fn duration_seconds(&self) -> f64 {
         match &self.source {
             Source::Pixels(_) | Source::Packed(_) | Source::Frames(_) | Source::Clip(_) => {
@@ -317,8 +329,12 @@ struct Registry {
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
 
 fn register(open: impl FnOnce() -> Option<Media>) -> u64 {
+    keep(|| open().map(Arc::new))
+}
+
+fn keep(open: impl FnOnce() -> Option<Arc<Media>>) -> u64 {
     catch_unwind(AssertUnwindSafe(|| {
-        let media = Arc::new(open()?);
+        let media = open()?;
         let mut registry = REGISTRY.lock().ok()?;
         let id = registry.next.checked_add(1)?;
         registry.next = id;
@@ -355,6 +371,10 @@ pub fn loom_media_open_bytes(data: slice::Ref<'_, u8>) -> u64 {
 
 pub fn loom_media_open_lottie_json(json: &[u8]) -> u64 {
     register(|| Media::lottie(json))
+}
+
+pub fn loom_media_share(id: u64) -> u64 {
+    keep(|| get(id).map(Media::share))
 }
 
 #[ffi_export]

@@ -518,3 +518,22 @@ fn a_gif_with_an_unknown_extension_opens() {
         loom_media_close(id);
     }
 }
+
+#[test]
+fn a_shared_animation_outlives_the_first_handle() {
+    for name in ["sample.gif", "sample-animated.webp", "plane.tgs", "sample.webm", "long.mp4"] {
+        let first = loom_media_open_path(format!("fixtures/{name}").as_bytes().into());
+        let second = loom_media_share(first);
+        assert!(first != 0 && second != 0 && first != second);
+        assert_eq!(loom_media_frame_count(second), loom_media_frame_count(first));
+        let length = loom_media_duration(first);
+        let expected = [0.1, 0.8, 0.15, 0.85].map(|part| frame(first, length * part));
+        assert!(frame(second, length * 0.1) == expected[0], "{name}");
+        assert!(frame(first, length * 0.8) == expected[1], "{name}");
+        loom_media_close(first);
+        assert!(frame(second, length * 0.15) == expected[2], "{name}");
+        assert!(frame(second, length * 0.85) == expected[3], "{name}");
+        loom_media_close(second);
+    }
+    assert_eq!(loom_media_share(0), 0);
+}

@@ -40,7 +40,13 @@ public extension LoomMediaSource {
 }
 
 public struct LoomMediaClock {
+    public enum Phase: Hashable {
+        case still(Int)
+        case runs(since: Double, ClosedRange<Int>, repeats: Bool)
+    }
+
     public struct Shown: Equatable {
+        public let phase: Phase
         public let frame: Int
         public let moves: Bool
         public let events: [Value]
@@ -62,7 +68,7 @@ public struct LoomMediaClock {
     public init() {}
 
     public mutating func show(_ source: LoomMediaSource, _ timeline: LoomMediaTimeline, at now: Double, inActiveWindow: Bool = true) -> Shown {
-        guard let range = source.frameRange(count: timeline.starts.count) else { return Shown(frame: 0, moves: false, events: []) }
+        guard let range = source.frameRange(count: timeline.starts.count) else { return Shown(phase: .still(0), frame: 0, moves: false, events: []) }
         var events: [Value] = []
         if loaded != source.identity {
             loaded = source.identity
@@ -71,7 +77,7 @@ public struct LoomMediaClock {
         let from = timeline.starts[range.lowerBound], length = timeline.end(of: range.upperBound) - from
         guard timeline.isAnimated, length > 0, !source.waits else {
             run = nil
-            return Shown(frame: range.lowerBound, moves: false, events: events)
+            return Shown(phase: .still(range.lowerBound), frame: range.lowerBound, moves: false, events: events)
         }
         let next = Run(identity: source.identity, range: range, replay: source.replay, repeats: source.repeats)
         if run != next {
@@ -90,7 +96,8 @@ public struct LoomMediaClock {
         let frame = ended ? range.upperBound : min(range.upperBound, max(range.lowerBound, timeline.frame(at: from + elapsed - pass * length)))
         let reached = Int(min(pass, 1e9)) * range.count + frame - range.lowerBound
         passed(source, timeline, range, to: ended ? range.count : reached, &events)
-        return Shown(frame: frame, moves: plays && !ended, events: events)
+        let moves = plays && !ended
+        return Shown(phase: moves ? .runs(since: start, range, repeats: next.repeats) : .still(frame), frame: frame, moves: moves, events: events)
     }
 
     private mutating func passed(_ source: LoomMediaSource, _ timeline: LoomMediaTimeline, _ range: ClosedRange<Int>, to reached: Int, _ events: inout [Value]) {

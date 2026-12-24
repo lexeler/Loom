@@ -180,7 +180,7 @@ impl Input {
             starts,
             duration,
             source: Source::Clip(Clip {
-                input: self,
+                input: Arc::new(self),
                 first,
                 player: Arc::default(),
             }),
@@ -214,12 +214,20 @@ type Seat = Mutex<Option<Player>>;
 static SEATS: LazyLock<Mutex<Vec<Weak<Seat>>>> = LazyLock::new(Default::default);
 
 pub(super) struct Clip {
-    input: Input,
+    input: Arc<Input>,
     first: i64,
     player: Arc<Seat>,
 }
 
 impl Clip {
+    pub(super) fn another(&self) -> Self {
+        Self {
+            input: Arc::clone(&self.input),
+            first: self.first,
+            player: Arc::default(),
+        }
+    }
+
     pub(super) fn render(&self, index: usize, starts: &[u64], out: &mut [u8]) -> Option<()> {
         self.show(index, starts, out.len(), |pixels| {
             out.copy_from_slice(pixels);
