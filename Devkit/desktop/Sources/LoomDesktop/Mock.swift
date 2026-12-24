@@ -3,7 +3,7 @@ import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
 
-struct Scenario {
+struct Scenario: Equatable {
     var state: [String: Value] = [:]
     var update: [String: Value] = [:]
     var libraries: [String: Value] = [:]
@@ -68,6 +68,11 @@ struct Scenario {
             variants[block.name] = .record(fields)
         }
         return variants
+    }
+
+    func edits(since old: Scenario) -> Set<String> {
+        let (values, before) = (state.merging(update) { $1 }, old.state.merging(old.update) { $1 })
+        return Set(values.keys).union(before.keys).filter { values[$0] != before[$0] }
     }
 
     func steps() throws -> [Options.Step] {
