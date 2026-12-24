@@ -72,7 +72,7 @@ final class Renderer {
     var cubes: [ObjectIdentifier: CGFloat] = [:]
     var cubeSettles: [ObjectIdentifier: CGFloat] = [:]
     var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
-    var hostedGlassPool: [String: [LoomHostedGlassSlot]] = [:]
+    let hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
     var metalGlass = LoomMetalGlassBoard()
     var glassVisible: CGRect?
     var hostedGlassChecked: CGRect?

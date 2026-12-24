@@ -665,6 +665,16 @@ final class GlassTests: XCTestCase {
         return (screen, { seen }, control.model.layout.pillFrames.map { left + $0.midX })
     }
 
+    func testGlassSegmentsAskForAFrameWhenThePointerReachesAnotherTitle() throws {
+        let (screen, _, centres) = try segments()
+        for (x, asks) in [(centres[1], true), (centres[1] + 1, false), (centres[2], true), (centres[2] + 1, false)] {
+            time += 10
+            draw(screen, CGSize(width: 400, height: 50))
+            screen.move(CGPoint(x: x, y: 18), held: false)
+            XCTAssertEqual(screen.awaitsFrame, asks, "\(x)")
+        }
+    }
+
     func testGlassSegmentsPickOnReleaseAndFollowADrag() throws {
         let (screen, taps, centres) = try segments()
         screen.down(CGPoint(x: centres[1], y: 18), button: 0, clicks: 1, modifiers: 0)

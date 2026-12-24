@@ -14,6 +14,15 @@ struct GLTFWebPBits {
 
     @inline(__always)
     private mutating func fill() {
+        if cursor <= end - 8, cursor >= 0, end <= bytes.count {
+            @inline(__always) func byte(_ index: Int) -> UInt64 { UInt64(bytes[cursor &+ index]) &<< UInt64(index &* 8) }
+            let low: UInt64 = byte(0) | byte(1) | byte(2) | byte(3)
+            let high: UInt64 = byte(4) | byte(5) | byte(6) | byte(7)
+            window |= (low | high) &<< UInt64(available)
+            cursor += (63 - available) >> 3
+            available |= 56
+            return
+        }
         while available <= 56, cursor < end {
             window |= UInt64(bytes[cursor]) << UInt64(available)
             cursor += 1
@@ -35,7 +44,7 @@ struct GLTFWebPBits {
             available = 0
             return
         }
-        window >>= UInt64(count)
+        window &>>= UInt64(count)
         available -= count
     }
 
@@ -104,7 +113,12 @@ struct GLTFWebPCode {
     var tableEntries: Int { quick.count + symbols.count }
     var onlySymbol: Int? { quickBits == 0 ? Int(quick[0] >> 4) : nil }
 
-    @inline(__always)
+    mutating func move(to table: inout [UInt32]) {
+        if quickBits == 0 { quick[0] |= GLTFWebPLossless.onlyOne }
+        table += quick
+        quick = []
+    }
+
     func read(_ reader: inout GLTFWebPBits) -> Int {
         let window = reader.peek()
         let entry = quick[window & (quick.count - 1)]
@@ -115,7 +129,7 @@ struct GLTFWebPCode {
         return readLong(&reader, window)
     }
 
-    private func readLong(_ reader: inout GLTFWebPBits, _ window: Int) -> Int {
+    func readLong(_ reader: inout GLTFWebPBits, _ window: Int) -> Int {
         var code = 0
         for bit in 0..<quickBits { code = code << 1 | window >> bit & 1 }
         var first = firstLongCode
@@ -141,17 +155,47 @@ enum GLTFWebPLossless {
         case palette(width: Int, bits: Int, colors: [UInt32])
     }
 
+    private struct Place {
+        let start: Int
+        let mask: Int
+        let code: Int
+    }
+
     private struct Group {
-        let green: GLTFWebPCode
-        let red: GLTFWebPCode
-        let blue: GLTFWebPCode
-        let alpha: GLTFWebPCode
-        let distance: GLTFWebPCode
+        let green: Place
+        let red: Place
+        let blue: Place
+        let alpha: Place
+        let distance: Place
         let fixedColor: UInt32?
+    }
+
+    private struct Codes {
+        var groups: [Group] = []
+        var table: [UInt32] = []
+        var codes: [GLTFWebPCode] = []
+
+        mutating func add(_ code: GLTFWebPCode) -> Place {
+            var code = code
+            let start = table.count
+            code.move(to: &table)
+            codes.append(code)
+            return Place(start: start, mask: table.count - start - 1, code: codes.count - 1)
+        }
+
+        @inline(__always)
+        func read(_ place: Place, _ reader: inout GLTFWebPBits) -> Int {
+            let window = reader.peek()
+            let entry = table[place.start &+ window & place.mask]
+            if entry & 15 == 0, entry & GLTFWebPLossless.onlyOne == 0 { return codes[place.code].readLong(&reader, window) }
+            reader.skip(Int(entry & 15))
+            return Int(entry & (GLTFWebPLossless.onlyOne - 1)) >> 4
+        }
     }
 
     private static let lengthOrder = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     private static let maxTableEntries = 1 << 24
+    fileprivate static let onlyOne: UInt32 = 1 << 24
     private static let black: UInt32 = 0xFF00_0000
 
     static func pixels(_ reader: inout GLTFWebPBits, width: Int, height: Int) -> [UInt32]? {
@@ -213,15 +257,15 @@ enum GLTFWebPLossless {
             tiles = found.map { $0 >> 8 & 0xFFFF }
         }
         guard let groups = groups(&reader, tiles: &tiles, cacheBits: cacheBits) else { return nil }
-        return colors(&reader, width: width, height: height, groups: groups, tiles: tiles, tileBits: tileBits, cacheBits: cacheBits)
+        return colors(&reader, width: width, height: height, codes: groups, tiles: tiles, tileBits: tileBits, cacheBits: cacheBits)
     }
 
-    private static func groups(_ reader: inout GLTFWebPBits, tiles: inout [UInt32], cacheBits: Int) -> [Group]? {
+    private static func groups(_ reader: inout GLTFWebPBits, tiles: inout [UInt32], cacheBits: Int) -> Codes? {
         let count = Int(tiles.max() ?? 0) + 1
         var isUsed = [Bool](repeating: tiles.isEmpty, count: count)
         for tile in tiles { isUsed[Int(tile)] = true }
         var places = [UInt32](repeating: 0, count: count)
-        var groups: [Group] = []
+        var codes = Codes()
         var tableEntries = 0
         let greens = 280 + (cacheBits > 0 ? 1 << cacheBits : 0)
         var lengths = [Int](repeating: 0, count: greens)
@@ -231,15 +275,16 @@ enum GLTFWebPLossless {
             guard isUsed[index] else { continue }
             tableEntries += [green, red, blue, alpha, distance].reduce(0) { $0 + $1.tableEntries }
             guard tableEntries <= maxTableEntries else { return nil }
-            places[index] = UInt32(groups.count)
+            places[index] = UInt32(codes.groups.count)
             var fixedColor: UInt32?
             if let red = red.onlySymbol, let blue = blue.onlySymbol, let alpha = alpha.onlySymbol {
                 fixedColor = UInt32(alpha) << 24 | UInt32(red) << 16 | UInt32(blue)
             }
-            groups.append(Group(green: green, red: red, blue: blue, alpha: alpha, distance: distance, fixedColor: fixedColor))
+            codes.groups.append(Group(green: codes.add(green), red: codes.add(red), blue: codes.add(blue), alpha: codes.add(alpha),
+                                      distance: codes.add(distance), fixedColor: fixedColor))
         }
         for index in tiles.indices { tiles[index] = places[Int(tiles[index])] }
-        return groups
+        return codes
     }
 
     private static func code(_ reader: inout GLTFWebPBits, _ count: Int, _ lengths: inout [Int]) -> GLTFWebPCode? {
@@ -288,7 +333,7 @@ enum GLTFWebPLossless {
         return (2 + symbol & 1) << extra + reader.bits(extra) + 1
     }
 
-    private static func colors(_ reader: inout GLTFWebPBits, width: Int, height: Int, groups: [Group], tiles: [UInt32], tileBits: Int, cacheBits: Int) -> [UInt32]? {
+    private static func colors(_ reader: inout GLTFWebPBits, width: Int, height: Int, codes: Codes, tiles: [UInt32], tileBits: Int, cacheBits: Int) -> [UInt32]? {
         let count = width * height
         var pixels = [UInt32](repeating: 0, count: count)
         var cache = [UInt32](repeating: 0, count: cacheBits > 0 ? 1 << cacheBits : 0)
@@ -298,6 +343,7 @@ enum GLTFWebPLossless {
         var place = 0
         var column = 0
         var row = 0
+        let groups = codes.groups
         var group = groups[tiles.isEmpty ? 0 : Int(tiles[0])]
         var needsGroup = false
         while place < count {
@@ -305,20 +351,19 @@ enum GLTFWebPLossless {
                 if !tiles.isEmpty { group = groups[Int(tiles[(row >> tileBits) * tileColumns + column >> tileBits])] }
                 needsGroup = false
             }
-            let symbol = group.green.read(&reader)
+            let symbol = codes.read(group.green, &reader)
             if symbol >= 256, symbol < 280 {
                 let length = span(symbol - 256, &reader)
-                let code = span(group.distance.read(&reader), &reader)
+                let code = span(codes.read(group.distance, &reader), &reader)
                 var distance = code - 120
                 if code <= 120 {
                     let nearby = GLTFWebPTables.nearbyPixels[code - 1]
                     distance = max(1, (nearby >> 4) * width + 8 - nearby & 15)
                 }
                 guard !reader.isOverrun, distance <= place, length <= count - place else { return nil }
-                for index in place..<(place + length) {
-                    let color = pixels[index - distance]
-                    pixels[index] = color
-                    if cacheBits > 0 { cache[Int((color &* 0x1E35_A7BD) >> cacheShift)] = color }
+                for index in place..<(place + length) { pixels[index] = pixels[index - distance] }
+                if cacheBits > 0 {
+                    for index in place..<(place + length) { cache[Int((pixels[index] &* 0x1E35_A7BD) &>> cacheShift)] = pixels[index] }
                 }
                 place += length
                 column += length
@@ -332,9 +377,9 @@ enum GLTFWebPLossless {
                 if let fixed = group.fixedColor {
                     color = fixed | UInt32(symbol) << 8
                 } else {
-                    let red = group.red.read(&reader)
-                    let blue = group.blue.read(&reader)
-                    let alpha = group.alpha.read(&reader)
+                    let red = codes.read(group.red, &reader)
+                    let blue = codes.read(group.blue, &reader)
+                    let alpha = codes.read(group.alpha, &reader)
                     color = UInt32(alpha) << 24 | UInt32(red) << 16 | UInt32(symbol) << 8 | UInt32(blue)
                 }
             } else {
@@ -342,7 +387,7 @@ enum GLTFWebPLossless {
             }
             guard !reader.isOverrun else { return nil }
             pixels[place] = color
-            if cacheBits > 0 { cache[Int((color &* 0x1E35_A7BD) >> cacheShift)] = color }
+            if cacheBits > 0 { cache[Int((color &* 0x1E35_A7BD) &>> cacheShift)] = color }
             place += 1
             column += 1
             if column == width {
@@ -366,7 +411,8 @@ enum GLTFWebPLossless {
     @inline(__always)
     private static func channels(_ first: UInt32, _ second: UInt32, _ third: UInt32, _ mix: (Int, Int, Int) -> Int) -> UInt32 {
         var result: UInt32 = 0
-        for shift in [24, 16, 8, 0] as [UInt32] {
+        for index in 0..<4 {
+            let shift = UInt32(index * 8)
             let value = mix(Int(first >> shift & 255), Int(second >> shift & 255), Int(third >> shift & 255))
             result |= UInt32(min(255, max(0, value))) << shift
         }
@@ -375,7 +421,8 @@ enum GLTFWebPLossless {
 
     private static func closest(_ top: UInt32, _ left: UInt32, _ corner: UInt32) -> UInt32 {
         var balance = 0
-        for shift in [24, 16, 8, 0] as [UInt32] {
+        for index in 0..<4 {
+            let shift = UInt32(index * 8)
             let base = Int(corner >> shift & 255)
             balance += abs(Int(left >> shift & 255) - base) - abs(Int(top >> shift & 255) - base)
         }
@@ -383,35 +430,40 @@ enum GLTFWebPLossless {
     }
 
     private static func predict(_ pixels: inout [UInt32], _ width: Int, _ height: Int, _ bits: Int, _ modes: [UInt32]) {
-        let columns = blocks(width, bits)
+        let tileColumns = blocks(width, bits)
         pixels[0] = add(pixels[0], black)
         for index in 1..<width { pixels[index] = add(pixels[index], pixels[index - 1]) }
         for row in 1..<height {
             let start = row * width
             pixels[start] = add(pixels[start], pixels[start - width])
             var left = pixels[start]
-            for column in 1..<width {
-                let index = start + column
-                let above = index - width
-                let guess: UInt32
-                switch modes[(row >> bits) * columns + column >> bits] >> 8 & 15 {
-                case 1: guess = left
-                case 2: guess = pixels[above]
-                case 3: guess = pixels[above + 1]
-                case 4: guess = pixels[above - 1]
-                case 5: guess = average(average(left, pixels[above + 1]), pixels[above])
-                case 6: guess = average(left, pixels[above - 1])
-                case 7: guess = average(left, pixels[above])
-                case 8: guess = average(pixels[above - 1], pixels[above])
-                case 9: guess = average(pixels[above], pixels[above + 1])
-                case 10: guess = average(average(left, pixels[above - 1]), average(pixels[above], pixels[above + 1]))
-                case 11: guess = closest(pixels[above], left, pixels[above - 1])
-                case 12: guess = channels(left, pixels[above], pixels[above - 1]) { $0 + $1 - $2 }
-                case 13: guess = channels(average(left, pixels[above]), pixels[above - 1], 0) { first, second, _ in first + (first - second) / 2 }
-                default: guess = black
+            var column = 1
+            while column < width {
+                let stop = min(width, (column >> bits + 1) << bits), above = start - width
+                let columns = column..<stop
+                @inline(__always) func fill(_ guess: (UInt32, Int) -> UInt32) {
+                    for column in columns {
+                        left = add(pixels[start + column], guess(left, above + column))
+                        pixels[start + column] = left
+                    }
                 }
-                left = add(pixels[index], guess)
-                pixels[index] = left
+                switch modes[(row >> bits) * tileColumns + column >> bits] >> 8 & 15 {
+                case 1: fill { left, _ in left }
+                case 2: fill { pixels[$1] }
+                case 3: fill { pixels[$1 + 1] }
+                case 4: fill { pixels[$1 - 1] }
+                case 5: fill { average(average($0, pixels[$1 + 1]), pixels[$1]) }
+                case 6: fill { average($0, pixels[$1 - 1]) }
+                case 7: fill { average($0, pixels[$1]) }
+                case 8: fill { average(pixels[$1 - 1], pixels[$1]) }
+                case 9: fill { average(pixels[$1], pixels[$1 + 1]) }
+                case 10: fill { average(average($0, pixels[$1 - 1]), average(pixels[$1], pixels[$1 + 1])) }
+                case 11: fill { closest(pixels[$1], $0, pixels[$1 - 1]) }
+                case 12: fill { left, above in channels(left, pixels[above], pixels[above - 1]) { $0 + $1 - $2 } }
+                case 13: fill { left, above in channels(average(left, pixels[above]), pixels[above - 1], 0) { first, second, _ in first + (first - second) / 2 } }
+                default: fill { _, _ in black }
+                }
+                column = stop
             }
         }
     }
@@ -422,13 +474,15 @@ enum GLTFWebPLossless {
             UInt32(bitPattern: (Int32(Int8(truncatingIfNeeded: factor)) &* Int32(Int8(truncatingIfNeeded: color))) >> 5)
         }
         for row in 0..<height {
-            for column in 0..<width {
-                let factor = factors[(row >> bits) * columns + column >> bits]
-                let color = pixels[row * width + column]
-                let green = color >> 8
-                let red = (color >> 16 &+ share(factor, green)) & 255
-                let blue = (color &+ share(factor >> 8, green) &+ share(factor >> 16, red)) & 255
-                pixels[row * width + column] = color & 0xFF00_FF00 | red << 16 | blue
+            for tile in 0..<columns {
+                let factor = factors[(row >> bits) * columns + tile], start = row * width + tile << bits
+                for index in start..<min(start + 1 << bits, (row + 1) * width) {
+                    let color = pixels[index]
+                    let green = color >> 8
+                    let red = (color >> 16 &+ share(factor, green)) & 255
+                    let blue = (color &+ share(factor >> 8, green) &+ share(factor >> 16, red)) & 255
+                    pixels[index] = color & 0xFF00_FF00 | red << 16 | blue
+                }
             }
         }
     }
@@ -437,10 +491,18 @@ enum GLTFWebPLossless {
         var result = [UInt32](repeating: 0, count: width * height)
         let depth = 8 >> bits
         let mask = UInt32(1 << depth - 1)
+        if bits == 0 {
+            for index in result.indices { result[index] = colors[Int(pixels[index] >> 8 & 255)] }
+            return result
+        }
         for row in 0..<height {
-            for column in 0..<width {
-                let packed = pixels[row * packedWidth + column >> bits] >> 8 & 255
-                result[row * width + column] = colors[Int(packed >> UInt32((column & (1 << bits - 1)) * depth) & mask)]
+            for place in 0..<packedWidth {
+                var packed = pixels[row * packedWidth + place] >> 8 & 255
+                let start = row * width + place << bits
+                for index in start..<min(start + 1 << bits, (row + 1) * width) {
+                    result[index] = colors[Int(packed & mask)]
+                    packed &>>= UInt32(depth)
+                }
             }
         }
         return result

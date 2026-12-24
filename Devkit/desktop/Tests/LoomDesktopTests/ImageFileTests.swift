@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import XCTest
 @testable import LoomDesktop
@@ -41,5 +42,54 @@ final class ImageFileTests: XCTestCase {
         let screen = try Screen(Options([page.path, "--icons", folder.appendingPathComponent("icons").path, "--media", folder.appendingPathComponent("media.json").path]))
         XCTAssertEqual(Set(screen.images.handles.keys.map { URL(fileURLWithPath: $0).lastPathComponent }), ["later.png", "avatar.png"])
         guard case .vector? = screen.images.art("shape") else { return XCTFail("Expected a vector icon") }
+    }
+
+    func testAClosedScreenGivesBackEveryPictureItOpened() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let sample = devkit.appendingPathComponent("media/fixtures/sample.png")
+        let files = (0..<12).map { "photo-\($0).png" }
+        for file in files { try FileManager.default.copyItem(at: sample, to: folder.appendingPathComponent(file)) }
+        try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: files.map { ($0, $0) })).write(to: folder.appendingPathComponent("media.json"))
+        let page = folder.appendingPathComponent("chat.loom")
+        try #"ScrollView { VStack { for row in range(12) { HStack { Image("photo-\(row).png").frame(width: 40, height: 40); Text("Message \(row)") } } } }"#
+            .write(to: page, atomically: true, encoding: .utf8)
+        func openAndClose() throws -> (opened: [UInt32], closed: () -> [UInt32], screen: () -> Screen?) {
+            let screen = try Screen(Options([page.path, "--media", folder.appendingPathComponent("media.json").path]))
+            var closed: [UInt32] = []
+            screen.images.close = { closed.append($0); loom_image_close($0) }
+            screen.frame(CGSize(width: 300, height: 800), scale: 1, time: 0)
+            return (screen.images.handles.values.sorted(), { closed.sorted() }, { [weak screen] in screen })
+        }
+        for _ in 0..<20 {
+            let round = try openAndClose()
+            XCTAssertNil(round.screen())
+            XCTAssertEqual(round.opened.count, 12)
+            XCTAssertEqual(round.closed(), round.opened)
+        }
+    }
+
+    func testAScreenFreedAfterItsWindowKeepsThePicturesOfTheNextWindow() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/sample.png"), to: folder.appendingPathComponent("cover.png"))
+        try #"{"cover": "cover.png"}"#.write(to: folder.appendingPathComponent("media.json"), atomically: true, encoding: .utf8)
+        let page = folder.appendingPathComponent("page.loom"), picture = folder.appendingPathComponent("out.png")
+        try #"Image("cover").frame(width: 60, height: 60)"#.write(to: page, atomically: true, encoding: .utf8)
+        let options = try Options([page.path, "--media", folder.appendingPathComponent("media.json").path, "--size", "100x100", "--shot", picture.path])
+        var closed: [UInt32] = []
+        func shot() throws -> Data {
+            let screen = try Screen(options)
+            screen.images.close = { closed.append($0) }
+            XCTAssertTrue(try Desktop.run(screen, options))
+            return try Data(contentsOf: picture)
+        }
+        let first = try shot()
+        for _ in 0..<3 { XCTAssertEqual(try shot(), first) }
+        XCTAssertEqual(closed, [])
     }
 }

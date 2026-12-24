@@ -11,6 +11,7 @@ pub const SOURCE_SIDE: u32 = 512;
 pub struct Shape {
     pub frame: [f32; 2],
     pub picture: [f32; 4],
+    pub cells: f32,
 }
 
 pub struct Blurred {
@@ -22,7 +23,7 @@ pub struct Blurred {
 impl Shape {
     pub fn new(frame: [f32; 2], picture: [f32; 4], sigma: f32) -> Option<Self> {
         let rounded = |v: f32| (v / sigma * 256.).round() / 256.;
-        let shape = Self { frame: frame.map(rounded), picture: picture.map(rounded) };
+        let shape = Self { frame: frame.map(rounded), picture: picture.map(rounded), cells: CELLS_PER_SIGMA };
         let sizes = [shape.frame[0], shape.frame[1], shape.picture[2], shape.picture[3]];
         let drawable = sigma > 0. && sizes.iter().all(|v| *v > 0.) && shape.picture.iter().chain(&shape.frame).all(|v| v.is_finite());
         (drawable && shape.frame[0].max(shape.frame[1]) + 2. * REACH <= 2. * MAX_CELLS).then_some(shape)
@@ -225,13 +226,13 @@ fn round(cells: &[[f32; 4]], pixels: &mut [[u8; 4]]) {
 }
 
 pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Shape) -> Option<Blurred> {
-    let Shape { frame: [w, h], picture: [px, py, pw, ph] } = shape;
+    let Shape { frame: [w, h], picture: [px, py, pw, ph], cells } = shape;
     let (columns, rows) = (size.0 as usize, size.1 as usize);
     if columns == 0 || rows == 0 || source.len() < columns * rows {
         return None;
     }
     let reach = REACH;
-    let cell = (1. / CELLS_PER_SIGMA).max((w.max(h) + 2. * reach) / MAX_CELLS);
+    let cell = (1. / cells).max((w.max(h) + 2. * reach) / MAX_CELLS);
     let (width, height) = (((w + 2. * reach) / cell).ceil() as usize, ((h + 2. * reach) / cell).ceil() as usize);
     let (step_x, step_y) = ((w + 2. * reach) / width as f32, (h + 2. * reach) / height as f32);
     let (scale_x, scale_y) = (columns as f32 / pw, rows as f32 / ph);

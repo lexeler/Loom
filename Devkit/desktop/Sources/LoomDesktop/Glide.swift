@@ -35,10 +35,15 @@ struct GlideOwner {
 struct PageSwipe {
     private(set) weak var pager: Element?
     let width: CGFloat
+    let selectedAtStart: Int
     var samples: [LoomPagingState.Sample] = []
     var cancel: () -> Void = {}
 
-    init(_ pager: Element, width: CGFloat) { (self.pager, self.width) = (pager, width) }
+    init(_ pager: Element, width: CGFloat) {
+        self.pager = pager
+        self.width = width
+        selectedAtStart = pager.selectedPage
+    }
 }
 
 extension Screen {
@@ -206,7 +211,10 @@ extension Screen {
         swipe.cancel()
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage, velocity = LoomPagingState.velocity(at: clock.now, samples: swipe.samples)
-        let target = max(0, min(pager.pageCount - 1, LoomPagingState.target(selected: selected, offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity)))
+        let target = LoomPagingState.releaseTarget(
+            startedAt: swipe.selectedAtStart, selected: selected, count: pager.pageCount, disabled: pager.style.disabled,
+            offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity
+        )
         pager.revealAnimationFrom = pager.scrollOffset.x
         pager.pagerOffset = 0
         pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: swipe.width)

@@ -1,6 +1,6 @@
 use gpui::{
-    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun, SharedString,
-    TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
+    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun, SharedString,
+    TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -20,6 +20,7 @@ const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
 const RASTER_STEPS: f32 = 4.;
 const EMOJI_STEPS: f32 = 2.;
+const SHORT_LINE: usize = 6;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -1397,7 +1398,8 @@ impl Block {
         Some(boxed([line.reach_left + pad, line.reach_top + pad - side, line.reach_right - pad, line.reach_bottom - pad + 0.3 * side], x, baseline, scale))
     }
 
-    pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window, cx: &mut App) {
         if !(opacity > 0.) {
             return;
         }
@@ -1405,42 +1407,123 @@ impl Block {
         if !area.intersects(&window.content_mask().bounds) {
             return;
         }
-        let device = window.scale_factor();
-        window.paint_layer(|window| {
-            for s in segments {
-                let Some(layout) = &s.layout else { continue };
-                let mut from = 0;
-                for (end, style) in part.styles(s) {
-                    let start = std::mem::replace(&mut from, *end);
-                    if !style.underline && !style.strike {
-                        continue;
-                    }
-                    let color = ink.unwrap_or(style.color).opacity(opacity);
-                    for bar in s.bars(line, start..*end, style, window.text_system()) {
-                        window.paint_quad(fill(placed_bar(bar, x, baseline, scale), color));
-                    }
+        if segments.iter().flat_map(|s| part.styles(s)).any(|(_, style)| style.underline || style.strike) {
+            window.paint_layer(|window| {
+                for s in segments.iter().filter(|s| s.layout.is_some()) {
+                    s.paint_bars(line, part.styles(s), x, baseline, scale, opacity, ink, window);
                 }
-                for run in part.runs(layout) {
-                    for glyph in part.glyphs(run) {
-                        let style = s.style(glyph.index);
-                        let gx = s.x + f32::from(glyph.position.x);
-                        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
-                        let side = raster_size(style.size * scale, zooms, if glyph.is_emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
-                        let color = ink.unwrap_or(style.color).opacity(opacity);
-                        let result = if !glyph.is_emoji {
-                            window.paint_glyph(spot(origin, side, device), run.font_id, glyph.id, side, color)
-                        } else if color.a > 0. {
-                            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(emoji_spot(origin, device), run.font_id, glyph.id, side))
-                        } else {
-                            Ok(())
-                        };
-                        if let Err(e) = result {
-                            eprintln!("Loom text: {e}");
+            });
+        }
+        let device = window.scale_factor();
+        let count: usize = segments.iter().filter_map(|s| s.layout.as_ref()).flat_map(|layout| part.runs(layout)).map(|run| part.glyphs(run).len()).sum();
+        if count == 0 {
+            return;
+        }
+        if count < SHORT_LINE {
+            return window.paint_layer(|window| {
+                for s in segments {
+                    for run in s.layout.iter().flat_map(|layout| part.runs(layout)) {
+                        for glyph in part.glyphs(run) {
+                            s.paint_glyph(run.font_id, glyph, x, baseline, scale, zooms, opacity, ink, window);
                         }
                     }
                 }
+            });
+        }
+        let mut letters = Letters::default();
+        for s in segments {
+            let Some(layout) = &s.layout else { continue };
+            let size = s.styles[0].1.size * scale;
+            for run in part.runs(layout) {
+                for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
+                    let emoji = glyphs[0].is_emoji;
+                    let side = raster_size(size, zooms, if emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
+                    if side != letters.line.font_size {
+                        letters.paint(window, cx);
+                        letters.line.font_size = side;
+                    }
+                    let placed = glyphs.iter().map(|glyph| {
+                        ShapedGlyph {
+                            id: glyph.id,
+                            position: s.glyph_spot(glyph, x, baseline, scale, side, device),
+                            index: letters.color(ink.unwrap_or_else(|| s.style(glyph.index).color).opacity(opacity)),
+                            is_emoji: glyph.is_emoji,
+                        }
+                    });
+                    let glyphs = placed.collect();
+                    letters.line.runs.push(ShapedRun { font_id: run.font_id, glyphs });
+                }
             }
-        });
+        }
+        letters.paint(window, cx);
+    }
+}
+
+#[derive(Default)]
+struct Letters {
+    line: LineLayout,
+    colors: Vec<DecorationRun>,
+}
+
+impl Letters {
+    fn color(&mut self, color: Hsla) -> usize {
+        if self.colors.last().is_none_or(|last| last.color != color) {
+            self.colors.push(DecorationRun { len: 1, color, background_color: None, underline: None, strikethrough: None });
+        }
+        self.colors.len() - 1
+    }
+
+    fn paint(&mut self, window: &mut Window, cx: &mut App) {
+        if self.line.runs.is_empty() {
+            return;
+        }
+        if let Err(e) = self.line.paint(Point::default(), Pixels::ZERO, TextAlign::Left, None, &self.colors, window, cx) {
+            eprintln!("Loom text: {e}");
+        }
+        self.line.runs.clear();
+        self.colors.clear();
+    }
+}
+
+impl Segment {
+    fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
+        let gx = self.x + f32::from(glyph.position.x);
+        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+        if glyph.is_emoji { emoji_spot(origin, device) } else { spot(origin, side, device) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_glyph(&self, font: FontId, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+        let device = window.scale_factor();
+        let style = self.style(glyph.index);
+        let side = raster_size(style.size * scale, zooms, if glyph.is_emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
+        let at = self.glyph_spot(glyph, x, baseline, scale, side, device);
+        let color = ink.unwrap_or(style.color).opacity(opacity);
+        let result = if !glyph.is_emoji {
+            window.paint_glyph(at, font, glyph.id, side, color)
+        } else if color.a > 0. {
+            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(at, font, glyph.id, side))
+        } else {
+            Ok(())
+        };
+        if let Err(e) = result {
+            eprintln!("Loom text: {e}");
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_bars(&self, line: &Line, styles: &[(usize, Style)], x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+        let mut from = 0;
+        for (end, style) in styles {
+            let start = std::mem::replace(&mut from, *end);
+            if !style.underline && !style.strike {
+                continue;
+            }
+            let color = ink.unwrap_or(style.color).opacity(opacity);
+            for bar in self.bars(line, start..*end, style, window.text_system()) {
+                window.paint_quad(fill(placed_bar(bar, x, baseline, scale), color));
+            }
+        }
     }
 }
 
@@ -3144,14 +3227,14 @@ mod painted_emoji_tests {
     impl Render for Label {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let Label { text, color, opacity, zoom } = *self;
-            let paint = move |_, _, window: &mut Window, _: &mut gpui::App| {
+            let paint = move |_, _, window: &mut Window, cx: &mut App| {
                 install(window.text_system().clone());
                 loom_text_begin();
                 loom_text_span(text.into(), c".SystemUIFont".into(), 20., 400., 0, color, 0., 0.);
                 loom_text_line(0, u32::MAX, false, 0, 0);
                 let id = loom_text_end();
                 if let Some(block) = block(id) {
-                    block.paint(0, 4., 28., zoom.unwrap_or(1.), zoom.is_some(), opacity, None, window);
+                    block.paint(0, 4., 28., zoom.unwrap_or(1.), zoom.is_some(), opacity, None, window, cx);
                 }
                 loom_text_free(id);
             };
@@ -3246,7 +3329,7 @@ mod painted_emoji_tests {
                     Mode::OffscreenOnly => 3,
                     Mode::SingleVisibleRed => 4,
                 };
-                let paint = move |_, _, window: &mut Window, _: &mut gpui::App| {
+                let paint = move |_, _, window: &mut Window, cx: &mut App| {
                     if mode == 0 {
                         return;
                     }
@@ -3277,7 +3360,7 @@ mod painted_emoji_tests {
                         match mode {
                             1 => {
                                 for (i, &baseline) in baselines.iter().enumerate() {
-                                    blk.paint(i, 12., baseline, 1., false, 1., None, window);
+                                    blk.paint(i, 12., baseline, 1., false, 1., None, window, cx);
                                 }
                             }
                             2 => {
@@ -3286,11 +3369,11 @@ mod painted_emoji_tests {
                                 }
                             }
                             3 => {
-                                blk.paint(0, 12., baselines[0], 1., false, 1., None, window);
-                                blk.paint(4, 12., baselines[4], 1., false, 1., None, window);
+                                blk.paint(0, 12., baselines[0], 1., false, 1., None, window, cx);
+                                blk.paint(4, 12., baselines[4], 1., false, 1., None, window, cx);
                             }
                             4 => {
-                                blk.paint(0, 12., baselines[2], 1., false, 1., None, window);
+                                blk.paint(0, 12., baselines[2], 1., false, 1., None, window, cx);
                             }
                             _ => {}
                         }
@@ -3322,6 +3405,70 @@ mod painted_emoji_tests {
         assert_eq!(all_via_block, visible_direct);
         assert_eq!(offscreen_only, blank);
         assert_ne!(visible_red, blank);
+    }
+
+    #[test]
+    fn a_line_painted_in_runs_looks_like_its_letters() {
+        struct Lines {
+            in_runs: bool,
+            zoom: Option<f32>,
+        }
+
+        impl Render for Lines {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let Lines { in_runs, zoom } = *self;
+                let (scale, zooms) = (zoom.unwrap_or(1.), zoom.is_some());
+                let paint = move |_, _, window: &mut Window, cx: &mut App| {
+                    install(window.text_system().clone());
+                    let rows: [&[(&CStr, f32, u32, u32, f32)]; 4] = [
+                        &[(c"Plain letters", 400., 0, 0x112233ff, 0.)],
+                        &[(c"Red ", 400., 2, 0xff0000ff, 0.), (c"bold ", 700., 0, 0x00aa0080, 0.), (c"blue \u{1f44b} end", 400., 4, 0x0000ffff, 0.)],
+                        &[(c"\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}", 400., 0, 0x331144ff, 0.)],
+                        &[(c"Spaced ", 400., 0, 0x224466ff, 1.3), (c"\u{1f44b}\u{1f600}", 400., 0, 0x22446640, 1.3), (c"\u{1f600}", 400., 0, 0x22446600, 1.3)],
+                    ];
+                    for (row, spans) in rows.into_iter().enumerate() {
+                        loom_text_begin();
+                        for &(text, weight, flags, color, kern) in spans {
+                            loom_text_span(text.into(), c".SystemUIFont".into(), 17., weight, flags, color, 0., kern);
+                        }
+                        loom_text_line(0, u32::MAX, false, 0, 0);
+                        let id = loom_text_end();
+                        let block = block(id).unwrap();
+                        for (column, (opacity, ink)) in [(1., None), (0.6, None), (0.8, Some(Hsla::from(rgba(0xcc6600c0))))].into_iter().enumerate() {
+                            let (x, baseline) = (3.3 + column as f32 * 150., 20.4 + row as f32 * 26.7);
+                            if in_runs {
+                                block.paint(0, x, baseline, scale, zooms, opacity, ink, window, cx);
+                                continue;
+                            }
+                            window.paint_layer(|window| {
+                                for s in &block.lines[0].segments {
+                                    s.paint_bars(&block.lines[0], &s.styles, x, baseline, scale, opacity, ink, window);
+                                    for run in &s.layout.as_ref().unwrap().runs {
+                                        for glyph in run.glyphs.iter() {
+                                            s.paint_glyph(run.font_id, glyph, x, baseline, scale, zooms, opacity, ink, window);
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        loom_text_free(id);
+                    }
+                };
+                canvas(|_, _, _| {}, paint).size_full()
+            }
+        }
+
+        let shot = |in_runs, zoom| {
+            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
+            let window = cx.open_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            cx.capture_screenshot(window.into()).unwrap().into_bytes()
+        };
+        for zoom in [None, Some(1.03)] {
+            let runs = shot(true, zoom);
+            assert!(runs.chunks(4).any(|pixel| pixel != &runs[..4]));
+            assert_eq!(runs, shot(false, zoom));
+        }
     }
 
     #[test]

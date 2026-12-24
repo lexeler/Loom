@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public extension LoomImage {
     struct Pixels {
@@ -11,8 +12,13 @@ public extension LoomImage {
     var pixels: Pixels? {
         guard size.width > 0, let source = cgImage else { return nil }
         let width = source.width, height = source.height
+        #if LOOM_PORTABLE
+        guard let drawn = LoomPixelGrid(source) else { return nil }
+        let bytes = drawn.pixels
+        #else
         guard let drawn = LoomBitmap.draw(width: width, height: height, space: LoomRasterSpace.sRGB, { $0.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height)) }),
               let bytes = (drawn.dataProvider?.data as Data?).map([UInt8].init) else { return nil }
+        #endif
         var result: [UInt8] = []
         result.reserveCapacity(width * height * 4)
         for row in 0 ..< height {

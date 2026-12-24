@@ -132,6 +132,8 @@ public extension LoomFont {
         return LoomFont(face: face, size: size)
     }
 
+    static func fixedPitch(ofSize size: CGFloat) -> LoomFont? { monospacedSystemFont(ofSize: size, weight: .regular) }
+
     static func loomMonospaced(ofSize size: CGFloat, weight: LoomFontWeight) -> LoomFont { monospacedSystemFont(ofSize: size, weight: weight) }
 
     static func named(_ name: String, size: CGFloat) -> LoomFont? {

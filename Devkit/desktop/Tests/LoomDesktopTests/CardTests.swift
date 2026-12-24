@@ -785,11 +785,13 @@ final class CardTests: XCTestCase {
         _ = try openModal("Rect().frame(height: 60).onTap { emit(\"open\", \"next\") }.id(\"next\")")
         XCTAssertEqual(dims(), [1])
         try tap("next")
+        draw(after: 1)
         XCTAssertEqual(dims(), [0, 1])
         try tap("more")
         XCTAssertEqual(dims(), [0, 1, 0])
         try press("escape")
         click(CGPoint(x: 5, y: 5))
+        draw(after: 1)
         XCTAssertEqual(dims(), [1])
     }
 

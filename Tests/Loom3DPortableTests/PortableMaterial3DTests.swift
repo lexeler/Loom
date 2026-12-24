@@ -1,3 +1,4 @@
+import Foundation
 @testable import Loom3D
 import LoomCompiler
 @testable import LoomCore
@@ -81,6 +82,27 @@ final class PortableMaterial3DTests: XCTestCase {
         XCTAssertEqual(data.vertices[0].color, 0xFF00_00FF)
         XCTAssertEqual(MeshEntry.unpackedNormal(data.vertices[0].normal).z, 1, accuracy: 0.01)
         XCTAssertTrue(MeshLibrary.custom(triangle) === MeshLibrary.custom(triangle))
+    }
+
+    func testConstantGeometryIsPackedOnceAndDecodesToTheSameMesh() throws {
+        let triangle = Value.record(LoomRecord(["positions": .list([0, 0, 0, 1, 0, 0, 0, 1, 0].map { .int($0) }), "normals": .list([0, 0, 1, 0, 0, 1, 0, 0, 1].map { .int($0) }), "colors": .list([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1].map { .int($0) }), "indices": .list([0, 1, 2].map { .int($0) })]))
+        let packed = try XCTUnwrap(LoomMeshGeometry(triangle)).packed
+        XCTAssertEqual(LoomMeshGeometry(.string(packed)), LoomMeshGeometry(triangle))
+        XCTAssertEqual(try XCTUnwrap(CustomMesh3D.data(.string(packed))).vertices, try XCTUnwrap(CustomMesh3D.data(triangle)).vertices)
+        XCTAssertNil(LoomMeshGeometry(.string("loom.mesh1:AAAA")))
+        XCTAssertNil(LoomMeshGeometry(.string(String(packed.dropLast(8)))))
+        XCTAssertNil(LoomMeshGeometry(.string("other:" + packed)))
+        var generator = SystemRandomNumberGenerator()
+        for length in stride(from: 16, through: 160, by: 4) {
+            let bytes = (0 ..< length).map { _ in UInt8.random(in: 0 ... 255, using: &generator) }
+            if let mesh = LoomMeshGeometry(.string("loom.mesh1:" + Data(bytes).base64EncodedString())) {
+                XCTAssertTrue((mesh.positions + (mesh.normals ?? []) + (mesh.colors ?? [])).allSatisfy(\.isFinite))
+                _ = CustomMesh3D.data(.string(mesh.packed))
+            }
+        }
+        let document = try LoomCompiler.compile("Scene3D { Mesh(geometry: [\"positions\": [0, 0, 0, 1, 0, 0, 0, 1, 0]]) }", trust: .user)
+        XCTAssertTrue(String(describing: document).contains("loom.mesh1:"))
+        XCTAssertFalse(String(describing: document).contains("positions"))
     }
 
     func testMeshGeometryTakesOnlyItsKeys() {

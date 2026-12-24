@@ -417,6 +417,37 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(screen.runtime.value(of: "title")?.asString, "")
     }
 
+    func testAPassedKeyOrPasteStaysOutOfTheFieldThatTookTheFocus() throws {
+        let actions: [(String, (Screen) throws -> Void)] = [
+            ("backspace", { _ in _ = try self.press("backspace") }),
+            ("delete", { _ in _ = try self.press("delete") }),
+            ("enter", { _ in _ = try self.press("enter") }),
+            ("paste", { $0.paste("pasted") }),
+        ]
+        for (name, act) in actions {
+            let screen = try openWithPass("""
+            state draft = "Important"
+            state tag = ""
+            on fieldKey(name) { ui.focus("draft", true); ui.pass() }
+            on paste(id, text) { ui.focus("draft", true); ui.pass() }
+            VStack(spacing: 0) {
+                TextField("Draft", text: $draft).id("draft").onTap { emit("sent") }
+                TextField("Tag", text: $tag).id("tag")
+            }
+            """)
+            var field: Field?
+            screen.onFieldSync = { current, _ in field = current }
+            XCTAssertTrue(screen.focus(on: "tag"))
+            events = []
+            try act(screen)
+            XCTAssertEqual(field?.element?.style.id, "draft", name)
+            XCTAssertEqual(field?.edit.selected, "Important", name)
+            XCTAssertEqual(screen.runtime.value(of: "draft")?.asString, "Important", name)
+            XCTAssertEqual(screen.runtime.value(of: "tag")?.asString, "", name)
+            XCTAssertEqual(events, [], name)
+        }
+    }
+
     func testMarkedTextKeepsItsKeys() throws {
         let screen = try openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)")
         var session: UInt32 = 0

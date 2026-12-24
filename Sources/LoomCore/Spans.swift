@@ -931,8 +931,8 @@ public enum LoomRichMarkdown {
                 continue
             }
             if c == open, let link = linkAt(i) {
-                let target = LoomMarkdown.unescape(String(decoding: s[(link.close + 2)..<link.end], as: UTF16.self))
-                let label = parse(String(decoding: s[(i + 1)..<link.close], as: UTF16.self), inLinkLabel: true)
+                let target = LoomMarkdown.unescape(String(utf16Units: s[(link.close + 2)..<link.end]))
+                let label = parse(String(utf16Units: s[(i + 1)..<link.close]), inLinkLabel: true)
                 let units = Array(label.string.utf16)
                 for inner in label.runs {
                     var r = inner
@@ -955,6 +955,6 @@ public enum LoomRichMarkdown {
             emit(s[i..<j], style())
             i = j
         }
-        return LoomRichText(string: String(decoding: out, as: UTF16.self), runs: runs)
+        return LoomRichText(string: String(utf16Units: out[...]), runs: runs)
     }
 }

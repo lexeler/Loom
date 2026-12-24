@@ -37,6 +37,7 @@ struct Content {
     length: Option<i64>,
     title: String,
     artists: Vec<String>,
+    artwork: String,
     next: bool,
     previous: bool,
     seek: bool,
@@ -45,8 +46,32 @@ struct Content {
 impl Default for Content {
     fn default() -> Self {
         let track = ObjectPath::from_static_str_unchecked(NO_TRACK).into();
-        Self { status: "Stopped".into(), rate: 1.0, track, length: None, title: String::new(), artists: Vec::new(), next: false, previous: false, seek: false }
+        Self {
+            status: "Stopped".into(),
+            rate: 1.0,
+            track,
+            length: None,
+            title: String::new(),
+            artists: Vec::new(),
+            artwork: String::new(),
+            next: false,
+            previous: false,
+            seek: false,
+        }
     }
+}
+
+struct Publication<'a> {
+    status: &'a str,
+    rate: f64,
+    track: &'a str,
+    length: Option<i64>,
+    title: &'a str,
+    artists: Vec<String>,
+    artwork: &'a str,
+    next: bool,
+    previous: bool,
+    seek: bool,
 }
 
 struct Player {
@@ -54,6 +79,7 @@ struct Player {
     event: Event,
     position: Position,
     artists: Vec<String>,
+    pending_artwork: String,
     shown: Content,
     exported: bool,
 }
@@ -99,21 +125,25 @@ impl Content {
         if !self.artists.is_empty() {
             fields.insert("xesam:artist", self.artists.clone().into());
         }
+        if !self.artwork.is_empty() {
+            fields.insert("mpris:artUrl", self.artwork.clone().into());
+        }
         fields
     }
 
-    fn apply(
-        &mut self,
-        status: &str,
-        rate: f64,
-        track: &str,
-        length: Option<i64>,
-        title: &str,
-        artists: Vec<String>,
-        next: bool,
-        previous: bool,
-        seek: bool,
-    ) -> Fields {
+    fn apply(&mut self, publication: Publication<'_>) -> Fields {
+        let Publication {
+            status,
+            rate,
+            track,
+            length,
+            title,
+            artists,
+            artwork,
+            next,
+            previous,
+            seek,
+        } = publication;
         let mut fields = Fields::new();
         if replace_str(&mut self.status, status) {
             fields.insert("PlaybackStatus", self.status.clone().into());
@@ -142,7 +172,12 @@ impl Content {
         let title_changed = replace_str(&mut self.title, title);
         let artists_changed = self.artists != artists;
         self.artists = artists;
-        if track_changed || length_changed || title_changed || artists_changed {
+        let artwork = match artwork.strip_prefix("file:///") {
+            Some(path) if !path.is_empty() => artwork,
+            _ => "",
+        };
+        let artwork_changed = replace_str(&mut self.artwork, artwork);
+        if track_changed || length_changed || title_changed || artists_changed || artwork_changed {
             fields.insert("Metadata", self.metadata().into());
         }
         for (name, field, value) in [
@@ -161,17 +196,18 @@ impl Content {
     #[cfg(test)]
     fn changes(&self, old: &Content) -> Fields {
         let mut updated = old.clone();
-        updated.apply(
-            &self.status,
-            self.rate,
-            self.track.as_str(),
-            self.length,
-            &self.title,
-            self.artists.clone(),
-            self.next,
-            self.previous,
-            self.seek,
-        )
+        updated.apply(Publication {
+            status: &self.status,
+            rate: self.rate,
+            track: self.track.as_str(),
+            length: self.length,
+            title: &self.title,
+            artists: self.artists.clone(),
+            artwork: &self.artwork,
+            next: self.next,
+            previous: self.previous,
+            seek: self.seek,
+        })
     }
 }
 
@@ -335,12 +371,22 @@ fn report(result: zbus::Result<()>) -> bool {
 
 fn connect(connection: Connection, position: Position, event: Event) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
-    *lock() = Some(Player { connection, event, position, artists: Vec::new(), shown: Content::default(), exported: false });
-    thread::Builder::new().name("loom-player".into()).spawn(move || {
-        messages.take_while(Result::is_ok).for_each(drop);
-        lock().take();
-        emit(event, LOST, 0, "");
-    })?;
+    *lock() = Some(Player {
+        connection,
+        event,
+        position,
+        artists: Vec::new(),
+        pending_artwork: String::new(),
+        shown: Content::default(),
+        exported: false,
+    });
+    thread::Builder::new()
+        .name("loom-player".into())
+        .spawn(move || {
+            messages.take_while(Result::is_ok).for_each(drop);
+            lock().take();
+            emit(event, LOST, 0, "");
+        })?;
     Ok(())
 }
 
@@ -371,20 +417,27 @@ pub fn loom_player_artist(name: char_p::Ref<'_>) {
 }
 
 #[ffi_export]
+pub fn loom_player_artwork(uri: char_p::Ref<'_>) {
+    player(|p| replace_str(&mut p.pending_artwork, uri.to_str()));
+}
+
+#[ffi_export]
 pub fn loom_player_publish(status: char_p::Ref<'_>, rate: f64, track: char_p::Ref<'_>, length: i64, title: char_p::Ref<'_>, next: bool, previous: bool, seek: bool) {
     let Some(Some((connection, changes))) = player(|p| {
         let artists = std::mem::take(&mut p.artists);
-        let changes = p.shown.apply(
-            status.to_str(),
+        let changes = p.shown.apply(Publication {
+            status: status.to_str(),
             rate,
-            track.to_str(),
-            (length >= 0).then_some(length),
-            title.to_str(),
+            track: track.to_str(),
+            length: (length >= 0).then_some(length),
+            title: title.to_str(),
             artists,
+            artwork: &p.pending_artwork,
             next,
             previous,
             seek,
-        );
+        });
+        p.pending_artwork.clear();
         (p.exported && !changes.is_empty()).then(|| (p.connection.clone(), changes))
     }) else {
         return;
@@ -417,6 +470,7 @@ pub fn loom_player_seeked(position: i64) {
 pub fn loom_player_withdraw() {
     let connection = player(|p| {
         p.shown = Content::default();
+        p.pending_artwork.clear();
         std::mem::take(&mut p.exported).then(|| p.connection.clone())
     });
     if let Some(Some(connection)) = connection {
@@ -465,6 +519,45 @@ mod tests {
     }
 
     #[test]
+    fn artwork_announces_only_metadata() {
+        let without_artwork = song();
+        let first = Content {
+            artwork: "file:///tmp/first%20cover.png".into(),
+            ..song()
+        };
+        let second = Content {
+            artwork: "file:///tmp/second.png".into(),
+            ..song()
+        };
+        for (old, new, uri) in [
+            (&without_artwork, &first, "file:///tmp/first%20cover.png"),
+            (&first, &second, "file:///tmp/second.png"),
+        ] {
+            let mut metadata = without_artwork.metadata();
+            metadata.insert("mpris:artUrl", uri.into());
+            assert_eq!(
+                new.changes(old),
+                Fields::from([("Metadata", metadata.into())])
+            );
+            assert!(new.changes(new).is_empty());
+        }
+        let cleared = Fields::from([("Metadata", without_artwork.metadata().into())]);
+        assert_eq!(without_artwork.changes(&second), cleared);
+        for uri in [
+            "https://example.com/cover.png",
+            "file://remote/cover.png",
+            "file:///",
+        ] {
+            let invalid = Content {
+                artwork: uri.into(),
+                ..song()
+            };
+            assert_eq!(invalid.changes(&second), cleared);
+            assert!(invalid.changes(&without_artwork).is_empty());
+        }
+    }
+
+    #[test]
     fn requests_reach_the_app_with_their_values() {
         let controls = Controls { event: record, position };
         assert_eq!(controls.position(), 12_000_000);
@@ -482,51 +575,40 @@ mod tests {
         content.title.reserve(32);
         let status_ptr = content.status.as_ptr();
         let title_ptr = content.title.as_ptr();
-        assert!(content
-            .apply("Stopped", 1.0, NO_TRACK, None, "", Vec::new(), false, false, false)
-            .is_empty());
+        let stopped = Publication {
+            status: "Stopped",
+            rate: 1.0,
+            track: NO_TRACK,
+            length: None,
+            title: "",
+            artists: Vec::new(),
+            artwork: "",
+            next: false,
+            previous: false,
+            seek: false,
+        };
+        assert!(content.apply(stopped).is_empty());
         assert_eq!(content.status.as_ptr(), status_ptr);
         assert_eq!(content.title.as_ptr(), title_ptr);
-        let changed = content.apply(
-            "Playing",
-            1.0,
-            "/org/telegram/desktop/track/2",
-            Some(42),
-            "Track",
-            vec!["Artist".into()],
-            true,
-            false,
-            false,
-        );
+        let playing = |track| Publication {
+            status: "Playing",
+            rate: 1.0,
+            track,
+            length: Some(42),
+            title: "Track",
+            artists: vec!["Artist".into()],
+            artwork: "",
+            next: true,
+            previous: false,
+            seek: false,
+        };
+        let track = "/org/telegram/desktop/track/2";
+        let changed = content.apply(playing(track));
         assert_eq!(names(changed), ["CanGoNext", "Metadata", "PlaybackStatus"]);
         assert_eq!(content.status.as_ptr(), status_ptr);
         assert_eq!(content.title.as_ptr(), title_ptr);
-        assert!(content
-            .apply(
-                "Playing",
-                1.0,
-                "/org/telegram/desktop/track/2",
-                Some(42),
-                "Track",
-                vec!["Artist".into()],
-                true,
-                false,
-                false,
-            )
-            .is_empty());
-        assert!(content
-            .apply(
-                "Playing",
-                1.0,
-                "invalid",
-                Some(42),
-                "Track",
-                vec!["Artist".into()],
-                true,
-                false,
-                false,
-            )
-            .contains_key("Metadata"));
+        assert!(content.apply(playing(track)).is_empty());
+        assert!(content.apply(playing("invalid")).contains_key("Metadata"));
         assert_eq!(content.track.as_str(), NO_TRACK);
     }
 }

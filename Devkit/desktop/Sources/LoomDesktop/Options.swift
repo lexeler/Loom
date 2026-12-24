@@ -29,6 +29,8 @@ struct Options {
            LoomDesktop screen.loom --budget [--scenario name] [--prelude prelude.loom]
            LoomDesktop --contract-test contracts.json [--component name] [--prelude prelude.loom] [--reference ref.loom]
            LoomDesktop screen.loom --record [--scenario name] [--prelude prelude.loom] [--width n] [--step n] [--element id] [--anonymize]
+           LoomDesktop screen.loom --previews '<JSON variants>' [--out out.png] [--prelude prelude.loom]
+           LoomDesktop --previews '<JSON variants>' --component name --contracts contracts.json [--out out.png] [--prelude prelude.loom]
     """
     #else
     static let testUsage = ""
@@ -69,6 +71,9 @@ struct Options {
     var record = false
     var step: Int?
     var anonymize = false
+    var previews: String?
+    var contracts: URL?
+    var out: URL?
     var width: Double?
     var inset: Double?
     var tokens: Int?
@@ -120,7 +125,7 @@ struct Options {
         explicitThemeName ?? (mockTheme == "dark" ? "Night" : mockTheme == "light" ? "Day" : screenThemeName ?? (mockTheme == nil && systemIsDark ? "Night" : "Day"))
     }
 
-    var followsSystem: Bool { shot == nil && bench == nil && tests == nil && !inspect && query == nil && !validate && journal == nil && !profile && !budget && contractTest == nil && !record }
+    var followsSystem: Bool { shot == nil && bench == nil && tests == nil && !inspect && query == nil && !validate && journal == nil && !profile && !budget && contractTest == nil && !record && previews == nil }
 
     struct Defaults: Decodable {
         let title: String?
@@ -234,6 +239,15 @@ struct Options {
             case "--step":
                 guard let index = Int(value) else { throw Failure("--step needs an integer") }
                 step = index
+            case "--previews":
+                guard previews == nil else { throw Failure("--previews takes one JSON value or path") }
+                previews = value
+            case "--contracts":
+                guard contracts == nil else { throw Failure("--contracts takes one path") }
+                contracts = URL(fileURLWithPath: value)
+            case "--out":
+                guard out == nil else { throw Failure("--out takes one path") }
+                out = URL(fileURLWithPath: value)
             case "--width":
                 let value = try numbers(value, 1, argument)[0]
                 guard (1...4096).contains(value) else { throw Failure("--width must be 1...4096") }
@@ -325,9 +339,24 @@ struct Options {
             self.screen = nil
             return
         }
-        guard component == nil else { throw Failure("--component requires --contract-test") }
         guard reference == nil else { throw Failure("--reference requires --contract-test") }
-        let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record
+        if previews != nil {
+            if let otherOption = seenOptions.first(where: { !["--previews", "--out", "--prelude", "--component", "--contracts"].contains($0) }) {
+                throw Failure("--previews cannot be combined with \(otherOption)")
+            }
+            if contracts != nil || component != nil {
+                guard contracts != nil, component != nil else { throw Failure("--component with --previews requires --contracts") }
+                guard screen == nil else { throw Failure("--previews takes a screen or --component, not both") }
+                home = false
+                self.screen = nil
+                return
+            }
+            guard screen != nil else { throw Failure("--previews requires a screen or --component with --contracts") }
+        }
+        guard component == nil else { throw Failure("--component requires --contract-test or --previews") }
+        guard contracts == nil else { throw Failure("--contracts requires --previews") }
+        guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
+        let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
         if inspect {
             if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
                 throw Failure("--inspect cannot be combined with \(otherOption)")
@@ -363,6 +392,7 @@ struct Options {
                 throw Failure("--record cannot be combined with \(otherOption)")
             }
             guard screen != nil else { throw Failure("--record requires a screen") }
+        } else if previews != nil {
         } else {
             guard question == nil else { throw Failure("--question requires --inspect") }
             guard top == nil else { throw Failure("--top requires --profile") }

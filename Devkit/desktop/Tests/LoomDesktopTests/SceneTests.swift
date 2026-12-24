@@ -188,6 +188,15 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(events, ["hover box", "hover "])
     }
 
+    func testHoverAsksForAFrameOnlyWhenTheNodeChanges() throws {
+        let screen = try open("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
+        for (x, asks) in [(20, true), (21, false), (100, true), (105, false), (30, true), (31, false)] {
+            screen.frame(size, scale: 1, time: 0)
+            screen.move(CGPoint(x: x, y: 100), held: false)
+            XCTAssertEqual(screen.awaitsFrame, asks, "\(x)")
+        }
+    }
+
     func testKeysReachTheHandlerWithTheNamesOfLoomUI() throws {
         let screen = try open("on key(code, down) { emit(\"key\", code, down) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
         screen.frame(size, scale: 1, time: 0)

@@ -55,13 +55,13 @@ public final class WindowsPlatform: PlatformServicing {
     public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
-         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil) {
+         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil) {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
         self.notifications = notifications ?? base.notifications
         input = idle.map { [base] in
             HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
-                      selectionDidChange: keyboard?.keyboardSelectionDidChange)
+                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts)
         } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         host = items == nil && appearance == nil && taskbar == nil ? nil
@@ -160,7 +160,7 @@ public final class WindowsPlatform: PlatformServicing {
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
                                        taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app),
-                                       keyboard: HostKeyboard.connect())
+                                       keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain))
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

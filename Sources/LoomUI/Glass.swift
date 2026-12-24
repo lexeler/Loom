@@ -239,30 +239,17 @@ extension Renderer {
         let key = LoomHostedGlassPoolPolicy.poolKey(appearance: spec.appearance, forceBlur: spec.forceBlur)
         let surface = l.surfaceIfNeeded()
         let isNewMember = surface.hostedGlass == nil
-        var replaced: LoomHostedGlassSlot?
-        if let existing = surface.hostedGlass, existing.poolKey != key {
-            if existing.group?.owner?.blends == true {
-                replaced = existing
-            } else {
-                recycleHostedGlass(existing)
+        guard let (slot, replaced) = hostedGlassPool.acquire(
+            current: surface.hostedGlass, key: key, backdrop: v,
+            blends: { $0.group?.owner?.blends == true },
+            matchesSpec: { $0.spec == spec }, matchesTint: { $0.spec?.tint == spec.tint },
+            retire: { old in
+                recycleHostedGlass(old)
                 surface.hostedGlass = nil
-            }
-        }
-        let slot: LoomHostedGlassSlot
-        if let existing = surface.hostedGlass, replaced == nil {
-            slot = existing
-        } else if LoomHostedGlassPoolPolicy.allowsReuse(LoomSurfaceValues.field(v, "reuse")),
-                  var list = hostedGlassPool[key],
-                  let match = LoomHostedGlassPoolPolicy.reuseIndex(in: list, matchesSpec: { $0.spec == spec }, matchesTint: { $0.spec?.tint == spec.tint }) {
-            let reused = list.remove(at: match)
-            hostedGlassPool[key] = list.isEmpty ? nil : list
-            slot = reused
-            surface.hostedGlass = slot
-        } else {
-            guard let made = factory(spec) else { return }
-            slot = LoomHostedGlassSlot(made, poolKey: key)
-            surface.hostedGlass = slot
-        }
+            },
+            make: { factory(spec).map { LoomHostedGlassSlot($0, poolKey: key) } }
+        ) else { return }
+        if slot !== surface.hostedGlass { surface.hostedGlass = slot }
         slot.backdrop = v
         slot.cornerRadius = cornerRadius
         if isNewMember { observeBlendingGlassChange(e, structureChanged: true) }
@@ -394,9 +381,7 @@ extension Renderer {
         slot.generation = -1
         slot.heldSize = nil
         LoomHostedGlassPoolPolicy.advanceSettlement(&slot.settleGeneration)
-        guard LoomHostedGlassPoolPolicy.canRecycle(reuse: LoomSurfaceValues.field(slot.backdrop, "reuse"),
-                                                  count: hostedGlassPool[slot.poolKey]?.count ?? 0) else { return }
-        hostedGlassPool[slot.poolKey, default: []].append(slot)
+        hostedGlassPool.recycle(slot, backdrop: slot.backdrop)
     }
 
     func applyGlass(_ l: LoomLayer, _ e: Element) {
@@ -588,3 +573,5 @@ extension LoomView {
         CATransaction.commit()
     }
 }
+
+extension LoomHostedGlassSlot: LoomHostedGlassMember {}

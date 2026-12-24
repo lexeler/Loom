@@ -100,6 +100,7 @@ struct RasterFrame3D {
     var bands: [[UInt32]] = []
     var firstEmission = UInt32.max
     var emissions: [RasterEmission3D] = []
+    var grass: RasterGrass3D?
     var half = SIMD2<Float>(0, 0)
     var drawnTriangles = 0
     var polygon: [RasterVertex3D] = []
@@ -108,8 +109,8 @@ struct RasterFrame3D {
 
 final class RasterLane3D {
     static let bandHeight = 16
-    private static let samplesX = SIMD4<Float>(0.375, 0.875, 0.125, 0.625)
-    private static let samplesY = SIMD4<Float>(0.125, 0.375, 0.625, 0.875)
+    static let samplesX = SIMD4<Float>(0.375, 0.875, 0.125, 0.625)
+    static let samplesY = SIMD4<Float>(0.125, 0.375, 0.625, 0.875)
 
     private var depth: [SIMD4<Float>] = []
     private var owner: [SIMD4<UInt32>] = []
@@ -141,7 +142,8 @@ final class RasterLane3D {
             let top = band * Self.bandHeight, bottom = min(frame.height, top + Self.bandHeight)
             let start = slot * frame.width * Self.bandHeight * 4
             slot += 1
-            if frame.bands[band].isEmpty {
+            let grass = frame.grass?.draws(band) == true
+            if !grass && frame.bands[band].isEmpty {
                 for i in 0..<(bottom - top) * frame.width { Self.put(frame.clear, &pixels, start + i * 4) }
                 continue
             }
@@ -155,8 +157,8 @@ final class RasterLane3D {
             for index in ids[..<first] {
                 Self.cover(frame.triangles[Int(index)], index &+ 1, top: top, bottom: bottom, width: frame.width, &depth, &owner)
             }
-            if first < ids.endIndex {
-                Self.blend(frame, ids[first...], top: top, bottom: bottom, depth: depth, owner: owner, samples: &samples, pixels: &pixels, start: start)
+            if grass || first < ids.endIndex {
+                Self.blend(frame, ids[first...], top: top, bottom: bottom, depth: &depth, owner: owner, samples: &samples, pixels: &pixels, start: start)
             } else {
                 Self.shade(frame, top: top, bottom: bottom, owner, &pixels, start)
             }
@@ -167,7 +169,7 @@ final class RasterLane3D {
     }
 
     @inline(__always)
-    private static func put(_ color: SIMD4<UInt8>, _ pixels: inout [UInt8], _ at: Int) {
+    static func put(_ color: SIMD4<UInt8>, _ pixels: inout [UInt8], _ at: Int) {
         pixels[at] = color.x
         pixels[at + 1] = color.y
         pixels[at + 2] = color.z
@@ -263,7 +265,7 @@ final class RasterLane3D {
         }
     }
 
-    private static func blend(_ frame: RasterFrame3D, _ ids: ArraySlice<UInt32>, top: Int, bottom: Int, depth: [SIMD4<Float>],
+    private static func blend(_ frame: RasterFrame3D, _ ids: ArraySlice<UInt32>, top: Int, bottom: Int, depth: inout [SIMD4<Float>],
                               owner: [SIMD4<UInt32>], samples: inout [SIMD4<UInt8>], pixels: inout [UInt8], start: Int) {
         let count = (bottom - top) * frame.width
         if samples.count < count * 4 { samples = Array(repeating: .zero, count: count * 4) }
@@ -280,6 +282,7 @@ final class RasterLane3D {
                 }
             }
         }
+        frame.grass?.draw(frame, top: top, bottom: bottom, depth: &depth, samples: &samples)
         for id in ids {
             let t = frame.triangles[Int(id)], paint = RasterSpriteBrush3D(frame, t)
             spans(t, top: top, bottom: bottom) { y, from, to, base in
@@ -313,6 +316,12 @@ final class RasterLane3D {
         }
     }
 
+    @inline(__always)
+    static func bytes(_ color: F4) -> SIMD4<UInt8> {
+        func byte(_ part: Float) -> UInt8 { UInt8((part > 0 ? min(part, 1) : 0) * 255 + 0.5) }
+        return SIMD4(byte(color.x), byte(color.y), byte(color.z), 255)
+    }
+
     private struct Brush {
         private var id: UInt32 = 0
         private var paint = SIMD4<UInt8>(0, 0, 0, 0)
@@ -336,7 +345,7 @@ final class RasterLane3D {
             guard next > 0 else { return paint = frame.clear }
             let t = frame.triangles[Int(next) - 1]
             (isEven, isTurned, even) = (t.isEven, t.turned, t.even)
-            guard !isEven || frame.light.fogs else { return paint = Self.bytes(even) }
+            guard !isEven || frame.light.fogs else { return paint = RasterLane3D.bytes(even) }
             isPlain = false
             (left, top) = (Float(t.minX), Float(t.minY))
             (weight, weightX, weightY) = (F4(t.weight, 0), F4(t.weightX, 0), F4(t.weightY, 0))
@@ -347,12 +356,6 @@ final class RasterLane3D {
             (colorA, colorB, colorC) = (a.color, b.color, c.color)
             (uvA, uvB, uvC) = (a.uv, b.uv, c.uv)
             surface = frame.surfaces[Int(t.surface)]
-        }
-
-        @inline(__always)
-        private static func bytes(_ color: F4) -> SIMD4<UInt8> {
-            func byte(_ part: Float) -> UInt8 { UInt8((part > 0 ? min(part, 1) : 0) * 255 + 0.5) }
-            return SIMD4(byte(color.x), byte(color.y), byte(color.z), 255)
         }
 
         mutating func color(_ frame: RasterFrame3D, _ next: UInt32, x: Int, y: Int) -> SIMD4<UInt8> {
@@ -380,7 +383,7 @@ final class RasterLane3D {
         @inline(__always)
         private func shaded(_ frame: RasterFrame3D, _ x: Float, _ y: Float) -> SIMD4<UInt8> {
             let (share, world) = interpolate(x, y)
-            if isEven { return Self.bytes(frame.light.fogged(even, at: world)) }
+            if isEven { return RasterLane3D.bytes(frame.light.fogged(even, at: world)) }
             let normal = normalA * share.x + normalB * share.y + normalC * share.z
             return lit(frame, share, world, normal)
         }
@@ -403,7 +406,7 @@ final class RasterLane3D {
             var base = tint
             if surface.texture >= 0 { base *= frame.textures[surface.texture].sample(uvA * share.x + uvB * share.y + uvC * share.z) }
             let lit = frame.light.color(surface, base: base, occlusion: tint.w, world: world, normal: isTurned ? -normal : normal)
-            return Self.bytes(frame.light.fogged(lit, at: world))
+            return RasterLane3D.bytes(frame.light.fogged(lit, at: world))
         }
     }
 
@@ -428,6 +431,7 @@ final class RasterLane3D {
                     put(color, &pixels, i * 4)
                 }
             }
+            frame.grass?.drawAscii(frame, top: top, bottom: bottom, start: start, buffer: &buffer, pixels: &pixels)
             start += area
         }
     }

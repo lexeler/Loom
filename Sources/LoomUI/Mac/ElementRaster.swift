@@ -1,24 +1,28 @@
 import LoomCore
 import LoomGeometry
 
+private struct MacRasterBackend: LoomRasterBackend {
+    let space: CGColorSpace
+
+    func makeContext(width: Int, height: Int) -> CGContext? {
+        guard space.model == .rgb else { return nil }
+        return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: space, bitmapInfo: LoomBitmap.bgra)
+    }
+
+    func scale(_ context: CGContext, x: CGFloat, y: CGFloat) { context.scaleBy(x: x, y: y) }
+    func translate(_ context: CGContext, x: CGFloat, y: CGFloat) { context.translateBy(x: x, y: y) }
+    func finish(_ context: CGContext) -> CGImage? { context.makeImage() }
+}
+
 public enum LoomRaster {
     static func capture(size: CGSize, scale: CGFloat, flipped: Bool, pixelLimit: Int = LoomRuntimeLimits.bitmapPixels, render: (CGContext) -> Void) -> CGImage? {
-        guard let pixels = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale),
-              let rect = LoomRasterPolicy.captureRect(pixelWidth: pixels.width, pixelHeight: pixels.height, limit: pixelLimit) else { return nil }
-        return image(in: rect, scale: 1, flipped: flipped, space: LoomRasterSpace.sRGB) { context in
-            context.scaleBy(x: scale, y: scale)
-            render(context)
-        }
+        MacRasterBackend(space: LoomRasterSpace.sRGB).capture(size: size, scale: scale, flipped: flipped, pixelLimit: pixelLimit, render: render)
     }
 
     public static func image(in rect: CGRect, scale: CGFloat, flipped: Bool = true, space: CGColorSpace = CGColorSpaceCreateDeviceRGB(),
                              draw: (CGContext) -> Void) -> CGImage? {
-        guard space.model == .rgb, let plan = LoomRasterPlan(rect, scale: scale, flipped: flipped),
-              let context = CGContext(data: nil, width: plan.width, height: plan.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: LoomBitmap.bgra) else { return nil }
-        plan.place(scaleBy: { context.scaleBy(x: $0, y: $1) }, translateBy: { context.translateBy(x: $0, y: $1) })
-        draw(context)
-        return context.makeImage()
+        MacRasterBackend(space: space).image(in: rect, scale: scale, flipped: flipped, draw: draw)
     }
 }
 

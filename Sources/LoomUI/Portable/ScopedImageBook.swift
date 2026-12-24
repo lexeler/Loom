@@ -31,6 +31,10 @@ struct LoomScopedImageBook<Image: AnyObject, Store: AnyObject, Extra> {
 
     func contains(_ image: Image) -> Bool { keysByImage[ObjectIdentifier(image)] != nil }
 
+    mutating func isUnique(_ key: Int) -> Bool {
+        entries[key]?.image != nil && isKnownUniquelyReferenced(&entries[key]!.image)
+    }
+
     func shares(_ key: Int) -> Int {
         entries[key]?.image.flatMap { keysByImage[ObjectIdentifier($0)]?.count } ?? 1
     }

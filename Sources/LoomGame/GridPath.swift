@@ -13,7 +13,7 @@ struct LoomPathHeap {
         var cost: Float { Float(bitPattern: ~UInt32(truncatingIfNeeded: priority)) }
 
         @inline(__always) func precedes(_ other: Entry) -> Bool {
-            priority == other.priority ? node < other.node : priority < other.priority
+            priority < other.priority || priority == other.priority && node < other.node
         }
     }
 

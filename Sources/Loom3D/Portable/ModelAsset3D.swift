@@ -1071,110 +1071,91 @@ public final class AnimationPlayer3D {
 
     private func evaluateBasePose() {
         guard let skel = asset.skeleton else { return }
-        let count = skel.joints.count
-        let targetClip: AnimationClip3D? = clipIndex >= 0 ? asset.clips[clipIndex] : nil
-        let blending = isBlending
-        let alpha = blending ? max(0, min(1, blendElapsed / blendDuration)) : 1
-        let fromClip: AnimationClip3D? = (blending && !blendFromSnapshot && blendFromClip >= 0) ? asset.clips[blendFromClip] : nil
+        let clip = clipIndex >= 0 ? asset.clips[clipIndex] : nil
+        Self.pose(clip, at: time, joints: skel.joints, &localT, &localR, &localS)
+        guard isBlending else { return }
+        let alpha = max(0, min(1, blendElapsed / blendDuration))
+        if !blendFromSnapshot {
+            if snapT.count != localT.count { (snapT, snapR, snapS) = (localT, localR, localS) }
+            Self.pose(asset.clips[blendFromClip], at: blendFromTime, joints: skel.joints, &snapT, &snapR, &snapS)
+        }
+        Self.blend(from: snapT, snapR, snapS, alpha, &localT, &localR, &localS)
+    }
 
-        for j in 0 ..< count {
-            let joint = skel.joints[j]
-            let t1: F3, r1: F4, s1: F3
-            if let targetClip {
-                let ti = Int(targetClip.trackForJoint[j])
-                if ti >= 0 {
-                    (t1, r1, s1) = Self.sampleTrack(targetClip.tracks[ti], at: time, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
-                } else {
-                    (t1, r1, s1) = (joint.bindTranslation, joint.bindRotation, joint.bindScale)
-                }
-            } else {
-                (t1, r1, s1) = (joint.bindTranslation, joint.bindRotation, joint.bindScale)
-            }
+    private static func pose(_ clip: AnimationClip3D?, at time: Float, joints: [Joint3D], _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
+        var key = 0
+        for j in joints.indices {
+            (t[j], r[j], s[j]) = (joints[j].bindTranslation, joints[j].bindRotation, joints[j].bindScale)
+            guard let clip, clip.trackForJoint[j] >= 0 else { continue }
+            (t[j], r[j], s[j]) = sampleTrack(clip.tracks[Int(clip.trackForJoint[j])], at: time, bindT: t[j], bindR: r[j], bindS: s[j], near: &key)
+        }
+    }
 
-            if blending {
-                let t0: F3, r0: F4, s0: F3
-                if blendFromSnapshot && j < snapT.count {
-                    t0 = snapT[j]; r0 = snapR[j]; s0 = snapS[j]
-                } else if let fromClip {
-                    let ti = Int(fromClip.trackForJoint[j])
-                    if ti >= 0 {
-                        (t0, r0, s0) = Self.sampleTrack(fromClip.tracks[ti], at: blendFromTime, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
-                    } else {
-                        (t0, r0, s0) = (joint.bindTranslation, joint.bindRotation, joint.bindScale)
-                    }
-                } else {
-                    (t0, r0, s0) = (joint.bindTranslation, joint.bindRotation, joint.bindScale)
-                }
-                localT[j] = simd_mix(t0, t1, F3(repeating: alpha))
-                localR[j] = Self.slerp(r0, r1, alpha)
-                localS[j] = simd_mix(s0, s1, F3(repeating: alpha))
+    private static func blend(from t0: [F3], _ r0: [F4], _ s0: [F3], _ alpha: Float, _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
+        for j in t.indices {
+            t[j] = simd_mix(t0[j], t[j], F3(repeating: alpha))
+            r[j] = slerp(r0[j], r[j], alpha)
+            s[j] = simd_mix(s0[j], s[j], F3(repeating: alpha))
+        }
+    }
+
+    private static func mix(_ clip: AnimationClip3D, at time: Float, weight: Float, mask: [Float], replaces: Bool, joints: [Joint3D], _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
+        var key = 0
+        for j in joints.indices {
+            let w = mask.isEmpty ? weight : weight * mask[j]
+            let track = Int(clip.trackForJoint[j])
+            guard w > 0, track >= 0 else { continue }
+            let (lt, lr, ls) = sampleTrack(clip.tracks[track], at: time, bindT: joints[j].bindTranslation, bindR: joints[j].bindRotation, bindS: joints[j].bindScale, near: &key)
+            if replaces, w >= 1 {
+                (t[j], r[j], s[j]) = (lt, lr, ls)
             } else {
-                localT[j] = t1
-                localR[j] = r1
-                localS[j] = s1
+                t[j] = simd_mix(t[j], lt, F3(repeating: w))
+                r[j] = slerp(r[j], lr, w)
+                s[j] = simd_mix(s[j], ls, F3(repeating: w))
             }
+        }
+    }
+
+    private static func add(_ clip: AnimationClip3D, at time: Float, weight: Float, mask: [Float], joints: [Joint3D], _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
+        var key = 0
+        for j in joints.indices {
+            let w = mask.isEmpty ? weight : weight * mask[j]
+            let index = Int(clip.trackForJoint[j])
+            guard w > 0, index >= 0 else { continue }
+            let track = clip.tracks[index]
+            let (lt, lr, ls) = sampleTrack(track, at: time, bindT: joints[j].bindTranslation, bindR: joints[j].bindRotation, bindS: joints[j].bindScale, near: &key)
+            let rt = track.translations.first ?? joints[j].bindTranslation
+            let rr = track.rotations.first ?? joints[j].bindRotation
+            let rs = track.scales.first ?? joints[j].bindScale
+            let delta = simd_quatf(vector: lr) * simd_quatf(vector: rr).inverse
+            let partial = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), delta, w)
+            r[j] = simd_normalize(partial * simd_quatf(vector: r[j])).vector
+            t[j] += (lt - rt) * w
+            let ratio = F3(rs.x != 0 ? ls.x / rs.x : 1, rs.y != 0 ? ls.y / rs.y : 1, rs.z != 0 ? ls.z / rs.z : 1)
+            s[j] *= simd_mix(F3(1, 1, 1), ratio, F3(repeating: w))
         }
     }
 
     private func evaluateLocalPose() {
         guard let skel = asset.skeleton else { return }
         evaluateBasePose()
-        let count = skel.joints.count
-        let targetClip: AnimationClip3D? = clipIndex >= 0 ? asset.clips[clipIndex] : nil
         let phase: Float
-        if let targetClip, targetClip.duration > 1e-6 {
-            phase = max(0, min(1, time / targetClip.duration))
+        if clipIndex >= 0, asset.clips[clipIndex].duration > 1e-6 {
+            phase = max(0, min(1, time / asset.clips[clipIndex].duration))
         } else {
             phase = -1
         }
         if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
             let clip = asset.clips[locomotionClip]
-            let at = phase * clip.duration
-            let w = locomotionWeight
-            for j in 0 ..< count {
-                let ti = Int(clip.trackForJoint[j])
-                guard ti >= 0 else { continue }
-                let joint = skel.joints[j]
-                let (lt, lr, ls) = Self.sampleTrack(clip.tracks[ti], at: at, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
-                localT[j] = simd_mix(localT[j], lt, F3(repeating: w))
-                localR[j] = Self.slerp(localR[j], lr, w)
-                localS[j] = simd_mix(localS[j], ls, F3(repeating: w))
-            }
+            Self.mix(clip, at: phase * clip.duration, weight: locomotionWeight, mask: [], replaces: false, joints: skel.joints, &localT, &localR, &localS)
         }
-        guard !layers.isEmpty else { return }
-        for li in 0 ..< layers.count {
-            let layer = layers[li]
-            guard layer.weight > 0 else { continue }
+        for layer in layers where layer.weight > 0 {
             let clip = asset.clips[layer.clip]
             let at = layer.sync && phase >= 0 ? phase * clip.duration : layer.time
-            let masked = !layer.mask.isEmpty
-            for j in 0 ..< count {
-                let w = masked ? layer.weight * layer.mask[j] : layer.weight
-                guard w > 0 else { continue }
-                let ti = Int(clip.trackForJoint[j])
-                guard ti >= 0 else { continue }
-                let joint = skel.joints[j]
-                let (lt, lr, ls) = Self.sampleTrack(clip.tracks[ti], at: at, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
-                if layer.additive {
-                    let start = clip.tracks[ti].times.first ?? 0
-                    let (rt, rr, rs) = Self.sampleTrack(clip.tracks[ti], at: start, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
-                    let delta = simd_quatf(vector: lr) * simd_quatf(vector: rr).inverse
-                    let partial = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), delta, w)
-                    localR[j] = simd_normalize(partial * simd_quatf(vector: localR[j])).vector
-                    localT[j] += (lt - rt) * w
-                    let ratio = F3(rs.x != 0 ? ls.x / rs.x : 1, rs.y != 0 ? ls.y / rs.y : 1, rs.z != 0 ? ls.z / rs.z : 1)
-                    localS[j] *= simd_mix(F3(1, 1, 1), ratio, F3(repeating: w))
-                    continue
-                }
-                if w >= 1 {
-                    localT[j] = lt
-                    localR[j] = lr
-                    localS[j] = ls
-                } else {
-                    localT[j] = simd_mix(localT[j], lt, F3(repeating: w))
-                    localR[j] = Self.slerp(localR[j], lr, w)
-                    localS[j] = simd_mix(localS[j], ls, F3(repeating: w))
-                }
+            if layer.additive {
+                Self.add(clip, at: at, weight: layer.weight, mask: layer.mask, joints: skel.joints, &localT, &localR, &localS)
+            } else {
+                Self.mix(clip, at: at, weight: layer.weight, mask: layer.mask, replaces: true, joints: skel.joints, &localT, &localR, &localS)
             }
         }
     }
@@ -1187,18 +1168,26 @@ public final class AnimationPlayer3D {
         evaluateLocalPose()
         composeGlobals()
         if let rig { rig.apply(to: self) }
-        for j in skel.order {
-            skinMatrices[j] = globalPose[j] * skel.joints[j].inverseBindMatrix
-        }
+        Self.skin(skel, globalPose, into: &skinMatrices)
         poseDirty = false
+    }
+
+    private static func skin(_ skel: Skeleton3D, _ globals: [M4], into matrices: inout [M4]) {
+        let joints = skel.joints
+        for j in joints.indices { matrices[j] = globals[j] * joints[j].inverseBindMatrix }
     }
 
     func composeGlobals() {
         guard let skel = asset.skeleton else { return }
+        Self.compose(skel, localT, localR, localS, into: &globalPose)
+    }
+
+    private static func compose(_ skel: Skeleton3D, _ t: [F3], _ r: [F4], _ s: [F3], into globals: inout [M4]) {
+        let joints = skel.joints
         for j in skel.order {
-            let joint = skel.joints[j]
-            let local = M3D.tqs(localT[j], simd_quatf(vector: localR[j]), localS[j])
-            globalPose[j] = joint.parentIndex >= 0 ? globalPose[joint.parentIndex] * local : local
+            let local = M3D.tqs(t[j], simd_quatf(vector: r[j]), s[j])
+            let parent = joints[j].parentIndex
+            globals[j] = parent >= 0 ? globals[parent] * local : local
         }
     }
 
@@ -1231,6 +1220,12 @@ public final class AnimationPlayer3D {
 
     @inline(__always)
     public static func sampleTrack(_ track: AnimationTrack3D, at time: Float, bindT: F3, bindR: F4, bindS: F3) -> (F3, F4, F3) {
+        var key = 0
+        return sampleTrack(track, at: time, bindT: bindT, bindR: bindR, bindS: bindS, near: &key)
+    }
+
+    @inline(__always)
+    private static func sampleTrack(_ track: AnimationTrack3D, at time: Float, bindT: F3, bindR: F4, bindS: F3, near key: inout Int) -> (F3, F4, F3) {
         let count = track.times.count
         guard count > 0 else { return (bindT, bindR, bindS) }
         if count == 1 || time <= track.times[0] {
@@ -1248,10 +1243,14 @@ public final class AnimationPlayer3D {
         }
         var lo = 0
         var hi = last
+        if key < last, track.times[key] <= time, track.times[key + 1] > time {
+            (lo, hi) = (key, key + 1)
+        }
         while lo + 1 < hi {
             let mid = (lo + hi) >> 1
             if track.times[mid] <= time { lo = mid } else { hi = mid }
         }
+        key = lo
         let span = track.times[hi] - track.times[lo]
         let u = span > 1e-7 ? max(0, min(1, (time - track.times[lo]) / span)) : 0
         let t = track.translations.isEmpty ? bindT : simd_mix(track.translations[lo], track.translations[hi], F3(repeating: u))

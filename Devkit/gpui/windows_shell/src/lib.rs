@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 mod pictures;
+pub mod raw_input;
 pub mod resources;
 pub mod speech;
 

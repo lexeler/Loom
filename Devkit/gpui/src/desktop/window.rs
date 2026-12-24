@@ -462,7 +462,7 @@ impl Render for Screen {
                         scene
                     },
                     |_, scene, window, cx| {
-                        scene.paint(window);
+                        scene.paint(window, cx);
                         listen(window);
                         drops::listen(window);
                         field::install(window, cx);

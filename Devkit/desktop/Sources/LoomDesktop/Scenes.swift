@@ -228,19 +228,21 @@ final class Scenes {
 
     func cancelPress() { (press, isHeld) = (nil, false) }
 
-    func hover(_ point: CGPoint?) {
+    func hover(_ point: CGPoint?) -> Bool {
         pointer = point
-        updateHover()
+        return updateHover()
     }
 
-    private func updateHover() {
-        guard handlers.contains("hover3d"), pointer != nil || !hoveredID.isEmpty, !isHeld else { return }
+    @discardableResult
+    private func updateHover() -> Bool {
+        guard handlers.contains("hover3d"), pointer != nil || !hoveredID.isEmpty, !isHeld else { return false }
         let over = pointer.flatMap(target)
-        if let over, over.scene.driver.hoverPaused { return }
+        if let over, over.scene.driver.hoverPaused { return false }
         let arguments = over.map { $0.scene.driver.hoverArguments(at: $0.local) } ?? SceneDriver3D.nothingHovered
-        guard let id = arguments.first?.asString, id != hoveredID else { return }
+        guard let id = arguments.first?.asString, id != hoveredID else { return false }
         hoveredID = id
         _ = screen.runtime.handle("hover3d", arguments)
+        return true
     }
 }
 #endif

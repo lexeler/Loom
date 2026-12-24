@@ -391,8 +391,15 @@ public final class LoomScenePlugin: LoomViewPlugin {
         for (extra, c) in zip(next, found) { extra.bind(c, view) }
     }
 
+    private var materialSource: Value?
+
     func bind(_ c: Element, _ view: LoomView) {
         scene.trust = view.trust
+        let shaders = view.trust == .app ? nil : view.runtime.document.meta["shaders"]
+        if shaders != materialSource {
+            materialSource = shaders
+            scene.portableMaterials = shaders == nil ? [:] : SceneDriver3D.materials(in: view.runtime.document)
+        }
         scene.limits = SceneLimits.forTrust(view.trust)
         if container !== c {
             container = c
@@ -473,7 +480,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
-            c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.vignette = SceneVignette3D.intensity(Scene3DModel.float(r["vignette"], 0))
             c.tiltShift = TiltShift3D(r["tiltShift"])
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
             c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false
@@ -744,7 +751,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
             ripples += 1
         }
-        let occluders = config.contactShadows && !config.linear ? contactOccluders(around: target) : 0
         scene.viewPlanes = Array(planes.prefix(6))
         var pushers = SIMD16<Float>()
         for (k, p) in scene.grassPushers.enumerated() {
@@ -753,10 +759,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
             pushers[k * 4] = w.x; pushers[k * 4 + 1] = w.y; pushers[k * 4 + 2] = w.z; pushers[k * 4 + 3] = p.radius
         }
         uniforms.pushers = pushers
-        let flatWind = F3(scene.wind.x, 0, scene.wind.z)
-        let windStrength = simd_length(flatWind)
-        let windDir = windStrength > 1e-3 ? simd_normalize(flatWind) : F3(0.94, 0, 0.34)
-        advancePhases(windFactor: windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1)
+        phases.advance(scene, gust: config.gust, cloudSpeed: config.cloudSpeed)
+        let windDir = phases.direction
         scene.gust = Float(phases.gust)
         var rings: Float = 0
         for n in scene.particleNodes where n.shown { rings = max(rings, n.particles?.rings ?? 0) }
@@ -770,8 +774,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         scene.sceneWindVelocity = scene.wind
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
-        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(occluders))
-        let lights = SceneLighting3D(scene.authoredNodes)
+        let contactTarget = config.contactShadows && !config.linear ? target : nil
+        let lights = SceneLighting3D(scene.authoredNodes, contactTarget: contactTarget)
+        if contactTarget != nil { uniforms.occluders = lights.contacts.packed }
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(lights.contacts.count))
         let dir = lights.direction
         let shadowsOn = config.shadows.active(lights, linear: config.linear) && renderer != nil
         uniforms.lightDir = F4(dir, shadowsOn ? 1 : 0)
@@ -796,69 +802,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         }
     }
 
-    static let clockWrap: Double = 4096
-    static let gustEase: Double = 0.6
-
-    struct Phases {
-        var time: Double?
-        var gust: Double = 1
-        var wind: Double = 1
-        var gustTurns: Double = 0
-        var sway: Double = 0
-        var clouds = SIMD2<Double>(0, 0)
-    }
-
-    var phases = Phases()
-
-    func cloudVelocity(gust: Double) -> SIMD2<Double> {
-        if let speed = config.cloudSpeed { return SIMD2(Double(speed.x), Double(speed.z)) }
-        guard simd_length(scene.wind) > 1e-3 else { return SIMD2(1.2, 0.4) }
-        return SIMD2(Double(scene.wind.x), Double(scene.wind.z)) * gust
-    }
-
-    func advancePhases(windFactor: Float) {
-        let now = scene.time
-        let wind = Double(windFactor), gust = Double(config.gust)
-        if let last = phases.time, now >= last, now - last < 5 {
-            let dt = now - last
-            let ease = 1 - exp(-dt / Self.gustEase)
-            phases.wind += (wind - phases.wind) * ease
-            phases.gust += (gust - phases.gust) * ease
-            phases.gustTurns += 0.55 * phases.wind * phases.gust * dt
-            phases.sway = (phases.sway + 1.05 * phases.gust * dt).truncatingRemainder(dividingBy: 2 * .pi)
-            phases.clouds -= cloudVelocity(gust: phases.gust) * dt
-        } else {
-            phases.wind = wind
-            phases.gust = gust
-            phases.gustTurns = 0.55 * wind * gust * now
-            phases.sway = (1.05 * gust * now).truncatingRemainder(dividingBy: 2 * .pi)
-            phases.clouds = -cloudVelocity(gust: gust) * now
-        }
-        phases.time = now
-    }
-
-    func contactOccluders(around target: F3) -> Int {
-        var found: [(Float, F3, F3, Float)] = []
-        for n in scene.authoredNodes where n.kind == .model && n.shown && n.hasBounds && n.castShadow {
-            guard let skeleton = n.modelAsset?.skeleton, !skeleton.joints.isEmpty else { continue }
-            let w = min(n.hi.x - n.lo.x, n.hi.z - n.lo.z), h = n.hi.y - n.lo.y
-            guard w > 0.01, h > 0.01 else { continue }
-            let r = min(w * 0.35, h * 0.45)
-            let cx = (n.lo.x + n.hi.x) / 2, cz = (n.lo.z + n.hi.z) / 2
-            let a = F3(cx, n.lo.y + r, cz), b = F3(cx, max(n.lo.y + r, n.hi.y - r), cz)
-            found.append((simd_length(F3(cx, target.y, cz) - target), a, b, r))
-        }
-        found.sort { $0.0 < $1.0 }
-        var values = SIMD64<Float>()
-        for (k, o) in found.prefix(Self.maxContactOccluders).enumerated() {
-            values[k * 8 + 0] = o.1.x; values[k * 8 + 1] = o.1.y; values[k * 8 + 2] = o.1.z; values[k * 8 + 3] = o.3
-            values[k * 8 + 4] = o.2.x; values[k * 8 + 5] = o.2.y; values[k * 8 + 6] = o.2.z
-        }
-        uniforms.occluders = values
-        return min(found.count, Self.maxContactOccluders)
-    }
-
-    static let maxContactOccluders = 4
+    static let clockWrap = ScenePhases3D.clockWrap
+    var phases = ScenePhases3D()
 
     func placePausedPanels() {
         guard container != nil, size.width >= 1, size.height >= 1 else { return }

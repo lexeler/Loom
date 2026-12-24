@@ -127,22 +127,31 @@ struct GLTFPNG {
     private static func unfilter(_ raw: inout [UInt8], at start: Int, count: Int, distance: Int, hasRowAbove: Bool) -> Bool {
         let filter = raw[start]
         guard filter <= 4 else { return false }
-        if filter == 0 { return true }
         let row = start + 1
-        for index in 0..<count {
-            let left = index >= distance ? Int(raw[row + index - distance]) : 0
-            let above = hasRowAbove ? Int(raw[row + index - count - 1]) : 0
-            let guess: Int
-            switch filter {
-            case 1: guess = left
-            case 2: guess = above
-            case 3: guess = (left + above) / 2
-            default:
-                let corner = hasRowAbove && index >= distance ? Int(raw[row + index - count - 1 - distance]) : 0
-                let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
-                guess = toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner)
+        let end = row + count
+        let second = min(row + distance, end)
+        let up = count + 1
+        switch filter {
+        case 0: break
+        case 1, 4 where !hasRowAbove:
+            for index in second..<end { raw[index] &+= raw[index - distance] }
+        case 2:
+            guard hasRowAbove else { break }
+            for index in row..<end { raw[index] &+= raw[index - up] }
+        case 3:
+            for index in row..<end {
+                let left = index < second ? 0 : Int(raw[index - distance])
+                let above = hasRowAbove ? Int(raw[index - up]) : 0
+                raw[index] &+= UInt8(truncatingIfNeeded: (left + above) / 2)
             }
-            raw[row + index] = raw[row + index] &+ UInt8(guess)
+        default:
+            for index in row..<second { raw[index] &+= raw[index - up] }
+            for index in second..<end {
+                let left = Int(raw[index - distance]), above = Int(raw[index - up]), corner = Int(raw[index - up - distance])
+                let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
+                let guess = toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner)
+                raw[index] &+= UInt8(truncatingIfNeeded: guess)
+            }
         }
         return true
     }

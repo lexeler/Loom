@@ -8,13 +8,16 @@ struct SceneLighting3D {
     private(set) var direction = simd_normalize(F3(-0.4, -1, -0.3))
     private(set) var color = F3(0, 0, 0)
     private(set) var ambient = F3(0, 0, 0)
+    private(set) var contacts = ContactShadows3D()
     private(set) var points = 0
     private(set) var pointPos: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     private(set) var pointColor: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
 
-    init(_ nodes: [Node3D]) {
+    init(_ nodes: [Node3D], contactTarget: F3? = nil) {
         var hasAmbient = false
-        for node in nodes where node.kind == .light && node.shown {
+        for node in nodes {
+            if node.kind == .model, let contactTarget { contacts.consider(node, around: contactTarget) }
+            guard node.kind == .light, node.shown else { continue }
             switch node.lightKind {
             case .directional: if sun == nil { sun = node }
             case .ambient:

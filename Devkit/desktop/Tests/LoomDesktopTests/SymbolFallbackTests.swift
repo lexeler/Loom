@@ -67,4 +67,19 @@ final class SymbolFallbackTests: XCTestCase {
     func testASymbolWithoutAFrameTakesItsOwnRoom() throws {
         XCTAssertEqual(try star("HStack { Image(\"star\").symbol(size: 12) \(bar(4, 4)) }"), try star("HStack { \(bar(12, 6)) \(bar(4, 4)) }"))
     }
+
+    #if os(macOS)
+    func testASystemSymbolIsDrawnInItsColorAtItsSize() throws {
+        let frame = ".frame(width: 40, height: 40)", blank = try star("Rect().frame(width: 40, height: 40)")
+        let small = try star("Image(\"lock.fill\").symbol(size: 12)\(frame)")
+        XCTAssertNotEqual(small, blank)
+        XCTAssertNotEqual(small, try star("Image(\"lock.fill\").symbol(size: 24)\(frame)"))
+        XCTAssertNotEqual(small, try star("Image(\"lock.fill\").symbol(size: 12, weight: .black)\(frame)"))
+        XCTAssertNotEqual(small, try star("Image(\"lock.fill\").symbol(size: 12).contentMode(\"fit\")\(frame)"))
+        XCTAssertNotEqual(small, try star("Image(\"lock.fill\").symbol(size: 12).color(\"#FF0000\")\(frame)"))
+        XCTAssertEqual(small, try star("Image(\"lock.fill\").symbol(size: 12, fallback: \"icon.star\")\(frame)"))
+        let choice = { (name: String) in "if symbolAvailable(\"\(name)\") { \(self.bar(40, 20)) } else { \(self.bar(12, 6)) }" }
+        XCTAssertEqual(try star(choice("lock.fill")), try star(bar(40, 20)))
+    }
+    #endif
 }

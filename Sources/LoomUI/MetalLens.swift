@@ -131,7 +131,7 @@ final class LoomMetalLens {
     private func highlight(_ frame: CGRect?) {
         guard let glass, let host = output.superlayer else { return }
         let next = restShown ? frame.map { host.convert($0, to: glass.layer) } : nil
-        glass.keepsClean = frame == nil && springs.isPlaced
+        glass.keepsClean = springs.isPlaced
         guard glass.highlight != next else { return }
         glass.highlight = next
         redraws()
@@ -336,6 +336,7 @@ final class LoomMetalLens {
                 drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: tabs.iconOpacity))
             }
             drawn.clean = glass?.group?.clean
+            drawn.replacesBar = glass?.shownHighlight != nil
             drawn.press = glass?.pressed(in: root, live: !LoomMetalGlass.stills)
             let shape = { (rect: CGRect) in LoomMetalGlassPipelines.keep(rect.offsetBy(dx: -plan.canvas.minX, dy: -plan.canvas.minY), radius: Double(rect.height) / 2, scale: Double(self.scale)) }
             keep = shape(rect).map { $0 + (shape(bar) ?? $0) }

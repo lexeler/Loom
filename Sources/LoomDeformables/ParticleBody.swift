@@ -371,19 +371,27 @@ public struct ParticleBody {
 
     private mutating func solveParticles() {
         if kind == .fluid { solveFluid(); return }
-        let diameter = radius * 2
+        let diameter = radius * 2, reachSquared = diameter * diameter
         for i in positions.indices {
-            for j in (i + 1)..<positions.count {
+            var j = i
+            while let next = Self.near(positions[i], reachSquared, in: positions, after: j) {
+                j = next.index
+                let distance = next.squared.squareRoot()
                 let delta = positions[j] - positions[i]
-                let squared = simd_length_squared(delta)
-                guard squared < diameter * diameter else { continue }
-                let distance = squared.squareRoot()
                 let direction = distance > 0.000001 ? delta / distance : SIMD3<Float>(1, 0, 0)
                 let correction = direction * ((diameter - distance) * 0.42)
                 positions[i] -= correction
                 positions[j] += correction
             }
         }
+    }
+
+    private static func near(_ point: SIMD3<Float>, _ reachSquared: Float, in points: [SIMD3<Float>], after index: Int) -> (index: Int, squared: Float)? {
+        for i in (index + 1)..<points.count {
+            let squared = simd_distance_squared(points[i], point)
+            if squared < reachSquared { return (i, squared) }
+        }
+        return nil
     }
 
     private mutating func solveFluid() {
@@ -393,10 +401,12 @@ public struct ParticleBody {
         if density.count != positions.count { density = Array(repeating: 1, count: positions.count) }
         else { for i in density.indices { density[i] = 1 } }
         neighbors.removeAll(keepingCapacity: true)
-        for i in positions.indices {
-            for j in (i + 1)..<positions.count where neighbors.count < Self.maxEdges {
-                let squared = simd_distance_squared(positions[j], positions[i])
-                guard squared < reachSquared else { continue }
+        let count = positions.count
+        for i in 0..<count where neighbors.count < Self.maxEdges {
+            let position = positions[i]
+            for j in (i + 1)..<count {
+                let squared = simd_distance_squared(positions[j], position)
+                guard squared < reachSquared, neighbors.count < Self.maxEdges else { continue }
                 let weight = 1 - squared / reachSquared
                 let kernel = weight * weight * weight
                 density[i] += kernel

@@ -169,6 +169,34 @@ final class PagerTests: XCTestCase {
         XCTAssertEqual(painted(screen, after: 1), ["1": 0])
     }
 
+    func testDisablingAnActivePagerCancelsThePageChange() throws {
+        let screen = try open("""
+        state page = 0
+        state locked = false
+        Pager(selection: $page) {
+            Rect().fillWidth().fillHeight()
+            Rect().fillWidth().fillHeight()
+        }.fillWidth().fillHeight().disabled(locked)
+        """)
+        screen.scroll(CGPoint(x: 100, y: 100), dx: -120, dy: 0, precise: true)
+        XCTAssertFalse(screen.pageSwipes.isEmpty)
+        screen.show(["locked": .bool(true)])
+        _ = painted(screen, after: 0)
+        _ = screen.lift()
+        XCTAssertEqual(screen.runtime.value(of: "page"), .int(0))
+    }
+
+    func testSelectionChangedDuringASwipeKeepsTheNewPage() throws {
+        let screen = try open(Self.pages)
+        screen.scroll(CGPoint(x: 100, y: 100), dx: -120, dy: 0, precise: true)
+        XCTAssertFalse(screen.pageSwipes.isEmpty)
+        screen.show(["page": .int(1)])
+        _ = painted(screen, after: 0)
+        screen.scroll(CGPoint(x: 100, y: 100), dx: -120, dy: 0, precise: true)
+        _ = screen.lift()
+        XCTAssertEqual(screen.runtime.value(of: "page"), .int(1))
+    }
+
     func testASwipeCatchesAMovingPage() throws {
         let screen = try open(Self.pages)
         screen.send("show", [.int(1)])

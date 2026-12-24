@@ -63,8 +63,15 @@ struct GLTFWebP {
         return GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { row, pixels, start in
             let source = row * width
             for column in 0..<width {
-                let color = colors[source + column]
-                store(color >> 16 & 255, color >> 8 & 255, color & 255, keepsAlpha ? color >> 24 : 255, &pixels, start + column * 4)
+                let color = colors[source + column], target = start + column * 4
+                if color >> 24 == 255 || !keepsAlpha {
+                    pixels[target] = UInt8(truncatingIfNeeded: color >> 16)
+                    pixels[target + 1] = UInt8(truncatingIfNeeded: color >> 8)
+                    pixels[target + 2] = UInt8(truncatingIfNeeded: color)
+                    pixels[target + 3] = 255
+                    continue
+                }
+                store(color >> 16 & 255, color >> 8 & 255, color & 255, color >> 24, &pixels, target)
             }
         }
     }

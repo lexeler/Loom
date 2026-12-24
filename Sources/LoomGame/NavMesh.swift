@@ -12,68 +12,70 @@ public final class LoomNavMesh {
     public let climb: Float
     public let weld: Float
 
-    private(set) var vertices: [SIMD3<Float>] = []
-    private(set) var polygonFirstVertex: [Int32] = [0]
-    private(set) var centroids: [SIMD3<Float>] = []
-    private(set) var normals: [SIMD3<Float>] = []
-    private(set) var boundsMin: [SIMD2<Float>] = []
-    private(set) var boundsMax: [SIMD2<Float>] = []
+    private struct Polygon {
+        var centroid: SIMD3<Float>
+        var normal: SIMD3<Float>
+        var low: SIMD2<Float>
+        var high: SIMD2<Float>
+        var firstVertex: Int32
+        var endVertex: Int32
+    }
 
-    private(set) var linkFirst: [Int32] = [0]
-    private(set) var linkSource: [Int32] = []
-    private(set) var linkTarget: [Int32] = []
-    private(set) var linkLeft: [SIMD3<Float>] = []
-    private(set) var linkRight: [SIMD3<Float>] = []
-    private(set) var linkMid: [SIMD3<Float>] = []
-    public private(set) var portalCount = 0
+    private struct Link {
+        var mid: SIMD3<Float>
+        var source: Int32
+        var target: Int32
+    }
 
-    private var components: [UInt16] = []
+    private struct Visit {
+        var entry = SIMD3<Float>.zero
+        var cost: Float = 0
+        var parent: Int32 = -1
+        var opened: UInt32 = 0
+        var closed: UInt32 = 0
+    }
 
-    private var gridOriginX: Float = 0
-    private var gridOriginZ: Float = 0
-    private var gridCell: Float = 1
-    private var gridCellsX = 1
-    private var gridCellsZ = 1
-    private var gridFirst: [Int32] = [0, 0]
-    private var gridPolygons: [Int32] = []
+    private let vertices: [SIMD3<Float>]
+    private let polygons: [Polygon]
+    private let grid: Grid
+
+    private let linkFirst: [Int32]
+    private let links: [Link]
+    let linkLeft: [SIMD3<Float>]
+    let linkRight: [SIMD3<Float>]
+    private let components: [UInt16]
 
     private var heap = LoomPathHeap()
-    private var gScores: [Float] = []
-    private var parentLinks: [Int32] = []
-    private var entryPoints: [SIMD3<Float>] = []
-    private var openStamps: [UInt32] = []
-    private var closedStamps: [UInt32] = []
+    private var visits: [Visit]
     private var searchGeneration: UInt32 = 0
-    private var visitStamps: [UInt32] = []
+    private var visitStamps: [UInt32]
     private var visitGeneration: UInt32 = 0
     private var chain: [Int32] = []
     private var portalLefts: [SIMD3<Float>] = []
     private var portalRights: [SIMD3<Float>] = []
 
-    public var polygonCount: Int { centroids.count }
+    public var polygonCount: Int { polygons.count }
+    public var portalCount: Int { links.count / 2 }
 
     public init(polygons: [[SIMD3<Float>]], climb: Float = 0.35, weld: Float = 0.01) {
         self.climb = climb.isFinite ? max(0, min(climb, 1e6)) : 0.35
         self.weld = weld.isFinite ? max(0, min(weld, 1e3)) : 0.01
-        addPolygons(polygons)
-        buildGrid()
-        buildLinks()
-        let count = polygonCount
-        gScores = [Float](repeating: 0, count: count)
-        parentLinks = [Int32](repeating: -1, count: count)
-        entryPoints = [SIMD3<Float>](repeating: .zero, count: count)
-        openStamps = [UInt32](repeating: 0, count: count)
-        closedStamps = [UInt32](repeating: 0, count: count)
-        visitStamps = [UInt32](repeating: 0, count: count)
+        (self.polygons, vertices) = Self.admitted(polygons)
+        grid = Grid(self.polygons, weld: self.weld)
+        let portals = Self.portals(between: self.polygons, vertices: vertices, grid: grid, climb: self.climb, weld: self.weld)
+        let count = self.polygons.count
+        (linkFirst, links, linkLeft, linkRight) = Self.linked(portals, polygonCount: count)
         chain.reserveCapacity(count + 1)
-        buildComponents(pending: &chain)
+        components = Self.connected(linkFirst: linkFirst, links: links, pending: &chain)
+        visits = [Visit](repeating: Visit(), count: count)
+        visitStamps = [UInt32](repeating: 0, count: count)
         portalLefts.reserveCapacity(count + 2)
         portalRights.reserveCapacity(count + 2)
-        heap.reserve(linkTarget.count + 16)
+        heap.reserve(links.count + 16)
     }
 
     var scratchCapacities: [Int] {
-        [heap.capacity, chain.capacity, portalLefts.capacity, portalRights.capacity, gScores.capacity]
+        [heap.capacity, chain.capacity, portalLefts.capacity, portalRights.capacity, visits.capacity]
     }
 
     @inline(__always)
@@ -87,19 +89,14 @@ public final class LoomNavMesh {
         return dx * dx + dz * dz
     }
 
-    private func addPolygons(_ input: [[SIMD3<Float>]]) {
-        var points = [SIMD3<Float>](repeating: .zero, count: Self.maxPolygonPoints)
+    private static func admitted(_ input: [[SIMD3<Float>]]) -> ([Polygon], [SIMD3<Float>]) {
+        var polygons: [Polygon] = [], vertices: [SIMD3<Float>] = []
+        polygons.reserveCapacity(min(input.count, maxPolygons))
+        var points = [SIMD3<Float>](repeating: .zero, count: maxPolygonPoints)
         for polygon in input {
-            if centroids.count >= Self.maxPolygons { break }
-            guard polygon.count >= 3, polygon.count <= Self.maxPolygonPoints else { continue }
-            var finite = true
-            for point in polygon {
-                if !(point.x.isFinite && point.y.isFinite && point.z.isFinite) || abs(point.x) > Self.maxCoordinate || abs(point.y) > Self.maxCoordinate || abs(point.z) > Self.maxCoordinate {
-                    finite = false
-                    break
-                }
-            }
-            guard finite else { continue }
+            if polygons.count >= maxPolygons { break }
+            guard polygon.count >= 3, polygon.count <= maxPolygonPoints else { continue }
+            guard polygon.allSatisfy({ abs($0.x) <= maxCoordinate && abs($0.y) <= maxCoordinate && abs($0.z) <= maxCoordinate }) else { continue }
             var count = 0
             for point in polygon {
                 if count > 0 && simd_distance_squared(points[count - 1], point) <= 1e-12 { continue }
@@ -111,8 +108,10 @@ public final class LoomNavMesh {
 
             let origin = points[0]
             var normal = SIMD3<Float>.zero
-            for index in 0..<count {
-                let a = points[index] - origin, b = points[(index + 1) % count] - origin
+            var b = SIMD3<Float>.zero
+            for index in 1...count {
+                let a = b
+                b = (index < count ? points[index] : origin) - origin
                 normal.x += (a.y - b.y) * (a.z + b.z)
                 normal.y += (a.z - b.z) * (a.x + b.x)
                 normal.z += (a.x - b.x) * (a.y + b.y)
@@ -120,7 +119,7 @@ public final class LoomNavMesh {
             let length = simd_length(normal)
             guard length.isFinite, length > 1e-10 else { continue }
             normal /= length
-            guard abs(normal.y) >= Self.minNormalY else { continue }
+            guard abs(normal.y) >= minNormalY else { continue }
             if normal.y < 0 {
                 var low = 0, high = count - 1
                 while low < high {
@@ -133,10 +132,11 @@ public final class LoomNavMesh {
 
             var convex = true
             for index in 0..<count {
-                let a = points[index], b = points[(index + 1) % count], c = points[(index + 2) % count]
-                let turn = Self.orient(a, b, c)
+                let a = points[index], b = points[index + 1 < count ? index + 1 : 0]
+                let c = points[index + 2 < count ? index + 2 : index + 2 - count]
+                let turn = orient(a, b, c)
                 if turn < 0 {
-                    let scale = Self.flatDistanceSquared(a, b) * Self.flatDistanceSquared(b, c)
+                    let scale = flatDistanceSquared(a, b) * flatDistanceSquared(b, c)
                     if turn * turn > 1e-8 * scale {
                         convex = false
                         break
@@ -156,223 +156,196 @@ public final class LoomNavMesh {
                 high = simd_max(high, SIMD2(point.x, point.z))
             }
             centroid /= Float(count)
-            polygonFirstVertex.append(Int32(vertices.count))
-            centroids.append(centroid)
-            normals.append(normal)
-            boundsMin.append(low)
-            boundsMax.append(high)
+            polygons.append(Polygon(centroid: centroid, normal: normal, low: low, high: high,
+                                    firstVertex: Int32(vertices.count - count), endVertex: Int32(vertices.count)))
         }
+        return (polygons, vertices)
     }
 
-    @inline(__always)
-    private func cellX(_ x: Float) -> Int {
-        let value = ((x - gridOriginX) / gridCell).rounded(.down)
-        if !(value > 0) { return 0 }
-        if value >= Float(gridCellsX - 1) { return gridCellsX - 1 }
-        return Int(value)
-    }
+    private struct Grid {
+        var originX: Float = 0, originZ: Float = 0, cell: Float = 1
+        var cellsX = 1, cellsZ = 1
+        var first: [Int32] = [0, 0]
+        var polygons: [Int32] = []
 
-    @inline(__always)
-    private func cellZ(_ z: Float) -> Int {
-        let value = ((z - gridOriginZ) / gridCell).rounded(.down)
-        if !(value > 0) { return 0 }
-        if value >= Float(gridCellsZ - 1) { return gridCellsZ - 1 }
-        return Int(value)
-    }
+        @inline(__always)
+        func column(_ x: Float) -> Int {
+            let value = (x - originX) / cell
+            if !(value >= 1) { return 0 }
+            return value >= Float(cellsX - 1) ? cellsX - 1 : Int(value)
+        }
 
-    private func configureGrid(cell: Float, low: SIMD2<Float>, high: SIMD2<Float>) {
-        var size = cell
-        while true {
-            let cellsX = max(1, Int(min(((high.x - low.x) / size).rounded(.up), 1e6)))
-            let cellsZ = max(1, Int(min(((high.y - low.y) / size).rounded(.up), 1e6)))
-            if cellsX * cellsZ <= Self.maxGridCells {
-                gridCellsX = cellsX
-                gridCellsZ = cellsZ
-                gridCell = size
-                return
+        @inline(__always)
+        func row(_ z: Float) -> Int {
+            let value = (z - originZ) / cell
+            if !(value >= 1) { return 0 }
+            return value >= Float(cellsZ - 1) ? cellsZ - 1 : Int(value)
+        }
+
+        private mutating func configure(cell: Float, low: SIMD2<Float>, high: SIMD2<Float>) {
+            var size = cell
+            while true {
+                let columns = max(1, Int(min(((high.x - low.x) / size).rounded(.up), 1e6)))
+                let rows = max(1, Int(min(((high.y - low.y) / size).rounded(.up), 1e6)))
+                if columns * rows <= maxGridCells {
+                    cellsX = columns
+                    cellsZ = rows
+                    self.cell = size
+                    return
+                }
+                size *= 1.5
             }
-            size *= 1.5
-        }
-    }
-
-    private func entryCount(margin: Float) -> Int {
-        var total = 0
-        for polygon in 0..<polygonCount {
-            let low = boundsMin[polygon], high = boundsMax[polygon]
-            let spanX = cellX(high.x + margin) - cellX(low.x - margin) + 1
-            let spanZ = cellZ(high.y + margin) - cellZ(low.y - margin) + 1
-            let polygonEdges = Int(polygonFirstVertex[polygon + 1] - polygonFirstVertex[polygon])
-            total += spanX * spanZ * (polygonEdges + 1)
-        }
-        return total
-    }
-
-    private func buildGrid() {
-        let count = polygonCount
-        guard count > 0 else { return }
-        var low = SIMD2<Float>(repeating: .infinity)
-        var high = SIMD2<Float>(repeating: -.infinity)
-        var extent: Float = 0
-        for polygon in 0..<count {
-            low = simd_min(low, boundsMin[polygon])
-            high = simd_max(high, boundsMax[polygon])
-            let size = boundsMax[polygon] - boundsMin[polygon]
-            extent += max(size.x, size.y)
-        }
-        let margin = weld + 1e-3
-        low -= SIMD2(repeating: margin)
-        high += SIMD2(repeating: margin)
-        gridOriginX = low.x
-        gridOriginZ = low.y
-        let span = max(high.x - low.x, high.y - low.y)
-        let average = extent / Float(count)
-        var cell = max(average, span / 1024, 1e-3)
-        configureGrid(cell: cell, low: low, high: high)
-        while entryCount(margin: weld) > Self.maxGridEntries && gridCellsX * gridCellsZ > 1 {
-            cell = gridCell * 2
-            configureGrid(cell: cell, low: low, high: high)
         }
 
-        let cellTotal = gridCellsX * gridCellsZ
-        var first = [Int32](repeating: 0, count: cellTotal + 1)
-        for polygon in 0..<count {
-            let low = boundsMin[polygon], high = boundsMax[polygon]
-            for z in cellZ(low.y)...cellZ(high.y) {
-                for x in cellX(low.x)...cellX(high.x) {
-                    first[z * gridCellsX + x + 1] += 1
+        private func entryCount(_ polygons: [Polygon], margin: Float) -> Int {
+            var total = 0
+            for polygon in polygons {
+                let spanX = column(polygon.high.x + margin) - column(polygon.low.x - margin) + 1
+                let spanZ = row(polygon.high.y + margin) - row(polygon.low.y - margin) + 1
+                total += spanX * spanZ * (Int(polygon.endVertex - polygon.firstVertex) + 1)
+            }
+            return total
+        }
+
+        init(_ polygons: [Polygon], weld: Float) {
+            let count = polygons.count
+            guard count > 0 else { return }
+            var low = SIMD2<Float>(repeating: .infinity)
+            var high = SIMD2<Float>(repeating: -.infinity)
+            var extent: Float = 0
+            for polygon in polygons {
+                low = simd_min(low, polygon.low)
+                high = simd_max(high, polygon.high)
+                let size = polygon.high - polygon.low
+                extent += max(size.x, size.y)
+            }
+            let margin = weld + 1e-3
+            low -= SIMD2(repeating: margin)
+            high += SIMD2(repeating: margin)
+            originX = low.x
+            originZ = low.y
+            let span = max(high.x - low.x, high.y - low.y)
+            let average = extent / Float(count)
+            configure(cell: max(average, span / 1024, 1e-3), low: low, high: high)
+            while entryCount(polygons, margin: weld) > maxGridEntries && cellsX * cellsZ > 1 {
+                configure(cell: cell * 2, low: low, high: high)
+            }
+
+            let ranges = polygons.map { SIMD4(Int32(column($0.low.x)), Int32(row($0.low.y)), Int32(column($0.high.x)), Int32(row($0.high.y))) }
+            (first, self.polygons) = sorted(ranges)
+        }
+
+        func sorted(_ ranges: [SIMD4<Int32>]) -> (first: [Int32], entries: [Int32]) {
+            var first = [Int32](repeating: 0, count: cellsX * cellsZ + 1)
+            for range in ranges {
+                for z in Int(range.y)...Int(range.w) {
+                    for x in Int(range.x)...Int(range.z) { first[z * cellsX + x + 1] += 1 }
                 }
             }
-        }
-        for index in 0..<cellTotal { first[index + 1] += first[index] }
-        var fill = first
-        var entries = [Int32](repeating: 0, count: Int(first[cellTotal]))
-        for polygon in 0..<count {
-            let low = boundsMin[polygon], high = boundsMax[polygon]
-            for z in cellZ(low.y)...cellZ(high.y) {
-                for x in cellX(low.x)...cellX(high.x) {
-                    let cellIndex = z * gridCellsX + x
-                    entries[Int(fill[cellIndex])] = Int32(polygon)
-                    fill[cellIndex] += 1
+            for index in 1..<first.count { first[index] += first[index - 1] }
+            var fill = first
+            var entries = [Int32](repeating: 0, count: Int(first[first.count - 1]))
+            for (item, range) in ranges.enumerated() {
+                for z in Int(range.y)...Int(range.w) {
+                    for x in Int(range.x)...Int(range.z) {
+                        let slot = fill[z * cellsX + x]
+                        fill[z * cellsX + x] = slot + 1
+                        entries[Int(slot)] = Int32(item)
+                    }
                 }
             }
+            return (first, entries)
         }
-        gridFirst = first
-        gridPolygons = entries
     }
 
-    private func buildLinks() {
-        let count = polygonCount
-        guard count > 1 else {
-            linkFirst = [Int32](repeating: 0, count: count + 1)
-            return
-        }
-        let edgeCount = vertices.count
-        var edgePolygon = [Int32](repeating: 0, count: edgeCount)
-        var edgeNext = [Int32](repeating: 0, count: edgeCount)
-        var edgeCells = [SIMD4<Int32>](repeating: .zero, count: edgeCount)
-        let cellTotal = gridCellsX * gridCellsZ
-        var first = [Int32](repeating: 0, count: cellTotal + 1)
-        for polygon in 0..<count {
-            let begin = Int(polygonFirstVertex[polygon]), end = Int(polygonFirstVertex[polygon + 1])
+    private struct Edge {
+        var a: SIMD3<Float>
+        var b: SIMD3<Float>
+        var polygon: Int32
+        var column: Int32
+        var row: Int32
+    }
+
+    private struct Portal {
+        var left: SIMD3<Float>
+        var right: SIMD3<Float>
+        var source: Int32
+        var target: Int32
+    }
+
+    private static func portals(between polygons: [Polygon], vertices: [SIMD3<Float>], grid: Grid, climb: Float, weld: Float) -> [Portal] {
+        var portals: [Portal] = []
+        guard polygons.count > 1 else { return portals }
+        var edges: [Edge] = [], ranges: [SIMD4<Int32>] = []
+        edges.reserveCapacity(vertices.count)
+        ranges.reserveCapacity(vertices.count)
+        for (index, polygon) in polygons.enumerated() {
+            let begin = Int(polygon.firstVertex), end = Int(polygon.endVertex)
             for edge in begin..<end {
-                let next = edge + 1 < end ? edge + 1 : begin
-                edgePolygon[edge] = Int32(polygon)
-                edgeNext[edge] = Int32(next)
-                let a = vertices[edge], b = vertices[next]
-                let x0 = cellX(min(a.x, b.x) - weld), x1 = cellX(max(a.x, b.x) + weld)
-                let z0 = cellZ(min(a.z, b.z) - weld), z1 = cellZ(max(a.z, b.z) + weld)
-                edgeCells[edge] = SIMD4(Int32(x0), Int32(z0), Int32(x1), Int32(z1))
-                for z in z0...z1 {
-                    for x in x0...x1 { first[z * gridCellsX + x + 1] += 1 }
-                }
+                let a = vertices[edge], b = vertices[edge + 1 < end ? edge + 1 : begin]
+                let range = SIMD4(Int32(grid.column(min(a.x, b.x) - weld)), Int32(grid.row(min(a.z, b.z) - weld)),
+                                  Int32(grid.column(max(a.x, b.x) + weld)), Int32(grid.row(max(a.z, b.z) + weld)))
+                edges.append(Edge(a: a, b: b, polygon: Int32(index), column: range.x, row: range.y))
+                ranges.append(range)
             }
         }
-        for index in 0..<cellTotal { first[index + 1] += first[index] }
-        var fill = first
-        var entries = [Int32](repeating: 0, count: Int(first[cellTotal]))
-        for edge in 0..<edgeCount {
-            let range = edgeCells[edge]
-            for z in Int(range.y)...Int(range.w) {
-                for x in Int(range.x)...Int(range.z) {
-                    let cellIndex = z * gridCellsX + x
-                    entries[Int(fill[cellIndex])] = Int32(edge)
-                    fill[cellIndex] += 1
-                }
-            }
-        }
+        let (first, entries) = grid.sorted(ranges)
 
-        var pairSource: [Int32] = []
-        var pairTarget: [Int32] = []
-        var pairLeft: [SIMD3<Float>] = []
-        var pairRight: [SIMD3<Float>] = []
         var checks = 0
-        scan: for z in 0..<gridCellsZ {
-            for x in 0..<gridCellsX {
-                let cellIndex = z * gridCellsX + x
-                let begin = Int(first[cellIndex]), end = Int(first[cellIndex + 1])
+        for z in 0..<grid.cellsZ {
+            for x in 0..<grid.cellsX {
+                let begin = Int(first[z * grid.cellsX + x]), end = Int(first[z * grid.cellsX + x + 1])
                 if end - begin < 2 { continue }
                 for i in begin..<(end - 1) {
-                    let edgeA = Int(entries[i])
-                    let rangeA = edgeCells[edgeA]
-                    let polygonA = edgePolygon[edgeA]
-                    let a = vertices[edgeA], b = vertices[Int(edgeNext[edgeA])]
-                    let direction = SIMD2(Double(b.x) - Double(a.x), Double(b.z) - Double(a.z))
+                    let edge = edges[Int(entries[i])]
+                    let direction = SIMD2(Double(edge.b.x) - Double(edge.a.x), Double(edge.b.z) - Double(edge.a.z))
                     let length = simd_length(direction)
                     for j in (i + 1)..<end {
                         checks += 1
-                        if checks > Self.maxPairChecks { break scan }
-                        let edgeB = Int(entries[j])
-                        let polygonB = edgePolygon[edgeB]
-                        if polygonA == polygonB { continue }
-                        let rangeB = edgeCells[edgeB]
-                        if Int(max(rangeA.x, rangeB.x)) != x || Int(max(rangeA.y, rangeB.y)) != z { continue }
-                        guard let portal = portal(a, b, vertices[edgeB], vertices[Int(edgeNext[edgeB])],
-                                                  length: length, direction: direction) else { continue }
-                        pairSource.append(polygonA)
-                        pairTarget.append(polygonB)
-                        pairLeft.append(portal.left)
-                        pairRight.append(portal.right)
-                        pairSource.append(polygonB)
-                        pairTarget.append(polygonA)
-                        pairLeft.append(portal.right)
-                        pairRight.append(portal.left)
+                        if checks > maxPairChecks { return portals }
+                        let other = edges[Int(entries[j])]
+                        if other.polygon == edge.polygon { continue }
+                        if max(edge.column, other.column) != Int32(x) || max(edge.row, other.row) != Int32(z) { continue }
+                        guard let (left, right) = portal(edge.a, edge.b, other.a, other.b, length: length, direction: direction,
+                                                         climb: Double(climb), tolerance: Double(weld)) else { continue }
+                        portals.append(Portal(left: left, right: right, source: edge.polygon, target: other.polygon))
                     }
                 }
             }
         }
-        portalCount = pairSource.count / 2
-
-        var linkStart = [Int32](repeating: 0, count: count + 1)
-        for source in pairSource { linkStart[Int(source) + 1] += 1 }
-        for index in 0..<count { linkStart[index + 1] += linkStart[index] }
-        var cursor = linkStart
-        let total = pairSource.count
-        var sources = [Int32](repeating: 0, count: total)
-        var targets = [Int32](repeating: 0, count: total)
-        var lefts = [SIMD3<Float>](repeating: .zero, count: total)
-        var rights = [SIMD3<Float>](repeating: .zero, count: total)
-        var mids = [SIMD3<Float>](repeating: .zero, count: total)
-        for pair in 0..<total {
-            let source = Int(pairSource[pair])
-            let slot = Int(cursor[source])
-            cursor[source] += 1
-            sources[slot] = Int32(source)
-            targets[slot] = pairTarget[pair]
-            lefts[slot] = pairLeft[pair]
-            rights[slot] = pairRight[pair]
-            mids[slot] = (pairLeft[pair] + pairRight[pair]) * 0.5
-        }
-        linkFirst = linkStart
-        linkSource = sources
-        linkTarget = targets
-        linkLeft = lefts
-        linkRight = rights
-        linkMid = mids
+        return portals
     }
 
-    private func buildComponents(pending: inout [Int32]) {
-        var components = [UInt16](repeating: .max, count: polygonCount)
-        var remaining = polygonCount
+    private static func linked(_ portals: [Portal], polygonCount: Int) -> ([Int32], [Link], [SIMD3<Float>], [SIMD3<Float>]) {
+        var first = [Int32](repeating: 0, count: polygonCount + 1)
+        for portal in portals {
+            first[Int(portal.source) + 1] += 1
+            first[Int(portal.target) + 1] += 1
+        }
+        for index in 0..<polygonCount { first[index + 1] += first[index] }
+        var cursor = first
+        let total = portals.count * 2
+        var links = [Link](repeating: Link(mid: .zero, source: 0, target: 0), count: total)
+        var lefts = [SIMD3<Float>](repeating: .zero, count: total)
+        var rights = lefts
+        for portal in portals {
+            let there = Int(cursor[Int(portal.source)]), back = Int(cursor[Int(portal.target)])
+            cursor[Int(portal.source)] += 1
+            cursor[Int(portal.target)] += 1
+            let mid = (portal.left + portal.right) * 0.5
+            links[there] = Link(mid: mid, source: portal.source, target: portal.target)
+            links[back] = Link(mid: mid, source: portal.target, target: portal.source)
+            lefts[there] = portal.left
+            rights[there] = portal.right
+            lefts[back] = portal.right
+            rights[back] = portal.left
+        }
+        return (first, links, lefts, rights)
+    }
+
+    private static func connected(linkFirst: [Int32], links: [Link], pending: inout [Int32]) -> [UInt16] {
+        var components = [UInt16](repeating: .max, count: linkFirst.count - 1)
+        var remaining = components.count
         for start in components.indices where components[start] == .max {
             let component = UInt16(start)
             components[start] = component
@@ -381,7 +354,7 @@ public final class LoomNavMesh {
             while remaining > 0, let vertex = pending.popLast() {
                 let polygon = Int(vertex)
                 for link in Int(linkFirst[polygon])..<Int(linkFirst[polygon + 1]) {
-                    let next = linkTarget[link]
+                    let next = links[link].target
                     if components[Int(next)] == .max {
                         components[Int(next)] = component
                         remaining -= 1
@@ -391,19 +364,19 @@ public final class LoomNavMesh {
             }
         }
         pending.removeAll(keepingCapacity: true)
-        self.components = components
+        return components
     }
 
-    private func portal(_ a1: SIMD3<Float>, _ b1: SIMD3<Float>, _ a2: SIMD3<Float>, _ b2: SIMD3<Float>,
-                        length: Double, direction: SIMD2<Double>) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
-        if a1 == b2 && b1 == a2 { return (b1, a1) }
-        let tolerance = Double(weld)
-        guard length > max(tolerance, 1e-6) else { return nil }
+    @inline(__always)
+    private static func portal(_ a1: SIMD3<Float>, _ b1: SIMD3<Float>, _ a2: SIMD3<Float>, _ b2: SIMD3<Float>,
+                               length: Double, direction: SIMD2<Double>, climb limit: Double, tolerance: Double) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
         let offsetA = SIMD2(Double(a2.x) - Double(a1.x), Double(a2.z) - Double(a1.z))
         let offsetB = SIMD2(Double(b2.x) - Double(a1.x), Double(b2.z) - Double(a1.z))
         let distanceA = direction.x * offsetA.y - direction.y * offsetA.x
         let distanceB = direction.x * offsetB.y - direction.y * offsetB.x
         guard abs(distanceA) <= tolerance * length, abs(distanceB) <= tolerance * length else { return nil }
+        if a1 == b2 && b1 == a2 { return (b1, a1) }
+        guard length > max(tolerance, 1e-6) else { return nil }
         let lengthSquared = simd_length_squared(direction)
         let projectionA = simd_dot(direction, offsetA) / lengthSquared
         let projectionB = simd_dot(direction, offsetB) / lengthSquared
@@ -420,7 +393,6 @@ public final class LoomNavMesh {
         let (endFirst, endSecond) = heights(end)
         let gap = startFirst - startSecond
         let change = (endFirst - endSecond) - gap
-        let limit = Double(climb)
         var low = start, high = end
         if change == 0 {
             guard abs(gap) <= limit else { return nil }
@@ -437,13 +409,13 @@ public final class LoomNavMesh {
                          Float(Double(a1.z) + direction.y * t))
         }
         let left = point(high), right = point(low)
-        guard Self.flatDistanceSquared(left, right) > 0 else { return nil }
+        guard flatDistanceSquared(left, right) > 0 else { return nil }
         return (left, right)
     }
 
     public func centroid(_ polygon: Int) -> SIMD3<Float> {
         guard polygon >= 0, polygon < polygonCount else { return .zero }
-        return centroids[polygon]
+        return polygons[polygon].centroid
     }
 
     public func neighbours(of polygon: Int) -> Range<Int> {
@@ -453,18 +425,19 @@ public final class LoomNavMesh {
 
     public func height(of polygon: Int, x: Float, z: Float) -> Float {
         guard polygon >= 0, polygon < polygonCount else { return 0 }
-        let normal = normals[polygon], center = centroids[polygon]
+        let normal = polygons[polygon].normal, center = polygons[polygon].centroid
         return center.y - (normal.x * (x - center.x) + normal.z * (z - center.z)) / normal.y
     }
 
     func contains(_ polygon: Int, x: Float, z: Float) -> Bool {
-        let low = boundsMin[polygon], high = boundsMax[polygon]
+        let shape = polygons[polygon]
         let slack: Float = 1e-4
-        if x < low.x - slack || x > high.x + slack || z < low.y - slack || z > high.y + slack { return false }
+        if x < shape.low.x - slack || x > shape.high.x + slack || z < shape.low.y - slack || z > shape.high.y + slack { return false }
         let point = SIMD3<Float>(x, 0, z)
-        let begin = Int(polygonFirstVertex[polygon]), end = Int(polygonFirstVertex[polygon + 1])
-        for index in begin..<end {
-            let a = vertices[index], b = vertices[index + 1 < end ? index + 1 : begin]
+        var b = vertices[Int(shape.endVertex) - 1]
+        for index in Int(shape.firstVertex)..<Int(shape.endVertex) {
+            let a = b
+            b = vertices[index]
             let turn = Self.orient(a, b, point)
             if turn < 0 && turn * turn > 1e-8 * Self.flatDistanceSquared(a, b) { return false }
         }
@@ -473,14 +446,14 @@ public final class LoomNavMesh {
 
     public func polygon(at point: SIMD3<Float>, maxDistance: Float = .infinity) -> Int? {
         guard polygonCount > 0, point.x.isFinite, point.y.isFinite, point.z.isFinite, maxDistance >= 0 else { return nil }
-        let fx = ((point.x - gridOriginX) / gridCell).rounded(.down)
-        let fz = ((point.z - gridOriginZ) / gridCell).rounded(.down)
-        guard fx >= 0, fz >= 0, fx < Float(gridCellsX), fz < Float(gridCellsZ) else { return nil }
-        let cellIndex = Int(fz) * gridCellsX + Int(fx)
+        let x = (point.x - grid.originX) / grid.cell
+        let z = (point.z - grid.originZ) / grid.cell
+        guard x >= 0, z >= 0, x < Float(grid.cellsX), z < Float(grid.cellsZ) else { return nil }
+        let cellIndex = Int(z) * grid.cellsX + Int(x)
         var best = -1
         var bestDistance = maxDistance
-        for entry in Int(gridFirst[cellIndex])..<Int(gridFirst[cellIndex + 1]) {
-            let candidate = Int(gridPolygons[entry])
+        for entry in Int(grid.first[cellIndex])..<Int(grid.first[cellIndex + 1]) {
+            let candidate = Int(grid.polygons[entry])
             guard contains(candidate, x: point.x, z: point.z) else { continue }
             let distance = abs(point.y - height(of: candidate, x: point.x, z: point.z))
             if distance < bestDistance || (distance == bestDistance && (best < 0 || candidate < best)) {
@@ -492,16 +465,19 @@ public final class LoomNavMesh {
     }
 
     func closestPoint(on polygon: Int, to point: SIMD3<Float>) -> SIMD3<Float> {
-        let normal = normals[polygon], center = centroids[polygon]
+        let shape = polygons[polygon]
+        let normal = shape.normal, center = shape.centroid
         let projected = point - normal * simd_dot(normal, point - center)
         if contains(polygon, x: projected.x, z: projected.z) {
             return SIMD3(projected.x, height(of: polygon, x: projected.x, z: projected.z), projected.z)
         }
-        let begin = Int(polygonFirstVertex[polygon]), end = Int(polygonFirstVertex[polygon + 1])
+        let begin = Int(shape.firstVertex), end = Int(shape.endVertex)
         var best = vertices[begin]
         var bestDistance = Float.infinity
+        var b = best
         for index in begin..<end {
-            let a = vertices[index], b = vertices[index + 1 < end ? index + 1 : begin]
+            let a = b
+            b = vertices[index + 1 < end ? index + 1 : begin]
             let edge = b - a
             let lengthSquared = simd_length_squared(edge)
             var t: Float = 0
@@ -525,7 +501,7 @@ public final class LoomNavMesh {
         visitGeneration += 1
         let stamp = visitGeneration
         let limit = maxDistance * maxDistance
-        let centerX = cellX(point.x), centerZ = cellZ(point.z)
+        let centerX = grid.column(point.x), centerZ = grid.row(point.z)
         var best = -1
         var bestPoint = SIMD3<Float>.zero
         var bestDistance = limit
@@ -535,18 +511,18 @@ public final class LoomNavMesh {
         var radius = 0
         while true {
             let zLow = centerZ - radius, zHigh = centerZ + radius
-            for z in max(0, zLow)...min(gridCellsZ - 1, zHigh) {
+            for z in max(0, zLow)...min(grid.cellsZ - 1, zHigh) {
                 let edgeRow = z == zLow || z == zHigh
                 var x = centerX - radius
                 let xHigh = centerX + radius
                 while x <= xHigh {
-                    if x >= 0 && x < gridCellsX {
-                        let cellIndex = z * gridCellsX + x
-                        for entry in Int(gridFirst[cellIndex])..<Int(gridFirst[cellIndex + 1]) {
-                            let candidate = Int(gridPolygons[entry])
+                    if x >= 0 && x < grid.cellsX {
+                        let cellIndex = z * grid.cellsX + x
+                        for entry in Int(grid.first[cellIndex])..<Int(grid.first[cellIndex + 1]) {
+                            let candidate = Int(grid.polygons[entry])
                             if stamps[candidate] == stamp { continue }
                             stamps[candidate] = stamp
-                            let low = boundsMin[candidate], high = boundsMax[candidate]
+                            let low = polygons[candidate].low, high = polygons[candidate].high
                             let gapX = max(0, low.x - point.x, point.x - high.x)
                             let gapZ = max(0, low.y - point.z, point.z - high.y)
                             let flat = gapX * gapX + gapZ * gapZ
@@ -569,16 +545,16 @@ public final class LoomNavMesh {
             }
             var bound = Float.infinity
             if centerX - radius > 0 {
-                bound = min(bound, max(0, point.x - (gridOriginX + Float(centerX - radius) * gridCell)))
+                bound = min(bound, max(0, point.x - (grid.originX + Float(centerX - radius) * grid.cell)))
             }
-            if centerX + radius < gridCellsX - 1 {
-                bound = min(bound, max(0, gridOriginX + Float(centerX + radius + 1) * gridCell - point.x))
+            if centerX + radius < grid.cellsX - 1 {
+                bound = min(bound, max(0, grid.originX + Float(centerX + radius + 1) * grid.cell - point.x))
             }
             if centerZ - radius > 0 {
-                bound = min(bound, max(0, point.z - (gridOriginZ + Float(centerZ - radius) * gridCell)))
+                bound = min(bound, max(0, point.z - (grid.originZ + Float(centerZ - radius) * grid.cell)))
             }
-            if centerZ + radius < gridCellsZ - 1 {
-                bound = min(bound, max(0, gridOriginZ + Float(centerZ + radius + 1) * gridCell - point.z))
+            if centerZ + radius < grid.cellsZ - 1 {
+                bound = min(bound, max(0, grid.originZ + Float(centerZ + radius + 1) * grid.cell - point.z))
             }
             if bound == .infinity { break }
             if bound * bound > bestDistance { break }
@@ -603,57 +579,47 @@ public final class LoomNavMesh {
 
     private func search(from startPolygon: Int, startPoint: SIMD3<Float>, to goalPolygon: Int, goalPoint: SIMD3<Float>) -> Bool {
         if searchGeneration == UInt32.max {
-            for index in 0..<openStamps.count {
-                openStamps[index] = 0
-                closedStamps[index] = 0
-            }
+            for index in visits.indices { visits[index] = Visit() }
             searchGeneration = 0
         }
         searchGeneration += 1
         let stamp = searchGeneration
-        var g = gScores, parent = parentLinks, entry = entryPoints, open = openStamps, closed = closedStamps
-        gScores = []; parentLinks = []; entryPoints = []; openStamps = []; closedStamps = []
+        var visits = self.visits
+        self.visits = []
         var queue = LoomPathHeap()
         swap(&queue, &heap)
         defer {
-            gScores = g; parentLinks = parent; entryPoints = entry; openStamps = open; closedStamps = closed
+            self.visits = visits
             heap = queue
         }
         queue.removeAll()
-        g[startPolygon] = 0
-        parent[startPolygon] = -1
-        entry[startPolygon] = startPoint
-        open[startPolygon] = stamp
+        visits[startPolygon] = Visit(entry: startPoint, opened: stamp)
         queue.push(node: Int32(startPolygon), score: simd_distance(startPoint, goalPoint), cost: 0)
         var found = false
         while !queue.isEmpty {
             let (node, nodeCost) = queue.pop()
             let current = Int(node)
-            if closed[current] == stamp || nodeCost > g[current] { continue }
-            closed[current] = stamp
+            if visits[current].closed == stamp || nodeCost > visits[current].cost { continue }
+            visits[current].closed = stamp
             if current == goalPolygon {
                 found = true
                 break
             }
-            let position = entry[current]
-            for link in Int(linkFirst[current])..<Int(linkFirst[current + 1]) {
-                let next = Int(linkTarget[link])
-                if closed[next] == stamp { continue }
-                let mid = linkMid[link]
-                var nextCost = nodeCost + simd_distance(position, mid)
-                let remaining = simd_distance(mid, goalPoint)
-                var score = nextCost + remaining
+            let position = visits[current].entry
+            for index in Int(linkFirst[current])..<Int(linkFirst[current + 1]) {
+                let link = links[index]
+                let next = Int(link.target)
+                if visits[next].closed == stamp { continue }
+                let limit = visits[next].opened == stamp ? visits[next].cost : .infinity
+                var nextCost = nodeCost + simd_distance(position, link.mid)
+                if !(nextCost < limit) { continue }
+                let score = nextCost + simd_distance(link.mid, goalPoint)
                 if next == goalPolygon {
-                    nextCost += remaining
-                    score = nextCost
+                    if !(score < limit) { continue }
+                    nextCost = score
                 }
-                if open[next] != stamp || nextCost < g[next] {
-                    open[next] = stamp
-                    g[next] = nextCost
-                    parent[next] = Int32(link)
-                    entry[next] = mid
-                    queue.push(node: Int32(next), score: score, cost: nextCost)
-                }
+                visits[next] = Visit(entry: link.mid, cost: nextCost, parent: Int32(index), opened: stamp)
+                queue.push(node: link.target, score: score, cost: nextCost)
             }
         }
         guard found else { return false }
@@ -661,10 +627,10 @@ public final class LoomNavMesh {
         var current = goalPolygon
         var steps = 0
         while current != startPolygon && steps <= polygonCount {
-            let link = parent[current]
+            let link = visits[current].parent
             if link < 0 { return false }
             chain.append(link)
-            current = Int(linkSource[Int(link)])
+            current = Int(links[Int(link)].source)
             steps += 1
         }
         guard current == startPolygon else { return false }

@@ -404,8 +404,14 @@ public struct LoomWindowBridge {
 public extension LoomView {
     static var accessibilityTreeEnabled: () -> Bool = { true }
     static var readingOrder: ([Any], (items: [Any], frame: CGRect)?) -> [Any] = { items, header in (header?.items ?? []) + items }
-    static var defaultBackgroundColor: () -> CGColor = { NSColor.clear.cgColor }
-    static var defaultListBackgroundColor: () -> CGColor = { NSColor.clear.cgColor }
+    static var defaultBackgroundColor: () -> CGColor {
+        get { LoomAppearance.backgroundColor }
+        set { LoomAppearance.backgroundColor = newValue }
+    }
+    static var defaultListBackgroundColor: () -> CGColor {
+        get { LoomAppearance.listBackgroundColor }
+        set { LoomAppearance.listBackgroundColor = newValue }
+    }
     static var windowBridge = LoomWindowBridge()
     static var isWindowLiveSwiping: (NSWindow) -> Bool { { windowBridge.inLiveSwiping($0) } }
 }

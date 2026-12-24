@@ -1,7 +1,7 @@
 import Foundation
 
 public struct LoomTextEdits {
-    public var text: String { String(decoding: units, as: UTF16.self) }
+    public var text: String { String(utf16Units: units[...]) }
     public let ranges: [NSRange?]
     fileprivate let units: [UInt16]
 
@@ -48,7 +48,7 @@ public struct LoomTextEdits {
             cursor = NSMaxRange(edit.range)
         }
         output.append(contentsOf: source[cursor...])
-        guard String(decoding: output, as: UTF16.self).utf8.count <= VM.stringLimit else { return nil }
+        guard String(utf16Units: output[...]).utf8.count <= VM.stringLimit else { return nil }
         func position(_ offset: Int, upper: Bool) -> Int {
             var lo = 0, hi = changes.count
             while lo < hi {
@@ -115,7 +115,7 @@ extension VM {
             if mergedTail, to == units.count, ranges.contains(where: { $0.end > from && $0.fields["spoiler"]?.isTruthy == true }) {
                 span["spoiler"] = .bool(true)
             }
-            span["text"] = .string(String(decoding: units[from..<to], as: UTF16.self))
+            span["text"] = .string(String(utf16Units: units[from..<to]))
             spans.append(.record(span))
         }
         return .list(spans)

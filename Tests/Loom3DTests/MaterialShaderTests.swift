@@ -130,4 +130,41 @@ final class MaterialShaderTests: XCTestCase {
         XCTAssertEqual(px(65, 50), [0, 255, 0])
         XCTAssertEqual(px(5, 5), [0, 0, 0])
     }
+
+    @MainActor func testSubsetMaterialsDrawOnMetalBelowAppTrust() throws {
+        let document = try LoomCompiler.compile(#"""
+        shader halves """
+        LOOM_MATERIAL(halves) {
+            return surface.local.x < 0 ? half4(1, 0, 0, 1) : half4(loom_color(u.args[0]));
+        }
+        """
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000", shadows: false) {
+            Mesh(geometry: ["positions": [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], "indices": [0, 1, 2, 0, 2, 3]])
+                .material(.shader("halves", args: ["#00FF00"]))
+        }.frame(width: 100, height: 100)
+        """#, trust: .user)
+        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .user)
+        let window = SnapshotWindow(hosting: view)
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        guard let plugin = view.plugin(LoomScenePlugin.self), let renderer = plugin.renderer else { throw XCTSkip("Metal unavailable") }
+        let deadline = Date().addingTimeInterval(10)
+        while renderer.metal.materialPipeline("halves", library: view.shaderLibraryKey) == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        view.updateNow()
+        XCTAssertNotNil(plugin.scene.shaderLibrary)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 200, height: 200, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .shared
+        let target = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d))
+        plugin.render(dt: 0, snapshot: target)
+        renderer.waitIdle()
+        var p = [UInt8](repeating: 0, count: 200 * 200 * 4)
+        target.getBytes(&p, bytesPerRow: 800, from: MTLRegionMake2D(0, 0, 200, 200), mipmapLevel: 0)
+        func px(_ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 400 + x * 2) * 4 ..< (y * 400 + x * 2) * 4 + 3]) }
+        XCTAssertEqual(px(35, 50), [0, 0, 255])
+        XCTAssertEqual(px(65, 50), [0, 255, 0])
+    }
 }

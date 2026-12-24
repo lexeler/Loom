@@ -16,12 +16,14 @@ final class LiveReloadTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         Log.record = { self.notes.append($0) }
+        (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (false, true)
         prepareDesktopText()
     }
 
     override func tearDownWithError() throws {
         (live, Desktop.live, Desktop.layersChanged) = (nil, nil, nil)
         (Desktop.layers, Desktop.screen, Desktop.back, Log.record) = ([], nil, nil, nil)
+        (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (nil, false)
         try FileManager.default.removeItem(at: folder)
     }
 
@@ -417,6 +419,49 @@ final class LiveReloadTests: XCTestCase {
         draw()
         XCTAssertEqual(try element("label", in: top).style.text, "New card 0")
         XCTAssertEqual(notes, [])
+    }
+
+    private func openMovingCard() throws -> String {
+        PressFades.areInstant = false
+        let open = #"on show() { emit("open", "card") }"#
+        try write("page.loom", Self.counter("Page", open))
+        try write("card.loom", "meta presentation = \"modal\"\n" + Self.counter("Card"))
+        try start()
+        XCTAssertEqual(page?.send("show"), true)
+        draw()
+        return open
+    }
+
+    private var pose: CardMotion.Pose? { Desktop.card?.window.painter.poses["card"] }
+
+    func testAnOpenCardDoesNotOpenAgainWhenItIsReloaded() throws {
+        _ = try openMovingCard()
+        for _ in 0..<5 { draw() }
+        let moving = try XCTUnwrap(pose)
+        XCTAssertNotEqual(moving.y, 0)
+        try save("card.loom", "meta presentation = \"modal\"\n" + Self.counter("New card"))
+        XCTAssertEqual(try element("label", in: top).style.text, "New card 0")
+        XCTAssertLessThan(abs(try XCTUnwrap(pose).y), abs(moving.y), "the card goes on from where it was")
+        for _ in 0..<60 { draw() }
+        XCTAssertNil(pose)
+        try save("card.loom", "meta presentation = \"modal\"\n" + Self.counter("Last card"))
+        XCTAssertEqual(try element("label", in: top).style.text, "Last card 0")
+        XCTAssertNil(pose, "a card at rest stays at rest")
+    }
+
+    func testAClosingCardGoesOnClosingOverAReloadedPage() throws {
+        let open = try openMovingCard()
+        for _ in 0..<60 { draw() }
+        XCTAssertTrue(Desktop.close())
+        draw()
+        XCTAssertEqual(page?.departures.count, 1)
+        let old = page
+        try save("page.loom", Self.counter("New page", open))
+        XCTAssertFalse(page === old)
+        XCTAssertEqual(page?.departures.count, 1)
+        for _ in 0..<60 { draw() }
+        XCTAssertEqual(page?.departures.count, 0)
+        XCTAssertEqual(try text("label"), "New page 0")
     }
 
     func testAPopoverStaysAtItsControlOfTheReloadedPage() throws {

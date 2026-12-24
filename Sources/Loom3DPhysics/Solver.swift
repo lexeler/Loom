@@ -90,8 +90,8 @@ struct P3RotW {
 @inline(__always) func vmax(_ a: FW, _ b: FW) -> FW { simd_max(a, b) }
 @inline(__always) func vmin(_ a: FW, _ b: FW) -> FW { simd_min(a, b) }
 @inline(__always) func vstep(_ edge: FW, _ x: FW) -> FW { simd_step(edge, x) }
-@inline(__always) func mad(_ a: FW, _ b: FW, _ c: FW) -> FW { c.addingProduct(a, b) }
-@inline(__always) func nmad(_ a: FW, _ b: FW, _ c: FW) -> FW { c.addingProduct(-a, b) }
+@inline(__always) func mad(_ a: FW, _ b: FW, _ c: FW) -> FW { fusedProduct(a, b, adding: c) }
+@inline(__always) func nmad(_ a: FW, _ b: FW, _ c: FW) -> FW { fusedProduct(-a, b, adding: c) }
 @inline(__always) func dot3w(_ ax: FW, _ ay: FW, _ az: FW, _ bx: FW, _ by: FW, _ bz: FW) -> FW { mad(ax, bx, mad(ay, by, az * bz)) }
 
 @inline(__always) func applyLinear(_ A: inout P3VelW, _ B: inout P3VelW, _ mA: FW, _ mB: FW, _ px: FW, _ py: FW, _ pz: FW) {

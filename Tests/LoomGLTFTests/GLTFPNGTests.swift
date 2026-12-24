@@ -50,6 +50,75 @@ final class GLTFPNGTests: XCTestCase {
         }
     }
 
+    func testEveryRowFilterRestoresTheSamePixels() throws {
+        var seed: UInt64 = 7
+        func random() -> UInt8 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return UInt8(truncatingIfNeeded: seed >> 56)
+        }
+        for (kind, channels) in [(UInt8(0), 1), (4, 2), (2, 3), (6, 4)] {
+            for depth in kind == 0 ? [1, 8, 16] : [8, 16] {
+                for width in [1, 2, 9, 33] {
+                    let count = (width * channels * depth + 7) / 8
+                    let distance = max(1, channels * depth / 8)
+                    let rows = (0..<40).map { row in (0..<count).map { _ in row % 3 == 0 ? random() : random() & 7 } }
+                    let expected = try XCTUnwrap(GLTFPNG.rgba(png(width, depth, kind, rows, distance) { _ in 0 }, maxSourcePixels: 4096))
+                    for filter in 0...4 {
+                        XCTAssertEqual(GLTFPNG.rgba(png(width, depth, kind, rows, distance) { _ in filter }, maxSourcePixels: 4096)?.pixels, expected.pixels, "\(kind) \(depth) \(width) \(filter)")
+                    }
+                    let mixed = png(width, depth, kind, rows, distance) { ($0 * 7 + $0 / 5) % 5 }
+                    XCTAssertEqual(GLTFPNG.rgba(mixed, maxSourcePixels: 4096)?.pixels, expected.pixels, "\(kind) \(depth) \(width)")
+                    XCTAssertNil(GLTFPNG.rgba(png(width, depth, kind, rows, distance) { $0 == 39 ? 5 : 0 }, maxSourcePixels: 4096))
+                }
+            }
+        }
+    }
+
+    private func png(_ width: Int, _ depth: Int, _ kind: UInt8, _ rows: [[UInt8]], _ distance: Int, filter: (Int) -> Int) -> [UInt8] {
+        var raw: [UInt8] = []
+        for (y, row) in rows.enumerated() {
+            raw.append(UInt8(filter(y)))
+            for (x, value) in row.enumerated() {
+                let left = x < distance ? 0 : Int(row[x - distance])
+                let above = y == 0 ? 0 : Int(rows[y - 1][x])
+                let corner = x < distance || y == 0 ? 0 : Int(rows[y - 1][x - distance])
+                let aim = left + above - corner
+                let nearest = [left, above, corner].min { abs(aim - $0) < abs(aim - $1) } ?? 0
+                let guesses: [Int] = [0, left, above, (left + above) / 2, nearest, 0]
+                raw.append(value &- UInt8(guesses[filter(y)]))
+            }
+        }
+        func number(_ value: Int, _ count: Int) -> [UInt8] { (0..<count).reversed().map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) } }
+        func chunk(_ name: String, _ body: [UInt8]) -> [UInt8] {
+            let tagged = Array(name.utf8) + body
+            return number(body.count, 4) + tagged + number(Int(LoomInflater.crc32(tagged[...])), 4)
+        }
+        var stored: [UInt8] = [0x78, 0x01, 1]
+        for size in [raw.count, ~raw.count] { stored += [UInt8(truncatingIfNeeded: size), UInt8(truncatingIfNeeded: size >> 8)] }
+        stored += raw + number(Int(checksum(raw)), 4)
+        let header = number(width, 4) + number(rows.count, 4) + [UInt8(depth), kind, 0, 0, 0]
+        var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        for (name, body) in [("IHDR", header), ("IDAT", stored), ("IEND", [])] { bytes += chunk(name, body) }
+        return bytes
+    }
+
+    private func checksum(_ bytes: [UInt8]) -> UInt32 {
+        let sums = bytes.reduce((low: 1, high: 0)) { sums, byte in
+            let low = (sums.low + Int(byte)) % 65521
+            return (low, (sums.high + low) % 65521)
+        }
+        return UInt32(sums.high << 16 | sums.low)
+    }
+
+    func testAdlerChecksumOfLongInput() {
+        for count in [0, 1, 5551, 5552, 5553, 11104, 11105, 200_000] {
+            let full = [UInt8](repeating: 255, count: count)
+            XCTAssertEqual(LoomInflater.adler32(full), checksum(full), "\(count)")
+            let mixed = (0..<count).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) }
+            XCTAssertEqual(LoomInflater.adler32(mixed), checksum(mixed), "\(count)")
+        }
+    }
+
     func testBadPaletteIndexDoesNotInheritThePreviousRowsColor() throws {
         let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAMAAACuX0YVAAAAA1BMVEX/AAAZ4gk3AAAADElEQVR4nGNgYGAEAAAFAAL1TUHOAAAAAElFTkSuQmCC"))
         let fitted = try XCTUnwrap(GLTFTextureDecoder.rgba(bytes, maxDimension: 1, maxSourcePixels: 2))

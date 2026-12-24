@@ -18,5 +18,6 @@ final class HostReplies<Value> {
     func remove(_ id: UInt32) -> ((Value) -> Void)? { lock.withLock { waiting.removeValue(forKey: id) } }
 
     func answer(_ id: UInt32, _ value: Value) { remove(id)?(value) }
+    func send(_ id: UInt32, _ value: Value) { lock.withLock { waiting[id] }?(value) }
 }
 #endif

@@ -695,13 +695,13 @@ extension LoomPreviewSheet {
                           let image = view.snapshotImage(scale: candidate.scale, drawsNativeControls: true) else {
                         throw LoomToolError("Preview exceeds 16 megapixels or cannot render")
                     }
-                    let label = candidate.label + " · \(Int(size.width))×\(Int(size.height)) @\(candidate.scale)x"
+                    let label = tileLabel(for: candidate, size: size)
                     return Tile(image: image, label: label, rows: view.inspectionRows())
                 }
                 tiles.append(tile)
             }
         }
-        guard let first = tiles.first, let layout = PreviewSheetLayout(tiles.map(\.pixels)) else { throw LoomToolError("Empty sheet") }
+        guard let layout = PreviewSheetLayout(tiles.map(\.pixels)) else { throw LoomToolError("Empty sheet") }
         guard let canvas = CGContext(data: nil, width: layout.width, height: layout.height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw LoomToolError("Could not allocate preview sheet")
@@ -714,24 +714,15 @@ extension LoomPreviewSheet {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
-        var reports = [Row]()
         for (index, tile) in tiles.enumerated() {
             (tile.label as NSString).draw(in: layout.label(index), withAttributes: attributes)
             canvas.draw(tile.image, in: layout.picture(index))
-            reports.append(["label": tile.label, "changes": index == 0 ? [] : LoomElementDiff.compare(first.rows, tile.rows, limit: 25)])
         }
         guard let image = canvas.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw LoomToolError("Failed to encode the contact sheet")
         }
-        var reply: Row = ["variants": reports, "width": layout.width, "height": layout.height]
-        if let output {
-            try data.write(to: output, options: .atomic)
-            reply["png"] = output.path
-        } else {
-            guard data.count <= 2 << 20 else { throw LoomToolError("Reduce the preview size or number of variants") }
-            reply["images"] = [["base64": data.base64EncodedString()]]
-        }
-        return reply
+        let reports = variantReports(for: tiles.map { ($0.label, $0.rows) })
+        return try reply(reports: reports, layout: layout, output: output, pngData: data)
     }
 }
 

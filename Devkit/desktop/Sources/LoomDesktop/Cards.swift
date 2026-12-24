@@ -12,6 +12,7 @@ final class Card {
     static let margin: CGFloat = 12
     static let reach: CGFloat = 20
     static let patience = 0.2
+    static let dimming = Double(0x99) / 255
 
     private static let floating = LoomLayoutPlan(document: LoomPlans.floating, reusesResults: true)
     private static let chrome = Result { try LoomCompiler.compile(source) }
@@ -24,30 +25,32 @@ final class Card {
 
     ZStack(alignment: .topLeading) {
         if covers { Media("below").fillWidth().fillHeight().accessibility(role: modal ? "none" : "") }
-        if modal { Rect().fill(card.dims ? "#00000099" : "clear").fillWidth().fillHeight().pressOpacity(1).accessibility(role: "none").onTap { emit("close") } }
         ZStack(alignment: .topLeading) {
-            Rect().fill("clear").fillWidth().fillHeight().accessibility(role: "none").onTap {}
-            if card.header {
-                ZStack(alignment: .topLeading) {
-                    Rect().fill("clear").fillWidth().fillHeight().accessibility(role: "none").onTap {}
-                    if card.edge { Rect().gradient(colors: [card.surface, card.fade], stops: [0.82, 1], angle: 90).fillWidth().fillHeight() }
-                    VStack(spacing: 0, alignment: .center) {
-                        Text(card.title).font(size: 14, weight: .medium).color(.text).lineLimit(2).textAlign(.center)
-                    }.justify(.center).padding(h: 56).fillWidth().fillHeight()
-                    if card.closes {
-                        ZStack(alignment: .center) {
-                            Path("M0 0L11 11M11 0L0 11").frame(width: 11, height: 11).border(.grayIcon, width: 1.6).lineCap("round")
-                        }.frame(width: 36, height: 36).cornerRadius(18).hoverColor(.highlight).accessibility("Close").onTap { emit("close") }.margin(leading: 10, top: 10)
-                    }
-                }.fillWidth().frame(height: 56).zIndex(1)
-            }
-            Media("content").fillWidth().frame(height: card.room).margin(top: card.top).takesFocus(focuses)
-            if card.button != nil {
-                Button(card.button) { emit("primary") }.fontSize(14).frame(width: card.width - 40, height: 40).cornerRadius(20)
-                    .background(card.destructive ? "red" : "accent").disabled(!card.enabled).margin(leading: 20, top: card.height - 60)
-            }
-        }.frame(width: card.width, height: card.height).background(card.surface).cornerRadius(card.radius).clip()
-            .shadow(color: .black, radius: card.blur, y: 0, opacity: card.shadow).margin(leading: card.x, top: card.y)
+            if modal { Rect().fill(card.dims ? "#00000099" : "clear").fillWidth().fillHeight().pressOpacity(1).accessibility(role: "none").onTap { emit("close") }.id("dim") }
+            ZStack(alignment: .topLeading) {
+                Rect().fill("clear").fillWidth().fillHeight().accessibility(role: "none").onTap {}
+                if card.header {
+                    ZStack(alignment: .topLeading) {
+                        Rect().fill("clear").fillWidth().fillHeight().accessibility(role: "none").onTap {}
+                        if card.edge { Rect().gradient(colors: [card.surface, card.fade], stops: [0.82, 1], angle: 90).fillWidth().fillHeight() }
+                        VStack(spacing: 0, alignment: .center) {
+                            Text(card.title).font(size: 14, weight: .medium).color(.text).lineLimit(2).textAlign(.center)
+                        }.justify(.center).padding(h: 56).fillWidth().fillHeight()
+                        if card.closes {
+                            ZStack(alignment: .center) {
+                                Path("M0 0L11 11M11 0L0 11").frame(width: 11, height: 11).border(.grayIcon, width: 1.6).lineCap("round")
+                            }.frame(width: 36, height: 36).cornerRadius(18).hoverColor(.highlight).accessibility("Close").onTap { emit("close") }.margin(leading: 10, top: 10)
+                        }
+                    }.fillWidth().frame(height: 56).zIndex(1)
+                }
+                Media("content").fillWidth().frame(height: card.room).margin(top: card.top).takesFocus(focuses)
+                if card.button != nil {
+                    Button(card.button) { emit("primary") }.fontSize(14).frame(width: card.width - 40, height: 40).cornerRadius(20)
+                        .background(card.destructive ? "red" : "accent").disabled(!card.enabled).margin(leading: 20, top: card.height - 60)
+                }
+            }.frame(width: card.width, height: card.height).background(card.surface).cornerRadius(card.radius).clip()
+                .shadow(color: .black, radius: card.blur, y: 0, opacity: card.shadow).margin(leading: card.x, top: card.y).id("card")
+        }.fillWidth().fillHeight().id("whole")
     }.fillWidth().fillHeight()
     """#
 
@@ -101,12 +104,15 @@ final class Card {
     private var look: [String: Value] = [:]
     private var pointer: Pointer?
     private var leftAt: Double?
+    private var motion: CardMotion
+    private var dim = 0.0
 
     init?(_ content: Screen, over below: Screen?, at control: CGRect?, anchor: Anchor? = nil) throws {
         guard let presentation = content.meta("presentation")?.asString, presentation == "modal" || presentation == "popover" else { return nil }
         (self.content, self.control, self.anchor, isModal) = (content, control, anchor, presentation == "modal")
         let takesFocus = content.meta("acceptsFocus")?.isTruthy ?? isModal
         hasKeys = isModal || takesFocus
+        motion = below == nil || PressFades.areInstant ? CardMotion() : CardMotion(isModal ? .bottomToCenter : .alpha, still: content.reducesMotion)
         content.paintsBackground = false
         window = try Screen(document: Self.chrome.get(), title: content.title, size: below?.viewport ?? Self.windowSize(for: content),
                             state: ["modal": .bool(isModal), "covers": .bool(below != nil), "focuses": .bool(takesFocus)], rightToLeft: content.rightToLeft)
@@ -118,6 +124,8 @@ final class Card {
             return name == "primary" ? content.send(name) : Desktop.close(content)
         }
     }
+
+    func goOn(from old: Card) { (motion, dim) = (old.motion, old.dim) }
 
     func moveAnchor(from old: Screen, to next: Screen) { anchor = anchor?.moved(from: old, to: next) }
 
@@ -165,14 +173,31 @@ final class Card {
         !isModal && !window.keepsShortcuts && (content.takes("escape", modifiers: modifiers) || Desktop.close(content))
     }
 
-    func fit(in size: CGSize, dims: Bool, scale: Double, time: Double) {
+    func leave() -> Bool {
+        guard motion.leave() else { return false }
+        window.nested["below"] = nil
+        window.paintsBackground = false
+        window.runtime.set("covers", .bool(false))
+        return true
+    }
+
+    func moves(under light: inout Double, at time: Double) -> Bool {
+        motion.advance(to: time)
+        if isModal, !motion.leaves { dim = Double(ModalDimHandover.alpha(of: CGFloat(Self.dimming), under: CGFloat(light))) }
+        light *= 1 - dim * motion.whole.opacity
+        window.painter.poses = motion.poses(dimmed: dim / Self.dimming)
+        return motion.isRunning
+    }
+
+    func fit(in size: CGSize, under light: inout Double, scale: Double, time: Double) {
         self.size = self.size ?? size
+        _ = moves(under: &light, at: time)
         var look = isModal ? modal(in: size, scale: scale, time: time) : popover(in: size)
         look["x"] = .double(Double(window.rightToLeft ? size.width - frame.maxX : frame.minX))
         look["y"] = .double(Double(frame.minY))
         look["width"] = .double(Double(frame.width))
         look["height"] = .double(Double(frame.height))
-        look["dims"] = .bool(dims)
+        look["dims"] = .bool(dim > 0)
         guard look != self.look else { return }
         self.look = look
         window.show(["card": .record(look)])
@@ -293,6 +318,7 @@ extension Desktop {
 
     private static func push(_ layer: Layer) {
         giveKeyboard(to: layer.document)
+        if layer.card == nil { for covered in layers { covered.screen.departures = [] } }
         layers.append(layer)
         screen = layer.screen
     }
@@ -312,8 +338,10 @@ extension Desktop {
             if screen === old { screen = next }
             return
         }
-        let card = layers[index].card
-        let layer = try layer(next, over: index > 0 ? layers[index - 1].screen : nil, at: card?.control, anchor: card?.anchor)
+        let shown = layers[index]
+        let layer = try layer(next, over: index > 0 ? layers[index - 1].screen : nil, at: shown.card?.control, anchor: shown.card?.anchor)
+        if let card = shown.card { layer.card?.goOn(from: card) }
+        layer.screen.departures = shown.screen.departures
         old.served?(next)
         giveKeyboard(to: next)
         for card in layers[(index + 1)...].compactMap(\.card) { card.moveAnchor(from: old, to: next) }
@@ -323,9 +351,10 @@ extension Desktop {
     #endif
 
     static func show(_ next: Screen, from opener: Screen) throws {
-        let origin = next.meta("presentation")?.asString == "popover" ? opener.popoverOrigin : (frame: nil, anchor: nil)
+        let isPopover = next.meta("presentation")?.asString == "popover"
+        let origin = isPopover ? opener.popoverOrigin : (frame: nil, anchor: nil)
         guard origin.anchor == nil || origin.frame != nil else { return }
-        if card?.closesItself == true { close() }
+        if let card, card.closesItself { close(card.content, fades: !isPopover) }
         guard let below = screen else { return }
         let layer = try layer(next, over: below, at: origin.frame, anchor: origin.anchor)
         serve(next)
@@ -341,13 +370,14 @@ extension Desktop {
     static func close() -> Bool { layers.last.map { close($0.document) } == true }
 
     @discardableResult
-    static func close(_ document: Screen, includingPopovers: Bool = true) -> Bool {
+    static func close(_ document: Screen, includingPopovers: Bool = true, fades: Bool = true) -> Bool {
         guard let first = layers.firstIndex(where: { $0.document === document }), first > 0 else { return false }
         let previous = card, next = first + 1
         let end = includingPopovers ? layers[next...].firstIndex { $0.card?.isModal != false } ?? layers.endIndex : next
         let closed = layers[first..<end]
         layers.removeSubrange(first..<end)
         screen = layers.last?.screen
+        layers[first - 1].screen.depart(closed, fades: fades)
         if card !== previous, let pointer = popoverPointer { card?.track(pointer) }
         for layer in closed.reversed() {
             layer.screen.makeWay()
@@ -370,8 +400,12 @@ extension Desktop {
 
     static func arrange(in size: CGSize, scale: Double, time: Double) {
         while layers.count > 1, let card, card.hasResized(to: size) || (!card.followsAnchor && card.pointerLeft(at: time)), close() {}
-        let front = layers.last { $0.card?.isModal == true }?.card
-        for card in layers.reversed().prefix(while: { $0.card != nil }).compactMap(\.card) { card.fit(in: size, dims: card === front, scale: scale, time: time) }
+        var light = 1.0
+        for layer in layers.reversed() {
+            layer.screen.departures.removeAll { !$0.moves(under: &light, at: time) }
+            guard let card = layer.card else { break }
+            card.fit(in: size, under: &light, scale: scale, time: time)
+        }
     }
 
     static func followPopoverAnchors(in size: CGSize, at time: Double) {
@@ -379,7 +413,7 @@ extension Desktop {
         for anchored in visible.reversed().compactMap(\.card) where anchored.followsAnchor {
             guard layers.contains(where: { $0.card === anchored }) else { continue }
             if !anchored.followAnchor(in: size, tracksPointer: anchored === card) {
-                close(anchored.content, includingPopovers: false)
+                close(anchored.content, includingPopovers: false, fades: false)
             }
         }
         while let card, card.followsAnchor, card.pointerLeft(at: time), close() {}

@@ -61,17 +61,3 @@ func modalsCoverNavigation<Modal: AnyObject>(_ presented: [Modal], inside own: M
     if let own, presented.last(where: showsContent) === own { return false }
     return presented.contains(where: covers)
 }
-
-struct ModalDimHandover {
-    let times: [Double]
-    let alphas: [CGFloat]
-
-    init(of own: CGFloat, against other: CGFloat, showing: Bool, steps: Int = 10) {
-        let progress = (0 ... steps).map { CGFloat($0) / CGFloat(steps) }
-        times = progress.map { Double($0) }
-        alphas = progress.map { value in
-            let otherOpacity = showing ? 1 - value : value
-            return max(0, 1 - (1 - own) / (1 - other * otherOpacity))
-        }
-    }
-}

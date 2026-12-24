@@ -23,10 +23,6 @@ public extension NSWindow {
     var hasTextResponder: Bool { firstResponder is NSText || firstResponder is NSTextField || hasEditableTextResponder }
 }
 
-public protocol LoomAppearanceView: AnyObject {
-    func applyAppearance(_ theme: AnyObject)
-}
-
 private func sanitizeViewFrame(_ frame: NSRect) -> NSRect {
     let x = frame.origin.x.isFinite ? frame.origin.x : 0
     let y = frame.origin.y.isFinite ? frame.origin.y : 0

@@ -135,14 +135,3 @@ public final class LoomAttributedText: NSView {
         false
     }
 }
-
-public final class TextViewFormattedDateData: NSObject {
-    public let fullDate: String
-    public let menuPick: ((String) -> Void)?
-
-    public init(text _: String, date _: Int32, isRelative _: Bool = false, fullDate: String = "", menuPick: ((String) -> Void)? = nil) {
-        self.fullDate = fullDate
-        self.menuPick = menuPick
-        super.init()
-    }
-}

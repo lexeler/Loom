@@ -187,6 +187,9 @@ bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, flo
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
 typedef struct { uint32_t id; uint64_t ticket; } LoomLottieImage;
+typedef struct { uint32_t id; float w, h; } LoomSymbolImage;
+LoomSymbolImage loom_image_symbol(const char *_Nonnull name, float points, float weight, float scale, bool fills_pixels);
+void loom_image_symbol_close(uint32_t id);
 size_t loom_image_lottie_limit(void);
 LoomLottieImage loom_image_open_lottie(LoomImageBytes json);
 bool loom_image_lottie_exists(LoomLottieImage image);
@@ -202,6 +205,7 @@ static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height,
 }
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id);
+uint64_t loom_image_session(void);
 uint32_t loom_image_state(uint32_t id);
 uint32_t loom_image_width(uint32_t id);
 uint32_t loom_image_height(uint32_t id);
@@ -390,6 +394,11 @@ static inline bool loom_copy_picture(uint8_t *_Nonnull data, size_t length) {
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
+bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
+                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
+void loom_shortcuts_stop(uint32_t id);
+uint32_t loom_shortcuts_scan_code(uint32_t key);
+bool loom_shortcuts_key_down(uint32_t key);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
 void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
 void loom_displays_observe(void (*_Nonnull changed)(void));
@@ -521,6 +530,7 @@ static inline void loom_search_pixels(int32_t width, int32_t height, int32_t str
 }
 bool loom_player_connect(int64_t (*_Nonnull position)(void), void (*_Nonnull event)(uint32_t kind, int64_t value, const char *_Nonnull track));
 void loom_player_artist(const char *_Nonnull name);
+void loom_player_artwork(const char *_Nonnull uri);
 void loom_player_publish(const char *_Nonnull status, double rate, const char *_Nonnull track, int64_t length, const char *_Nonnull title, bool next, bool previous, bool seek);
 bool loom_player_register(void);
 void loom_player_seeked(int64_t position);

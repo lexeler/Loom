@@ -79,17 +79,30 @@ public enum MeshLibrary {
     static var custom: [Value: MeshEntry] = [:]
     static var customOrder: [Value] = []
 
+    static var recentCustom: [(Value, MeshEntry)] = []
+
     public static func custom(_ v: Value) -> MeshEntry? {
-        if let m = custom[v] { return m }
-        guard let data = CustomMesh3D.data(v) else { return nil }
-        let m = MeshEntry(data)
+        if let hit = recentCustom.first(where: { $0.0 == v }) { return hit.1 }
+        let m: MeshEntry
+        if let cached = custom[v] {
+            m = cached
+        } else {
+            guard let data = CustomMesh3D.data(v) else { return nil }
+            m = MeshEntry(data)
+            remember(v, m)
+        }
+        recentCustom.insert((v, m), at: 0)
+        if recentCustom.count > 4 { recentCustom.removeLast() }
+        return m
+    }
+
+    private static func remember(_ v: Value, _ m: MeshEntry) {
         if custom.count >= maxCachedModels, let old = customOrder.first {
             custom[old] = nil
             customOrder.removeFirst()
         }
         custom[v] = m
         customOrder.append(v)
-        return m
     }
 
     public static func voxelSource(_ v: Value) -> Value3DSource? {
@@ -395,6 +408,7 @@ public final class Scene3DModel {
     }
 
     var particlesActive: Bool { particleNodes.contains { $0.shown && ($0.particles?.count ?? 0) > 0 } }
+    var hasGrass = false
     var swayingGrass = false
     var ids: [String: Int] = [:]
     var tags: [String: Int32] = [:]
@@ -1099,6 +1113,7 @@ public final class Scene3DModel {
         particleNodes.removeAll(keepingCapacity: true)
         shimmering = false
         grassPushers.removeAll(keepingCapacity: true)
+        hasGrass = false
         swayingGrass = false
         hasWater = false
         hasCutout = false
@@ -1129,9 +1144,12 @@ public final class Scene3DModel {
                     n.glyphMaterialSlots = asset.materials.map { m in g.glyph(forMaterial: m.glyphKey).map(slot) ?? n.glyphIndex }
                 }
             }
-            if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }
-            if n.kind == .grass, let g = n.grass, g.live.rate > 0, !g.cards.isEmpty { shimmering = true }
             if n.kind == .grass, let g = n.grass {
+                if !g.cards.isEmpty {
+                    hasGrass = true
+                    if g.sway > 0 { swayingGrass = true }
+                    if g.live.rate > 0 { shimmering = true }
+                }
                 for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
             }
             if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }

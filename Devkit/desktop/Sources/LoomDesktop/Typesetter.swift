@@ -797,7 +797,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func imageSize(_ element: Element) -> CGSize {
         let s = element.style
-        if s.width == nil, s.height == nil, !s.image.isEmpty, let box = images.symbolSize(s.image, s.symbol) ?? size(s.image, for: element) {
+        if s.width == nil, s.height == nil, !s.image.isEmpty, let box = images.symbolSize(s.image, element) ?? size(s.image, for: element) {
             guard !s.checkmark.isEmpty, let mark = size(s.checkmark, for: element) else { return box }
             return CGSize(width: max(box.width, mark.width), height: max(box.height, mark.height))
         }

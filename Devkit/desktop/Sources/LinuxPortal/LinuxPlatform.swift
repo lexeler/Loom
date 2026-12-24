@@ -74,6 +74,9 @@ public final class LinuxPlatform: PlatformServicing {
 
     public static func run(_ loop: @escaping () -> Bool) -> Bool {
         guard let platform = Platform.current as? LinuxPlatform else { return loop() }
+        defer {
+            if platform.mediaControls is MprisMediaControls { HostMediaBus.shutdown() }
+        }
         return platform.host.run(platform.linux, loop)
     }
 

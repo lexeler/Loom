@@ -2,12 +2,14 @@
 import CLoomHost
 import Foundation
 import LoomBenchScenes
+import LoomCompiler
 import LoomCore
 @_spi(LoomDesktop) import LoomTools
 import LoomUI
 
 enum DesktopDocumentTests {
     private static var runOnce: (() -> Void)?
+    private static var renderFrame: ((Float, Float, Float, Double) -> Void)?
 
     private static func withHost<T>(scale: Double, _ body: @escaping () throws -> T) throws -> T {
         guard runOnce == nil else { throw Failure("a desktop test run is already active") }
@@ -453,6 +455,194 @@ enum DesktopDocumentTests {
                 return (snapshotRows, detailTree)
             }
         }
+    }
+
+    private struct CapturedPreviewTile {
+        let url: URL
+        let label: String
+        let rows: [[String: Any]]
+    }
+
+    static func previews(_ screen: URL?, variantsText: String, options: Options) throws -> [String: Any] {
+        guard runOnce == nil, renderFrame == nil else { throw Failure("a desktop test run is already active") }
+        let variants = try LoomPreviewSheet.decodeVariants(variantsText)
+        let prelude = try Prelude.cached(options.prelude)
+        let source: String
+        let scenarios: LoomScenarioFile?
+        let registry: LoomLibraries
+        let baseOptions: Options
+        if let screen {
+            source = try String(contentsOf: screen, encoding: .utf8)
+            scenarios = try LoomScenarioFile.load(beside: screen)
+            registry = try LoomPortableCheck.fixtureRegistry(for: screen, base: prelude.libraries)
+            baseOptions = options
+        } else if let contractsFile = options.contracts, let componentName = options.component {
+            let data = try Data(contentsOf: contractsFile)
+            var catalog = try JSONDecoder().decode([String: LoomComponentContract].self, from: data)
+            for (key, var item) in catalog where item.name.isEmpty {
+                item.name = key
+                catalog[key] = item
+            }
+            guard let contract = catalog[componentName] else { throw Failure("Unknown component \(componentName)") }
+            source = try LoomComponentContracts.probe(contract).0
+            scenarios = nil
+            registry = prelude.libraries
+            var synthetic = try Options([contractsFile.path])
+            synthetic.prelude = options.prelude
+            baseOptions = synthetic
+        } else {
+            throw Failure("--previews requires a screen or --component with --contracts")
+        }
+
+        let candidates = try LoomPreviewSheet.candidates(
+            variants,
+            source: source,
+            scenarios: scenarios,
+            skins: [],
+            edit: LoomPortableAST.apply
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("loom-previews-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var compiled: [String: Document] = [:]
+        var tilePixels: [PreviewSheetLayout.Pixels] = []
+        var capturedTiles: [CapturedPreviewTile] = []
+
+        for (index, candidate) in candidates.enumerated() {
+            let document: Document
+            if let cached = compiled[candidate.source] {
+                document = cached
+            } else {
+                if let screen {
+                    document = try Screen.compile(screen, prelude: prelude, source: candidate.source, registry: registry)
+                } else {
+                    document = try LoomCompiler.compile(candidate.source, prelude: prelude.text, libraries: registry)
+                }
+                compiled[candidate.source] = document
+            }
+            let probeState = try LoomTestState(candidate.scenario, for: document, registry: registry, recordCalls: false)
+            let size = probeState.size(for: document)
+            guard PreviewSheetLayout.fits(size, scale: candidate.scale, after: tilePixels) else {
+                throw Failure("Preview exceeds 16 megapixels or cannot render")
+            }
+
+            let tileURL = tempDir.appendingPathComponent("tile-\(index).png")
+            let captureScale = max(1.0, Double(candidate.scale))
+            var tileOptions = baseOptions
+            tileOptions.scale = captureScale
+            tileOptions.isFixture = true
+            var session: DesktopTestScreen?
+            var rows: [[String: Any]] = []
+            var captureError: Error?
+
+            GlassHost.capturing = true
+            PressFades.areInstant = true
+            renderFrame = { width, height, scale, _ in
+                guard captureError == nil else { return }
+                do {
+                    if session == nil {
+                        let created = try DesktopTestScreen(
+                            document,
+                            registry: registry,
+                            scenario: candidate.scenario,
+                            options: tileOptions,
+                            recordCalls: false
+                        )
+                        try created.playScenario()
+                        rows = created.screen.elementInspector().inspectionOfEverything()
+                        session = created
+                    }
+                    if let current = session {
+                        current.screen.frame(CGSize(width: Double(width), height: Double(height)), scale: Double(scale), time: current.test.seconds)
+                    }
+                } catch {
+                    captureError = error
+                }
+            }
+            let ok = loom_host_capture(tileURL.path, Float(size.width), Float(size.height), Float(captureScale), { w, h, s, t in
+                DesktopDocumentTests.renderFrame?(w, h, s, t)
+            }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+            renderFrame = nil
+            GlassHost.capturing = false
+            PressFades.areInstant = false
+
+            if let captureError { throw captureError }
+            guard ok, FileManager.default.fileExists(atPath: tileURL.path) else {
+                throw Failure("Preview exceeds 16 megapixels or cannot render")
+            }
+            let pixelWidth = max(1, Int((size.width * candidate.scale).rounded()))
+            let pixelHeight = max(1, Int((size.height * candidate.scale).rounded()))
+            tilePixels.append(PreviewSheetLayout.Pixels(width: pixelWidth, height: pixelHeight))
+            capturedTiles.append(CapturedPreviewTile(
+                url: tileURL,
+                label: LoomPreviewSheet.tileLabel(for: candidate, size: size),
+                rows: rows
+            ))
+        }
+
+        guard let layout = PreviewSheetLayout(tilePixels) else { throw Failure("Empty sheet") }
+        let sheetURL = tempDir.appendingPathComponent("sheet.png")
+        var imageIDs: [UInt32] = []
+        var sheetTypesetter: Typesetter?
+        var sheetError: Error?
+        defer {
+            for id in imageIDs where id != 0 { loom_image_close(id) }
+        }
+
+        renderFrame = { width, height, _, _ in
+            guard sheetError == nil else { return }
+            do {
+                if imageIDs.isEmpty {
+                    imageIDs = capturedTiles.map { loom_image_open($0.url.path) }
+                }
+                if sheetTypesetter == nil {
+                    let palette = try Palette(file: nil, name: "Night")
+                    let images = try Images(icons: nil, media: nil)
+                    sheetTypesetter = Typesetter(palette: palette, images: images)
+                }
+                let background = Ink(0.14, 0.14, 0.14, 1).packed
+                loom_quad(0, 0, width, height, 0, 0, 0, 0, background, 0, 0)
+                let canvas = Canvas()
+                let face = Face(family: "", size: 12, weight: 500)
+                let white = Ink(1, 1, 1, 1)
+                for (index, tile) in capturedTiles.enumerated() {
+                    let labelRect = layout.topDownLabel(index)
+                    if let typesetter = sheetTypesetter {
+                        let block = typesetter.block(Typesetter.Key(
+                            spans: [Span(text: tile.label, face: face, ink: white)],
+                            width: Double(labelRect.width),
+                            limit: 1,
+                            truncation: .end
+                        ))
+                        canvas.text(block, x: Double(labelRect.minX), y: Double(labelRect.minY), width: Double(labelRect.width), align: .start)
+                    }
+                    let picRect = layout.topDownPicture(index)
+                    let id = index < imageIDs.count ? imageIDs[index] : 0
+                    if id != 0 {
+                        _ = loom_image_paint(
+                            id, 0,
+                            Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
+                            Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
+                            0, 0, 0, 0, 0, 1
+                        )
+                    }
+                }
+            } catch {
+                sheetError = error
+            }
+        }
+        let sheetCaptured = loom_host_capture(sheetURL.path, Float(layout.width), Float(layout.height), 1.0, { w, h, s, t in
+            DesktopDocumentTests.renderFrame?(w, h, s, t)
+        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+        renderFrame = nil
+
+        if let sheetError { throw sheetError }
+        guard sheetCaptured, let pngData = try? Data(contentsOf: sheetURL), !pngData.isEmpty else {
+            throw Failure("Failed to encode the contact sheet")
+        }
+        let reports = LoomPreviewSheet.variantReports(for: capturedTiles.map { ($0.label, $0.rows) })
+        return try LoomPreviewSheet.reply(reports: reports, layout: layout, output: options.out, pngData: pngData)
     }
 
     private static func findElement(id: String, in element: Element) -> Element? {

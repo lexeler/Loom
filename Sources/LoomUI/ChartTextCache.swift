@@ -2,74 +2,6 @@ import Foundation
 import LoomGeometry
 import LoomCore
 
-struct ChartPalette {
-    let isDark: Bool
-    let text: CGColor
-    let secondary: CGColor
-    let accent: CGColor
-    let card: CGColor
-    let background: CGColor
-    let separator: CGColor
-    let surface: CGColor
-    let gridLine: CGColor
-    let baseLine: CGColor
-    let barGridLine: CGColor
-    let hoverLine: CGColor
-    let tooltipBackground: CGColor
-    let tooltipBorder: CGColor
-    let tooltipShadowOpacity: Float
-    let previewTint: CGColor
-    let previewFrame: CGColor
-    let previewHandle: CGColor
-    let zoomOutBackground: CGColor
-    let zoomOutBorder: CGColor
-    let skeletonBase: CGColor
-    let skeletonShine: CGColor
-
-    init(theme: LoomTheme) {
-        self.isDark = theme.isDark
-        self.text = theme.color(nil, default: "text")
-        self.secondary = theme.color(nil, default: "secondary")
-        self.accent = theme.color(nil, default: "accent")
-        self.card = theme.color(nil, default: "card")
-        self.background = theme.color(nil, default: "background")
-        self.separator = theme.color(nil, default: "separator")
-        self.surface = theme.color(nil, default: "surface")
-        let colors = ChartColors(dark: theme.isDark)
-        self.gridLine = LoomTheme.rgb(colors.gridLine)
-        self.baseLine = LoomTheme.rgb(colors.baseLine)
-        self.barGridLine = LoomTheme.rgb(colors.barGridLine)
-        self.hoverLine = baseLine
-        self.tooltipBackground = card.copy(alpha: CGFloat(colors.tooltipOpacity)) ?? card
-        self.tooltipBorder = LoomTheme.rgb(colors.tooltipBorder)
-        self.tooltipShadowOpacity = Float(colors.tooltipShadow.alpha)
-        let track = theme.color(nil, default: "track")
-        self.previewTint = track.copy(alpha: LoomChartTextCacheRuntimePlan.previewTintAlpha) ?? track
-        self.previewFrame = LoomTheme.rgb(colors.previewFrame)
-        self.previewHandle = LoomTheme.rgb(colors.previewHandle)
-        self.zoomOutBackground = LoomTheme.rgb(colors.zoomOutBackground)
-        self.zoomOutBorder = LoomTheme.rgb(colors.zoomOutBorder)
-        self.skeletonBase = LoomTheme.rgb(colors.skeletonBase)
-        self.skeletonShine = LoomTheme.rgb(colors.skeletonShine)
-    }
-
-    subscript(line: ChartAxisLine) -> CGColor {
-        switch line {
-        case .grid: return gridLine
-        case .barGrid: return barGridLine
-        case .baseline: return baseLine
-        }
-    }
-
-    func seriesColor(_ s: ChartSeries, index: Int, theme: LoomTheme) -> CGColor {
-        ChartColors.ink(of: s, at: index, dark: isDark, resolve: theme.colorOrNil, tint: LoomTheme.rgb)
-    }
-}
-
-private extension LoomTheme {
-    static func rgb(_ tint: ChartTint) -> CGColor { rgb(tint.rgb, CGFloat(tint.alpha)) }
-}
-
 enum ChartTextCache {
     static let labels = ChartTextMemo<ChartLabelKey<CGColor, CGColorSpace>, (image: CGImage, size: CGSize)>(byteLimit: 8 << 20, countLimit: 1024) {
         $0.image.rasterByteCount
@@ -161,7 +93,7 @@ enum ChartTextCache {
                 ctx.setLineJoin(.round)
                 ctx.strokePath()
             case let .fill(tint):
-                ctx.setFillColor(LoomTheme.rgb(tint))
+                ctx.setFillColor(LoomTheme.chartColor(tint))
                 ctx.fillPath()
             }
         }
