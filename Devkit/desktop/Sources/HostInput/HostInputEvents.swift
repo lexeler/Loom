@@ -18,6 +18,8 @@ public enum HostPointerAction: Equatable {
     case pressed(button: Int)
     case released(button: Int)
     case left
+
+    var isRelease: Bool { if case .released = self { return true } else { return false } }
 }
 
 public enum HostKeyAction: Equatable {
@@ -184,7 +186,7 @@ public final class HostInputEvents {
             let entering = { if case .moved = action { return !dragging && !(isInside && hoverWindow === window) } else { return false } }()
             if action == .left {
                 isInside = false
-            } else if dragging && !isInside {
+            } else if !isInside && (dragging || action.isRelease) {
                 hoverWindow = window
             } else {
                 (isInside, hoverWindow) = (true, window)
