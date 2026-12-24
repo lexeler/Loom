@@ -514,4 +514,19 @@ final class HostInputEventsTests: XCTestCase {
         XCTAssertEqual(handled, 2)
         XCTAssertEqual(heard, 1)
     }
+
+    func testADragOutsideTheWindowDoesNotEnterItAndTheNextMoveInsideDoes() {
+        let events = makeEvents(), window = Window()
+        watch(events)
+        send(events, .moved(held: nil), in: window)
+        send(events, .pressed(button: 0), in: window)
+        send(events, .left, at: CGPoint(x: 900, y: 20), in: window)
+        send(events, .moved(held: 0), at: CGPoint(x: 910, y: 20), in: window)
+        send(events, .moved(held: 0), at: CGPoint(x: 920, y: 20), in: window)
+        send(events, .released(button: 0), at: CGPoint(x: 920, y: 20), in: window)
+        XCTAssertEqual(kinds(), [.mouseEntered, .mouseMoved, .mouseDown, .mouseExited, .mouseDragged, .mouseDragged, .mouseUp])
+        send(events, .moved(held: nil), in: window)
+        XCTAssertEqual(kinds().suffix(2), [.mouseEntered, .mouseMoved])
+        XCTAssertEqual(events.pressedMouseButtons, 0)
+    }
 }

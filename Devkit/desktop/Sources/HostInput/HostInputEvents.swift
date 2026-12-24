@@ -180,9 +180,12 @@ public final class HostInputEvents {
             case .left:
                 break
             }
-            let entering = { if case .moved = action { return !(isInside && hoverWindow === window) } else { return false } }()
+            let dragging = { if case let .moved(held) = action { return held != nil } else { return false } }()
+            let entering = { if case .moved = action { return !dragging && !(isInside && hoverWindow === window) } else { return false } }()
             if action == .left {
                 isInside = false
+            } else if dragging && !isInside {
+                hoverWindow = window
             } else {
                 (isInside, hoverWindow) = (true, window)
             }
