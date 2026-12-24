@@ -62,7 +62,7 @@ impl Cache {
             return Some(Arc::clone(&entry.image));
         }
         let row = width as usize * 4;
-        let frame = BgraImage::from_bgra(width, (bgra.len() / row) as u32, bgra.to_vec()).ok()?;
+        let frame = BgraImage::keep_premultiplied(width, (bgra.len() / row) as u32, bgra.to_vec()).ok()?;
         let image = Arc::new(RenderImage::from_frames([ImageFrame { image: frame, delay: Duration::ZERO }]));
         self.buckets
             .entry(hash)
@@ -146,6 +146,16 @@ mod tests {
     }
 
     #[test]
+    fn colors_stay_multiplied_by_their_opacity() {
+        let _guard = exclusive();
+        reset();
+        let half = image(1, &[0, 0, 128, 128]).unwrap();
+        assert!(half.is_premultiplied(0));
+        assert_eq!(half.as_bytes(0).unwrap(), &[0, 0, 128, 128]);
+        reset();
+    }
+
+    #[test]
     fn changing_pixels_every_frame_keeps_two_images_at_most() {
         let _guard = exclusive();
         reset();
@@ -169,7 +179,7 @@ mod tests {
         // Force two entries into the same bucket to confirm exact matching and partial sweep.
         HELD.with_borrow_mut(|cache| {
             let hash = hash_key(1, &first_bgra);
-            let other = BgraImage::from_bgra(1, 1, second_bgra.to_vec()).unwrap();
+            let other = BgraImage::keep_premultiplied(1, 1, second_bgra.to_vec()).unwrap();
             let other_image = Arc::new(RenderImage::from_frames([ImageFrame { image: other, delay: Duration::ZERO }]));
             cache.buckets.entry(hash).or_default().push(Held {
                 width: 1,
