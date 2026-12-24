@@ -29,7 +29,7 @@ final class SVGContextPaintTests: XCTestCase {
 
     func testAGradientAsContextPaintWarns() throws {
         let gradient = "<linearGradient id='g'><stop stop-color='red'/><stop offset='1'/></linearGradient>"
-        XCTAssertEqual(try paints(shape + gradient, "<use href='#r' fill='url(#g)' stroke='green'/>", warnings: ["a gradient or pattern as context paint in <use> is ignored"]), [[green, .none]])
+        XCTAssertEqual(try paints(shape + gradient, "<use href='#r' fill='url(#g)' stroke='green'/>", warnings: ["a gradient or pattern as context paint is ignored"]), [[green, .none]])
         XCTAssertEqual(try paints(shape + gradient, "<use href='#r' color='blue' fill='url(#none) currentColor' stroke='green'/>"), [[green, blue]])
     }
 }
