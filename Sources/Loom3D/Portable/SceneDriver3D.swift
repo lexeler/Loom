@@ -16,7 +16,7 @@ public final class SceneDriver3D {
     static let longestStep = 0.1
 
     let scene = Scene3DModel()
-    private let raster = SceneRaster3D()
+    let raster = SceneRaster3D()
     private var asciiConfig: Ascii3DConfig?
     private var asciiPass: AsciiPass3D?
     private var fogColor: UInt32 = 0

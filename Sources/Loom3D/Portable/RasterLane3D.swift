@@ -101,6 +101,9 @@ struct RasterFrame3D {
     var surfaces: [RasterSurface3D] = []
     var textures: [RasterTexture3D] = []
     var glyphs: RasterGlyphs3D?
+    var materials: [RasterMaterial3D] = []
+    var locals: [RasterGlyphs3D.Vertex] = []
+    var shading: RasterMaterialLane3D?
 
     func glyphTriangle(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
         glyphs?.triangle(vertices[a], vertices[b], vertices[c], surface)
@@ -185,6 +188,8 @@ final class RasterLane3D {
                 }
             }
             let columns = Int(left)..<max(Int(left), Int(right) + 1)
+            frame.shading?.hold(owner, top: top)
+            defer { frame.shading?.hold([], top: 0) }
             if grass || first < ids.endIndex {
                 Self.blend(frame, ids[first...], columns, top: top, bottom: bottom, depth: &depth, owner: owner, samples: &samples, pixels: &pixels, start: start)
             } else if let gloss = frame.gloss {
@@ -485,6 +490,7 @@ final class RasterLane3D {
         private var id = UInt32.max
         private var from = 0
         private var reach: UInt = 0
+        private var clashes = false
         private(set) var colors = SIMD4<UInt32>(repeating: 0)
         private(set) var infos = SIMD4<UInt32>(repeating: 0)
 
@@ -495,6 +501,10 @@ final class RasterLane3D {
                 (id, from) = (next, place)
                 var seen = SIMDMask<SIMD4<Int32>>(repeating: true)
                 for i in 1..<4 { seen[i] = x + i < frame.width && any(owner[row + x + i] .== next) }
+                if frame.shading != nil {
+                    clashes = false
+                    for ids in owner[row + x..<row + min(x + 4, frame.width)] where any((ids .!= next) .& ((ids & 7) .== (next & 7))) { clashes = true }
+                }
                 load(frame, next, x: x, y: y, seen)
             }
             return colors[(place &- from) & 3]
@@ -503,7 +513,7 @@ final class RasterLane3D {
         @inline(__always)
         mutating func four(_ frame: RasterFrame3D, _ next: UInt32, x: Int, y: Int) -> SIMD4<UInt32> {
             if next != id || reach < .max {
-                (id, from) = (next, y &* (2 * SceneRaster3D.maxSide) &+ x)
+                (id, clashes, from) = (next, false, y &* (2 * SceneRaster3D.maxSide) &+ x)
                 load(frame, next, x: x, y: y, SIMDMask(repeating: true))
             }
             return colors
@@ -532,9 +542,9 @@ final class RasterLane3D {
                 return infos = SIMD4(repeating: RasterLane3D.packed(AsciiBuffer3D.clear))
             }
             let t = frame.triangles[Int(id) - 1]
-            guard !t.isEven || frame.light.fogs && !frame.surfaces[Int(t.surface)].custom else { return colors = Self.bytes(RasterQuad3D(t.even)) }
+            guard !t.isEven || frame.light.fogs && frame.surfaces[Int(t.surface)].shader == -1 else { return colors = Self.bytes(RasterQuad3D(t.even)) }
             reach = 4
-            colors = shaded(frame, t, x: x, y: y, seen)
+            colors = shaded(frame, t, id, x: x, y: y, seen)
         }
 
         @inline(__always)
@@ -549,7 +559,7 @@ final class RasterLane3D {
         }
 
         @inline(__always)
-        private mutating func shaded(_ frame: RasterFrame3D, _ t: RasterTriangle3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>) -> SIMD4<UInt32> {
+        private mutating func shaded(_ frame: RasterFrame3D, _ t: RasterTriangle3D, _ id: UInt32, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>) -> SIMD4<UInt32> {
             let across = SIMD4<Float>(0, 1, 2, 3) + Float(x - Int(t.minX)), down = Float(y - Int(t.minY))
             var shares = RasterQuad3D(t.weight, t.weightX, t.weightY, shares: RasterQuad3D(F4(repeating: 1), across, F4(repeating: down)))
             let sum = shares.x + shares.y + shares.z
@@ -559,9 +569,10 @@ final class RasterLane3D {
             let world = RasterQuad3D(a.world, b.world, c.world, shares: shares)
             if t.isEven { return Self.bytes(frame.light.fogged(RasterQuad3D(t.even), at: world)) }
             let surface = frame.surfaces[Int(t.surface)]
+            if surface.shader >= 0, let shading = frame.shading { return Self.bytes(shading.colors(frame, id &- 1, surface.shader, shares, x: x, y: y, seen, clashes: clashes)) }
             var base = RasterQuad3D(shares.mixed(a.color.x, b.color.x, c.color.x), shares.mixed(a.color.y, b.color.y, c.color.y),
                                     shares.mixed(a.color.z, b.color.z, c.color.z))
-            if surface.custom { return Self.bytes(base) }
+            if surface.shader == RasterSurface3D.shadedAtVertices { return Self.bytes(base) }
             let finish = surface.finish >= 0 ? frame.finishes[surface.finish] : nil
             if surface.texture >= 0 {
                 let u = shares.mixed(a.uv.x, b.uv.x, c.uv.x), v = shares.mixed(a.uv.y, b.uv.y, c.uv.y)
