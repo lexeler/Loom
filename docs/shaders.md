@@ -97,7 +97,7 @@ Each draw reads the command buffer's GPU time. Three frames in a row over budget
 ## Rules and pitfalls
 
 - Custom Metal needs app trust at compile time and at render time. In user and untrusted documents a `shader` block is a compile error, and `.shader` accepts only the built-in names.
-- Below app trust every numeric shader argument is clamped to ±64.
+- Below app trust every numeric shader argument is clamped to ±64. At app trust a document's own shader gets any finite number, so a colour can be packed into one argument.
 - `u.time` advances only with `animated: true`.
 - Return premultiplied colours; `loom_color(u.args[i])` premultiplies a colour argument for you.
 - A shader that is too slow is switched off silently (see [Watchdog](#watchdog)); check the GPU time before shipping a heavy effect.
