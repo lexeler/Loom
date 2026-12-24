@@ -231,21 +231,60 @@ final class BlendTests: XCTestCase {
         XCTAssertNotEqual(try shot(rows([30], "")), whole)
     }
 
-    func testOpacityPreservesWhichBoxGradientsCanBlend() throws {
+    private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try picture.write(to: file)
+        let id = loom_image_open(file.path)
+        defer { loom_image_close(id) }
+        var bytes = [UInt8](repeating: 0, count: count * 4), read = false
+        _ = try capture(CGSize(width: 10, height: 10)) { if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
+        XCTAssertTrue(read)
+        return bytes
+    }
+
+    private func gap(_ a: Data, _ b: Data) throws -> Int {
+        let (a, b) = try (pixels(of: a, count: 120 * 80), pixels(of: b, count: 120 * 80))
+        return zip(a, b).map { abs(Int($0) - Int($1)) }.max() ?? 0
+    }
+
+    func testEveryKindOfBoxGradientIsMixed() throws {
         try XCTSkipUnless(loom_glass_supported())
         for kind in ["linear", "radial", "conic"] {
-            let box = "Rect().gradient(type: \"\(kind)\", colors: [\"#ff0000\", \"#ff1100\"]).frame(width: 60, height: 40)"
-            for opacity in [1.0, 0.99] {
-                let plain = try shot(over("#0000ff", box + ".opacity(\(opacity))"))
-                let blended = box + ".blend(\"multiplyBlendMode\")"
-                let mixed = try shot(over("#0000ff", blended + ".opacity(\(opacity))"))
-                if kind == "linear" {
-                    XCTAssertNotEqual(mixed, plain)
-                } else {
-                    XCTAssertEqual(mixed, plain, "\(kind) \(opacity)")
-                    XCTAssertEqual(try shot(over("#0000ff", "ZStack { \(blended) }.opacity(\(opacity))")), plain, kind)
+            let box = "Rect().gradient(type: \"\(kind)\", colors: [\"#ff0000\", \"#ff0000\"]).frame(width: 60, height: 40)"
+            for opacity in ["", ".opacity(0.5)"] {
+                let solid = "Rect().fill(\"#ff0000\").frame(width: 60, height: 40).blend(\"plusL\")\(opacity)"
+                let mixed = try shot(over("#0000ff", "\(box).blend(\"plusL\")\(opacity)"))
+                XCTAssertLessThanOrEqual(try gap(mixed, shot(over("#0000ff", solid))), 2, kind + opacity)
+                XCTAssertGreaterThan(try gap(mixed, shot(over("#0000ff", box + opacity))), 40, kind + opacity)
+            }
+        }
+    }
+
+    func testATurnedViewIsMixedWithWhatIsBehindIt() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        let base = "ZStack { Rect().fill(\"#0000ff\").frame(width: 60, height: 40) Rect().fill(\"#00ff00\").frame(width: 60, height: 10) }"
+        let views = ["Rect().fill(\"#c00000\").frame(width: 30, height: 30)", "ZStack { Rect().fill(\"#c00000\").frame(width: 30, height: 30) Rect().fill(\"#c0c000\").frame(width: 10, height: 10) }"]
+        for view in views {
+            for blend in ["plusL", "multiply", "differenceBlendMode"] {
+                let upright = try shot("ZStack { \(base) \(view).blend(\"\(blend)\") }")
+                XCTAssertGreaterThan(try gap(upright, shot("ZStack { \(base) \(view) }")), 40)
+                for turn in [".rotation(90)", ".scale(x: 1, y: -1)", ".transform(matrix: [0, 1, -1, 0, 0, 0])"] {
+                    XCTAssertLessThanOrEqual(try gap(shot("ZStack { \(base) \(view)\(turn).blend(\"\(blend)\") }"), upright), 2, blend + turn)
+                    XCTAssertLessThanOrEqual(try gap(shot("ZStack { \(base) ZStack { \(view).blend(\"\(blend)\") }\(turn) }"), upright), 2, "a child, " + blend + turn)
                 }
             }
+        }
+    }
+
+    func testBlendsAreMixedInsideThePictureOfAView() throws {
+        func layers(_ blend: String) -> String { "ZStack { Rect().fill(\"#0000ff\").frame(width: 40, height: 40) Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(blend) }" }
+        let mixed = "ZStack { Rect().fill(\"#ff00ff\").frame(width: 40, height: 40) }"
+        let effect = ".layerEffect(\"identity\", passes: [[\"blur\": [6, 3], \"edge\": \"extend\"]])"
+        for (picture, edge) in [(".blur(3)", 10), (effect, 2), (effect + ".scale(x: 1, y: -1)", 2)] {
+            let expected = try shot(mixed + picture)
+            XCTAssertLessThanOrEqual(try gap(shot(layers(".blend(\"plusL\")") + picture), expected), edge, picture)
+            XCTAssertGreaterThan(try gap(shot(layers("") + picture), expected), 100, picture)
         }
     }
 

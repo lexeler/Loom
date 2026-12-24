@@ -5,6 +5,7 @@ mod stretch;
 pub(super) use flat::{cut_corners, flatten};
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
+    blend::{self, Blend, Look},
     blur::{self, blur, blur_last},
     passes,
     shade::{Content, Kind, Shade},
@@ -13,7 +14,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, Corners, DevicePixels, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
+use gpui::{BgraImage, Bounds, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -41,6 +42,7 @@ const STILL_AREA: f32 = 4. * MAX_SIDE * MAX_SIDE;
 const FLAT_AREA_PER_FRAME: usize = 4 * STILL_AREA as usize;
 const TURNING_AREA: f32 = MAX_SIDE * MAX_SIDE;
 const MOVING_AREA: f32 = MAX_SIDE * MAX_SIDE / 2.;
+const MIXED_AREA: f32 = 2. * MAX_SIDE * MAX_SIDE;
 const KAPPA: f32 = 0.552_284_8;
 const GRID: f32 = 64.;
 
@@ -64,6 +66,7 @@ enum Part {
     Shadow(Bounds<Pixels>, Corners<Pixels>, f32, Hsla),
     Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, f32, Arc<RenderImage>),
     Turned(Rc<Turned>),
+    Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Ink),
     Layer(Layer, Bounds<Pixels>),
 }
 
@@ -371,8 +374,8 @@ impl Group {
                     group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.opacity, draw.data.clone()));
                 }
                 Shape::Turned(turned) => group.add(item.clip, turned.bounds(), Part::Turned(Rc::clone(turned))),
-                Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
-                Shape::Group(Layer::Mix(..), _) => return None,
+                Shape::Blend(blend, bounds, radii, fill) => group.add(item.clip, *bounds, Part::Blend(*blend, *bounds, *radii, Ink::new(*fill, stops))),
+                Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
                 Shape::Group(layer, bounds) => group.parts.push((item.clip, Part::Layer(*layer, *bounds))),
             }
             if group.parts.len() > MAX_PARTS {
@@ -389,6 +392,24 @@ impl Group {
         }
         self.bounds = if self.bounds.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
+    }
+
+    fn mixes(&self) -> bool {
+        self.parts.iter().any(|(_, part)| matches!(part, Part::Blend(..) | Part::Layer(Layer::Mix(..), _)))
+    }
+
+    fn mixed_area(&self, resolution: f32) -> f32 {
+        let costs = self.parts.iter().map(|(clip, part)| {
+            let (bounds, cost) = match part {
+                Part::Blend(blend, bounds, _, Ink::Solid(_)) => (bounds, blend.cost()),
+                Part::Blend(_, bounds, ..) => (bounds, blend::SLOW),
+                Part::Layer(Layer::Mix(blend, opacity), bounds) => (bounds, if *opacity == 1. { 2. * blend.cost() } else { blend::SLOW }),
+                _ => return 0.,
+            };
+            let seen = bounds.intersect(clip).intersect(&self.bounds);
+            f32::from(seen.size.width).max(0.) * f32::from(seen.size.height).max(0.) * cost
+        });
+        costs.sum::<f32>() * resolution * resolution
     }
 
     fn pictures(&self) -> Pictures {
@@ -478,10 +499,17 @@ impl Group {
                         Layer::Mask => (2, 0.),
                         Layer::Over(opacity) => (3, *opacity),
                         Layer::Erase => (4, 0.),
-                        Layer::Outside | Layer::Mix(..) => (5, 0.),
+                        Layer::Outside => (5, 0.),
+                        Layer::Mix(blend, opacity) => (6 + blend.code(), *opacity),
                     };
                     key.extend([8, kind, opacity.to_bits()]);
                     place(bounds, key);
+                }
+                Part::Blend(blend, bounds, radii, ink) => {
+                    key.extend([9, blend.code()]);
+                    place(bounds, key);
+                    key.extend(sides(radii).map(f32::to_bits));
+                    ink.sign(key);
                 }
                 Part::Turned(turned) => {
                     let (address, t) = (Rc::as_ptr(&turned.picture) as usize as u64, turned.place);
@@ -514,6 +542,9 @@ impl Group {
     }
 
     fn draw_sized(&self, size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        if self.mixed_area(resolution) > MIXED_AREA {
+            return None;
+        }
         let [left, top, right, bottom] = edges(&self.bounds);
         let mut map = Pixmap::new(size[0], size[1])?;
         let [sx, sy] = if self.fit_pixels { [size[0] as f32 / (right - left), size[1] as f32 / (bottom - top)] } else { [resolution; 2] };
@@ -579,6 +610,16 @@ impl Group {
                     let area = edges(&bounds.intersect(image));
                     stamp(&mut map, source, edges(image), area, sides(radii), *opacity, view, mask);
                 }
+                Part::Blend(blend, bounds, radii, ink) => {
+                    let [l, t, r, b] = edges(bounds);
+                    let place = Bounds { origin: point((l - left) * sx, (t - top) * sy), size: gpui::size((r - l) * sx, (b - t) * sy) };
+                    let radii = radii.clamp_radii_for_quad_size(bounds.size).map(|radius| f32::from(*radius) * resolution);
+                    let look = match ink {
+                        Ink::Solid(color) => blend.look(place, radii, 0., &[(0., *color)]),
+                        Ink::Gradient(angle, stops) => blend.look(place, radii, *angle, stops),
+                    };
+                    Look::new(&look).mix(*blend, map.data_mut().as_chunks_mut::<4>().0, size[0] as usize, mask.map(Mask::data));
+                }
                 Part::Layer(Layer::Keep { clears }, _) => {
                     kept.push(map.clone());
                     if *clears {
@@ -632,6 +673,9 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
     let share = |v: u8, part: f32| f32::from(v) * part;
     let pixels = map.data_mut().as_chunks_mut::<4>().0;
     let first = kept[0].data().as_chunks::<4>().0;
+    if let Layer::Mix(blend, opacity) = layer {
+        return blend.mix_layer(opacity, pixels, first);
+    }
     let second = kept.last().unwrap_or(&kept[0]).data().as_chunks::<4>().0;
     for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(second) {
         let alpha = f32::from(drawn[3]) / 255.;
@@ -1301,8 +1345,37 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
             drawn.iter_mut().for_each(|drawn| drawn.item += moved);
             s.layers.drawn.append(&mut drawn);
         }
+        unmix(s, start);
         done
     })
+}
+
+fn unmix(s: &mut super::Stage, start: usize) {
+    if loom_glass_supported() || s.layers.is_open() {
+        return;
+    }
+    let nothing = || Shape::Specks(Box::new([]));
+    let mut kept = Vec::new();
+    for at in start..s.frame.items.len() {
+        let plain = match &s.frame.items[at].shape {
+            Shape::Blend(_, bounds, radii, fill) => Some(Shape::Quad(*bounds, *radii, *fill, Edges::default(), Hsla::transparent_black())),
+            Shape::Group(Layer::Keep { .. }, _) => {
+                kept.push(at);
+                None
+            }
+            Shape::Group(layer, _) => {
+                let first = kept.split_off(kept.len().saturating_sub(layer.reads()));
+                matches!(layer, Layer::Mix(..)).then(|| {
+                    first.into_iter().for_each(|at| s.frame.items[at].shape = nothing());
+                    nothing()
+                })
+            }
+            _ => None,
+        };
+        if let Some(plain) = plain {
+            s.frame.items[at].shape = plain;
+        }
+    }
 }
 
 fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
@@ -1312,6 +1385,9 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat:
     }
     if !loom_glass_supported() {
         return flat::flatten(s, start, Some(t), &clips, opacity);
+    }
+    if group.mixes() {
+        return false;
     }
     let scale = s.scale;
     let fits = |b: &Bounds<Pixels>| {
@@ -1432,6 +1508,9 @@ pub fn loom_blur_end(sigma: f32) -> bool {
         let start = *start;
         s.layers.open.pop();
         let painted = sigma > 0. && sigma.is_finite() && paint_layer(s, start, Effect::Blur(sigma));
+        if !painted {
+            unmix(s, start);
+        }
         (painted, std::mem::take(&mut s.layers.is_moving))
     });
     if moves {
@@ -1457,6 +1536,7 @@ pub fn loom_reveal_end(w: f32, h: f32, radius: f32, inverted: bool, a: f32, b: f
         let reveal = Reveal { size: [w, h], radius, inverted, matrix: [a, b, c, d, x, y] };
         if w > 0. && h > 0. && [w, h, radius, a, b, c, d, x, y].into_iter().all(f32::is_finite) {
             if !paint_layer(s, start, Effect::Reveal(reveal)) {
+                unmix(s, start);
                 reveal.fallback(s, start);
             }
             return true;
@@ -1568,6 +1648,7 @@ pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, acr
             let seen = item.clip.intersect(&clip);
             item.clip = if seen.is_empty() { Bounds::default() } else { seen };
         }
+        unmix(s, start);
         false
     })
 }
@@ -1575,7 +1656,7 @@ pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, acr
 #[cfg(test)]
 mod tests {
     use super::super::{
-        STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move,
+        STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, loom_blend, loom_blend_supported, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move,
         loom_path_stroke, loom_quad, loom_shadow, replay::{loom_record_begin, loom_record_end}, reset,
     };
     use super::*;
@@ -1848,13 +1929,10 @@ mod tests {
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), images().len()), (2, 0));
         loom_blur_begin();
-        let supported = crate::desktop::glass::loom_glass_supported();
-        crate::desktop::glass::set_window_effects(true);
         loom_blend(1, false);
         square(10., 10.);
-        crate::desktop::glass::set_window_effects(supported);
-        assert!(!loom_blur_end(4.));
-        assert_eq!((count(), images().len()), (3, 0));
+        assert!(loom_blur_end(4.));
+        assert_eq!((count(), images().len()), (3, 1));
         for sigma in [0., -1., f32::NAN, f32::INFINITY] {
             loom_blur_begin();
             square(10., 10.);
@@ -1863,7 +1941,41 @@ mod tests {
         loom_blur_begin();
         assert!(!loom_blur_end(4.));
         assert!(!loom_blur_end(4.));
-        assert_eq!((count(), held()), (7, 0));
+        assert_eq!((count(), held()), (7, 1));
+        reset();
+    }
+
+    #[test]
+    fn without_effects_a_blend_is_kept_only_for_a_picture() {
+        let _guard = exclusive();
+        reset();
+        start();
+        let supported = loom_glass_supported();
+        set_window_effects(false);
+        let blends = || STAGE.with_borrow(|s| s.frame.items.iter().filter(|item| matches!(item.shape, super::super::Shape::Blend(..) | super::super::Shape::Group(..))).count());
+        let draw = || {
+            square(10., 10.);
+            loom_blend(17, false);
+            square(10., 10.);
+            assert!(loom_fade_begin());
+            square(20., 20.);
+            loom_mix_end(1, false, 0.5)
+        };
+        assert!(!loom_blend_supported());
+        assert!(!draw());
+        assert_eq!((count(), blends()), (2, 0));
+        for refuses in [false, true] {
+            loom_blur_begin();
+            assert!(loom_blend_supported());
+            assert!(draw());
+            assert_eq!(blends(), 3);
+            if refuses {
+                loom_shadow(10., 10., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., true, 0x000000ff);
+            }
+            assert_eq!(loom_blur_end(4.), !refuses);
+            assert_eq!(blends(), 0);
+        }
+        set_window_effects(supported);
         reset();
     }
 
@@ -2600,19 +2712,18 @@ mod tests {
         start();
         loom_clip_push(0., 0., 120., 120.);
         loom_effect_begin(100., 100., 40., 40., 30.);
-        loom_blend(1, false);
         square(100., 100.);
+        loom_shadow(100., 100., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., true, 0x000000ff);
         assert!(!effect(1, 0., [100., 100., 40., 40.], &[]));
         STAGE.with_borrow(|s| assert_eq!(s.frame.items[0].clip, rect(100., 100., 20., 20.)));
         assert!(!effect(1, 0., [100., 100., 40., 40.], &[]));
-        loom_blend(0, false);
         loom_effect_begin(100., 100., 40., 40., 0.);
         square(100., 100.);
         assert!(!effect(u32::MAX, 0., [100., 100., 40., 40.], &[]));
         loom_effect_begin(300., 300., 40., 40., 0.);
         square(300., 300.);
         assert!(!effect(1, 0., [300., 300., 40., 40.], &[]));
-        assert_eq!((count(), images().len(), held()), (2, 0, 0));
+        assert_eq!((count(), images().len(), held()), (3, 0, 0));
         STAGE.with_borrow(|s| assert_eq!(s.clips.len(), 2));
         reset();
     }
@@ -2690,11 +2801,14 @@ mod tests {
         assert_eq!(snapshot_of([0., 0., 4096., 8.], || square(0., 0.)).unwrap().0, [2048, 4]);
         assert!(snapshot_of([0., 0., 2., 2.], || {}).unwrap().1.iter().all(|pixel| *pixel == [0; 4]));
         assert!(snapshot_of([0., 0., 0., 8.], || square(0., 0.)).is_none());
+        let refused = || loom_shadow(0., 0., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., true, 0x000000ff);
+        assert!(snapshot_of([0., 0., 40., 40.], refused).is_none());
         let blended = || {
-            loom_blend(1, false);
             square(0., 0.);
+            loom_blend(17, false);
+            loom_quad(0., 0., 40., 40., 0., 0., 0., 0., 0x0000ffff, 0., 0);
         };
-        assert!(snapshot_of([0., 0., 40., 40.], blended).is_none());
+        assert!(snapshot_of([0., 0., 40., 40.], blended).unwrap().1.iter().all(|pixel| *pixel == [255, 0, 255, 255]));
         assert_eq!(count(), 0);
         assert!(!loom_snapshot_end(0, 0., 0., 1., 1.));
         reset();
@@ -3109,5 +3223,122 @@ mod shots {
         shot("emoji-kept", 60., scene);
         let is_colored = plain().pixels().any(|pixel| pixel.0[0].abs_diff(pixel.0[2]) > 60);
         assert_eq!(KEPT.get(), if is_colored { 1 } else { 2 });
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod mixing {
+    use super::{loom_reveal_begin, loom_reveal_end};
+    use super::super::{layer::{loom_fade_begin, loom_fade_end, loom_mix_end}, loom_blend, loom_gradient, loom_gradient_stop, loom_quad};
+    use crate::desktop::blend::{MODES, capture::{quad, shot}};
+
+    const CELL: f32 = 8.;
+    const BELOW: [u32; 6] = [0x3366ccff, 0xe0a040ff, 0xffffffff, 0x000000ff, 0xd0408080, 0];
+    const ABOVE: [u32; 6] = [0x808080ff, 0xf0c0a080, 0x2060c0ff, 0xffffff40, 0x000000ff, 0xc0302000];
+
+    fn cells(modes: std::ops::RangeInclusive<u32>, each: impl Fn(u32, bool, f32, f32, u32)) {
+        let first = *modes.start();
+        for (mode, linear) in modes.flat_map(|mode| [(mode, false), (mode, true)]) {
+            let row = ((mode - first) * 2 + u32::from(linear)) as f32 * CELL;
+            for (column, (below, above)) in BELOW.iter().flat_map(|below| ABOVE.map(|above| (*below, above))).enumerate() {
+                let x = column as f32 * CELL;
+                quad(x, row, CELL, below);
+                each(mode, linear, x + 2., row + 2., above);
+            }
+        }
+    }
+
+    fn boxes<const FIRST: u32>() {
+        cells(FIRST..=MODES.min(FIRST + 3), |mode, linear, x, y, color| {
+            loom_blend(mode, linear);
+            quad(x, y, CELL / 2., color);
+        });
+    }
+
+    fn views<const FIRST: u32>() {
+        cells(FIRST..=MODES.min(FIRST + 3), |mode, linear, x, y, color| {
+            assert!(loom_fade_begin());
+            quad(x, y, CELL / 2., color);
+            loom_mix_end(mode, linear, 0.75);
+        });
+    }
+
+    fn shapes() {
+        quad(0., 0., 320., 0x4a7fb0ff);
+        for i in 0..24 {
+            let (x, y) = ((i % 6) as f32 * 50. + 4., (i / 6) as f32 * 60. + 6.);
+            loom_gradient(i as f32 * 15.);
+            loom_gradient_stop(0., 0xff8040ff);
+            loom_gradient_stop(0.4, 0x20c06080);
+            loom_gradient_stop(1., 0x4020ffff);
+            loom_blend(i % MODES + 1, i % 2 == 0);
+            loom_quad(x, y, 40., 48., i as f32, 4., 20., 0., 0, 0., 0);
+        }
+    }
+
+    fn on_the_screen(scene: fn()) {
+        assert!(loom_fade_begin());
+        scene();
+        assert!(loom_fade_end(1.));
+    }
+
+    fn in_a_picture(scene: fn()) {
+        loom_reveal_begin();
+        scene();
+        assert!(loom_reveal_end(320., 320., 0., false, 1., 0., 0., 1., 0., 0.));
+    }
+
+    fn furthest(shader: &image::RgbaImage, processor: &image::RgbaImage) -> (u8, u32, u32) {
+        let gap = |(a, b): (&image::Rgba<u8>, &image::Rgba<u8>)| a.0.iter().zip(b.0).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+        let size = shader.width();
+        shader.pixels().zip(processor.pixels()).map(gap).zip(0u32..).map(|(gap, at)| (gap, at % size, at / size)).max().unwrap()
+    }
+
+    fn compare<const FIRST: u32>() {
+        let scenes: [(&str, fn(), fn()); 2] = [
+            ("boxes", || on_the_screen(boxes::<FIRST>), || in_a_picture(boxes::<FIRST>)),
+            ("views", || on_the_screen(views::<FIRST>), || in_a_picture(views::<FIRST>)),
+        ];
+        for (name, screen, picture) in scenes {
+            let (shader, processor) = (shot(name, 320., screen), shot(name, 320., picture));
+            let (gap, x, y) = furthest(&shader, &processor);
+            let (row, column) = (y / 16, (x / 16) as usize % 36);
+            let colors = [shader.get_pixel(x, y).0, processor.get_pixel(x, y).0];
+            assert!(gap <= 2, "{name}: {colors:?} in mode {} linear {} below {:08x} above {:08x}", FIRST + row / 2, row % 2, BELOW[column / 6], ABOVE[column % 6]);
+        }
+    }
+
+    #[test]
+    fn the_processor_mixes_like_the_shader() {
+        compare::<1>();
+        compare::<5>();
+        compare::<9>();
+        compare::<13>();
+        compare::<17>();
+    }
+
+    #[test]
+    fn a_picture_with_too_many_mixed_pixels_is_not_drawn() {
+        use super::super::{begin, rect, reset};
+        let _guard = crate::desktop::media::tests::exclusive();
+        for (mode, side, is_mixed) in [(1, 1400., true), (1, 1500., false), (14, 500., true), (14, 520., false)] {
+            reset();
+            begin(rect(0., 0., 2000., 2000.), 1.);
+            loom_reveal_begin();
+            quad(0., 0., side, 0x3366ccff);
+            loom_blend(mode, false);
+            quad(0., 0., side, 0xe0a040ff);
+            assert!(loom_reveal_end(2000., 2000., 0., false, 1., 0., 0., 1., 0., 0.));
+            let pictures = super::super::STAGE.with_borrow(|s| s.frame.items.iter().filter(|item| matches!(item.shape, super::Shape::Image(_))).count());
+            assert_eq!(pictures == 1, is_mixed, "{mode} {side}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn corners_and_gradients_are_mixed_on_the_processor_as_well() {
+        let (shader, processor) = (shot("shapes", 320., || on_the_screen(shapes)), shot("shapes", 320., || in_a_picture(shapes)));
+        let far = shader.pixels().zip(processor.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 3)).count();
+        assert!(far < 200, "{far} pixels, the furthest {:?}", furthest(&shader, &processor));
     }
 }

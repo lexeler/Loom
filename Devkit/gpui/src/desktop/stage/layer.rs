@@ -197,7 +197,7 @@ impl Stage {
             self.frame.items.push(Item { clip: area, shape, curve: CornerCurve::Circular });
             return true;
         }
-        if !loom_glass_supported() {
+        if !loom_glass_supported() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
             let is_done = matches!(group, Group::Over(_)) && soft::flatten(self, start, None, &[], opacity);
             if !is_done {
                 self.frame.items.truncate(start);
