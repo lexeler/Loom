@@ -405,11 +405,11 @@ fn gif_keeps_transparency_and_delays_when_seeking_backwards() {
     }
     let id = loom_media_open_bytes(data.as_slice().into());
     assert_eq!(loom_media_frame_count(id), 3);
-    assert_eq!(loom_media_duration(id), 0.06);
-    assert_eq!(frame(id, 0.04), [red, red].concat());
-    assert_eq!(frame(id, 0.01), [[0; 4], red].concat());
-    assert_eq!(frame(id, 0.009999), [red, [0; 4]].concat());
-    assert_eq!(frame(id, 0.039999), [[0; 4], red].concat());
+    assert_eq!(loom_media_duration(id), 0.15);
+    assert_eq!(frame(id, 0.13), [red, red].concat());
+    assert_eq!(frame(id, 0.1), [[0; 4], red].concat());
+    assert_eq!(frame(id, 0.099999), [red, [0; 4]].concat());
+    assert_eq!(frame(id, 0.129999), [[0; 4], red].concat());
     loom_media_close(id);
 }
 
@@ -592,5 +592,66 @@ fn the_longest_animation_opens() {
         }
         loom_media_close(id);
         assert!(!loom_media_frame_starts(id, &mut starts));
+    }
+}
+
+#[test]
+fn an_animated_webp_plays_like_the_gif_it_was_made_from() {
+    let open = |name: &str| loom_media_open_path(format!("fixtures/{name}").as_bytes().into());
+    let (gif, webp) = (open("sample.gif"), open("sample-animated.webp"));
+    assert_eq!(loom_media_frame_count(webp), 4);
+    assert_eq!(loom_media_duration(webp), loom_media_duration(gif));
+    for index in [2, 0, 3, 1] {
+        let start = loom_media_frame_start(gif, index);
+        assert_eq!(loom_media_frame_start(webp, index), start);
+        assert!(frame(webp, start) == frame(gif, start), "frame {index}");
+    }
+    let clear = open("clear-animated.webp");
+    assert_eq!((loom_media_frame_count(clear), loom_media_duration(clear)), (5, 0.5));
+    for index in 0..5_u8 {
+        let pixels = frame(clear, f64::from(index) / 10.);
+        let (across, green) = (|x: usize| &pixels[x * 4..x * 4 + 4], index * 50);
+        let half = ((u16::from(green) * 128 + 127) / 255) as u8;
+        assert_eq!(across(0), [0; 4]);
+        assert_eq!(across(8), [128, half, 0, 128]);
+        assert_eq!(across(15), [255, green, 0, 255]);
+    }
+    for id in [gif, webp, clear] {
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_cut_animated_webp_shows_what_is_left() {
+    let data = include_bytes!("../fixtures/sample-animated.webp");
+    let whole = loom_media_open_bytes(data.as_slice().into());
+    let first = frame(whole, 0.);
+    loom_media_close(whole);
+    let mut opened = 0;
+    for length in (0..data.len()).step_by(7) {
+        let id = loom_media_open_bytes(data[..length].into());
+        if id != 0 {
+            assert!(frame(id, 0.) == first, "{length} bytes");
+            opened += 1;
+        }
+        loom_media_close(id);
+    }
+    println!("{opened} cut files open");
+}
+
+#[test]
+fn a_gif_with_an_unknown_extension_opens() {
+    let data = include_bytes!("../fixtures/sample.gif");
+    let table = 13 + if data[10] & 128 != 0 { 6 << (data[10] & 7) } else { 0 };
+    let unknown = [0x21, 0x42, 3, 1, 2, 3, 2, 4, 5, 0];
+    let longer = [&data[..table], &unknown, &data[table..]].concat();
+    let (plain, extended) = (loom_media_open_bytes(data.as_slice().into()), loom_media_open_bytes(longer.as_slice().into()));
+    assert_ne!(extended, 0);
+    assert_eq!(loom_media_frame_count(extended), loom_media_frame_count(plain));
+    for at in [0., 0.15, 0.4, 0.9] {
+        assert!(frame(extended, at) == frame(plain, at));
+    }
+    for id in [plain, extended] {
+        loom_media_close(id);
     }
 }

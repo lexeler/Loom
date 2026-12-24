@@ -824,6 +824,25 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(layer.isHidden)
     }
 
+    func testAProtectedHostKeepsTheWindowOutOfCaptures() throws {
+        let holder = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let view = LoomView(document: try LoomCompiler.compile("VStack { Rect().fillWidth().fillHeight().id(\"photo\").flightSource(\"photo\") }"), context: context(.standard), frame: holder.bounds, trust: .app)
+        holder.addSubview(view)
+        try show(holder)
+        let screen = try XCTUnwrap(view.surface as? Screen), photo = try XCTUnwrap(view.element(id: "photo"))
+        XCTAssertFalse(stage.screen.showsGuarded)
+        XCTAssertNotNil(FlightPicture.taken(of: photo, in: screen))
+        holder.preventsCapture = true
+        stage.arrange(in: size, scale: 1, time: 0)
+        stage.screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(stage.screen.showsGuarded)
+        XCTAssertNil(FlightPicture.taken(of: photo, in: screen))
+        holder.isHidden = true
+        stage.arrange(in: size, scale: 1, time: 0)
+        stage.screen.frame(size, scale: 1, time: 0)
+        XCTAssertFalse(stage.screen.showsGuarded)
+    }
+
     func testTheHostHearsActionsInsideItsText() throws {
         prepareDesktopText()
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("at 1:30 stop", font: LoomFont.systemFont(ofSize: 20), color: .black)

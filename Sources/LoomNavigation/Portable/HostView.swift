@@ -101,6 +101,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         }
     }
 
+    public var preventsCapture = false { didSet { if preventsCapture != oldValue { LoomHostMotion.requestFrame() } } }
     open var shownColor: LoomColor { backgroundColor }
     public var childHosts: [LoomHost] { subviews }
     public var frameWindow: LoomHostWindow? { window }

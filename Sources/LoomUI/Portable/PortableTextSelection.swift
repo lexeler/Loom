@@ -16,6 +16,11 @@ public extension LoomView {
         set { surface.textRules.color = newValue }
     }
 
+    var preservesTextSelectionOnThemeChange: Bool {
+        get { true }
+        set {}
+    }
+
     var copyText: ((String) -> Bool)? {
         get { surface.textRules.copies }
         set { surface.textRules.copies = newValue }

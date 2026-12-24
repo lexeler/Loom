@@ -63,8 +63,29 @@ final class Painter {
 
     func conceal(_ e: Element, _ hidden: Bool) {
         concealed.removeAll { $0.element == nil || $0.element === e }
-        if hidden { concealed.append(Concealed(element: e)) }
+        if hidden {
+            concealed.append(Concealed(element: e))
+            if !externalGlassPresses.isEmpty {
+                externalGlassPresses = externalGlassPresses.filter { _, press in
+                    press.element.map { !below(e, $0) } == true
+                }
+            }
+        }
     }
+    func canPressGlass(_ element: Element, in root: Element) -> Bool {
+        guard !element.kind.isTransparent, element.kind != .segments, !element.frame.isEmpty,
+              GlassLook.isGlass(element.style.backdrop) else { return false }
+        var current = element
+        while true {
+            guard !current.style.hidden, current.style.opacity > 0,
+                  !concealed.contains(where: { $0.element === current }) else { return false }
+            if current === root { return true }
+            guard let parent = current.parent, parent.children.contains(where: { $0 === current }),
+                  parent.hostsChosenAlternative(current) else { return false }
+            current = parent
+        }
+    }
+
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     var effectClocks: [ObjectIdentifier: EffectClock] = [:]
@@ -173,6 +194,8 @@ final class Painter {
     let glass = GlassRenderer()
     let glassLabels = GlassLabels()
     var swells: [ObjectIdentifier: PressGlass] = [:]
+    var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:]
+    var externalGlassPressTime = 0.0
     var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
     var lenses: [ObjectIdentifier: LensGlass] = [:]
     var grouped: Set<ObjectIdentifier> = []
@@ -248,8 +271,9 @@ final class Painter {
             isCalm = false
             again(1.0 / 60)
         }
-        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil
-        replays = reusesRows && isCalm && swells.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
+        prepareExternalGlassPresses(in: root)
+        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
+        replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
         startRows()
         fireTimerEvents.removeAll(keepingCapacity: true)
         turnedSparks = TurnedSparks()
@@ -571,7 +595,7 @@ final class Painter {
         if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         if !rowMoves.isEmpty, carried(e, canvas, { drawAfresh(e, look, $0, visible, raised: raised) }) { return }
         var canvas = shaken(e, canvas), c = canvas
-        if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
+        if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, externalGlassPresses.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
             let frame = e.layerFrame, leaf = !e.hasChildren
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
             if look.isFrameOnly { return leaf ? () : drawChildren(e, c, visible) }
@@ -633,6 +657,7 @@ final class Painter {
         }
         if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
         let resting = c.place
+        if let press = externalGlassPose(e, size: frame.size) { c.t = press.then(c.t) }
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds)

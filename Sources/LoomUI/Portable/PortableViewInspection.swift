@@ -68,7 +68,7 @@ public extension LoomView {
         guard let window else { return }
         if let element {
             guard focusedInput !== element else { return }
-            window.makeFirstResponder(LoomViewInput(element, in: self))
+            window.makeFirstResponder(focusTarget(of: element))
         } else if focusedInput != nil {
             window.makeFirstResponder(nil)
         }
@@ -214,11 +214,16 @@ public extension LoomView {
     func focusField(id: String) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(LoomViewInput(input, in: self))
+        return window.makeFirstResponder(focusTarget(of: input))
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {
-        LoomInputLookup.first(in: runtime.root) { LoomViewInput($0, in: self) }
+        LoomInputLookup.first(in: runtime.root) { focusTarget(of: $0) }
+    }
+
+    internal func focusTarget(of element: Element) -> LoomViewInput {
+        if let current = window?.focusTarget as? LoomViewInput, current.view === self, current.element === element { return current }
+        return LoomViewInput(element, in: self)
     }
 
     func passEvent() { eventPassed = true }

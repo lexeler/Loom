@@ -9,16 +9,35 @@ public struct SVGError: Error, CustomStringConvertible {
 
 public enum LoomSVG {
     public static func compile(_ source: String, limits: VectorLimits = .app) throws -> (vector: LoomVector, warnings: [String]) {
+        var steps = 0
+        return try compile(source, limits: limits, steps: &steps)
+    }
+
+    static func compile(_ source: String, limits: VectorLimits, steps: inout Int) throws -> (vector: LoomVector, warnings: [String]) {
         let bytes = Array(source.utf8)
         guard bytes.count <= limits.maxSourceBytes else { throw SVGError(message: "document is larger than \(limits.maxSourceBytes) bytes") }
+        let builder = try build(bytes, limits, expandsPaints: true, steps: &steps)
+        return (LoomVector(builder.c), builder.warnings)
+    }
+
+    private static func build(_ bytes: [UInt8], _ limits: VectorLimits, expandsPaints: Bool, steps: inout Int) throws -> SVGBuilder {
         var reader = XMLReader(bytes: bytes, maxElements: limits.maxNodes * 4 + 64, maxDepth: limits.maxDepth + 16, maxBytes: limits.maxSourceBytes)
         let root = try reader.parse()
         guard root.name == "svg" else { throw SVGError(message: "the root element is <\(root.name)>, not <svg>") }
         var builder = SVGBuilder(limits: limits)
-        try builder.build(root)
-        if let problem = builder.c.validate(limits) { throw SVGError(message: problem) }
+        builder.expandsPaints = expandsPaints
+        do {
+            try builder.build(root)
+            try builder.checkSteps()
+            if let problem = builder.c.validate(limits) { throw SVGError(message: problem) }
+        } catch {
+            guard builder.hasExpandedPaints, builder.steps <= CompileWork.limit else { throw error }
+            steps += builder.work + (reader.expandedBytes + bytes.count) >> 2
+            return try build(bytes, limits, expandsPaints: false, steps: &steps)
+        }
+        steps += builder.work + reader.expandedBytes >> 2
         builder.warnAboutMissingSize()
-        return (LoomVector(builder.c), builder.warnings)
+        return builder
     }
 
     public static func bundleResource(_ name: String) -> String? {
@@ -59,7 +78,7 @@ struct XMLReader {
     var i = 0
     var elements = 0
     private var entities: [String: [UInt8]] = [:]
-    private var expandedBytes = 0
+    private(set) var expandedBytes = 0
     private var entityDepth = 0
 
     init(bytes: [UInt8], maxElements: Int, maxDepth: Int, maxBytes: Int) {
@@ -507,12 +526,19 @@ struct SVGBuilder {
     var contextPaints: (fill: SVGPaint, stroke: SVGPaint)?
     var boxClipDepth = 0
     var isMissingSize = false
+    var maskedElement: XMLElement?
+    var patternWindows: Set<Int32> = []
+    var expandsPaints = true
+    var hasExpandedPaints = false
+    var copiedPoints = 0
+    var losses = 0
     var viewport = CGSize(width: 300, height: 150)
     var fontSize: Double = 16
     var rootFontSize: Double = 16
     var budget: Int
     let visitLimit: Int
     var visitBudget: Int
+    var steps = 0
 
     init(limits: VectorLimits) {
         self.limits = limits
@@ -522,7 +548,8 @@ struct SVGBuilder {
         self.visitBudget = self.visitLimit
     }
 
-    mutating func warn(_ m: String) {
+    mutating func warn(_ m: String, isLoss: Bool = true) {
+        if isLoss { losses += 1 }
         if !warnings.contains(m), warnings.count < 32 { warnings.append(m) }
     }
 
@@ -540,17 +567,19 @@ struct SVGBuilder {
         read(root)
         for message in sheet.warnings { warn(message) }
         try sheet.apply(to: root)
+        steps += sheet.steps + sheet.copied >> 2
     }
 
     mutating func build(_ root: XMLElement) throws {
         collectIds(root)
         try applyStyleSheets(root)
-        if let raw = props(root)[.fontSize], let size = SVGBuilder.resolveFontSize(raw, parent: fontSize) {
+        let own = props(root)
+        if let raw = own[.fontSize], let size = SVGBuilder.resolveFontSize(raw, parent: fontSize) {
             (fontSize, rootFontSize) = (size, size)
         }
         let box = SVGBuilder.numbers(root.attrs[.viewBox] ?? "")
-        let w = rootLength(root, .width)
-        let h = rootLength(root, .height)
+        let w = rootLength(root, own, .width)
+        let h = rootLength(root, own, .height)
         var vb: [Double]
         if box.count == 4, box[2] > 0, box[3] > 0 {
             vb = box
@@ -576,8 +605,8 @@ struct SVGBuilder {
         warn("without a viewBox the size is \(Int(width)) x \(Int(height)), and the drawing reaches outside")
     }
 
-    mutating func rootLength(_ root: XMLElement, _ name: SVGName) -> Double? {
-        let styled = props(root)[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
+    func rootLength(_ root: XMLElement, _ own: SVGAttributes, _ name: SVGName) -> Double? {
+        let styled = own[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
         return styled ?? root.attrs[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
     }
 
@@ -586,6 +615,7 @@ struct SVGBuilder {
     }
 
     mutating func props(_ e: XMLElement) -> SVGAttributes {
+        steps += e.attrs.steps
         guard let style = e.attrs[.style], !style.isEmpty else { return e.attrs }
         var out = e.attrs
         var important: Set<String> = []
@@ -684,7 +714,6 @@ struct SVGBuilder {
         if let v = p[.strokeDashoffset], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
         if let v = p[.visibility], let visible = SVGBuilder.visibilities[SVGBuilder.keyword(v)] { s.visible = visible }
         if p[.filter].map({ $0.trimmed().lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
-        if p[.mask].map({ $0.trimmed().lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
         if let value = p[.markerStart] ?? p[.marker], !Self.isInherit(value) { s.markers.start = reference(value, kind: "marker") }
         if let value = p[.markerMid] ?? p[.marker], !Self.isInherit(value) { s.markers.mid = reference(value, kind: "marker") }
         if let value = p[.markerEnd] ?? p[.marker], !Self.isInherit(value) { s.markers.end = reference(value, kind: "marker") }
@@ -707,7 +736,7 @@ struct SVGBuilder {
                 return SVGPaint.none
             case let .url(id, fallback):
                 if let target = ids[id], target.name == "pattern" || target.name.hasSuffix("Gradient") {
-                    warn("a gradient or pattern as context paint in <use> is ignored")
+                    warn("a gradient or pattern as context paint is ignored")
                     return SVGPaint.none
                 }
                 return .context(fallback)
@@ -1199,19 +1228,25 @@ struct SVGBuilder {
         guard budget >= 0 else { throw SVGError(message: "more than \(limits.maxNodes) drawn elements") }
     }
 
-    mutating func spendVisit() throws {
-        visitBudget -= 1
+    mutating func spendVisit(_ count: Int = 1) throws {
+        visitBudget -= count
+        steps += count
         guard visitBudget >= 0 else { throw SVGError(message: "more than \(visitLimit) expanded elements") }
+        try checkSteps()
     }
 
-    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "marker", "symbol", "stop", "style"]
+    var work: Int { steps + c.points.count + c.nodes.count }
+
+    func checkSteps() throws {
+        guard steps <= CompileWork.limit else { throw SVGError(message: "more than \(CompileWork.limit) steps to read the attributes") }
+    }
+
+    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "marker", "mask", "pattern", "symbol", "stop", "style"]
     static let unsupported: [String: String] = [
         "script": "scripts are never run and are ignored",
         "foreignObject": "foreignObject is not supported and is ignored",
         "image": "images are not supported and are ignored",
         "filter": "filters are not supported and are ignored",
-        "mask": "masks are not supported and are ignored",
-        "pattern": "patterns are not supported and are ignored",
         "text": "text is not supported; convert it to paths",
         "animate": "SVG animations are ignored; animate with Loom modifiers",
         "animateTransform": "SVG animations are ignored; animate with Loom modifiers",
@@ -1248,6 +1283,10 @@ struct SVGBuilder {
         fontSize = style.fontSize
         if !p.others.isEmpty { warnAboutStyle(p, isRoot: isRoot) }
         var local = (isRoot ? rootTransform(p) : transform(p)).concatenating(extra), pending = pending
+        if let mask = p[.mask], maskedElement !== e, let target = maskReference(mask) {
+            let space = local.concatenating(pending)
+            return try drawMasked(e, by: target, space) { try $0.element(e, isRoot: isRoot, style: parentStyle, pending: pending, extra: extra) }
+        }
         let opacity = SVGBuilder.fraction(p[.opacity] ?? "1") ?? 1
         let clip = try clipReference(p[.clipPath]), outer = outerClips[clip] ?? []
         let clipsToBox = (outer + [clip]).contains { $0 >= 0 && !c.clips[Int($0)].userSpace }
@@ -1301,12 +1340,13 @@ struct SVGBuilder {
             try use(e, p, style: style, local: local, pending: pending, opacity: opacity, clip: clip)
         case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
             guard style.visible || boxClipDepth > 0 else { return }
-            var fill = style.visible ? try resolve(style.fill, current: style.color) : .none
+            let tiled = style.visible ? pattern(style.fill) : nil
+            var fill = style.visible && tiled == nil ? try resolve(style.fill, current: style.color) : .none
             let hasMarkers = style.visible && !style.markers.isEmpty
             let marked = hasMarkers && boxClipDepth == 0
             if hasMarkers && !marked { warn("markers under an objectBoundingBox clip are ignored") }
             var stroke = style.visible && (style.strokeWidth > 0 || marked) ? try resolve(style.stroke, current: style.color) : .none
-            guard !fill.isNone || !stroke.isNone || marked || boxClipDepth > 0 else { return }
+            guard !fill.isNone || !stroke.isNone || marked || boxClipDepth > 0 || tiled != nil else { return }
             let verbStart = c.verbs.count, pointStart = c.points.count
             let joins = shape(e, p, marked: marked)
             let verbCount = c.verbs.count - verbStart
@@ -1340,7 +1380,9 @@ struct SVGBuilder {
                     n.dashOffset = offset
                 }
             }
-            if marked || (style.strokeFirst && !fill.isNone && !stroke.isNone) {
+            if let tiled {
+                try drawPatterned(n, with: tiled, style: style, marked: marked, skipping: joins)
+            } else if marked || (style.strokeFirst && !fill.isNone && !stroke.isNone) {
                 try appendLayers(n, style: style, marked: marked, skipping: joins)
             } else {
                 try appendShape(n)
@@ -1405,7 +1447,7 @@ struct SVGBuilder {
             guard let parent = element.parent else { return false }
             element = parent
         }
-        return element.name == "marker" || element.name == "symbol" || (element.name == "svg" && element.parent != nil)
+        return ["marker", "symbol", "pattern"].contains(element.name) || (element.name == "svg" && element.parent != nil)
     }
 
     func reachesOutside(_ visible: CGRect, from start: Int, _ toViewport: CGAffineTransform) -> Bool {
@@ -1534,7 +1576,7 @@ struct SVGBuilder {
                     let drawn = try gradient(target)
                     if !drawn.isNone { return drawn }
                 }
-                if target.name == "pattern" { warn("patterns are not supported and are ignored") }
+                if target.name == "pattern" { warn(expandsPaints ? "patterns on strokes are not supported and are ignored" : "patterns need more than the limits allow and are ignored") }
             }
             return fallback == .current ? try resolve(.current, current: current) : fallback
         }
@@ -1559,7 +1601,7 @@ struct SVGBuilder {
     func chain(_ e: XMLElement) -> [XMLElement] {
         var out = [e]
         var cur = e
-        while out.count < 8, let href = cur.attrs[.href] ?? cur.attrs[.xlinkHref], href.hasPrefix("#"), let next = ids[String(href.dropFirst())], !out.contains(where: { $0 === next }), next.name.hasSuffix("Gradient") {
+        while out.count < 8, let href = cur.attrs[.href] ?? cur.attrs[.xlinkHref], href.hasPrefix("#"), let next = ids[String(href.dropFirst())], !out.contains(where: { $0 === next }), e.name == "pattern" ? next.name == "pattern" : next.name.hasSuffix("Gradient") {
             out.append(next)
             cur = next
         }
@@ -1582,6 +1624,7 @@ struct SVGBuilder {
         g.userSpace = attr(.gradientUnits) == "userSpaceOnUse"
         let key = paintKey(e, userSpace: g.userSpace)
         if let i = gradientIndex[key] { return i >= 0 ? .gradient(i) : .none }
+        steps += links.reduce(0) { $0 + $1.attrs.steps }
         switch attr(.spreadMethod) {
         case "reflect": g.spread = 1
         case "repeat": g.spread = 2
@@ -1678,7 +1721,7 @@ struct SVGBuilder {
         return false
     }
 
-    mutating func addLinearRGBStops(to g: inout VectorGradient) {
+    func addLinearRGBStops(to g: inout VectorGradient) {
         func linear(_ byte: UInt32) -> Double {
             let v = Double(byte & 0xff) / 255
             return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
@@ -1697,6 +1740,10 @@ struct SVGBuilder {
                 abs(Int(a >> shift & 0xff) + Int(b >> shift & 0xff) - 2 * Int(middle >> shift & 0xff)) <= 4
             }
         }
+        addStops(to: &g, middle: middle, isStraight: isStraight)
+    }
+
+    func addStops(to g: inout VectorGradient, middle: (UInt32, UInt32) -> UInt32, isStraight: (UInt32, UInt32, UInt32) -> Bool) {
         for _ in 0..<8 {
             var offsets: [Float] = [], colors: [UInt32] = [], room = limits.maxStops - g.offsets.count
             for (offset, color) in zip(g.offsets, g.colors) {
@@ -1791,6 +1838,7 @@ struct SVGBuilder {
             try spendVisit()
             guard SVGBuilder.isForEnglish(e) else { continue }
             let p = props(e)
+            if reference(p[.mask], kind: "mask") != nil { warn("a mask inside a clipPath is ignored") }
             if p[.display]?.trimmed().lowercased() == "none" { continue }
             let s = inherit(style, p)
             fontSize = s.fontSize

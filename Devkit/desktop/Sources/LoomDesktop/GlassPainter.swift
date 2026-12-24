@@ -66,14 +66,18 @@ extension Painter {
         glass.enabled && (lenses[ObjectIdentifier(e)] != nil || LoomGlassTouchPlan.target(e) != nil)
     }
 
-    func member(_ e: Element, _ look: GlassLook, _ base: Affine, _ bounds: CGRect, factor: Double, corner: Double?, frame: PathFrame? = nil) -> GlassMember? {
+    func member(_ e: Element, _ look: GlassLook, _ base: Affine, _ bounds: CGRect, factor: Double, corner: Double?,
+                frame: PathFrame? = nil, inheritedPress: Affine? = nil) -> GlassMember? {
         guard Self.follows(base, factor) else { return nil }
         var look = look
         let fields = e.style.backdrop.fields
         if let corner, corner > 0, fields?["radius"] == nil, fields?["cornerRadius"] == nil { look.radius = min(corner, Double(min(bounds.width, bounds.height)) / 2) }
-        look.radius *= factor
+        let external = externalGlassPose(e, size: bounds.size)
+        look.radius *= factor * (external?.magnitude ?? 1) * (inheritedPress?.magnitude ?? 1)
         let press = swells[ObjectIdentifier(e)].flatMap { _ in pressState(e) }
-        let shown = press.map { Self.swell($0.scale, bounds.size).then(base) } ?? base
+        let pose = external.map { $0.then(base) } ?? base
+        var shown = press.map { Self.swell($0.scale, bounds.size).then(pose) } ?? pose
+        if let inheritedPress { shown = shown.then(inheritedPress) }
         let rect = shown.bounds(bounds)
         var made = GlassMember(element: e, rect: rect, look: look, press: press)
         let data = e.style.pathData
@@ -128,7 +132,7 @@ extension Painter {
             }
             return !role.isInteractive && tiers.add(made, frame: made.rect, capacity: MetalGlassUniforms.maxElements) { $0.sharesPass(with: made) }
         }
-        func collect(_ e: Element, _ t: Affine, _ factor: Double) {
+        func collect(_ e: Element, _ t: Affine, _ factor: Double, inheritedPress: Affine? = nil) {
             let t = viewed(e, t)
             for child in ordered(e) {
                 let s = child.style
@@ -142,7 +146,7 @@ extension Painter {
                     }
                 }
                 if child.kind.isTransparent {
-                    collect(child, t, factor)
+                    collect(child, t, factor, inheritedPress: inheritedPress)
                     continue
                 }
                 if LoomGlassMembership.isPlainLeaf(child) {
@@ -165,7 +169,9 @@ extension Painter {
                     factor *= press.scale
                 }
                 var joined = false
-                if role.canJoin, let look = glassLook(child), glassSegments(child) == nil, var made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl, frame: shown?.pathFrame) {
+                if role.canJoin, let look = glassLook(child), glassSegments(child) == nil,
+                   var made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl,
+                                     frame: shown?.pathFrame, inheritedPress: inheritedPress) {
                     made.look.contentLensing = false
                     joined = join(made, role)
                 }
@@ -173,9 +179,15 @@ extension Painter {
                     cover(child, t)
                     continue
                 }
-                collect(child, resting, factor)
+                var shownPress = inheritedPress
+                if let press = externalGlassPose(child, size: bounds.size), let inverse = resting.inverse {
+                    shownPress = inverse.then(press).then(resting).then(inheritedPress ?? Affine())
+                }
+                collect(child, resting, factor, inheritedPress: shownPress)
             }
-            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy + animations.scrolled.slide.y)), factor) }
+            for pin in pins(in: e) {
+                collect(pin.row, t.moved(0, Double(pin.dy + animations.scrolled.slide.y)), factor, inheritedPress: inheritedPress)
+            }
         }
         if container.kind.isScroll {
             let outer = animations.scrolled

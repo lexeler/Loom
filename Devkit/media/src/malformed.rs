@@ -25,6 +25,8 @@ fn truncations_and_bit_flips() {
         ("sample.jpg", 64),
         ("sample.webp", 64),
         ("sample.gif", 64),
+        ("sample-animated.webp", 64),
+        ("clear-animated.webp", 64),
         ("plane.tgs", 64),
         ("sample.webm", 5),
         ("sample.mp4", 5),

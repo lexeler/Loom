@@ -82,7 +82,7 @@ public enum LoomTextMeasure {
         return name != "text.drawingSize"
     }
 
-    static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
+    public static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
         let spans: Value
         switch args.first ?? .null {
         case let .list(items): spans = .list(items)

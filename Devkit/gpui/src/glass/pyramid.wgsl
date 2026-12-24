@@ -31,18 +31,15 @@ fn put(gid: vec3u, v: H4) { textureStore(dst, vec2i(gid.xy), vec4f(v)); }
 }
 
 fn fetch(t: vec2i) -> H4 {
-    var q = t + vec2i(pi(0), pi(1));
+    let q = t + vec2i(pi(0), pi(1));
     let hi = vec2i(pi(2), pi(3));
     let mode = pi(6);
-    if (mode == 2) {
-        q = select(q, -q, q < vec2i(0));
-        q = select(q, 2 * hi - q, q > hi);
-    } else if (mode == 0 && (any(q < vec2i(0)) || any(q > hi))) {
-        return H4(H(0.0));
-    }
-    q = clamp(q, vec2i(0), hi);
-    if (pi(7) != 0) { q.y = pi(8) - 1 - q.y; }
-    return H4(textureLoad(src, q, 0));
+    let outside = mode == 0 && any((q < vec2i(0)) | (q > hi));
+    let low = select(q, -q, q < vec2i(0));
+    let mirrored = select(low, 2 * hi - low, low > hi);
+    let at = clamp(select(q, mirrored, mode == 2), vec2i(0), hi);
+    let y = select(at.y, pi(8) - 1 - at.y, pi(7) != 0);
+    return select(H4(textureLoad(src, vec2i(at.x, y), 0)), H4(H(0.0)), outside);
 }
 
 fn box(s: vec2i) -> H4 {
@@ -62,14 +59,20 @@ fn diamond(c: H4, ax1: H4, dg: H4, ax2: H4) -> H4 {
     put(gid, fetch(s));
 }
 
+const RINGS = array<vec2i, 12>(
+    vec2i(-1, 0), vec2i(0, -1), vec2i(1, 0), vec2i(0, 1),
+    vec2i(1, -1), vec2i(-1, -1), vec2i(-1, 1), vec2i(1, 1),
+    vec2i(-2, 0), vec2i(0, -2), vec2i(2, 0), vec2i(0, 2),
+);
+
 @compute @workgroup_size(8, 8) fn lg_copy_blur(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= vec2i(pi(4), pi(5)))) { return; }
     var s = vec2i(gid.xy);
     if (pi(7) != 0) { s.y = pi(5) - 1 - s.y; }
-    let ax1 = ((box(s + vec2i(-1, 0)) + box(s + vec2i(0, -1))) + box(s + vec2i(1, 0))) + box(s + vec2i(0, 1));
-    let dg = ((box(s + vec2i(1, -1)) + box(s + vec2i(-1, -1))) + box(s + vec2i(-1, 1))) + box(s + vec2i(1, 1));
-    let ax2 = ((box(s + vec2i(-2, 0)) + box(s + vec2i(0, -2))) + box(s + vec2i(2, 0))) + box(s + vec2i(0, 2));
-    put(gid, diamond(box(s), ax1, dg, ax2));
+    var rings: array<H4, 3>;
+    let taps = min(12, 12 * pi(4));
+    for (var i = 0; i < taps; i++) { rings[i >> 2] += box(s + RINGS[i]); }
+    put(gid, diamond(box(s), rings[0], rings[1], rings[2]));
 }
 
 fn tap(b: vec2f, o: vec2f) -> H4 {

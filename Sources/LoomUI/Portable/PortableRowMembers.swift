@@ -230,7 +230,7 @@ public final class LoomTextGhost {
 public enum LoomLayerSnapshot {
     public static func image(of layer: LoomHostLayer, native: (scale: CGFloat, space: LoomColorSpace)? = nil) -> LoomPixelImage? {
         guard let layer = layer as? SimpleLayer else { return nil }
-        return layer.contents as? LoomPixelImage ?? layer.sublayers?.lazy.compactMap { image(of: $0, native: native) }.first
+        return layer.picture ?? layer.sublayers?.lazy.compactMap { image(of: $0, native: native) }.first
     }
 }
 #endif

@@ -102,7 +102,7 @@ extension Codegen {
 
     private mutating func needsCheck(_ body: [ViewAST], _ branch: ViewBranch, _ scope: Scope) -> Bool {
         guard let parameters = branchParameters[branch] else { return true }
-        var isNeeded = scope.slotsInScope?.hasUnexpandedSlot(in: body) == true || hasNewName(branch, scope)
+        var isNeeded = scope.slotsInScope?.hasUnexpandedSlot(in: body, work) == true || hasNewName(branch, scope)
         var budget = Self.argumentWalkLimit
         for name in parameters {
             if let (argument, origin) = scope.lookupParam(name), readsUncheckedName(argument, origin, &budget) { isNeeded = true }
@@ -150,6 +150,7 @@ extension Codegen {
             for part in e.parts { follow(part, scope) }
         }
         follow(e, scope)
+        work.add(Self.argumentWalkLimit - max(0, budget) + branchNames.open.count)
         if budget < 0 { for reads in branchNames.open { reads.noteUnknownViewName() } }
     }
 

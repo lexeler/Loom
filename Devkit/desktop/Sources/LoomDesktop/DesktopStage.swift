@@ -203,6 +203,7 @@ extension Screen: LoomViewSurface {
         host = view
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
+        isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
@@ -412,6 +413,7 @@ final class DesktopStage {
         LoomView.updateWaiting()
         follow(active: Screen.isWindowActive())
         var placed: [Placed] = []
+        screen.isShielded = false
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
         place(placed.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
         hosted = [:]
@@ -496,6 +498,7 @@ final class DesktopStage {
         var raisedDocument: Placed?
         defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
+            if view.preventsCapture { screen.isShielded = true }
             let radius = own == frame ? radius : 0
             if let raised = view as? LoomView, raised.contentLayer.zPosition > 0 {
                 placed.append(Placed(id: Self.id(raised.contentLayer), fill: view.shownColor, document: nil, frame: frame, clip: own, radius: radius, opacity: opacity))

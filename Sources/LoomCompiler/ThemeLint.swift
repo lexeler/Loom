@@ -46,7 +46,7 @@ extension Codegen {
         var warning = error(message, loc)
         warning.file = importedFile
         warning.strict = true
-        guard !warnings.contains(where: { $0.message == message && $0.line == warning.line && $0.column == warning.column && $0.file == importedFile }) else { return }
+        guard lintedInput.insert(ThemeLintSite(module: scope.module, offset: loc.offset, name: message)).inserted else { return }
         warnings.append(warning)
     }
 

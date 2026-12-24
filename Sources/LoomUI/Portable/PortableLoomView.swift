@@ -528,6 +528,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
+        #if os(Linux) || os(Windows)
+        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
+        #endif
         surface = Self.surface(for: next, context: context, state: state, trust: trust)
         surface.report(to: self)
         retired.replacement = runtime
@@ -598,7 +601,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public func element(withId id: String) -> Element? { element(id: id) }
 
-    public func rect(of element: Element) -> CGRect { hosted.frame(of: element) }
+    public func rect(of element: Element) -> CGRect { hosted.posedFrame(of: element) }
 
     public func takesClick(at point: CGPoint) -> Bool { hosted.takesClick(at: point) }
 
@@ -666,7 +669,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         updateIfPending()
         guard let element = element(id: id) else { return nil }
         if let target = slots?.focusTarget(of: element) { return target }
-        return LoomInputLookup.input(at: element).map { LoomViewInput($0, in: self) }
+        return LoomInputLookup.input(at: element).map(focusTarget)
     }
 
     private func mountSlots() {
@@ -719,6 +722,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
+        #if os(Linux) || os(Windows)
+        if self.window != nil, self.window !== window { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+        #endif
         onWindowWillChange?(window)
     }
 
@@ -751,6 +757,19 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 }
 
 final class LoomStillPoses: LoomHitPoseHost {
-    static func localPose(_ e: Element) -> LoomTransform3D? { nil }
+    static func isPosed(_ e: Element) -> Bool {
+        let s = e.style
+        return s.offsetX != 0 || s.offsetY != 0 || s.rotation != 0 || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1
+    }
+
+    static func escapesFrame(_ e: Element) -> Bool { !e.kind.isScroll && !e.style.clip }
+
+    static func localPose(_ e: Element) -> LoomTransform3D? {
+        let s = e.style, angle = s.rotation * .pi / 180, x = s.scale * s.scaleX, y = s.scale * s.scaleY
+        var pose = LoomTransform3D.identity
+        (pose.m11, pose.m12, pose.m21, pose.m22) = (x * cos(angle), y * sin(angle), -x * sin(angle), y * cos(angle))
+        (pose.m41, pose.m42) = (s.offsetX, s.offsetY)
+        return pose
+    }
 }
 #endif

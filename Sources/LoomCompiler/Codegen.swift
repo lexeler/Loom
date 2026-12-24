@@ -213,6 +213,7 @@ public enum LoomCompiler {
         gen.modules = graph
         gen.moduleValues = preludeValues
         gen.ownDeclarations = ownDeclarations
+        gen.work.modules = graph
         gen.libraries = libraries ?? LoomLibraries.standard
         gen.trust = trust
         gen.resources = resources
@@ -225,6 +226,10 @@ public enum LoomCompiler {
         var document: Document
         do {
             document = try gen.run(sourceIsModule: sourceIsModule)
+            try gen.work.spend(0)
+        } catch where gen.work.isSpent {
+            try gen.work.spend(0)
+            throw error
         } catch let error as CompileError where error.isViewlessModule {
             if let warnings { (lexer.warnings + parser.warnings).forEach(warnings) }
             throw error
@@ -250,6 +255,60 @@ public enum LoomCompiler {
 
     public static func compileToData(_ source: String) throws -> [UInt8] {
         [UInt8](try compile(source).encoded())
+    }
+}
+
+final class CompileWork {
+    static let limit = 10_000_000
+    private(set) var units = 0
+    var isSpent: Bool { units > Self.limit }
+    var modules: ModuleGraph?
+    private var place: (loc: Location, module: Int)?
+
+    func add(_ units: Int) { self.units += units }
+
+    func counted(_ type: LoomType?) -> LoomType {
+        guard let type, count(type) else { return .unknown }
+        return type
+    }
+
+    func count(_ type: LoomType, depth: Int = 0) -> Bool {
+        guard !isSpent else { return false }
+        units += depth < 3 * Parser.maxDepth ? 1 : Self.limit
+        switch type {
+        case let .list(part), let .optional(part): return count(part, depth: depth + 1)
+        case let .dictionary(key, value): return count(key, depth: depth + 1) && count(value, depth: depth + 1)
+        case let .named(name): units += name.utf8.count >> 5
+        case .null, .unknown: break
+        }
+        return true
+    }
+
+    func count(_ value: Value) {
+        var next: Value? = value, pending: [Value] = []
+        while !isSpent, let value = next {
+            units += 1
+            switch value {
+            case let .string(text): units += text.utf8.count >> 5
+            case let .list(items): pending += items
+            case let .record(record): pending += record.values
+            default: break
+            }
+            next = pending.popLast()
+        }
+    }
+
+    func spend(_ units: Int, at loc: Location, in module: Int) throws {
+        place = (loc, module)
+        try spend(units)
+    }
+
+    func spend(_ units: Int) throws {
+        self.units += units
+        guard !isSpent else {
+            let error = Codegen.compileError("the document takes more than \(Self.limit) steps to compile", place?.loc)
+            throw Codegen.located(error, in: place?.module ?? 0, of: modules)
+        }
     }
 }
 
@@ -475,7 +534,9 @@ struct Codegen {
     var foldExceeded = false
     var themeVocabulary: LoomThemeVocabulary?
     var lintedTheme: Set<ThemeLintSite> = []
+    var lintedInput: Set<ThemeLintSite> = []
     var recorder = SymbolRecorder()
+    let work = CompileWork()
     var preludeFamilies: [String] = []
 
     mutating func site(_ l: Location, module: Int) -> LoomSourceSite {
@@ -665,7 +726,11 @@ struct Codegen {
             if let v = try constant(m.value, global) { meta[m.key] = v; continue }
             if foldExceeded { throw error(Codegen.foldBudgetMessage("meta \(m.key)"), m.loc) }
             let index = try exprRef(m.value, global)
-            meta[m.key] = VM.eval(exprs[Int(index)], slots: state.map(\.initial), locals: [], env: nil, program: exprs)
+            var steps = 0
+            let value = VM.eval(exprs[Int(index)], slots: state.map(\.initial), locals: [], env: nil, program: exprs, work: &steps)
+            try work.spend(steps)
+            work.count(value)
+            meta[m.key] = value
             opening.append(.emit(name: m.key, args: [index]))
         }
         try writeHeader(into: &meta)
@@ -721,7 +786,8 @@ struct Codegen {
     mutating func compileFunctions() throws {
         var pureFunctions = file.functions
         resolvedActionFunctions = file.actionFunctions
-        for (name, action) in file.actionReadings where callsAction(name) { resolvedActionFunctions[name] = action }
+        var callsActions: [String: Bool] = [:]
+        for (name, action) in file.actionReadings where callsAction(name, known: &callsActions) { resolvedActionFunctions[name] = action }
         pureFunctions.removeAll { resolvedActionFunctions[$0.name] != nil }
         if !resolvedActionFunctions.isEmpty {
             let knownPure = Set(pureFunctions.map(\.name))
@@ -790,20 +856,35 @@ struct Codegen {
         recorder.function = nil
     }
 
-    private func callsAction(_ name: String, visited: Set<String> = []) -> Bool {
-        guard !visited.contains(name), let function = file.actionReadings[name] ?? file.actionFunctions[name] else { return false }
-        guard file.actionReadings[name] != nil || function.isSingleCall else { return true }
-        switch function.body.last {
-        case let .host(callee, _, _):
-            return libraries.function(callee, kind: .action) != nil
-        case let .callAction(callee, _, _):
-            return !function.params.contains(callee) && callsAction(callee, visited: visited.union([name]))
-        case .emit, .append, .remove, .toggle, .cancelTimer:
-            guard case let .call(callee, args, _)? = pureDeclaration(name)?.body else { return true }
-            return pureDeclaration(modules?.symbol(callee, module: 0) ?? callee) == nil && enumConstructor(callee, args, Scope(parent: nil)) == nil
-        default:
-            return false
+    private func callsAction(_ name: String, known: inout [String: Bool]) -> Bool {
+        var chain: [String] = []
+        var next: String? = name
+        var result = false
+        while let name = next, known[name] == nil {
+            next = nil
+            known[name] = false
+            chain.append(name)
+            guard let function = file.actionReadings[name] ?? file.actionFunctions[name] else { break }
+            result = file.actionReadings[name] == nil && !function.isSingleCall
+            if result { break }
+            switch function.body.last {
+            case let .host(callee, _, _):
+                result = libraries.function(callee, kind: .action) != nil
+            case let .callAction(callee, _, _):
+                if !function.params.contains(callee) { next = callee }
+            case .emit, .append, .remove, .toggle, .cancelTimer:
+                if case let .call(callee, args, _)? = pureDeclaration(name)?.body {
+                    result = pureDeclaration(modules?.symbol(callee, module: 0) ?? callee) == nil && enumConstructor(callee, args, Scope(parent: nil)) == nil
+                } else {
+                    result = true
+                }
+            default:
+                break
+            }
         }
+        result = next.flatMap { known[$0] } ?? result
+        for name in chain { known[name] = result }
+        return result
     }
 
     mutating func functionCode(_ f: (name: String, params: [String], body: ExprAST, loc: Location)) throws -> [Instr] {
@@ -847,6 +928,7 @@ struct Codegen {
         var visited: Set<Int32> = [f]
         var pending = [f]
         while let current = pending.popLast() {
+            work.add(exprs[Int(current)].code.count)
             for i in exprs[Int(current)].code {
                 let callee: Int32
                 switch i {
@@ -873,7 +955,8 @@ struct Codegen {
     }
 
     func lowestCapture(_ f: Int32, depth: Int = 0) -> Int {
-        guard depth < VM.callDepthLimit, Int(f) < exprs.count else { return Int.max }
+        guard depth < VM.callDepthLimit, Int(f) < exprs.count, !work.isSpent else { return Int.max }
+        work.add(exprs[Int(f)].code.count)
         var low = exprs[Int(f)].lowestLocal
         for i in exprs[Int(f)].code {
             if case let .each(_, g, base) = i {
@@ -930,6 +1013,7 @@ struct Codegen {
     }
 
     private mutating func viewNodes(_ list: [ViewAST], _ scope: Scope) throws -> [Int32] {
+        try work.spend(list.count)
         var out: [Int32] = []
         var i = 0
         while i < list.count {
@@ -942,6 +1026,7 @@ struct Codegen {
             let inner = Scope(parent: scope)
             var props: [Prop] = []
             while i < list.count, case let .local(name, e, l, declaredType) = list[i], props.count < 64 {
+                try work.spend(1, at: l, in: scope.module)
                 if let declaredType {
                     try validateType(declaredType, l)
                     try requireType(e, declaredType, scope: inner, loc: l)
@@ -1183,6 +1268,7 @@ struct Codegen {
             }
             return [node]
         case let .call(name, args, children, trailing, modifiers, loc):
+            try work.spend(1, at: loc, in: scope.module)
             let site: Int? = if sourceMap != nil {
                 loc.offset < LoomCompiler.preludeBase ? loc.offset : recorder.callSites.last
             } else {
@@ -1262,7 +1348,7 @@ struct Codegen {
                     for a in args {
                         let loc = a.loc ?? loc
                         guard a.label == "selection", case let .expr(e) = a.value else { throw error("Pager takes selection: $page (or a value with .onChange) and its pages as children", loc) }
-                        if Codegen.isBinding(e, scope) {
+                        if Codegen.isBinding(e, scope, work) {
                             props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
                         } else {
                             props.append(Prop(.value, try propValue(e, scope)))
@@ -1330,13 +1416,13 @@ struct Codegen {
                     case "x":
                         props.append(Prop(.axisX, try propValue(e, scope)))
                     case "range":
-                        if Codegen.isBinding(e, scope) {
+                        if Codegen.isBinding(e, scope, work) {
                             props.append(Prop(.chartRange, try bindingSlot(e, loc, scope)))
                         } else {
                             props.append(Prop(.chartRange, try propValue(e, scope)))
                         }
                     case "visible":
-                        if Codegen.isBinding(e, scope) {
+                        if Codegen.isBinding(e, scope, work) {
                             props.append(Prop(.chartVisible, try bindingSlot(e, loc, scope)))
                         } else {
                             props.append(Prop(.chartVisible, try propValue(e, scope)))
@@ -1560,6 +1646,7 @@ struct Codegen {
                 continue
             }
             guard let index = comp.params.firstIndex(where: { $0.0 == label }) else { throw error("unknown parameter \(label) for \(comp.name)", arg.loc ?? loc) }
+            work.add(index)
             guard named[index] == nil else { throw error("duplicate argument \(label)", arg.loc ?? loc) }
             named[index] = arg
         }
@@ -1583,20 +1670,22 @@ struct Codegen {
             } else if let d = def {
                 let defaults = inner.defaultArgumentScope(for: d)
                 if let type { try requireType(d, type, scope: defaults, loc: loc) }
+                if !defaults.params.isEmpty { try work.spend(comp.params.count, at: loc, in: scope.module) }
                 inner.params[pname] = (d, defaults)
             } else {
                 throw error("missing argument \(pname) for \(comp.name)", loc)
             }
             if let known = type ?? (checksTypes ? value.map({ typeOf($0, scope) }) : nil) { inner.localTypes[pname] = known }
         }
+        try work.spend(comp.params.count + args.count, at: loc, in: scope.module)
         if module == 0 { inner.caller = scope }
         guard positionalIndex == positional.count else { throw error("too many arguments for \(comp.name)", positional[positionalIndex].loc ?? loc) }
-        if let children { inner.componentSlots = try ComponentSlots(children, scope: scope, loc: loc) }
+        if let children { inner.componentSlots = try ComponentSlots(children, scope: scope, loc: loc, work: work) }
         var out = try views(comp.body, inner)
-        if let slots = inner.componentSlots, let name = slots.unused.sorted().first(where: { unrolling == 0 || !Codegen.declaresSlot($0, in: comp.body) }) {
+        if let slots = inner.componentSlots, let name = slots.unused.sorted().first(where: { unrolling == 0 || !Codegen.declaresSlot($0, in: comp.body, work) }) {
             throw error("unknown slot \(name) for \(comp.name)", slots.bindings[name]?.loc ?? loc)
         }
-        if inner.componentSlots?.losesContent == true, !Codegen.declaresSlot("content", in: comp.body) {
+        if inner.componentSlots?.losesContent == true, !Codegen.declaresSlot("content", in: comp.body, work) {
             reportLostInput("\(comp.name) has no `content`, so the views in this { … } are never shown. Write content in \(comp.name) where they belong, or fill one of its slots with slot name { … }", at: loc, scope: scope)
         }
         if !modifiers.isEmpty {
@@ -1608,7 +1697,7 @@ struct Codegen {
             let target = modifierTarget(out[0])
             var node = nodes[Int(target)]
             if collectsWarnings { lintFramePadding(modifiers[..<split]) }
-            var added: [(String, ArraySlice<Prop>)] = []
+            var added: [(String, [Prop])] = []
             let modifierScope = targetLocals > scope.localCount ? Scope(parent: scope) : scope
             if modifierScope !== scope { modifierScope.localCount = targetLocals }
             let field = onlyField(below: target, locals: targetLocals, modifiers: modifiers[..<split])
@@ -1627,7 +1716,7 @@ struct Codegen {
                 }
                 let before = node.props.count
                 try modifier(m, props: &node.props, scope: modifierScope)
-                if collectsWarnings && node.kind.isTransparent { added.append((m.name, node.props[before...])) }
+                if collectsWarnings && node.kind.isTransparent { added.append((m.name, Array(node.props[before...]))) }
             }
             if !added.isEmpty { lintTransparentModifiers(added, all: node.props, component: comp.name, kind: node.kind, scope: scope, loc: loc) }
             node.props = try Codegen.checkedProps(node.props, for: node.kind, at: loc)
@@ -1824,12 +1913,15 @@ struct Codegen {
             guard let loaded = resources?(text) ?? LoomSVG.bundleResource(text) else { throw error("Svg file \(text) not found", loc) }
             source = loaded
         }
+        try work.spend(source.utf8.count >> 2, at: loc, in: scope.module)
         let compiled: (vector: LoomVector, warnings: [String])
+        var steps = 0
         do {
-            compiled = try LoomSVG.compile(source, limits: VectorLimits.of(trust))
+            compiled = try LoomSVG.compile(source, limits: VectorLimits.of(trust), steps: &steps)
         } catch let e as SVGError {
             throw error("\(e)", loc)
         }
+        try work.spend(steps)
         for w in compiled.warnings {
             var warning = error("svg: \(w)", loc)
             warning.file = scope.module == 0 ? nil : modules?.sources[scope.module]
@@ -1842,36 +1934,41 @@ struct Codegen {
         return vectors.count - 1
     }
 
-    static func declaresSlot(_ name: String, in views: [ViewAST]) -> Bool {
-        views.contains { view in
+    static func declaresSlot(_ name: String, in views: [ViewAST], _ work: CompileWork) -> Bool {
+        work.add(views.count)
+        return views.contains { view in
             switch view {
-            case let .slot(declared, _, fallback, _): return declared == name || declaresSlot(name, in: fallback ?? [])
-            case let .conditional(_, then, otherwise): return declaresSlot(name, in: then) || declaresSlot(name, in: otherwise ?? [])
-            case let .forEach(_, _, _, _, body, _, _), let .inlineFor(_, _, _, body, _): return declaresSlot(name, in: body)
-            case let .call(_, _, children, _, modifiers, _): return declaresSlot(name, in: children ?? []) || modifiers.contains { declaresSlot(name, in: $0.views ?? []) }
+            case let .slot(declared, _, fallback, _): return declared == name || declaresSlot(name, in: fallback ?? [], work)
+            case let .conditional(_, then, otherwise): return declaresSlot(name, in: then, work) || declaresSlot(name, in: otherwise ?? [], work)
+            case let .forEach(_, _, _, _, body, _, _), let .inlineFor(_, _, _, body, _): return declaresSlot(name, in: body, work)
+            case let .call(_, _, children, _, modifiers, _): return declaresSlot(name, in: children ?? [], work) || modifiers.contains { declaresSlot(name, in: $0.views ?? [], work) }
             case .content: return name == "content"
             case .local: return false
             }
         }
     }
 
-    static func isBinding(_ e: ExprAST, _ scope: Scope) -> Bool {
+    static func isBinding(_ e: ExprAST, _ scope: Scope, _ work: CompileWork) -> Bool {
+        work.add(1)
         if case .binding = e { return true }
-        if case let .ident(name, _) = e, let (ast, s) = scope.lookupParam(name) { return isBinding(ast, s) }
-        if let (ast, s) = literalMember(e, scope) { return isBinding(ast, s) }
+        if case let .ident(name, _) = e, let (ast, s) = scope.lookupParam(name) { return isBinding(ast, s, work) }
+        if let (ast, s) = literalMember(e, scope, work) { return isBinding(ast, s, work) }
         return false
     }
 
-    static func literalMember(_ e: ExprAST, _ scope: Scope, depth: Int = 0) -> (ExprAST, Scope)? {
-        guard depth < 16 else { return nil }
+    static func literalMember(_ e: ExprAST, _ scope: Scope, _ work: CompileWork, depth: Int = 0) -> (ExprAST, Scope)? {
+        work.add(1)
+        guard depth < 16, !work.isSpent else { return nil }
         func literal(_ e: ExprAST, _ scope: Scope) -> (ExprAST, Scope) {
             if case let .ident(name, _) = e, let (ast, s) = scope.lookupParam(name) { return literal(ast, s) }
-            return literalMember(e, scope, depth: depth + 1) ?? (e, scope)
+            return literalMember(e, scope, work, depth: depth + 1) ?? (e, scope)
         }
         switch e {
         case let .field(base, name, _):
             let (b, s) = literal(base, scope)
-            guard case let .record(fields) = b, let v = fields.last(where: { $0.0 == name }) else { return nil }
+            guard case let .record(fields) = b else { return nil }
+            work.add(fields.count)
+            guard let v = fields.last(where: { $0.0 == name }) else { return nil }
             return (v.1, s)
         case let .index(base, .literal(.int(k))):
             let (b, s) = literal(base, scope)
@@ -1886,7 +1983,7 @@ struct Codegen {
         if case let .ident(name, _) = e, let (ast, s) = scope?.lookupParam(name) {
             return try bindingSlot(ast, loc, s, advice: advice)
         }
-        if let scope, let (ast, s) = Codegen.literalMember(e, scope) {
+        if let scope, let (ast, s) = Codegen.literalMember(e, scope, work) {
             return try bindingSlot(ast, loc, s, advice: advice)
         }
         let rule = advice ?? Codegen.bindingAdvice(nil, "binding")
@@ -1925,7 +2022,7 @@ struct Codegen {
     }
 
     mutating func slotTarget(_ e: ExprAST, _ message: String, _ loc: Location, _ scope: Scope) throws -> PropValue {
-        guard Codegen.isBinding(e, scope), case let .binding(slot) = try bindingSlot(e, loc, scope) else { throw error(message, loc) }
+        guard Codegen.isBinding(e, scope, work), case let .binding(slot) = try bindingSlot(e, loc, scope) else { throw error(message, loc) }
         return .constant(.int(Int(slot)))
     }
 
@@ -2079,7 +2176,7 @@ struct Codegen {
         return t.contains("|")
     }
 
-    mutating func lintTransparentModifiers(_ added: [(String, ArraySlice<Prop>)], all: [Prop], component: String, kind: NodeKind, scope: Scope, loc: Location) {
+    mutating func lintTransparentModifiers(_ added: [(String, [Prop])], all: [Prop], component: String, kind: NodeKind, scope: Scope, loc: Location) {
         let exits = all.contains { $0.key == .transition && Codegen.mayExit($0) }
         func kept(_ p: Prop) -> Bool {
             if Codegen.keptOnTransparent.contains(p.key) { return true }
@@ -2128,6 +2225,7 @@ struct Codegen {
 
     mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
         noteViewName(m, scope)
+        try work.spend(1, at: m.loc, in: scope.module)
         if collectsWarnings, let known = Codegen.effectOptions[m.name] { reportUnknownOptions(m.args, of: "." + m.name, known: known, docs: m.name, loc: m.loc, scope: scope) }
         switch m.name {
         case "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",
@@ -2924,6 +3022,8 @@ struct Codegen {
     }
 
     mutating func internExpr(_ code: [Instr]) -> Int32 {
+        for case let .push(value) in code { work.count(value) }
+        let code = work.isSpent ? [.push(.null)] : code
         var entry = IndexedExpression(code: code, index: Int32(exprs.count))
         if let known = exprIndex.firstIndex(of: entry) { return exprIndex[known].index }
         entry.code = Self.copy(code[...])
@@ -2954,8 +3054,9 @@ struct Codegen {
         return try constant(e, scope, &code)
     }
 
-    static func literalValue(_ e: ExprAST, stack: VMStack) -> Value? {
+    static func literalValue(_ e: ExprAST, stack: VMStack, work: CompileWork? = nil) -> Value? {
         var budget = VM.collectionLimit * 4
+        defer { work?.add(VM.collectionLimit * 4 - budget) }
         return literalData(e, budget: &budget, stack: stack)
     }
 
@@ -2992,7 +3093,7 @@ struct Codegen {
 
     func foldedLiteral(_ e: ExprAST) -> Value? {
         switch e {
-        case .list, .record: return Self.literalValue(e, stack: foldStack)
+        case .list, .record: return Self.literalValue(e, stack: foldStack, work: work)
         default: return nil
         }
     }
@@ -3013,7 +3114,10 @@ struct Codegen {
             try emit(e, scope, &code)
         }
         foldExceeded = false
-        if code.count == 1, case let .push(value) = code[0] { return value }
+        if code.count == 1, case let .push(value) = code[0] {
+            work.count(value)
+            return value
+        }
         for i in code {
             switch i {
             case .slot, .local, .host: return nil
@@ -3025,6 +3129,8 @@ struct Codegen {
         }
         var work = 0
         let value = VM.fold(Expr(code: code), program: exprs, work: &work, stack: foldStack)
+        try self.work.spend(work)
+        self.work.count(value)
         if work > VM.stepLimit, value.isNull {
             foldExceeded = true
             return nil
@@ -3042,12 +3148,14 @@ struct Codegen {
     mutating func emit(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
         do {
             try emitExpression(e, scope, &code)
+            if work.isSpent { try work.spend(0) }
         } catch let error as CompileError {
             throw Self.located(error, in: scope.module, of: modules)
         }
     }
 
     private mutating func emitExpression(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
+        work.add(1)
         if unrolling > 0, try emitUnrolled(e, scope, &code) { return }
         switch e {
         case let .literal(v): code.append(.push(v))
@@ -3064,11 +3172,18 @@ struct Codegen {
         case let .ternary(c, a, b): try emitTernary(c, a, b, scope, &code)
         case let .field(base, name, loc): try emitField(base, name, loc, scope, &code)
         case let .index(base, i): try emitIndex(base, i, scope, &code)
-        case let .awaitCall(_, _, _, l): throw Self.compileError("await is only allowed inside actions", l)
-        case let .lambda(_, _, l): throw Self.compileError("a lambda only goes in map, filter, sum, sortBy, any, all, count, first, findIndex, minBy, maxBy groupBy or reduce", l)
+        case .awaitCall, .lambda: throw Self.misplaced(e)
         case let .call(name, args, l): try emitCall(name, args, scope, &code, loc: l)
         }
         if code.count > 4096 { throw Self.compileError("expression too long", nil) }
+    }
+
+    private static func misplaced(_ e: ExprAST) -> Error {
+        switch e {
+        case let .awaitCall(_, _, _, l): return compileError("await is only allowed inside actions", l)
+        case let .lambda(_, _, l): return compileError("a lambda only goes in map, filter, sum, sortBy, any, all, count, first, findIndex, minBy, maxBy groupBy or reduce", l)
+        default: return compileError("an expression in the wrong place", nil)
+        }
     }
 
     private mutating func emitIdentifier(_ name: String, _ l: Location, _ reference: Scope.Reference?, _ scope: Scope, _ code: inout [Instr]) throws {
@@ -3096,6 +3211,7 @@ struct Codegen {
         let known = owner.emittedParams[name]
         if let known, known.unrolled == (unrolling > 0), known.depth >= expansionDepth, start + known.code.count <= 4096 {
             let offset = Int32(start - known.start)
+            work.add(known.code.count)
             for instruction in known.code { code.append(instruction.movingJumps(by: offset)) }
             return
         }
@@ -3196,6 +3312,7 @@ struct Codegen {
             known = (prefix, site, reference)
         }
         if name == "allCases", let enumName = enumReference(base, scope), let decl = file.types[enumName] {
+            try work.spend(decl.orderedCases.count)
             code.append(.push(.list(decl.bareCases.map(Value.string))))
             return .emitted
         }
@@ -3338,6 +3455,7 @@ struct Codegen {
     private mutating func emitEnumConstructor(_ enumeration: String, _ member: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         if member == "from", let decl = file.types[enumeration] {
             guard args.count == 1 else { throw Self.compileError("\(Self.displayName(enumeration)).from takes one string argument", l) }
+            try work.spend(decl.orderedCases.count)
             let allowed = Value.list(decl.bareCases.map(Value.string))
             let ref = internExpr([.push(allowed), .local(0), .call(.contains, 2), .jumpIfFalse(6), .local(0), .jump(7), .push(.null)])
             try emitExpression(args[0], scope, &code)
@@ -3565,6 +3683,7 @@ struct Codegen {
                 for (key, fieldType) in fields.sorted(by: { $0.key < $1.key }) { schema[key] = try jsonSchema(fieldType, depth: depth + 1, budget: &budget, loc: loc) }
                 return .list([.string("record"), .record(schema)])
             case let .enumeration(cases):
+                try work.spend(cases.count)
                 let payloadTypes = file.types[name]?.payloads ?? [:]
                 var payloads: [String: Value] = [:]
                 for (key, payloadType) in payloadTypes.sorted(by: { $0.key < $1.key }) { payloads[key] = try jsonSchema(payloadType, depth: depth + 1, budget: &budget, loc: loc) }
@@ -3609,7 +3728,7 @@ struct Codegen {
     func slot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
         if scope.declaresLet(name) { throw error("\(name) is a let; declare it with var to change it", l) }
         let parameter = scope.lookupParam(name)
-        if let (ast, origin) = parameter, Codegen.isBinding(ast, origin), case let .binding(bound) = try bindingSlot(ast, l, origin) {
+        if let (ast, origin) = parameter, Codegen.isBinding(ast, origin, work), case let .binding(bound) = try bindingSlot(ast, l, origin) {
             return bound
         }
         guard parameter == nil, scope.module == 0, let s = slots[name] else {
@@ -3625,6 +3744,7 @@ struct Codegen {
     }
 
     func checkStateMutation(_ statement: StmtAST, scope: Scope) throws {
+        try work.spend(1)
         guard !file.stateTypes.isEmpty else { return }
         func targetType(_ name: String, _ loc: Location) throws -> LoomType? {
             if scope.lookupParam(name) == nil { return scope.declaresLet(name) ? nil : file.stateTypes[name] }

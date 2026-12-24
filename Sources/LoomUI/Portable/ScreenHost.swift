@@ -496,7 +496,7 @@ public extension LoomScreenHost {
     }
 
     func updateFrame(_ frame: CGRect, transition: ContainedViewLayoutTransition) {
-        if isLoaded() { transition.updateFrame(view: view, frame: frame) }
+        if isLoaded() { LoomViewSlot(view).move(to: frame, curve: transition.curve) }
     }
 
     var backgroundColor: LoomColor {
