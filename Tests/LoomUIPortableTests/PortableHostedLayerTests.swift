@@ -12,6 +12,21 @@ final class PortableHostedLayerTests: XCTestCase {
         override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { spaces.append(colorSpace) }
     }
 
+    private final class Picture: LoomHostedArtwork {
+        var scales: [CGFloat] = []
+        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { scales.append(scale) }
+    }
+
+    private final class Probe: LoomHostView {
+        var sizes: [CGSize] = []
+        var scales: [CGFloat] = []
+        override func setFrameSize(_ size: CGSize) {
+            super.setFrameSize(size)
+            sizes.append(size)
+        }
+        override func viewDidChangeBackingProperties() { scales.append(window?.backingScaleFactor ?? 0) }
+    }
+
     private var now = 0.0
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
@@ -293,6 +308,53 @@ final class PortableHostedLayerTests: XCTestCase {
         let early = try pixel(layer, 20, 20)[3]
         pass(0.5)
         XCTAssertGreaterThan(try pixel(layer, 20, 20)[3], early)
+    }
+
+    private func hosting(_ source: String, _ picture: Picture) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        view.hostedLayers = { $0.kind == .media ? picture : nil }
+        window.root.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        return view
+    }
+
+    func testAHostedLayerTakesTheScaleOfItsWindow() throws {
+        let picture = Picture()
+        window.backingScaleFactor = 1
+        let view = try hosting("Media(\"sticker\").frame(width: 30, height: 30)", picture)
+        let layer = try XCTUnwrap(picture.nativeContent as? SimpleLayer)
+        XCTAssertEqual(picture.scales.last, 1)
+        XCTAssertEqual(layer.contentsScale, 1)
+        window.backingScaleFactor = 3
+        XCTAssertEqual(picture.scales.last, 3)
+        XCTAssertEqual(layer.contentsScale, 3)
+        XCTAssertNotNil(view.window)
+    }
+
+    func testASnapshotDrawsTheHostedLayersOverTheDocument() throws {
+        let picture = Picture()
+        try XCTUnwrap(picture.nativeContent as? SimpleLayer).backgroundColor = red
+        window.backingScaleFactor = 1
+        let view = try hosting("VStack(spacing: 0) { Rect().frame(height: 10); Media(\"sticker\").frame(width: 20, height: 20) }", picture)
+        let drawn = view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1)
+        let grid = try XCTUnwrap(LoomPixelGrid(drawn))
+        XCTAssertEqual([Int(grid.bytes(20, 20).z), Int(grid.bytes(20, 20).x)], [255, 0])
+        XCTAssertEqual([Int(grid.bytes(4, 20).z), Int(grid.bytes(4, 20).x)], [0, 255])
+        XCTAssertEqual([Int(grid.bytes(20, 4).z), Int(grid.bytes(20, 4).x)], [0, 255])
+    }
+
+    func testAHostViewSubclassHearsItsSizeAndBackingChanges() {
+        let probe = Probe(frame: .zero)
+        window.backingScaleFactor = 2
+        window.root.addSubview(probe)
+        probe.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        probe.setFrameSize(CGSize(width: 20, height: 10))
+        probe.setFrameOrigin(CGPoint(x: 3, y: 0))
+        window.backingScaleFactor = 1
+        XCTAssertEqual(probe.sizes, [CGSize(width: 10, height: 10), CGSize(width: 20, height: 10)])
+        XCTAssertEqual(probe.scales, [2, 1])
+        probe.setAccessibilityElement(true)
+        XCTAssertTrue(probe.isAccessibilityMarked)
     }
 
     func testAFadeOfAVeryTallLayerStartsFromItsOldPicture() throws {

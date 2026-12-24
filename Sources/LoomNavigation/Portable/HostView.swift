@@ -84,8 +84,18 @@ open class LoomHostView: NSObject, LoomFocusHost {
             if fitted != frame { frame = fitted }
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame()
-            if frame.size != oldValue.size { frameSizeDidChange(from: oldValue.size) }
+            guard frame.size != oldValue.size else { return }
+            frameSizeDidChange(from: oldValue.size)
+            if !isSettingSize { announceSize() }
         }
+    }
+
+    private var isSettingSize = false
+
+    private func announceSize() {
+        isSettingSize = true
+        setFrameSize(frame.size)
+        isSettingSize = false
     }
 
     public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
@@ -154,10 +164,23 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
-    public func setFrameSize(_ size: CGSize) { frame.size = size }
+    open func setFrameSize(_ size: CGSize) {
+        let outer = isSettingSize
+        isSettingSize = true
+        frame.size = size
+        isSettingSize = outer
+    }
     open func viewWillMove(toWindow window: LoomViewWindow?) {}
     open func viewDidMoveToWindow() {}
     open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
+    open func viewDidChangeBackingProperties() {}
+    public private(set) var isAccessibilityMarked = false
+    public func setAccessibilityElement(_ element: Bool) { isAccessibilityMarked = element }
+
+    func backingChanged() {
+        viewDidChangeBackingProperties()
+        for view in subviews { view.backingChanged() }
+    }
 
     open func hitTest(_ point: CGPoint) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
@@ -221,6 +244,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         if next == nil { window?.forget(self) }
         window = next
         viewDidMoveToWindow()
+        if next != nil { viewDidChangeBackingProperties() }
         windowChanged?()
         NotificationCenter.default.post(name: Self.didMoveToWindowNotification, object: self)
         for view in subviews { view.move(to: next) }
@@ -297,7 +321,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     package weak var dragTarget: LoomHostView?
     public let windowNumber: Int
     public var origin = CGPoint.zero
-    public var backingScaleFactor: CGFloat = 1
+    public var backingScaleFactor: CGFloat = 1 { didSet { if backingScaleFactor != oldValue { root.backingChanged() } } }
     public var isVisible = true
     public var inLiveResize = false { didSet { if inLiveResize != oldValue { root.liveResizeChanged(inLiveResize) } } }
     public private(set) var focusTarget: LoomFocusTarget?
