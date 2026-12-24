@@ -85,7 +85,7 @@ The file must have one `fmt ` chunk before a single nonempty, frame-aligned `dat
 
 This is an explicit import API, not fallback detection in `decode` or `LoomAudioClip(name:data:limits:)`. Keep plugin file decoding in the sandbox; only validated TGA1 crosses into playback.
 
-## Importing M4A, AAC, CAF and FLAC
+## Importing M4A, AAC, CAF, FLAC and MP3
 
 `LoomAudioPayload.decodeFile(_:limits:)` recognises the container by its bytes and decodes a complete file to planar Float32 in Swift, on every platform. `LoomAudioClip(name:file:limits:)` makes a clip of it. WAVE files go through `decodeWave`.
 
@@ -95,13 +95,16 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 | ADTS (`.aac`) | AAC-LC, one block per frame |
 | CAF | AAC-LC, Apple Lossless, signed 8/16/24/32-bit PCM and Float32/64 in either byte order |
 | FLAC (`.flac`) | 4 to 24 bits per sample, with an ID3v2 tag in front of it or without |
+| MP3 | Layer III of MPEG-1, MPEG-2 and MPEG-2.5 at 8 to 48 kHz, with a constant, variable or free bit rate and every stereo mode |
 
 - Mono and stereo only, at the rate of the file. There is no resampling or downmixing, so a rate or channel count outside the limits is refused.
-- The silence that an encoder adds before and after the sound is cut as the edit list, `iTunSMPB` or the CAF packet table says. ADTS has no such note and keeps it.
+- The silence that an encoder adds before and after the sound is cut as the edit list, `iTunSMPB`, the CAF packet table or the `Info`/`Xing` frame of an MP3 says. ADTS and an MP3 without that frame keep it.
 - Refused with `badFormat`: HE-AAC (instead of playing it without its upper half), AAC Main, SSR and LTP, frames of 960 samples, coupling channels, fragmented and encrypted files, several edits and packets that overlap.
 - FLAC: the checksums of every frame header and every frame are compared, and the number of samples if the file names it. Frames have to follow each other without a gap in their numbers. The MD5 sum of the whole sound isn't compared. All other metadata, the seek table included, is skipped. Refused with `badFormat`: 32-bit samples, a format that changes inside the file, Ogg FLAC.
 - A FLAC file that doesn't name its number of samples ends with its last frame. Only an ID3v1 tag, an APE tag or zeros may follow. In a file that names it, nothing after the last sample is read.
-- One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC samples past ±4 are cut there.
+- One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC and MP3 samples past ±4 are cut there.
+- An MP3 begins with an ID3v2 tag or a frame, zero bytes before it are skipped. One valid frame at the start is enough, so other data that begins with the same bytes can give a short noise. Layers I and II are refused, with `badMagic` or, behind an ID3 tag, with `badFormat`. ID3 and APE tags are skipped, checksums are not compared.
+- Damage does not refuse an MP3: bytes between frames are skipped, the part of a frame that needs data from before a gap or before the start is silent, and a damaged frame plays what its bits say. A file cut out of a longer one therefore starts with silence. When mono and stereo frames follow each other, the mono ones play on both sides.
 
 Decoding stops at the end that the container names. The limits also apply to the silence before the sound, so at most twice the allowed length is decoded and only the sound is kept. This is still a parser of foreign bytes: decode the files of plugins in the sandbox, as below.
 
