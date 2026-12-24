@@ -13,8 +13,8 @@ package struct LoomRowMargins {
         grid = margin("lazyGridMargin")
     }
 
-    func ahead(of rows: Element) -> CGFloat {
+    func ahead(of rows: Element, atLeast padding: CGFloat) -> CGFloat {
         let asked = rows.isLazyGrid ? grid ?? list : list
-        return asked.map { max(0.25, $0) } ?? 0.5
+        return asked.map { max(padding, $0) } ?? 0.5
     }
 }

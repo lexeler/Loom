@@ -255,7 +255,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public private(set) var metrics = LoomMetrics()
     public var onGlidePath: ((Element) -> Void)?
     public var nativeParagraphText: LoomCoreTextBackend.Label?
-    public var renderMargins: (create: CGFloat, keep: CGFloat) = (0, 0)
+    private var margins: (create: CGFloat, keep: CGFloat) = (200, 520)
+    public var renderMargins: (create: CGFloat, keep: CGFloat) {
+        get { margins }
+        set { margins = (newValue.create, max(newValue.create, newValue.keep)) }
+    }
+    public var prewarmsListText = true
+    public var shapesOffMain = true
+    public var coalescesListScrollUpdates = true
+    var hostRules = LoomView.defaultHostRules { didSet { surface.session.hostRules = hostRules } }
     weak var scrollContentHost: LoomHostView?
     var viewportFollowers = LoomWeakSet<LoomHostView>()
     var viewportSlide: (end: Double, timing: LoomTiming)?
@@ -463,6 +471,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         applyScrollInsets()
         rebaseHeldRows()
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
+        surface.session.hostRules = hostRules
         _ = surface.session.layout(in: frame.size)
         if placeHeldRows() { _ = surface.session.layout(in: frame.size) }
         scrolling.held.removeAll(where: \.once)
@@ -725,6 +734,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         runtime.publishViewSize(frame.size)
         if committed, !keepsLayoutOnResize { updateNow() }
         onFrameSizeChange?(previous, frame.size)
+    }
+
+    private static var defaultHostRules: LoomHostRules {
+        var rules = LoomHostRules()
+        rules.rowKeep = 4
+        return rules
     }
 
     private func adoptHostSettings() {

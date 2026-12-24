@@ -1,25 +1,24 @@
 import Foundation
-import LoomCore
 
-struct LoomListMove {
-    struct Travel: Equatable {
+package struct LoomListMove {
+    package struct Travel: Equatable {
         let moves: Bool
-        let startsOnScreen: Bool
-        let endsOnScreen: Bool
+        package let startsOnScreen: Bool
+        package let endsOnScreen: Bool
 
-        func crossfades(whenSeenThroughout: Bool) -> Bool {
+        package func crossfades(whenSeenThroughout: Bool) -> Bool {
             moves && (startsOnScreen || endsOnScreen) && (whenSeenThroughout || !startsOnScreen || !endsOnScreen)
         }
     }
 
-    let list: Element
-    let key: Value
-    let oldRow: Element?
-    let oldY: CGFloat
-    let oldHeight: CGFloat
-    let oldScrollOffset: CGFloat
+    package let list: Element
+    package let key: Value
+    package let oldRow: Element?
+    package let oldY: CGFloat
+    package let oldHeight: CGFloat
+    package let oldScrollOffset: CGFloat
 
-    init(_ move: LoomLazyRowMove, in scroll: Element, top: CGFloat) {
+    package init(_ move: LoomLazyRowMove, in scroll: Element, top: CGFloat) {
         let heights = move.list.rowHeightList
         list = move.list
         key = move.key
@@ -29,7 +28,7 @@ struct LoomListMove {
         oldScrollOffset = scroll.scrollOffset.y
     }
 
-    func travel(to index: Int, in scroll: Element, top: CGFloat) -> Travel? {
+    package func travel(to index: Int, in scroll: Element, top: CGFloat) -> Travel? {
         guard list.rowOffsets.indices.contains(index), list.rowHeightList.indices.contains(index) else { return nil }
         let y = top + list.rowOffsets[index] - scroll.scrollOffset.y, screen = scroll.frame.height
         return Travel(moves: abs(oldY - y) > 0.001, startsOnScreen: oldRow != nil && oldY < screen && oldY + oldHeight > 0,
@@ -37,13 +36,17 @@ struct LoomListMove {
     }
 }
 
-struct LoomListRowCrossfade {
-    let outgoing: Element?
-    let incoming: Element?
-    let visibleOrigin: Bool
-    let scrollShift: CGFloat
+package struct LoomListRowCrossfade {
+    package let outgoing: Element?
+    package let incoming: Element?
+    package let visibleOrigin: Bool
+    package let scrollShift: CGFloat
 
-    func snapshotTarget<Layer: AnyObject>(isAttached: (Layer) -> Bool) -> Layer? {
+    package init(outgoing: Element?, incoming: Element?, visibleOrigin: Bool, scrollShift: CGFloat) {
+        (self.outgoing, self.incoming, self.visibleOrigin, self.scrollShift) = (outgoing, incoming, visibleOrigin, scrollShift)
+    }
+
+    package func snapshotTarget<Layer: AnyObject>(isAttached: (Layer) -> Bool) -> Layer? {
         guard visibleOrigin, let outgoing else { return nil }
         func projectedLayer(_ element: Element) -> Layer? {
             if let layer = element.renderObject as? Layer, isAttached(layer) { return layer }

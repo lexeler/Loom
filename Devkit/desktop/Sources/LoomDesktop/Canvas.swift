@@ -71,6 +71,7 @@ struct Canvas {
     var frame: Affine?
     var isFlat = false
     var fade = 1.0
+    var isExact = false
     var mixing: Element?
     var viewport: Affine?
     #if os(Android)
@@ -139,6 +140,7 @@ struct Canvas {
         func round(_ v: Double) -> Double { (abs(v) - 0.5).rounded(.up) * (v < 0 ? -1 : 1) }
         func edges(_ low: Double, _ high: Double) -> (Double, Double) {
             let low = Double(Float(low) * Float(scale)), high = Double(Float(high) * Float(scale)), from = round(low), to = round(high)
+            if isExact { return (low, max(low, high)) }
             return from == to && (0.49..<1).contains(high - low) ? (low.rounded(.down), low.rounded(.down) + 1) : (from, max(from, to))
         }
         let (left, right) = edges(area.left, area.right), (top, bottom) = edges(area.top, area.bottom)
@@ -247,7 +249,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed else {
+        guard t.isStraight && !dashed && !isExact else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }

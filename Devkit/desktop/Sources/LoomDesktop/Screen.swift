@@ -514,6 +514,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         fixture?.prepare(made.runtime)
         made.runtime.delegate = self
         made.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
+        made.willMoveRows = { [weak self] in self?.pictureMovingRows($0) }
         SystemDisplay.adopt(made.runtime, given: state)
         if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
             self.state = [:]
