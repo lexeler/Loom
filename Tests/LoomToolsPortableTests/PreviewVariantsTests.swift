@@ -1,5 +1,5 @@
 import Foundation
-@testable import LoomTools
+@_spi(LoomDesktop) @testable import LoomTools
 import XCTest
 
 final class PreviewVariantsTests: XCTestCase {
@@ -50,5 +50,11 @@ final class PreviewVariantsTests: XCTestCase {
             XCTAssertThrowsError(try candidates([variant]), "\(variant)")
         }
         XCTAssertEqual(try candidates([["label": String(repeating: "x", count: 60)]]).first?.label, String(repeating: "x", count: 48) + " · builtin · light")
+    }
+
+    func testTheCaptionAddsTheSizeAndTheScale() throws {
+        let sheet = try candidates([["label": "Card"], ["theme": "dark", "scale": number(1.5)]])
+        XCTAssertEqual(sheet[0].caption(CGSize(width: 320, height: 200.5)), "Card · builtin · light · 320×200 @1.0x")
+        XCTAssertEqual(sheet[1].caption(CGSize(width: 400, height: 700)), "builtin · dark · 400×700 @1.5x")
     }
 }

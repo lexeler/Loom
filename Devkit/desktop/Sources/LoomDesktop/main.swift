@@ -103,6 +103,11 @@ do {
         print(try DesktopDocumentTests.jsonString(report))
         exit(report["passed"] as? Bool == true ? 0 : 1)
     }
+    if let variants = options.previews, let screen = options.screen, let shot = options.shot {
+        let report = try PreviewSheet.save(screen, variants: variants, to: URL(fileURLWithPath: shot), options: options)
+        print(try DesktopDocumentTests.jsonString(report))
+        exit(0)
+    }
     if options.record, let screen = options.screen {
         let report = try DesktopDocumentTests.record(screen, options: options)
         print(try DesktopDocumentTests.jsonString(report))

@@ -1,5 +1,5 @@
 import Foundation
-@testable import LoomTools
+@_spi(LoomDesktop) @testable import LoomTools
 import XCTest
 
 final class PreviewSheetLayoutTests: XCTestCase {

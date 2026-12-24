@@ -26,6 +26,7 @@ struct Options {
            LoomDesktop screen.loom --budget [--scenario name] [--prelude prelude.loom]
            LoomDesktop --contract-test contracts.json [--component name] [--prelude prelude.loom] [--reference ref.loom]
            LoomDesktop screen.loom --record [--scenario name] [--prelude prelude.loom] [--width n] [--step n] [--element id] [--anonymize]
+           LoomDesktop screen.loom --previews '<JSON variants>' --shot sheet.png [--prelude prelude.loom] [--icons folder|set.lvt] [--strings file.strings] [--media file.json]
     """
     #else
     static let testUsage = ""
@@ -57,6 +58,7 @@ struct Options {
     var reference: URL?
     var record = false
     var step: Int?
+    var previews: String?
     var anonymize = false
     var width: Double?
     var inset: Double?
@@ -207,6 +209,9 @@ struct Options {
             case "--reference":
                 guard reference == nil else { throw Failure("--reference takes one path") }
                 reference = URL(fileURLWithPath: value)
+            case "--previews":
+                guard previews == nil else { throw Failure("--previews takes one list of variants") }
+                previews = value
             case "--step":
                 guard let index = Int(value) else { throw Failure("--step needs an integer") }
                 step = index
@@ -300,7 +305,7 @@ struct Options {
         }
         guard component == nil else { throw Failure("--component requires --contract-test") }
         guard reference == nil else { throw Failure("--reference requires --contract-test") }
-        let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record
+        let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
         if inspect {
             if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
                 throw Failure("--inspect cannot be combined with \(otherOption)")
@@ -336,6 +341,12 @@ struct Options {
                 throw Failure("--record cannot be combined with \(otherOption)")
             }
             guard screen != nil else { throw Failure("--record requires a screen") }
+        } else if previews != nil {
+            if let otherOption = seenOptions.first(where: { !["--previews", "--shot", "--prelude", "--icons", "--strings", "--media"].contains($0) }) {
+                throw Failure("--previews cannot be combined with \(otherOption)")
+            }
+            guard screen != nil else { throw Failure("--previews requires a screen") }
+            guard let shot, shot.lowercased().hasSuffix(".png") else { throw Failure("--previews needs --shot with a PNG file") }
         } else {
             guard question == nil else { throw Failure("--question requires --inspect") }
             guard top == nil else { throw Failure("--top requires --profile") }

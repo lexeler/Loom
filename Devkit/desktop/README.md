@@ -170,6 +170,14 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 
 `--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. It needs `--shot`.
 
+`--previews` draws up to 12 variants of a screen on one labelled sheet, like `loomc previews` on macOS, and prints what differs from the first one:
+
+```sh
+./LoomDesktop my.loom --previews '[{"theme": "both"}, {"scenario": "offline", "width": 320, "label": "Narrow"}]' --shot sheet.png
+```
+
+A variant takes `theme` (`light`, `dark` or `both`), `scenario` from the mock file, `width`, `height`, `scale` (0.5 to 3), `label` and `edits`, a list of `{"old": …, "new": …}` replacements in the source. Views are drawn after the scenario's actions, when their animations have ended. Skins and components of a host profile are only in `loomc`.
+
 `--mouse-down x,y`, `--mouse-drag x,y` and `--mouse-up x,y` hold the button across steps, so a picture can be taken with a control held.
 
 `--key name` presses a key by the names that `key("…")` has in [document tests](../../Sources/LoomCompiler/Docs/testing.md), such as `return`, `shift+left` or `cmd+a`. So `delete` removes the character before the caret and `forwardDelete` the one after it. GPUI's own keystrokes, such as `backspace` and `ctrl-c`, work too. `menu` is the Menu key: it opens the menu of the focused view or field, and so does `shift-f10` on Linux and Windows.

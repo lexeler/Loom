@@ -496,7 +496,7 @@ enum DesktopDocumentTests {
     }
 }
 
-private final class DesktopTestScreen: LoomTestScreen {
+final class DesktopTestScreen: LoomTestScreen {
     let test: LoomTestState
     let screen: Screen
     let scale: Double

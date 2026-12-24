@@ -695,8 +695,7 @@ extension LoomPreviewSheet {
                           let image = view.snapshotImage(scale: candidate.scale, drawsNativeControls: true) else {
                         throw LoomToolError("Preview exceeds 16 megapixels or cannot render")
                     }
-                    let label = candidate.label + " · \(Int(size.width))×\(Int(size.height)) @\(candidate.scale)x"
-                    return Tile(image: image, label: label, rows: view.inspectionRows())
+                    return Tile(image: image, label: candidate.caption(size), rows: view.inspectionRows())
                 }
                 tiles.append(tile)
             }

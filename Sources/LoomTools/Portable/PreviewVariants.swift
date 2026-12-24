@@ -1,16 +1,18 @@
 import Foundation
 
-struct LoomPreviewSheet {
-    typealias Row = [String: Any]
-    struct Candidate {
-        let source: String
+@_spi(LoomDesktop) public struct LoomPreviewSheet {
+    public typealias Row = [String: Any]
+    public struct Candidate {
+        public let source: String
         let skin: String
-        let scenario: LoomScenario
-        let label: String
-        let scale: CGFloat
+        public let scenario: LoomScenario
+        public let label: String
+        public let scale: CGFloat
+
+        public func caption(_ size: CGSize) -> String { label + " · \(Int(size.width))×\(Int(size.height)) @\(scale)x" }
     }
 
-    static func candidates(_ variants: [Row], source: String, scenarios: LoomScenarioFile?, skins: [String],
+    public static func candidates(_ variants: [Row], source: String, scenarios: LoomScenarioFile?, skins: [String],
                            edit: ([Row], String) throws -> String) throws -> [Candidate] {
         guard !variants.isEmpty, variants.count <= 12 else { throw LoomToolError("Expected 1 to 12 variants") }
         var result = [Candidate]()
