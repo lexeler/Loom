@@ -109,6 +109,7 @@ extension LoomLayerScrollMotion {
             issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? LoomHostClock.now))
         }
         layer.holdGlidePins(model: e.scrollOffset.y)
+        layer.syncIndicatorGlide()
         if LoomGlideTrace.enabled, let view {
             let o = view.glideShown(e)
             let readAt = LoomHostClock.now

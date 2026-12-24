@@ -44,6 +44,7 @@ final class PortableLoomViewTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private var view: LoomView!
+    private var scrollTime = 0.0
     private var surface: Surface { view.surface as! Surface }
 
     override func setUpWithError() throws {
@@ -126,6 +127,30 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.needsLayout)
     }
 
+    func testTextInputResponderFollowsTheMountedControl() throws {
+        final class Input: LoomHostedControl, LoomFocusProvider {
+            var focusTarget: LoomFocusTarget?
+            var onSubmit: ((String) -> Void)?
+            func shake() {}
+        }
+
+        let host = LoomHostView()
+        let input = Input(host)
+        let editor = LoomHostView()
+        input.focusTarget = editor
+        let document = try LoomCompiler.compile(#"VStack { Media("editor").frame(width: 80, height: 30).id("field") }"#)
+        let view = LoomView(document: document, frame: window.root.bounds, media: { _, _ in input }, trust: .app)
+        window.root.addSubview(view)
+        view.updateNow()
+        XCTAssertTrue(view.textInputResponder(id: "field") === editor)
+        input.focusTarget = nil
+        XCTAssertNil(view.textInputResponder(id: "field"))
+        input.focusTarget = host
+        XCTAssertTrue(view.textInputResponder(id: "field") === host)
+        view.media = nil
+        XCTAssertNil(view.textInputResponder(id: "field"))
+    }
+
     func testFocusReachesTheFieldAndTheHost() throws {
         var focused: [Bool] = []
         view.onKeyboardFocus = { focused.append($0) }
@@ -181,6 +206,103 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(view.isAccessibilityHidden)
     }
 
+    private func makeScroll() throws -> Element {
+        let now = LoomHostMotion.now
+        LoomHostMotion.now = { self.scrollTime }
+        addTeardownBlock { LoomHostMotion.now = now }
+        view.update(context: view.context, document: try LoomCompiler.compile("""
+        state height = 560
+        ScrollView { Rect().frame(width: 100, height: height) }.fillWidth().fillHeight()
+        """))
+        return try XCTUnwrap(view.firstScroll())
+    }
+
+    private func advanceScroll(by interval: Double) {
+        scrollTime += interval
+        view.advanceScrolling()
+    }
+
+    func testRepeatedScrollLandsOnTheOriginalFrame() throws {
+        let scroll = try makeScroll()
+        var first: [Bool] = [], second: [Bool] = []
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { first.append($0) }
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 200, accuracy: 0.01)
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { second.append($0) }
+        XCTAssertTrue(first.isEmpty && second.isEmpty)
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 400)
+        XCTAssertEqual(first, [true])
+        XCTAssertEqual(second, [true])
+        XCTAssertNil(view.scrollFlight(of: scroll))
+    }
+
+    func testUserCanStopBothRequestsAtTheShownOffset() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        view.scroll(scroll, toOffset: 600, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
+        advanceScroll(by: 0.5)
+        view.scroll(scroll, toOffset: 900, animated: true, duration: 2) { results.append($0) }
+        let flight = try XCTUnwrap(view.scrollFlight(of: scroll))
+        XCTAssertEqual(flight.remaining, 0.5)
+        XCTAssertEqual(flight.from, 250, accuracy: 0.01)
+        XCTAssertEqual(view.visualScrollOffset(of: scroll).y, flight.from)
+        view.scrollByUser(scroll, by: 0)
+        XCTAssertNil(view.scrollFlight(of: scroll))
+        advanceScroll(by: 2)
+        XCTAssertEqual(scroll.scrollOffset.y, flight.from)
+        XCTAssertEqual(results, [false, false])
+    }
+
+    func testCancellationCanStopTheReplacementScroll() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        view.scroll(scroll, toOffset: 400, animated: true) { [weak view] landed in
+            results.append(landed)
+            view?.scroll(scroll, by: 0)
+        }
+        view.scroll(scroll, toOffset: 400, animated: true) { results.append($0) }
+        view.scroll(scroll, toOffset: 100, animated: true) { results.append($0) }
+        XCTAssertEqual(results, [false, false, false])
+        advanceScroll(by: 1)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
+    func testJoinedScrollFailsIfTheTargetIsNoLongerReachable() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        for _ in 0..<2 { view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) } }
+        advanceScroll(by: 0.5)
+        view.publish("height", .int(300))
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 240)
+        XCTAssertEqual(results, [false, false])
+    }
+
+    func testExternalOffsetChangeInvalidatesTheFlightBeforeARepeat() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1) { results.append($0) }
+        scroll.scrollOffset.y = 100
+        XCTAssertNil(view.scrollFlight(of: scroll))
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
+        XCTAssertEqual(results, [false])
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 250, accuracy: 0.01)
+        view.scroll(scroll, toOffset: 400, animated: false) { results.append($0) }
+        XCTAssertEqual(results, [false, false, true])
+        XCTAssertEqual(scroll.scrollOffset.y, 400)
+    }
+
+    func testReleasingTheViewCancelsAllScrollRequests() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        for _ in 0..<2 { view.scroll(scroll, toOffset: 400, animated: true) { results.append($0) } }
+        view.removeFromSuperview()
+        view = nil
+        XCTAssertEqual(results, [false, false])
+    }
+
     func testKeyframesOfADocumentPlayOnALayer() throws {
         let source = """
         state plays = false
@@ -226,6 +348,56 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(LoomHostMotion.isRunning)
         stop()
         XCTAssertFalse(LoomHostMotion.isRunning)
+    }
+
+    func testADocumentKnowsItsNewSizeWhenTheHostHearsOfTheResize() throws {
+        let source = """
+        meta widthState = "width"
+        meta heightState = "height"
+        state width = 0
+        state height = 0
+        ZStack(alignment: .topLeading) { Rect().frame(width: max(0, width - 30), height: height).id("bar") }.fillWidth().fillHeight()
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, trust: .app)
+        var heard: [Value?] = []
+        view.onFrameSizeChange = { [weak view] _, _ in heard.append(view?.runtime.value(of: "width")) }
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 50)
+        XCTAssertEqual(heard, [.int(300)])
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "bar"))), CGRect(x: 0, y: 0, width: 270, height: 50))
+        view.keepsLayoutOnResize = true
+        view.frame.size = CGSize(width: 200, height: 40)
+        XCTAssertEqual(view.runtime.value(of: "height"), .int(40))
+    }
+
+    func testTheFocusedInputIsTheOneTheViewAnswersWith() throws {
+        var changes = 0
+        window.onFocusChange = { _ in changes += 1 }
+        let first = try XCTUnwrap(view.firstTextInputResponder())
+        XCTAssertFalse(window.firstResponder === first)
+        XCTAssertTrue(window.makeFirstResponder(first))
+        XCTAssertTrue(window.firstResponder === view.firstTextInputResponder())
+        XCTAssertTrue(window.firstResponder === view.textInputResponder(id: "field"))
+        XCTAssertTrue(view.focusField(id: "field"))
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(surface.events, ["focus field"])
+    }
+
+    func testMovedAndScaledElementsAreFoundWhereTheyAreDrawn() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 10).offset(x: 30, y: 5).onTap { emit("moved") }.id("moved") }.offset(x: 4, y: 40).id("group")
+            Rect().frame(width: 20, height: 10).scale(2).id("scaled")
+            Rect().frame(width: 20, height: 10).rotation(90).id("turned")
+        }.frame(width: 100, height: 100)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        func rect(_ id: String) throws -> CGRect { view.rect(of: try XCTUnwrap(view.element(id: id))) }
+        XCTAssertEqual(try rect("moved"), CGRect(x: 34, y: 45, width: 20, height: 10))
+        XCTAssertEqual(try rect("scaled"), CGRect(x: -10, y: -5, width: 40, height: 20))
+        XCTAssertTrue(try rect("turned").insetBy(dx: 0.01, dy: 0.01).contains(CGRect(x: 5.1, y: -4.9, width: 9.8, height: 19.8)))
+        XCTAssertEqual(try rect("turned").width, 10, accuracy: 0.001)
+        XCTAssertTrue(view.takesClick(at: CGPoint(x: 40, y: 50)))
+        XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
     }
 
     func testTheInsetOfTextFieldsReachesEverySurface() throws {

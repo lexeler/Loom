@@ -75,6 +75,8 @@ extension SimpleLayer: LoomKeyframeTarget {
         LoomHostMotion.play(player)
     }
 
+    public func removeAllAnimations() { removeKeyframes() }
+
     public func removeKeyframes() {
         keyframes?.cut()
         keyframes = nil

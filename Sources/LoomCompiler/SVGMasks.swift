@@ -59,6 +59,7 @@ extension SVGBuilder {
 
     mutating func applyMask(_ target: XMLElement, from start: Int, _ space: CGAffineTransform, mode: String? = nil) throws {
         guard c.nodes.count > start else { return }
+        steps += c.nodes.count - start
         let id = ObjectIdentifier(target)
         guard !expanding.contains(id) else { warn("a mask cycle is ignored", isLoss: false); return }
         guard useDepth < limits.maxUseDepth else { throw SVGError(message: "masks nested deeper than \(limits.maxUseDepth)") }
@@ -182,6 +183,7 @@ extension SVGBuilder {
             if alpha < 0.002 || strength < 0.002 && parts.isEmpty { continue }
             if strength < 0.002 {
                 try spendVisit(16)
+                steps += 1024
                 guard alpha > 0.998, shape.clips.isEmpty, holes.count < limits.maxDepth / 4, let hole = hole(shape, in: region, space) else { return nil }
                 holes.append(hole)
                 continue

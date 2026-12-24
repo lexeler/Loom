@@ -126,12 +126,13 @@ extension CALayer: LoomAnimatedLayer {
     }
 
     public func timingTracks(for keys: [String]) -> [LoomAnimationTimingTrack] {
-        keys.compactMap { animation(forKey: $0) }.map { animation in
+        let now = CACurrentMediaTime(), rate = convertTime(now + 1, from: nil) - convertTime(now, from: nil)
+        return keys.compactMap { animation(forKey: $0) }.map { animation in
             LoomAnimationTimingTrack(
                 repeatCount: Double(animation.repeatCount),
                 repeatDuration: animation.repeatDuration,
                 autoreverses: animation.autoreverses,
-                speed: Double(animation.speed),
+                speed: Double(animation.speed) * rate,
                 startTime: animation.beginTime == 0 ? nil : convertTime(animation.beginTime, to: nil),
                 duration: animation.duration
             )

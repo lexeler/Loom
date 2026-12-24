@@ -94,7 +94,7 @@ enum LoomSpanShaper {
                 }
                 if font !== baseFont { out.addAttribute(.font, value: font, range: range) }
             }
-            if let kern = run.kern { out.addAttribute(.kern, value: CGFloat(kern), range: range) }
+            if let kern = run.kern { out.addAttribute(.kern, value: Double(kern), range: range) }
             if let id = run.emoji {
                 emojis.append((range, id))
                 if resolvesInk { out.addAttribute(.foregroundColor, value: LoomTextInk.value(.clear), range: range) }

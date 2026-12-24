@@ -104,6 +104,8 @@ public extension NSView {
         return rep
     }
 
+    func snapshotPicture(in region: CGRect) -> CGImage? { snapshotBitmap(in: region)?.cgImage }
+
     func snapshot(in region: CGRect) -> NSImage? {
         guard let rep = snapshotBitmap(in: region) else { return nil }
         let image = NSImage(size: region.size)

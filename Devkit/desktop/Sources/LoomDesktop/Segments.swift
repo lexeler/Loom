@@ -78,20 +78,19 @@ struct SegmentsLayout {
     var limit: CGFloat { shape.maximumScrollOffset }
 
     init(_ e: Element, _ type: Typesetter, scrolledBy offset: CGFloat = 0) {
-        let s = e.style, padding = s.padding, options = LoomSegmentOption.read(s.steps), face = Self.face(e, type)
-        let rect = CGRect(x: padding.leading, y: padding.top, width: max(0, e.frame.width - padding.horizontal), height: max(0, e.frame.height - padding.top - padding.bottom))
-        self.rect = rect
+        let s = e.style, options = LoomSegmentOption.read(s.steps), face = Self.face(e, type)
+        rect = CGRect(origin: .zero, size: e.layerFrame.size)
         labels = options.map { type.line($0.title, face, Ink(0, 0, 0)) }
         icons = options.map(\.icons)
         var shape = LoomSegmentsLayout()
-        shape.bounds = CGRect(origin: .zero, size: rect.size)
+        shape.bounds = rect
         shape.labelSizes = Self.sizes(labels, options)
         shape.compact = s.compact
         shape.overlapping = s.overlapping
         shape.elementRightToLeft = e.rightToLeft
         shape.fillsHeight = true
         self.shape = shape
-        slots = shape.slots(scrollOffset: offset).map { $0.offsetBy(dx: rect.minX, dy: rect.minY) }
+        slots = shape.slots(scrollOffset: offset)
         selected = LoomSegmentSelection.exactIndex(of: s.value, count: labels.count)
     }
 
@@ -121,8 +120,6 @@ struct SegmentsLayout {
     }
 
     func pill(at place: CGFloat) -> CGRect { shape.pillFrame(at: place, slots: slots) }
-
-    func inner(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - rect.minX, y: p.y - rect.minY) }
 
     func index(at p: CGPoint) -> Int? {
         guard rect.contains(p), let last = slots.last else { return nil }
@@ -168,14 +165,15 @@ extension Painter {
     func holdTitles(_ e: Element, at p: CGPoint) {
         let layout = segmentsLayout(e)
         guard layout.index(at: p) != nil else { return }
-        strip(e).press(at: layout.inner(p), time: clock.now)
+        strip(e).press(at: p, time: clock.now)
         loom_host_redraw()
     }
 
     func dragTitles(_ e: Element, to p: CGPoint) {
         let strip = strip(e)
         guard strip.isHeld else { return }
-        strip.drag(to: segmentsLayout(e).inner(p), time: clock.now)
+        _ = segmentsLayout(e)
+        strip.drag(to: p, time: clock.now)
         loom_host_redraw()
     }
 
@@ -187,8 +185,7 @@ extension Painter {
             strip.cancel(at: clock.now)
             return nil
         }
-        let padding = e.style.padding
-        return strip.release(at: CGPoint(x: p.x - padding.leading, y: p.y - padding.top), time: clock.now)
+        return strip.release(at: p, time: clock.now)
     }
 
     func scrollTitles(_ e: Element, to offset: CGFloat) {
@@ -213,8 +210,7 @@ extension Painter {
         for (index, (label, slot)) in zip(layout.labels, layout.slots).enumerated() {
             let shape = layout.shape, size = shape.labelSizes[index]
             let frame = shape.labelFrame(size: size, slot: slot, scale: scale), text = shape.textFrame(size: label.size, label: size, scale: scale)
-            let top = layout.rect.minY + frame.minY
-            c.text(label, x: Double(frame.minX + text.minX), y: Double(top + text.minY), width: Double(text.width), align: .start, tint: ink)
+            c.text(label, x: Double(frame.minX + text.minX), y: Double(frame.minY + text.minY), width: Double(text.width), align: .start, tint: ink)
             let (poses, moves) = strip.icons[index].poses(at: clock.now, isReady: { !images.loading($0) }) {
                 shape.iconFrame(at: $0, textWidth: label.size.width, label: size, scale: scale)
             }
@@ -222,7 +218,7 @@ extension Painter {
             for pose in poses where pose.opacity > 0 {
                 var c = c
                 c.alpha *= pose.opacity
-                draw(pose.name, c, pose.frame.offsetBy(dx: frame.minX, dy: top), Radii(), mode: "fit", current: ink, tint: nil)
+                draw(pose.name, c, pose.frame.offsetBy(dx: frame.minX, dy: frame.minY), Radii(), mode: "fit", current: ink, tint: nil)
             }
         }
     }

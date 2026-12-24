@@ -72,6 +72,26 @@ final class SwipeTests: XCTestCase {
 
     private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
 
+    #if os(Linux) || os(Windows)
+    func testAHostSeesClosesAndForbidsAnOpenRow() throws {
+        let screen = try list()
+        XCTAssertFalse(screen.holdsSwipedRow)
+        swipe(screen, by: -160)
+        XCTAssertTrue(screen.holdsSwipedRow && left(screen) == 0 && edge(screen) < 299)
+        screen.closeSwipedRow()
+        pass(screen, 2)
+        XCTAssertFalse(screen.holdsSwipedRow)
+        XCTAssertEqual(edge(screen), 299)
+        var asked: [CGFloat] = []
+        screen.allowsSwipe = { asked.append($0); return $0 > 0 }
+        swipe(screen, by: -160, lift: false)
+        XCTAssertFalse(screen.holdsSwipedRow)
+        swipe(screen, by: 160)
+        XCTAssertTrue(screen.holdsSwipedRow)
+        XCTAssertEqual(Set(asked), [-1, 1])
+    }
+    #endif
+
     func testTheWheelFindsTheScrollViewUncoveredWhenASwipeClosesImmediately() throws {
         let screen = try open("""
         VStack(spacing: 0) {

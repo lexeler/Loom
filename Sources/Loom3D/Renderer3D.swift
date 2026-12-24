@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomModelPayload
 import LoomUI
 import LoomSIMD
 
@@ -105,6 +106,24 @@ struct Instance3D {
     var boneCount: UInt32 = 0
 }
 
+struct ModelSurface3D {
+    var glow = F4.zero
+    var mode = F4(-1, 0, 0, 0)
+
+    enum Part { case plain, solid, clear }
+
+    init(_ material: ModelMaterial3D, _ part: Part = .solid) {
+        glow = F4(material.emission.color, 0)
+        mode.z = material.emission.texture >= 0 ? 1 : 0
+        guard part != .plain else { return }
+        switch material.coverage {
+        case .opaque: break
+        case let .mask(cutoff): mode.x = cutoff - 0.001
+        case .blend: if part == .solid { mode.x = 0.999 } else { mode.y = 1 }
+        }
+    }
+}
+
 struct PanelDraw {
     var instance: Instance3D
     var texture: MTLTexture
@@ -162,6 +181,7 @@ struct GlyphResources {
 struct GlyphPipelineSet {
     let main: MTLRenderPipelineState
     let model: MTLRenderPipelineState?
+    let modelBlend: MTLRenderPipelineState?
     let terrain: MTLRenderPipelineState?
     let grass: MTLRenderPipelineState?
 }
@@ -269,13 +289,38 @@ final class Metal3D {
         d.rasterSampleCount = Metal3D.sampleCount
         return try? device.makeRenderPipelineState(descriptor: d)
     }()
-    lazy var modelMain: MTLRenderPipelineState? = {
+    lazy var modelMain = modelPipeline("loom3dModelFragment")
+    lazy var modelCut = modelPipeline("loom3dModelFragmentCut")
+    lazy var modelBlend = modelPipeline("loom3dModelFragmentCut", blend: true)
+    private func modelPipeline(_ fragment: String, blend: Bool = false) -> MTLRenderPipelineState? {
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: "loom3dModelVertex")
-        d.fragmentFunction = library.makeFunction(name: "loom3dModelFragment")
+        d.fragmentFunction = library.makeFunction(name: fragment)
         d.colorAttachments[0].pixelFormat = .bgra8Unorm
+        if blend { Metal3D.blend(d) }
         d.depthAttachmentPixelFormat = .depth32Float
         d.rasterSampleCount = Metal3D.sampleCount
+        return try? device.makeRenderPipelineState(descriptor: d)
+    }
+    static func blend(_ d: MTLRenderPipelineDescriptor) {
+        d.colorAttachments[0].isBlendingEnabled = true
+        d.colorAttachments[0].sourceRGBBlendFactor = .one
+        d.colorAttachments[0].sourceAlphaBlendFactor = .one
+        d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+    }
+    lazy var depthRead: MTLDepthStencilState? = {
+        let d = MTLDepthStencilDescriptor()
+        d.depthCompareFunction = .lessEqual
+        d.isDepthWriteEnabled = false
+        return device.makeDepthStencilState(descriptor: d)
+    }()
+    lazy var modelShadowCutout: MTLRenderPipelineState? = {
+        guard let v = library.makeFunction(name: "loom3dModelShadowVertexCutout"), let f = library.makeFunction(name: "loom3dModelShadowFragmentCutout") else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = v
+        d.fragmentFunction = f
+        d.depthAttachmentPixelFormat = .depth32Float
         return try? device.makeRenderPipelineState(descriptor: d)
     }()
     lazy var modelShadow: MTLRenderPipelineState? = {
@@ -415,18 +460,20 @@ final class Metal3D {
             d.depthAttachmentPixelFormat = .depth32Float
             return try? device.makeRenderPipelineState(descriptor: d)
         }
-        func make(_ vertex: String, _ fragment: String, gbuffer: Bool = false) -> MTLRenderPipelineState? {
+        func make(_ vertex: String, _ fragment: String, gbuffer: Bool = false, blend: Bool = false) -> MTLRenderPipelineState? {
             guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { return nil }
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = v
             d.fragmentFunction = f
             d.colorAttachments[0].pixelFormat = .bgra8Unorm
             if gbuffer { d.colorAttachments[1].pixelFormat = .rgba8Unorm } else { d.rasterSampleCount = Metal3D.sampleCount }
+            if blend { Metal3D.blend(d) }
             d.depthAttachmentPixelFormat = .depth32Float
             return try? device.makeRenderPipelineState(descriptor: d)
         }
         let pipelines = make("loom3dVertexGlyph", "loom3dFragmentGlyph").map {
             GlyphPipelineSet(main: $0, model: make("loom3dModelVertexGlyph", "loom3dModelFragmentGlyph"),
+                             modelBlend: make("loom3dModelVertexGlyph", "loom3dModelFragmentGlyph", blend: true),
                              terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentGlyph"), grass: make("loom3dGrassVertex", "loom3dGrassFragment"))
         }
         if pipelines == nil { NSLog("Loom3D: the glyph material shaders don't compile, so glyph materials draw as lambert") }
@@ -465,6 +512,27 @@ final class Metal3D {
         d.tAddressMode = .repeat
         return device.makeSamplerState(descriptor: d)
     }()
+    private var modelSamplers: [UInt32: MTLSamplerState] = [:]
+    func modelSampler(_ wrap: ModelPreviewPayload.Wrap) -> MTLSamplerState? {
+        guard wrap != .init() else { return repeatSampler }
+        let key = wrap.u.rawValue | wrap.v.rawValue << 2
+        if let known = modelSamplers[key] { return known }
+        func mode(_ mode: ModelPreviewPayload.Wrap.Mode) -> MTLSamplerAddressMode {
+            switch mode {
+            case .repeat: return .repeat
+            case .clamp: return .clampToEdge
+            case .mirror: return .mirrorRepeat
+            }
+        }
+        let d = MTLSamplerDescriptor()
+        d.minFilter = .linear
+        d.magFilter = .linear
+        d.sAddressMode = mode(wrap.u)
+        d.tAddressMode = mode(wrap.v)
+        let made = device.makeSamplerState(descriptor: d)
+        modelSamplers[key] = made
+        return made
+    }
     lazy var whiteTexture: MTLTexture? = {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         d.usage = .shaderRead
@@ -1647,6 +1715,7 @@ final class Metal3D {
         o.normal = float3x3(c0, c1, c2) * (ln / s2);
         o.color = unpack_unorm4x8_to_float(i.color);
         o.lightPos = u.lightViewProj * w;
+        if (v.pad.y != 0u) { o.color *= unpack_unorm4x8_to_float(~v.pad.y); }
         o.params = i.params;
         o.uv = float2(v.posU.w, 1.0 - v.normV.w);
         o.axisX = float3(0.0); o.axisY = float3(0.0); o.axisZ = float3(0.0); o.centre = float3(0.0); o.bevel = float4(0.0); o.shade = 1.0;
@@ -1675,14 +1744,42 @@ final class Metal3D {
         return o;
     }
 
+    struct ModelSurf { float4 glow; float4 mode; };
+
+    static float loom3dModelAlpha(float alpha, bool textured, float2 uv, constant ModelSurf &surf, texture2d<float> albedo, sampler ms) {
+        alpha = textured ? alpha * albedo.sample(ms, uv).a : alpha;
+        if (surf.mode.x > -0.5 && alpha < surf.mode.x) { discard_fragment(); }
+        if (surf.mode.y > 0.0 && alpha >= 0.999) { discard_fragment(); }
+        return surf.mode.y > 0.0 ? alpha : 1.0;
+    }
+
+    static float3 loom3dModelBase(float3 base, bool textured, float2 uv, constant ModelSurf &surf, texture2d<float> albedo, sampler ms) {
+        if (!textured) { return base; }
+        float4 t = albedo.sample(ms, uv);
+        if (surf.mode.x < -0.5 && surf.mode.y <= 0.0) { return base * t.rgb; }
+        return t.a > 0.0 ? base * t.rgb / t.a : float3(0.0);
+    }
+
+    static float3 loom3dModelGlow(float3 world, float2 uv, constant ModelSurf &surf, constant U &u, texture2d<float> glow, sampler gw) {
+        float3 light = surf.glow.rgb;
+        if (surf.mode.z > 0.0) { light *= glow.sample(gw, uv).rgb; }
+        light *= 1.0 - loom3dFogFactor(world, u);
+        if (u.weather.x > 0.0) { light *= 1.0 - u.weather.x * 0.4 * exp(-max(world.y, 0.0) * 1.2); }
+        return light;
+    }
+
     fragment float4 loom3dModelFragmentGlyph(VOG in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
-            constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], texture2d_array<float> extra [[texture(3)]], sampler gs [[sampler(2)]]) {
+            constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], texture2d_array<float> extra [[texture(3)]], sampler gs [[sampler(2)]],
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
+        bool textured = (in.params & 16u) != 0u, glyph = (in.params & 3u) == 3u;
+        if (glyph && surf.mode.y > 0.0) { discard_fragment(); }
+        float alpha = glyph ? 1.0 : loom3dModelAlpha(in.color.a, textured, in.uv, surf, albedo, ms);
         float3 base = in.color.rgb;
-        if ((in.params & 16u) != 0u) { base *= albedo.sample(ms, in.uv).rgb; }
+        if (glyph) { if (textured) { base *= albedo.sample(ms, in.uv).rgb; } }
+        else { base = loom3dModelBase(base, textured, in.uv, surf, albedo, ms); }
         float ink = 0.0;
         float3 stroke = base;
         GlyphMat g = glyphs[(in.params >> 8) & 127u];
-        bool glyph = (in.params & 3u) == 3u;
         if (glyph) {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, extra, gs, shadowMap, ss), 1.0); }
             if (in.card != 0u) {
@@ -1699,8 +1796,9 @@ final class Metal3D {
         VO v = loom3dFromGlyph(in);
         v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
         float3 lit = loom3dShade(v, base, 1.0, u, shadowMap, ss);
-        if (glyph) { lit = loom3dWetSheen(lit, in.world, v.normal, u); }
-        return float4(glyph ? loom3dInkFloor(lit, stroke, ink, g, in.world, u) : lit, 1.0);
+        if (glyph) { lit = loom3dInkFloor(loom3dWetSheen(lit, in.world, v.normal, u), stroke, ink, g, in.world, u); }
+        else { lit += loom3dModelGlow(in.world, in.uv, surf, u, glow, gw); }
+        return float4(saturate(lit) * alpha, alpha);
     }
 
     static float4 loom3dShadowCard(ModelV v, Inst i, constant U &u, float4 w) {
@@ -1713,16 +1811,33 @@ final class Metal3D {
         return float4(w.xyz + right * off.x + up * off.y, w.w);
     }
 
-    vertex float4 loom3dModelShadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
-        Inst i = inst[iid];
+    static float4 loom3dModelShadowPlace(ModelV v, Inst i, constant U &u, const device float4x4 *bones) {
         if ((i.params & 4u) == 0u || (i.params & 64u) != 0u) { return float4(0.0, 0.0, -2.0, 1.0); }
-        ModelV v = verts[vid];
         float3 lp = v.posU.xyz;
         if (i.boneCount > 0u) {
             float4x4 s = loom3dSkinMatrix(v, i, bones);
             lp = (s * float4(lp, 1.0)).xyz;
         }
         return u.lightViewProj * loom3dShadowCard(v, i, u, i.m * float4(lp, 1.0));
+    }
+
+    vertex float4 loom3dModelShadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
+        return loom3dModelShadowPlace(verts[vid], inst[iid], u, bones);
+    }
+
+    struct SCO { float4 position [[position]]; float2 uv; float alpha; uint params [[flat]]; };
+
+    vertex SCO loom3dModelShadowVertexCutout(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
+        SCO o;
+        o.position = loom3dModelShadowPlace(verts[vid], inst[iid], u, bones);
+        o.uv = float2(verts[vid].posU.w, 1.0 - verts[vid].normV.w);
+        o.alpha = unpack_unorm4x8_to_float(inst[iid].color).a * unpack_unorm4x8_to_float(~verts[vid].pad.y).a;
+        o.params = inst[iid].params;
+        return o;
+    }
+
+    fragment void loom3dModelShadowFragmentCutout(SCO in [[stage_in]], constant ModelSurf &surf [[buffer(4)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]]) {
+        loom3dModelAlpha(in.alpha, (in.params & 16u) != 0u, in.uv, surf, albedo, ms);
     }
 
     struct SGO { float4 position [[position]]; float3 local; float3 localNormal; uint params [[flat]]; uint card [[flat]]; };
@@ -1769,25 +1884,32 @@ final class Metal3D {
         if (ink < g.extra.x) { discard_fragment(); }
     }
 
-    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms);
+    template <bool cuts>
+    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw);
 
-    fragment float4 loom3dModelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]]) {
-        return loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms);
+    fragment float4 loom3dModelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
+        return loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
     }
 
-    fragment GOut loom3dModelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]]) {
+    fragment float4 loom3dModelFragmentCut(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
+        return loom3dModelColor<true>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+    }
+
+    fragment GOut loom3dModelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
         GOut o;
-        o.color = loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms);
+        o.color = loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
         o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
         return o;
     }
 
-    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms) {
-        float3 base = in.color.rgb;
-        if ((in.params & 16u) != 0u) {
-            float4 t = albedo.sample(ms, in.uv);
-            base *= t.rgb;
-        }
+    template <bool cuts>
+    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw) {
+        bool textured = (in.params & 16u) != 0u;
+        float alpha = cuts ? loom3dModelAlpha(in.color.a, textured, in.uv, surf, albedo, ms) : 1.0;
+        float3 base = loom3dModelBase(in.color.rgb, textured, in.uv, surf, albedo, ms);
         VO v;
         v.position = in.position;
         v.world = in.world;
@@ -1795,7 +1917,8 @@ final class Metal3D {
         v.color = in.color;
         v.lightPos = in.lightPos;
         v.params = in.params;
-        return float4(loom3dShade(v, base, 1.0, u, shadowMap, ss), 1.0);
+        float3 lit = loom3dShade(v, base, 1.0, u, shadowMap, ss) + loom3dModelGlow(in.world, in.uv, surf, u, glow, gw);
+        return float4(saturate(lit) * alpha, alpha);
     }
     """
 }
@@ -2025,12 +2148,26 @@ final class TiltShiftPass {
 private struct ModelBatch {
     let submesh: ModelSubmesh3D
     let texture: ModelTexture3D?
+    let glow: ModelTexture3D?
     let material: ModelMaterial3D
     var indexStart = 0
     var indexCount = -1
     var doubleSided: Bool { material.isDoubleSided }
+    var blends: Bool { material.coverage == .blend }
     var start = 0
     var count = 0
+
+    init(_ asset: Model3DAsset, _ submesh: ModelSubmesh3D, _ material: ModelMaterial3D, indexStart: Int = 0, indexCount: Int = -1) {
+        func texture(_ index: Int) -> ModelTexture3D? { asset.textures.indices.contains(index) ? asset.textures[index] : nil }
+        (self.submesh, self.material, self.indexStart, self.indexCount) = (submesh, material, indexStart, indexCount)
+        (self.texture, glow) = (texture(material.textureIndex), texture(Int(material.emission.texture)))
+    }
+}
+
+private struct ModelBlend {
+    let batch: Int
+    let instance: Int
+    let distance: Float
 }
 
 private struct ModelAssetDraw {
@@ -2456,14 +2593,12 @@ final class SceneRenderer {
                         for piece in part.pieces where piece.submesh < asset.submeshes.count {
                             let sub = asset.submeshes[piece.submesh]
                             let mat = asset.material(at: sub.materialIndex)
-                            let tex = asset.textures.indices.contains(mat.textureIndex) ? asset.textures[mat.textureIndex] : nil
-                            modelBatches.append(ModelBatch(submesh: sub, texture: tex, material: mat, indexStart: piece.indexStart, indexCount: piece.indexCount))
+                            modelBatches.append(ModelBatch(asset, sub, mat, indexStart: piece.indexStart, indexCount: piece.indexCount))
                         }
                     } else {
                         for sub in asset.submeshes {
                             let mat = asset.material(at: sub.materialIndex)
-                            let tex = asset.textures.indices.contains(mat.textureIndex) ? asset.textures[mat.textureIndex] : nil
-                            modelBatches.append(ModelBatch(submesh: sub, texture: tex, material: mat))
+                            modelBatches.append(ModelBatch(asset, sub, mat))
                         }
                     }
                     modelAssetDraws.append(ModelAssetDraw(batches: start..<modelBatches.count))
@@ -2634,8 +2769,20 @@ final class SceneRenderer {
                 if placedModels > 0, let mShadow = (modelGlyphs ? cutout?.shadowCutoutModel : nil) ?? metal.modelShadow {
                     enc.setRenderPipelineState(mShadow)
                     enc.setVertexBuffer(boneBuffer ?? buffer, offset: 0, index: 3)
+                    var cuts = false
                     for b in modelBatches where b.count > 0 {
                         guard let g = metal.gpu(b.submesh) else { continue }
+                        var surface = ModelSurface3D(b.material, asciiRenderer != nil || modelGlyphs ? .plain : .solid)
+                        let cut = surface.mode.x > -0.5 ? metal.modelShadowCutout : nil
+                        if cuts != (cut != nil) {
+                            cuts = cut != nil
+                            enc.setRenderPipelineState(cut ?? mShadow)
+                        }
+                        if cuts {
+                            enc.setFragmentBytes(&surface, length: MemoryLayout<ModelSurface3D>.stride, index: 4)
+                            enc.setFragmentTexture(b.texture.flatMap { metal.gpu($0) } ?? metal.whiteTexture, index: 1)
+                            enc.setFragmentSamplerState(metal.modelSampler(b.material.wrap), index: 1)
+                        }
                         enc.setCullMode(b.doubleSided || b.submesh.hasCards ? .none : .back)
                         enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                         enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
@@ -2732,7 +2879,7 @@ final class SceneRenderer {
                     calls += 1
                 }
             }
-            if placedModels > 0, let mMain = (modelGlyphs && atlas != nil ? glyphSet?.model : nil) ?? pipes.map({ $0.model }) ?? metal.modelMain, let sampler = metal.repeatSampler {
+            if placedModels > 0, let mMain = (modelGlyphs && atlas != nil ? glyphSet?.model : nil) ?? pipes.map({ $0.model }) ?? metal.modelMain, metal.repeatSampler != nil {
                 enc.setRenderPipelineState(mMain)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setFrontFacing(.counterClockwise)
@@ -2741,17 +2888,47 @@ final class SceneRenderer {
                 enc.setFragmentBuffer(buffer, offset: 0, index: 0)
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
-                enc.setFragmentSamplerState(sampler, index: 1)
-                let fallbackTex = metal.whiteTexture
-                for b in modelBatches where b.count > 0 {
-                    guard let g = metal.gpu(b.submesh) else { continue }
-                    enc.setCullMode(b.doubleSided || b.submesh.hasCards ? .none : .back)
+                let fallbackTex = metal.whiteTexture, cut = mMain === metal.modelMain ? metal.modelCut : nil
+                var cuts = false
+                func draw(_ b: ModelBatch, _ part: ModelSurface3D.Part, _ culls: [MTLCullMode], from start: Int, count: Int) {
+                    guard let g = metal.gpu(b.submesh) else { return }
+                    var surface = ModelSurface3D(b.material, part)
+                    if part != .clear, let cut, cuts != (surface.mode.x > -0.5) {
+                        cuts.toggle()
+                        enc.setRenderPipelineState(cuts ? cut : mMain)
+                    }
+                    enc.setFragmentBytes(&surface, length: MemoryLayout<ModelSurface3D>.stride, index: 4)
                     enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
-                    enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
-                    let tex = b.texture.flatMap { metal.gpu($0) } ?? fallbackTex
-                    enc.setFragmentTexture(tex, index: 1)
-                    enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: b.count)
-                    calls += 1
+                    enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + start * SceneRenderer.instanceStride, index: 1)
+                    enc.setFragmentTexture(b.texture.flatMap { metal.gpu($0) } ?? fallbackTex, index: 1)
+                    enc.setFragmentTexture(b.glow.flatMap { metal.gpu($0) } ?? fallbackTex, index: 4)
+                    enc.setFragmentSamplerState(metal.modelSampler(b.material.wrap), index: 1)
+                    enc.setFragmentSamplerState(metal.modelSampler(b.material.emission.wrap), index: 3)
+                    for cull in culls {
+                        enc.setCullMode(cull)
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: count)
+                        calls += 1
+                    }
+                }
+                let blend = pipes != nil ? nil : (modelGlyphs && atlas != nil ? glyphSet?.modelBlend : nil) ?? metal.modelBlend
+                var blended: [ModelBlend] = []
+                for (i, b) in modelBatches.enumerated() where b.count > 0 {
+                    draw(b, blend == nil ? .plain : .solid, [b.doubleSided || b.submesh.hasCards ? .none : .back], from: b.start, count: b.count)
+                    guard b.blends, blend != nil else { continue }
+                    let middle = F4((b.submesh.lo + b.submesh.hi) / 2, 1)
+                    for k in b.start..<b.start + b.count {
+                        let offset = out[k].m * middle - F4(uniforms.camPos.x, uniforms.camPos.y, uniforms.camPos.z, 1)
+                        blended.append(ModelBlend(batch: i, instance: k, distance: offset.x * offset.x + offset.y * offset.y + offset.z * offset.z))
+                    }
+                }
+                if let blend, let depth = metal.depthRead, !blended.isEmpty {
+                    enc.setRenderPipelineState(blend)
+                    enc.setDepthStencilState(depth)
+                    for item in blended.sorted(by: { ($0.distance, $1.batch, $1.instance) > ($1.distance, $0.batch, $0.instance) }) {
+                        let b = modelBatches[item.batch]
+                        draw(b, .clear, b.doubleSided || b.submesh.hasCards ? [.front, .back] : [.back], from: item.instance, count: 1)
+                    }
+                    enc.setDepthStencilState(metal.depthLess)
                 }
             }
             if !dustCards.isEmpty, atlas != nil, let dustPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {

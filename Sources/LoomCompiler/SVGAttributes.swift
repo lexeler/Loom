@@ -27,6 +27,10 @@ struct SVGAttributes {
     var others: [String: String] = [:]
 
     var count: Int { values.count + others.count }
+    var steps: Int {
+        let bytes = values.reduce(others.reduce(0) { $0 + 1 + $1.key.utf8.count + $1.value.utf8.count }) { $0 + 1 + $1.value.utf8.count }
+        return 1 + (bytes + (self[.style]?.utf8.count ?? 0)) >> 2
+    }
 
     subscript(name: SVGName) -> String? {
         get { present >> name.rawValue & 1 == 0 ? nil : values.first { $0.name == name }?.value }

@@ -9,13 +9,18 @@ public struct SVGError: Error, CustomStringConvertible {
 
 public enum LoomSVG {
     public static func compile(_ source: String, limits: VectorLimits = .app) throws -> (vector: LoomVector, warnings: [String]) {
+        var steps = 0
+        return try compile(source, limits: limits, steps: &steps)
+    }
+
+    static func compile(_ source: String, limits: VectorLimits, steps: inout Int) throws -> (vector: LoomVector, warnings: [String]) {
         let bytes = Array(source.utf8)
         guard bytes.count <= limits.maxSourceBytes else { throw SVGError(message: "document is larger than \(limits.maxSourceBytes) bytes") }
-        let builder = try build(bytes, limits, expandsPaints: true)
+        let builder = try build(bytes, limits, expandsPaints: true, steps: &steps)
         return (LoomVector(builder.c), builder.warnings)
     }
 
-    private static func build(_ bytes: [UInt8], _ limits: VectorLimits, expandsPaints: Bool) throws -> SVGBuilder {
+    private static func build(_ bytes: [UInt8], _ limits: VectorLimits, expandsPaints: Bool, steps: inout Int) throws -> SVGBuilder {
         var reader = XMLReader(bytes: bytes, maxElements: limits.maxNodes * 4 + 64, maxDepth: limits.maxDepth + 16, maxBytes: limits.maxSourceBytes)
         let root = try reader.parse()
         guard root.name == "svg" else { throw SVGError(message: "the root element is <\(root.name)>, not <svg>") }
@@ -23,11 +28,14 @@ public enum LoomSVG {
         builder.expandsPaints = expandsPaints
         do {
             try builder.build(root)
+            try builder.checkSteps()
             if let problem = builder.c.validate(limits) { throw SVGError(message: problem) }
         } catch {
-            guard builder.hasExpandedPaints else { throw error }
-            return try build(bytes, limits, expandsPaints: false)
+            guard builder.hasExpandedPaints, builder.steps <= CompileWork.limit else { throw error }
+            steps += builder.work + (reader.expandedBytes + bytes.count) >> 2
+            return try build(bytes, limits, expandsPaints: false, steps: &steps)
         }
+        steps += builder.work + reader.expandedBytes >> 2
         builder.warnAboutMissingSize()
         return builder
     }
@@ -70,7 +78,7 @@ struct XMLReader {
     var i = 0
     var elements = 0
     private var entities: [String: [UInt8]] = [:]
-    private var expandedBytes = 0
+    private(set) var expandedBytes = 0
     private var entityDepth = 0
 
     init(bytes: [UInt8], maxElements: Int, maxDepth: Int, maxBytes: Int) {
@@ -532,6 +540,7 @@ struct SVGBuilder {
     var budget: Int
     let visitLimit: Int
     var visitBudget: Int
+    var steps = 0
 
     init(limits: VectorLimits) {
         self.limits = limits
@@ -560,17 +569,19 @@ struct SVGBuilder {
         read(root)
         for message in sheet.warnings { warn(message) }
         try sheet.apply(to: root)
+        steps += sheet.steps + sheet.copied >> 2
     }
 
     mutating func build(_ root: XMLElement) throws {
         collectIds(root)
         try applyStyleSheets(root)
-        if let raw = props(root)[.fontSize], let size = SVGBuilder.resolveFontSize(raw, parent: fontSize) {
+        let own = props(root)
+        if let raw = own[.fontSize], let size = SVGBuilder.resolveFontSize(raw, parent: fontSize) {
             (fontSize, rootFontSize) = (size, size)
         }
         let box = SVGBuilder.numbers(root.attrs[.viewBox] ?? "")
-        let w = rootLength(root, .width)
-        let h = rootLength(root, .height)
+        let w = rootLength(root, own, .width)
+        let h = rootLength(root, own, .height)
         var vb: [Double]
         if box.count == 4, box[2] > 0, box[3] > 0 {
             vb = box
@@ -596,8 +607,8 @@ struct SVGBuilder {
         warn("without a viewBox the size is \(Int(width)) x \(Int(height)), and the drawing reaches outside")
     }
 
-    mutating func rootLength(_ root: XMLElement, _ name: SVGName) -> Double? {
-        let styled = props(root)[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
+    func rootLength(_ root: XMLElement, _ own: SVGAttributes, _ name: SVGName) -> Double? {
+        let styled = own[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
         return styled ?? root.attrs[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
     }
 
@@ -606,6 +617,7 @@ struct SVGBuilder {
     }
 
     mutating func props(_ e: XMLElement) -> SVGAttributes {
+        steps += e.attrs.steps
         guard let style = e.attrs[.style], !style.isEmpty else { return e.attrs }
         var out = e.attrs
         var important: Set<String> = []
@@ -1219,7 +1231,15 @@ struct SVGBuilder {
 
     mutating func spendVisit(_ count: Int = 1) throws {
         visitBudget -= count
+        steps += count
         guard visitBudget >= 0 else { throw SVGError(message: "more than \(visitLimit) expanded elements") }
+        try checkSteps()
+    }
+
+    var work: Int { steps + c.points.count + c.nodes.count }
+
+    func checkSteps() throws {
+        guard steps <= CompileWork.limit else { throw SVGError(message: "more than \(CompileWork.limit) steps to read the attributes") }
     }
 
     static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "filter", "marker", "mask", "pattern", "symbol", "stop", "style"]
@@ -1614,6 +1634,7 @@ struct SVGBuilder {
         g.userSpace = attr(.gradientUnits) == "userSpaceOnUse"
         let key = paintKey(e, userSpace: g.userSpace)
         if let i = gradientIndex[key] { return i >= 0 ? .gradient(i) : .none }
+        steps += links.reduce(0) { $0 + $1.attrs.steps }
         switch attr(.spreadMethod) {
         case "reflect": g.spread = 1
         case "repeat": g.spread = 2

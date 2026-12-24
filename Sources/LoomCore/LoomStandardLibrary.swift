@@ -730,19 +730,21 @@ public enum LoomStandardLibrary {
                 emit(.null)
                 return {}
             }
-            emit(reader.loomThemeKey)
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomThemeKey)
             }
+            emit(reader.loomThemeKey)
+            return cancel
         }
         l.implementSource("theme.scale") { _, call, emit in
             guard let reader = call.renderer as? LoomThemeReader else { return {} }
-            emit(reader.loomBackingScale)
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomBackingScale)
             }
+            emit(reader.loomBackingScale)
+            return cancel
         }
         l.implementSource("theme.components") { args, call, emit in
             let color = args.first ?? .null
@@ -750,11 +752,12 @@ public enum LoomStandardLibrary {
                 emit(.null)
                 return {}
             }
-            emit(reader.loomColorComponents(color))
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomColorComponents(color))
             }
+            emit(reader.loomColorComponents(color))
+            return cancel
         }
         l.implementSource("motion.reduced") { _, _, emit in
             emit(.bool(reduceMotion))

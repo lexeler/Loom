@@ -73,6 +73,7 @@ final class Transitions {
     private var removals: [(root: Element, animation: Double)] = []
     private var animation = 0.0
     private var changed = false
+    var quiet = false
     private var time = 0.0
     private var screen: (size: CGSize, scale: CGFloat)?
 
@@ -99,8 +100,8 @@ final class Transitions {
         (self.root, self.time) = (root.link, time)
         screen = (size, scale)
         if !still { for removal in removals { leave(removal.root, animation: removal.animation) } }
-        if still || changed { scan(root, entering: !still, order: order) }
-        (removals, changed, animation) = ([], false, 0)
+        if still || changed { scan(root, entering: !still && !quiet, order: order) }
+        (removals, changed, animation, quiet) = ([], false, 0, false)
         if !moving.isEmpty { moving = moving.filter { $0.value.moves(at: time) } }
         leaving.removeAll { moving[ObjectIdentifier($0.element)] == nil }
         if !leaving.isEmpty || !before.isEmpty || !last.isEmpty { arrange(order) }

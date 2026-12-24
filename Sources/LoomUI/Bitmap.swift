@@ -191,7 +191,7 @@ public func displayIconImage(_ image: CGImage) -> CGImage {
     return context.makeImage() ?? image
 }
 
-private func convertedBitmap(_ image: CGImage, to space: CGColorSpace) -> CGContext? {
+func convertedBitmap(_ image: CGImage, to space: CGColorSpace) -> CGContext? {
     guard let bitmap = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.bytesPerRow, space: space, bitmapInfo: image.bitmapInfo.rawValue) else { return nil }
     bitmap.setBlendMode(.copy)
     bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))

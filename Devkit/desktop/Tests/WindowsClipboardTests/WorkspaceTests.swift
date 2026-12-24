@@ -54,6 +54,20 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(workspace.open(URL(string: "loom-unknown:value")!))
     }
 
+    func testTheRegistryKeepsWhatIsWritten() {
+        let registry = HostRegistry(), key = "Software\\Loom-" + UUID().uuidString, shell = key + "\\shell"
+        let command = #""C:\Телеграм 1\App.exe" -- "%1""#, variable = Array(#"%TEMP%\a.exe"#.utf16) + [0]
+        defer { XCTAssertEqual(RegDeleteTreeW(HKEY_CURRENT_USER, Array(key.utf16) + [0]), ERROR_SUCCESS) }
+        XCTAssertNil(registry.string("", inUserKey: shell))
+        for (name, value) in ["": command, "URL Protocol": "", "long": String(repeating: "a", count: 5_000)] {
+            XCTAssertTrue(registry.setString(value, for: name, inUserKey: shell), name)
+        }
+        XCTAssertEqual(["", "URL Protocol", "long", "other"].map { registry.string($0, inUserKey: shell) }, [command, "", "", nil])
+        XCTAssertEqual(RegSetKeyValueW(HKEY_CURRENT_USER, Array(key.utf16) + [0], nil, DWORD(REG_EXPAND_SZ), variable, DWORD(variable.count * 2)), ERROR_SUCCESS)
+        XCTAssertEqual(registry.string("", inUserKey: key), #"%TEMP%\a.exe"#)
+        XCTAssertFalse(registry.hasPackageIdentity)
+    }
+
     func testTheDefaultBrowserIsOnlyKnownForWebLinks() {
         XCTAssertNotNil(workspace.urlForApplication(toOpen: URL(string: "https://telegram.org")!))
         XCTAssertNil(HostShell().defaultProgID(forURLScheme: "loom-unknown"))

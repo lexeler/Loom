@@ -166,6 +166,10 @@ final class GPUILayerState {
     }
 
     func read(in mirror: GPUIMirror, delay: Double = 0) {
+        if isAnimated, !isStale, shown !== layer, mirror.advance(shown, delay: delay) {
+            isRedrawn = true
+            return
+        }
         if isStale || delay != 0 { isRedrawn = true }
         if delay == 0, isStale ? refresh(in: mirror) : advance(in: mirror) { return }
         isRedrawn = true

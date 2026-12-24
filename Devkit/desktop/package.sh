@@ -20,12 +20,19 @@ if [[ "$name" == *.so && "$(getconf GNU_LIBC_VERSION | cut -d. -f2)" -ge 36 ]]; 
     swift+=(-Xswiftc -use-ld=lld -Xlinker -z -Xlinker pack-relative-relocs)
 fi
 
-library=$(
+build_library() (
     cd ../gpui
     cargo rustc --release --locked --lib --crate-type cdylib --features "$features" \
-        --message-format=json-render-diagnostics ${link[@]+"${link[@]}"} |
+        --message-format=json-render-diagnostics "$@" ${link[@]+"${link[@]}"} |
         python3 ../desktop/package-library.py "$name"
 )
+
+library=$(build_library)
+avx2=
+if [[ "$(uname -sm)" == "Linux x86_64" && "${LOOM_HOST_AVX2:-1}" != 0 ]]; then
+    avx2=$(RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=x86-64-v3" \
+        build_library --target x86_64-unknown-linux-gnu --target-dir "$library/x86-64-v3")
+fi
 if [[ "$name" == *.dll ]]; then
     library=$(cygpath -m "$library")
     cp "$library/loom_gpui.dll.lib" "$library/loom_gpui.lib"
@@ -39,8 +46,13 @@ products=$(swift build -c release --show-bin-path ${swift[@]+"${swift[@]}"} ${LO
 rm -rf "$out"
 mkdir -p "$out"
 cp "$library/$name" "$out/"
+if [[ -n "$avx2" ]]; then
+    mkdir -p "$out/glibc-hwcaps/x86-64-v3"
+    cp "$avx2/$name" "$out/glibc-hwcaps/x86-64-v3/"
+fi
 cp -R demo fixtures README.md "$out/"
 cp ../gpui/fonts/license.txt "$out/IBM-Plex-license.txt"
+cp ../gpui/unicode-license.txt "$out/Unicode-license.txt"
 for bundle in "$products"/Loom_*.bundle "$products"/Loom_*.resources; do
     [[ -e "$bundle" ]] && cp -R "$bundle" "$out/"
 done
@@ -60,6 +72,11 @@ if [[ "$name" == *.dll ]]; then
     fi
 else
     cp "$products/LoomDesktop" "$out/"
+    if [[ "$name" == *.so ]] && pkg-config --atleast-version=2.40 webkit2gtk-4.1; then
+        (root="$PWD/$out/webkit" && cd ../webkit && cargo install --path . --locked --no-track --root "$root")
+        mv "$out/webkit/bin/loom-webkit" "$out/"
+        rm -r "$out/webkit"
+    fi
     tar -czf "$out.tar.gz" -C dist LoomDesktop
 fi
 echo "$out"

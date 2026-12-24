@@ -536,6 +536,22 @@ final class SurfaceTests: XCTestCase {
         _ = window
     }
 
+    func testALeavingLayerGoesWhenAnInactiveWindowPausesItsParent() throws {
+        let (view, window) = try render("""
+        state shown = true
+        ZStack {
+            if shown { Circle().frame(width: 10, height: 10).transition("slideRight|slideLeft").animation(duration: 60, curve: "easeOut").id("d") }
+        }.frame(width: 40, height: 40).keyframes(scale: [1, 0.5], duration: 1, repeat: true)
+        """)
+        let dot = try layer(view, "d")
+        view.runtime.set("shown", .bool(false))
+        view.updateNow()
+        XCTAssertNotNil(dot.superlayer)
+        view.pausesWhenInactive = true
+        XCTAssertNil(dot.superlayer)
+        _ = window
+    }
+
     func testUntrustedKeyframesAreCapped() throws {
         let (view, window) = try render("""
         Rect().frame(width: 20, height: 20).keyframes(opacity: [0, 1], duration: 1000, repeat: true).id("k")

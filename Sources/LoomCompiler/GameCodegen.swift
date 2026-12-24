@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 import LoomGame
 import LoomTiledImport
+import LoomAsepriteImport
 
 extension Codegen {
     static let camera2DKinds: Set<String> = ["follow", "fixed"]
@@ -9,7 +10,7 @@ extension Codegen {
     static let tilemapViewLabels: Set<String> = ["draw", "collide", "layer", "collidesWith", "friction", "scale"]
     static let spriteViewLabels: Set<String> = ["clip", "flip", "speed", "playing", "scale"]
     static let pixelsLabels: Set<String> = ["palette", "size", "data"]
-    static let spritesheetLabels: Set<String> = ["image", "frame", "columns", "margin", "spacing", "clips"]
+    static let spritesheetLabels: Set<String> = ["aseprite", "image", "frame", "columns", "margin", "spacing", "clips"]
     static let spriteClipLabels: Set<String> = ["frames", "fps", "loop", "next", "events"]
     static let tilemapLabels: Set<String> = ["tiled", "tileset", "tile", "columns", "margin", "spacing", "legend", "collision", "triggers", "markers", "layers", "data", "collides"]
     static let tileCollisionNames: [String: LoomTileCollision] = ["solid": .solid, "oneWay": .oneWay, "slopeRight": .slopeRight, "slopeLeft": .slopeLeft, "none": .none]
@@ -155,6 +156,9 @@ extension Codegen {
     }
 
     mutating func spriteSheet(_ values: [String: Value], _ loc: Location) throws -> Value {
+        if let source = values["aseprite"]?.asString, !source.isEmpty {
+            return try spriteSheetFromAseprite(source, values, loc)
+        }
         guard let image = values["image"]?.asString, !image.isEmpty else { throw error("spritesheet image: names a pixels declaration or an image", loc) }
         guard let (fw, fh) = Codegen.size2(values["frame"], 16), fw >= 1, fh >= 1, fw <= 4096, fh <= 4096 else { throw error("spritesheet frame: is a size or [width, height]", loc) }
         let pixels = try pixelsValue(named: image, loc)
@@ -200,6 +204,54 @@ extension Codegen {
         if clips.isEmpty { clips = [LoomSpriteClip(name: "default", frames: [0], fps: 0)] }
         let sheet = LoomSpriteSheet(image: image, frameWidth: fw, frameHeight: fh, columns: columns, margin: margin, spacing: spacing, clips: clips)
         return LoomGameValues.spriteSheet(sheet, pixels: pixels)
+    }
+
+    mutating func spriteSheetFromAseprite(_ source: String, _ values: [String: Value], _ loc: Location) throws -> Value {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        guard lower.hasSuffix(".aseprite") || lower.hasSuffix(".ase") else {
+            throw error("spritesheet aseprite: is a path to a .ase/.aseprite file", loc)
+        }
+        guard let resolve = moduleResolver else {
+            throw error("spritesheet aseprite: \"\(source)\" needs a file resolver; pass the file or compile with modules", loc)
+        }
+        let module: LoomModuleSource
+        do {
+            module = try resolve(trimmed, sourceID)
+        } catch {
+            throw self.error("spritesheet aseprite: \(error)", loc)
+        }
+        let bytes = module.bytes ?? Array(module.text.utf8)
+        let document: LoomAsepriteDocument
+        do {
+            document = try LoomAseprite.parse(bytes)
+        } catch let e as LoomAsepriteError {
+            throw self.error("spritesheet aseprite: \(e.message)", loc)
+        }
+        let cell: (fw: Int, fh: Int)
+        if values["frame"] != nil {
+            guard let size = Codegen.size2(values["frame"], 0), size.0 >= 1, size.1 >= 1, size.0 <= 4096, size.1 <= 4096 else {
+                throw error("spritesheet frame: is a size or [width, height]", loc)
+            }
+            cell = size
+        } else {
+            cell = (document.width, document.height)
+        }
+        func inset(_ label: String) throws -> Int {
+            guard let value = values[label] else { return 0 }
+            guard let n = value.asInt, (0 ... 1024).contains(n) else { throw error("spritesheet \(label): is 0…1024 pixels", loc) }
+            return n
+        }
+        let margin = try inset("margin"), spacing = try inset("spacing")
+        let columns = values["columns"]?.asInt ?? max(1, Int((Double(document.frames.count)).squareRoot().rounded()))
+        guard (1 ... 4096).contains(columns) else { throw error("spritesheet columns: is 1…4096", loc) }
+        let build: LoomAsepriteSpriteBuild
+        do {
+            build = try document.makeSpriteSheet(named: trimmed, columns: columns, margin: margin, spacing: spacing, frameWidth: cell.fw, frameHeight: cell.fh)
+        } catch let e as LoomAsepriteError {
+            throw self.error("spritesheet aseprite: \(e.message)", loc)
+        }
+        return LoomGameValues.spriteSheet(build.sheet, pixels: LoomGameValues.pixels(build.art))
     }
 
     mutating func tiledText(_ source: String, _ loc: Location) throws -> String {

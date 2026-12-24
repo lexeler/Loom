@@ -1,19 +1,24 @@
 #![forbid(unsafe_code)]
 
+mod colors;
 mod frames;
 mod gif;
+mod large;
 mod process;
 mod sound;
 mod stickers;
 mod still;
 mod video;
+mod webp;
 
 pub use sound::{SOUND_RATE, decode_sound};
 pub use stickers::{STICKER_REST, loom_media_rest};
 
+use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
+use large::LargePhoto;
 use safer_ffi::{prelude::*, slice};
 use std::{
     cell::RefCell,
@@ -36,8 +41,17 @@ const MAX_FRAMES: usize = 600;
 const SECOND: u64 = 1_000_000;
 const MAX_DURATION: u64 = 300 * SECOND;
 
-fn read_bounded(mut input: impl Read, limit: usize) -> Option<Vec<u8>> {
+fn shown_for(delay: u64) -> u64 {
+    if delay < 11_000 { 100_000 } else { delay }
+}
+
+fn read_bounded(input: impl Read, limit: usize) -> Option<Vec<u8>> {
+    read_bounded_with_hint(input, limit, 0)
+}
+
+fn read_bounded_with_hint(mut input: impl Read, limit: usize, hint: usize) -> Option<Vec<u8>> {
     let mut data = Vec::new();
+    data.try_reserve_exact(hint.min(limit)).ok()?;
     input
         .by_ref()
         .take(limit as u64)
@@ -82,8 +96,10 @@ impl Size {
 enum Source {
     Pixels(Vec<u8>),
     Frames(Frames),
+    Gif(gif::Gif),
     Sticker(Arc<Composition>),
     Clip(video::Clip),
+    Packed(still::Packed),
 }
 
 fn premultiplied(pixel: [u8; 4]) -> [u8; 4] {
@@ -141,22 +157,25 @@ impl Media {
         limits.max_image_height = Some(MAX_EDGE);
         limits.max_alloc = Some(128 << 20);
         let format = image::guess_format(data).ok()?;
+        if format == ImageFormat::WebP
+            && let Some(animation) = webp::animation(data)
+        {
+            return Some(animation);
+        }
         match format {
             ImageFormat::Gif => gif::decode(data),
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
-                let mut decoder = reader.into_decoder().ok()?;
-                let (width, height) = decoder.dimensions();
-                let size = Size::new(width, height)?;
-                let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-                let opaque = match decoder.color_type() {
-                    ColorType::Rgb8 => still::opaque::<3>,
-                    ColorType::L8 => still::opaque::<1>,
-                    _ => return Self::blended(decoder, orientation),
-                };
-                let (size, pixels) = opaque(decoder, size, orientation)?;
-                Self::still(size, pixels)
+                let decoder = reader.into_decoder().ok().filter(|decoder| {
+                    let (width, height) = decoder.dimensions();
+                    Size::new(width, height).is_some()
+                });
+                match decoder {
+                    Some(decoder) => Self::photo(decoder),
+                    None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
+                    None => None,
+                }
             }
             _ => None,
         }
@@ -174,12 +193,34 @@ impl Media {
         })
     }
 
-    fn blended(decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+    fn photo(mut decoder: impl ImageDecoder) -> Option<Self> {
+        let (width, height) = decoder.dimensions();
+        let size = Size::new(width, height)?;
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let opaque = match decoder.color_type() {
+            ColorType::Rgb8 => still::opaque::<3>,
+            ColorType::L8 => still::opaque::<1>,
+            _ => return Self::blended(decoder, orientation),
+        };
+        let (size, source) = opaque(decoder, size, orientation)?;
+        Some(Self {
+            size,
+            starts: vec![0],
+            duration: 0,
+            source,
+        })
+    }
+
+    fn blended(mut decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+        let colors = Colors::of::<4>(&mut decoder);
         let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
         image.apply_orientation(orientation);
         let pixels = image.into_rgba8();
         let size = Size::new(pixels.width(), pixels.height())?;
         let mut pixels = pixels.into_raw();
+        if let Some(colors) = colors {
+            colors.apply::<4>(&mut pixels);
+        }
         premultiply(&mut pixels);
         Self::still(size, pixels)
     }
@@ -239,9 +280,11 @@ impl Media {
 
     fn duration_seconds(&self) -> f64 {
         match &self.source {
-            Source::Pixels(_) | Source::Frames(_) | Source::Clip(_) => {
-                self.duration as f64 / SECOND as f64
-            }
+            Source::Pixels(_)
+            | Source::Packed(_)
+            | Source::Frames(_)
+            | Source::Gif(_)
+            | Source::Clip(_) => self.duration as f64 / SECOND as f64,
             Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
         }
     }
@@ -272,7 +315,8 @@ impl Media {
         let pixels = match &self.source {
             Source::Clip(clip) => clip.take(index, &self.starts, size.bytes)?,
             Source::Frames(frames) => frames.take(index),
-            Source::Pixels(_) | Source::Sticker(_) => {
+            Source::Gif(gif) => gif.take(index)?,
+            Source::Pixels(_) | Source::Packed(_) | Source::Sticker(_) => {
                 let mut pixels = vec![0; size.bytes];
                 self.draw(index, size, &mut pixels)?;
                 pixels
@@ -292,7 +336,9 @@ impl Media {
     fn draw(&self, index: usize, size: Size, out: &mut [u8]) -> Option<()> {
         match &self.source {
             Source::Pixels(pixels) => out.copy_from_slice(pixels),
+            Source::Packed(packed) => packed.copy_to(out),
             Source::Frames(frames) => frames.render(index, out),
+            Source::Gif(gif) => gif.render(index, out)?,
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
             Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }
@@ -350,7 +396,8 @@ pub fn loom_media_open_path(utf8: slice::Ref<'_, u8>) -> u64 {
         if !meta.is_file() || meta.len() > MAX_INPUT as u64 {
             return None;
         }
-        Media::open(&read_bounded(file, MAX_INPUT)?)
+        let data = read_bounded_with_hint(file, MAX_INPUT, meta.len() as usize)?;
+        Media::open(&data)
     })
 }
 
@@ -439,27 +486,30 @@ pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
     get(id)?.index(seconds)
 }
 
-pub fn loom_media_take_still(id: u64) -> Option<(u32, u32, Vec<u8>)> {
+pub fn loom_media_take_still(id: u64, side: u32) -> Option<(u32, u32, Vec<u8>)> {
     let mut registry = REGISTRY.lock().ok()?;
     let still = registry
         .items
         .get(&id)
-        .is_some_and(|m| matches!(m.source, Source::Pixels(_)));
+        .is_some_and(|m| matches!(m.source, Source::Pixels(_) | Source::Packed(_)));
     if !still {
         return None;
     }
     let media = registry.items.remove(&id)?;
     drop(registry);
     let Size { width, height, .. } = media.size;
-    let pixels = match Arc::try_unwrap(media) {
-        Ok(Media { source: Source::Pixels(pixels), .. }) => pixels,
-        Ok(_) => return None,
-        Err(shared) => match &shared.source {
-            Source::Pixels(pixels) => pixels.clone(),
-            Source::Frames(_) | Source::Sticker(_) | Source::Clip(_) => return None,
+    let step = still::step((width, height), side);
+    let pixels = match &media.source {
+        Source::Pixels(pixels) if step > 1 => still::shrunk::<4>(pixels, width, step),
+        Source::Packed(packed) if step > 1 => packed.shrunk(width, step),
+        _ => match Arc::try_unwrap(media) {
+            Ok(Media { source: Source::Pixels(pixels), .. }) => pixels,
+            Ok(Media { source: Source::Packed(packed), .. }) => packed.widened(),
+            Ok(_) => return None,
+            Err(shared) => shared.take(0., u32::MAX)?.2,
         },
     };
-    Some((width, height, pixels))
+    Some((width.div_ceil(step), height.div_ceil(step), pixels))
 }
 
 #[ffi_export(rename = "loom_media_open_path")]

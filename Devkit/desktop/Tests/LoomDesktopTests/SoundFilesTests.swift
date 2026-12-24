@@ -198,11 +198,13 @@ final class SoundFilesTests: XCTestCase {
         let sounds = folder.appendingPathComponent("sounds"), outside = folder.appendingPathComponent("a.wav")
         try FileManager.default.createDirectory(at: sounds.appendingPathComponent("more"), withIntermediateDirectories: true)
         for file in [outside, sounds.appendingPathComponent("more/b.wav")] { try wave(8192).write(to: file) }
+        var paths = ["../a.wav", outside.path, "more/../../a.wav"]
         #if !os(Windows)
+        paths.append("link.wav")
         try FileManager.default.createSymbolicLink(at: sounds.appendingPathComponent("link.wav"), withDestinationURL: outside)
         #endif
         let map = sounds.appendingPathComponent("sounds.json")
-        for path in ["../a.wav", outside.path, "more/../../a.wav", "link.wav"] {
+        for path in paths {
             try JSONEncoder().encode(["ding": path]).write(to: map)
             XCTAssertNil(SoundFiles.found(map), path)
             XCTAssertNotNil(payload(try SoundFiles(map), "ding"), path)

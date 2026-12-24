@@ -48,6 +48,21 @@ final class MatchedGeometryTests: XCTestCase {
         XCTAssertNil(stage.frame(3))
     }
 
+    func testAPictureMovesWithoutItsPadding() throws {
+        let picture = "Image(\"\").matchedGeometry(\"m\").animation(\"linear\", duration: 1)"
+        let stage = try stage("""
+        if on { \(picture).frame(width: 100, height: 70).padding(leading: 20, top: 10).margin(leading: 100, top: 40).id("new") }
+        else { \(picture).frame(width: 60, height: 40).padding(leading: 20, top: 20).id("old") }
+        """)
+        _ = stage.frame(0)
+        XCTAssertNotNil(change(stage, at: 1))
+        check(try look(stage).frame, 20, 20, 40, 20)
+        XCTAssertNotNil(stage.frame(1.5))
+        check(try look(stage).frame, 70, 35, 60, 40)
+        XCTAssertNil(stage.frame(2))
+        check(try look(stage).frame, 120, 50, 80, 60)
+    }
+
     func testAMoveThatTurnsBackStartsFromWhatIsOnTheScreen() throws {
         let stage = try stage(Self.swap)
         _ = stage.frame(0)

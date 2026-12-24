@@ -87,20 +87,22 @@ Runs during a drag over the view after 3 pt of movement (see `dragThreshold`). `
 `modifiers` lists held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`), so Shift can unlock an aspect ratio. `vx`, `vy` give the `NSPanGestureRecognizer` velocity estimate in points per second over the last 80 ms of moves. `vx` follows reading direction like `dx`.
 Release reports 0 velocity after more than 80 ms at rest. `began` is true only on the first call, even if that call is the release. Use velocity to fling on release:
 
-    .onDrag { if ended { withAnimation(.spring) { pos = abs(vx) > 600 ? (vx > 0 ? 160 : -160) : 0 } } else { pos = dx } }
+    state pos = 0
+    Circle().fill(.accent).frame(width: 40, height: 40).offset(x: pos)
+        .onDrag { if ended { withAnimation(0.3) { pos = abs(vx) > 600 ? (vx > 0 ? 160 : -160) : 0 } } else { pos = dx } }
 
 
 In lazy lists, drag and `onPress` follow the row key. After recycling, moves, the single `ended` and `onPress(false)` reach the view for that key or the original view's block if the key is gone. `dx`, `dy` still use the mouse-down point.
 ### dragThreshold
 
-`dragThreshold(points)` sets how far the pointer must move from mouse down to start `onDrag`. `dragThreshold(0)` starts it on the first move, even by 1 pt or 2 pt. At this threshold, releasing elsewhere without a drag event runs the block once with `ended`. A release without movement still taps.
+`dragThreshold(points)` sets how far the pointer must move from mouse down to start `onDrag`. `dragThreshold(0)` starts it on the first move. At this threshold, releasing elsewhere without a drag event runs the block once with `ended`. A release without movement still taps.
 
     state size = 0.5
-    Rect().frame(width: 30, height: 240)
+    Rect().fill(.accent).frame(width: 30, height: 240)
         .onDrag { size = max(0, min(1, 1 - (y + dy) / 240)) }
         .dragThreshold(0)
 
-The default is `LoomView.dragThreshold` (3 pt). The threshold applies to that drag and, when the view with `onDrag` is under the mouse-down point, to the taps it covers, like `LoomView.dragThreshold`. Other views keep their own slop, so a tap that moves 1 pt and releases inside still taps there. Negative values count as 0.
+The default is `LoomView.dragThreshold` (3 pt). The threshold applies to that drag and, when the view with `onDrag` is under the mouse-down point, to the taps it covers. Other views keep their own slop, so a tap that moves 1 pt and releases inside still taps there. Negative values count as 0.
 
 ### onPress
 
@@ -113,9 +115,9 @@ Runs alongside `onTap`, `onDrag` and `onLongPress` on the same view without chan
 ### onScroll
 
 `onScroll { actions }` consumes every trackpad or wheel scroll event over the view, preventing scrolling below it.
-`dx`, `dy` give the event's `scrollingDeltaX` and `scrollingDeltaY` in points when `precise` is true (trackpad) and lines for a mouse wheel. `x`, `y` give view coordinates. `t` is the timestamp in seconds, and `modifiers` lists held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`).
+`dx`, `dy` give the event's `scrollingDeltaX` and `scrollingDeltaY` in points when `precise` is true (trackpad) and lines for a mouse wheel. `x`, `y` give view coordinates. `t` is the timestamp in seconds, and `modifiers` lists held keys as in `on key`.
 `inverted` is true for deltas inverted from the device (natural scrolling). `inverted ? dx : -dx` follows the fingers in either setting.
-Trackpad `phase` is "began", "changed", "ended" or "cancelled". A plain wheel passes "". `momentum` is true during inertia after a finger lift. `momentumPhase` is then "began", "changed", "ended" or "cancelled" ("" otherwise), so a view can settle when inertia stops.
+Trackpad `phase` is "began", "changed", "ended" or "cancelled". A plain wheel passes "". `momentum` is true during inertia. `momentumPhase` is then "began", "changed", "ended" or "cancelled" ("" otherwise), so a view can settle when inertia stops.
 The deepest handler under the pointer at "began" gets the whole gesture and its momentum, even if the pointer leaves. After the gesture ends, momentum events are swallowed until inertia stops, even if the view is gone. Leaving the window ends a live gesture with phase "cancelled". A plain wheel checks the view under the pointer on every event.
 Gestures that start over no handler and their momentum scroll normally. Documents without `onScroll` behave as before.
 `loomc test` cannot scroll this way. Put the work in a `func` or `on` handler and test it with `handle`.

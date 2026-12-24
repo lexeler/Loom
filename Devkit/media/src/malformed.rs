@@ -25,6 +25,8 @@ fn truncations_and_bit_flips() {
         ("sample.jpg", 64),
         ("sample.webp", 64),
         ("sample.gif", 64),
+        ("sample-animated.webp", 64),
+        ("clear-animated.webp", 64),
         ("plane.tgs", 64),
         ("sample.webm", 5),
         ("sample.mp4", 5),
@@ -81,6 +83,28 @@ fn bounded_read_distinguishes_exact_fit_from_overflow() {
     assert!(read_bounded(data.as_slice(), 65536).is_none());
     assert_eq!(read_bounded(&data[..65536], 65536).unwrap().len(), 65536);
     assert!(read_bounded(&data[..1], 0).is_none());
+}
+
+#[test]
+fn the_size_hint_never_decides_how_many_bytes_to_read() {
+    for hint in [0, 2, 4, 7, usize::MAX] {
+        let read = |data: &[u8]| read_bounded_with_hint(data, 4, hint);
+        assert_eq!(read(b"ab").unwrap(), b"ab");
+        assert_eq!(read(b"abcd").unwrap(), b"abcd");
+        assert!(read(b"abcde").is_none());
+    }
+}
+
+#[test]
+fn an_error_checking_for_more_bytes_fails_the_read() {
+    struct Broken;
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::Other.into())
+        }
+    }
+    let input = b"abcd".as_slice().chain(Broken);
+    assert!(read_bounded_with_hint(input, 4, 4).is_none());
 }
 
 #[test]

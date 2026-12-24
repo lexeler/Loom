@@ -71,13 +71,13 @@ extension LoomCoreTextBackend {
                 font = font.italicized()
             }
             if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
-            if let kern = run.kern { out.addAttribute(.kern, value: CGFloat(kern), range: run.range) }
+            if let kern = run.kern { out.addAttribute(.kern, value: Double(kern), range: run.range) }
             if let name = run.image {
                 out.addAttribute(LoomCoreTextBackend.colorKey, value: LoomColor.clear, range: run.range)
                 out.removeAttribute(LoomCoreTextBackend.inkKey, range: run.range)
                 if let image = theme.images?(name) {
                     let placeholder = LoomTypesetter.line(out.attributedSubstring(from: run.range)).metrics.width
-                    out.addAttribute(.kern, value: CGFloat(image.width) / theme.resolvedImageScale(fallback: scale) - placeholder, range: run.range)
+                    out.addAttribute(.kern, value: Double(CGFloat(image.width) / theme.resolvedImageScale(fallback: scale) - placeholder), range: run.range)
                 }
             } else if run.emoji != nil {
                 if let emojiAttrs, disjoint, font === baseFont, run.kern == nil, !run.strike, !run.underline {
@@ -105,11 +105,11 @@ extension LoomCoreTextBackend {
                 backgroundInks.append(bg)
                 if pad == 0 { continue }
                 let last = out.mutableString.rangeOfComposedCharacterSequence(at: NSMaxRange(run.range) - 1)
-                out.addAttribute(.kern, value: (run.kern.map { CGFloat($0) } ?? k.kern) + pad, range: last)
+                out.addAttribute(.kern, value: Double((run.kern.map { CGFloat($0) } ?? k.kern) + pad), range: last)
                 if run.location > 0 {
                     let before = out.mutableString.rangeOfComposedCharacterSequence(at: run.location - 1)
-                    let k0 = (out.attribute(.kern, at: before.location, effectiveRange: nil) as? CGFloat) ?? 0
-                    out.addAttribute(.kern, value: k0 + pad, range: before)
+                    let k0 = (out.attribute(.kern, at: before.location, effectiveRange: nil) as? Double) ?? 0
+                    out.addAttribute(.kern, value: k0 + Double(pad), range: before)
                 }
             }
         }

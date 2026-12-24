@@ -432,27 +432,24 @@ final class FrameCommitTests: XCTestCase {
         XCTAssertEqual(scroll.opacity, 0.5)
     }
 
-    private func fade(_ layer: CALayer, duration: CFTimeInterval, repeats: Bool = false) {
+    private func fade(_ layer: CALayer, duration: CFTimeInterval) {
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = 1
         animation.toValue = 0
         animation.duration = duration
-        if repeats { animation.repeatCount = .infinity }
+        animation.beginTime = CACurrentMediaTime()
         layer.add(animation, forKey: "fade")
     }
 
-    func testWorkAfterAnimationsIsLeftToCoreAnimationWithoutFrames() {
-        let layer = CALayer()
-        fade(layer, duration: 0.05)
-        XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) {})
-    }
-
-    func testWorkAfterAnimationsIsLeftToCoreAnimationWhenTheyRepeat() {
-        let layer = CALayer()
-        LoomFrameCommit.beginFrames()
-        defer { LoomFrameCommit.endFrames() }
-        fade(layer, duration: 0.05, repeats: true)
-        XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) {})
+    func testTimingTracksFollowTheSpeedOfTheLayer() throws {
+        let parent = CALayer(), layer = CALayer()
+        parent.addSublayer(layer)
+        fade(layer, duration: 1)
+        for (outer, own) in [(1, 1), (1, 0.5), (0.5, 0.5), (0, 1)] as [(Float, Float)] {
+            parent.speed = outer
+            layer.speed = own
+            XCTAssertEqual(try XCTUnwrap(layer.timingTracks(for: ["fade"]).first).speed, Double(outer * own), accuracy: 1e-6)
+        }
     }
 
     func testWorkAfterAnimationsRunsInTheFirstFrameAfterTheyEnd() {
@@ -461,10 +458,10 @@ final class FrameCommitTests: XCTestCase {
         defer { LoomFrameCommit.endFrames() }
         fade(layer, duration: 0.05)
         var ran = false
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade", "missing"]) { ran = true })
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade", "missing"]) { ran = true }
         LoomFrameCommit.frame(bracket: true) {}
         XCTAssertFalse(ran, "the work ran before the animation ended")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         XCTAssertFalse(ran, "the work ran outside a frame")
         var ranBeforeStep = false
         LoomFrameCommit.frame(bracket: true) { ranBeforeStep = ran }
@@ -476,7 +473,7 @@ final class FrameCommitTests: XCTestCase {
         LoomFrameCommit.beginFrames()
         fade(layer, duration: 0.05)
         var ran = false
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true })
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
         LoomFrameCommit.endFrames()
         let deadline = Date().addingTimeInterval(2)
         while !ran && Date() < deadline {
@@ -494,10 +491,10 @@ final class FrameCommitTests: XCTestCase {
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }
         fade(layer, duration: 0.05)
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true })
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
         clock.deliver(CACurrentMediaTime())
         XCTAssertFalse(ran)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         XCTAssertFalse(ran, "the work ran outside a frame")
         clock.deliver(CACurrentMediaTime())
         XCTAssertTrue(ran)

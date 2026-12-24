@@ -65,6 +65,13 @@ public struct LoomLineGrid: Equatable {
         fixedBaseline = (fixedHeight - (ascent + descent)) / 2 + ascent
     }
 
+    public init(_ line: LoomFieldLine) {
+        lineHeight = line.advance
+        spacing = 0
+        lift = 0
+        fixedBaseline = line.baseline
+    }
+
     public var advance: CGFloat { lineHeight + spacing }
 
     public func baseline(_ line: Int) -> CGFloat {

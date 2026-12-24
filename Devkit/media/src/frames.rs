@@ -594,11 +594,14 @@ mod tests {
         for file in ["sample.gif", "sample.webm", "sample.mp4"] {
             let data = std::fs::read(format!("fixtures/{file}")).unwrap();
             let media = Media::open(&data).unwrap();
-            let Source::Frames(frames) = &media.source else {
-                panic!("{file}")
+            media.take(f64::MAX, u32::MAX).unwrap();
+            let held = match &media.source {
+                Source::Frames(frames) => held(frames),
+                Source::Gif(gif) => gif.kept(held),
+                _ => panic!("{file}"),
             };
             assert!(
-                held(frames) < media.starts.len() * media.size.bytes * 3 / 4,
+                held < media.starts.len() * media.size.bytes * 3 / 4,
                 "{file}"
             );
         }

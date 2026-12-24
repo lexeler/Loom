@@ -29,6 +29,25 @@ extension Canvas {
     }
 }
 
+extension Canvas {
+    var steady: (size: Double, move: Affine)? {
+        guard clips.isEmpty, t.isEven, alpha > 0 else { return nil }
+        let size = exp2((log2(t.magnitude) * 2 - 0.1).rounded(.up) / 2)
+        return Affine.scale(1 / size, 1 / size).then(t).finite.map { (size, $0) }
+    }
+
+    func softened(_ blur: Double, _ bounds: CGRect, _ visible: Area, _ body: (Canvas, Area) -> Void) -> Bool? {
+        guard let (size, move) = steady, let back = t.inverse?.then(.scale(size, size)).finite else { return nil }
+        let sigma = Float(blur * size)
+        guard loom_still_begin(sigma, Float(Double(bounds.width) * size), Float(Double(bounds.height) * size), Float(move.a), Float(move.tx), Float(move.ty)) else { return nil }
+        var canvas = self
+        (canvas.alpha, canvas.fade) = (1, fade * alpha)
+        (canvas.t, canvas.frame) = (.scale(size, size), frame.map { move.then($0) } ?? move)
+        body(canvas, back.area(visible.rect).widened(to: 64))
+        return loom_still_end(sigma, Float(move.a), Float(move.tx), Float(move.ty), Float(alpha))
+    }
+}
+
 extension Affine {
     fileprivate var detail: Double { max(magnitude, min(1, max(hypot(a, b), hypot(c, d)))) }
 

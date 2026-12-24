@@ -4,28 +4,43 @@ import Foundation
 import Loom3D
 import LoomCore
 
-final class ScenePanels: ElementBodies {
-    private final class Sheet {
-        private static var last: UInt32 = 0
-        let id: UInt32
-
-        init() {
-            Self.last &+= 1
-            id = Self.last
-        }
-
-        deinit { loom_panel_close(id) }
+final class PictureSheet {
+    enum Result {
+        case failed, unchanged
+        case drawn(width: Int, height: Int, texels: [SIMD4<UInt8>])
     }
 
-    private static let drawn: UInt32 = 2
-    private static let failed: UInt32 = 0
+    private static var last: UInt32 = 0
+    private let id: UInt32
 
+    init() {
+        Self.last &+= 1
+        id = Self.last
+    }
+
+    deinit { loom_panel_close(id) }
+
+    func draw(_ size: CGSize, scale: Double, with painter: Painter, _ paint: (Canvas) -> Void) -> Result {
+        loom_panel_begin(Float(size.width), Float(size.height))
+        var canvas = Canvas()
+        canvas.scale = scale
+        _ = painter.glass.capture { paint(canvas) }
+        let made = loom_panel_end(id, Float(scale))
+        guard made.state != 0 else { return .failed }
+        guard made.state == 2 else { return .unchanged }
+        let width = Int(made.width), height = Int(made.height)
+        var texels = [SIMD4<UInt8>](repeating: .zero, count: width * height)
+        return loom_panel_copy(id, &texels, texels.count * 4) ? .drawn(width: width, height: height, texels: texels) : .failed
+    }
+}
+
+final class ScenePanels: ElementBodies {
     private unowned let screen: Screen
     private(set) var driver: SceneDriver3D?
     private weak var scene: Element?
     var bodies: ElementBodies?
     private var pointer: CGPoint?
-    private var sheets: [ObjectIdentifier: Sheet] = [:]
+    private var sheets: [ObjectIdentifier: PictureSheet] = [:]
     private var painted: Element?
     private(set) var pictures = 0
 
@@ -54,20 +69,15 @@ final class ScenePanels: ElementBodies {
 
     private func paint(_ view: PanelView3D, _ driver: SceneDriver3D) {
         let painter = screen.painter, element = view.element, size = element.frame.size, scale = Double(view.scale)
-        let sheet = sheets[ObjectIdentifier(element)] ?? Sheet()
+        let sheet = sheets[ObjectIdentifier(element)] ?? PictureSheet()
         sheets[ObjectIdentifier(element)] = sheet
-        loom_panel_begin(Float(size.width), Float(size.height))
         painted = element
-        var canvas = Canvas()
-        canvas.scale = scale
-        _ = painter.glass.capture { painter.draw(element, painter.look(element), canvas, Area(CGRect(origin: .zero, size: size))) }
+        let made = sheet.draw(size, scale: scale, with: painter) { painter.draw(element, painter.look(element), $0, Area(CGRect(origin: .zero, size: size))) }
         painted = nil
-        let made = loom_panel_end(sheet.id, Float(scale))
-        if made.state == Self.failed { return driver.show(nil, for: element) }
-        guard made.state == Self.drawn else { return }
-        let width = Int(made.width), height = Int(made.height)
-        var texels = [SIMD4<UInt8>](repeating: .zero, count: width * height)
-        guard loom_panel_copy(sheet.id, &texels, texels.count * 4) else { return driver.show(nil, for: element) }
+        guard case let .drawn(width, height, texels) = made else {
+            if case .failed = made { driver.show(nil, for: element) }
+            return
+        }
         pictures += 1
         driver.show(PanelPicture3D(width: width, height: height, extent: CGSize(width: Double(size.width) * scale, height: Double(size.height) * scale), texels: texels), for: element)
     }

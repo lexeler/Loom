@@ -229,6 +229,26 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         XCTAssertTrue(noRepo.stderr.contains("requires visible text and a repository"), noRepo.stderr)
     }
 
+    func testFindListsTheScreensOfPluralTexts() throws {
+        let repo = try makeDirectory("loomc-find")
+        let folder = "packages/Sample/Sources/Sample/Loom"
+        _ = try write("\(folder)/plural.loom", "Text(l10nPlural(\"Chat.Members\", 3))\n", in: repo)
+        _ = try write("\(folder)/spaced.loom", "Text(\"\\(l10nPlural( \"Chat.Members\", 3)) online\")\n", in: repo)
+        _ = try write("\(folder)/full.loom", "Text(l10nPlural(\"Chat.Members_other\", 3))\n", in: repo)
+        _ = try write("\(folder)/title.loom", "Text(l10n(\"Chat.Members\"))\n", in: repo)
+        _ = try write("\(folder)/longer.loom", "Text(l10nPlural(\"Chat.MembersOnline\", 3))\n", in: repo)
+        _ = try write("en.lproj/Localizable.strings", "\"Chat.Members_one\" = \"%d member\";\n\"Chat.Members_other\" = \"%d members\";\n", in: repo)
+        let host = LoomHostProfile.engine.with(tooling: LoomHostTooling(stringsPath: "en.lproj/Localizable.strings", hostSourceDirectories: []))
+
+        let found = LoomPortableCommandLine.run(["loomc", "find", "member", "--repo", repo.path, "--json"], host: host, currentDirectory: repo)
+        XCTAssertEqual(found.exitCode, 0, found.stdout + found.stderr)
+        let matches = try XCTUnwrap(parseJSON(found.stdout)["matches"] as? [[String: Any]])
+        let screens = Dictionary(uniqueKeysWithValues: matches.map { match in
+            (match["key"] as? String ?? "", (match["screens"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        })
+        XCTAssertEqual(screens, ["Chat.Members_one": ["plural", "spaced"], "Chat.Members_other": ["full", "plural", "spaced"]])
+    }
+
     func testASTEditsCompilesWritesOutputAndRejectsInvalidOperations() throws {
         let folder = try makeDirectory("loomc-ast")
         let original = "VStack {\n    Text(\"Hello\").id(\"title\")\n}\n"

@@ -84,6 +84,7 @@ final class Look {
     var traced: TracedPath?
     let path: LoomTextPathSpec?
     var pathText: TextAlongPath?
+    var outline: PathShape?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -109,7 +110,7 @@ final class Look {
         holdsBody = s.body != .null
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
-        padding = s.padding
+        padding = e.contentPadding
         blur = Self.blur(e)
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)

@@ -136,5 +136,82 @@ final class PortableHostMembersTests: XCTestCase {
         performSublayerRemoval(layer, animated: false)
         XCTAssertNil(layer.superlayer)
     }
+
+    func testAPictureMaskColoursTheFillOfItsLayer() throws {
+        let picture = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16)))
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 10)), mask = SimpleLayer(frame: CGRect(x: 5, y: 1, width: 8, height: 8)), red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        layer.backgroundColor = red
+        layer.mask = mask
+        XCTAssertNil(layer.paintedPicture)
+        XCTAssertEqual(layer.paintedFill, red)
+        mask.contents = picture
+        let painted = try XCTUnwrap(layer.paintedPicture)
+        XCTAssertTrue(painted.image === picture)
+        XCTAssertEqual(painted.frame, CGRect(x: 5, y: 1, width: 8, height: 8))
+        XCTAssertEqual(painted.tint, red)
+        XCTAssertNil(layer.paintedFill)
+        layer.mask = nil
+        XCTAssertNil(layer.paintedPicture)
+        XCTAssertEqual(layer.paintedFill, red)
+    }
+
+    func testAReleasedSlotStaysWithItsNewOwner() throws {
+        let slot = LoomHostView(frame: .zero), view = try view("Media(\"slot\").id(\"slot\").frame(width: 10, height: 10)")
+        view.media = { _, _ in LoomViewSlot(slot) }
+        view.updateNow()
+        let element = try XCTUnwrap(view.element(id: "slot"))
+        XCTAssertTrue(slot.superview === view)
+        XCTAssertTrue(view.releaseNative(for: element) === slot)
+        XCTAssertTrue(slot.superview === view)
+        slot.removeFromSuperview()
+        view.updateNow()
+        XCTAssertNil(slot.superview)
+        XCTAssertNil(view.nativeView(for: element))
+        XCTAssertNil(view.releaseNative(for: element))
+    }
+
+    func testAttributedTextTellsWhichLinkWasClicked() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        let font = LoomFont.systemFont(ofSize: 13), black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let text = LoomAttributedText(frame: .zero, alignment: .center, usesNativeFontSmoothing: true), label = Label.markdown("Get [Premium](premium) now", font: font, boldFont: font, color: black, linkColor: black)
+        var clicked: [String] = []
+        text.onLink = { clicked.append("\($0)") }
+        window.root.addSubview(text)
+        text.update(label, width: 180, lineLimit: 2)
+        XCTAssertEqual(text.displayedText, "Get Premium now")
+        XCTAssertGreaterThan(text.frame.width, 20)
+        XCTAssertGreaterThan(text.frame.height, 5)
+        let loom = try XCTUnwrap(text.subviews.first as? LoomView)
+        loom.onEmit?(LoomAttributedTextDocument.linkEvent, [.string("0")])
+        loom.onEmit?(LoomAttributedTextDocument.linkEvent, [.string("7")])
+        XCTAssertEqual(clicked.count, 1)
+        let wide = text.frame.height
+        text.resize(40)
+        XCTAssertGreaterThan(text.frame.height, wide)
+    }
+
+    func testAnArtworkKnowsWhetherThePointerIsOverIt() throws {
+        let artwork = Artwork(), view = try view("Media(\"art\").frame(width: 30, height: 30)", layers: { _ in nil })
+        view.hostedLayers = { _ in artwork }
+        view.updateNow()
+        artwork.layer.frame = CGRect(x: 0, y: 0, width: 30, height: 30)
+        let holder = try XCTUnwrap(sequence(first: artwork.layer, next: \.superlayer).compactMap(\.hostView).first), corner = holder.convert(CGPoint(x: 5, y: 5), to: nil)
+        window.mouseLocationOutsideOfEventStream = corner
+        XCTAssertTrue(artwork.containsPointer(exposed: false))
+        window.mouseLocationOutsideOfEventStream = CGPoint(x: corner.x + 40, y: corner.y)
+        XCTAssertFalse(artwork.containsPointer(exposed: false))
+        window.mouseLocationOutsideOfEventStream = corner
+        let cover = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        window.root.addSubview(cover)
+        XCTAssertTrue(artwork.containsPointer(exposed: false))
+        XCTAssertFalse(artwork.containsPointer())
+    }
+
+    func testAPressFromOutsideReachesTheSurfaceOnlyForViewsThatScale() throws {
+        let view = try view("VStack { Rect().frame(width: 10, height: 10).pressScale(0.9).id(\"scales\") Rect().frame(width: 10, height: 10).id(\"plain\") }")
+        view.updateNow()
+        XCTAssertTrue(view.pressScale(try XCTUnwrap(view.element(id: "scales")), on: true))
+        XCTAssertFalse(view.pressScale(try XCTUnwrap(view.element(id: "plain")), on: true))
+    }
 }
 #endif

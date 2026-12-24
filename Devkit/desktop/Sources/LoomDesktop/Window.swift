@@ -112,7 +112,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     }
     Desktop.trackPopovers(at: kind < 3 ? p : nil, held: kind == 0 && button == 1)
     if kind == 1 { Desktop.leavePopovers(at: p) }
-    if Desktop.stage?.takesMouse(kind, p, button: button) == true { return }
+    if Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true { return }
     guard let screen = Desktop.screen else { return }
     switch kind {
     case 0: screen.move(p, held: button == 1, modifiers: modifiers)
@@ -128,6 +128,7 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.leavePopovers(at: p)
+    if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true { return }
     Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
 }
@@ -165,9 +166,10 @@ private func cancelHostScroll() {
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
+        if Desktop.stage?.takesText(kind, session: session, text: String(cString: text)) == true { return }
         Desktop.screen?.edit(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
-        let rect = span(start, end).flatMap { Desktop.screen?.caret(session, $0) }
+        let rect = Desktop.stage?.caret(session) ?? span(start, end).flatMap { Desktop.screen?.caret(session, $0) }
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)
     }, { session, x, y in
         Desktop.screen?.index(session, CGPoint(x: Double(x), y: Double(y))).map(UInt32.init) ?? .max
@@ -202,7 +204,8 @@ private func deliverReplies() {
 
 func saveTree() {
     guard let file = Desktop.tree, let screen = Desktop.layers.last?.document ?? Desktop.screen else { return }
-    do { try screen.elementTree().write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
+    let hosted = Desktop.stage?.screen === screen ? Desktop.stage?.embeddedScreens ?? [] : []
+    do { try screen.elementTree(with: hosted).write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
 }
 
 func cutPicture() {

@@ -1,8 +1,23 @@
 #if os(Linux) || os(Windows)
+import CLoomHost
 import LoomCore
 import LoomUI
 
 final class PicturePixels: LoomPictureBackend {
+    static func show(_ image: LoomPixelImage, as id: UInt32) -> Bool {
+        var pixels: [UInt8] = []
+        pixels.reserveCapacity(image.width * image.height * 4)
+        for row in 0..<image.height {
+            for at in stride(from: row * image.bytesPerRow, to: row * image.bytesPerRow + image.width * 4, by: 4) {
+                pixels.append(image.pixels[at + 2])
+                pixels.append(image.pixels[at + 1])
+                pixels.append(image.pixels[at])
+                pixels.append(image.pixels[at + 3])
+            }
+        }
+        return loom_image_show(id, UInt32(image.width), UInt32(image.height), pixels, pixels.count)
+    }
+
     func image(of picture: LoomVectorPicture) -> LoomPixelImage? {
         let width = picture.size.width * picture.scale, height = picture.size.height * picture.scale
         guard width > 0, height > 0, width.isFinite, height.isFinite, max(width, height) <= 4096 else { return nil }

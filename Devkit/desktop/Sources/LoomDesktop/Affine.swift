@@ -28,6 +28,10 @@ struct Area {
         left - margin <= o.right && right + margin >= o.left && top - margin <= o.bottom && bottom + margin >= o.top
     }
 
+    func widened(to step: Double) -> Area {
+        Area(left: (left / step).rounded(.down) * step, top: (top / step).rounded(.down) * step, right: (right / step).rounded(.up) * step, bottom: (bottom / step).rounded(.up) * step)
+    }
+
     func shared(_ o: Area) -> Area {
         guard touches(o) else { return .nowhere }
         return Area(left: max(left, o.left), top: max(top, o.top), right: min(right, o.right), bottom: min(bottom, o.bottom))

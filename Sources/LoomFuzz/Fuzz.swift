@@ -220,7 +220,17 @@ public enum LoomFuzz {
         ).encoded()
 
         let hero = DemoCharacter3D.payload().encoded()
-        return [v1, v2Small, v2StaticRig, hero]
+        let glow = ModelPreviewPayload.Emission(color: SIMD3(1, 0.5, 0), texture: 0, wrap: .init(u: .mirror))
+        let coverages: [ModelPreviewPayload.Coverage] = [.mask(cutoff: 0.5), .blend, .opaque]
+        var painted = skinnedMesh
+        painted.colors = [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0]
+        let v3 = ModelPreviewPayload(
+            meshes: [painted, staticTri],
+            materials: coverages.map { .init(color: SIMD4(1, 0.5, 0.25, 0.5), metalness: 0, roughness: 1, texture: 0, lighting: .lambert, isDoubleSided: false, coverage: $0, wrap: .init(v: .clamp), emission: glow) },
+            textures: [tex],
+            skeleton: ModelPreviewPayload.Skeleton(joints: [j0, j1])
+        ).encoded()
+        return [v1, v2Small, v2StaticRig, hero, v3]
     }()
 
     static let extremeU32: [UInt32] = [

@@ -9,13 +9,51 @@ struct HostedText {
         let baseline: Double
     }
 
+    struct Placed: SelectableText {
+        let hosted: HostedText
+        let origin: CGPoint
+
+        var text: String { hosted.text }
+        var area: CGRect { CGRect(origin: origin, size: hosted.size) }
+        private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+        func covers(_ p: CGPoint) -> Bool { hosted.character(local(p)).isInside }
+        func offset(_ p: CGPoint, under: Bool) -> Int {
+            let found = hosted.character(local(p))
+            return text.bytes(NSRange(location: 0, length: under ? found.under : found.nearest))?.upperBound ?? 0
+        }
+
+        func selectionRects(_ range: Range<Int>) -> [CGRect] { hosted.frames(text.units(range)).map { $0.offsetBy(dx: origin.x, dy: origin.y) } }
+        func span(of link: Mark) -> Range<Int> { link.start..<link.end }
+    }
+
+    struct Action {
+        let id: String
+        let payload: Value
+        let cursor: String
+        let isArea: Bool
+        let frames: [CGRect]
+    }
+
+    func action(at p: CGPoint) -> (index: Int, frame: CGRect)? {
+        for areas in [true, false] {
+            for (index, action) in actions.enumerated() where action.isArea == areas {
+                if let frame = action.frames.first(where: { $0.contains(p) }) { return (index, frame) }
+            }
+        }
+        return nil
+    }
+
     let generation: UInt64
+    let text: String
+    let character: (CGPoint) -> (nearest: Int, under: Int, isInside: Bool)
+    let frames: (NSRange) -> [CGRect]
     let size: CGSize
     let baseline: CGFloat?
     let lines: Int
     let fills: [(rect: CGRect, ink: Ink)]
     let pieces: [Piece]
-    let links: [(text: String, target: String, frames: [CGRect])]
+    let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
+    let actions: [Action]
     let spoilers: [CGRect]
     let spoilerInk: Ink?
     let reveal: (() -> Void)?
@@ -34,7 +72,7 @@ struct HostedText {
 
     func marks(at point: CGPoint, slop: CGFloat) -> [Mark] {
         func holds(_ rect: CGRect) -> Bool { rect.insetBy(dx: 0, dy: -slop).contains(point) }
-        return links.filter { $0.frames.contains(where: holds) }.map { Mark(start: 0, end: 0, link: $0.target) }
+        return links.filter { $0.frames.contains(where: holds) }.map { Mark(start: $0.range.lowerBound, end: $0.range.upperBound, link: $0.target) }
             + (spoilers.contains(where: holds) ? [Mark(start: 0, end: 0, spoiler: true, shown: 0)] : [])
     }
 }
@@ -74,6 +112,10 @@ final class LabelShaper: LoomTextShaper {
 extension HostedText {
     init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette) {
         self.generation = generation
+        let string = layout.string as String
+        text = string
+        character = layout.character
+        frames = layout.frames
         size = layout.size
         baseline = layout.origins.first?.y
         lines = layout.lines.count
@@ -86,8 +128,14 @@ extension HostedText {
             return Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline))
         }
         links = layout.links.compactMap { link in
-            guard link.range.location >= 0, NSMaxRange(link.range) <= layout.string.length else { return nil }
-            return (layout.string.substring(with: link.range), link.target, layout.frames(of: link.range))
+            guard let range = string.bytes(link.range) else { return nil }
+            return (layout.string.substring(with: link.range), link.target, range, layout.frames(of: link.range))
+        }
+        actions = layout.actions.map { action in
+            switch action.area {
+            case let .rect(frame): return Action(id: action.id, payload: action.payload, cursor: action.cursor, isArea: true, frames: [frame])
+            case let .range(range): return Action(id: action.id, payload: action.payload, cursor: action.cursor, isArea: false, frames: layout.frames(of: range))
+            }
         }
         spoilers = layout.spoilers.map(\.rect)
         spoilerInk = layout.spoilerColor.flatMap(Ink.init)

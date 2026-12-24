@@ -78,6 +78,9 @@ struct TextQueries {
         self.init(lay: { type.laid($0, style: $1, lineFont: $2, maxWidth: $3, lineLimit: $4) })
     }
 
+    private static let unhosted = DispatchQueue(label: "loom.desktop.unhosted-text")
+    private static let unhostedType = try? Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
+
     static let install: Void = {
         typealias Query = (TextQueries, [Value]) -> Value
         let queries: [String: Query] = [
@@ -88,8 +91,14 @@ struct TextQueries {
         for (name, query) in queries {
             let known = LoomStandardLibrary.environmentQueries[name]
             LoomStandardLibrary.environmentQueries[name] = { args, environment in
-                guard let type = (environment as? Environment)?.type else { return known?(args, environment) ?? .null }
-                return query(TextQueries(type), args)
+                if let type = (environment as? Environment)?.type { return query(TextQueries(type), args) }
+                if let answer = known?(args, environment), answer != .null { return answer }
+                return unhosted.sync {
+                    guard let type = unhostedType else { return .null }
+                    defer { type.sweep() }
+                    let measures = ["text.measure", "text.size", "text.drawingSize"].contains(name)
+                    return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? query(TextQueries(type), args)
+                }
             }
         }
     }()

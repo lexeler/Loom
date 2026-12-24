@@ -803,10 +803,8 @@ public enum ChartMath {
         range: ClosedRange<Double>,
         type: ChartType = .line
     ) -> [ChartXTick] {
-        let format = resolvedXFormat(xFormat, x: x, stepInterval: stepInterval)
-        var indices: [Int] = []
-        horizontalTickIndices(x: x, plotWidth: plotWidth, sideInset: sideInset, format: format, stepInterval: stepInterval, range: range, type: type, into: &indices)
-        return indices.map { ChartXTick(x: x[$0], index: $0, label: formatXLabel(x[$0], format: format)) }
+        var labels = ChartXLabels()
+        return labels.ticks(x: x, plotWidth: plotWidth, sideInset: sideInset, xFormat: xFormat, stepInterval: stepInterval, range: range, type: type)
     }
 
     public static func horizontalTickIndices(

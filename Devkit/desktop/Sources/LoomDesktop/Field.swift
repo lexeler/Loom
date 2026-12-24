@@ -123,6 +123,10 @@ final class Field {
     static func edge(_ e: Element, _ type: Typesetter) -> CGFloat { e.kind == .textField && !multiline(e) ? type.textFieldInset + 2 : 10 }
     static func inset(_ e: Element, _ type: Typesetter) -> CGFloat { max(edge(e, type), e.style.logicalPadding.leading) }
 
+    static func ink(_ e: Element, _ palette: Palette) -> Ink {
+        palette.ink(e.effectiveForeground, "text").faded(e.kind == .textField && e.style.disabled ? 0.5 : 1)
+    }
+
     static func prefix(_ e: Element) -> String { affix(e, e.style.prefix) }
     static func suffix(_ e: Element) -> String { affix(e, e.style.suffix) }
 
@@ -137,14 +141,14 @@ final class Field {
         if s.secure { shown = String(repeating: "•", count: shown.count) }
         shown = prefix(e) + shown
         let suffix = shown.isEmpty ? "" : suffix(e), hint = type.palette.ink(s.tint, "secondary")
-        let ink = shown.isEmpty ? hint : type.palette.ink(e.effectiveForeground, "text")
+        let ink = shown.isEmpty ? hint : ink(e, type.palette)
         let label = shown.isEmpty ? TokenList.hint(e) : shown, face = TokenList.face(e, type.palette)
         let wraps = wraps(e, empty: shown.isEmpty)
         let limit = !wraps ? 1 : !shown.isEmpty ? 0 : wrapsPlaceholder(e) ? s.placeholderLines : s.lineLimit
-        var spans = [Span(text: label.isEmpty ? "\u{200b}" : label, face: face, ink: ink)]
+        var spans = [Span(text: label.isEmpty ? "\u{200b}" : label, face: face, ink: ink, kern: s.secure && !shown.isEmpty ? SecretDots(face).kern : 0)]
         if !suffix.isEmpty { spans.append(Span(text: suffix, face: face, ink: hint)) }
         return type.block(Typesetter.Key(spans: spans, width: wraps ? Double(max(1, width)) : .infinity, limit: limit, truncation: wraps ? .end : .clip,
-                                         editing: multiline(e) && !shown.isEmpty))
+                                         editing: multiline(e) && !shown.isEmpty, inField: e.kind == .textField))
     }
 
     var edit: LoomTextEdit {
@@ -154,7 +158,27 @@ final class Field {
 
     private var hidesWords: Bool { element?.style.secure == true }
 
-    func word(at offset: Int) -> Range<Int> { hidesWords ? 0..<edit.length : edit.word(at: offset) }
+    func word(at offset: Int) -> Range<Int> {
+        if hidesWords { return 0..<edit.length }
+        let run = edit.word(at: offset), words = Self.words(in: edit, run)
+        return words.first { offset < $0.upperBound } ?? words.last ?? run
+    }
+
+    private static func words(in edit: LoomTextEdit, _ run: Range<Int>) -> [Range<Int>] {
+        let text = edit[run], units = Array(text.utf16)
+        guard isWrittenWithoutSpaces(text), !units.contains(where: { (0xAC00...0xD7A3).contains($0) }) else { return [run] }
+        let ends = HostTextShaper.breaks(in: text).filter { end in end == units.count || !(units[end - 1...end].allSatisfy { (0x30A0...0x30FF).contains($0) }) }
+        return zip([0] + ends, ends).map { run.lowerBound + $0..<run.lowerBound + $1 }
+    }
+
+    private static func isWrittenWithoutSpaces(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0xE00...0xEFF, 0x1000...0x109F, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF: return true
+            default: return false
+            }
+        }
+    }
 
     func unit(_ clicks: Int, at offset: Int) -> Range<Int> {
         guard clicks > 2 else { return word(at: offset) }
@@ -165,7 +189,10 @@ final class Field {
 
     func word(from offset: Int, forward: Bool) -> Int {
         if hidesWords { return forward ? edit.length : 0 }
-        return edit.word(from: offset, forward: forward)
+        let edge = edit.word(from: offset, forward: forward)
+        guard Self.isWrittenWithoutSpaces(edit.text) else { return edge }
+        let words = Self.words(in: edit, edit.word(at: forward ? max(offset, edge - 1) : edge))
+        return (forward ? words.first { $0.upperBound > offset }?.upperBound : words.last { $0.lowerBound < offset }?.lowerBound) ?? edge
     }
 
     func place(_ spot: FieldSpot, extending: Bool = false) {
@@ -212,6 +239,19 @@ final class Field {
     }
 }
 
+struct SecretDots {
+    let diameter: Double
+    let kern: Double
+    let rise: Double
+
+    init(_ face: Face) {
+        let boldness = (face.weight - 400) / 300
+        diameter = face.size * (0.426 + 0.065 * boldness)
+        kern = face.size * (0.159 + 0.03 * boldness)
+        rise = face.size * 0.3525
+    }
+}
+
 struct FieldSpot {
     var offset: Int
     var line: Int
@@ -221,6 +261,7 @@ struct FieldSpot {
 struct FieldLayout {
     let block: TextBlock
     let area: CGRect
+    let clip: CGRect
     let textWidth: Double
     let left: Double
     let top: Double
@@ -247,7 +288,9 @@ struct FieldLayout {
         search = e.kind == .searchField ? SearchLayout(e, block: block, images: type.images, focused: field != nil || texts.search(e) != nil, hasText: !edit.text.isEmpty) : nil
         area = search?.area ?? (e.kind == .tokenField ? type.tokens(e).area(e) : plain)
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
-        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height) / 2
+        let rounding = e.kind == .textField ? type.fieldLine(block.layout.face).rounding : 0
+        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height - rounding) / 2
+        clip = multiline ? area.insetBy(dx: 0, dy: min(CGFloat(Field.margin), area.height / 2)) : area
         spot = field?.spot
         textWidth = max(Double(block.size.width), multiline ? 0 : block.x(0, block.end(0)))
         left = Double(area.minX) + (mirrored ? max(0, Double(area.width) - textWidth - 1) : 0) - (field?.shift ?? 0)
@@ -269,6 +312,28 @@ struct FieldLayout {
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
         return (0..<block.lines).last { block.start($0) <= byte } ?? 0
+    }
+
+    func secrets(_ line: Int) -> Range<Int> {
+        let lead = lead(line), start = block.start(line), end = block.end(line)
+        let edges = [clip.minX, clip.maxX].map { block.byte(line, Double($0) - lead) / 3 * 3 }
+        let first = max(start, min(edges[0], edges[1]) - 3), last = min(end, max(edges[0], edges[1]) + 6)
+        return first..<max(first, last)
+    }
+
+    var dots: [CGRect] {
+        guard secure, !edit.text.isEmpty else { return [] }
+        let dots = SecretDots(block.layout.face), size = CGFloat(dots.diameter)
+        return (0..<block.lines).flatMap { line -> [CGRect] in
+            let y = CGFloat(top + block.baselines[line] - dots.rise) - size / 2
+            guard y < clip.maxY, y + size > clip.minY else { return [] }
+            let lead = lead(line), shown = secrets(line)
+            return stride(from: shown.lowerBound, to: shown.upperBound, by: 3).compactMap { byte in
+                let x = lead + (block.x(line, byte) + block.x(line, byte + 3)) / 2
+                let dot = CGRect(x: CGFloat(x) - size / 2, y: y, width: size, height: size)
+                return dot.intersects(clip) ? dot : nil
+            }
+        }
     }
 
     func caret(_ offset: Int) -> CGRect {

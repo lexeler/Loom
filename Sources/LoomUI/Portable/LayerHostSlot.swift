@@ -1,5 +1,9 @@
+import Foundation
 import LoomCore
 import LoomGeometry
+#if !LOOM_PORTABLE
+import LoomCoreAnimationCA
+#endif
 
 public final class LoomLayerHostSlot: LoomHostedMotionLayer, LoomHostedHitShape, LoomLayerProvider {
     public enum Plane {
@@ -35,7 +39,7 @@ public final class LoomLayerHostSlot: LoomHostedMotionLayer, LoomHostedHitShape,
         self.name = name
     }
 
-    public func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {
+    public func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
         guard self.scale != scale else { return }
         self.scale = scale
         if plane != .pointer { host?.scale = scale }

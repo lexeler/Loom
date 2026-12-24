@@ -507,7 +507,7 @@ final class FieldTests: XCTestCase {
                 screen.runtime.root.forEachDescendant { if $0.kind == .textField { found = $0 } }
                 let field = try XCTUnwrap(found), layout = FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)
                 XCTAssertEqual(layout.overflow, 0, "\(width) \(padding)")
-                XCTAssertEqual(Double(field.frame.height), max(28, Double(layout.block.lines) * layout.block.height + Field.margin * 2), "\(width) \(padding)")
+                XCTAssertEqual(Double(field.frame.height), max(28, Double(layout.block.lines) * layout.block.height + 12), "\(width) \(padding)")
             }
         }
     }
@@ -890,6 +890,31 @@ final class FieldTests: XCTestCase {
             XCTAssertEqual(field.edit.selection.lowerBound, 0)
             XCTAssertEqual(Set(try path("home", 312)).count, 1)
             XCTAssertLessThan(field.edit.selection.upperBound, 3)
+        }
+    }
+
+    func testWordsOfALanguageWithoutSpacesAreTakenOneByOne() throws {
+        for words in [["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], ["今", "天", "很", "好"], ["カタカナ", "と", "東", "京"], ["iPhone", "手", "机", "15"], ["漢字를"], ["example.com", "今"]] {
+            let text = words.joined(), (screen, field) = try noteScreen("go " + text + ", ok")
+            let stops = words.indices.map { 3 + words[...$0].joined().utf16.count }
+            field.edit.place(3)
+            for stop in stops {
+                screen.key("right", modifiers: 18)
+                XCTAssertEqual(field.edit.caret, stop, text)
+            }
+            for stop in stops.dropLast().reversed() + [3, 0] {
+                screen.key("left", modifiers: 18)
+                XCTAssertEqual(field.edit.caret, stop, text)
+            }
+            for (word, stop) in zip(words, stops) {
+                let letter = try point(screen, field, on: stop - 1)
+                for clicks in 1...2 { screen.down(letter, button: 0, clicks: clicks, modifiers: 0) }
+                screen.up(letter, button: 0, clicks: 2, modifiers: 0)
+                XCTAssertEqual(field.edit.selected, word)
+            }
+            field.edit.place(stops[words.count - 1])
+            screen.key("backspace", modifiers: 18)
+            XCTAssertEqual(field.edit.text, "go " + words.dropLast().joined() + ", ok")
         }
     }
 

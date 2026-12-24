@@ -69,7 +69,8 @@ struct SVGStyleSheet {
     private var byType: [String: [Int]] = [:]
     private var universal: [Int] = []
     private let maximumSteps: Int
-    private var steps = 0
+    private(set) var steps = 0
+    private(set) var copied = 0
 
     init(maximumSteps: Int) { self.maximumSteps = maximumSteps }
 
@@ -111,6 +112,8 @@ struct SVGStyleSheet {
                 if let known = winners[declaration.name], known.isImportant, !declaration.isImportant { continue }
                 winners[declaration.name] = declaration
             }
+            copied += rules[index].declarations.reduce(0) { $0 + 1 + ($1.isImportant ? $1.value.utf8.count : 0) }
+            guard copied >> 2 <= CompileWork.limit else { throw SVGError(message: "more than \(CompileWork.limit) steps to apply the styles") }
         }
         if !winners.isEmpty { styled.append((element, winners)) }
         for child in element.children { try collect(child, &path, &styled) }

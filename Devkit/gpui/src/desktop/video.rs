@@ -1,3 +1,5 @@
+mod cut;
+
 use loom_win32_shell::hello::ensure_apartment;
 use safer_ffi::prelude::*;
 use std::{
@@ -204,7 +206,7 @@ fn encode(
     }
 }
 
-fn write(id: u32, path: &str, format: LoomVideoFormat, wanted: extern "C" fn(u32)) -> Result<()> {
+fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) -> Result<()>) -> Result<()> {
     ensure_apartment();
     let stream = FileRandomAccessStream::OpenWithOptionsAsync(
         &HSTRING::from(path),
@@ -213,7 +215,7 @@ fn write(id: u32, path: &str, format: LoomVideoFormat, wanted: extern "C" fn(u32
         FileOpenDisposition::CreateNew,
     )?
     .join()?;
-    let result = encode(id, &stream, format, wanted);
+    let result = fill(&stream);
     let closed = stream.cast::<IClosable>().and_then(|stream| stream.Close());
     let result = result.and(closed);
     if result.is_err() {
@@ -288,7 +290,7 @@ pub fn loom_video_start(
     let started = thread::Builder::new()
         .name("loom-video".into())
         .spawn(move || {
-            let result = write(id, &path, format, wanted);
+            let result = to_new_file(&path, |stream| encode(id, stream, format, wanted));
             exports().remove(&id);
             finished(id, result.is_ok());
         })

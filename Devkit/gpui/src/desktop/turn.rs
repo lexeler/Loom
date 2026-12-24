@@ -2,14 +2,24 @@ use super::{blend::area, stage::rect};
 use gpui::{
     BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectImage, EffectShader, EffectStep, EffectTarget, Pixels, Window, px,
 };
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use tiny_skia::Transform;
 
 pub const MAX_CLIPS: usize = 4;
 
 const SHADER: EffectShader = EffectShader { label: "turn", source: include_str!("turn.wgsl"), half_source: None };
 
+static NEXT_TURNED_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_id() -> u64 {
+    NEXT_TURNED_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct Turned {
+    pub id: u64,
     pub place: Transform,
     pub picture: Rc<EffectImage>,
     pub clips: Vec<(Bounds<Pixels>, [f32; 4])>,
@@ -18,7 +28,7 @@ pub struct Turned {
 
 impl PartialEq for Turned {
     fn eq(&self, other: &Self) -> bool {
-        self.place == other.place && self.clips == other.clips && self.opacity == other.opacity && Rc::ptr_eq(&self.picture, &other.picture)
+        self.id == other.id && self.place == other.place && self.clips == other.clips && self.opacity == other.opacity && Rc::ptr_eq(&self.picture, &other.picture)
     }
 }
 

@@ -1,6 +1,6 @@
 # Loom developer CLI
 
-On Linux and Windows, `swift build --product loomc` builds the portable CLI, which compiles `.loom` documents (`-o`, `--dump`, `--skip-modules`, `--profile`, `--prelude`, `--library`), checks screens and sidecars (`check [screen|file|dir]` with `--trust`, `--profile`, `--prelude`, `--library`, `--repo`, `--json`), exports host profiles (`export-profile`), searches embedded docs (`docs`), runs the agent tools that only read (`tools`, `tool` with `loom_docs`, `loom_strings`, `loom_list_screens`, `loom_read_screen`, `loom_check` and `loom_graph`), and scaffolds files (`new screen|component|plugin`). The generated Swift plugin still needs a macOS LoomView host.
+On Linux and Windows, `swift build --product loomc` builds the portable CLI, which compiles `.loom` documents (`-o`, `--dump`, `--skip-modules`, `--profile`, `--prelude`, `--library`), checks screens and sidecars (`check [screen|file|dir]` with `--trust`, `--profile`, `--prelude`, `--library`, `--repo`, `--json`), checks skin components (`contract-test`), exports host profiles (`export-profile`), searches embedded docs (`docs`), runs the agent tools that only read (`tools`, `tool` with `loom_docs`, `loom_strings`, `loom_list_screens`, `loom_read_screen`, `loom_check` and `loom_graph`), and scaffolds files (`new screen|component|plugin`). The generated Swift plugin still needs a macOS LoomView host.
 
 `loomc`: compile, check, test, screenshot, inspect, profile and replay Loom documents without a host app, plus fixture tests and mock scenarios. Read it to verify a document from a terminal or CI, or to write tests for a screen. The editor's matching panes are in [editor.md](editor.md).
 
@@ -47,7 +47,8 @@ Lower-level commands:
 | Command | What it runs |
 |---|---|
 | `loomc input.loom [-o output.loomb] [--dump]` | Compiles one document at app trust to its binary form and checks that it decodes with the bundled limits; `--dump` prints the decoded document. `--host-prelude` adds the active profile's prelude and libraries, and `--profile <dir>`, `--prelude <file.loom>` and `--library <manifest.json>` (repeatable) supply them explicitly. With `--skip-modules`, a module file (no views) reports `module` instead of failing. |
-| `loomc export-profile <dir>` | Writes the active host profile as data. |
+| `loomc export-profile <dir>` | Writes the active host profile as data, including its component catalog and reference prelude when available. |
+| `loomc contract-test [component]` | Exercises one or all skin component contracts. On Windows and Linux, see [Portable contract tests](#portable-contract-tests) for the input options. |
 | `loomc tools` / `loomc tool <name> ['<json>']` | Lists the `loom_*` agent tools as JSON schemas, or runs one and prints its JSON result ([agents.md](../../Sources/LoomCompiler/Docs/agents.md)). `--repo <path>`, `--overrides <dir>` and `--out <dir>` set the repository, the overrides folder and where renders go. On Linux and Windows only `loom_docs`, `loom_strings`, `loom_list_screens`, `loom_read_screen`, `loom_check` and `loom_graph` run, and `--out` is macOS only. |
 | `loomc fuzz [--seconds N] [--seed S] [--targets …] [--out dir]` | Fuzzes the decoder, compiler, VM, runtime and payload parsers in child processes and saves the input of every crash or hang. `loomc fuzz-run <target> <seed> <iteration> 1` replays one case. |
 
@@ -76,6 +77,20 @@ A screenshot batch requires unique PNG names on the destination volume. If a sce
 `loomc test` and `loomc check` use a companion `<screen>.libraries.json` only for that screen and its fixtures. Declarations from the active profile and `--library` take precedence over a companion declaration of the same library.
 
 `loomc check` reports unknown test commands at the fixture line and requires `scenario(…)` or its alias `fixture(…)` to come first in a test. Use `loomc test` to execute the commands and evaluate expectations.
+
+## Portable contract tests
+
+On Windows and Linux, run a host's exported profile or supply the files directly. These commands use the portable Loom view without opening a window.
+
+```sh
+loomc contract-test --profile ./host --json
+loomc contract-test Button --profile ./host --prelude ./candidate.loom --json
+loomc contract-test --contracts ./contracts.json --prelude ./candidate.loom --reference ./builtin.loom
+```
+
+Use a complete prelude with all the components needed by the samples. Each explicit file overrides the corresponding profile entry. The catalog can be a JSON dictionary of component contracts or a version 1 registry with a `contracts` dictionary. Select by dictionary key even when the registry's `component` field points to a different implementation.
+
+The report counts checked components and fired events. It lists failures by component, including missing IDs, accessibility roles, event mismatches and unexpected dimensions. A reference prelude lets the runner mark matching event failures as conditional. Other failures still exit with status 1. With `--json`, stdout includes `ok` even for input errors.
 
 ## Profiling a document
 

@@ -32,7 +32,7 @@ struct Ripples {
     mutating func begin(_ e: Element, at p: CGPoint, time: Double) {
         end(at: time)
         guard e.style.ripple != nil, !e.style.disabled, e.kind != .toggle,
-              let wave = LoomRippleGeometry.waveFrame(from: LoomPoint(x: p.x, y: p.y), in: LoomRect(x: 0, y: 0, width: e.frame.width, height: e.frame.height)) else { return }
+              let wave = LoomRippleGeometry.waveFrame(from: LoomPoint(x: p.x, y: p.y), in: LoomRect(x: 0, y: 0, width: e.layerFrame.width, height: e.layerFrame.height)) else { return }
         waves.append(Wave(link: e.link, center: p, reach: Double(wave.width / 2), start: time))
     }
 

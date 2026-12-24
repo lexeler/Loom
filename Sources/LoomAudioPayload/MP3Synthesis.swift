@@ -21,8 +21,11 @@ struct MP3Synthesis {
 
     private static let longWaves = (0..<18).map { place in (0..<18).map { cosine((2 * place + 1) * (2 * $0 + 1), 72) } }
     private static let shortWaves = (0..<6).map { place in (0..<6).map { cosine((2 * place + 1) * (2 * $0 + 1), 24) } }
-    private static let waves = (0..<4).map { part in
-        (0..<16).map { line in lines { cosine((16 + part % 2 + part / 2 * 32 + 2 * $0) * (2 * line + 1), 64) } }
+    private static let waves = (0..<4).flatMap { part in
+        (0..<16).map { line in
+            let first: Int = 16 + part % 2 + part / 2 * 32, turns: Int = 2 * line + 1
+            return lines { cosine((first + 2 * $0) * turns, 64) }
+        }
     }
     private static let shapes = (0..<4).map { kind in (0..<36).map { shape(kind, $0) } }
     private static let folds = (0..<8).map { kind in
@@ -34,7 +37,6 @@ struct MP3Synthesis {
 
     private var tail = [Lines](repeating: .zero, count: 36)
     private var history = [Lines](repeating: .zero, count: 64)
-    private var sound = [Float](repeating: 0, count: 32)
     private var newest = 0
 
     private static func lines(_ value: (Int) -> Float) -> Lines {
@@ -59,19 +61,18 @@ struct MP3Synthesis {
         Float(place <= 256 ? halfWindow[place] : place.isMultiple(of: 64) ? halfWindow[512 - place] : -halfWindow[512 - place]) / 65536
     }
 
-    mutating func render(_ spectrum: [Lines], kind: Int, isMixed: Bool, into output: inout [Float]) {
+    mutating func render(_ spectrum: [Lines], kind: Int, isMixed: Bool, into sound: inout [Float]) {
         var block = [Lines](repeating: .zero, count: 72)
         for half in 0..<2 {
             if kind == 2 { addShort(spectrum, half, isMixed: isMixed, &block) }
             if kind != 2 || isMixed { addLong(spectrum, half, kind: kind, isMixed: isMixed, &block) }
         }
         for time in 0..<18 {
-            for half in 0..<2 {
-                let lines = (block[2 * time + half] + tail[2 * time + half]) * (time.isMultiple(of: 2) ? Lines(repeating: 1) : Self.signs)
-                tail[2 * time + half] = block[36 + 2 * time + half]
-                for line in 0..<16 { sound[16 * half + line] = lines[line] }
-            }
-            synthesize(into: &output)
+            let first: Int = 2 * time, second: Int = first + 1
+            var low: Lines = block[first] + tail[first], high: Lines = block[second] + tail[second]
+            if !time.isMultiple(of: 2) { (low, high) = (low * Self.signs, high * Self.signs) }
+            (tail[first], tail[second]) = (block[36 + first], block[36 + second])
+            synthesize(low, high, into: &sound, at: 32 * time)
         }
     }
 
@@ -97,23 +98,66 @@ struct MP3Synthesis {
         }
     }
 
-    private mutating func synthesize(into output: inout [Float]) {
+    @inline(__always)
+    private static func turn(_ lines: Lines, _ part: Int) -> Lines {
+        let waves = waves, place = 16 * part
+        var sum = Lines.zero
+        precondition(place + 16 <= waves.count)
+        add(waves, place, lines.lowHalf.lowHalf, &sum)
+        add(waves, place + 4, lines.lowHalf.highHalf, &sum)
+        add(waves, place + 8, lines.highHalf.lowHalf, &sum)
+        add(waves, place + 12, lines.highHalf.highHalf, &sum)
+        return sum
+    }
+
+    @inline(__always)
+    private static func add(_ waves: [Lines], _ place: Int, _ lines: SIMD4<Float>, _ sum: inout Lines) {
+        sum += waves[place] * lines[0]
+        sum += waves[place + 1] * lines[1]
+        sum += waves[place + 2] * lines[2]
+        sum += waves[place + 3] * lines[3]
+    }
+
+    private mutating func synthesize(_ low: Lines, _ high: Lines, into output: inout [Float], at place: Int) {
+        let mirrored = Lines(
+            high[15], high[14], high[13], high[12], high[11], high[10], high[9], high[8], high[7], high[6], high[5], high[4], high[3], high[2], high[1], high[0]
+        )
+        let window = Self.window
         newest = (newest + 60) & 63
-        for part in 0..<4 {
-            let waves = Self.waves[part]
-            var sum = Lines.zero
-            for line in 0..<16 { sum += waves[line] * (part.isMultiple(of: 2) ? sound[line] + sound[31 - line] : sound[line] - sound[31 - line]) }
-            history[newest + part] = sum
-        }
+        history[newest] = Self.turn(low + mirrored, 0)
+        history[newest + 1] = Self.turn(low - mirrored, 1)
+        history[newest + 2] = Self.turn(low + mirrored, 2)
+        history[newest + 3] = Self.turn(low - mirrored, 3)
         var (left, right) = (Lines.zero, Lines.zero)
         for part in 0..<16 {
-            let place = (newest + 4 * part) & 63 + (part & 1) * 2
-            left += history[place] * Self.window[2 * part]
-            right += history[place + 1] * Self.window[2 * part + 1]
+            let slot = (newest + 4 * part) & 63 + (part & 1) * 2
+            left += history[slot] * window[2 * part]
+            right += history[slot + 1] * window[2 * part + 1]
         }
-        for index in 0..<16 {
-            output.append(left[index])
-            output.append(right[index])
+        output[eight: place] = SIMD8(left[0], right[0], left[1], right[1], left[2], right[2], left[3], right[3])
+        output[eight: place + 8] = SIMD8(left[4], right[4], left[5], right[5], left[6], right[6], left[7], right[7])
+        output[eight: place + 16] = SIMD8(left[8], right[8], left[9], right[9], left[10], right[10], left[11], right[11])
+        output[eight: place + 24] = SIMD8(left[12], right[12], left[13], right[13], left[14], right[14], left[15], right[15])
+    }
+}
+
+extension [Float] {
+    @inline(__always)
+    subscript(eight start: Int) -> SIMD8<Float> {
+        get {
+            precondition(start >= 0 && start < count - 7)
+            return SIMD8(self[start], self[start &+ 1], self[start &+ 2], self[start &+ 3], self[start &+ 4], self[start &+ 5], self[start &+ 6], self[start &+ 7])
+        }
+        set {
+            precondition(start >= 0 && start < count - 7)
+            self[start] = newValue[0]
+            self[start &+ 1] = newValue[1]
+            self[start &+ 2] = newValue[2]
+            self[start &+ 3] = newValue[3]
+            self[start &+ 4] = newValue[4]
+            self[start &+ 5] = newValue[5]
+            self[start &+ 6] = newValue[6]
+            self[start &+ 7] = newValue[7]
         }
     }
 }

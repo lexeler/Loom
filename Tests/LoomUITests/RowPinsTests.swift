@@ -6,6 +6,12 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 @testable import LoomUI
 
+private final class HostedPicture: LoomNativeControl {
+    let view = NSView()
+    init() { view.wantsLayer = true }
+    func update(_: Element, theme _: LoomTheme, animated _: Bool) {}
+}
+
 final class RowPinsTests: XCTestCase {
     private var windows: [NSWindow] = []
 
@@ -15,7 +21,7 @@ final class RowPinsTests: XCTestCase {
         super.tearDown()
     }
 
-    private func pair(_ pins: String, rows: Int = 40) throws -> (list: LoomView, pins: LoomView, scroll: Element) {
+    private func pair(_ pins: String, rows: Int = 40, media: LoomNativeControlFactory? = nil) throws -> (list: LoomView, pins: LoomView, scroll: Element) {
         let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
         let list = LoomView(document: try LoomCompiler.compile("""
         state rows = range(\(rows))
@@ -26,6 +32,7 @@ final class RowPinsTests: XCTestCase {
         }.fillWidth().fillHeight()
         """), frame: frame, trust: .app)
         let overlay = LoomView(document: try LoomCompiler.compile(pins), frame: frame, trust: .app)
+        if let media { overlay.media = media }
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSView(frame: frame)
@@ -74,6 +81,33 @@ final class RowPinsTests: XCTestCase {
             clock += frame
             view.layerScrollMotion.tick(frame)
         }
+    }
+
+    func testTheScrollThumbFliesOnTheSameTrackAsTheRows() throws {
+        let (list, _, scroll) = try pair(headers, rows: 200)
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        self.scroll(list, scroll, to: 5000)
+        try fling(list, step: 24)
+        let rows = try XCTUnwrap(layer.content.animation(forKey: LoomLayerScrolling.glideKey) as? CAKeyframeAnimation)
+        let key = ScrollLayer.indicatorGlidePrefix + "position.y"
+        let thumb = try XCTUnwrap(layer.indicator.animation(forKey: key) as? CAKeyframeAnimation)
+        XCTAssertEqual(rows.keyTimes, thumb.keyTimes)
+        XCTAssertEqual(rows.duration, thumb.duration)
+        XCTAssertEqual(rows.beginTime, thumb.beginTime)
+        let track = try XCTUnwrap(layer.glideTrack)
+        let values = try XCTUnwrap(thumb.values as? [CGFloat])
+        XCTAssertEqual(values.count, track.offsets.count)
+        XCTAssertGreaterThan(Set(values).count, 10)
+        for (offset, y) in zip(track.offsets, values) {
+            XCTAssertEqual(y, layer.knobRect(offset: offset + track.translation, contentSize: scroll.contentSize).midY, accuracy: 0.6)
+        }
+        list.publish("rows", .list((-100 ..< 200).map { .int($0) }))
+        list.updateNow()
+        list.layerScrollMotion.tick(1.0 / 120)
+        let moved = try XCTUnwrap(layer.indicator.animation(forKey: key) as? CAKeyframeAnimation)
+        XCTAssertNotEqual(moved.values as? [CGFloat], values)
+        list.layerScrollMotion.stopGlide(touching: true)
+        XCTAssertNil(layer.indicator.animation(forKey: key))
     }
 
     private let headers = """
@@ -234,6 +268,92 @@ final class RowPinsTests: XCTestCase {
         var built = 0
         pins.runtime.root.forEachDescendant { if $0.style.rowPin != .null { built += 1 } }
         XCTAssertLessThanOrEqual(built, 7)
+    }
+
+    func testPinsReuseTheRowKeysUntilTheRowsChange() throws {
+        let list = LoomView(document: try LoomCompiler.compile("""
+        state rows = map(range(400), i => ["key": i, "title": "\\(i)"])
+        state salt = 0
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key (row.key ?? row % 4294967296) { Text(row.title).frame(height: 50) }.rowHeight(50)
+            }
+            List(spacing: 0) {
+                for row in rows key row.key + salt { Text(row.title).frame(height: 50) }.rowHeight(50)
+            }
+        }.fillWidth().fillHeight()
+        """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), trust: .app)
+        list.updateNow()
+        let runtime = list.runtime
+        func rows(_ index: Int) throws -> Element { try XCTUnwrap(runtime.lazyForEaches.dropFirst(index).first) }
+        let first = runtime.rowKeyIndices(try rows(0))
+        XCTAssertEqual(first.indices[.int(399)], 399)
+
+        let clock = LoomHostClock.now
+        for _ in 0 ..< 2_000 { XCTAssertEqual(runtime.rowKeyIndices(try rows(0), reusing: first).indices.count, 400) }
+        let reused = LoomHostClock.now - clock
+        let again = LoomHostClock.now
+        for _ in 0 ..< 20 { XCTAssertEqual(runtime.rowKeyIndices(try rows(0)).indices.count, 400) }
+        let built = (LoomHostClock.now - again) * 100
+        XCTAssertLessThan(reused * 5, built)
+
+        let salted = runtime.rowKeyIndices(try rows(1))
+        runtime.set("salt", .int(1000))
+        list.updateNow()
+        XCTAssertEqual(runtime.rowKeyIndices(try rows(1), reusing: salted).indices[.int(1000)], 0)
+
+        guard case let .list(items)? = runtime.value(of: "rows") else { return XCTFail("no rows") }
+        runtime.set("rows", .list([items[5]] + items.filter { $0 != items[5] }))
+        list.updateNow()
+        let moved = runtime.rowKeyIndices(try rows(0), reusing: first)
+        XCTAssertEqual(moved.indices[.int(5)], 0)
+        XCTAssertEqual(moved.indices[.int(0)], 1)
+        XCTAssertTrue(runtime.moveRow(try rows(0), from: 0, to: 3))
+        XCTAssertEqual(runtime.rowKeyIndices(try rows(0), reusing: moved).indices[.int(5)], 3)
+    }
+
+    func testAHostedViewInAPinMovesWithItWhileTheListScrollsAndLoadsRows() throws {
+        let (list, pins, scroll) = try pair("""
+        ZStack(alignment: .topLeading) {
+            for photo in range(2) key photo {
+                ZStack(alignment: .topLeading) { Media("live:\\(photo)").frame(width: 36, height: 36).id("m\\(photo)") }
+                    .frame(width: 200, height: 36).rowPin(from: photo * 3 + 5, to: photo * 3 + 7, line: 10, edge: .bottom).id("p\\(photo)")
+            }
+        }.fillWidth().fillHeight()
+        """, media: { _, _ in HostedPicture() })
+        list.coalescesListScrollUpdates = true
+        func check(_ note: String) throws {
+            for photo in 0 ..< 2 {
+                let view = try XCTUnwrap(pins.nativeView(for: try XCTUnwrap(pins.element(withId: "m\(photo)"))))
+                XCTAssertEqual(view.frame.minY, try y("p\(photo)", in: pins), accuracy: 0.51, "\(note), photo \(photo)")
+            }
+        }
+        for offset in stride(from: CGFloat(0), through: 420, by: 35) {
+            self.scroll(list, scroll, to: offset)
+            try check("scrolled to \(offset)")
+        }
+        list.publish("rows", .list((-20 ..< 40).map { .int($0) }))
+        list.updateNow()
+        try check("older rows loaded")
+        self.scroll(list, scroll, to: scroll.scrollOffset.y - 60)
+        try check("scrolled after loading")
+        let ignored = LoomView.framesIgnoreOcclusion
+        LoomView.framesIgnoreOcclusion = true
+        defer { LoomView.framesIgnoreOcclusion = ignored }
+        try fling(list, step: -24)
+        XCTAssertNotNil(list.glidePath(of: scroll))
+        try check("in a fling")
+        pins.window?.displayIfNeeded()
+        CATransaction.flush()
+        for photo in 0 ..< 2 {
+            let pin = try XCTUnwrap(pins.element(withId: "p\(photo)")?.renderObject as? CALayer)
+            let hosted = try XCTUnwrap(pins.nativeView(for: try XCTUnwrap(pins.element(withId: "m\(photo)"))).flatMap { $0.layer })
+            let track = try XCTUnwrap(pin.animation(forKey: "loom.rowPin.glide") as? CAKeyframeAnimation)
+            let copy = try XCTUnwrap(hosted.animation(forKey: "loom.rowPin.glide") as? CAKeyframeAnimation)
+            XCTAssertEqual(track.values as? [NSValue], copy.values as? [NSValue])
+            let down = try XCTUnwrap(hosted.superlayer).convert(CGPoint(x: 0, y: 1), from: pin.superlayer).y - (try XCTUnwrap(hosted.superlayer)).convert(CGPoint.zero, from: pin.superlayer).y
+            XCTAssertEqual(down, 1, accuracy: 0.001)
+        }
     }
 
     func testPinsKeepTheListOnItsFastScrollPath() throws {

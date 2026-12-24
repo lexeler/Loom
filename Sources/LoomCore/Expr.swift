@@ -1582,6 +1582,51 @@ public enum VM {
         call(fn, ValueBuffer(args), env)
     }
 
+    static func least(_ a: Value, _ b: Value) -> Value {
+        if a.isNull { return b }
+        return !b.isNull && (compare(b, a) ?? 0) < 0 ? b : a
+    }
+
+    static func greatest(_ a: Value, _ b: Value) -> Value {
+        if a.isNull { return b }
+        return !b.isNull && (compare(a, b) ?? 0) < 0 ? b : a
+    }
+
+    static func clamp(_ value: Value, _ low: Value, _ high: Value) -> Value {
+        guard let below = compare(value, low), let above = compare(value, high),
+              let bounds = compare(low, high), bounds <= 0 else { return .null }
+        return below < 0 ? low : above > 0 ? high : value
+    }
+
+    static func number(_ fn: Builtin, _ a: Value, _ b: Value) -> Value {
+        switch fn {
+        case .abs:
+            if case let .int(i) = a, i != .min { return .int(Swift.abs(i)) }
+            return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
+        case .round, .floor, .ceil:
+            if case .int = a { return a }
+            guard let number = a.asDouble else { return .null }
+            if fn == .floor { return toInt(number.rounded(.down)) }
+            if fn == .ceil { return toInt(number.rounded(.up)) }
+            return toInt(number.rounded())
+        case .sin: return a.asDouble.map { .double(Foundation.sin($0)) } ?? .null
+        case .cos: return a.asDouble.map { .double(Foundation.cos($0)) } ?? .null
+        case .tan: return a.asDouble.map { .double(Foundation.tan($0)) } ?? .null
+        case .atan2:
+            guard let y = a.asDouble, let x = b.asDouble else { return .null }
+            return .double(Foundation.atan2(y, x))
+        case .sqrt:
+            guard let x = a.asDouble, x >= 0 else { return .null }
+            return .double(x.squareRoot())
+        case .pow:
+            if case let .int(base) = a, case let .int(exponent) = b, let power = integerPower(base, exponent) { return .int(power) }
+            guard let x = a.asDouble, let y = b.asDouble else { return .null }
+            let r = Foundation.pow(x, y)
+            return r.isFinite ? .double(r) : .null
+        default: return .null
+        }
+    }
+
     static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         let a0 = args.first ?? .null
         let a1 = args.count > 1 ? args[1] : .null
@@ -1599,20 +1644,13 @@ public enum VM {
         case .upper: return LoomText.upper(a0)
         case .lower: return LoomText.lower(a0)
         case .min:
-            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
-            return vs.min { (compare($0, $1) ?? 0) < 0 } ?? .null
+            if args.count == 2 { return least(a0, a1) }
+            return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.min { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .max:
-            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
-            return vs.max { (compare($0, $1) ?? 0) < 0 } ?? .null
-        case .abs:
-            if case let .int(i) = a0, i != .min { return .int(Swift.abs(i)) }
-            return a0.asDouble.map { .double(Swift.abs($0)) } ?? .null
-        case .round, .floor, .ceil:
-            if case .int = a0 { return a0 }
-            guard let number = a0.asDouble else { return .null }
-            if fn == .floor { return toInt(number.rounded(.down)) }
-            if fn == .ceil { return toInt(number.rounded(.up)) }
-            return toInt(number.rounded())
+            if args.count == 2 { return greatest(a0, a1) }
+            return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.max { (compare($0, $1) ?? 0) < 0 } ?? .null
+        case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .atan2, .sqrt, .pow:
+            return number(fn, a0, a1)
         case .fixed:
             let digits = Swift.max(0, Swift.min(10, a1.asInt ?? 0))
             if case let .int(integer) = a0 {
@@ -1779,20 +1817,6 @@ public enum VM {
             guard repetitions <= stringLimit / padBytes, repetitions * padBytes + tail.utf8.count + s.utf8.count <= stringLimit else { return .null }
             let fill = String(repeating: pad, count: repetitions) + tail
             return .string(fn == .padStart ? fill + s : s + fill)
-        case .sin: return a0.asDouble.map { .double(Foundation.sin($0)) } ?? .null
-        case .cos: return a0.asDouble.map { .double(Foundation.cos($0)) } ?? .null
-        case .tan: return a0.asDouble.map { .double(Foundation.tan($0)) } ?? .null
-        case .atan2:
-            guard let y = a0.asDouble, let x = a1.asDouble else { return .null }
-            return .double(Foundation.atan2(y, x))
-        case .sqrt:
-            guard let x = a0.asDouble, x >= 0 else { return .null }
-            return .double(x.squareRoot())
-        case .pow:
-            if case let .int(base) = a0, case let .int(exponent) = a1, let power = integerPower(base, exponent) { return .int(power) }
-            guard let x = a0.asDouble, let y = a1.asDouble else { return .null }
-            let r = Foundation.pow(x, y)
-            return r.isFinite ? .double(r) : .null
         case .random:
             (env as? LoomSeedObserver)?.seed(a0.asInt ?? 0)
             var z = UInt64(bitPattern: Int64(a0.asInt ?? 0)) &+ 0x9E3779B97F4A7C15
