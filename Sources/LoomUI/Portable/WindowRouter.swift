@@ -58,7 +58,10 @@ extension LoomViewWindow: LoomRoutedWindow {
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
-        return sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).contains { ($0 as? LoomView)?.takesPointer(event) == true }
+        let hit = root.hitTest(event.locationInWindow)
+        if sequence(first: hit, next: { $0?.chosenResponder.map(Optional.some) }).prefix(Self.longestChain).contains(where: { ($0 as? LoomView)?.takesPointer(event) == true }) { return true }
+        guard let hit else { return false }
+        return sequence(first: hit, next: \.superview).contains { ($0 as? LoomMagnifyView)?.takesPointer(event) == true }
     }
 }
 #endif
