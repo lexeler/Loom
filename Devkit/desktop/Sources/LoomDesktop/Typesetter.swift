@@ -170,6 +170,7 @@ final class TextBlock {
     let quotes: [QuoteBox]
     let mirrored: [Bool]
     var speech: (text: String, turned: Bool, runs: LoomFieldTextRuns)?
+    var caretPlaces: [[Int]: LoomCaretPlaces] = [:]
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
 
@@ -182,6 +183,7 @@ final class TextBlock {
     var descent: Double { layout.descent }
     var lineMetrics: [LoomLineMetrics] { layout.lineMetrics }
     var runsRightToLeft: Bool { layout.runsRightToLeft }
+    var isTwoWay: Bool { runsRightToLeft || mirrored.contains(true) }
     var cut: Range<Int>? { layout.cuts.last ?? nil }
     private var insets: [Double] { layout.insets }
     private var middles: [Double] { layout.middles }

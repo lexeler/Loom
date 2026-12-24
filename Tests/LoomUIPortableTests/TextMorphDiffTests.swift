@@ -152,4 +152,18 @@ final class TextMorphDiffTests: XCTestCase {
         }
         XCTAssertEqual(hash, 0x934d_b075_527e_a916)
     }
+
+    func testMovedWordsPairInEverySpelling() {
+        let words = ["café", "привет", "мир", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+        for count in [3, 8, 9, 12] {
+            let kept = Array(words.prefix(count))
+            let old = (["old"] + kept + ["gone"]).joined(separator: " ")
+            let new = (["fresh", "start"] + kept + ["added", "here"]).joined(separator: " ").replacingOccurrences(of: "é", with: "e\u{301}")
+            let found = pairs(old, new)
+            for word in kept {
+                let from = (old as NSString).range(of: word), to = (new as NSString).range(of: word)
+                XCTAssertEqual(found[from.location], to.location, "\(word) of \(count)")
+            }
+        }
+    }
 }

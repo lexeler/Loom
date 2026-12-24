@@ -640,7 +640,8 @@ public enum LoomEnvironmentDefaults {
 
     static var overrides = Overrides()
 
-    public static var locale: Locale { overrides.locale ?? .current }
+    public static var locale: Locale { overrides.locale ?? SystemLocale.dates }
+    static var numberLocale: Locale { overrides.locale ?? SystemLocale.numbers }
     public static var timeZone: TimeZone { overrides.timeZone ?? .current }
 }
 

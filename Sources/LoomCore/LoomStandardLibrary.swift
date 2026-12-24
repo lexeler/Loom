@@ -294,23 +294,31 @@ public enum LoomStandardLibrary {
 
     private static let groupedIntegers = LocaleIntegerText(grouping)
 
-    static let grouping: NumberFormatter = {
+    static let grouping = groupingFormatter(locale: LoomEnvironmentDefaults.numberLocale)
+
+    static func groupingFormatter(locale: Locale) -> NumberFormatter {
         let f = NumberFormatter()
-        f.locale = LoomEnvironmentDefaults.locale
+        f.locale = locale
         f.numberStyle = .decimal
-        LoomLocaleFormatters.applyGrouping(to: f, locale: LoomEnvironmentDefaults.locale)
+        LoomLocaleFormatters.applyGrouping(to: f, locale: locale)
         return f
-    }()
+    }
 
     static let dateTimeFormatter = clockFormatter(includeDate: true)
     static let timeFormatter = clockFormatter(includeDate: false)
 
-    static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment) -> DateFormatter {
+    #if canImport(ObjectiveC)
+    static let clockLocale = Locale.autoupdatingCurrent
+    #else
+    static let clockLocale = SystemLocale.dates
+    #endif
+
+    static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment, locale: Locale? = nil) -> DateFormatter {
         let f = DateFormatter()
         if let locale = environment["LOOM_CLOCK_LOCALE"], !locale.isEmpty {
             f.locale = Locale(identifier: locale)
         } else {
-            f.locale = .autoupdatingCurrent
+            f.locale = locale ?? clockLocale
         }
         f.timeZone = .autoupdatingCurrent
         f.doesRelativeDateFormatting = includeDate

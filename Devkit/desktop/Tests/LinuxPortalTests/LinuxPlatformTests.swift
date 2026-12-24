@@ -20,6 +20,15 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertTrue(platform.isolatedService(helper) === base.isolatedService(helper))
     }
 
+    func testTextIsMeasuredWithTheInstalledFonts() throws {
+        let fonts = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).fonts
+        XCTAssertTrue(fonts is LinuxFonts)
+        let face = fonts.typeface(named: nil, size: 20)
+        try XCTSkipIf(face.glyphCount == 0, "no known font is installed")
+        XCTAssertLessThan(face.width(of: "ii"), face.width(of: "WW"))
+        XCTAssertFalse(face.renders("\u{10FFFF}"))
+    }
+
     func testTheUsageOfThisProcessComesFromTheKernel() throws {
         let usage = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).processUsage
         try XCTSkipUnless(FileManager.default.fileExists(atPath: "/proc/self/stat"))

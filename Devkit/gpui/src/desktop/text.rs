@@ -1,6 +1,6 @@
 use super::stages;
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedRun, SharedString,
+    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
@@ -1583,6 +1583,12 @@ impl Block {
 
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window, cx: &mut App) {
+        let mut letters = Letters::default();
+        self.paint_with(line, x, baseline, scale, zooms, opacity, ink, &mut letters, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint_with(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, letters: &mut Letters, window: &mut Window, cx: &mut App) {
         if !(opacity > 0.) {
             return;
         }
@@ -1613,10 +1619,11 @@ impl Block {
                 }
             });
         }
-        let mut letters = Letters::default();
+        letters.reset();
         for s in segments {
             let Some(layout) = &s.layout else { continue };
             let size = s.styles[0].1.size * scale;
+            let uniform = ink.or_else(|| (s.styles.len() == 1).then_some(s.styles[0].1.color)).map(|color| color.opacity(opacity));
             for run in part.runs(layout) {
                 for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
                     let emoji = glyphs[0].is_emoji;
@@ -1625,16 +1632,24 @@ impl Block {
                         letters.paint(window, cx);
                         letters.line.font_size = side;
                     }
-                    let placed = glyphs.iter().map(|glyph| {
-                        ShapedGlyph {
+                    let mut out = letters.take_glyphs(glyphs.len());
+                    if let Some(color) = uniform {
+                        let index = letters.color(color);
+                        out.extend(glyphs.iter().map(|glyph| ShapedGlyph {
                             id: glyph.id,
                             position: s.glyph_spot(glyph, x, baseline, scale, side, device),
-                            index: letters.color(ink.unwrap_or_else(|| s.style(glyph.index).color).opacity(opacity)),
+                            index,
                             is_emoji: glyph.is_emoji,
-                        }
-                    });
-                    let glyphs = placed.collect();
-                    letters.line.runs.push(ShapedRun { font_id: run.font_id, glyphs });
+                        }));
+                    } else {
+                        out.extend(glyphs.iter().map(|glyph| ShapedGlyph {
+                            id: glyph.id,
+                            position: s.glyph_spot(glyph, x, baseline, scale, side, device),
+                            index: letters.color(s.style(glyph.index).color.opacity(opacity)),
+                            is_emoji: glyph.is_emoji,
+                        }));
+                    }
+                    letters.line.runs.push(ShapedRun { font_id: run.font_id, glyphs: ShapedGlyphs::from_vec(out) });
                 }
             }
         }
@@ -1642,13 +1657,39 @@ impl Block {
     }
 }
 
+const SPARE_GLYPH_RUNS: usize = 16;
+
 #[derive(Default)]
-struct Letters {
+pub(super) struct Letters {
     line: LineLayout,
     colors: Vec<DecorationRun>,
+    spare_glyphs: Vec<Vec<ShapedGlyph>>,
 }
 
 impl Letters {
+    fn reset(&mut self) {
+        self.line.font_size = Pixels::ZERO;
+        self.recycle_runs();
+        self.colors.clear();
+    }
+
+    fn take_glyphs(&mut self, len: usize) -> Vec<ShapedGlyph> {
+        let mut glyphs = self.spare_glyphs.pop().unwrap_or_default();
+        glyphs.clear();
+        glyphs.reserve(len);
+        glyphs
+    }
+
+    fn recycle_runs(&mut self) {
+        for run in self.line.runs.drain(..) {
+            if self.spare_glyphs.len() < SPARE_GLYPH_RUNS {
+                let mut glyphs = run.glyphs.into_vec();
+                glyphs.clear();
+                self.spare_glyphs.push(glyphs);
+            }
+        }
+    }
+
     fn color(&mut self, color: Hsla) -> usize {
         if self.colors.last().is_none_or(|last| last.color != color) {
             self.colors.push(DecorationRun { len: 1, color, background_color: None, underline: None, strikethrough: None });
@@ -1663,7 +1704,7 @@ impl Letters {
         if let Err(e) = self.line.paint(Point::default(), Pixels::ZERO, TextAlign::Left, None, &self.colors, window, cx) {
             eprintln!("Loom text: {e}");
         }
-        self.line.runs.clear();
+        self.recycle_runs();
         self.colors.clear();
     }
 }

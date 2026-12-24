@@ -2308,7 +2308,7 @@ public final class LoomRuntime {
         }
     }
 
-    private func rowTemplateHasConditionals(_ nodeId: Int32) -> Bool {
+    public func rowTemplateHasConditionals(_ nodeId: Int32) -> Bool {
         if let cached = lazyRowHasConditionals[nodeId] { return cached }
         var found = false
         func walk(_ id: Int32) {
@@ -5339,6 +5339,21 @@ public final class LoomRuntime {
     public func textExpr(of e: Element) -> Expr? { contentExpr(.text, of: e) }
 
     public func spansExpr(of e: Element) -> Expr? { contentExpr(.spans, of: e) }
+
+    public func warmTextConditions(of e: Element, in row: Element) -> [(condition: PropValue, expected: Bool)]? {
+        var current = e.parent
+        var conditions: [(condition: PropValue, expected: Bool)] = []
+        while let ancestor = current, ancestor !== row {
+            if ancestor.kind == .conditional {
+                guard ancestor.locals.count == row.locals.count,
+                      let condition = nodes[Int(ancestor.node)].prop(.condition) else { return nil }
+                conditions.append((condition, ancestor.key == .bool(true)))
+            }
+            current = ancestor.parent
+        }
+        guard current === row else { return nil }
+        return conditions
+    }
 
     private func contentExpr(_ key: PropKey, of e: Element) -> Expr? {
         guard e.kind == .text, let p = nodes[Int(e.node)].prop(key), case let .expr(x) = p else { return nil }

@@ -172,8 +172,9 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("format.percent", [.double(.infinity)]), .null)
 
         let expectedGrouping = NumberFormatter()
-        expectedGrouping.locale = Locale.current
+        expectedGrouping.locale = SystemLocale.numbers
         expectedGrouping.numberStyle = .decimal
+        LoomLocaleFormatters.applyGrouping(to: expectedGrouping, locale: SystemLocale.numbers)
         for sample in [0.0, -1_234_567.0, 42.4, 42.5, -42.5, 987_654_321_012.0] {
             let expected = expectedGrouping.string(from: NSNumber(value: Int64(sample.rounded()))) ?? String(Int64(sample.rounded()))
             XCTAssertEqual(libs.callPure("format.number", [.double(sample)]), .string(expected))
@@ -284,7 +285,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
 
         let expectedDateTime = {
             let f = DateFormatter()
-            f.locale = .autoupdatingCurrent
+            f.locale = SystemLocale.dates
             f.timeZone = .autoupdatingCurrent
             f.doesRelativeDateFormatting = true
             f.dateStyle = .medium
@@ -293,7 +294,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
         }()
         let expectedTime = {
             let f = DateFormatter()
-            f.locale = .autoupdatingCurrent
+            f.locale = SystemLocale.dates
             f.timeZone = .autoupdatingCurrent
             f.dateStyle = .none
             f.timeStyle = .short

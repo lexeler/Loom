@@ -52,6 +52,7 @@ public final class LoomSearchField {
     public var onEditCommand: ((LoomFieldCommand) -> Bool)?
     public var onCancel: (() -> Void)?
     public var onWindowDeparture: (() -> Void)?
+    public var onScroll: ((LoomInputEvent) -> Void)?
     public var clearAccessibilityLabel: String?
     public var isEnabled = true
     public var hasTokens = false
@@ -95,6 +96,11 @@ public final class LoomSearchField {
             guard event.eventKind != .primaryDragged else { return false }
             _ = view?.handle(event.eventKind == .primaryDown ? "searchPointerDown" : "searchPointerUp", [.double(point.x), .double(point.y)])
             return false
+        }
+        view.onHostScrollWheel = { [weak self] event in
+            guard let onScroll = self?.onScroll else { return false }
+            onScroll(event)
+            return true
         }
         view.onEmit = { [weak self] event, _ in
             if event == "searchClear" { self?.requestCancel() } else if event == "searchFocus" { self?.answer(.pointer) }

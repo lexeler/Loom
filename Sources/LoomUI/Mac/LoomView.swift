@@ -4637,15 +4637,22 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private let warmQueue = DispatchQueue(label: "loom.text.warm", qos: .userInitiated)
     private struct WarmTemplate {
+        let node: Int32
         let expr: Expr
         let key: TextKey
         let widths: [CGFloat]
         let spansInk: ColorRef?
+        let conditions: [(condition: PropValue, expected: Bool)]
+    }
+    private struct WarmRangeKey: Hashable {
+        let list: ObjectIdentifier
+        let nodes: [Int32]
+        let signature: [CGFloat]
     }
     private struct WarmState {
-        var upTo: [ObjectIdentifier: Int] = [:]
-        var downTo: [ObjectIdentifier: Int] = [:]
-        var widths: [ObjectIdentifier: [CGFloat]] = [:]
+        var upTo: [WarmRangeKey: Int] = [:]
+        var downTo: [WarmRangeKey: Int] = [:]
+        var ranges: [ObjectIdentifier: WarmRangeKey] = [:]
         var inputs: [ObjectIdentifier: (row: ObjectIdentifier, version: Int)] = [:]
         var templates: [ObjectIdentifier: [WarmTemplate]] = [:]
 
@@ -4677,14 +4684,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         defer { swap(&w, &warm) }
         let slack = viewportRows / 2
         let sameInputs = w.inputs[id].map { $0.row == ObjectIdentifier(row) && $0.version == textSystem.learnedVersion } ?? false
-        if sameInputs, let up = w.upTo[id], let down = w.downTo[id], up >= index + viewportRows * w.viewportsAhead(id) - slack, down <= max(0, index - viewportRows * 3 + slack) { return }
+        if sameInputs, let range = w.ranges[id], let up = w.upTo[range], let down = w.downTo[range], up >= index + viewportRows * w.viewportsAhead(id) - slack, down <= max(0, index - viewportRows * 3 + slack) { return }
         let templates: [WarmTemplate]
         if sameInputs, let cached = w.templates[id] {
             templates = cached
         } else {
+            let hasConditionals = runtime.rowTemplateHasConditionals(fe.node)
             var found: [WarmTemplate] = []
+            var seen = Set<Int32>()
             row.forEachDescendant { d in
                 guard d.locals.count == row.locals.count else { return }
+                guard !seen.contains(d.node) else { return }
                 if let x = runtime.spansExpr(of: d) {
                     if let box = d.textLayout as? TextBox, box.wrapped, box.key.host == nil, box.width < .greatestFiniteMagnitude {
                         textSystem.learn(d.node, box.width)
@@ -4692,39 +4702,50 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     let widths = textSystem.learnedWidths(d.node)
                     guard widths.count == 1, d.style.counter.isEmpty, d.style.secretText.isEmpty else { return }
                     let ink: ColorRef = d.effectiveForeground ?? .token("text")
-                    found.append(WarmTemplate(expr: x, key: TextSystem.key(text: "", like: d), widths: widths, spansInk: ink))
+                    guard let conditions = hasConditionals ? runtime.warmTextConditions(of: d, in: row) : [] else { return }
+                    seen.insert(d.node)
+                    found.append(WarmTemplate(node: d.node, expr: x, key: TextSystem.key(text: "", like: d), widths: widths, spansInk: ink, conditions: conditions))
                     return
                 }
                 guard let x = runtime.textExpr(of: d) else { return }
                 let key = TextSystem.key(text: "", like: d)
                 guard canShapeInBackground(key) else { return }
-                found.append(WarmTemplate(expr: x, key: key, widths: textSystem.learnedWidths(d.node), spansInk: nil))
+                guard let conditions = hasConditionals ? runtime.warmTextConditions(of: d, in: row) : [] else { return }
+                seen.insert(d.node)
+                found.append(WarmTemplate(node: d.node, expr: x, key: key, widths: textSystem.learnedWidths(d.node), spansInk: nil, conditions: conditions))
             }
             w.inputs[id] = (ObjectIdentifier(row), textSystem.learnedVersion)
             w.templates[id] = found
             templates = found
         }
         guard !templates.isEmpty else { return }
+        let hasConditions = templates.contains { !$0.conditions.isEmpty }
         var signature: [CGFloat] = []
+        var nodes: [Int32] = []
         for t in templates {
+            nodes.append(t.node)
             signature += t.widths
             signature.append(-1)
         }
-        if w.widths[id] != signature {
-            w.widths[id] = signature
-            w.upTo[id] = nil
-            w.downTo[id] = nil
+        let rangeKey = WarmRangeKey(list: id, nodes: nodes, signature: signature)
+        if w.ranges[id] != rangeKey {
+            w.ranges[id] = rangeKey
+            let outdated = w.upTo.keys.filter { $0.list == id && $0.nodes == nodes && $0.signature != signature }
+            for key in outdated {
+                w.upTo[key] = nil
+                w.downTo[key] = nil
+            }
         }
         let ahead = index + viewportRows * w.viewportsAhead(id)
         let behind = max(0, index - viewportRows * 3)
-        let up = w.upTo[id] ?? index
-        let down = w.downTo[id] ?? index
+        let up = w.upTo[rangeKey] ?? index
+        let down = w.downTo[rangeKey] ?? index
         var ranges: [Range<Int>] = []
         if ahead > up { ranges.append(max(up, index)..<ahead) }
         if behind < down { ranges.append(behind..<min(down, index)) }
         guard !ranges.isEmpty else { return }
-        w.upTo[id] = max(up, ahead)
-        w.downTo[id] = min(down, behind)
+        w.upTo[rangeKey] = max(up, ahead)
+        w.downTo[rangeKey] = min(down, behind)
         var jobs: [([Value], [[Value]])] = []
         for r in ranges { if let src = runtime.rowTextSources(fe, range: r) { jobs.append((src.slots, src.rows)) } }
         let env = runtime.environment
@@ -4736,7 +4757,40 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var wrapped: [(key: TextKey, width: CGFloat)] = []
             for (slots, rows) in jobs {
                 for locals in rows {
+                    var conditionValues: [PropValue: Bool]? = hasConditions ? [:] : nil
                     for t in templates {
+                        if hasConditions {
+                            var matches = true
+                            for condition in t.conditions {
+                                let actual: Bool
+                                if let cached = conditionValues?[condition.condition] {
+                                    actual = cached
+                                } else {
+                                    var value: Value? = nil
+                                    switch condition.condition {
+                                    case let .constant(constant): value = constant
+                                    case let .binding(slot):
+                                        guard slots.indices.contains(Int(slot)) else { matches = false; break }
+                                        value = slots[Int(slot)]
+                                    case let .expr(index):
+                                        guard program.indices.contains(Int(index)) else { matches = false; break }
+                                        value = VM.eval(program[Int(index)], slots: slots, locals: locals, env: env, program: program)
+                                    case .action:
+                                        matches = false
+                                        break
+                                    }
+                                    if !matches { break }
+                                    guard let value else { matches = false; break }
+                                    actual = value.isTruthy
+                                    conditionValues?[condition.condition] = actual
+                                }
+                                if actual != condition.expected {
+                                    matches = false
+                                    break
+                                }
+                            }
+                            guard matches else { continue }
+                        }
                         let value = VM.eval(t.expr, slots: slots, locals: locals, env: env, program: program)
                         guard let ink = t.spansInk else {
                             var key = t.key
@@ -5523,13 +5577,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let retained = retainedAccessibilityRow()
         var changed = retained?.created == true
         let lists = runtime.lazyForEaches
-        if warm.widths.count > lists.count || warm.inputs.count > lists.count {
+        if warm.ranges.count > lists.count || warm.inputs.count > lists.count {
             let live = Set(lists.map { ObjectIdentifier($0) })
             var w = WarmState()
             swap(&w, &warm)
-            w.upTo = w.upTo.filter { live.contains($0.key) }
-            w.downTo = w.downTo.filter { live.contains($0.key) }
-            w.widths = w.widths.filter { live.contains($0.key) }
+            w.upTo = w.upTo.filter { live.contains($0.key.list) }
+            w.downTo = w.downTo.filter { live.contains($0.key.list) }
+            w.ranges = w.ranges.filter { live.contains($0.key) }
             w.inputs = w.inputs.filter { live.contains($0.key) }
             w.templates = w.templates.filter { live.contains($0.key) }
             swap(&w, &warm)

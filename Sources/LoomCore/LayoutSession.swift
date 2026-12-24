@@ -13,8 +13,8 @@ public final class LoomLayoutSession {
     public var nextCurve: LoomCurve?
     public var hostRules = LoomHostRules()
     public var willMoveRows: (([Element]) -> Void)?
-    private var keptOffsets: Set<ObjectIdentifier> = []
     private var listMoves = LoomNotedListMoves()
+    public weak var freeScroll: Element?
     private let visibleRowsOnly: Bool
     private let margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
@@ -35,7 +35,6 @@ public final class LoomLayoutSession {
         engine = LayoutEngine(measurer: measurer)
     }
 
-    public func keepScrollOffset(of scroll: Element) { keptOffsets.insert(ObjectIdentifier(scroll)) }
 
     public func holdsRowContent(_ element: Element) -> Bool {
         guard hostRules.rigidRows, element.style.animation <= 0 else { return false }
@@ -77,9 +76,10 @@ public final class LoomLayoutSession {
     public func layout(in viewport: CGSize) -> Element {
         prepareLayout()
         (asked, nextCurve) = (nextCurve, nil)
-        let kept = keptOffsets
-        (keptOffsets, listMoves) = ([], LoomNotedListMoves())
+        listMoves = LoomNotedListMoves()
         let result = update()
+        let kept: Set<ObjectIdentifier> = freeScroll.map { [ObjectIdentifier($0)] } ?? []
+        freeScroll = nil
         let visible = visibleRowsByScroll(except: kept)
         if result.needsLayout, asked != nil || structuralAnimation > 0 { (engine.leftPlaces, engine.rowsResized) = ([], false) }
         let before = engine.leftPlaces == nil ? [] : placedGroups

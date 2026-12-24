@@ -1,7 +1,7 @@
 import LoomGeometry
 import Foundation
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ChartMathTests: XCTestCase {
@@ -316,7 +316,7 @@ final class ChartMathTests: XCTestCase {
     }
 
     func testBarsAndStacksWithoutPositiveValuesKeepReadableTicks() {
-        let sep = Locale.current.decimalSeparator ?? "."
+        let sep = SystemLocale.numbers.decimalSeparator ?? "."
         for values: Value in [[0, 0, 0], [-4, 0, -2]] {
             let data = ChartData.parse(x: [0, 1, 2], series: [["values": values], ["values": values]])
             for type in [ChartType.bars, .stackedBars, .stackedArea, .step] {
@@ -369,7 +369,7 @@ final class ChartMathTests: XCTestCase {
     }
 
     func testNarrowRangesKeepAbbreviatedTicksDistinct() {
-        let sep = Locale.current.decimalSeparator ?? "."
+        let sep = SystemLocale.numbers.decimalSeparator ?? "."
         let million = ChartMath.verticalScale(range: 1_000_000...1_001_000, plotHeight: 350)
         XCTAssertEqual(ChartMath.verticalTicks(scale: million, displayedRange: million.range).map(\.label),
                        ["1M", "1\(sep)0002M", "1\(sep)0004M", "1\(sep)0006M", "1\(sep)0008M"])
@@ -504,6 +504,7 @@ final class ChartMathTests: XCTestCase {
         calendar.locale = Locale(identifier: "en_US_POSIX")
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let formatter = DateFormatter()
+        formatter.locale = SystemLocale.dates
         formatter.calendar = calendar
         formatter.timeZone = .current
         formatter.dateFormat = "HH:mm"
@@ -830,7 +831,7 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.verticalTicks(scale: smallRate, displayedRange: smallRate.range, currency: "XTR", rate: 0.013).map(\.label), ["~$0.000", "~$0.130", "~$0.260"])
         XCTAssertEqual(ChartMath.verticalTicks(scale: thousands, displayedRange: thousands.range, currency: "", rate: 0.5).map(\.label), ["~$0.000", "~$5000.0", "~$10000.0"])
 
-        let sep = Locale.current.decimalSeparator ?? "."
+        let sep = SystemLocale.numbers.decimalSeparator ?? "."
         let tonFrac = ChartMath.verticalScale(range: 0...3_000_000_000, plotHeight: 350)
         XCTAssertEqual(ChartMath.verticalTicks(scale: tonFrac, displayedRange: tonFrac.range, currency: "TON").map(\.label), ["0", "0\(sep)5", "1", "1\(sep)5", "2", "2\(sep)5"])
         let tonHuge = ChartMath.verticalScale(range: 0...25_000_000_000_000, plotHeight: 175)

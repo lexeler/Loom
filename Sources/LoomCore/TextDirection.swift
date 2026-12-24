@@ -5,6 +5,10 @@ public enum LoomTextDirection {
         text.unicodeScalars.contains { belongsToRightToLeftScript($0) || $0.value == 0x200F }
     }
 
+    public static func startsRightToLeft(_ text: String) -> Bool {
+        text.unicodeScalars.lazy.compactMap(strongDirection).first ?? false
+    }
+
     static func isRightToLeft(_ text: String) -> Bool {
         guard text.utf16.count <= limit else { return false }
         for scalar in text.unicodeScalars {

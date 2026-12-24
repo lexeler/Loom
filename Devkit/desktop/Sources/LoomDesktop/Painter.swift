@@ -117,6 +117,7 @@ final class Painter {
     weak var carriedRow: Element?
     var field: Field?
     var selection: TextSelection?
+    var textDrag: TextDrag?
     var selectionInk: ((Element) -> Ink?)?
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
@@ -274,7 +275,7 @@ final class Painter {
         if exact != exactFrames { rows.removeAll() }
         exactFrames = exact
         turn &+= 1
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
         prepareExternalGlassPresses(in: root)
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
@@ -1919,7 +1920,7 @@ final class Painter {
     }
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, first: FirstPicture.Request? = nil) -> Bool {
-        let asked = restingSize ?? rect.size, flying = flights?.picture(named: name)
+        let asked = restingSize ?? rect.size, flying = flights?.picture(named: name) ?? swipes.picture(named: name).map { HostPicture(id: $0) }
         let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture, turn: turn) : nil
         guard let shown = held ?? picture else {
             let pending = images.hostHandles(name)
@@ -2056,7 +2057,8 @@ final class Painter {
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let active = field?.element === e ? field : nil
-        let layout = FieldLayout(e, type, field: active, texts: texts)
+        let drop = textDrag?.target.flatMap { $0.field.element === e ? $0 : nil }
+        let layout = FieldLayout(e, type, field: active ?? (e.kind == .searchField ? nil : drop?.field), texts: texts)
         var c = c
         if let search = layout.search {
             let shift = self.search(e, search, layout.block, c)
@@ -2072,12 +2074,13 @@ final class Painter {
             #if os(Linux) || os(Windows)
             spelling(active, e, layout, inner)
             #endif
+            if let spot = drop?.spot { inner.fill(layout.caret(spot.offset, at: spot), palette.ink(e.style.caretColor, "accent")) }
             guard let active else { return }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {
                 inner.fill(CGRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1), palette.ink(foreground(e), "text"))
             }
-            guard edit.selection.isEmpty else { return }
+            guard edit.selection.isEmpty, drop == nil else { return }
             if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }

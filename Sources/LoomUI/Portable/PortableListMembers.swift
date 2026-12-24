@@ -37,10 +37,5 @@ public extension LoomView {
             LoomHostMotion.requestFrame()
         }
     }
-
-    func updateNow(preservingScrollOffsetOf scroll: Element) {
-        surface.session.keepScrollOffset(of: scroll)
-        updateNow()
-    }
 }
 #endif

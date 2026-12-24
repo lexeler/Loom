@@ -834,14 +834,14 @@ public final class LoomNavGrid {
         return false
     }
 
-    private func visibleCells(_ p: SIMD2<Float>, _ r: Float, _ fp: Float) -> [Int] {
+    private func visibleCells(_ p: SIMD2<Float>, _ r: Float, _ fp: Float, including: (Int) -> Bool = { _ in true }) -> [Int] {
         guard fp >= r else { return [] }
         let ci = column(p.x), cj = row(p.y)
         var found: [(Float, Int)] = []
         for j in max(cj - 1, 0)...min(cj + 1, rows - 1) {
             for i in max(ci - 1, 0)...min(ci + 1, columns - 1) {
                 let c = j * columns + i
-                guard clearance[c] >= r else { continue }
+                guard clearance[c] >= r && including(c) else { continue }
                 let q = center(c) - p
                 found.append((q.x * q.x + q.y * q.y, c))
             }
@@ -934,7 +934,7 @@ public final class LoomNavGrid {
             else if d == bestDistance { out.append(cellId) }
         }
     }
-    private func search(from start: Int, goals: [Int], aim: Int, slack: Float, target: SIMD2<Float>, radius r: Float, maxExpanded: Int) -> (end: Int, reached: Bool) {
+    private func search(from start: Int, goals: [Int], aim: Int, slack: Float, target: SIMD2<Float>, radius r: Float, maxExpanded: Int, otherStarts: [Int] = []) -> (end: Int, reached: Bool) {
         let stamp = nextSearchGeneration()
         var visits: [Visit] = [], heap = LoomPathHeap()
         swap(&visits, &self.visits)
@@ -956,6 +956,10 @@ public final class LoomNavGrid {
         visits[start].parent = -1
         visits[start].opened = stamp
         heap.push(node: Int32(start), score: heuristic(start % columns, start / columns), cost: 0)
+        for c in otherStarts {
+            visits[c] = Visit(cost: 0, parent: -1, opened: stamp, closed: 0)
+            heap.push(node: Int32(c), score: heuristic(c % columns, c / columns), cost: 0)
+        }
         var best = start
         var bestDistance = Float.infinity
         var bestCost = Float.infinity
@@ -1017,7 +1021,8 @@ public final class LoomNavGrid {
         var slot = cachedComponentSlot(rBits)
         if slot == nil && lastPathVersion == version && lastPathRadiusBits == rBits && cellCount <= 65_536 { slot = ensureComponents(r) }
         lastPathVersion = version; lastPathRadiusBits = rBits
-        let end: Int, reached: Bool
+        let end: Int
+        var reached: Bool
         if let slot {
             let sl = componentCache[slot].labels[start]; var goalReachable = false
             if sl >= 0 { for g in goals where componentCache[slot].labels[g] == sl { goalReachable = true; break } }
@@ -1036,11 +1041,22 @@ public final class LoomNavGrid {
                 (end, reached) = searchWithEdges(from: start, goals: goals, singleGoal: goals.count == 1 ? goals[0] : -1, trackBest: track, aim: aim, slack: slack, target: b, slot: slot, maxExpanded: limitExpanded)
             }
         } else { (end, reached) = search(from: start, goals: goals, aim: aim, slack: slack, target: b, radius: r, maxExpanded: limitExpanded) }
-        var chain: [Int] = []
-        var cursor = end
-        while cursor >= 0 && chain.count < cellCount {
-            chain.append(cursor)
-            cursor = cursor == start ? -1 : Int(visits[cursor].parent)
+        var chain = pathChain(end)
+        if !reached && fa >= r && lastExpanded < limitExpanded {
+            let alternatives = visibleCells(a, r, fa) { c in
+                if let slot { return componentCache[slot].labels[c] != componentCache[slot].labels[start] }
+                return visits[c].opened != searchGeneration
+            }
+            if let alternative = alternatives.first {
+                let expanded = lastExpanded
+                let result = search(from: alternative, goals: goals, aim: aim, slack: slack, target: b, radius: r, maxExpanded: limitExpanded - expanded, otherStarts: Array(alternatives.dropFirst()))
+                lastExpanded += expanded
+                let bestOffset = center(end) - b, alternativeOffset = center(result.end) - b
+                if result.reached || alternativeOffset.x * alternativeOffset.x + alternativeOffset.y * alternativeOffset.y < bestOffset.x * bestOffset.x + bestOffset.y * bestOffset.y {
+                    chain = pathChain(result.end)
+                    reached = result.reached
+                }
+            }
         }
         var points: [SIMD2<Float>] = [a]
         for c in chain.reversed() {
@@ -1051,6 +1067,16 @@ public final class LoomNavGrid {
         if exact && b != points[points.count - 1] { points.append(b) }
         let limit = work + max(0, smoothingWork)
         return LoomNavPath(points: smooth(points, r, limit: limit), reached: exact && b == to)
+    }
+
+    private func pathChain(_ end: Int) -> [Int] {
+        var chain: [Int] = []
+        var cursor = end
+        while cursor >= 0 && chain.count < cellCount {
+            chain.append(cursor)
+            cursor = Int(visits[cursor].parent)
+        }
+        return chain
     }
 
     func smooth(_ points: [SIMD2<Float>], _ r: Float, limit: Int) -> [SIMD2<Float>] {
@@ -1187,16 +1213,48 @@ public final class LoomNavGrid {
             if la >= 0 && la == componentCache[slot].labels[bc] && safelyInside(a, ai, aj, ac, r) && safelyInside(b, bi, bj, bc, r) { return true }
             let fb = evaluate(b); if fb < r { return false }; let fa = evaluate(a)
             if fa >= r { let dx = Double(b.x) - Double(a.x), dz = Double(b.y) - Double(a.y), m = Double(min(fa, fb)) - Double(r); if 4 * m * m >= dx * dx + dz * dz { return true } }
-            if let start = startCell(a, r, fa) { let sl = componentCache[slot].labels[start]; if sl >= 0 && hasMatchingVisibleExit(b, r, fb, slot: slot, targetLabel: sl) { return true } }
+            let start = fa >= r && la >= 0 && safelyInside(a, ai, aj, ac, r) ? ac : startCell(a, r, fa)
+            if let start {
+                let sl = componentCache[slot].labels[start]
+                if sl >= 0 && hasMatchingVisibleExit(b, r, fb, slot: slot, targetLabel: sl) { return true }
+                if fa >= r && hasAlternativeConnection(a, b, r, fa, fb, slot: slot, excluding: sl) { return true }
+            }
             return fa >= r && segmentClear(a, b, r, fa, fb)
         }
         let fb = evaluate(b); if fb < r { return false }; let fa = evaluate(a)
         if fa >= r && segmentClear(a, b, r, fa, fb) { return true }
         guard let start = startCell(a, r, fa) else { return false }
         let exits = visibleCells(b, r, fb); guard !exits.isEmpty else { return false }
-        if let decided = monotonicDecision(start: start, exits: exits, radius: r) { return decided }
-        let slot = ensureComponents(r), sl = componentCache[slot].labels[start]; if sl < 0 { return false }
-        return exits.contains { componentCache[slot].labels[$0] == sl }
+        if let decided = monotonicDecision(start: start, exits: exits, radius: r) {
+            if decided || fa < r { return decided }
+            var undecided = false
+            for c in visibleCells(a, r, fa) where c != start {
+                if let alternate = monotonicDecision(start: c, exits: exits, radius: r) {
+                    if alternate { return true }
+                } else { undecided = true }
+            }
+            if !undecided { return false }
+        }
+        let slot = ensureComponents(r), sl = componentCache[slot].labels[start]
+        if sl >= 0 && exits.contains(where: { componentCache[slot].labels[$0] == sl }) { return true }
+        return fa >= r && hasMatchingStart(a, r, fa, exits: exits, slot: slot, excluding: sl)
+    }
+    private func hasAlternativeConnection(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ r: Float, _ fa: Float, _ fb: Float, slot: Int, excluding label: Int32) -> Bool {
+        let ci = column(a.x), cj = row(a.y)
+        for j in max(cj - 1, 0)...min(cj + 1, rows - 1) {
+            for i in max(ci - 1, 0)...min(ci + 1, columns - 1) {
+                let c = j * columns + i, target = componentCache[slot].labels[c]
+                if target >= 0 && target != label && segmentClear(a, center(c), r, fa, clearance[c]) && hasMatchingVisibleExit(b, r, fb, slot: slot, targetLabel: target) { return true }
+            }
+        }
+        return false
+    }
+    private func hasMatchingStart(_ p: SIMD2<Float>, _ r: Float, _ fp: Float, exits: [Int], slot: Int, excluding label: Int32) -> Bool {
+        for c in exits {
+            let target = componentCache[slot].labels[c]
+            if target >= 0 && target != label && hasMatchingVisibleExit(p, r, fp, slot: slot, targetLabel: target) { return true }
+        }
+        return false
     }
     public func nearestFree(_ point: SIMD2<Float>, radius: Float) -> SIMD2<Float>? {
         guard point.x.isFinite, point.y.isFinite else { return nil }

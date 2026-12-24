@@ -33,6 +33,9 @@ public extension LoomView {
         set { surface.allowsSwipe = newValue }
     }
 
+    var isRevealOpen: Bool { surface.swipedRow?.isOpen == true }
+    var isTrackingReveal: Bool { surface.swipedRow?.isTracked == true }
+
     func closeReveal(animated: Bool = true) { surface.closeSwipedRow() }
 
     func scroll(_ element: Element, byX dx: CGFloat) {

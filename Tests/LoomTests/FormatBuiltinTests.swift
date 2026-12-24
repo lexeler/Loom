@@ -495,8 +495,8 @@ final class FormatBuiltinTests: XCTestCase {
             XCTAssertEqual(clock.locale.identifier, "en_AU")
             XCTAssertEqual(clock.dateStyle, includeDate ? .medium : .none)
             XCTAssertEqual(clock.timeStyle, .short)
-            let system = LoomStandardLibrary.clockFormatter(includeDate: includeDate, environment: [:])
-            XCTAssertEqual(system.locale.identifier, Locale.current.identifier)
+            let system = LoomStandardLibrary.clockFormatter(includeDate: includeDate, environment: ["LOOM_LOCALE": "en_US"], locale: Locale(identifier: "de_DE"))
+            XCTAssertEqual(system.locale.identifier, "de_DE")
         }
     }
 

@@ -76,8 +76,10 @@ open class SimpleLayer: LoomHostLayer {
         didSet {
             if contents == nil { enlarged = nil }
             changed()
+            didChangeContents?()
         }
     }
+    public var didChangeContents: (() -> Void)?
     open var contentsGravity = LoomLayerGravity.resize { didSet { if contentsGravity != oldValue { changed() } } }
     open var contentsScale: CGFloat = SimpleLayer.screenScale { didSet { if contentsScale != oldValue { changed() } } }
     public var contentsTint: LoomColor? { didSet { changed() } }

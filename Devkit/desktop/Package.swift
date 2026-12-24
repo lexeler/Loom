@@ -93,7 +93,8 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     package.dependencies.append(.package(name: "PlatformServices", path: services))
     #if os(Windows)
     package.dependencies.append(.package(name: "PlatformIsolation", path: services + "/../PlatformIsolation"))
-    package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append(.product(name: "IsolatedProcess", package: "PlatformIsolation"))
+    package.targets.first { $0.name == "WindowsClipboard" }?.dependencies += [.product(name: "IsolatedProcess", package: "PlatformIsolation"), .product(name: "LoomAudioPayload", package: "Loom")]
+    package.targets.first { $0.name == "WindowsClipboardTests" }?.dependencies.append(.product(name: "LoomAudioPayload", package: "Loom"))
     #endif
     package.targets += [
         .target(name: "HostInput", dependencies: ["CLoomHost"]),

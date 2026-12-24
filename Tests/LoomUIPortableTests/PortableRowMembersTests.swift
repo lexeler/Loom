@@ -63,6 +63,19 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
 
+    func testAnUpdateThatKeepsTheOffsetLetsGoOfItsRow() throws {
+        let (view, scroll) = try list()
+        scroll.scrollOffset.y = 40
+        view.setScrollPosition(view.scrollPosition(), in: scroll, updateImmediately: false)
+        view.runtime.set("first", .int(-3))
+        view.updateNow(preservingScrollOffsetOf: scroll)
+        XCTAssertEqual(scroll.scrollOffset.y, 40)
+        view.setScrollPosition(view.scrollPosition(), in: scroll, updateImmediately: false)
+        view.runtime.set("first", .int(-6))
+        view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 100)
+    }
+
     func testScrollsAreFoundByTheirIdUntilTheyLeave() throws {
         let view = try view("""
         state shown = true

@@ -13,6 +13,18 @@ extension Palette {
     }
 }
 
+private extension SwipeIcon {
+    convenience init(_ id: String, _ made: LoomRevealIcon) {
+        let layer = made.layer
+        self.init(id, size: made.size, offset: made.verticalOffset, isFlipped: layer.affineTransform.d < 0, play: { made.setPlaying($0) })
+        let show = { [weak layer, picture] in
+            if let image = layer?.picture, PicturePixels.show(image, as: picture) { loom_host_redraw() }
+        }
+        layer.didChangeContents = show
+        show()
+    }
+}
+
 extension Ink {
     init?(_ color: LoomColor) {
         guard let parts = color.components, parts.count == 4 else { return nil }
@@ -126,6 +138,27 @@ extension Screen: LoomViewSurface {
     func closeSwipedRow() {
         painter.swipes.close()
         loom_host_redraw()
+    }
+
+    var swipedRow: LoomSurfaceSwipe? { painter.swipes.open.map { LoomSurfaceSwipe($0.id, isOpen: $0.motion.wantsOpen, isTracked: painter.swipes.tracksRow) } }
+    var onSwipedRowChange: ((String?) -> Void)? {
+        get { painter.swipes.onChange }
+        set { painter.swipes.onChange = newValue }
+    }
+
+    var makeSwipeIcon: LoomRevealIconFactory? {
+        get { swipeIcons }
+        set {
+            swipeIcons = newValue
+            painter.swipes.makeIcon = newValue.map { make in
+                { [weak self] option, side in
+                    guard let self else { return nil }
+                    let ink = painter.palette.ink(option.color, "accent")
+                    guard let made = make(option.id, LoomColor(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a), side, CGFloat(SimpleLayer.screenScale)) else { return nil }
+                    return SwipeIcon(option.id, made)
+                }
+            }
+        }
     }
 
     var observesLiveScroll: Bool { hostingView?.observesLiveScroll == true }

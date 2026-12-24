@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-desktop = ["dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_properties", "dep:icu_segmenter", "dep:image", "dep:jiff", "dep:linuxvideo", "dep:log", "dep:loom_media", "dep:lyon_path", "dep:png", "dep:raw-window-handle", "dep:resvg", "dep:rustix", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
+desktop = ["dep:alsa", "dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_properties", "dep:icu_segmenter", "dep:image", "dep:jiff", "dep:linuxvideo", "dep:log", "dep:loom_media", "dep:lyon_path", "dep:png", "dep:pulseaudio", "dep:raw-window-handle", "dep:resvg", "dep:rustix", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
 pipewire-camera = ["desktop", "dep:pipewire"]
 demo = []
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support", "gpui_platform/text-system"]
@@ -28,10 +28,12 @@ cpal = { version = "0.16", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+alsa = { version = "0.9.1", optional = true }
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "raw_handle", "wayland"], optional = true }
 linuxvideo = { version = "0.3.5", optional = true }
 pipewire = { version = "0.10.1", features = ["v1_0_0"], optional = true }
 png = { version = "0.18", optional = true }
+pulseaudio = { version = "0.3.2", default-features = false, optional = true }
 resvg = { version = "0.51", default-features = false, optional = true }
 rustix = { version = "1", features = ["event", "fs"], optional = true }
 serde = { version = "1", optional = true }

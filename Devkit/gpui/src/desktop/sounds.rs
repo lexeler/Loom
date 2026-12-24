@@ -1,8 +1,9 @@
+use super::speaker::{Frames, Speaker};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
     sync::{
-        LazyLock,
+        Arc, LazyLock,
         atomic::{AtomicU32, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -19,6 +20,8 @@ use windows::{
 };
 use winsafe::{MessageBeep, co};
 
+const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+
 enum Step {
     Play(Vec<u8>, f32),
     Volume(f32),
@@ -26,6 +29,7 @@ enum Step {
 }
 
 static LAST: AtomicU32 = AtomicU32::new(0);
+static SPEAKER: LazyLock<Arc<Speaker>> = LazyLock::new(Speaker::new);
 static STEPS: LazyLock<Option<Sender<(u32, Step)>>> = LazyLock::new(|| {
     let (send, receive) = channel();
     let ended = send.clone();
@@ -79,8 +83,19 @@ fn run(steps: Receiver<(u32, Step)>, ended: &Sender<(u32, Step)>) {
     }
 }
 
-fn send(id: u32, step: Step) -> bool {
-    STEPS.as_ref().is_some_and(|steps| steps.send((id, step)).is_ok())
+fn send(id: u32, step: Step) {
+    if let Some(Some(steps)) = LazyLock::get(&STEPS) {
+        let _ = steps.send((id, step));
+    }
+}
+
+fn frames(samples: &[f32], channels: usize) -> Option<Frames> {
+    let (left, right) = match channels {
+        1 => (samples, samples),
+        2 if samples.len().is_multiple_of(2) => samples.split_at(samples.len() / 2),
+        _ => return None,
+    };
+    (!left.is_empty()).then(|| left.iter().zip(right).map(|(left, right)| [*left, *right]).collect())
 }
 
 #[ffi_export]
@@ -94,19 +109,45 @@ pub fn loom_sound_beep() {
 }
 
 #[ffi_export]
-pub fn loom_sound_play(bytes: c_slice::Ref<'_, u8>, volume: f32) -> u32 {
-    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-    if send(id, Step::Play(bytes.to_vec(), volume)) { id } else { 0 }
+pub fn loom_sound_open(volume: f32) -> u32 {
+    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+    if SPEAKER.reserve(id, volume) { id } else { 0 }
+}
+
+#[ffi_export]
+pub fn loom_sound_holds(id: u32) -> bool {
+    SPEAKER.holds(id)
+}
+
+#[ffi_export]
+pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>) {
+    let bytes = bytes.to_vec();
+    SPEAKER.hand_over(id, |volume| {
+        LazyLock::force(&STEPS);
+        send(id, Step::Play(bytes, volume));
+    });
+}
+
+#[ffi_export]
+pub fn loom_sound_start_samples(id: u32, samples: c_slice::Ref<'_, f32>, channels: u32, rate: u32, repeats: i32) {
+    match frames(&samples, channels as usize) {
+        Some(frames) if RATES.contains(&rate) => SPEAKER.start(id, frames, rate, repeats),
+        _ => _ = SPEAKER.stop(id),
+    }
 }
 
 #[ffi_export]
 pub fn loom_sound_volume(id: u32, volume: f32) {
-    send(id, Step::Volume(volume));
+    if !SPEAKER.change(id, volume) {
+        send(id, Step::Volume(volume));
+    }
 }
 
 #[ffi_export]
 pub fn loom_sound_stop(id: u32) {
-    send(id, Step::Stop);
+    if !SPEAKER.stop(id) {
+        send(id, Step::Stop);
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +166,35 @@ mod tests {
         wave.extend(size.to_le_bytes());
         wave.resize(wave.len() + size as usize, 0);
         wave
+    }
+
+    #[test]
+    fn planes_of_samples_become_frames() {
+        assert_eq!(frames(&[0.1, 0.2], 1).unwrap(), [[0.1; 2], [0.2; 2]]);
+        assert_eq!(frames(&[0.1, 0.2, 0.3, 0.4], 2).unwrap(), [[0.1, 0.3], [0.2, 0.4]]);
+        for (samples, channels) in [(&[][..], 1), (&[], 2), (&[0.1; 3], 2), (&[0.1; 6], 6), (&[0.1], 0)] {
+            assert!(frames(samples, channels).is_none());
+        }
+    }
+
+    #[test]
+    fn samples_that_cannot_be_played_give_the_voice_back() {
+        for (samples, channels, rate) in [(&[][..], 1, 48_000), (&[0.1; 2], 3, 48_000), (&[0.1; 2], 1, 0), (&[0.1; 2], 1, u32::MAX)] {
+            let id = loom_sound_open(1.);
+            assert_ne!(id, 0);
+            loom_sound_start_samples(id, samples.into(), channels, rate, 0);
+            assert!(!SPEAKER.stop(id));
+        }
+    }
+
+    #[test]
+    fn the_first_file_starts_the_worker() {
+        let id = loom_sound_open(0.);
+        assert!(loom_sound_holds(id));
+        loom_sound_start(id, b"not a sound"[..].into());
+        assert!(!loom_sound_holds(id));
+        assert!(LazyLock::get(&STEPS).is_some());
+        loom_sound_stop(id);
     }
 
     #[test]

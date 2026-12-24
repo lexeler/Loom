@@ -103,9 +103,28 @@ public struct LoomTextEdit: Equatable, Sendable {
         let c = characters[at]
         if c.isLetter || c.isNumber || c == "_" { return true }
         let next = characters.index(after: at)
-        guard "'\u{2019}.,;".contains(c), at > characters.startIndex, next < characters.endIndex else { return false }
-        let before = characters[characters.index(before: at)], after = characters[next]
-        return before.isNumber && after.isNumber || c != "," && c != ";" && before.isLetter && after.isLetter
+        guard joinsWords(c), at > characters.startIndex else { return false }
+        let before = characters[characters.index(before: at)]
+        if c == "'" || c == "\u{5F3}", isHebrew(before) { return true }
+        guard next < characters.endIndex else { return false }
+        let after = characters[next]
+        switch c {
+        case "\"", "\u{5F4}": return isHebrew(before) && isHebrew(after)
+        case ",", ";", "\u{66B}", "\u{66C}": return before.isNumber && after.isNumber
+        case "\u{AD}", "\u{B7}": return before.isLetter && after.isLetter
+        default: return before.isNumber && after.isNumber || before.isLetter && after.isLetter
+        }
+    }
+
+    private static func joinsWords(_ c: Character) -> Bool {
+        switch c {
+        case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true
+        default: return false
+        }
+    }
+
+    private static func isHebrew(_ c: Character) -> Bool {
+        c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
     public func word(from offset: Int, forward: Bool) -> Int {
@@ -275,6 +294,25 @@ public struct LoomTextEdit: Equatable, Sendable {
         caret = snapped(far ? caret - shift : target.lowerBound + made.utf16.count)
         anchor = caret
         if marked != nil { finish() } else { record(old, as: kind, over: target) }
+        return true
+    }
+
+    @discardableResult
+    public mutating func drop(_ text: String, at offset: Int, moving source: Range<Int>? = nil) -> Bool {
+        guard marked == nil else { return false }
+        var made = self, place = character(at: offset)
+        if groupStart == nil { made.beginUndoGroup() }
+        if let source = source.map(snapped) {
+            made.replace(source, with: "")
+            if place >= source.upperBound { place -= source.count }
+        }
+        let rest = made.length
+        made.replace(place..<place, with: made.pasted(text))
+        let added = made.length - rest
+        guard added > 0, source == nil || made.length == length else { return false }
+        made.select(place..<place + added)
+        if groupStart == nil { made.endUndoGroup() }
+        self = made
         return true
     }
 

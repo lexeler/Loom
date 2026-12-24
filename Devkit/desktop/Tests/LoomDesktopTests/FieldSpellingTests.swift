@@ -7,7 +7,7 @@ import LoomSpelling
 import XCTest
 
 final class FieldSpellingTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 560)
+    private var size = CGSize(width: 400, height: 560)
 
     override func setUp() {
         super.setUp()
@@ -27,9 +27,9 @@ final class FieldSpellingTests: XCTestCase {
         }
     }
 
-    private func open(_ modifiers: String = ".lineLimit(5)", speller: LoomSpellingChecker? = nil) throws -> (Screen, Field) {
+    private func open(_ modifiers: String = ".lineLimit(5)", speller: LoomSpellingChecker? = nil, width: String = "width: 400, ") throws -> (Screen, Field) {
         Screen.speller = try speller ?? checker()
-        let source = "state text = \"\"\nVStack { TextField(\"Message\", text: $text).id(\"name\")\(modifiers).frame(width: 400, height: 90); TextField(\"Other\").id(\"other\") }"
+        let source = "state text = \"\"\nVStack { TextField(\"Message\", text: $text).id(\"name\")\(modifiers).frame(\(width)height: 90); TextField(\"Other\").id(\"other\") }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         draw(screen)
         XCTAssertTrue(screen.focus(on: "name"))
@@ -94,17 +94,112 @@ final class FieldSpellingTests: XCTestCase {
         XCTAssertEqual(field.spelling.marks, [0..<4])
     }
 
-    func testAPastedTextIsCheckedOverSeveralFrames() throws {
-        let (screen, field) = try open()
-        screen.paste(String(repeating: "hello wrold ", count: 200))
+    private func layout(_ screen: Screen, _ field: Field) throws -> FieldLayout {
+        try FieldLayout(XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+    }
+
+    private func assertVisibleWordsAreChecked(_ screen: Screen, _ field: Field, _ step: String, wrong most: Int = 2, line: UInt = #line) throws {
+        for _ in 0..<8 where try field.spelling.waits(in: layout(screen, field).visible) { draw(screen) }
+        let seen = try layout(screen, field).visible, all = try XCTUnwrap(Screen.speller).misspellings(in: field.edit.text).filter { $0.overlaps(seen) }
+        XCTAssertEqual(field.spelling.marks.filter { $0.overlaps(seen) }, all, step, line: line)
+        XCTAssertGreaterThan(all.count, most, step, line: line)
+        XCTAssertGreaterThan(try XCTUnwrap(screen.painter.wake), 0.1, step, line: line)
+    }
+
+    func testOnlyTheVisibleLinesOfALongTextAreChecked() throws {
+        for part in ["hello wrold ", "hello wrold teh\n", "привет wrold 👍 "] {
+            let (screen, field) = try open()
+            screen.paste(String(repeating: part, count: 5_000))
+            draw(screen)
+            try assertVisibleWordsAreChecked(screen, field, "paste")
+            let overflow = try layout(screen, field).overflow
+            for share in [0, 0.5, 0.501, 1, 0.25] {
+                field.scroll = overflow * share
+                draw(screen)
+                try assertVisibleWordsAreChecked(screen, field, "scroll to \(share)")
+            }
+            XCTAssertLessThan(field.spelling.marks.count, 1_000)
+            XCTAssertTrue(field.spelling.isPending)
+        }
+    }
+
+    func testVisibleMarksFollowChangesOutsideTheVisibleLines() throws {
+        let (screen, field) = try open(".lineLimit(5).fillWidth()", width: "")
+        screen.paste(String(repeating: "hello wrold teh the ", count: 2_000))
         draw(screen)
-        let first = field.spelling.marks.count
-        XCTAssertGreaterThan(first, 0)
-        XCTAssertLessThan(first, 200)
-        XCTAssertEqual(try XCTUnwrap(screen.painter.wake), 1.0 / 60, accuracy: 1e-9)
-        for _ in 0..<8 { draw(screen) }
-        XCTAssertEqual(field.spelling.marks.count, 200)
-        XCTAssertFalse(field.spelling.isPending)
+        let middle = try layout(screen, field).overflow / 2
+        func look(_ step: String, line: UInt = #line) throws {
+            draw(screen)
+            field.scroll = middle
+            draw(screen)
+            try assertVisibleWordsAreChecked(screen, field, step, line: line)
+            XCTAssertEqual(field.scroll, middle, step, line: line)
+            XCTAssertGreaterThan(try layout(screen, field).visible.lowerBound, 1_000, step, line: line)
+        }
+        try look("scroll")
+        for (text, range) in [("wrold, teh", 0..<0), ("", 30..<4_011), ("\n\nhelo\n", 100..<100), ("the", 7..<9)] {
+            field.edit.replace(range, with: text, as: .other)
+            try look("replace \(range)")
+        }
+        for _ in 0..<4 {
+            field.edit.revert()
+            try look("undo")
+        }
+        field.edit.redo()
+        try look("redo")
+        for width in [150.0, 220, 400] {
+            size.width = width
+            try look("width \(width)")
+            XCTAssertEqual(try Double(XCTUnwrap(field.element).frame.width), width)
+        }
+        let speller = try XCTUnwrap(Screen.speller)
+        speller.ignore("teh")
+        draw(screen)
+        var seen = try layout(screen, field).visible
+        XCTAssertEqual(Set(field.spelling.marks.filter { $0.overlaps(seen) }.map { field.edit[$0] }), ["wrold"])
+        speller.learn("wrold")
+        draw(screen)
+        seen = try layout(screen, field).visible
+        XCTAssertFalse(field.spelling.marks.contains { $0.overlaps(seen) })
+    }
+
+    func testWithoutADictionaryAPastedTextAsksForNoFrames() throws {
+        let (screen, field) = try open(speller: LoomSpellingChecker { _, done in done([]) })
+        screen.paste(String(repeating: "hello wrold ", count: 5_000))
+        draw(screen)
+        XCTAssertFalse(try field.spelling.waits(in: layout(screen, field).visible))
+        XCTAssertGreaterThan(try XCTUnwrap(screen.painter.wake), 0.1)
+        XCTAssertEqual(field.spelling.marks, [])
+    }
+
+    func testAnEmptyFieldWithALongHintIsDrawn() throws {
+        Screen.speller = try checker()
+        let hint = String(repeating: "a hint of many lines ", count: 20)
+        let source = "state text = \"\"\nVStack { TextField(\"\(hint)\", text: $text).id(\"name\").lineLimit(40).frame(width: 120, height: 40) }"
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        draw(screen)
+        XCTAssertTrue(screen.focus(on: "name"))
+        draw(screen)
+        let field = try XCTUnwrap(screen.painter.field)
+        XCTAssertGreaterThan(try layout(screen, field).block.lines, 8)
+        XCTAssertEqual(try layout(screen, field).visible, 0..<0)
+        type("wrold ", screen, field)
+        XCTAssertEqual(field.spelling.marks, [0..<5])
+    }
+
+    func testAPrefixAndASuffixOfManyLinesDoNotCountAsText() throws {
+        let long = String(repeating: "many words ", count: 40)
+        for modifiers in [".prefix(\"\(long)\")", ".suffix(\"\(long)\")"] {
+            let (screen, field) = try open(".lineLimit(5)\(modifiers)")
+            type("hello wrold ", screen, field)
+            for scroll in [0, 1_000.0] {
+                field.scroll = scroll
+                draw(screen)
+                let seen = try layout(screen, field).visible
+                XCTAssertTrue((0...12).contains(seen.lowerBound) && (0...12).contains(seen.upperBound), "\(seen)")
+            }
+            XCTAssertEqual(field.spelling.marks, [6..<11])
+        }
     }
 
     func testMarksAreThoseOfTheWholeTextAfterAnyEdits() throws {
@@ -127,7 +222,10 @@ final class FieldSpellingTests: XCTestCase {
                 case 2: edit.redo()
                 default: edit.replace(start..<min(edit.length, start + length), with: pieces[random(pieces.count)], as: random(2) == 0 ? .typing : .other)
                 }
-                if random(3) > 0 { spelling.update(edit, checker) }
+                if random(3) > 0 {
+                    let from = random(edit.length + 1)
+                    spelling.update(edit, checker, seen: random(2) == 0 ? 0..<Int.max : from..<from + random(400))
+                }
                 if edit.length > 6_000 { edit.replace(0..<random(edit.length), with: "") }
             }
             spelling.update(edit, checker, isLeft: true)
@@ -292,18 +390,18 @@ final class FieldSpellingTests: XCTestCase {
     }
 
     func testMarksStayWhileALongTextIsCheckedAgain() throws {
-        let checker = try checker(), text = String(repeating: "hello wrold teh ", count: 200)
+        let checker = try checker(), text = String(repeating: "hello wrold teh ", count: 800)
         var edit = LoomTextEdit(multiline: true), spelling = FieldSpelling()
         edit.replace(with: text)
         repeat { spelling.update(edit, checker, isLeft: true) } while spelling.isPending
-        XCTAssertEqual(spelling.marks.count, 400)
+        XCTAssertEqual(spelling.marks.count, 1_600)
         checker.ignore("teh")
         spelling.update(edit, checker, isLeft: true)
         XCTAssertTrue(spelling.isPending)
-        XCTAssertGreaterThan(spelling.marks.count, 300)
+        XCTAssertGreaterThan(spelling.marks.count, 1_200)
         while spelling.isPending { spelling.update(edit, checker, isLeft: true) }
         XCTAssertEqual(spelling.marks, checker.misspellings(in: text))
-        XCTAssertEqual(spelling.marks.count, 200)
+        XCTAssertEqual(spelling.marks.count, 800)
     }
 
     func testAGuessReplacesTheWordInOneStep() throws {
