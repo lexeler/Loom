@@ -68,6 +68,22 @@ final class LinearGrayPixelTests: XCTestCase {
         }
     }
 
+    func testNeighborsThatDifferInOneChannelGetTheirOwnLevel() {
+        let first: [UInt8] = [40, 90, 180, 200], brighter: [UInt8] = [210, 250, 230, 200]
+        for channel in 0..<4 {
+            var second = first
+            second[channel] = 255
+            for colors in [[first, second, first], [second, first, second], [brighter, second, brighter]] {
+                var pixels = Array(colors.joined())
+                XCTAssertTrue(LoomLinearGray.convert(&pixels, width: 3, height: 1, row: 12))
+                XCTAssertEqual(pixels, colors.flatMap { color -> [UInt8] in
+                    let gray = LoomLinearGray.gray(color[2], color[1], color[0], color[3])
+                    return [gray, gray, gray, color[3]]
+                })
+            }
+        }
+    }
+
     #if !canImport(CoreGraphics)
     func testPortableImageKeepsItsDimensionsStrideAndOriginalBytes() throws {
         let input: [UInt8] = [0, 0, 128, 128, 1, 2, 3, 4, 0, 255, 0, 255, 5, 6, 7, 8]
