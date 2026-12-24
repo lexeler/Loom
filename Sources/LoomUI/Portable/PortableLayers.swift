@@ -72,7 +72,12 @@ open class SimpleLayer: LoomHostLayer {
     open var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { changed() } } }
     open var masksToBounds = false { didSet { if masksToBounds != oldValue { changed() } } }
     open var backgroundColor: LoomColor? { didSet { changed() } }
-    open var contents: Any? { didSet { changed() } }
+    open var contents: Any? {
+        didSet {
+            if contents == nil { enlarged = nil }
+            changed()
+        }
+    }
     open var contentsGravity = LoomLayerGravity.resize { didSet { if contentsGravity != oldValue { changed() } } }
     open var contentsScale: CGFloat = SimpleLayer.screenScale { didSet { if contentsScale != oldValue { changed() } } }
     public var contentsTint: LoomColor? { didSet { changed() } }

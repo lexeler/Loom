@@ -560,8 +560,8 @@ final class DesktopStage {
             return
         }
         let frame = scaled(layer.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
-        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: scaled($0.frame, scale), tint: $0.tint) }
         guard !layer.isHidden, opacity > 0 else { return }
+        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: scaled($0.frame, scale), tint: $0.tint) }
         let radius = layer.shownCornerRadius > 0 ? layer.shownCornerRadius : radius, own = frame.intersection(clip)
         let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0.frame) } != false ? own : clip
         if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || (layer.paintedFill?.alpha ?? 0) > 0 {

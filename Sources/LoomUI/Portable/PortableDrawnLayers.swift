@@ -188,6 +188,10 @@ private final class LoomShapePathBuilder: LoomPathSink {
     func pathClose() { path.elements.append(.close) }
 }
 
+public extension LoomPathFillRule {
+    static var nonZero: LoomPathFillRule { .winding }
+}
+
 public extension LoomEffects {
     static func shapeLayer(scale: CGFloat) -> LoomShapeLayer {
         let layer = LoomShapeLayer()

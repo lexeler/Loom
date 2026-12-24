@@ -295,6 +295,28 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertGreaterThan(try pixel(layer, 20, 20)[3], early)
     }
 
+    func testAFadeOfAVeryTallLayerStartsFromItsOldPicture() throws {
+        let layer = try placed(SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 5000)))
+        layer.backgroundColor = red
+        LoomHostedKeyframes.transition(["transition": "fade", "duration": 1], on: layer, key: "fade")
+        let old = try XCTUnwrap(layer.runs?.pose.transition?.image)
+        XCTAssertLessThanOrEqual(old.height, 8192)
+    }
+
+    func testAnEnlargedPictureGoesWithItsSource() throws {
+        let layer = try placed(box())
+        layer.magnificationFilter = .nearest
+        weak var source: LoomPixelImage?
+        try {
+            let picture = try solid([255, 0, 0, 255])
+            source = picture
+            layer.contents = picture
+            XCTAssertNotNil(layer.paintedPicture)
+        }()
+        layer.contents = nil
+        XCTAssertNil(source)
+    }
+
     func testAFinishedFadeKeepsNoRaster() throws {
         let layer = try placed(box())
         layer.backgroundColor = red
@@ -452,6 +474,7 @@ final class PortableHostedLayerTests: XCTestCase {
         shape.path = LoomEffects.ellipsesPath([CGRect(x: 0, y: 0, width: 60, height: 60), CGRect(x: 15, y: 15, width: 30, height: 30)])
         XCTAssertEqual(try pixel(shape, 30, 30), [255, 0, 0, 255])
         XCTAssertEqual(try pixel(shape, 2, 2)[3], 0)
+        XCTAssertEqual(LoomPathFillRule.nonZero, .winding)
         shape.fillRule = .evenOdd
         XCTAssertEqual(try pixel(shape, 30, 30)[3], 0)
         XCTAssertEqual(try pixel(shape, 30, 7), [255, 0, 0, 255])
