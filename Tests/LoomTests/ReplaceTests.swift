@@ -1,6 +1,6 @@
 import XCTest
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 
 final class ReplaceTests: XCTestCase {
     private var source: String {
@@ -59,8 +59,40 @@ final class ReplaceTests: XCTestCase {
         XCTAssertEqual(try call("upper", ["straße µ ÿ é÷ ђџ ѡ"]), ["STRASSE \u{39C} Ÿ É÷ ЂЏ Ѡ"])
     }
 
+    func testDashesBulletsEmojiAndEmptyLinesAreFoundLiterally() throws {
+        func bytes(_ texts: [String]?) -> [Data]? { texts?.map { Data($0.utf8) } }
+        let cases: [(String, String)] = [
+            ("да — нет — да", "—"), ("да нет", "—"), ("• a • b", "•"), ("а\n\nб\n\n\nв", "\n\n"), ("苹果、香蕉", "、"), ("😀😀 ok 😀", "😀"),
+            ("a\r\nb", "\n"), ("a\r\n\nb", "\n\n"), ("👍 👍🏽", "👍"), ("👩\u{200D}👧", "👧"), ("a—\u{301}b—c", "—"), ("a•\u{200D}b•c", "•"),
+        ]
+        for (text, needle) in cases {
+            var parts: [String] = [], start = text.startIndex
+            while let match = text.range(of: needle, options: .literal, range: start..<text.endIndex) {
+                parts.append(String(text[start..<match.lowerBound]))
+                start = match.upperBound
+            }
+            parts.append(String(text[start...]))
+            XCTAssertEqual(bytes(try call("split", [.string(text), .string(needle)])), bytes(parts), "\(text.unicodeScalars) \(needle.unicodeScalars)")
+            XCTAssertEqual(bytes(try call("replace", [.string(text), .string(needle), "#"])), bytes([parts.joined(separator: "#")]), "\(text.unicodeScalars) \(needle.unicodeScalars)")
+        }
+    }
+
+    func testBytesAreSearchedForDashesBulletsEmojiAndEmptyLines() throws {
+        guard #available(macOS 26, *) else { return }
+        XCTAssertEqual(LoomText.literalMatches(of: "—", in: "да — нет — да"), [5, 16])
+        XCTAssertEqual(LoomText.literalMatches(of: "—", in: "да нет"), [])
+        XCTAssertEqual(LoomText.literalMatches(of: "•", in: "• a • b"), [0, 6])
+        XCTAssertEqual(LoomText.literalMatches(of: "\n\n", in: "а\n\nб\n\n\nв"), [2, 6])
+        XCTAssertEqual(LoomText.literalMatches(of: "、", in: "苹果、香蕉"), [6])
+        XCTAssertEqual(LoomText.literalMatches(of: "😀", in: "😀😀 ok 😀"), [0, 4, 12])
+        XCTAssertNil(LoomText.literalMatches(of: "\n", in: "a\r\nb"))
+        XCTAssertNil(LoomText.literalMatches(of: "\n\n", in: "a\r\n\nb"))
+        XCTAssertNil(LoomText.literalMatches(of: "👍", in: "👍 👍🏽"))
+        XCTAssertNil(LoomText.literalMatches(of: "👧", in: "👩\u{200D}👧"))
+    }
+
     func testRandomTextGivesTheAnswersOfTheStandardLibrary() throws {
-        let pieces = ["a", "B", " ", ",", "\n", "\r\n", "\r", "\t", "\u{85}", "\u{A0}", "\u{2003}", "\u{3000}", "п", "р", "Я", "и\u{306}", "й", "ё", "џ", "ѡ", "\u{483}", "é", "e\u{301}", "\u{301}",
+        let pieces = ["a", "B", " ", ",", "\n", "\r\n", "\r", "\t", "\u{85}", "\u{A0}", "\u{2003}", "\u{3000}", "—", "•", "、", "😀", "\n\n", "п", "р", "Я", "и\u{306}", "й", "ё", "џ", "ѡ", "\u{483}", "é", "e\u{301}", "\u{301}",
                       "ß", "µ", "ÿ", "\u{600}", "ش", "\u{70F}", "각", "\u{1100}", "\u{1161}", "日", "か\u{3099}", "👍", "\u{1F3FD}", "👨\u{200D}👩\u{200D}👧", "❤\u{FE0F}", "\u{200D}", "🇺🇿", "🇺", "ⓐ", "1\u{FE0F}\u{20E3}", "ა", "𐐨"]
         var state: UInt64 = 7
         func next(_ bound: Int) -> Int {
