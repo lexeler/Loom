@@ -405,6 +405,11 @@ void loom_sound_stop(uint32_t id);
 static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t length, float volume) {
     return loom_sound_play((LoomSoundBytes){data, length}, volume);
 }
+bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
+                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
+void loom_shortcuts_stop(uint32_t id);
+uint32_t loom_shortcuts_scan_code(uint32_t key);
+bool loom_shortcuts_key_down(uint32_t key);
 #endif
 
 void loom_host_attend(void (*_Nonnull work)(void));
@@ -467,11 +472,6 @@ static inline bool loom_copy_picture(uint8_t *_Nonnull data, size_t length) {
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
-bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
-                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
-void loom_shortcuts_stop(uint32_t id);
-uint32_t loom_shortcuts_scan_code(uint32_t key);
-bool loom_shortcuts_key_down(uint32_t key);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
 void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
 void loom_displays_observe(void (*_Nonnull changed)(void));

@@ -106,7 +106,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
         target.dependencies.append(.product(name: "PlatformWindows", package: "PlatformServices"))
     }
     #if os(Linux)
-    let linux: [Target.Dependency] = ["CLoomHost", "HostInput", .product(name: "PlatformServices", package: "PlatformServices"), .product(name: "PlatformLinux", package: "PlatformServices")]
+    let linux: [Target.Dependency] = ["CLoomHost", "HostInput", .product(name: "PlatformServices", package: "PlatformServices"), .product(name: "PlatformLinux", package: "PlatformServices"), .product(name: "PlatformWindows", package: "PlatformServices")]
     package.targets += [
         .target(name: "LinuxPortal", dependencies: linux),
         .testTarget(name: "LinuxPortalTests", dependencies: linux + ["LinuxPortal"], linkerSettings: hostLink),
