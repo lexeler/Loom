@@ -7,7 +7,11 @@ enum Shot {
     static var random = ShotRandom()
     static var clock = Clock()
 
+    private static var isRunning = false
+    private static var outside: LoomHostTime?
+
     static func begin() {
+        if !isRunning { (isRunning, outside) = (true, LoomStandardLibrary.hostTime) }
         GlassHost.capturing = true
         (random, clock) = (ShotRandom(), Clock())
         clock.advance(to: Desktop.ahead)
@@ -16,7 +20,8 @@ enum Shot {
 
     static func end() {
         GlassHost.capturing = false
-        LoomStandardLibrary.hostTime = nil
+        guard isRunning else { return }
+        (isRunning, LoomStandardLibrary.hostTime) = (false, outside)
     }
 }
 

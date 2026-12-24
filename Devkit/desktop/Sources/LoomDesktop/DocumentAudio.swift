@@ -28,9 +28,11 @@ final class HostAudio: LoomAudioDevice {
 
     static func install() {
         #if !(os(Windows) && LOOM_PLATFORM_SERVICES)
-        loom_host_attend { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        loom_host_attend { HostTimers.deliver() }
         #endif
-        LoomAudioTimers.shared = HostAudioTimers()
+        let timers = HostTimers()
+        LoomAudioTimers.shared = timers
+        LoomStandardLibrary.hostTime = timers.time
         LoomAudioMixer.makeDevice = { mixer in
             HostAudio.mixer = mixer
             return HostAudio()
@@ -60,15 +62,26 @@ final class HostAudio: LoomAudioDevice {
     func pause() { loom_audio_pause() }
 }
 
-final class HostAudioTimers: LoomAudioScheduling {
-    private let queue = DispatchQueue(label: "loom.audio.timers")
+final class HostTimers: LoomAudioScheduling {
+    static var signal: () -> Void = { loom_host_signal() }
+    static var passes = 8
+
+    static func deliver() {
+        for _ in 0..<passes { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+    }
+
+    private let queue = DispatchQueue(label: "loom.timers")
+
+    var time: LoomHostTime {
+        LoomHostTime(now: LoomTraceClock.uptime, date: { Date().timeIntervalSince1970 }, wait: { self.schedule(after: $0, $1) })
+    }
 
     func schedule(after seconds: Double, _ work: @escaping () -> Void) -> () -> Void { start(seconds, repeating: .infinity, work) }
     func schedule(every seconds: Double, _ work: @escaping () -> Void) -> () -> Void { start(seconds, repeating: seconds, work) }
 
     func main(_ work: @escaping () -> Void) {
         DispatchQueue.main.async(execute: work)
-        loom_host_signal()
+        Self.signal()
     }
 
     private func start(_ delay: Double, repeating interval: Double, _ work: @escaping () -> Void) -> () -> Void {

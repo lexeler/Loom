@@ -140,7 +140,7 @@ do {
     HostWebViews.makePane = { WebPane() }
     WindowsPlatform.install()
     Desktop.running = WindowsPlatform.run
-    loom_host_attend { WindowsPlatform.drain() }
+    loom_host_attend { for _ in 0..<8 { WindowsPlatform.drain() } }
     #endif
     if options.followsSystem { Desktop.followSystem() }
     if options.verbose {
