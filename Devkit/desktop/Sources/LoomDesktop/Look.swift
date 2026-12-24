@@ -120,7 +120,8 @@ final class Look {
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
-        repeats = path == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !hasMask && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+        let stillMask = !hasMask || s.mask.asString?.isEmpty == true || e.kind == .rect && s.mask.fields?["image"]?.asString != nil
+        repeats = path == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && stillMask && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
             && s.backdrop == .null && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
     }
 

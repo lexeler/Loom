@@ -1094,6 +1094,7 @@ final class Painter {
             if !blurred, backdrop != .null { surface(backdrop, c, bounds, radii) }
         }
         if let ink, let mask = s.mask.fields, let id = stencil {
+            recordPicture(id)
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             self.stencil(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return nil
