@@ -97,6 +97,12 @@ struct Canvas {
         return t.moved(-snapped(offset.x.native, t.a * scale) - slid.x.native, -snapped(offset.y.native, t.d * scale) - slid.y.native)
     }
 
+    func moved(_ place: Affine) -> Canvas {
+        var canvas = self
+        canvas.t = place.then(t)
+        return canvas
+    }
+
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
         canvas.t = Affine.translation(x, y).then(t)
@@ -194,6 +200,14 @@ struct Canvas {
     }
 
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
+
+    func fill(_ rects: [CGRect], _ ink: Ink) {
+        guard rects.count > 1, clips.isEmpty, blend == nil else { return rects.forEach { fill($0, ink) } }
+        guard alpha > 0, ink.a > 0 else { return }
+        loom_path_begin()
+        for rect in rects where !rect.isEmpty { contour(rect, Radii()) }
+        loom_path_fill(ink.faded(alpha).packed, false)
+    }
 
     func fill(_ polygon: [CGPoint], _ ink: Ink) {
         guard let first = polygon.first, alpha > 0, ink.a > 0 else { return }
@@ -295,7 +309,7 @@ struct Canvas {
         if let g { gradient(g) }
         blend?.apply()
         if c.isSmooth { loom_smooth_corners(true) }
-        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), borderInk.packed)
+        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), border > 0 ? borderInk.packed : 0)
     }
 
     private func quad(_ r: CGRect, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {
@@ -549,7 +563,7 @@ struct Canvas {
     }
 
     func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
-        guard supportsBlendCapture, loom_glass_supported(), t.isStraight, !isFlat, loom_fade_begin() else { return false }
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
@@ -588,7 +602,7 @@ struct Canvas {
         let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         if c.isSmooth { loom_smooth_corners(true) }
         let drawn = loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha))
+                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha), Float(max(1, 1 / t.magnitude)))
         if c.isSmooth { loom_smooth_corners(false) }
         return drawn || unseen
     }

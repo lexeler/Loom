@@ -28,26 +28,55 @@ struct Input {
     demuxer: &'static str,
     decoder: &'static str,
     is_fragmented: bool,
+    is_plain_hd: bool,
 }
 
-fn has_fragments(mut data: &[u8]) -> bool {
-    while let [a, b, c, d, kind @ ..] = data {
-        if kind.starts_with(b"moof") {
-            return true;
-        }
-        let size = match u32::from_be_bytes([*a, *b, *c, *d]) {
-            1 => kind
-                .get(4..12)
-                .and_then(|long| Some(u64::from_be_bytes(long.try_into().ok()?))),
-            size => Some(size.into()),
+fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    std::iter::from_fn(move || {
+        let (kind, rest) = (data.get(4..8)?, data);
+        let (head, size) = match u32::from_be_bytes(*data.first_chunk()?) {
+            0 => (8, data.len()),
+            1 => {
+                let long = u64::from_be_bytes(*data.get(8..)?.first_chunk()?);
+                (16, usize::try_from(long).ok()?)
+            }
+            size => (8, size as usize),
         };
-        let next = size
-            .filter(|size| *size >= 8)
-            .and_then(|size| data.get(usize::try_from(size).ok()?..));
-        let Some(next) = next else { return false };
-        data = next;
-    }
-    false
+        let body = rest.get(head..size.min(rest.len()))?;
+        data = rest.get(size..).unwrap_or_default();
+        Some((kind, body))
+    })
+}
+
+fn has_fragments(data: &[u8]) -> bool {
+    boxes(data).any(|(kind, _)| kind == b"moof")
+}
+
+fn inside<'a>(data: &'a [u8], name: &'static [u8]) -> impl Iterator<Item = &'a [u8]> {
+    boxes(data).filter_map(move |(kind, body)| (kind == name).then_some(body))
+}
+
+fn is_plain_hd(data: &[u8]) -> bool {
+    let entry = inside(data, b"moov")
+        .flat_map(|body| inside(body, b"trak"))
+        .flat_map(|body| inside(body, b"mdia"))
+        .flat_map(|body| inside(body, b"minf"))
+        .flat_map(|body| inside(body, b"stbl"))
+        .flat_map(|body| inside(body, b"stsd"))
+        .flat_map(|body| boxes(body.get(8..).unwrap_or_default()))
+        .find_map(|(kind, body)| matches!(kind, b"avc1" | b"avc3").then_some(body))
+        .unwrap_or_default();
+    let Some(&[a, b, c, d]) = entry.get(24..).and_then(|size| size.first_chunk()) else {
+        return false;
+    };
+    let (width, height) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
+    let mut details = boxes(entry.get(78..).unwrap_or_default());
+    (width >= 1280 || height > 576)
+        && !details.any(|(kind, body)| kind == b"colr" && names_matrix(body))
+}
+
+fn names_matrix(color: &[u8]) -> bool {
+    matches!(color, [b'n', b'c', b'l', b'c' | b'x', _, _, _, _, a, b, ..] if [*a, *b] != [0, 2])
 }
 
 impl Input {
@@ -59,6 +88,7 @@ impl Input {
             demuxer,
             decoder,
             is_fragmented: demuxer == "mov" && has_fragments(data),
+            is_plain_hd: demuxer == "mov" && is_plain_hd(data),
         })
     }
 
@@ -68,6 +98,9 @@ impl Input {
             .args(["-max_pixels", &MAX_PIXELS.to_string()])
             .args(["-codec_whitelist", self.decoder, "-threads", "1"])
             .args(["-f", self.demuxer, "-c:v", self.decoder]);
+        if self.is_plain_hd {
+            command.args(["-colorspace", "bt709"]);
+        }
         if let Some(from) = from {
             command.args(["-ss", &format!("{from}us")]);
         }

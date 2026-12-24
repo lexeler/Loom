@@ -2,10 +2,6 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
 
-public protocol LoomInteractionSnapshotSource: AnyObject {
-    var interactionSnapshot: CGImage? { get }
-}
-
 final class LoomInteractionLayer: CALayer {
     var onOpacity: (() -> Void)?
 

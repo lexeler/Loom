@@ -223,6 +223,15 @@ public final class LayoutEngine {
         return (top - margin, top + viewport + margin)
     }
 
+    private var inTopDownLayout = false
+    private var topDownBaselineDepth = 0
+
+    @inline(__always)
+    func isBaselineReachable(_ e: Element) -> Bool {
+        if inTopDownLayout && topDownBaselineDepth == 0 { return false }
+        return LoomRuntime.baselineReachable(e)
+    }
+
     public init(measurer: TextMeasurer) { self.measurer = measurer }
 
     public func layout(_ root: Element, in size: CGSize) {
@@ -231,6 +240,16 @@ public final class LayoutEngine {
         holdHiddenPages(root)
         if holdsHiddenPages { revealPendingPagerPages(in: root) }
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
+        let prevTopDown = inTopDownLayout
+        let prevDepth = topDownBaselineDepth
+        if root.parent == nil {
+            inTopDownLayout = true
+            topDownBaselineDepth = 0
+        }
+        defer {
+            inTopDownLayout = prevTopDown
+            topDownBaselineDepth = prevDepth
+        }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
         if !resizeAnchors.isEmpty { restoreResizeAnchors() }
@@ -238,6 +257,16 @@ public final class LayoutEngine {
 
     func rootSize(_ root: Element, in proposal: CGSize) -> CGSize {
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
+        let prevTopDown = inTopDownLayout
+        let prevDepth = topDownBaselineDepth
+        if root.parent == nil {
+            inTopDownLayout = true
+            topDownBaselineDepth = 0
+        }
+        defer {
+            inTopDownLayout = prevTopDown
+            topDownBaselineDepth = prevDepth
+        }
         return size(root, proposal)
     }
 
@@ -343,10 +372,18 @@ public final class LayoutEngine {
         if rightToLeft || e.storedDirection != 0 { resolveDirection(e) }
         if e.bit(Element.measuredBit) {
             let m = e.storedProposal
-            if m == p, e.measureMemo?.recalled != true { return e.measured }
-            if !LoomRuntime.baselineReachable(e) {
-                if m == p || LayoutEngine.answers(e, m, e.measured, e.widthRange, p) { return e.measured }
-                if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p) { return e.measured }
+            if m == p {
+                if e.measureMemo?.recalled != true || !isBaselineReachable(e) { return e.measured }
+            } else {
+                var widened = false
+                if LayoutEngine.answers(e, m, e.measured, e.widthRange, p, widened: &widened) {
+                    if !isBaselineReachable(e) {
+                        if widened { e.setBit(Element.widenedBit, true) }
+                        return e.measured
+                    }
+                } else if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p, engine: self) {
+                    return e.measured
+                }
             }
         }
         if e.bit(Element.measuredBit), hasMeasuredEnough(e) { return e.measured }
@@ -398,7 +435,7 @@ public final class LayoutEngine {
     }
 
     @inline(__always)
-    static func answers(_ e: Element, _ m: CGSize, _ a: CGSize, _ range: MeasureWidthRange, _ p: CGSize) -> Bool {
+    static func answers(_ e: Element, _ m: CGSize, _ a: CGSize, _ range: MeasureWidthRange, _ p: CGSize, widened: inout Bool) -> Bool {
         if range != .exact, p.height == m.height, p.width >= a.width,
            p.width < m.width || (range == .idealRow && p.width.isFinite) { return true }
         if sameAnswer(e, m, p) { return true }
@@ -415,7 +452,7 @@ public final class LayoutEngine {
                 e.storedStyle.height?.isFinite != false && e.storedStyle.maxHeight != .infinity
         }
         guard e.kind == .zstack, m.width == .infinity, p.width >= a.width, intrinsic(e, depth: 0) else { return false }
-        e.setBit(Element.widenedBit, true)
+        widened = true
         return true
     }
 
@@ -934,6 +971,9 @@ public final class LayoutEngine {
     }
 
     private func arrange(_ e: Element, _ inner: CGSize, place: Bool, fixed: Bool = false, range: inout MeasureWidthRange, previousWidth: CGFloat = 0, previousHeight: CGFloat = 0) -> CGSize {
+        let entersBaseline = inTopDownLayout && LoomRuntime.readsBaselines(e)
+        if entersBaseline { topDownBaselineDepth += 1 }
+        defer { if entersBaseline { topDownBaselineDepth -= 1 } }
         let padding = e.storedStyle.padding
         let origin = CGPoint(x: padding.leading, y: padding.top)
         switch e.kind {
@@ -1387,6 +1427,10 @@ public final class LayoutEngine {
         return f
     }
 
+    private static func hasUnbuiltRows(_ e: Element) -> Bool {
+        e.isLazy && e.children.count < e.rowCount || e.children.contains(where: hasUnbuiltRows)
+    }
+
     private func reveal(_ e: Element, maxX: CGFloat, keeping target: Element?) {
         let id = e.style.text
         let content = e.contentSize.width
@@ -1396,15 +1440,21 @@ public final class LayoutEngine {
             return
         }
         let viewport = e.frame.width
-        if last.id == id, last.width == content {
+        if last.id == id, last.width == content || (settlesRows && !revealedStrips.contains(ObjectIdentifier(e))) {
+            e.revealed = (id, content)
             if let target {
                 let f = revealFrame(target, in: e)
                 e.scrollOffset.x = min(f.minX, max(e.scrollOffset.x, f.maxX - viewport))
             }
             return
         }
-        guard viewport > 0, let target = LayoutEngine.descendant(of: e, id: id) else { return }
+        guard viewport > 0 else { return }
+        guard let target = LayoutEngine.descendant(of: e, id: id) else {
+            if let lastID = last.id, !lastID.isEmpty, lastID != id || !LayoutEngine.hasUnbuiltRows(e) { e.revealed = ("", content) }
+            return
+        }
         e.revealed = (id, content)
+        revealedStrips.insert(ObjectIdentifier(e))
         guard content >= viewport else { return }
         let f = revealFrame(target, in: e)
         let visible = e.scrollOffset.x
@@ -1412,7 +1462,7 @@ public final class LayoutEngine {
         if e.storedStyle.justify == "center" {
             offset = min(max(f.midX - viewport / 2, 0), maxX)
             guard offset != visible else { return }
-            if last.id != nil { e.revealAnimationFrom = visible }
+            if last.id != nil, !settlesRows || last.id != id { e.revealAnimationFrom = visible }
         } else {
             if f.minX >= visible - 0.5 && f.maxX <= visible + viewport + 0.5 { return }
             var x = f.minX
@@ -1940,6 +1990,12 @@ public final class LayoutEngine {
                 if offsets.count != n { offsets = [CGFloat](repeating: 0, count: n) }
                 if heights.count != n { heights = [CGFloat](repeating: 0, count: n) }
                 var estimated = st.estimatedRowHeight
+                for row in rows where estimated == 0 {
+                    for rc in row?.layoutChildren ?? [] {
+                        let s = size(rc, proposal)
+                        estimated += horizontal ? s.width : s.height
+                    }
+                }
                 for i in 0..<n {
                     if !first { y += spacing }
                     first = false
@@ -1949,7 +2005,6 @@ public final class LayoutEngine {
                         for rc in row.layoutChildren { put(rc) }
                         let h = y - start
                         heights[i] = LayoutEngine.stored(h)
-                        if estimated == 0 { estimated = h }
                     } else {
                         let h = heights[i]
                         y += LayoutEngine.measured(h) ? h : (estimated > 0 ? estimated : 44)
@@ -2053,6 +2108,10 @@ public final class LayoutEngine {
     }
 
     public internal(set) var listWalks = 0
+    package var settlesRows = false {
+        didSet { if !settlesRows { revealedStrips.removeAll() } }
+    }
+    private var revealedStrips = Set<ObjectIdentifier>()
     private var storedRowsResized = false
     public var rowsResized: Bool {
         get { storedRowsResized }
@@ -2475,9 +2534,12 @@ final class MeasureMemo {
         count = count < 2 ? count + 1 : MeasureMemo.overflowed
     }
 
-    func recall(_ e: Element, _ p: CGSize) -> Bool {
+    func recall(_ e: Element, _ p: CGSize, engine: LayoutEngine) -> Bool {
         let p0 = e.storedProposal, a0 = e.measured
-        if proposal1 == p || LayoutEngine.answers(e, proposal1, answer1, range1, p) {
+        var widened = false
+        if proposal1 == p || LayoutEngine.answers(e, proposal1, answer1, range1, p, widened: &widened) {
+            guard !engine.isBaselineReachable(e) else { return false }
+            if widened { e.setBit(Element.widenedBit, true) }
             let oldRange = e.widthRange
             e.setMeasurement(proposal1, answer1, range1)
             recalled = true
@@ -2486,7 +2548,11 @@ final class MeasureMemo {
             answer1 = a0
             return true
         }
-        guard count > 1, proposal2 == p || LayoutEngine.answers(e, proposal2, answer2, range2, p) else { return false }
+        guard count > 1 else { return false }
+        widened = false
+        guard proposal2 == p || LayoutEngine.answers(e, proposal2, answer2, range2, p, widened: &widened) else { return false }
+        guard !engine.isBaselineReachable(e) else { return false }
+        if widened { e.setBit(Element.widenedBit, true) }
         let oldRange = e.widthRange
         e.setMeasurement(proposal2, answer2, range2)
         recalled = true

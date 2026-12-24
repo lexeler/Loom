@@ -10,7 +10,7 @@ LOOM_COLOR_EFFECT(glowPulse) {
 }
 """
 
-Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glowPulse", "gold", animated: true)
+Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glowPulse", "#FFD60A", animated: true)
 ```
 
 ## Where shaders come from
@@ -62,7 +62,7 @@ Call `LoomShaders.register(bundle: .module)` once before a screen uses it, then 
 
 GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws the built-in `MetalView` fills on the CPU on every desktop system. `gradient`, `aurora` and `meshGradient` are evaluated on a 128 × 128 grid that GPUI scales to the view, within 2 levels of the shader's colours. `blob` is a path. A frame evaluates at most 16 such grids; further views start with 16 × 16 points, and those that stay still sharpen in the next frames.
 
-Animated built-in fills and moving content effects honor `clock:` (speed, named phase and media-time anchors). A phase clock at zero speed holds the current phase without requesting animation frames. Without a clock, animation runs at normal speed, including in Low Power Mode, and stands still with Reduce Motion. With `.mask(image:)` a fill is not drawn. LoomDesktop supports solid `quad` instances and glyph `atlas` instances with the [limits below](#instances). Custom Metal leaves the view plain.
+Animated built-in fills and moving content effects honor `clock:` (speed, named phase and media-time anchors). A phase clock at zero speed holds the current phase without requesting animation frames. Without a clock, animation runs at normal speed, including in Low Power Mode, and stands still with Reduce Motion. With `.mask(image:)` a fill is not drawn. LoomDesktop draws `quad` and `atlas` instances and a document's own instance shaders with the [limits below](#instances). Custom Metal leaves the view plain.
 
 Built-in fills accept up to eight Gaussian blur passes. Each pass reads the previous output and supports separate horizontal and vertical radii and scales, `edge`, `within` and `linear`. The fill is captured before clipping, rounded corners and opacity. An unchanged source is reused across pass changes. The CPU renderer limits each capture to about half a megapixel and reduces the sampling density on axes with wide blurs. Once the frame has used four megapixels of fill captures, further fills draw without passes. An invalid chain or a chain containing a custom pass also leaves the original fill visible.
 
@@ -72,7 +72,7 @@ A document's own `shader` blocks run on the CPU when they are Loom shader: fills
 
 - A fill has at most 1,024 pixels a side. A costly or moving program gets fewer pixels, which GPUI scales up, and is drawn sharper when it stops. Several moving fills share the work of one frame.
 - A program that can't finish in a frame even with few pixels is not drawn, and the view of such an effect stays plain.
-- Textures read as clear. `instances:` with `place:` are drawn by `LoomShaderMachine`, at most 128 pixels a side while they move and 384 when they stand still.
+- Textures read as clear, except the one image an [instance shader](#instances) can sample at app trust. `instances:` with `place:` are drawn by `LoomShaderMachine`, at most 128 pixels a side while they move and 384 when they stand still.
 - At most 256 programs are open at once.
 - Branches, loops and calls nest at most 256 levels deep, counted through the functions a program calls. A deeper program is not drawn.
 
@@ -97,7 +97,7 @@ Each draw reads the command buffer's GPU time. Three frames in a row over budget
 ## Rules and pitfalls
 
 - Custom Metal needs app trust at compile time and at render time. In user and untrusted documents a `shader` block is a compile error, and `.shader` accepts only the built-in names.
-- Below app trust every numeric shader argument is clamped to ±64.
+- Below app trust every numeric shader argument is clamped to ±64. At app trust a document's own shader gets any finite number, so a colour can be packed into one argument.
 - `u.time` advances only with `animated: true`.
 - Return premultiplied colours; `loom_color(u.args[i])` premultiplies a colour argument for you.
 - A shader that is too slow is switched off silently (see [Watchdog](#watchdog)); check the GPU time before shipping a heavy effect.
@@ -137,7 +137,11 @@ Input preparation shares a serial worker. Each consumer retains its textures unt
 - **Limits.** 512 instances below app trust and 16,384 at app trust, checked by the compiler for literal lists and at run time. Fields are finite and clamped to ±10⁶; opacity to 0…1; `"cell"` to 0…65,535; at most 4 `"args"`.
 - **Cost.** Documents without `instances:` don't reach this code: the state checks one optional field and the plain draw path is unchanged.
 
-LoomDesktop draws solid `quad` instances without textures and, at app trust, baseline-aligned `atlas` glyphs like the Wallet currency symbol. Supply one glyph texture with the default sampler and no outlines. Each glyph uses its natural size, unit scale and zero rotation. Transform the enclosing view to scale or rotate it. LoomDesktop skips unsupported glyphs, quads whose scaled dimensions exceed `LoomRuntimeLimits.coordinate`, and batches with shader passes.
+LoomDesktop draws a document's checked `LOOM_INSTANCE` shader over a list of records at every trust level. At app trust the shader and the built-in `atlas` can read one bitmap from the host or `--media`, for example `textures: [["asset": "sheet", "grid": [4, 2], "filter": "nearest"]]`. Give each record a width and height in points. The sampler clamps at the edge and supports `linear` (the default) and `nearest`. The built-in draws the cell's colours, or its alpha in the tint colour if supplied.
+
+These record batches draw on the CPU at up to 512 pixels per side. A costly batch, by the length of its shader, its loops and the pixels its quads cover, gets fewer pixels, which GPUI scales up. Batches that move share the work of one frame. When they need more than that, they take turns: a batch that waits keeps its last picture, so none of them disappears. A still batch is drawn once and kept until its records, arguments or image change. A shader that is too costly even for one pixel is not drawn. A bitmap input takes up to 2,048 pixels per side and 1,048,576 pixels in all, and a frame copies at most 4,194,304 of them, so further batches wait for the next frame. Until its image arrives, and for every other kind of texture, a document's shader reads clear, and `atlas` draws nothing. A list of records together with `place:` is not drawn.
+
+LoomDesktop also draws solid `quad` instances without textures and, at app trust, baseline-aligned `atlas` glyphs like the Wallet currency symbol. Supply one glyph texture with the default sampler and no outlines. Each glyph uses its natural size, unit scale and zero rotation. Transform the enclosing view to scale or rotate it. LoomDesktop skips unsupported glyphs, quads whose scaled dimensions exceed `LoomRuntimeLimits.coordinate`, and record batches with shader passes.
 
 ## Glyph atlases
 

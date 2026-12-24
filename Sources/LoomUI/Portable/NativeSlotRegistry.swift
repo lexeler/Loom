@@ -7,14 +7,31 @@ public final class LoomNativeSlotRegistry {
         var control: LoomNativeControl?
         var host: LoomHost?
         var frame = CGRect.zero
+        private var playing = false
 
         init(_ element: Element) { self.element = element }
+
+        func takePlayback(from previous: Slot) {
+            if previous.control === control {
+                playing = previous.playing
+                previous.playing = false
+            } else {
+                previous.setPlaying(false)
+            }
+        }
+
+        func setPlaying(_ value: Bool) {
+            guard playing != value else { return }
+            playing = value
+            (control as? LoomNativePlaybackControl)?.setPlayable(value)
+        }
     }
 
     private weak var parent: LoomHost?
     private let factory: LoomNativeControlFactory
     private let attach: (LoomHost, LoomHost) -> Void
     private let onChange: (Element, Value) -> Void
+    var onPlaybackEvent: ((Element, Value) -> Void)?
     private var slots: [ObjectIdentifier: Slot] = [:]
     private var owners: [ObjectIdentifier: Slot] = [:]
 
@@ -28,7 +45,7 @@ public final class LoomNativeSlotRegistry {
     }
 
     deinit {
-        for slot in slots.values { slot.host?.removeFromSuperview() }
+        for slot in slots.values { detach(slot) }
     }
 
     @discardableResult
@@ -69,8 +86,19 @@ public final class LoomNativeSlotRegistry {
             if slot.host == nil {
                 let host = control.mountHost
                 let key = ObjectIdentifier(host)
-                owners.updateValue(slot, forKey: key)?.host = nil
                 slot.host = host
+                if let previous = owners.updateValue(slot, forKey: key) {
+                    previous.host = nil
+                    slot.takePlayback(from: previous)
+                    guard slot.host === host else { return false }
+                }
+                if let onPlaybackEvent, let player = control as? LoomMediaPlaybackControl {
+                    player.onPlaybackEvent = { [weak slot] event in
+                        guard let slot, let host = slot.host, slot.control?.mountHost === host else { return }
+                        onPlaybackEvent(slot.element, event)
+                    }
+                    guard slot.host === host else { return false }
+                }
                 attach(parent, host)
                 if owners[key] == nil { host.removeFromSuperview() }
             }
@@ -78,10 +106,31 @@ public final class LoomNativeSlotRegistry {
         return slots[id] === slot && slot.host === control.mountHost
     }
 
+    func syncPlayback(_ playable: (Element, LoomHost, LoomNativePlaybackControl) -> Bool) {
+        for slot in owners.values {
+            guard let player = slot.control as? LoomNativePlaybackControl,
+                  let host = slot.host, player.mountHost === host else { continue }
+            slot.setPlaying(playable(slot.element, host, player))
+        }
+    }
+
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
+
+    func focusTarget(of element: Element) -> LoomFocusTarget? {
+        guard let slot = slots[ObjectIdentifier(element)], let host = slot.host,
+              let input = slot.control as? LoomFocusProvider, input.mountHost === host else { return nil }
+        return input.focusTarget
+    }
 
     public func unmount(_ element: Element) {
         if let slot = slots.removeValue(forKey: ObjectIdentifier(element)) { detach(slot) }
+    }
+
+    public func release(_ element: Element) -> LoomHost? {
+        guard let slot = slots.removeValue(forKey: ObjectIdentifier(element)), let host = slot.host else { return nil }
+        slot.host = nil
+        owners.removeValue(forKey: ObjectIdentifier(host))
+        return host
     }
 
     private func detach(_ slot: Slot) {
@@ -89,5 +138,6 @@ public final class LoomNativeSlotRegistry {
         slot.host = nil
         owners.removeValue(forKey: ObjectIdentifier(host))
         host.removeFromSuperview()
+        if slot.host == nil { slot.setPlaying(false) }
     }
 }

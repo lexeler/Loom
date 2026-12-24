@@ -9,8 +9,8 @@ extension SpellingReader {
     func accepts(_ source: [UInt16]) -> Bool {
         rest()
         guard source.count <= LoomSpellingDictionary.longestWord else { return true }
-        var word = rules.input.apply(source)
-        if !rules.ignored.isEmpty { word = word.filter { !rules.ignored.contains($0) } }
+        var word = dictionary.rules.input.apply(source)
+        dictionary.rules.ignored.remove(from: &word)
         let dots = word.reversed().prefix { $0 == 0x2E }.count
         let bare = Array(word.dropLast(dots))
         if bare.isEmpty || Self.isNumber(bare) { return true }
@@ -37,7 +37,7 @@ extension SpellingReader {
 
     func verdict(_ word: [UInt16], dots: Int = 0) -> Answer {
         guard spend(4 + word.count) else { return .unknown }
-        let shape = rules.letters.shape(word)
+        let shape = dictionary.rules.letters.shape(word)
         func simple(_ word: [UInt16], capitals: Bool = false) -> (answer: Answer, reading: Reading?) {
             let found = look(word, capitals: capitals)
             if found.answer != .unknown || dots == 0 { return found }
@@ -57,20 +57,20 @@ extension SpellingReader {
             if isUpper {
                 let answer = afterApostrophe(word)
                 if answer != .unknown { return answer }
-                if rules.checksSharps, sharpened(word) { return .known }
+                if dictionary.rules.checksSharps, sharpened(word) { return .known }
             }
-            let low = rules.letters.lower(word)
+            let low = dictionary.rules.letters.lower(word)
             if isUpper {
-                let title = rules.letters.title(low), found = simple(title, capitals: true)
+                let title = dictionary.rules.letters.title(low), found = simple(title, capitals: true)
                 if found.answer == .forbidden { return .forbidden }
-                if found.answer == .known, !keepsCase(found.reading) || rules.checksSharps && !low.contains(0xDF) { return .known }
+                if found.answer == .known, !keepsCase(found.reading) || dictionary.rules.checksSharps && !low.contains(0xDF) { return .known }
                 if joins(title, capital: true) { return .known }
             }
             let plain = simple(low)
             if plain.answer == .forbidden { return .forbidden }
             if plain.answer == .known {
                 guard keepsCase(plain.reading) else { return .known }
-                return rules.checksSharps && low.contains(0xDF) && !(isUpper && word.contains(0xDF)) ? .known : .unknown
+                return dictionary.rules.checksSharps && low.contains(0xDF) && !(isUpper && word.contains(0xDF)) ? .known : .unknown
             }
             return joins(low, capital: true) ? .known : .unknown
         }
@@ -78,14 +78,14 @@ extension SpellingReader {
 
     private func afterApostrophe(_ word: [UInt16]) -> Answer {
         guard let at = word.firstIndex(where: { $0 == 0x27 || $0 == 0x2019 }), at > 0, at + 1 < word.count else { return .unknown }
-        let low = rules.letters.lower(word)
-        let head = Array(low[...at]), tail = rules.letters.title(Array(low[(at + 1)...]))
+        let low = dictionary.rules.letters.lower(word)
+        let head = Array(low[...at]), tail = dictionary.rules.letters.title(Array(low[(at + 1)...]))
         let found = look(head + tail, capitals: true).answer
-        return found != .unknown ? found : look(rules.letters.title(head) + tail, capitals: true).answer
+        return found != .unknown ? found : look(dictionary.rules.letters.title(head) + tail, capitals: true).answer
     }
 
     private func sharpened(_ word: [UInt16]) -> Bool {
-        let low = rules.letters.lower(word)
+        let low = dictionary.rules.letters.lower(word)
         let pairs = low.indices.dropLast().filter { low[$0] == 0x73 && low[$0 + 1] == 0x73 }.prefix(5)
         guard !pairs.isEmpty else { return false }
         for mask in 1 ..< 1 << pairs.count {
@@ -100,18 +100,18 @@ extension SpellingReader {
                 }
             }
             guard made.count + mask.nonzeroBitCount == low.count else { continue }
-            if look(made).answer == .known || look(rules.letters.title(made)).answer == .known || joins(made, capital: true) { return true }
+            if look(made).answer == .known || look(dictionary.rules.letters.title(made)).answer == .known || joins(made, capital: true) { return true }
         }
         return false
     }
 
     private func splits(_ word: [UInt16], depth: Int = 0) -> Bool {
-        guard !rules.breaks.isEmpty, depth < LoomSpellingDictionary.deepestBreak, spend(16 + rules.breaks.count * word.count / 4) else { return false }
-        for rule in rules.breaks where rule.letters.count < word.count {
+        guard !dictionary.rules.breaks.isEmpty, depth < LoomSpellingDictionary.deepestBreak, spend(16 + dictionary.rules.breaks.count * word.count / 4) else { return false }
+        for rule in dictionary.rules.breaks where rule.letters.count < word.count {
             if rule.place == .start, word.starts(with: rule.letters), whole(Array(word.dropFirst(rule.letters.count)), depth) { return true }
             if rule.place == .end, word.suffix(rule.letters.count).elementsEqual(rule.letters), whole(Array(word.dropLast(rule.letters.count)), depth) { return true }
         }
-        let cuts = rules.breaks.filter { $0.place == .middle && !$0.letters.isEmpty }.flatMap { rule in
+        let cuts = dictionary.rules.breaks.filter { $0.place == .middle && !$0.letters.isEmpty }.flatMap { rule in
             (1 ..< max(1, word.count - rule.letters.count)).filter { word[$0...].starts(with: rule.letters) }.map { ($0, $0 + rule.letters.count) }
         }.sorted { $0.0 < $1.0 }.prefix(LoomSpellingDictionary.mostBreaks)
         guard !cuts.isEmpty else { return false }

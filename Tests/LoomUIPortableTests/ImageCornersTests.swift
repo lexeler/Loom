@@ -3,6 +3,8 @@ import Foundation
 import XCTest
 
 final class ImageCornersTests: XCTestCase {
+    private typealias Pixels = LoomImageCorners.Pixels
+
     private func mask(_ corner: LoomImageCorner, _ radius: Int, padding: Int = 0) -> LoomImageCornerMask {
         let disc = corner.disc(radius: radius), rowBytes = radius * 4 + padding
         var bytes = [UInt8](repeating: 0, count: rowBytes * radius)
@@ -15,9 +17,9 @@ final class ImageCornersTests: XCTestCase {
         return LoomImageCornerMask(bytes: bytes, side: radius, rowBytes: rowBytes)
     }
 
-    private func rounded(_ width: Int, _ height: Int, _ options: LoomImageOptions, scale: CGFloat = 1, value: UInt8 = 255, padding: Int = 0) -> (alpha: (Int, Int) -> UInt8, bytes: Data) {
+    private func rounded(_ width: Int, _ height: Int, _ options: LoomImageOptions, scale: CGFloat = 1, value: UInt8 = 255, padding: Int = 0) -> (alpha: (Int, Int) -> UInt8, bytes: Pixels) {
         let rowBytes = width * 4 + padding
-        var bytes = Data(repeating: value, count: rowBytes * height)
+        var bytes = Pixels(repeating: value, count: rowBytes * height)
         LoomImageCorners.round(&bytes, width: width, height: height, rowBytes: rowBytes, options: options, scale: scale) { self.mask($0, $1, padding: 8) }
         return ({ bytes[$1 * rowBytes + $0 * 4 + 3] }, bytes)
     }
@@ -60,21 +62,21 @@ final class ImageCornersTests: XCTestCase {
     }
 
     func testPremultipliedPixelsAreScaledByTheMask() {
-        var pixels = Data([200, 100, 50, 128, 255, 255, 255, 255])
+        var pixels = Pixels([200, 100, 50, 128, 255, 255, 255, 255])
         let mask = LoomImageCornerMask(bytes: [0, 0, 0, 128], side: 1, rowBytes: 4)
         LoomImageCorners.round(&pixels, width: 2, height: 1, rowBytes: 8, options: LoomImageOptions(topLeft: 1), scale: 1) { _, _ in mask }
         XCTAssertEqual(Array(pixels), [100, 50, 25, 64, 255, 255, 255, 255])
     }
 
     func testBuffersAndMasksThatAreTooShortAreLeftAlone() {
-        var pixels = Data(repeating: 255, count: 12)
+        var pixels = Pixels(repeating: 255, count: 12)
         LoomImageCorners.round(&pixels, width: 2, height: 2, rowBytes: 8, options: LoomImageOptions(radius: 1), scale: 1) { self.mask($0, $1) }
-        XCTAssertEqual(pixels, Data(repeating: 255, count: 12))
-        var whole = Data(repeating: 255, count: 16)
+        XCTAssertEqual(pixels, Pixels(repeating: 255, count: 12))
+        var whole = Pixels(repeating: 255, count: 16)
         LoomImageCorners.round(&whole, width: 2, height: 2, rowBytes: 8, options: LoomImageOptions(radius: 1), scale: 1) { _, _ in
             LoomImageCornerMask(bytes: [0, 0, 0], side: 1, rowBytes: 4)
         }
-        XCTAssertEqual(whole, Data(repeating: 255, count: 16))
+        XCTAssertEqual(whole, Pixels(repeating: 255, count: 16))
     }
 
     func testMasksAreMadeOnceAndTheStoreStaysSmall() {

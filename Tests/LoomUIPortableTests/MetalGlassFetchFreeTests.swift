@@ -32,7 +32,7 @@ final class MetalGlassFetchFreeTests: XCTestCase {
     }
 
     func testEveryFragmentWithATextureTwinIsReplaced() {
-        let names = ["gc_vibrant_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_group_frag"]
+        let names = ["gc_vibrant_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_group_frag"]
         for name in names {
             for type in ["float4", "half4"] {
                 XCTAssertEqual(MetalGlassFetchFree.program(head + "fragment \(type) \(name)(GCOut in [[stage_in]]) { return 0; }" + over), head + over, name)

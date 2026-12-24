@@ -1,9 +1,5 @@
 import LoomCore
 
-public protocol LoomSceneProjectedControl: LoomNativeControl {
-    var projectedView: LoomView { get }
-}
-
 extension LoomView {
     func projectIntoScene(_ control: LoomNativeControl, frame: CGRect, in content: CALayer?) {
         guard let projected = control as? LoomSceneProjectedControl else { return }

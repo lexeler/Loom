@@ -31,3 +31,12 @@ pub fn reset() {
 pub(crate) fn cached_totals() -> (usize, u64) {
     CACHE.with_borrow(cache::Cache::totals)
 }
+
+#[cfg(feature = "desktop")]
+pub fn program(shader: u32, entry: u32) -> Option<(gpui::EffectShader, gpui::EffectEntryPoints)> {
+    let points = match table::entry(shader, entry)?.kind {
+        table::Kind::Compute(name) => gpui::EffectEntryPoints::Compute(name),
+        table::Kind::Draw(vertex, fragment) => gpui::EffectEntryPoints::Draw { vertex, fragment },
+    };
+    Some((table::shader(shader)?, points))
+}

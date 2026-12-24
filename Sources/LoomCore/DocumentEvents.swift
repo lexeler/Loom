@@ -15,16 +15,22 @@ public protocol DocumentEventHost: AnyObject {
     var documentLiveScroll: Element? { get set }
     var documentLiveScrollOffset: CGFloat { get set }
     var documentEventTime: Double { get }
+    var observesLiveScroll: Bool { get }
+    func liveScrolled(_ e: Element, started: Bool)
     func updateNow()
 }
 
 public extension DocumentEventHost {
+    var observesLiveScroll: Bool { false }
+    var followsLiveScroll: Bool { observesLiveScroll || runtime.hasHandler(Self.liveScrollHandler) }
+    func liveScrolled(_ e: Element, started: Bool) {}
+
     static var wheelRest: Double { 0.1 }
     static var liveScrollHandler: String { "liveScroll" }
     static var windowInputHandler: String { "windowInput" }
 
     func reportLiveScroll(_ e: Element, started: Bool) {
-        guard e.kind == .scroll, runtime.hasHandler(Self.liveScrollHandler) else { return }
+        guard e.kind == .scroll, followsLiveScroll else { return }
         let offset = e.scrollOffset.y
         if started {
             documentLiveScroll = e
@@ -33,6 +39,7 @@ public extension DocumentEventHost {
             guard documentLiveScroll === e else { return }
             documentLiveScroll = nil
         }
+        liveScrolled(e, started: started)
         reportDocumentEvent(Self.liveScrollHandler, [.string(started ? "began" : "ended"), .double(Double(offset)), scrollIdentifier(e), .double(documentEventTime)], now: true)
     }
 

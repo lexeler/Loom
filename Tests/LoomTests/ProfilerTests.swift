@@ -120,6 +120,29 @@ final class ProfilerTests: XCTestCase {
         XCTAssertEqual(fault.frames.first?.site?.line, 2)
     }
 
+    func testTheTimeLimitStopsAProfiledRuntimeToo() throws {
+        let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Slow calls", functions: [
+            LoomFunction("slow", ["value"], kind: .pure, access: .public, summary: "Wait, then return the value")
+        ])])
+        var calls = 0
+        libraries.implement("probe.slow") { args in
+            calls += 1
+            Thread.sleep(forTimeInterval: 0.05)
+            return args[0]
+        }
+        let document = try LoomCompiler.compile("""
+        import probe
+        state steps = range(4000)
+        VStack { for i in range(150) { Text("\\(probe.slow(i)) \\(count(filter(steps, x => x > i)))") } }
+        """, libraries: libraries, trust: .user)
+        let profiler = LoomProfiler()
+        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .user, profiler: profiler)
+        let message = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
+        XCTAssertEqual(runtime.exceeded, message)
+        XCTAssertEqual(profiler.faults.last?.message, message)
+        XCTAssertLessThan(calls, 150)
+    }
+
     func testFaultValuesAreRedactedForSecureSlots() throws {
         let doc = try LoomCompiler.compile("""
         state secret = "hunter22"

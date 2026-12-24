@@ -1,121 +1,224 @@
-struct SpellingCondition: Sendable, Hashable {
-    private enum Unit: Sendable, Hashable {
-        case any
-        case one(UInt16)
-        case set([UInt16], excluded: Bool)
+struct SpellingConditions: Sendable {
+    private struct Unit: Sendable {
+        let letters: Range<Int>
+        let mask: UInt64
+        let excluded: Bool
     }
 
     private var units: [Unit] = []
+    private var letters: [UInt16] = []
 
-    var count: Int { units.count }
-
-    init(_ pattern: [UInt16]) {
+    mutating func append(_ pattern: [UInt16]) -> Range<Int> {
+        let first = units.count
+        guard pattern != [0x2E] else { return first ..< first }
         var at = 0
         while at < pattern.count {
-            let letter = pattern[at]
+            let letter = pattern[at], start = letters.count
+            var excluded = false
             at += 1
             switch letter {
-            case 0x2E: units.append(.any)
+            case 0x2E: excluded = true
             case 0x5B:
                 let end = pattern[at...].firstIndex(of: 0x5D) ?? pattern.count
-                var letters = Array(pattern[at ..< end])
-                let excluded = letters.first == 0x5E
-                if excluded { letters.removeFirst() }
-                units.append(.set(letters, excluded: excluded))
+                excluded = at < end && pattern[at] == 0x5E
+                letters += pattern[(excluded ? at + 1 : at) ..< end]
                 at = min(end + 1, pattern.count)
-            default: units.append(.one(letter))
+            default: letters.append(letter)
             }
+            units.append(Unit(letters: start ..< letters.count, mask: letters[start...].reduce(0) { $0 | 1 << UInt64($1 & 63) }, excluded: excluded))
         }
-        if units == [.any] { units = [] }
+        return first ..< units.count
     }
 
-    private func matches(_ unit: Unit, _ letter: UInt16) -> Bool {
-        switch unit {
-        case .any: return true
-        case let .one(wanted): return wanted == letter
-        case let .set(letters, excluded): return letters.contains(letter) != excluded
-        }
-    }
-
-    func holds(atEndOf word: ArraySlice<UInt16>, _ tail: [UInt16]) -> Bool {
-        guard units.count <= word.count + tail.count else { return false }
-        for (offset, unit) in units.reversed().enumerated() {
-            let letter = offset < tail.count ? tail[tail.count - 1 - offset] : word[word.endIndex - 1 - (offset - tail.count)]
-            guard matches(unit, letter) else { return false }
-        }
-        return true
-    }
-
-    func holds(atStartOf word: [UInt16]) -> Bool {
-        guard units.count <= word.count else { return false }
-        for (offset, unit) in units.enumerated() where !matches(unit, word[offset]) { return false }
-        return true
+    func holds(_ unit: Int, _ letter: UInt16) -> Bool {
+        let unit = units[unit]
+        guard unit.mask & 1 << UInt64(letter & 63) != 0 else { return unit.excluded }
+        for at in unit.letters where letters[at] == letter { return !unit.excluded }
+        return unit.excluded
     }
 }
 
 struct SpellingAffix: Sendable {
     let flag: UInt16
     let crosses: Bool
-    let strip: [UInt16]
-    let add: [UInt16]
     let next: UInt32
-    let condition: SpellingCondition
+    let strip: Range<Int>
+    let add: Range<Int>
+    let condition: Range<Int>
 }
 
-struct SpellingAffixTree: Sendable {
+struct SpellingAffixList {
+    fileprivate var affixes: [SpellingAffix] = []
+    fileprivate var letters: [UInt16] = []
+    fileprivate var conditions = SpellingConditions()
+    private var known: [SpellingKey<UInt8>: Range<Int>] = [:]
+
+    var count: Int { affixes.count }
+
+    var sets: Set<UInt32> { affixes.reduce(into: []) { if $1.next != SpellingFlagSets.none { $0.insert($1.next) } } }
+
+    mutating func append(flag: UInt16, crosses: Bool, strip: [UInt16], add: [UInt16], next: UInt32, condition: ArraySlice<UInt8>, _ encoding: SpellingEncoding) {
+        let start = letters.count, middle = start + strip.count
+        letters += strip
+        letters += add
+        affixes.append(SpellingAffix(flag: flag, crosses: crosses, next: next, strip: start ..< middle, add: middle ..< letters.count, condition: units(condition, encoding)))
+    }
+
+    private mutating func units(_ pattern: ArraySlice<UInt8>, _ encoding: SpellingEncoding) -> Range<Int> {
+        if let found = known[SpellingKey(pattern)] { return found }
+        let units = conditions.append(encoding.letters(pattern))
+        known[SpellingKey(pattern)] = units
+        return units
+    }
+}
+
+final class SpellingAffixTree: Sendable {
     struct Group: Sendable {
-        let strip: [UInt16]
-        let affixes: [Int]
-        let following: [Int]
-        let leading: [Int]
+        let strip: Range<Int>
+        let tail: SpellingTail
+        let affixes: Range<Int>
+        let following: Range<Int>
+        let leading: Range<Int>
     }
 
     static let longest = 64
 
-    private(set) var affixes: [SpellingAffix] = []
-    private var children: [UInt64: Int] = [:]
-    private var groups: [[Group]] = [[]]
-    private(set) var byFlag: [UInt16: [Int]] = [:]
-    let atEnd: Bool
+    let affixes: [SpellingAffix]
+    let letters: [UInt16]
+    let members: [Int]
+    let groups: [Group]
+    let byFlag: [UInt16: [Int]]
+    private let nodes: [Range<Int>]
+    private let links: SpellingLinks
+    private let conditions: SpellingConditions
 
-    init(atEnd: Bool) { self.atEnd = atEnd }
-
-    mutating func append(_ affix: SpellingAffix) { affixes.append(affix) }
-
-    mutating func build(continued: Set<UInt16>) {
-        var gathered: [[[UInt16]: [Int]]] = [[:]]
+    init(_ list: SpellingAffixList = SpellingAffixList(), atEnd: Bool = false, continued: [Bool] = []) {
+        let affixes = list.affixes, letters = list.letters
+        var links = SpellingLinks(), byFlag: [UInt16: [Int]] = [:], owners: [Int] = [], lists: [[Int]] = []
+        var places: [UInt64: Int] = [:], strips: [ArraySlice<UInt16>: Int] = [:], size = 1, first = 0
         for (index, affix) in affixes.enumerated() {
-            byFlag[affix.flag, default: []].append(index)
             var node = 0
-            for letter in atEnd ? affix.add.reversed() : affix.add {
-                let key = UInt64(node) << 16 | UInt64(letter)
-                if let next = children[key] {
+            for offset in 0 ..< affix.add.count {
+                let letter = letters[atEnd ? affix.add.upperBound - 1 - offset : affix.add.lowerBound + offset]
+                if let next = links.node(after: node, letter) {
                     node = next
                 } else {
-                    gathered.append([:])
-                    node = gathered.count - 1
-                    children[key] = node
+                    links.insert(size, after: node, letter)
+                    (node, size) = (size, size + 1)
                 }
             }
-            gathered[node][affix.strip, default: []].append(index)
+            var strip = 0
+            if !affix.strip.isEmpty {
+                strip = strips[letters[affix.strip]] ?? strips.count + 1
+                if strip > strips.count { strips[letters[affix.strip]] = strip }
+            }
+            let key = UInt64(node) << 32 | UInt64(strip)
+            if let place = places[key] {
+                lists[place].append(index)
+            } else {
+                places[key] = lists.count
+                owners.append(node)
+                lists.append([index])
+            }
+            if index + 1 == affixes.count || affixes[index + 1].flag != affix.flag {
+                byFlag[affix.flag, default: []] += first ... index
+                first = index + 1
+            }
         }
-        groups = gathered.map { node in
-            node.map { strip, members in
-                Group(strip: strip, affixes: members, following: members.filter { continued.contains(affixes[$0].flag) }, leading: members.filter { affixes[$0].next != SpellingFlagSets.none })
-            }.sorted { $0.affixes[0] < $1.affixes[0] }
+        var starts = Array(repeating: 0, count: size + 1), order = lists, members: [Int] = []
+        for node in owners { starts[node + 1] += 1 }
+        for node in 0 ..< size { starts[node + 1] += starts[node] }
+        nodes = (0 ..< size).map { starts[$0] ..< starts[$0 + 1] }
+        for (list, node) in zip(lists, owners) {
+            order[starts[node]] = list
+            starts[node] += 1
         }
+        func take(_ list: [Int], where isTaken: (SpellingAffix) -> Bool) -> Range<Int> {
+            let start = members.count
+            for index in list where isTaken(affixes[index]) { members.append(index) }
+            return start ..< members.count
+        }
+        groups = order.map { list in
+            let strip = affixes[list[0]].strip
+            return Group(strip: strip, tail: SpellingTail(letters, strip), affixes: take(list) { _ in true },
+                         following: take(list) { continued[Int($0.flag)] }, leading: take(list) { $0.next != SpellingFlagSets.none })
+        }
+        (self.affixes, self.letters, self.members, self.byFlag, self.links, conditions) = (affixes, letters, members, byFlag, links, list.conditions)
     }
 
-    func each(_ word: ArraySlice<UInt16>, _ found: (_ length: Int, Group) -> Bool) -> Bool {
-        guard !affixes.isEmpty else { return false }
-        var node = 0, length = 0
-        while true {
-            for group in groups[node] where found(length, group) { return true }
-            guard length < word.count else { return false }
-            let letter = atEnd ? word[word.endIndex - 1 - length] : word[word.startIndex + length]
-            guard let next = children[UInt64(node) << 16 | UInt64(letter)] else { return false }
-            node = next
-            length += 1
+    func groups(at node: Int) -> Range<Int> { nodes[node] }
+
+    func node(after node: Int, _ letter: UInt16) -> Int? { links.node(after: node, letter) }
+
+    func holds(_ affix: Int, atEndOf word: [UInt16], _ rest: Range<Int>) -> Bool {
+        let units = affixes[affix].condition, strip = affixes[affix].strip
+        guard units.count <= rest.count + strip.count else { return false }
+        for offset in 0 ..< units.count {
+            let letter = offset < strip.count ? letters[strip.upperBound - 1 - offset] : word[rest.upperBound - 1 - (offset - strip.count)]
+            guard conditions.holds(units.upperBound - 1 - offset, letter) else { return false }
         }
+        return true
+    }
+
+    func holds(_ affix: Int, atStartOf word: [UInt16], _ rest: Range<Int>) -> Bool {
+        let units = affixes[affix].condition, strip = affixes[affix].strip
+        guard units.count <= strip.count + rest.count else { return false }
+        for offset in 0 ..< units.count {
+            let letter = offset < strip.count ? letters[strip.lowerBound + offset] : word[rest.lowerBound + offset - strip.count]
+            guard conditions.holds(units.lowerBound + offset, letter) else { return false }
+        }
+        return true
+    }
+
+    func added(_ affix: Int, atEndOf word: [UInt16]) -> [UInt16]? {
+        let strip = letters[affixes[affix].strip], rest = word.dropLast(strip.count)
+        guard rest.count + strip.count == word.count, word[rest.endIndex...] == strip, holds(affix, atEndOf: word, rest.indices) else { return nil }
+        return Array(rest) + letters[affixes[affix].add]
+    }
+
+    func added(_ affix: Int, atStartOf word: [UInt16]) -> [UInt16]? {
+        let strip = letters[affixes[affix].strip], rest = word.dropFirst(strip.count)
+        guard rest.count + strip.count == word.count, word[..<rest.startIndex] == strip, holds(affix, atStartOf: word, rest.indices) else { return nil }
+        return Array(letters[affixes[affix].add]) + rest
+    }
+}
+
+struct SpellingLinks: Sendable {
+    private var keys: [UInt64] = Array(repeating: 0, count: 64)
+    private var nodes: [Int] = Array(repeating: 0, count: 64)
+    private var count = 0
+    private let factor = UInt64.random(in: 0 ... .max) | 1
+
+    private static func key(_ node: Int, _ letter: UInt16) -> UInt64 { UInt64(node) << 16 | UInt64(letter) }
+
+    private func slot(_ key: UInt64) -> Int { Int(truncatingIfNeeded: (key &* factor) >> 32) & (keys.count - 1) }
+
+    func node(after node: Int, _ letter: UInt16) -> Int? {
+        let key = Self.key(node, letter)
+        var at = slot(key)
+        while nodes[at] != 0 {
+            if keys[at] == key { return nodes[at] }
+            at = (at + 1) & (keys.count - 1)
+        }
+        return nil
+    }
+
+    mutating func insert(_ next: Int, after node: Int, _ letter: UInt16) {
+        if count * 2 >= keys.count { grow() }
+        put(next, Self.key(node, letter))
+        count += 1
+    }
+
+    private mutating func put(_ node: Int, _ key: UInt64) {
+        var at = slot(key)
+        while nodes[at] != 0 { at = (at + 1) & (keys.count - 1) }
+        (keys[at], nodes[at]) = (key, node)
+    }
+
+    private mutating func grow() {
+        let old = (keys, nodes)
+        keys = Array(repeating: 0, count: old.0.count * 2)
+        nodes = Array(repeating: 0, count: old.0.count * 2)
+        for at in old.1.indices where old.1[at] != 0 { put(old.1[at], old.0[at]) }
     }
 }

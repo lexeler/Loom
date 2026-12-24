@@ -432,8 +432,8 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.nodes[0].dashOffset, circle * 0.25, accuracy: 0.05)
         let outline = Float(400 + 100 * 2.0.squareRoot())
         for value in c.dashes[2..<4] { XCTAssertEqual(value, outline / 5, accuracy: 0.05) }
-        XCTAssertEqual(Array(c.dashes[4...]), [75, 25])
-        XCTAssertEqual(c.nodes[2].dashOffset, 25)
+        XCTAssertEqual(c.dashes.count, 4)
+        XCTAssertEqual(c.nodes[2].dashCount, 0)
     }
 
     func testInvalidDashArraysKeepTheInheritedDash() throws {

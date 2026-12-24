@@ -120,6 +120,6 @@ extension Screen {
         var found: Element? = runtime.root.style.id == id ? runtime.root : nil
         runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
         guard let found, !sequence(first: found, next: \.parent).contains(where: \.style.hidden) else { return nil }
-        return window(found).bounds(CGRect(origin: .zero, size: found.frame.size))
+        return layer(found).bounds(CGRect(origin: .zero, size: found.layerFrame.size))
     }
 }

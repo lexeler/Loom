@@ -57,19 +57,21 @@ public enum LoomDocText {
     }
 
     public static func tokens(_ text: String) -> [(raw: String, stem: String)] {
-        tokens(text, stemming: stem)
+        var out: [(raw: String, stem: String)] = []
+        scanTokens(text) { bytes in
+            let word = String(decoding: bytes, as: UTF8.self)
+            out.append((word, stem(word)))
+        }
+        return out
     }
 
-    static func tokens(_ text: String, stemming: (String) -> String) -> [(raw: String, stem: String)] {
-        var out: [(raw: String, stem: String)] = []
+    static func scanTokens(_ text: String, _ found: ([UInt8]) -> Void) {
         var current: [UInt8] = []
         var chain: [UInt8] = []
         var parts = 0
         var previousLower = false
         func emit(_ bytes: [UInt8]) {
-            guard bytes.count >= 2 else { return }
-            let word = String(decoding: bytes, as: UTF8.self)
-            out.append((word, stemming(word)))
+            if bytes.count >= 2 { found(bytes) }
         }
         func close(_ separator: UInt8) {
             if current.isEmpty {
@@ -111,7 +113,6 @@ public enum LoomDocText {
             }
         }
         close(0)
-        return out
     }
 
     public static func stem(_ word: String) -> String {
@@ -168,9 +169,8 @@ public enum LoomDocText {
 
     public static func symbols(_ query: String) -> [String] {
         query.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" }).compactMap { piece in
-            let marks = CharacterSet(charactersIn: "`'\"()[]{}:;?!")
-            var name = piece.trimmingCharacters(in: marks)
-            while name.hasSuffix(".") { name = String(name.dropLast()).trimmingCharacters(in: marks) }
+            var name = trimmed(String(piece), marks: symbolMarks)
+            while name.hasSuffix(".") { name = trimmed(String(name.dropLast()), marks: symbolMarks) }
             if name.hasPrefix(".") { name.removeFirst() }
             if let paren = name.firstIndex(of: "(") { name = String(name[..<paren]) }
             return name.count >= 2 ? name.lowercased() : nil
@@ -194,6 +194,24 @@ public enum LoomDocText {
         return search(0, 0, remaining: limit)
     }
 
+    static let symbolMarks = Array("`'\"()[]{}:;?!".utf8)
+    static let headingMarks = Array(" `.".utf8)
+
+    static func trimmed(_ text: String, marks: [UInt8]) -> String {
+        let bytes = text.utf8
+        guard let first = bytes.firstIndex(where: { !marks.contains($0) }), let last = bytes.lastIndex(where: { !marks.contains($0) }) else { return "" }
+        return String(decoding: bytes[first...last], as: UTF8.self)
+    }
+
+    static func trimmed(_ text: String, newlines: Bool = false) -> String {
+        func isSpace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || newlines && byte >= 10 && byte <= 13 }
+        let bytes = text.utf8
+        guard let first = bytes.firstIndex(where: { !isSpace($0) }), let last = bytes.lastIndex(where: { !isSpace($0) }) else { return "" }
+        guard bytes[first] < 0x80, bytes[last] < 0x80 else { return text.trimmingCharacters(in: newlines ? .whitespacesAndNewlines : .whitespaces) }
+        let end = bytes.index(after: last)
+        return first == bytes.startIndex && end == bytes.endIndex ? text : String(decoding: bytes[first..<end], as: UTF8.self)
+    }
+
     static func markdownLines(_ text: String) -> UnfoldSequence<String, String.Index?> {
         let bytes = text.utf8
         return sequence(state: bytes.startIndex) { start in
@@ -212,7 +230,7 @@ public enum LoomDocText {
         var fence = false
         for line in markdownLines(text) {
             if line.hasPrefix("```") { fence.toggle(); continue }
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let trimmed = Self.trimmed(line)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("|---") else { continue }
             let found = Set(words(trimmed)).intersection(terms).count * 2 - (fence ? 1 : 0)
             if found > bestScore {
@@ -233,6 +251,89 @@ public enum LoomDocText {
         let from = best.index(best.startIndex, offsetBy: start)
         let to = best.index(from, offsetBy: width)
         return (start > 0 ? "…" : "") + best[from..<to] + "…"
+    }
+}
+
+private struct Words {
+    private(set) var terms: [String] = []
+    private var termIndex: [String: Int] = [:]
+    private var spellings: [(bytes: [UInt8], term: Int, isInText: Bool)] = []
+    private var slots = [Int32](repeating: -1, count: 1024)
+    private var counts: [Int32] = []
+    private var fields: [UInt8] = []
+    private var touched: [Int] = []
+
+    var forms: [(raw: [UInt8], stem: String)] {
+        spellings.compactMap { spelling in
+            guard spelling.isInText, spelling.bytes.count >= 5, String(decoding: spelling.bytes, as: UTF8.self) != terms[spelling.term] else { return nil }
+            return (spelling.bytes, terms[spelling.term])
+        }
+    }
+
+    mutating func count(_ text: String) -> Int {
+        var total = 0
+        LoomDocText.scanTokens(text) { bytes in
+            let spelling = index(of: bytes)
+            spellings[spelling].isInText = true
+            let term = spellings[spelling].term
+            touch(term)
+            counts[term] += 1
+            total += 1
+        }
+        return total
+    }
+
+    @discardableResult
+    mutating func mark(_ text: String, field: UInt8) -> [Int] {
+        var out: [Int] = []
+        LoomDocText.scanTokens(text) { bytes in
+            let term = spellings[index(of: bytes)].term
+            touch(term)
+            fields[term] |= field
+            out.append(term)
+        }
+        return out
+    }
+
+    mutating func drain(_ body: (_ term: Int, _ count: Int32, _ field: UInt8) -> Void) {
+        for term in touched {
+            body(term, counts[term], fields[term])
+            counts[term] = 0
+            fields[term] = 0
+        }
+        touched.removeAll(keepingCapacity: true)
+    }
+
+    private mutating func touch(_ term: Int) {
+        if counts[term] == 0, fields[term] == 0 { touched.append(term) }
+    }
+
+    private func slot(for bytes: [UInt8]) -> Int {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+        var slot = Int(truncatingIfNeeded: hash ^ hash >> 32) & (slots.count - 1)
+        while slots[slot] >= 0, spellings[Int(slots[slot])].bytes != bytes { slot = (slot + 1) & (slots.count - 1) }
+        return slot
+    }
+
+    private mutating func index(of bytes: [UInt8]) -> Int {
+        let found = slot(for: bytes)
+        if slots[found] >= 0 { return Int(slots[found]) }
+        let stem = LoomDocText.stem(String(decoding: bytes, as: UTF8.self))
+        let term = termIndex[stem] ?? terms.count
+        if term == terms.count {
+            termIndex[stem] = term
+            terms.append(stem)
+            counts.append(0)
+            fields.append(0)
+        }
+        slots[found] = Int32(spellings.count)
+        spellings.append((bytes, term, false))
+        if spellings.count * 2 > slots.count {
+            slots = [Int32](repeating: -1, count: slots.count * 2)
+            for index in spellings.indices { slots[slot(for: spellings[index].bytes)] = Int32(index) }
+        }
+        return spellings.count - 1
     }
 }
 
@@ -265,63 +366,40 @@ public final class LoomDocIndex {
             positions[section.id] = unique.count
             unique.append(section)
         }
-        var bodies: [[String: Int]] = []
+        var words = Words()
+        var entries: [(section: Int32, word: Int, count: Int32, field: UInt8)] = []
         var lengths: [Double] = []
         var heads: [[String]] = []
         var symbols: [Set<String>] = []
-        var fields: [(names: Set<String>, title: Set<String>, keywords: Set<String>)] = []
-        var forms: [String: String] = [:]
-        var stems: [String: String] = [:]
-        func cachedStem(_ word: String) -> String {
-            let length = word.utf8.count
-            guard length > 3, word.utf8.allSatisfy({ $0 < 0x80 }) else { return word }
-            if let cached = stems[word] { return cached }
-            let result = LoomDocText.stem(word)
-            if stems.count < 4096, length <= 64 { stems[word] = result }
-            return result
-        }
-        func words(_ text: String) -> [String] {
-            LoomDocText.tokens(text, stemming: cachedStem).map(\.stem)
-        }
-        for section in unique {
-            var counts: [String: Int] = [:]
-            let tokens = LoomDocText.tokens(section.text, stemming: cachedStem)
-            for token in tokens {
-                counts[token.stem, default: 0] += 1
-                if token.raw.utf8.count >= 5 && token.raw != token.stem { forms[token.raw] = token.stem }
-            }
-            bodies.append(counts)
-            lengths.append(Double(max(8, tokens.count)))
-            let names = words(section.names + " " + section.id)
-            let title = words(section.title)
-            heads.append(names + [""] + title)
-            fields.append((Set(names), Set(title), Set(words(section.keywords))))
+        for (index, section) in unique.enumerated() {
+            let length = words.count(section.text)
+            lengths.append(Double(max(8, length)))
+            let names = words.mark(section.names + " " + section.id, field: 1)
+            let title = words.mark(section.title, field: 2)
+            words.mark(section.keywords, field: 4)
+            heads.append(names.map { words.terms[$0] } + [""] + title.map { words.terms[$0] })
+            words.drain { entries.append((Int32(index), $0, $1, $2)) }
             var exact = Set(LoomDocText.symbols(section.names))
             exact.insert(section.id.lowercased())
             if let leaf = section.id.split(separator: "/").last { exact.insert(leaf.lowercased()) }
             symbols.append(exact)
         }
         let average = lengths.reduce(0, +) / Double(max(1, lengths.count))
-        var postings: [String: [Posting]] = [:]
-        for index in unique.indices {
-            let norm = 1.2 * (0.25 + 0.75 * lengths[index] / max(1, average))
-            var terms = Set(bodies[index].keys)
-            terms.formUnion(fields[index].names)
-            terms.formUnion(fields[index].title)
-            terms.formUnion(fields[index].keywords)
-            for term in terms {
-                let tf = Double(bodies[index][term] ?? 0)
-                var weight = tf * 2.2 / (tf + norm)
-                if fields[index].names.contains(term) { weight += 2.4 }
-                if fields[index].title.contains(term) { weight += 1.6 }
-                if fields[index].keywords.contains(term) { weight += 1.3 }
-                postings[term, default: []].append(Posting(section: Int32(index), weight: Float(weight)))
-            }
+        var lists = [[Posting]](repeating: [], count: words.terms.count)
+        for entry in entries {
+            let norm = 1.2 * (0.25 + 0.75 * lengths[Int(entry.section)] / max(1, average))
+            let tf = Double(entry.count)
+            var weight = tf * 2.2 / (tf + norm)
+            if entry.field & 1 != 0 { weight += 2.4 }
+            if entry.field & 2 != 0 { weight += 1.6 }
+            if entry.field & 4 != 0 { weight += 1.3 }
+            lists[entry.word].append(Posting(section: entry.section, weight: Float(weight)))
         }
+        let postings = Dictionary(uniqueKeysWithValues: zip(words.terms, lists))
         let total = Double(unique.count)
         var inverse: [String: Double] = [:]
         var vocabulary: [String: [[UInt8]]] = [:]
-        for (term, list) in postings {
+        for (term, list) in zip(words.terms, lists) {
             let count = Double(list.count)
             inverse[term] = log(1 + (total - count + 0.5) / (count + 0.5))
             if let first = term.first { vocabulary[String(first), default: []].append(Array(term.utf8)) }
@@ -331,8 +409,8 @@ public final class LoomDocIndex {
         self.postings = postings
         self.inverse = inverse
         var surface: [String: [([UInt8], String)]] = [:]
-        for (raw, stem) in forms where postings[stem] != nil {
-            if let first = raw.first { surface[String(first), default: []].append((Array(raw.utf8), stem)) }
+        for (raw, stem) in words.forms {
+            if let first = String(decoding: raw, as: UTF8.self).first { surface[String(first), default: []].append((raw, stem)) }
         }
         self.vocabulary = vocabulary
         self.surface = surface

@@ -38,6 +38,21 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(board.url, "x:/resource")
     }
 
+    func testDriveRelativeDotSegmentsStayPlainTextUnlessExplicitlyCopiedAsAURL() {
+        let board = Clipboard(FakeOwner())
+        for path in ["C:../reports/notes.txt", "d:./notes.txt", #"C:..\notes.txt"#, "C:.", "d:.."] {
+            XCTAssertTrue(board.copy(path))
+            XCTAssertNil(board.url, path)
+            XCTAssertEqual(board.text, path)
+        }
+        for link in ["x://example.org/a", "x:opaque", "x:.well-known", "x:.../path", "xy:../value"] {
+            XCTAssertTrue(board.copy(link))
+            XCTAssertEqual(board.url, link)
+        }
+        XCTAssertTrue(board.copyURL("x:../explicit"))
+        XCTAssertEqual(board.url, "x:../explicit")
+    }
+
     func testUNCDropPreservesCombiningMarksAtComponentStarts() throws {
         let cases = [
             (#"\\host\share\two.txt"#, "file://host/share/two.txt"),

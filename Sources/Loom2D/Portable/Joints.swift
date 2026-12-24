@@ -191,6 +191,22 @@ extension P2World {
         wake(joints[joint].bodyB)
     }
 
+    func restartTurns(of body: Int32, at given: Float) {
+        guard isValid(body), p2Valid(given) else { return }
+        var i = sims[body].firstJoint
+        while i != -1 {
+            let j = joints[i]
+            let turn = (j.bodyA == body ? angle(j.bodyB) - given : given - angle(j.bodyA)) - j.referenceAngle
+            let left = turn - j.deltaAngle
+            func excess(_ x: Float) -> Float { max(j.lower - x, x - j.upper, 0) }
+            var count = atan2(sin(turn), cos(turn))
+            let opposite = abs(count) > .pi - 0.001 ? -count : count
+            for other in [opposite, turn, j.deltaAngle + atan2(sin(left), cos(left))] where excess(other) < excess(count) - 0.001 { count = other }
+            joints[i].deltaAngle = count
+            i = j.bodyA == body ? j.nextA : j.nextB
+        }
+    }
+
     public func isJointAlive(_ joint: Int32) -> Bool { joint >= 0 && Int(joint) < joints.count && joints[joint].alive }
 
     public var groundBody: Int32 { ground }
@@ -253,8 +269,9 @@ extension P2World {
             j.anchorB = rotate(qB, j.localB - sm[b].localCenter)
             j.axisA = rotate(qA, j.localAxisA)
             j.deltaCenter = sm[b].c - sm[a].c
-            j.deltaAngle = relativeAngle(qB, qA) - j.referenceAngle
-            j.deltaAngle = atan2(sin(j.deltaAngle), cos(j.deltaAngle))
+            let known = j.type == .revolute && j.enableLimit ? j.deltaAngle : 0
+            let turn = relativeAngle(qB, qA) - j.referenceAngle - known
+            j.deltaAngle = known + atan2(sin(turn), cos(turn))
             let k = j.iA + j.iB
             j.axialMass = k > 0 ? 1 / k : 0
             j.softness = soft

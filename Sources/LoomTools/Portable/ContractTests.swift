@@ -1,6 +1,7 @@
 import Foundation
 @_spi(LoomTools) import LoomCore
 import LoomCompiler
+@_spi(LoomTools) import LoomUI
 
 public struct LoomContractHost {
     public let runtime: LoomRuntime
@@ -19,6 +20,13 @@ public struct LoomContractHost {
 }
 
 public enum LoomContractTests {
+    static func viewHost(_ document: Document, configure: (LoomView) -> Void = { _ in }) -> LoomContractHost {
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
+                            frame: CGRect(x: 0, y: 0, width: 400, height: 640), trust: .user, startsSources: false, rendersInitially: false)
+        configure(view)
+        return LoomContractHost(runtime: view.runtime, update: { view.updateNow() }, setOnEmit: { view.onEmit = $0 })
+    }
+
     public struct Outcome {
         public var failures = [String]()
         public var fired = Set<String>()

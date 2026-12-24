@@ -4,12 +4,13 @@ import LoomCore
 final class MediaPlayers {
     private struct Player {
         weak var element: Element?
+        var image: UInt32
         let revision: Int?
         var clock = LoomMediaClock()
     }
 
     private var sources: [String: LoomMediaSource?] = [:]
-    private var timelines: [UInt32: (revision: Int?, value: LoomMediaTimeline)] = [:]
+    private(set) var timelines: [UInt32: (revision: Int?, value: LoomMediaTimeline)] = [:]
     private var players: [ObjectIdentifier: Player] = [:]
     private static let loop = LoomMediaSource("media:loop")
     var inActiveWindow = true
@@ -25,7 +26,9 @@ final class MediaPlayers {
 
     private func timeline(_ id: UInt32, revision: Int?) -> LoomMediaTimeline {
         if let known = timelines[id], known.revision == revision { return known.value }
-        let made = LoomMediaTimeline(starts: (0..<loom_image_frame_count(id)).map { loom_image_frame_start(id, $0) }, duration: loom_image_duration(id))
+        var starts = [Double](repeating: 0, count: Int(loom_image_frame_count(id)))
+        _ = loom_image_frame_starts_copy(id, &starts, starts.count)
+        let made = LoomMediaTimeline(starts: starts, duration: loom_image_duration(id))
         timelines[id] = (revision, made)
         return made
     }
@@ -34,9 +37,15 @@ final class MediaPlayers {
         guard loom_image_state(id) == 1 else { return nil }
         let own = source(name).flatMap { $0.controlsPlayback ? $0 : nil }
         guard let source = own ?? (loom_image_frame_count(id) > 1 ? Self.loop : nil) else { return nil }
-        let key = ObjectIdentifier(e), timeline = timeline(id, revision: revision)
-        if players[key] == nil { players = players.filter { $0.value.element != nil } }
-        var player = players[key].flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
+        let key = ObjectIdentifier(e)
+        if players[key]?.image != id {
+            players[key]?.image = id
+            players = players.filter { $0.value.element != nil }
+            let shown = Set(players.values.map(\.image))
+            timelines = timelines.filter { shown.contains($0.key) }
+        }
+        let timeline = timeline(id, revision: revision)
+        var player = players[key].flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, image: id, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
         players[key] = player
         if own != nil, !isGone, e.style.onChange != nil { events += shown.events.map { (e, $0) } }

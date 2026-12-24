@@ -30,8 +30,7 @@ public struct LoomPreludeBundle: Equatable {
             if bytes.count - index >= marker.count, bytes[index..<(index + marker.count)].elementsEqual(marker) {
                 starts.append(index)
             }
-            while index < bytes.count, bytes[index] != 0x0A { index += 1 }
-            index += 1
+            index = (bytes[index...].firstIndex(of: 0x0A) ?? bytes.count) + 1
         }
         guard let first = starts.first else { return nil }
         core = String(decoding: bytes[0..<max(0, first - 1)], as: UTF8.self)
@@ -79,8 +78,7 @@ public enum LoomPreludeNames {
         var index = 0
         while index < bytes.count {
             if let name = declaredName(bytes, at: index) { names.append(name) }
-            while index < bytes.count, bytes[index] != 0x0A { index += 1 }
-            index += 1
+            index = (bytes[index...].firstIndex(of: 0x0A) ?? bytes.count) + 1
         }
         return names
     }
@@ -95,33 +93,25 @@ public enum LoomPreludeNames {
         return String(decoding: bytes[start..<end], as: UTF8.self)
     }
 
-    public static func identifiers(in text: String) -> Set<String> {
-        var words = Set<String>()
-        forEachIdentifier(in: text) { words.insert($0) }
-        return words
-    }
+    public static func identifiers(in text: String) -> Set<String> { Set(words(in: text)) }
 
-    package static func references(in text: String) -> [String: Set<String>] {
-        LoomPreludeChanges.definitions(in: text).mapValues(identifiers(in:))
-    }
-
-    package static func forEachIdentifier(in text: String, _ body: (String) -> Void) {
+    package static func words(in text: String) -> [String] {
         let bytes = Array(text.utf8)
+        var words: [String] = []
+        var recent = [Range<Int>](repeating: 0..<0, count: min(4096, bytes.count / 8 + 1))
         var index = 0
-        while index < bytes.count {
-            let byte = bytes[index]
-            if isIdentifierStart(byte) {
-                let start = index
-                index += 1
-                while index < bytes.count, isIdentifierPart(bytes[index]) { index += 1 }
-                body(String(decoding: bytes[start..<index], as: UTF8.self))
-            } else if isDigit(byte) {
-                index += 1
-                while index < bytes.count, isIdentifierPart(bytes[index]) { index += 1 }
-            } else {
-                index += 1
+        while let start = bytes[index...].firstIndex(where: isIdentifierPart) {
+            let end = bytes[start...].firstIndex { !isIdentifierPart($0) } ?? bytes.count
+            index = end
+            if isDigit(bytes[start]) { continue }
+            let word = bytes[start..<end]
+            let slot = Int(word.reduce(0) { $0 &* 31 &+ UInt($1) } % UInt(recent.count))
+            if bytes[recent[slot]] != word {
+                recent[slot] = start..<end
+                words.append(String(decoding: word, as: UTF8.self))
             }
         }
+        return words
     }
 
     private static let keywords: [[UInt8]] = ["component ", "func ", "let ", "type ", "enum "].map { Array($0.utf8) }
@@ -177,14 +167,10 @@ public struct LoomPreludeChanges {
 
     public func affects(_ source: String) -> Bool {
         guard !reaching.isEmpty else { return false }
-        var hit = false
-        LoomPreludeNames.forEachIdentifier(in: source) { word in
-            if !hit, reaching.contains(word) { hit = true }
-        }
-        return hit
+        return LoomPreludeNames.words(in: source).contains(where: reaching.contains)
     }
 
-    static func definitions(in text: String) -> [String: String] {
+    package static func definitions(in text: String) -> [String: String] {
         let bytes = Array(text.utf8)
         let marker = Array(LoomPreludeBundle.marker.utf8)
         var definitions: [String: String] = [:]
@@ -197,8 +183,7 @@ public struct LoomPreludeChanges {
         }
         var index = 0
         while index < bytes.count {
-            var end = index
-            while end < bytes.count, bytes[end] != 0x0A { end += 1 }
+            let end = bytes[index...].firstIndex(of: 0x0A) ?? bytes.count
             if end - index >= marker.count, bytes[index..<(index + marker.count)].elementsEqual(marker) {
                 close()
                 name = nil

@@ -932,6 +932,27 @@ final class GPUIMirrorTests: XCTestCase {
         }
     }
 
+    func testUploadsOfRedrawnPhotosTakeNoMemory() throws {
+        let resources = GPUIMirrorResources()
+        let layer = box(0, 0, 40, 40)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 350, height: 350, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB,
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+        let photos = try (0 ..< 64).map { index in
+            context.setFillColor(CGColor(gray: CGFloat(index) / 64, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 350, height: 350))
+            return GPUIDisplayImages.shared.matching(try XCTUnwrap(context.makeImage()))
+        }
+        XCTAssertTrue(photos.allSatisfy(GPUIDisplayImages.isFilled))
+        let before = try XCTUnwrap(footprintBytes())
+        resources.beginFrame()
+        for photo in photos { XCTAssertNotNil(resources.picture(photo, in: layer)) }
+        resources.register(in: sink)
+        let after = try XCTUnwrap(footprintBytes())
+        XCTAssertEqual(sink.uploads.count, 64)
+        XCTAssertLessThan(after - before, 16 << 20)
+        for (photo, upload) in zip(photos, sink.uploads) { XCTAssertEqual(upload.pixels, photo.dataProvider?.data as Data?) }
+    }
+
     func testLargeImagesConvertOffTheMainThread() throws {
         mirror.resources.asynchronousPixels = 100
         box(0, 0, 40, 40).contents = try image(20, 20)

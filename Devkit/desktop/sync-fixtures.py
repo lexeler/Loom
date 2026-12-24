@@ -14,9 +14,10 @@ APPEARANCE = "packages/TelegramTheme/Sources/TelegramTheme/Appearance.swift"
 HOOKS = "packages/TelegramTheme/Sources/TelegramTheme/TelegramThemeHooks.swift"
 ICONS = "packages/TelegramTheme/Sources/TelegramTheme/Icons"
 INSTALL = "Telegram-Mac/packages-integration/hooks/LoomUIInstall.swift"
+IMAGES = "packages/InputDataUI/Sources/InputDataUI/TelegramLoomImages.swift"
 ROWS = "packages/ChatListUI/Sources/ChatListUI/ChatListLoomRowsImages.swift"
 PALETTES = "packages/ColorPalette/Sources/ColorPalette/Palettes"
-CONTEXT = "Telegram-Mac/packages-integration/hooks/LoomUIContextExtensions.swift"
+COLORS = {"packages/ColorPalette/Sources/ColorPalette/DocumentColors.swift": "var documentColors", "Telegram-Mac/packages-integration/hooks/LoomUIContextExtensions.swift": "static func telegramColors"}
 THEMES = {"Current": "day", "Day": "day", "Night": "nightAccent"}
 STRINGS = "Telegram-Mac/en.lproj/Localizable.strings"
 THEME = "tools/loom/theme/themes.json"
@@ -72,12 +73,22 @@ def recipes(source):
     return made
 
 
+def icon_tables(root):
+    install = (root / INSTALL).read_text(encoding="utf-8")
+    if "private let loomBaseDirectIcons" in install:
+        source = install[install.index("private let loomBaseDirectIcons"):install.index("private var bundledIconsTheme")]
+        return source, source[source.index("loomBaseUprightIcons"):source.index("private let loomBaseAssets")]
+    shared = (root / IMAGES).read_text(encoding="utf-8")
+    shared = shared[shared.index("static let directIcons"):]
+    app = install[install.index("private let loomAppImageSpecs"):]
+    app = app[:app.index("    let files:")]
+    return shared + app, shared[shared.index("static let uprightIcons"):shared.index("static let assets")]
+
+
 def mapping(root):
     themed = recipes((root / APPEARANCE).read_text(encoding="utf-8"))
     assets = dict(re.findall(r'case (\w+) = "([^"]+)"', (root / HOOKS).read_text(encoding="utf-8")))
-    source = (root / INSTALL).read_text(encoding="utf-8")
-    source = source[source.index("private let loomBaseDirectIcons"):source.index("private var bundledIconsTheme")]
-    upright = source[source.index("loomBaseUprightIcons"):source.index("private let loomBaseAssets")]
+    source, upright = icon_tables(root)
     icon_key = r'\("(icon\.[\w.]+)", (?:TelegramIconsTheme\.Key)?\.(\w+)(?=[,)])'
     inline_upright = re.findall(r'\bin\s*\[([^]]*)\]\s*\{\s*table\[name\]\s*=\s*\.uprightIcon\(key\)', source)
     upright_keys = set(re.findall(icon_key, "\n".join([upright, *inline_upright])))
@@ -106,7 +117,7 @@ def mapping(root):
     for name, key, turned in re.findall(r'\("(\w+)", \.(\w+), (true|false)\)', rows[rows.index("func namedImages(icons"):]):
         if key in themed:
             add("icon.chatList" + name, themed[key], turned == "true")
-    for color, body in re.findall(r"\((\.\w+(?:\([^\n]*?\))?), \[((?:\n            )?\(\"icon\..*?)\]\)", source, re.S):
+    for color, body in re.findall(r"\((\.\w+(?:\([^\n]*?\))?), \[((?:\n\s+)?\(\"icon\..*?)\]\)", source, re.S):
         for name, image in re.findall(r'\("(icon\.[\w.]+)", \.(\w+)\)', body):
             add(name, {"image": image, "tint": tint(color)}, False)
         for name, asset in re.findall(r'\("(icon\.[\w.]+)", "(\w+)"\)', body):
@@ -176,8 +187,9 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
 
 def themes(root):
     base = json.loads((root / THEME).read_text(encoding="utf-8"))
-    source = (root / CONTEXT).read_text(encoding="utf-8")
-    source = source[source.index("static func telegramColors"):]
+    file, start = next((root / file, start) for file, start in COLORS.items() if (root / file).exists())
+    source = file.read_text(encoding="utf-8")
+    source = source[source.index(start):]
     source = source[:source.index("\n    }\n")]
     for name, file in THEMES.items():
         palette = json.loads((root / PALETTES / f"{file}.json").read_text(encoding="utf-8"))["colors"]

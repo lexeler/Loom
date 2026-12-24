@@ -70,6 +70,16 @@ final class Card {
             id = element.style.id
         }
 
+        func moved(from old: Screen, to next: Screen) -> Anchor? {
+            guard screen === old else { return self }
+            return id.isEmpty ? nil : Anchor(screen: next, id: id)
+        }
+
+        private init(screen: Screen, id: String) {
+            self.screen = screen
+            self.id = id
+        }
+
         mutating func visibleFrame() -> CGRect? {
             guard let screen, Desktop.containsAnchorScreen(screen) else { return nil }
             if let element {
@@ -88,8 +98,8 @@ final class Card {
     }
 
     private(set) var frame = CGRect.zero
-    private var control: CGRect?
-    private var anchor: Anchor?
+    private(set) var control: CGRect?
+    private(set) var anchor: Anchor?
     private var size: CGSize?
     private var look: [String: Value] = [:]
     private var pointer: Pointer?
@@ -114,6 +124,10 @@ final class Card {
             return name == "primary" ? content.send(name) : Desktop.close(content)
         }
     }
+
+    func goOn(from old: Card) { (motion, dim) = (old.motion, old.dim) }
+
+    func moveAnchor(from old: Screen, to next: Screen) { anchor = anchor?.moved(from: old, to: next) }
 
     var closesItself: Bool { !isModal && content.meta("autoclose")?.isTruthy != false }
     var followsAnchor: Bool { anchor != nil }
@@ -273,6 +287,7 @@ extension Desktop {
 
         func leave() {
             screen.makeWay()
+            page?.window.unfocus()
             page?.sections?.leave()
             for document in documents {
                 document.unfocus()
@@ -281,6 +296,7 @@ extension Desktop {
         }
     }
 
+    static var layersChanged: (() -> Void)?
     private static var popoverPointer: Card.Pointer? {
         get { window.popoverPointer }
         set { window.popoverPointer = newValue }
@@ -312,7 +328,7 @@ extension Desktop {
     }
 
     static func begin(with layer: Layer) {
-        back = { goBack() }
+        back = { endSearch() || goBack() }
         finishTurn()
         layers = []
         popoverPointer = nil
@@ -320,11 +336,48 @@ extension Desktop {
     }
 
     private static func push(_ layer: Layer) {
-        for document in layer.documents { document.hasKeyboard = { [weak document, weak sections = layer.page?.sections] in document.map { reads($0) && sections?.takesKeys($0) != false } == true } }
+        for document in layer.documents { giveKeyboard(to: document, sections: layer.page?.sections) }
         if layer.card == nil { for covered in layers { covered.screen.departures = [] } }
         layers.append(layer)
         screen = layer.screen
     }
+
+    private static func giveKeyboard(to document: Screen, sections: PageSections? = nil) {
+        document.hasKeyboard = { [weak document, weak sections] in document.map { reads($0) && sections?.takesKeys($0) != false } == true }
+    }
+
+    #if os(Linux) || os(Windows)
+    static func replace(_ old: Screen, with next: Screen) throws {
+        func index() -> Int? { layers.firstIndex { $0.document === old } }
+        if old.wearsOpenerTheme, let index = index() {
+            if index > 0 { next.takeTheme(of: layers[index - 1].document) } else { next.keepOpenerTheme(of: old) }
+        }
+        guard !next.shows(old) else { return }
+        finishTurn()
+        dropSwipe()
+        (index().map { layers[$0].screen } ?? old).makeWay()
+        old.reportSteps()
+        next.continues(old)
+        loom_host_redraw()
+        guard let index = index() else {
+            if screen === old { screen = next }
+            return
+        }
+        let shown = layers[index]
+        let layer = try layer(next, over: index > 0 ? layers[index - 1].screen : nil, at: shown.card?.control, anchor: shown.card?.anchor,
+                              asPage: shown.card != nil || shown.page?.goesBack == true)
+        if let card = shown.card { layer.card?.goOn(from: card) }
+        layer.screen.departures = shown.screen.departures
+        old.served?(next)
+        for document in layer.documents { giveKeyboard(to: document, sections: layer.page?.sections) }
+        for card in layers[(index + 1)...].compactMap(\.card) {
+            card.moveAnchor(from: old, to: next)
+            if let bar = shown.page?.window, let newBar = layer.page?.window { card.moveAnchor(from: bar, to: newBar) }
+        }
+        layers[index] = layer
+        screen = layers.last?.screen
+    }
+    #endif
 
     static func show(_ next: Screen, from opener: Screen, asPage: Bool = true) throws {
         finishTurn()
@@ -411,6 +464,7 @@ extension Desktop {
     static func takesReturn() -> Bool { reader.map(accept) == true }
 
     static func holder(of id: String) -> Screen? {
+        if let stage, layers.last?.document === stage.screen, let held = stage.holder(of: id) { return held }
         for layer in layers.reversed() where layer.card?.isModal != false || layer.document.hasElement(id) {
             return layer.page.flatMap { page in ([layer.document, page.shownSection, page.window].compactMap { $0 }).first { $0.hasElement(id) } } ?? layer.document
         }
@@ -420,6 +474,7 @@ extension Desktop {
     private static func accept(_ document: Screen) -> Bool { page(of: document)?.takesReturn() == true || document.meta("returnKey")?.asString.map { document.send($0) } == true }
 
     private static func serve(_ document: Screen) {
+        document.served = serve
         document.returned = { [weak document] in _ = document.map(accept) }
         document.emitted = { [weak document] name, args in
             guard let document else { return false }

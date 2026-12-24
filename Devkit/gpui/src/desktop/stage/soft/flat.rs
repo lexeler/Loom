@@ -32,7 +32,7 @@ fn sign_turn(key: &mut Vec<u32>, [width, height]: [u32; 2], t: Transform) {
     key.extend([t.sx, t.kx, t.ky, t.sy, t.tx, t.ty].map(f32::to_bits));
 }
 
-fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Transform>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
+pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Transform>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
     let (scale, [left, top, ..]) = (s.scale, edges(&place));
     let [width, height] = output_size(&place, scale);
     let size = if turn.is_some() { group.size(scale) } else { [width, height] };
@@ -100,18 +100,18 @@ fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Tra
         let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t), anti_alias: true, ..Paint::default() };
         let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t)?;
         turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
-        let canvas = Canvas { map, resolution: scale, sigma: 0., pictures: group.pictures(), used: true };
+        let canvas = Canvas { map, resolution: scale, sigma: 0., used: true, marks: Vec::new(), is_patched: false };
         s.layers.canvases.insert(key[..content].to_vec(), canvas);
         bitmap(width, height, turned.take())
     });
     if let Some(image) = &image {
-        s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), pictures: group.pictures(), painted: true });
+        s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), painted: true });
     }
     s.layers.put_scratch_key(key);
     image
 }
 
-fn is_drawable(area: &Bounds<Pixels>, scale: f32) -> bool {
+pub(super) fn is_drawable(area: &Bounds<Pixels>, scale: f32) -> bool {
     let [w, h] = [area.size.width, area.size.height].map(|side| f32::from(side) * scale);
     w.max(h) <= MAX_TURNED_SIDE && w * h <= STILL_AREA
 }
@@ -139,6 +139,7 @@ pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Opti
             }
             None => place,
         };
+        group.is_sharp = true;
         if !is_drawable(&place, scale) {
             return false;
         }
@@ -176,6 +177,7 @@ pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: 
             continue;
         }
         group.bounds = place;
+        group.is_sharp = true;
         let Some(data) = picture(s, &group, place, None, &[(clip, radii)]) else { return };
         drawn.push((place, data));
     }

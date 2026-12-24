@@ -10,6 +10,42 @@ public struct LoomHostProfileFile: Codable {
     public var docs: [String: String]?
     public var libraries: [String]
     public var icons: String?
+    public var contracts: String?
+    public var referencePrelude: String?
+
+    private struct ContractCatalog: Decodable {
+        private enum Keys: String, CodingKey { case version, contracts }
+        private struct Entry: Decodable {
+            private enum Keys: String, CodingKey { case component }
+            var contract: LoomComponentContract
+
+            init(from decoder: Decoder) throws {
+                contract = try LoomComponentContract(from: decoder)
+                let fields = try decoder.container(keyedBy: Keys.self)
+                if let name = try fields.decodeIfPresent(String.self, forKey: .component) { contract.name = name }
+            }
+        }
+
+        let contracts: [String: LoomComponentContract]
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            if let version = try? fields.decode(Int.self, forKey: .version) {
+                guard version == 1 else { throw LoomToolError("Unsupported contract catalog version \(version)") }
+                contracts = try fields.decode([String: Entry].self, forKey: .contracts).mapValues(\.contract)
+            } else {
+                contracts = try [String: LoomComponentContract](from: decoder)
+            }
+        }
+    }
+
+    static func loadContracts(_ url: URL) throws -> [String: LoomComponentContract] {
+        var catalog = try LoomPortableJSON.decode(ContractCatalog.self, file: url).contracts
+        for (key, item) in catalog where item.name.isEmpty {
+            catalog[key]?.name = key
+        }
+        return catalog
+    }
 
     public static func load(_ directory: URL) throws -> LoomHostProfile {
         let root = directory.standardizedFileURL
@@ -32,9 +68,18 @@ public struct LoomHostProfileFile: Codable {
             guard table.count <= LoomVectorTable.maxIconSetEntries else { throw LoomToolError("Too many icons") }
             return data
         }
-        return LoomHostProfile(name: file.name, prelude: { prelude }, preludeDocs: { docs }, docs: topics, libraries: {
+        var profile = LoomHostProfile(name: file.name, prelude: { prelude }, preludeDocs: { docs }, docs: topics, libraries: {
             LoomLibraries.standard.merged(with: LoomLibraries(declared))
         }, iconTable: icons)
+        if let path = file.contracts {
+            profile.previewContracts = try loadContracts(resolve(path, in: root))
+            profile.contractNames = Set(profile.previewContracts.keys)
+        }
+        if let path = file.referencePrelude {
+            let reference = try String(contentsOf: resolve(path, in: root), encoding: .utf8)
+            profile.referencePrelude = { reference }
+        }
+        return profile
     }
 
     static func isTopicName(_ topic: String) -> Bool {
@@ -77,6 +122,15 @@ public struct LoomHostProfileFile: Codable {
         file.docs = topics.isEmpty ? nil : topics
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if !profile.previewContracts.isEmpty {
+            let data = try encoder.encode(profile.previewContracts)
+            try data.write(to: directory.appendingPathComponent("contracts.json"), options: .atomic)
+            file.contracts = "contracts.json"
+        }
+        if let reference = profile.referencePrelude?() {
+            try Data(reference.utf8).write(to: directory.appendingPathComponent("reference.loom"), options: .atomic)
+            file.referencePrelude = "reference.loom"
+        }
         try encoder.encode(file).write(to: directory.appendingPathComponent(fileName), options: .atomic)
     }
 

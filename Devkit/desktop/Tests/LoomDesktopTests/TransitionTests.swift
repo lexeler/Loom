@@ -151,14 +151,128 @@ final class TransitionTests: XCTestCase {
         XCTAssertEqual(stage.draw(1.5).map(\.alpha), [0.5])
     }
 
-    func testOtherKindsAndOffsetsAppearAndGoAtOnce() throws {
-        for transition in ["springGrow|springShrink", "slideLeft|slideLeft", "grow+x10|fade+y5", "bounce|shrink+blur6", "fade/1/spring|fade/1/spring", "fade+below|fade+below", "slide"] {
+    private typealias Moment = (transition: String, after: Double, alpha: Double, scale: Double, x: Double, y: Double)
+
+    private func check(_ drawn: [Drawn], _ moment: Moment, line: UInt = #line) {
+        guard drawn.count == 1, let view = drawn.first else { return XCTFail("\(moment.transition): \(drawn)", line: line) }
+        let size = 40 * moment.scale, x = moment.x + 20 - size / 2, y = moment.y + 20 - size / 2
+        for (shown, expected) in [(view.alpha, moment.alpha), (Double(view.rect.minX), x), (Double(view.rect.minY), y), (Double(view.rect.width), size), (Double(view.rect.height), size)] {
+            XCTAssertEqual(shown, expected, accuracy: 0.002, "\(moment.transition): \(view)", line: line)
+        }
+    }
+
+    func testEveryKindEntersOnItsOwnCurve() throws {
+        let moments: [Moment] = [
+            ("springGrow/1", 0.5, 0.5, 1.02177, 0, 0),
+            ("bounce", 0.1, 0.6846, 0.1 + 0.9 * 1.061044, 0, 0),
+            ("softGrow/1", 0.1, 0.6846, 0.30901, 0, 0),
+            ("pop", 0.1, 0.5, 0.6 + 0.4 * 0.305946, 0, 0),
+            ("pop", 0.5, 1, 1.01591, 0, 0),
+            ("fade/1/spring", 0.25, 0.665, 1, 0, 0),
+            ("slide", 0.125, 0.5, 1, 0, 12 * 0.315357),
+            ("slideLeading", 0.1, 0.6846, 1, -40 * 0.315357, 0),
+            ("slideLeft/1/linear", 0.25, 1, 1, -30, 0),
+            ("slideRight/1/linear", 0.25, 1, 1, 30, 0),
+            ("slideTop@100/1/spring", 0.25, 1, 1, 0, -100 * 0.334985),
+            ("slideBottomFade@100/1/linear", 0.25, 0.25, 1, 0, 75),
+            ("slideLeftFade/1/spring", 0.5, 0.6846, 1, -40 * 0.057962, 0),
+            ("fade/1/linear+x10+y-20", 0.25, 0.25, 1, 7.5, -15),
+            ("slideLeft/1/linear+x10", 0.5, 1, 1, -15, 0),
+        ]
+        for moment in moments {
+            let stage = try box(".transition(\"\(moment.transition)|\")")
+            stage.draw(0)
+            stage.draw(1, on: true)
+            XCTAssertNotNil(stage.wake, moment.transition)
+            check(stage.draw(1 + moment.after), moment)
+            XCTAssertEqual(stage.draw(2.1), [Drawn(name: "a", alpha: 1, rect: full)], moment.transition)
+            XCTAssertNil(stage.wake, moment.transition)
+        }
+    }
+
+    func testEveryKindLeavesOnItsOwnCurve() throws {
+        let moments: [Moment] = [
+            ("springShrink/1", 0.5, 0.5, 1 - 0.8 * 1.027215, 0, 0),
+            ("softShrink/1", 0.1, 0.3154, 1 - 0.9 * 0.23223, 0, 0),
+            ("fade/1/spring", 0.25, 0.335, 1, 0, 0),
+            ("slideRight/1/linear", 0.25, 1, 1, 10, 0),
+            ("slideTop@100/1/spring", 0.25, 1, 1, 0, -66.50153),
+            ("slideBottomFade@100/1/linear", 0.25, 0.75, 1, 0, 25),
+            ("shrink@0.5/1/linear+x20", 0.5, 0.5, 0.75, 10, 0),
+        ]
+        for moment in moments {
+            let stage = try box(".transition(\"|\(moment.transition)\")", on: true)
+            stage.draw(0)
+            XCTAssertEqual(stage.draw(1, on: false), [Drawn(name: "a", alpha: 1, rect: full)], moment.transition)
+            check(stage.draw(1 + moment.after), moment)
+            XCTAssertEqual(stage.draw(2), [], moment.transition)
+            XCTAssertNil(stage.wake, moment.transition)
+        }
+    }
+
+    func testALeadingSlideComesFromTheRightInARightToLeftView() throws {
+        let stage = try box(".transition(.slideLeading)")
+        stage.session.engine.rightToLeft = true
+        stage.draw(0)
+        stage.draw(1, on: true)
+        check(stage.draw(1.1), ("slideLeading", 0.1, 0.6846, 1, 160 + 40 * 0.315357, 0))
+        XCTAssertEqual(stage.draw(1.3).map(\.rect.minX), [160])
+    }
+
+    func testAViewRemovedWhileItMovesLeavesFromItsScaleAndPlace() throws {
+        let stage = try box(".transition(\"grow@0.5/1/linear+x20|shrink@0.25/1/linear+y40\")")
+        stage.draw(0)
+        stage.draw(1, on: true)
+        check(stage.draw(1.5, on: false), ("removed", 0, 0.5, 0.75, 10, 0))
+        check(stage.draw(1.75), ("leaving", 0.25, 0.375, 0.625, 5, 10))
+        check(stage.draw(2.25), ("leaving", 0.75, 0.125, 0.375, 0, 30))
+        XCTAssertEqual(stage.draw(2.5), [])
+        XCTAssertNil(stage.wake)
+    }
+
+    func testAnExitEndsBeforeTheEntranceItInterrupts() throws {
+        let stage = try box(".transition(\"pop|slideRight/0.2/linear\")")
+        stage.draw(0)
+        stage.draw(1, on: true)
+        stage.draw(1.1, on: false)
+        XCTAssertEqual(stage.draw(1.2).count, 1)
+        XCTAssertEqual(stage.draw(1.31), [])
+        XCTAssertNil(stage.wake)
+    }
+
+    func testAViewWithOnlyOneSidePlaysTheOtherInAnAnimatedUpdate() throws {
+        let stage = try box(".transition(\"|slideLeft/1/linear\")")
+        stage.draw(0)
+        stage.draw(1, on: true, animated: 1)
+        check(stage.draw(1.5), ("enters", 0.5, 0.6846, 1, 0, 0))
+        let popped = try box(".transition(.pop)", on: true)
+        popped.draw(0)
+        popped.draw(1, on: false, animated: 1)
+        check(popped.draw(1.25), ("leaves", 0.25, 0.75, 1, 0, 0))
+        XCTAssertEqual(popped.draw(2), [])
+    }
+
+    func testABlurredOrSunkenSideAppearsAndGoesAtOnce() throws {
+        for transition in ["bounce+blur6|shrink+blur6", "slideLeft+below|slideLeft+below", "none"] {
             let stage = try box(".transition(\"\(transition)\")")
             stage.draw(0)
             XCTAssertEqual(stage.draw(1, on: true, animated: 1), [Drawn(name: "a", alpha: 1, rect: full)], transition)
             XCTAssertNil(stage.wake, transition)
             XCTAssertEqual(stage.draw(2, on: false, animated: 1), [], transition)
             XCTAssertNil(stage.wake, transition)
+        }
+    }
+
+    func testExtremeSidesStillEnd() throws {
+        for side in ["slideLeft@inf", "slideTopFade@nan", "slideRight@-5", "fade+x1e300+y-1e300", "grow@1e300", "springGrow@-1e300", "softShrink@1e300", "bounce/0", "slideLeft/-1/spring"] {
+            let stage = try box(".transition(\"\(side)|\(side)\")")
+            stage.draw(0)
+            for step in 0..<4 { stage.draw(1 + Double(step) / 10, on: true) }
+            XCTAssertEqual(stage.draw(3), [Drawn(name: "a", alpha: 1, rect: full)], side)
+            XCTAssertNil(stage.wake, side)
+            for step in 0..<4 { stage.draw(4 + Double(step) / 10, on: false) }
+            XCTAssertEqual(stage.draw(6), [], side)
+            XCTAssertNil(stage.wake, side)
         }
     }
 
@@ -259,27 +373,29 @@ final class TransitionTests: XCTestCase {
     }
 
     func testAClickGoesThroughALeavingView() throws {
-        let screen = try Screen(document: LoomCompiler.compile("""
-        state on = true
-        ZStack {
-            Rect().frame(width: 200, height: 100).onTap { emit("under") }
-            if on { Rect().frame(width: 200, height: 100).onTap { emit("over") }.transition("|fade/1/linear") }
+        for exit in ["fade/1/linear", "slideRight/1/linear"] {
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state on = true
+            ZStack {
+                Rect().frame(width: 200, height: 100).onTap { emit("under") }
+                if on { Rect().frame(width: 200, height: 100).onTap { emit("over") }.transition("|\(exit)") }
+            }
+            """), title: "", size: CGSize(width: 200, height: 100), state: [:])
+            var events: [String] = []
+            screen.emitted = { name, _ in
+                events.append(name)
+                return true
+            }
+            screen.clock.uptime = { 0 }
+            func click(_ time: Double) {
+                screen.frame(CGSize(width: 200, height: 100), scale: 1, time: time)
+                screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+                screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+            }
+            click(0)
+            screen.change(0) { $0.set("on", .bool(false)) }
+            click(1)
+            XCTAssertEqual(events, ["over", "under"], exit)
         }
-        """), title: "", size: CGSize(width: 200, height: 100), state: [:])
-        var events: [String] = []
-        screen.emitted = { name, _ in
-            events.append(name)
-            return true
-        }
-        screen.clock.uptime = { 0 }
-        func click(_ time: Double) {
-            screen.frame(CGSize(width: 200, height: 100), scale: 1, time: time)
-            screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-        }
-        click(0)
-        screen.change(0) { $0.set("on", .bool(false)) }
-        click(1)
-        XCTAssertEqual(events, ["over", "under"])
     }
 }

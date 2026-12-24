@@ -216,9 +216,8 @@ final class GPUITextTests: XCTestCase {
     }
 
     private func renderText(_ box: TextBox, color: CGColor = LoomTheme.rgb(0x29354A), scale: CGFloat = 2,
-                            inset: Insets = Insets(), reusing previous: GPUIText? = nil) throws -> GPUIText {
+                            inset: Insets = Insets(), space: CGColorSpace = LoomRasterSpace.sRGB, reusing previous: GPUIText? = nil) throws -> GPUIText {
         let size = CGSize(width: 320, height: box.size.height + inset.vertical)
-        let space = LoomRasterSpace.sRGB
         let key = TextRasterizer.key(box, color, size, scale, inset, .start, space)
         let plan = TextRasterizer.Plan(key: key, size: size, inset: inset, align: .start, mode: 0)
         return try XCTUnwrap(GPUIText.make(box, color: color, plan: plan, scale: scale, reusing: previous))
@@ -237,6 +236,60 @@ final class GPUITextTests: XCTestCase {
                 || a.glyph.colored != b.glyph.colored || a.glyph.pixels != b.glyph.pixels
         }
         XCTAssertNil(mismatch?.offset, file: file, line: line)
+    }
+
+    func testColorGlyphsFollowTheRasterProfileWhenMovingBetweenDisplays() throws {
+        let system = TextSystem(theme: .light)
+        let key = TextKey(text: "A  😀", font: FontSpec(size: 15), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = try XCTUnwrap(system.box(for: key, width: 320))
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let rgb = LoomRasterSpace.sRGB
+        for scale: CGFloat in [1, 2] {
+            var previous: GPUIText?
+            for space in [rgb, p3, rgb] {
+                let text = try renderText(box, scale: scale, space: space, reusing: previous)
+                let emoji = try XCTUnwrap(text.spots.first { $0.glyph.colored })
+                let glyph = emoji.glyph
+                let reference = try XCTUnwrap(text.picture)
+                let context = try XCTUnwrap(LoomRasterSpace.context(width: glyph.width, height: glyph.height))
+                context.setBlendMode(.copy)
+                context.interpolationQuality = .none
+                context.draw(reference, in: CGRect(x: -emoji.x, y: emoji.y + glyph.height - text.height, width: text.width, height: text.height))
+                let bytes = try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
+                var worst = 0
+                for y in 0 ..< glyph.height {
+                    for x in 0 ..< glyph.width * 4 {
+                        worst = max(worst, abs(Int(bytes[y * context.bytesPerRow + x]) - Int(glyph.pixels[y * glyph.width * 4 + x])))
+                    }
+                }
+                XCTAssertLessThanOrEqual(worst, 3, "\(space) at \(scale)x")
+                previous = text
+            }
+        }
+    }
+
+    func testFlatTextReusesCoverageButNotColorGlyphsAcrossDisplays() throws {
+        let key = TextKey(text: "A  😀", font: FontSpec(size: 15), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = try XCTUnwrap(TextSystem(theme: .light).box(for: key, width: 320))
+        let size = CGSize(width: 320, height: box.size.height)
+        let op = DrawOp.text(CGRect(origin: .zero, size: size), box, LoomTheme.rgb(0x29354A), Insets(), .start)
+        func flat(_ space: CGColorSpace) throws -> GPUIText {
+            let scene = GPUIFlatScene([op], size: size, scale: 2, space: space)
+            return try XCTUnwrap(scene.parts.compactMap { part -> GPUIText? in
+                guard case let .text(text, _) = part else { return nil }
+                return text
+            }.first)
+        }
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let first = try flat(LoomRasterSpace.sRGB)
+        let second = try flat(p3)
+        let back = try flat(LoomRasterSpace.sRGB)
+        let letter = try XCTUnwrap(first.glyphs.first { !$0.colored })
+        let emoji = try XCTUnwrap(first.glyphs.first { $0.colored })
+        XCTAssertTrue(second.glyphs.contains { $0 === letter })
+        XCTAssertFalse(second.glyphs.contains { $0 === emoji })
+        XCTAssertTrue(back.glyphs.contains { $0 === emoji })
+        assertSameGlyphs(first, back)
     }
 
     func testAHighlightPlacesTheGlyphsOfATextShapedWithItsColours() throws {
@@ -259,6 +312,113 @@ final class GPUITextTests: XCTestCase {
                 assertSameGlyphs(try renderText(highlighted), try renderText(shaped))
             }
         }
+    }
+
+    private func highlight(_ word: Range<Int>, in text: String, size: Double = 14, limit: Int = 0, ink: String = "accent") -> TextKey {
+        let source = text as NSString
+        var key = TextKey(text: "", font: FontSpec(size: size), lineLimit: limit, align: .start, strike: false, underline: false, ink: .token("secondary"))
+        key.spans = .list([
+            .record(["text": .string(source.substring(to: word.lowerBound))]),
+            .record(["text": .string(source.substring(with: NSRange(word))), "color": .string(ink), "background": "accent@0.15", "backgroundPadding": 0]),
+            .record(["text": .string(source.substring(from: word.upperBound))]),
+        ])
+        return key
+    }
+
+    func testHighlightFollowsTheProfileOfTheDisplay() throws {
+        let warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+        warm.sharedBoxes = LoomSharedTextBoxes(limit: 16)
+        cold.sharedBoxes = nil
+        let key = highlight(0 ..< 4, in: "Meet 😀 after work")
+        let box = try XCTUnwrap(warm.box(for: key, width: 320))
+        let plain = try XCTUnwrap(box.highlightBase)
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        for space in [LoomRasterSpace.sRGB, p3, LoomRasterSpace.sRGB] {
+            let actual = try renderText(box, space: space)
+            XCTAssertNotNil(plain.gpuiPlainSpots)
+            XCTAssertTrue(actual.spots.contains { $0.glyph.colored })
+            let fresh = try XCTUnwrap(cold.layout(key, width: 320, generation: nil))
+            assertSameGlyphs(actual, try renderText(fresh, space: space))
+        }
+    }
+
+    func testHighlightsCopyThePlacedGlyphsOfTheirText() throws {
+        let text = "Meet at the station, then the office שלום 🎉 and the river bank before the last train leaves"
+        let words = ["Meet", "station", "office", "river bank", "leaves"].map { Range((text as NSString).range(of: $0))! }
+        for theme in [LoomTheme.light, .dark] {
+            let warm = TextSystem(theme: theme), cold = TextSystem(theme: theme)
+            warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+            cold.sharedBoxes = nil
+            for (size, width, limit) in [(14.0, CGFloat(190), 0), (14, 190, 2), (14, 150, 0), (17, 190, 0)] {
+                var plain: TextBox?
+                for (index, word) in words.enumerated() {
+                    let key = highlight(word, in: text, size: size, limit: limit)
+                    let box = try XCTUnwrap(warm.box(for: key, width: width)), fresh = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
+                    let base = try XCTUnwrap(box.highlightBase)
+                    if index == 0 { XCTAssertNil(base.gpuiPlainSpots) } else { XCTAssertTrue(base === plain) }
+                    plain = base
+                    for (scale, inset) in [(2, Insets()), (1, Insets()), (2, Insets(top: 0.3, leading: 0.7)), (2, Insets(bottom: 0.25))] as [(CGFloat, Insets)] {
+                        let expected = try renderText(fresh, scale: scale, inset: inset), before = GPUIText.copiedSpots
+                        let actual = try renderText(box, scale: scale, inset: inset)
+                        assertSameGlyphs(actual, expected)
+                        XCTAssertGreaterThan(GPUIText.copiedSpots - before, 40)
+                    }
+                }
+            }
+        }
+    }
+
+    func testAHighlightThatCutsJoinedGlyphsPlacesOnlyThatPartAgain() throws {
+        let warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+        warm.sharedBoxes = LoomSharedTextBoxes(limit: 256)
+        cold.sharedBoxes = nil
+        let text = "каждый file__name #tag"
+        var cuts = 0
+        for scale in [1, 2] as [CGFloat] {
+            for start in 0 ..< text.utf16.count {
+                for end in [start + 1, start + 3] where end <= text.utf16.count {
+                    let key = highlight(start ..< end, in: text)
+                    let box = try XCTUnwrap(warm.box(for: key, width: 300)), fresh = try XCTUnwrap(cold.layout(key, width: 300, generation: nil))
+                    XCTAssertNotNil(box.highlightBase)
+                    let expected = try renderText(fresh, scale: scale), before = GPUIText.copiedSpots
+                    let actual = try renderText(box, scale: scale)
+                    assertSameGlyphs(actual, expected)
+                    let copied = GPUIText.copiedSpots - before
+                    if copied > 0, copied < actual.spots.count - 1 { cuts += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(cuts, 0)
+    }
+
+    func testAHighlightDrawsWithoutItsText() throws {
+        let text = "Meet at the station", word = 12 ..< 19
+        let cold = TextSystem(theme: .light)
+        cold.sharedBoxes = nil
+        var box: TextBox?
+        try autoreleasepool {
+            let warm = TextSystem(theme: .light)
+            warm.sharedBoxes = LoomSharedTextBoxes(limit: 8)
+            box = try XCTUnwrap(warm.box(for: highlight(word, in: text), width: 190))
+            XCTAssertNotNil(box?.highlightBase)
+        }
+        let highlighted = try XCTUnwrap(box), before = GPUIText.copiedSpots
+        XCTAssertNil(highlighted.highlightBase)
+        let fresh = try XCTUnwrap(cold.layout(highlight(word, in: text), width: 190, generation: nil))
+        assertSameGlyphs(try renderText(highlighted), try renderText(fresh))
+        XCTAssertEqual(GPUIText.copiedSpots, before)
+    }
+
+    func testASmoothedHighlightPlacesItsOwnGlyphs() throws {
+        let warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+        warm.sharedBoxes = LoomSharedTextBoxes(limit: 8)
+        cold.sharedBoxes = nil
+        var key = highlight(12 ..< 19, in: "Meet at the station")
+        key.smooth = true
+        let box = try XCTUnwrap(warm.box(for: key, width: 190)), before = GPUIText.copiedSpots
+        XCTAssertNotNil(box.highlightBase)
+        assertSameGlyphs(try renderText(box), try renderText(try XCTUnwrap(cold.layout(key, width: 190, generation: nil))))
+        XCTAssertEqual(GPUIText.copiedSpots, before)
     }
 
     func testJoiningOverlappingGlyphsKeepsOtherRunsAndSkipsSpaces() throws {

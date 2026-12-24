@@ -67,7 +67,7 @@ final class ChartLayer: LoomLayer {
     private var seriesColors: [CGColor] = []
 
     private var viewport: ChartPlotViewport { state.viewport }
-    private var lastTooltipKey: TooltipKey?
+    private var lastTooltipKey: TooltipKey<CGColorSpace>?
     private(set) var plotRedraws = 0
     var axesRedraws: Int { axes.redraws }
 
@@ -144,6 +144,10 @@ final class ChartLayer: LoomLayer {
         zoomOutLayers?.button.removeFromSuperlayer()
         zoomOutLayers = nil
         zoomOutButtonFrame = .zero
+    }
+
+    override var rasterSpace: CGColorSpace {
+        didSet { if rasterSpace !== oldValue { setNeedsLayout() } }
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -740,19 +744,18 @@ final class ChartLayer: LoomLayer {
             index: target.index,
             pieSum: target.pieSum,
             type: effectiveType,
-            zoomable: options.zoomable || (effectiveType == .percent && options.zoomToPie),
             zoomed: isEffectivelyZoomed,
             options: options,
             visibleMask: visibleMask,
             themeIdentity: theme.identity,
-            scale: scale
+            scale: scale,
+            space: rasterSpace
         )
         let tip = tooltipLayer ?? {
             let l = CALayer()
             l.delegate = LoomActionlessDelegate.shared
             l.zPosition = 20
             l.shadowColor = LoomTheme.rgb(0x000000)
-            l.shadowOpacity = palette.tooltipShadowOpacity
             l.shadowRadius = 8
             l.shadowOffset = CGSize(width: 0, height: 2)
             addSublayer(l)
@@ -760,9 +763,8 @@ final class ChartLayer: LoomLayer {
             return l
         }()
         var size = tip.bounds.size
-        if tKey != lastTooltipKey {
-            lastTooltipKey = tKey
-            let rendered = drawTooltipBitmap(tKey)
+        tKey.update(replacing: &lastTooltipKey, data: data, draw: drawTooltipBitmap) { rendered in
+            tip.shadowOpacity = palette.tooltipShadowOpacity
             tip.contents = rendered?.image
             tip.contentsScale = scale
             size = rendered?.size ?? .zero
@@ -772,9 +774,7 @@ final class ChartLayer: LoomLayer {
         tip.frame = target.frame(size: size, plotRect: pr, containerWidth: bounds.width, scale: scale)
     }
 
-    private func drawTooltipBitmap(_ key: TooltipKey) -> (image: CGImage, size: CGSize)? {
-        guard let content = ChartHoverOverlay.tooltipText(data: data, type: key.type, options: options, visibleMask: visibleMask, zoomed: key.zoomed,
-                                                          index: key.index, pieSum: key.pieSum) else { return nil }
+    private func drawTooltipBitmap(_ content: ChartTooltip, scale: CGFloat, space: CGColorSpace) -> (image: CGImage, size: CGSize)? {
         let isGlass = options.style.isGlass
         let rowFont = ChartTextCache.font(size: 12, weight: .regular)
         let valueFont = isGlass ? LoomFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold) : ChartTextCache.font(size: 12, weight: .bold)
@@ -782,11 +782,11 @@ final class ChartLayer: LoomLayer {
             bold ? ceil(valueFont.width(of: text)) : ChartTextCache.measureWidth(text, size: 12, weight: .regular)
         }
         let layout = drawing.layout
-        guard let box = ChartTooltipBox(size: layout.size, scale: key.scale),
-              let bitmap = LoomBitmap(width: box.pixelWidth, height: box.pixelHeight, space: rasterSpace) else { return nil }
+        guard let box = ChartTooltipBox(size: layout.size, scale: scale),
+              let bitmap = LoomBitmap(width: box.pixelWidth, height: box.pixelHeight, space: space) else { return nil }
         let ctx = bitmap.context
         ctx.translateBy(x: 0, y: CGFloat(box.pixelHeight))
-        ctx.scaleBy(x: key.scale, y: -key.scale)
+        ctx.scaleBy(x: scale, y: -scale)
 
         let bgPath = CGPath(roundedRect: box.outline, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil)
         ctx.setFillColor(palette.tooltipBackground)

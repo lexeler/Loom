@@ -47,6 +47,12 @@ final class SpellingSuggestionTests: XCTestCase {
         XCTAssertEqual(dictionary.suggestions(for: "wrold--helllo"), [])
     }
 
+    func testAConversionThatMakesHyphensEnds() throws {
+        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nTRY ab\nICONV 1\nICONV a a-a\n", "2\nb\ncab\n")
+        XCTAssertEqual(dictionary.suggestions(for: "ac"), [])
+        XCTAssertEqual(dictionary.suggestions(for: "cb").first, "b")
+    }
+
     func testTheLimitHolds() throws {
         let dictionary = try SpellingSamples.english()
         XCTAssertEqual(dictionary.suggestions(for: "wrold", limit: 0), [])

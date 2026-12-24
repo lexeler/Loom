@@ -3,6 +3,8 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+public enum LoomPathFillRule { case winding, evenOdd }
+
 public protocol LoomDrawingContext: AnyObject {
     var boundingBoxOfClipPath: CGRect { get }
     func saveGState()
@@ -11,6 +13,10 @@ public protocol LoomDrawingContext: AnyObject {
     func scaleBy(x: CGFloat, y: CGFloat)
     func concatenate(_ transform: CGAffineTransform)
     func clip(to rect: CGRect)
+    func clip(to rects: [CGRect])
+    func clip(using rule: LoomPathFillRule)
+    func addRect(_ rect: CGRect)
+    func addRects(_ rects: [CGRect])
     func setFillColor(_ color: LoomColor)
     func fill(_ rect: CGRect)
 }

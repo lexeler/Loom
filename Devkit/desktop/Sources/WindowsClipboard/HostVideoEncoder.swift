@@ -48,7 +48,6 @@ private final class VideoExport {
     }
 
     private static let running = HostReplies<Event>()
-    private static let second: Int64 = 10_000_000
 
     private let configuration: PlatformVideoEncoderConfiguration
     private let queue: DispatchQueue
@@ -103,7 +102,7 @@ private final class VideoExport {
             guard !stopped, let id else { return }
             guard !cancelled() else { return stop() }
             guard let current else { return loom_video_end(id) }
-            guard let end = following?.time ?? timeline.endTime, let time = Self.ticks(current.time), let limit = Self.ticks(end), limit > time,
+            guard let end = following?.time ?? timeline.endTime, let time = HostVideoTime.ticks(current.time), let limit = HostVideoTime.ticks(end), limit > time,
                   let pixels = current.image.pixels(width: configuration.width, height: configuration.height, colorSpace: .sRGB) else { return stop() }
             loom_video_pixels(id, [UInt8](pixels.premultipliedRGBA), pixels.premultipliedRGBA.count, time, limit - time)
             if !advance() { stop() }
@@ -132,19 +131,12 @@ private final class VideoExport {
     }
 
     private var format: LoomVideoFormat? {
-        guard let start = current?.time, let next = following?.time ?? timeline.endTime, let from = Self.ticks(start), let to = Self.ticks(next), to > from else { return nil }
-        let step = start.timescale == next.timescale ? (rate: Int64(next.timescale), base: next.ticks - start.ticks) : (rate: Self.second, base: to - from)
+        guard let start = current?.time, let next = following?.time ?? timeline.endTime, let from = HostVideoTime.ticks(start), let to = HostVideoTime.ticks(next), to > from else { return nil }
+        let step = start.timescale == next.timescale ? (rate: Int64(next.timescale), base: next.ticks - start.ticks) : (rate: HostVideoTime.second, base: to - from)
         let divisor = Self.divisor(step.rate, step.base)
         guard let rate = UInt32(exactly: step.rate / divisor), let base = UInt32(exactly: step.base / divisor) else { return nil }
         return LoomVideoFormat(width: UInt32(configuration.width), height: UInt32(configuration.height), rate: rate, rate_base: base,
                                bit_rate: UInt32(configuration.bitRate), key_interval: UInt32(configuration.keyFrameInterval), hevc: configuration.codec == .hevc)
-    }
-
-    private static func ticks(_ time: PlatformVideoTime) -> Int64? {
-        let scale = Int64(time.timescale)
-        let whole = (time.ticks / scale).multipliedReportingOverflow(by: second)
-        let sum = whole.partialValue.addingReportingOverflow(time.ticks % scale * second / scale)
-        return whole.overflow || sum.overflow ? nil : sum.partialValue
     }
 
     private static func divisor(_ a: Int64, _ b: Int64) -> Int64 { b == 0 ? a : divisor(b, a % b) }

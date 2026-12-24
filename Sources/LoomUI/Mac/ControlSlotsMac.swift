@@ -5,6 +5,7 @@ import LoomGeometry
 
 public typealias LoomSlotViewProvider = LoomViewProvider
 public typealias LoomSlotHostProvider = LoomNativeHostProvider
+public typealias LoomSlotResponderProvider = LoomResponderProvider
 
 public extension LoomNativeControl {
     var mountHost: LoomHost { view }
@@ -29,16 +30,6 @@ public extension LoomNativeSlot {
 
 extension LoomViewSlot: LoomNativeHostProvider {}
 extension LoomHostedControl: LoomNativeHostSlot {}
-
-public protocol LoomNativeTextInput: LoomNativeControl, LoomResponderProvider {
-    var onSubmit: ((String) -> Void)? { get set }
-    func shake()
-    func shake(silent: Bool)
-}
-
-public extension LoomNativeTextInput {
-    func shake(silent: Bool) { shake() }
-}
 
 open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider, LoomAttachedContent {
     public let nativeContent: LoomHostLayer

@@ -6,7 +6,7 @@ final class LoomInflaterCopyTests: XCTestCase {
         private(set) var bytes: [UInt8] = []
         private var used = 8
 
-        init() { bits(0b011, 3) }
+        init(isLast: Bool = true) { bits(isLast ? 0b011 : 0b010, 3) }
 
         mutating func bits(_ value: Int, _ count: Int) {
             for index in 0..<count {
@@ -76,6 +76,29 @@ final class LoomInflaterCopyTests: XCTestCase {
             XCTAssertEqual(LoomInflater.raw(whole[(round % 9)...], expected: expected.count), expected)
             XCTAssertNil(LoomInflater.raw(writer.bytes[...], expected: expected.count - 1))
             XCTAssertNil(LoomInflater.raw(writer.bytes.dropLast(), expected: expected.count))
+        }
+    }
+
+    func testLongCopiesThatEndNearTheLimit() {
+        for distance in 1...20 {
+            for rest in 0..<12 {
+                var writer = FixedWriter(isLast: false)
+                var expected = (0..<20).map { UInt8($0 + 1) }
+                for byte in expected { writer.symbol(Int(byte)) }
+                writer.copy(lengthCode: 285, extra: 0, extraBits: 0, distance: distance)
+                for _ in 0..<258 { expected.append(expected[expected.count - distance]) }
+                for byte in 0..<rest {
+                    writer.symbol(byte)
+                    expected.append(UInt8(byte))
+                }
+                for block in 1...20 {
+                    writer.symbol(256)
+                    writer.bits(block == 20 ? 0b011 : 0b010, 3)
+                }
+                writer.symbol(256)
+                XCTAssertEqual(LoomInflater.raw(writer.bytes[...], expected: expected.count), expected, "distance \(distance), \(rest) bytes left")
+                XCTAssertNil(LoomInflater.raw(writer.bytes[...], expected: expected.count - 1))
+            }
         }
     }
 

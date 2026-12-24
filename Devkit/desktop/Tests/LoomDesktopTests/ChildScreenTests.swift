@@ -366,6 +366,30 @@ final class ChildScreenTests: XCTestCase {
         XCTAssertFalse(page.scroll(CGPoint(x: 60, y: 20), dx: 0, dy: -30, precise: false))
     }
 
+    func testAPressReachesAScreenInsideAScreenThatLetsPressesThrough() throws {
+        let page = try open("ZStack(alignment: .topLeading) { for name in [\"below\", \"layer\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
+        let below = try open("Rect().fillWidth().fillHeight().onTap { emit(\"below\") }")
+        let layer = try open("ZStack(alignment: .topLeading) { Media(\"pane\").frame(width: 100, height: 100) }.fillWidth().fillHeight()")
+        let pane = try open("Rect().fillWidth().fillHeight().onTap { emit(\"pane\") }")
+        page.embedded = { ["below": below, "layer": layer][$0] }
+        layer.embedded = { $0 == "pane" ? pane : nil }
+        layer.passesThroughNonInteractive = true
+        var taps: [String] = []
+        for screen in [below, pane] {
+            screen.emitted = { name, _ in
+                taps.append(name)
+                return true
+            }
+        }
+        for _ in 0 ..< 3 { draw(page) }
+        for p in [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 150)] {
+            page.move(p, held: false)
+            page.down(p, button: 0, clicks: 1, modifiers: 0)
+            page.up(p, button: 0, clicks: 1, modifiers: 0)
+        }
+        XCTAssertEqual(taps, ["pane", "below"])
+    }
+
     func testAnOverlayKeepsItsOpenMenuAndTheFocusOfTheWindow() throws {
         let page = try open("""
         VStack(spacing: 0) {

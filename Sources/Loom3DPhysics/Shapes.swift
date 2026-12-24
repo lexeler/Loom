@@ -56,23 +56,27 @@ struct P3MassData {
 
 struct P3HullBuild {
     var verts: [V3]
-    var faces: [[Int32]]
+    var faces: [P3Face]
+    var faceVerts: [Int32]
     var planes: [SIMD4<Float>]
     var edges: [P3Edge]
 }
 
 enum P3HullBuilder {
+    private static let boxFaces = (0..<6).map { P3Face(first: $0 * 4, count: 4) }
+    private static let boxFaceVerts: [Int32] = [
+        1, 2, 6, 5, 0, 4, 7, 3,
+        3, 7, 6, 2, 0, 1, 5, 4,
+        4, 5, 6, 7, 0, 3, 2, 1,
+    ]
+    private static let boxEdges = edges(boxFaces, boxFaceVerts, corners: 8)
+
     static func box(_ h: V3) -> P3HullBuild {
         let verts: [V3] = [
             V3(-h.x, -h.y, -h.z), V3(h.x, -h.y, -h.z), V3(h.x, h.y, -h.z), V3(-h.x, h.y, -h.z),
             V3(-h.x, -h.y, h.z), V3(h.x, -h.y, h.z), V3(h.x, h.y, h.z), V3(-h.x, h.y, h.z),
         ]
-        let faces: [[Int32]] = [
-            [1, 2, 6, 5], [0, 4, 7, 3],
-            [3, 7, 6, 2], [0, 1, 5, 4],
-            [4, 5, 6, 7], [0, 3, 2, 1],
-        ]
-        return finish(verts, faces)
+        return P3HullBuild(verts: verts, faces: boxFaces, faceVerts: boxFaceVerts, planes: planes(verts, boxFaces, boxFaceVerts), edges: boxEdges)
     }
 
     @inline(__always) static var boxEdgeDirections: SIMD3<Int> { SIMD3(0, 1, 8) }
@@ -83,8 +87,14 @@ enum P3HullBuilder {
         return (faces, edges)
     }
 
+    private struct Side {
+        var normal: V3
+        var offset: Float
+        var corners: UInt64
+    }
+
     static func hull(_ input: [V3]) -> P3HullBuild? {
-        var pts: [V3] = []
+        var pts: ContiguousArray<V3> = []
         for p in input where p.x.isFinite && p.y.isFinite && p.z.isFinite {
             if !pts.contains(where: { lenSq3($0 - p) < 1e-8 }) { pts.append(p) }
             if pts.count >= p3MaxPolyVertices { break }
@@ -93,100 +103,165 @@ enum P3HullBuilder {
         var lo = pts[0], hi = pts[0]
         for p in pts { lo = vmin3(lo, p); hi = vmax3(hi, p) }
         let scale = max(len3(hi - lo), 1e-3)
-        let eps = 1e-4 * scale
+        let eps = 1e-4 * scale, least = 1e-6 * scale * scale
         let n = pts.count
         var lanes = P3HullLanes()
-        lanes.load(P3Rows(ContiguousArray(pts)), n)
-        var planes: [(V3, Float, [Int])] = []
-        for i in 0..<n {
-            for j in (i + 1)..<n {
-                for k in (j + 1)..<n {
-                    var normal = cross3(pts[j] - pts[i], pts[k] - pts[i])
-                    let l = len3(normal)
-                    if l < 1e-6 * scale * scale { continue }
-                    normal /= l
-                    var d = dot3(normal, pts[i])
-                    let sides = lanes.sides(of: normal, d, eps)
-                    if sides.above && sides.below { continue }
-                    if sides.above { normal = -normal; d = -d }
-                    if planes.contains(where: { dot3($0.0, normal) > 1 - 1e-5 && abs($0.1 - d) < eps }) { continue }
-                    var on: [Int] = []
-                    for m in 0..<n where abs(dot3(normal, pts[m]) - d) <= eps { on.append(m) }
-                    planes.append((normal, d, on))
-                }
+        lanes.load(P3Rows(pts), n)
+        var sides: ContiguousArray<Side> = []
+        func meet(_ i: Int, _ j: Int, _ k: Int) {
+            var normal = cross3(pts[j] - pts[i], pts[k] - pts[i])
+            let l = len3(normal)
+            if l < least { return }
+            normal /= l
+            var d = dot3(normal, pts[i])
+            let found = lanes.sides(of: normal, d, eps)
+            if found.above && found.below { return }
+            if found.above { normal = -normal; d = -d }
+            if sides.contains(where: { dot3($0.normal, normal) > 1 - 1e-5 && abs($0.offset - d) < eps }) { return }
+            var on: UInt64 = 0
+            forEach(lanes.corners(below: normal, d, within: 2 * eps, 2 * eps)?.close ?? 0) { m in
+                if abs(dot3(normal, pts[m]) - d) <= eps { on |= 1 << UInt64(m) }
+            }
+            sides.append(Side(normal: normal, offset: d, corners: on))
+        }
+        if n > 12, vmax3(hi, -lo).max() < min(10 * scale, 1e6), let groups = P3HullWrap(pts, lanes, within: 50 * eps, eps)?.groups {
+            var triples: ContiguousArray<Int> = []
+            for group in groups { gather(group, pts, least, &triples) }
+            lanes.thin(pts, 2 * eps, &triples)
+            triples.sort()
+            for t in triples { meet(t >> 12, t >> 6 & 63, t & 63) }
+        } else {
+            for i in 0..<n { for j in (i + 1)..<n { for k in (j + 1)..<n { meet(i, j, k) } } }
+        }
+        guard sides.count >= 4, sides.allSatisfy({ $0.corners.nonzeroBitCount > 2 }) else { return nil }
+        var faces: [P3Face] = [], faceVerts: [Int32] = []
+        faces.reserveCapacity(sides.count)
+        faceVerts.reserveCapacity(4 * n)
+        var turns: [(angle: Float, corner: Int32)] = []
+        var kept: UInt64 = 0
+        for side in sides {
+            outline(side, pts, least, &turns)
+            faces.append(P3Face(first: Int32(faceVerts.count), count: Int32(turns.count)))
+            for turn in turns {
+                faceVerts.append(turn.corner)
+                kept |= 1 << UInt64(turn.corner)
             }
         }
-        guard planes.count >= 4 else { return nil }
-        var used = [Int](repeating: -1, count: n)
-        var verts: [V3] = []
-        for p in planes { for m in p.2 where used[m] == -1 { used[m] = verts.count; verts.append(pts[m]) } }
-        var faces: [[Int32]] = []
-        for p in planes {
-            let normal = p.0
-            var c = V3.zero
-            for m in p.2 { c += pts[m] }
-            c /= Float(p.2.count)
-            let (t1, t2) = tangentBasis(normal)
-            let sorted = p.2.sorted { a, b in
-                let da = pts[a] - c, db = pts[b] - c
-                return atan2(dot3(da, t2), dot3(da, t1)) < atan2(dot3(db, t2), dot3(db, t1))
+        var verts: [V3] = [], places = [Int32](repeating: 0, count: n)
+        verts.reserveCapacity(n)
+        for side in sides {
+            forEach(side.corners & kept) { m in
+                places[m] = Int32(verts.count)
+                verts.append(pts[m])
             }
-            faces.append(sorted.map { Int32(used[$0]) })
+            kept &= ~side.corners
         }
-        var cleaned: [[Int32]] = []
-        for (plane, f) in zip(planes, faces) {
-            var loop = f
-            var changed = true
-            while changed && loop.count > 3 {
-                changed = false
-                for i in 0..<loop.count {
-                    let a = verts[Int(loop[(i + loop.count - 1) % loop.count])], b = verts[Int(loop[i])], c = verts[Int(loop[(i + 1) % loop.count])]
-                    if dot3(cross3(b - a, c - b), plane.0) < 1e-6 * scale * scale {
-                        loop.remove(at: i)
-                        changed = true
-                        break
-                    }
-                }
-            }
-            cleaned.append(loop)
-        }
-        var keep = [Bool](repeating: false, count: verts.count)
-        for f in cleaned { for v in f { keep[Int(v)] = true } }
-        var remap = [Int32](repeating: -1, count: verts.count)
-        var finalVerts: [V3] = []
-        for i in 0..<verts.count where keep[i] { remap[i] = Int32(finalVerts.count); finalVerts.append(verts[i]) }
-        let finalFaces = cleaned.map { $0.map { remap[Int($0)] } }
-        return finish(finalVerts, finalFaces)
+        for i in faceVerts.indices { faceVerts[i] = places[Int(faceVerts[i])] }
+        return P3HullBuild(verts: verts, faces: faces, faceVerts: faceVerts, planes: planes(verts, faces, faceVerts), edges: edges(faces, faceVerts, corners: verts.count))
     }
 
-    static func finish(_ verts: [V3], _ faces: [[Int32]]) -> P3HullBuild {
-        var planes: [SIMD4<Float>] = []
-        for f in faces {
-            var normal = V3.zero
-            let c = f.reduce(V3.zero) { $0 + verts[Int($1)] } / Float(f.count)
-            for i in 0..<f.count {
-                let a = verts[Int(f[i])] - c, b = verts[Int(f[(i + 1) % f.count])] - c
-                normal += cross3(a, b)
-            }
-            normal = norm3(normal)
-            planes.append(SIMD4(normal.x, normal.y, normal.z, dot3(normal, c)))
+    @inline(__always) private static func forEach(_ corners: UInt64, _ body: (Int) -> Void) {
+        var rest = corners
+        while rest != 0 {
+            body(rest.trailingZeroBitCount)
+            rest &= rest - 1
         }
-        var edges: [P3Edge] = []
-        var owner: [UInt64: Int] = [:]
-        for (fi, f) in faces.enumerated() {
-            for i in 0..<f.count {
-                let a = f[i], b = f[(i + 1) % f.count]
-                let key = pairKey(a, b)
-                if let e = owner[key] {
-                    edges[e].f2 = Int32(fi)
-                } else {
-                    owner[key] = edges.count
-                    edges.append(P3Edge(v1: a, v2: b, f1: Int32(fi), f2: -1))
+    }
+
+    private static func gather(_ group: UInt64, _ pts: ContiguousArray<V3>, _ least: Float, _ triples: inout ContiguousArray<Int>) {
+        let first = pts[group.trailingZeroBitCount]
+        var x = true, y = true, z = true
+        forEach(group) { m in
+            x = x && pts[m].x == first.x
+            y = y && pts[m].y == first.y
+            z = z && pts[m].z == first.z
+        }
+        let level = x || y || z
+        var a = group
+        while a != 0 {
+            let i = a.trailingZeroBitCount
+            a &= a - 1
+            var b = a
+            while b != 0 {
+                let j = b.trailingZeroBitCount
+                b &= b - 1
+                var c = b
+                while c != 0 {
+                    let k = c.trailingZeroBitCount
+                    c &= c - 1
+                    triples.append(i << 12 | j << 6 | k)
+                    if level && len3(cross3(pts[j] - pts[i], pts[k] - pts[i])) >= least { return }
                 }
             }
         }
-        for i in 0..<edges.count where edges[i].f2 == -1 { edges[i].f2 = edges[i].f1 }
-        return P3HullBuild(verts: verts, faces: faces, planes: planes, edges: edges)
+    }
+
+    private static func outline(_ side: Side, _ pts: ContiguousArray<V3>, _ least: Float, _ turns: inout [(angle: Float, corner: Int32)]) {
+        turns.removeAll(keepingCapacity: true)
+        var c = V3.zero
+        forEach(side.corners) { c += pts[$0] }
+        c /= Float(side.corners.nonzeroBitCount)
+        let (t1, t2) = tangentBasis(side.normal)
+        forEach(side.corners) { m in
+            let d = pts[m] - c
+            turns.append((atan2(dot3(d, t2), dot3(d, t1)), Int32(m)))
+        }
+        turns.sort { $0.angle < $1.angle }
+        var i = 0
+        while turns.count > 3 && i < turns.count {
+            let a = pts[Int(turns[i == 0 ? turns.count - 1 : i - 1].corner)], b = pts[Int(turns[i].corner)], c = pts[Int(turns[i + 1 == turns.count ? 0 : i + 1].corner)]
+            if dot3(cross3(b - a, c - b), side.normal) < least {
+                turns.remove(at: i)
+                i = 0
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    private static func planes(_ verts: [V3], _ faces: [P3Face], _ faceVerts: [Int32]) -> [SIMD4<Float>] {
+        faces.map { face in
+            let corners = Int(face.first)..<Int(face.first + face.count)
+            var normal = V3.zero, c = V3.zero
+            for i in corners { c += verts[Int(faceVerts[i])] }
+            c /= Float(face.count)
+            var a = verts[Int(faceVerts[corners.lowerBound])] - c
+            let first = a
+            for i in corners {
+                let b = i + 1 == corners.upperBound ? first : verts[Int(faceVerts[i + 1])] - c
+                normal += cross3(a, b)
+                a = b
+            }
+            normal = norm3(normal)
+            return SIMD4(normal, dot3(normal, c))
+        }
+    }
+
+    private static func edges(_ faces: [P3Face], _ faceVerts: [Int32], corners: Int) -> [P3Edge] {
+        var edges: [P3Edge] = [], owners = [Int32](repeating: -1, count: corners * corners)
+        edges.reserveCapacity(faceVerts.count / 2)
+        for (f, face) in faces.enumerated() {
+            let first = Int(face.first), count = Int(face.count)
+            for i in 0..<count {
+                let a = faceVerts[first + i], b = faceVerts[first + (i + 1 == count ? 0 : i + 1)]
+                let key = Int(min(a, b)) * corners + Int(max(a, b))
+                if owners[key] >= 0 {
+                    edges[Int(owners[key])].f2 = Int32(f)
+                } else {
+                    owners[key] = Int32(edges.count)
+                    edges.append(P3Edge(v1: a, v2: b, f1: Int32(f), f2: -1))
+                }
+            }
+        }
+        for i in edges.indices where edges[i].f2 == -1 { edges[i].f2 = edges[i].f1 }
+        return edges
+    }
+
+    @inline(__always) private static func moments(_ a: V3, _ b: V3, _ c: V3, _ p: V3, _ q: V3, _ r: V3) -> V3 {
+        var sum = a * p + b * q + c * r
+        sum = 2 * sum + a * q + p * b
+        sum = sum + a * r + p * c
+        return sum + b * r + q * c
     }
 
     static func mass(_ h: P3HullBuild, density: Float) -> P3MassData {
@@ -194,27 +269,26 @@ enum P3HullBuilder {
         for v in h.verts { c0 += v }
         c0 /= Float(h.verts.count)
         var volume: Float = 0
-        var center = V3.zero
-        var xx: Float = 0, yy: Float = 0, zz: Float = 0, xy: Float = 0, yz: Float = 0, zx: Float = 0
+        var center = V3.zero, squares = V3.zero, products = V3.zero
         for f in h.faces {
-            let a = h.verts[Int(f[0])] - c0
-            for i in 1..<(f.count - 1) {
-                let b = h.verts[Int(f[i])] - c0, c = h.verts[Int(f[i + 1])] - c0
+            let first = Int(f.first)
+            let a = h.verts[Int(h.faceVerts[first])] - c0
+            var b = h.verts[Int(h.faceVerts[first + 1])] - c0
+            for i in 2..<Int(f.count) {
+                let c = h.verts[Int(h.faceVerts[first + i])] - c0
                 let det = dot3(a, cross3(b, c))
                 let vol = det / 6
                 volume += vol
                 center += vol * (a + b + c) / 4
-                @inline(__always) func s(_ i: Int, _ j: Int) -> Float {
-                    det / 120 * (2 * (a[i] * a[j] + b[i] * b[j] + c[i] * c[j]) + a[i] * b[j] + a[j] * b[i] + a[i] * c[j] + a[j] * c[i] + b[i] * c[j] + b[j] * c[i])
-                }
-                xx += s(0, 0); yy += s(1, 1); zz += s(2, 2)
-                xy += s(0, 1); yz += s(1, 2); zx += s(2, 0)
+                squares += det / 120 * moments(a, b, c, a, b, c)
+                products += det / 120 * moments(a, b, c, V3(a.y, a.z, a.x), V3(b.y, b.z, b.x), V3(c.y, c.z, c.x))
+                b = c
             }
         }
         guard volume > 1e-9 else { return P3MassData(mass: 0, center: c0, inertia: M3(0)) }
         center /= volume
         let mass = density * volume
-        var cov = M3(rows: [V3(xx, xy, zx), V3(xy, yy, yz), V3(zx, yz, zz)]) * density
+        var cov = M3(rows: [V3(squares.x, products.x, products.z), V3(products.x, squares.y, products.y), V3(products.z, products.y, squares.z)]) * density
         cov = cov - mass * outer(center, center)
         let tr = cov[0][0] + cov[1][1] + cov[2][2]
         let inertia = M3(diagonal: V3(repeating: tr)) - cov

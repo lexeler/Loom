@@ -305,7 +305,7 @@ final class GLTFStore {
         }
         guard let resolve = options.resolveURI else { throw GLTFError.unsupported("external resource \(uri.prefix(64)) is not available; embed it or use .glb") }
         guard isSafeRelative(uri) else { throw GLTFError.malformed("external resource path is not a plain relative path") }
-        guard let data = resolve(uri) else { throw GLTFError.malformed("external resource \(uri.prefix(64)) is missing") }
+        guard let data = resolve(uri) ?? uri.removingPercentEncoding.flatMap({ $0 != uri && isSafeRelative($0) ? resolve($0) : nil }) else { throw GLTFError.malformed("external resource \(uri.prefix(64)) is missing") }
         guard data.count <= maxBytes else { throw GLTFError.limitExceeded("external resource is larger than \(maxBytes) bytes") }
         return data.startIndex == 0 ? data : Data(data)
     }

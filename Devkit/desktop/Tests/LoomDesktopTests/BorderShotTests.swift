@@ -19,11 +19,11 @@ final class BorderShotTests: XCTestCase {
         XCTAssertEqual(fallback.topTrailing, 2)
     }
 
-    private func shot(_ source: String) throws -> Data {
+    private func shot(_ source: String, _ steps: String...) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 50), state: [:])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["border.loom", "--scale", "1", "--shot", file.path])))
+        XCTAssertTrue(try Desktop.run(screen, Options(["border.loom", "--scale", "1"] + steps + ["--shot", file.path])))
         return try Data(contentsOf: file)
     }
 
@@ -37,6 +37,8 @@ final class BorderShotTests: XCTestCase {
         let filled = try sides("top: 50")
         XCTAssertEqual(try sides("top: 34, bottom: 36, leading: 80, trailing: 80"), filled)
         XCTAssertEqual(try sides("leading: 80, trailing: 80"), filled)
+        let moving = "state on = false\n\(box).border(\"#000000\", opacity: 0.5, top: 34, bottom: 36, leading: on ? 80 : 60).animation(duration: 10).pressOpacity(1).onTap { on = true }"
+        XCTAssertEqual(try shot(moving, "--click", "60,25", "--wait", "5"), filled)
         XCTAssertNotEqual(frame, filled)
     }
 
@@ -46,6 +48,29 @@ final class BorderShotTests: XCTestCase {
         }
         XCTAssertEqual(try tile(42), try tile(18))
         XCTAssertNotEqual(try tile(9), try tile(18))
+    }
+
+    func testStrokeKeyframesRunAlongADashedOrShapedBorder() throws {
+        let box = "Rect().fill(\"#ffffff\").frame(width: 100, height: 40)"
+        func border(_ modifiers: String, _ tracks: String? = nil) throws -> Data {
+            let frames = tracks.map { ".keyframes(\($0), duration: 1, curve: \"linear\").scrub(by: 0.5)" } ?? ""
+            return try shot("ZStack { \(box)\(modifiers)\(frames) }.fillWidth().fillHeight()")
+        }
+        func outline(_ data: String, _ width: Int, _ modifiers: String, corners: String = "") throws -> Data {
+            try shot("ZStack {\n\(box)\(corners)\nPath(\"\(data)\").contentMode(\"original\").border(\"#ff0000\", \(width))\(modifiers).frame(width: 100, height: 40)\n}.fillWidth().fillHeight()")
+        }
+        let dashed = ".border(\"#ff0000\", 4, dash: [12, 8])", sharp = "M2 2 H98 V38 H2 V2 Z"
+        XCTAssertEqual(try border(dashed), try outline(sharp, 4, ".dash([12, 8])"))
+        XCTAssertEqual(try border(dashed, "lineDashPhase: [0, 14]"), try outline(sharp, 4, ".dash([\"pattern\": [12, 8], \"phase\": 7])"))
+        XCTAssertEqual(try border(dashed, "lineDashPhase: [0, 40]"), try border(dashed))
+        XCTAssertEqual(try border(dashed, "strokeStart: [0, 0.5], strokeEnd: [0.5, 1]"), try outline(sharp, 4, ".dash([12, 8]).stroke(start: 0.25, end: 0.75)"))
+        XCTAssertEqual(try border(dashed, "lineWidth: [4, 12]"), try outline(sharp, 8, ".dash([12, 8])"))
+        let cut = "ZStack {\n\(box)\nPath(\"\(sharp)\").contentMode(\"original\").border(\"#ff0000\", 8).dash([12, 8]).frame(width: 100, height: 40)\n}.frame(width: 100, height: 40).clip()"
+        XCTAssertEqual(try border(dashed + ".clip()", "lineWidth: [4, 12]"), try shot("ZStack { \(cut) }.fillWidth().fillHeight()"))
+        let corners = ".cornerRadius(topLeading: 10, bottomTrailing: 6)", round = "M10 2 L98 2 L98 34 C98 36.2091389992 96.2091389992 38 94 38 L2 38 L2 10 C2 5.5817220016 5.5817220016 2 10 2 Z"
+        XCTAssertEqual(try border(corners + ".border(\"#ff0000\", 4)", "strokeEnd: [0, 1]"), try outline(round, 4, ".stroke(end: 0.5)", corners: corners))
+        let plain = ".border(\"#ff0000\", 4)"
+        XCTAssertEqual(try border(plain, "strokeEnd: [0, 1], lineWidth: [0, 20]"), try border(plain))
     }
 
     func testZeroLengthIntervalsPreserveDashAndGapParity() throws {

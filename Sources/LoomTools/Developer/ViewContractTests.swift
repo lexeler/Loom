@@ -4,16 +4,8 @@ import LoomCompiler
 @_spi(LoomTools) import LoomUI
 
 extension LoomContractTests {
-    static func makeView(_ document: Document) -> LoomView {
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
-                            frame: CGRect(x: 0, y: 0, width: 400, height: 640), trust: .user, startsSources: false, rendersInitially: false)
-        view.shapesOffMain = false
-        return view
-    }
-
     static func makeHost(_ document: Document) -> LoomContractHost {
-        let view = makeView(document)
-        return LoomContractHost(runtime: view.runtime, update: { view.updateNow() }, setOnEmit: { view.onEmit = $0 })
+        viewHost(document) { $0.shapesOffMain = false }
     }
 
     static func check(_ contract: LoomComponentContract, reference: ((String) throws -> Document)?,

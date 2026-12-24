@@ -652,34 +652,29 @@ public final class P3World {
     func addPoly(_ b: P3HullBuild, isBox: Bool = false) -> Int32 {
         guard b.verts.count >= 3, b.verts.count <= p3MaxPolyVertices, !b.faces.isEmpty,
               b.faces.count <= p3MaxPolyFaces, b.planes.count == b.faces.count,
-              b.faces.allSatisfy({ (3...b.verts.count).contains($0.count) && $0.allSatisfy { b.verts.indices.contains(Int($0)) } }),
+              b.faces.allSatisfy({ (3...b.verts.count).contains(Int($0.count)) }),
+              b.faceVerts.allSatisfy({ b.verts.indices.contains(Int($0)) }),
               b.edges.count <= 4 * p3MaxPolyVertices,
               b.edges.allSatisfy({ b.verts.indices.contains(Int($0.v1)) && b.verts.indices.contains(Int($0.v2))
                   && b.faces.indices.contains(Int($0.f1)) && b.faces.indices.contains(Int($0.f2)) }) else { return -1 }
-        let faceVerts = b.faces.flatMap { $0 }
-        let reused = freeHullPolys[SIMD4(Int32(b.verts.count), Int32(b.faces.count), Int32(faceVerts.count), Int32(b.edges.count))]?.popLast()
+        let reused = freeHullPolys.isEmpty ? nil : freeHullPolys[SIMD4(Int32(b.verts.count), Int32(b.faces.count), Int32(b.faceVerts.count), Int32(b.edges.count))]?.popLast()
         if reused == nil {
             guard polys.count < p3MaxGeometryRows, polyVerts.count <= p3MaxGeometryRows - p3MaxPolyVertices,
                   polyPlanes.count <= p3MaxGeometryRows - p3MaxPolyFaces,
                   polyEdges.count <= p3MaxGeometryRows - 4 * p3MaxPolyVertices,
                   polyFaces.count <= p3MaxGeometryRows - b.faces.count,
-                  polyFaceVerts.count <= p3MaxGeometryRows - faceVerts.count else { return -1 }
+                  polyFaceVerts.count <= p3MaxGeometryRows - b.faceVerts.count else { return -1 }
         }
         let old = reused.map { polys[$0] }
         let vStart = old?.vStart ?? Int32(polyVerts.count)
         let planeStart = old?.planeStart ?? Int32(polyPlanes.count)
         let faceStart = old?.faceStart ?? Int32(polyFaces.count)
         let eStart = old?.eStart ?? Int32(polyEdges.count)
-        var first = old.map { polyFaces[Int($0.faceStart)].first } ?? Int32(polyFaceVerts.count)
-        write(faceVerts, into: &polyFaceVerts, at: first)
-        var faces: [P3Face] = []
-        for f in b.faces {
-            faces.append(P3Face(first: first, count: Int32(f.count)))
-            first += Int32(f.count)
-        }
+        let first = old.map { polyFaces[Int($0.faceStart)].first } ?? Int32(polyFaceVerts.count)
+        write(b.faceVerts, into: &polyFaceVerts, at: first)
         write(b.verts, into: &polyVerts, at: vStart)
         write(b.planes, into: &polyPlanes, at: planeStart)
-        write(faces, into: &polyFaces, at: faceStart)
+        write(b.faces.map { P3Face(first: first + $0.first, count: $0.count) }, into: &polyFaces, at: faceStart)
         write(b.edges, into: &polyEdges, at: eStart)
         var lo = b.verts[0], hi = b.verts[0]
         for v in b.verts { lo = vmin3(lo, v); hi = vmax3(hi, v) }
@@ -829,14 +824,11 @@ public final class P3World {
         case .sphere: m = P3Mass.sphere(sh.radius, density: sh.density)
         case .capsule: m = P3Mass.capsule(halfHeight: sh.halfHeight, radius: sh.radius, density: sh.density)
         case .poly:
-            let p = polys[sh.poly]
-            var faces: [[Int32]] = []
-            for f in 0..<Int(p.fCount) {
-                let face = polyFaces[Int(p.faceStart) + f]
-                faces.append((0..<Int(face.count)).map { polyFaceVerts[Int(face.first) + $0] })
-            }
-            let verts = (0..<Int(p.vCount)).map { polyVerts[Int(p.vStart) + $0] }
-            m = P3HullBuilder.mass(P3HullBuild(verts: verts, faces: faces, planes: [], edges: []), density: sh.density)
+            let p = polys[sh.poly], faces = Int(p.faceStart)..<Int(p.faceStart + p.fCount)
+            let first = polyFaces[faces.lowerBound].first, last = polyFaces[faces.upperBound - 1]
+            let build = P3HullBuild(verts: Array(polyVerts[Int(p.vStart)..<Int(p.vStart + p.vCount)]), faces: polyFaces[faces].map { P3Face(first: $0.first - first, count: $0.count) },
+                                    faceVerts: Array(polyFaceVerts[Int(first)..<Int(last.first + last.count)]), planes: [], edges: [])
+            m = P3HullBuilder.mass(build, density: sh.density)
         case .triangle, .heightfield: m = P3MassData(mass: 0, center: .zero, inertia: M3(0))
         }
         return P3Mass.transformed(m, sh.local)
@@ -895,12 +887,25 @@ public final class P3World {
         while s != -1 {
             let e = shapeExtent(s, sim.localCenter)
             sim.minExtent = min(sim.minExtent, e.0)
+            if shapes[s].kind == .poly { sim.minExtent = min(sim.minExtent, halfThickness(polys[shapes[s].poly])) }
             sim.maxExtent = max(sim.maxExtent, e.1)
             refreshBounds(s, transform)
             s = shapes[s].next
         }
         if sim.minExtent == p3Huge { sim.minExtent = 0 }
         sims[body] = sim
+    }
+
+    private func halfThickness(_ hull: P3PolyData) -> Float {
+        var thickness = Float.infinity
+        for face in 0..<Int(hull.fCount) {
+            let plane = polyPlanes[Int(hull.planeStart) + face]
+            let normal = V3(plane.x, plane.y, plane.z)
+            var depth: Float = 0
+            for corner in 0..<Int(hull.vCount) { depth = max(depth, plane.w - dot3(normal, polyVerts[Int(hull.vStart) + corner])) }
+            thickness = min(thickness, depth)
+        }
+        return thickness / 2
     }
 
     func shapeExtent(_ s: Int32, _ center: V3) -> (Float, Float) {

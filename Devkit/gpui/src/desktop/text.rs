@@ -1,6 +1,6 @@
 use gpui::{
     App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedRun, SharedString,
-    TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
+    SUBPIXEL_VARIANTS_X, TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
-use unicode_bidi::{BidiClass, BidiInfo, Level, ParagraphBidiInfo, ParagraphInfo};
+use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -138,6 +138,63 @@ struct ReadingOrder {
     paragraphs: Vec<ParagraphInfo>,
 }
 
+impl ReadingOrder {
+    fn new(text: &str) -> Self {
+        let mut classes = vec![BidiClass::L; text.len()];
+        let mut levels = vec![Level::ltr(); text.len()];
+        let mut paragraphs = Vec::new();
+        let mut start = 0;
+        for paragraph in text.split_inclusive(|c| matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')) {
+            let end = start + paragraph.len();
+            let parts = turning_parts(paragraph);
+            let level = parts.is_some().then(Level::ltr);
+            let parts = parts.unwrap_or_else(|| std::iter::once(0..paragraph.len()).collect());
+            let turning: String = parts.iter().map(|part| &paragraph[part.clone()]).collect();
+            let order = ParagraphBidiInfo::new(&turning, level);
+            let mut from = 0;
+            for part in parts {
+                let to = from + part.len();
+                classes[start..end][part.clone()].copy_from_slice(&order.original_classes[from..to]);
+                levels[start..end][part].copy_from_slice(&order.levels[from..to]);
+                from = to;
+            }
+            paragraphs.push(ParagraphInfo { range: start..end, level: order.paragraph_level });
+            start = end;
+        }
+        Self { classes, levels, paragraphs }
+    }
+}
+
+fn turning_parts(paragraph: &str) -> Option<Vec<Range<usize>>> {
+    use BidiClass::*;
+    let is_control = |class| matches!(class, LRE | RLE | LRO | RLO | PDF | LRI | RLI | FSI | PDI);
+    let turns = |c| {
+        let class = bidi_class(c);
+        matches!(class, R | AL | AN) || is_control(class)
+    };
+    let mut parts = Vec::new();
+    let mut at = 0;
+    while let Some(turn) = paragraph[at..].find(|c| c >= '\u{590}' && turns(c)) {
+        let start = at + turn;
+        if parts.is_empty() && !paragraph[..start].contains(|c| bidi_class(c) == L) {
+            return None;
+        }
+        at = paragraph.len();
+        for (i, c) in paragraph[start..].char_indices().filter(|(_, c)| !('\u{590}'..='\u{8ff}').contains(c)) {
+            let class = bidi_class(c);
+            if class == L {
+                at = start + i + c.len_utf8();
+                break;
+            }
+            if is_control(class) || class == ON && HardcodedBidiData.bidi_matched_opening_bracket(c).is_some() {
+                return None;
+            }
+        }
+        parts.push(start..at);
+    }
+    Some(parts)
+}
+
 struct Source {
     key: u64,
     order: Option<Rc<ReadingOrder>>,
@@ -214,7 +271,8 @@ struct State {
     base: Option<Style>,
     rows: Vec<Row>,
     clusters: Vec<LoomTextCluster>,
-    breaks: Vec<u32>,
+    broken: String,
+    breaks: Vec<(usize, u32)>,
     features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
     sources: HashMap<u64, Vec<u32>>,
@@ -318,6 +376,28 @@ fn right_to_left(text: &str) -> bool {
     text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0x200f | 0xfb1d..=0xfdff | 0xfe70..=0xfefc | 0x10800..=0x10fff | 0x1e800..=0x1efff))
 }
 
+fn has_right_to_left_letter(text: &str) -> bool {
+    right_to_left(text) && text.chars().any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
+}
+
+fn line_breaks(text: &str) -> impl Iterator<Item = usize> + '_ {
+    LineSegmenter::new_dictionary(Default::default()).segment_str(text).filter(|index| !splits_syllable(text, *index))
+}
+
+fn is_inside_a_text_without_spaces(text: &str, index: usize) -> bool {
+    let is_complex = |c: char| matches!(c as u32, 0xe00..=0xeff | 0x1000..=0x109f | 0x1780..=0x17ff | 0x1950..=0x19df | 0x1a20..=0x1aad | 0xa9e0..=0xa9ff | 0xaa60..=0xaadf | 0x11700..=0x1174f);
+    text[..index].chars().next_back().is_some_and(is_complex) && text[index..].chars().next().is_some_and(is_complex)
+}
+
+fn splits_syllable(text: &str, index: usize) -> bool {
+    let (Some(before), Some(after)) = (text[..index].chars().next_back(), text[index..].chars().next()) else { return false };
+    let is_written_without_spaces = |c| matches!(c, '\u{e01}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}');
+    is_written_without_spaces(before)
+        && is_written_without_spaces(after)
+        && (matches!(before, '\u{e40}'..='\u{e44}' | '\u{ec0}'..='\u{ec4}' | '\u{1039}' | '\u{17d2}')
+            || matches!(after, '\u{e2f}'..='\u{e3a}' | '\u{e45}'..='\u{e4e}' | '\u{eaf}'..='\u{ebd}' | '\u{ec6}' | '\u{ec8}'..='\u{ece}' | '\u{102b}'..='\u{103e}' | '\u{17b6}'..='\u{17d3}' | '\u{17d7}' | '\u{17dd}'))
+}
+
 struct Shaper<'a> {
     system: &'a WindowTextSystem,
     text: &'a str,
@@ -328,10 +408,7 @@ struct Shaper<'a> {
 
 impl<'a> Shaper<'a> {
     fn new(system: &'a WindowTextSystem, text: &'a str, spans: &'a [Span]) -> Self {
-        let order = right_to_left(text).then(|| {
-            let BidiInfo { original_classes, levels, paragraphs, .. } = BidiInfo::new(text, None);
-            Rc::new(ReadingOrder { classes: original_classes, levels, paragraphs })
-        });
+        let order = right_to_left(text).then(|| Rc::new(ReadingOrder::new(text)));
         Self { system, text, spans, order, has_tabs: text.contains('\t') }
     }
 
@@ -520,7 +597,7 @@ impl<'a> Shaper<'a> {
                 i += 1;
             }
             let text = &self.text[start..end];
-            if !rtl || right_to_left(text) {
+            if !rtl || has_right_to_left_letter(text) {
                 let (before, after) = (self.letter_before(start), self.letter_after(end));
                 segments.push(if before.is_empty() && after.is_empty() {
                     self.segment(text, start, rtl, styles)
@@ -624,7 +701,7 @@ impl<'a> Shaper<'a> {
     }
 
     fn segment(&self, text: &str, start: usize, rtl: bool, styles: Vec<(usize, Style)>) -> Segment {
-        let layout = if rtl && !right_to_left(text) {
+        let layout = if rtl && !has_right_to_left_letter(text) {
             self.layout(&text.chars().map(mirrored).collect::<String>(), &styles)
         } else {
             self.layout(text, &styles)
@@ -1626,10 +1703,22 @@ impl Segment {
             }
             let color = ink.unwrap_or(style.color).opacity(opacity);
             for bar in self.bars(line, start..*end, style, window.text_system()) {
-                window.paint_quad(fill(placed_bar(bar, x, baseline, scale), color));
+                window.paint_quad(fill(super::stage::settled(placed_bar(bar, x, baseline, scale), window.scale_factor()), color));
             }
         }
     }
+}
+
+pub fn device_spot([x, y]: [f32; 2], size: Pixels, is_emoji: bool, device: f32) -> ([i32; 2], u8) {
+    let origin = point(px(x), px(y));
+    let at = if is_emoji { emoji_spot(origin, device) } else { spot(origin, size, device) };
+    let [x, y] = [at.x, at.y].map(|v| f32::from(v) * device);
+    let whole = |v: f32| (v.abs() - 0.5).ceil().copysign(v) as i32;
+    if is_emoji {
+        return ([whole(x), whole(y)], 0);
+    }
+    let steps = whole(x * f32::from(SUBPIXEL_VARIANTS_X));
+    ([steps.div_euclid(i32::from(SUBPIXEL_VARIANTS_X)), whole(y)], steps.rem_euclid(i32::from(SUBPIXEL_VARIANTS_X)) as u8)
 }
 
 fn raster_size(size: f32, zooms: bool, steps: f32, device: f32) -> Pixels {
@@ -1638,27 +1727,29 @@ fn raster_size(size: f32, zooms: bool, steps: f32, device: f32) -> Pixels {
 }
 
 #[cfg(target_os = "macos")]
+const BIAS: f32 = 1. / 1024.;
+
+#[cfg(target_os = "macos")]
 fn spot(origin: Point<Pixels>, size: Pixels, device: f32) -> Point<Pixels> {
-    const BIAS: f32 = 1. / 1024.;
     let steps = (100. / 3. / (f32::from(size) * device).max(1.)).floor().min(4.) + 1.;
     let x = ((f32::from(origin.x) * device + BIAS) * steps).floor() / steps;
     point(px(x / device), px((f32::from(origin.y) * device - BIAS).ceil() / device))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn spot(origin: Point<Pixels>, _: Pixels, _: f32) -> Point<Pixels> {
-    origin
+fn spot(origin: Point<Pixels>, _: Pixels, device: f32) -> Point<Pixels> {
+    point(origin.x, super::stage::settled_edge(origin.y, device))
 }
 
 #[cfg(target_os = "macos")]
 fn emoji_spot(origin: Point<Pixels>, device: f32) -> Point<Pixels> {
-    let whole = |v: Pixels| px((f32::from(v) * device + 0.5).floor() / device);
+    let whole = |v: Pixels| px((f32::from(v) * device + 0.5 + BIAS).floor() / device);
     point(whole(origin.x), whole(origin.y))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn emoji_spot(origin: Point<Pixels>, _: f32) -> Point<Pixels> {
-    origin
+fn emoji_spot(origin: Point<Pixels>, device: f32) -> Point<Pixels> {
+    origin.map(|edge| super::stage::settled_edge(edge, device))
 }
 
 #[ffi_export]
@@ -1928,21 +2019,29 @@ pub fn loom_text_cluster(index: u32) -> LoomTextCluster {
 pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
     let text = text.to_str();
     STATE.with_borrow_mut(|s| {
-        s.breaks.clear();
-        let (mut from, mut units) = (0, 0);
-        for index in LineSegmenter::new_for_non_complex_scripts(Default::default()).segment_str(text) {
-            units += text[std::mem::replace(&mut from, index)..index].encode_utf16().count() as u32;
-            if units > 0 {
-                s.breaks.push(units);
+        let same = text.bytes().zip(s.broken.bytes()).take_while(|(a, b)| a == b).count();
+        s.breaks.truncate(s.breaks.partition_point(|(end, _)| *end < same).saturating_sub(2));
+        while s.breaks.last().is_some_and(|(end, _)| is_inside_a_text_without_spaces(text, *end)) {
+            s.breaks.pop();
+        }
+        let (start, mut units) = s.breaks.last().copied().unwrap_or_default();
+        let mut from = start;
+        for index in line_breaks(&text[start..]) {
+            let end = start + index;
+            units += text[std::mem::replace(&mut from, end)..end].encode_utf16().count() as u32;
+            if index > 0 {
+                s.breaks.push((end, units));
             }
         }
+        s.broken.clear();
+        s.broken.push_str(text);
         s.breaks.len() as u32
     })
 }
 
 #[ffi_export]
 pub fn loom_text_break(index: u32) -> u32 {
-    STATE.with_borrow(|s| s.breaks.get(index as usize).copied().unwrap_or_default())
+    STATE.with_borrow(|s| s.breaks.get(index as usize).map_or(0, |(_, units)| *units))
 }
 
 #[ffi_export]
@@ -2059,6 +2158,68 @@ pub mod tests {
     }
 
     #[test]
+    fn a_mark_after_an_arabic_percent_sign_stands_on_its_left() {
+        let system = system();
+        for text in ["שלום ١٥٪!", "السعر ١٥٪؛", "(السعر ١٥٪)"] {
+            let line = Shaper::new(&system, text, &sized(text, &[(text.len(), 13.)])).shape(0..text.len());
+            let percent = text.find('٪').unwrap();
+            assert!(line.x(percent + '٪'.len_utf8()) < line.x(percent), "{text}");
+        }
+    }
+
+    fn breaks(text: &str) -> Vec<usize> {
+        let count = loom_text_breaks(std::ffi::CString::new(text).unwrap().as_ref().into());
+        (0..count).map(|i| loom_text_break(i) as usize).collect()
+    }
+
+    #[test]
+    fn languages_without_spaces_break_between_their_words() {
+        for words in [
+            &["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"][..],
+            &["ພາສາ", "ລາວ", "ເປັນ", "ພາສາ"],
+            &["ភាសាខ្មែរ", "ជា", "ភាសាផ្លូវការ", "របស់", "ប្រទេស", "កម្ពុជា"],
+            &["မြန်မာဘာသာ", "စကား", "သည်"],
+            &["ภาษา", "ไทย ", "15 ", "วัน"],
+            &["ไทย", "👨\u{200d}👩\u{200d}👧", "ไทย"],
+            &["ภาษา", "ไทย\u{a0}15\u{a0}วัน"],
+            &["ภาษา", "ไทย\u{ad}", "ไทย"],
+            &["ดีมา", "กเรา"],
+            &["เด็กๆ", "ไป"],
+            &["เด็ก ", "ๆ"],
+            &["ไทย ", "\u{e31}", "ไทย"],
+            &["ไทย\n", "\u{e31}", "ไทย"],
+            &["今", "天", "天", "气", "很", "好"],
+            &["one ", "two"],
+        ] {
+            let ends: Vec<usize> = words.iter().scan(0, |end, word| { *end += word.encode_utf16().count(); Some(*end) }).collect();
+            assert_eq!(breaks(&words.concat()), ends, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_khmer_word_keeps_its_stacked_letters() {
+        for text in ["ឡ្ឡឹឡ្ឡុំឡ្ងឺ", "ខ្ឡឹម្ឡាងឡ្យែ", "ភាសាឡ្ឡឹភាសា"] {
+            let letters: Vec<u16> = text.encode_utf16().collect();
+            for end in breaks(text) {
+                assert_ne!(letters[end - 1], 0x17d2, "{text} at {end}");
+                assert!(letters.get(end).is_none_or(|next| !(0x17b6..=0x17d3).contains(next)), "{text} at {end}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_growing_thai_text_has_the_breaks_of_the_whole_text_at_every_step() {
+        let text = "ok สวัสดีครับวันนี้อากาศดีมาก เราไปเที่ยวทะเลกันไหม 15 ภาษาไทย";
+        let grown = text.char_indices().map(|(i, c)| text[..i + c.len_utf8()].to_owned());
+        let shrunk = text.char_indices().rev().map(|(i, _)| text[..i].to_owned());
+        let edited = text.char_indices().map(|(i, _)| format!("{}ไทย{}", &text[..i], &text[i..]));
+        for step in grown.chain(shrunk).chain(edited) {
+            let whole: Vec<usize> = line_breaks(&step).map(|end| step[..end].encode_utf16().count()).filter(|end| *end > 0).collect();
+            assert_eq!(breaks(&step), whole, "{step}");
+        }
+    }
+
+    #[test]
     fn tabs_reach_the_stops_of_their_line() {
         let system = system();
         let line = |text: &str, spans: &[Span], row: Row| Shaper::new(&system, text, spans).line(&row, &style(400., 0.));
@@ -2144,6 +2305,49 @@ pub mod tests {
             assert_eq!(tail.len(), 4, "{text:?}");
             assert!(tail.iter().all(|c| c.advance > 0. && c.length == 1));
         }
+    }
+
+    #[test]
+    fn the_reading_order_of_random_texts_matches_the_whole_algorithm() {
+        let system = system();
+        let plain = "aZ\u{439}\u{65e5}  \u{5d0}\u{5e9}\u{645}\u{663}12+$%,:!\t\n\r\u{1c}\u{85}\u{2029}\u{301}\u{64b}\u{200d}\u{200e}\u{200f}\u{61c}";
+        let brackets = "([)]\u{2329}\u{3009}";
+        let controls = "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+        let letters = [plain.to_owned(), format!("{plain}{brackets}"), format!("{plain}{brackets}{controls}")].map(|set| set.chars().collect::<Vec<_>>());
+        let mut seed = 1u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let random = |round: usize| {
+            let letters = &letters[round % letters.len()];
+            (0..1 + next(40)).map(|_| if next(3) == 0 { 'x' } else { letters[next(letters.len())] }).collect()
+        };
+        let mut texts: Vec<String> = (0..6000).map(random).collect();
+        texts.extend(('\u{590}'..='\u{8ff}').map(|c| format!("x \u{5d0}{c}1 x")));
+        let mut turned = 0;
+        for text in texts {
+            let shaper = Shaper::new(&system, &text, &[]);
+            let Some(order) = &shaper.order else { continue };
+            let whole = BidiInfo::new(&text, None);
+            assert_eq!(order.levels, whole.levels, "{text:?}");
+            assert_eq!(order.paragraphs, whole.paragraphs, "{text:?}");
+            for paragraph in &whole.paragraphs {
+                let mut places: Vec<_> = text.char_indices().map(|(i, _)| i).filter(|i| paragraph.range.contains(i)).collect();
+                places.push(paragraph.range.end);
+                let (a, b) = (places[next(places.len())], places[next(places.len())]);
+                let line = a.min(b)..a.max(b);
+                if line.is_empty() {
+                    continue;
+                }
+                let along = |(run, rtl): (Range<usize>, bool)| if rtl { run.rev().collect::<Vec<_>>() } else { run.collect() };
+                let (levels, runs) = whole.visual_runs(paragraph, line.clone());
+                let expected: Vec<_> = runs.into_iter().flat_map(|run| along((run.clone(), levels[run.start].is_rtl()))).collect();
+                assert_eq!(shaper.visual_runs(&line).into_iter().flat_map(along).collect::<Vec<_>>(), expected, "{text:?} {line:?}");
+                turned += usize::from(paragraph.level.is_ltr() && whole.levels[line].iter().any(|level| level.is_rtl()));
+            }
+        }
+        assert!(turned > 1000, "{turned}");
     }
 
     #[test]
@@ -3297,6 +3501,45 @@ pub mod tests {
             loom_text_free(id);
         }
         assert!(STATE.with_borrow(|s| s.blocks.is_empty() && s.sources.is_empty() && s.texts.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn the_line_breaks_of_a_text_that_changes_match_a_new_search() {
+        reset();
+        let check = |shown: &str| {
+            let breaks: Vec<usize> = (0..loom_text_breaks(std::ffi::CString::new(shown).unwrap().as_c_str().into())).map(|i| loom_text_break(i) as usize).collect();
+            let expected: Vec<usize> = line_breaks(shown)
+                .skip(1)
+                .map(|end| shown[..end].encode_utf16().count())
+                .collect();
+            assert_eq!(breaks, expected, "{shown:?}");
+        };
+        for shown in ["one two three four", "ones two three four", "one two three four"] {
+            check(shown);
+        }
+        let letters: Vec<char> = concat!(
+            "ab \u{439}\u{5d0}\u{5b0}\u{661}12-.,!/([{}])\"'%$\u{ab}\u{bb}\n\r\t\u{85}\u{a0}\u{ad}\u{200b}\u{200d}\u{2060}\u{301}\u{fffc}\u{2026}\u{2014}",
+            "\u{e01}\u{e32}\u{e34}\u{1000}\u{102c}\u{65e5}\u{3002}\u{3041}\u{ac00}\u{1100}\u{1161}\u{11a8}\u{1f1fa}\u{1f1e6}\u{1f469}\u{1f3fd}\u{2764}\u{fe0f}"
+        ).chars().collect();
+        let mut seed = 5u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let mut text = Vec::<char>::new();
+        for _ in 0..20000 {
+            match next(24) {
+                0 => text.clear(),
+                1 => text.truncate(text.len() - next(text.len() + 1)),
+                2 | 3 => {
+                    let at = next(text.len() + 1);
+                    text.insert(at, letters[next(letters.len())]);
+                }
+                _ => text.extend((0..1 + next(3)).map(|_| letters[next(letters.len())])),
+            }
+            check(&text.iter().collect::<String>());
+        }
         reset();
     }
 

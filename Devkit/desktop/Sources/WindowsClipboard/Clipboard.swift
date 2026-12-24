@@ -1,7 +1,7 @@
 import Foundation
 
 enum Format: UInt32 {
-    case text, url, files, png, telegramText, concealed
+    case text, url, files, png, telegramText, concealed, bitmap
 
     var limit: Int {
         switch self {
@@ -9,6 +9,7 @@ enum Format: UInt32 {
         case .url: return 128 << 10
         case .png: return 16 << 20
         case .concealed: return 16
+        case .bitmap: return 64 << 20
         }
     }
 }
@@ -57,6 +58,8 @@ final class Clipboard {
               let bytes = owner.read(format, count: count), bytes.count == count else { return nil }
         return bytes
     }
+
+    func holds(_ format: Format) -> Bool { (1...format.limit).contains(owner.size(format)) }
 
     func snapshot<T>(_ body: ((Format) -> [UInt8]?) -> T?) -> T? {
         access {

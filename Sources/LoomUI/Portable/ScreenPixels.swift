@@ -24,3 +24,15 @@ public enum DisplayColorTarget {
     case window
     case viewer
 }
+
+public extension CGPoint {
+    var toScreenPixel: CGPoint {
+        CGPoint(x: floorToScreenPixels(x), y: floorToScreenPixels(y))
+    }
+}
+
+public extension CGRect {
+    var toScreenPixel: CGRect {
+        CGRect(x: floorToScreenPixels(origin.x), y: floorToScreenPixels(origin.y), width: floorToScreenPixels(width), height: floorToScreenPixels(height))
+    }
+}

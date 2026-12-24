@@ -1,11 +1,33 @@
-struct AACCodebook {
+import Foundation
+
+final class AACCodebook: Sendable {
+    private enum Kind {
+        case plain
+        case fours(isSigned: Bool)
+        case pairs(base: Int, shift: Int)
+    }
+
+    static let powers = (0..<8192).map { Float(pow(Double($0), 4 / 3)) }
+    static let scales = (0..<256).map { Float(pow(2, Double($0 - 100) / 4)) }
     private static let quickBits = 9
+    private static let signs = (0..<256).map { index in
+        var signs = SIMD4<Float>(repeating: 1), left = (index >> 4).nonzeroBitCount
+        for lane in 0..<4 where index >> (7 - lane) & 1 == 1 {
+            left -= 1
+            if index >> left & 1 == 1 { signs[lane] = -1 }
+        }
+        return signs
+    }
 
     private let quick: [UInt16]
     private let symbols: [UInt16]
     private let counts: [Int]
+    private let lines: [SIMD4<Float>]
+    private let marks: [UInt16]
+    private let signs = AACCodebook.signs
+    private let isPair: Bool
 
-    private init(_ counts: [Int], _ symbols: [UInt16]) {
+    private init(_ kind: Kind, _ counts: [Int], _ symbols: [UInt16]) {
         (self.counts, self.symbols) = (counts, symbols)
         var quick: [UInt16] = [], next = 0
         for (index, count) in counts.prefix(Self.quickBits).enumerated() {
@@ -15,29 +37,76 @@ struct AACCodebook {
             next += count
         }
         self.quick = quick + repeatElement(0, count: 1 << Self.quickBits - quick.count)
+        let values = symbols.indices.map { symbol -> SIMD4<Int> in
+            switch kind {
+            case .plain: return .zero
+            case .fours(let isSigned): return SIMD4(symbol / 27, symbol / 9 % 3, symbol / 3 % 3, symbol % 3) &- (isSigned ? 1 : 0)
+            case .pairs(let base, let shift): return SIMD4(symbol / base - shift, symbol % base - shift, 0, 0)
+            }
+        }
+        let isSigned = values.contains { $0.min() < 0 }
+        lines = values.map { value in SIMD4((0..<4).map { value[$0] < 0 ? -Self.powers[-value[$0]] : Self.powers[value[$0]] }) }
+        marks = values.map { value in
+            let filled = isSigned ? 0 : (0..<4).reduce(0) { $0 << 1 | (value[$1] == 0 ? 0 : 1) }
+            return UInt16((value.max() == 16 ? 2048 : 0) | filled.nonzeroBitCount << 8 | filled << 4)
+        }
+        if case .pairs = kind { isPair = true } else { isPair = false }
     }
 
     func read(_ bits: inout SoundBits) -> Int {
-        let entry = quick[bits.peek(Self.quickBits)]
-        if entry != 0 {
-            bits.skip(Int(entry & 31))
-            return Int(entry >> 5)
-        }
-        let window = bits.peek(counts.count)
+        let entry = entry(bits.window)
+        bits.skip(Int(entry & 31))
+        return Int(entry >> 5)
+    }
+
+    @inline(__always)
+    private func entry(_ window: UInt64) -> UInt16 {
+        let entry = quick[SoundBits.top(window, Self.quickBits)]
+        return entry != 0 ? entry : longEntry(window)
+    }
+
+    @inline(never)
+    private func longEntry(_ window: UInt64) -> UInt16 {
         var code = 0, first = 0, base = 0
         for (index, count) in counts.enumerated() {
-            code = window >> (counts.count - index - 1)
-            if code - first < count {
-                bits.skip(index + 1)
-                return Int(symbols[base + code - first])
-            }
+            code = SoundBits.top(window, index + 1)
+            if code - first < count { return symbols[base + code - first] << 5 | UInt16(index + 1) }
             base += count
             first = (first + count) << 1
         }
         return 0
     }
 
-    static let factors = AACCodebook([1, 0, 1, 3, 2, 4, 3, 5, 4, 6, 6, 6, 5, 8, 4, 7, 3, 7, 46], [
+    @inline(__always)
+    func readLines(_ bits: inout SoundBits) throws -> SIMD4<Float> {
+        let first = try readSymbol(&bits)
+        return isPair ? SIMD4(lowHalf: first.lowHalf, highHalf: try readSymbol(&bits).lowHalf) : first
+    }
+
+    @inline(__always)
+    private func readSymbol(_ bits: inout SoundBits) throws -> SIMD4<Float> {
+        let window = bits.window, entry = entry(window), symbol = Int(entry >> 5), length = Int(entry & 31)
+        let mark = Int(marks[symbol]), count = mark >> 8 & 7
+        bits.skip(length &+ count)
+        guard count > 0 else { return lines[symbol] }
+        let signs = signs[mark & 0xf0 | SoundBits.top(window &<< UInt64(truncatingIfNeeded: length), count)]
+        guard mark < 2048 else { return try readEscapes(&bits, lines[symbol]) * signs }
+        return lines[symbol] * signs
+    }
+
+    @inline(never)
+    private func readEscapes(_ bits: inout SoundBits, _ lines: SIMD4<Float>) throws -> SIMD4<Float> {
+        var lines = lines
+        for lane in 0..<2 where lines[lane] == Self.powers[16] {
+            var width = 4
+            while bits.flag() { width += 1 }
+            guard width <= 12 else { throw LoomAudioPayloadError.badFormat }
+            lines[lane] = Self.powers[1 << width + bits.read(width)]
+        }
+        return lines
+    }
+
+    static let factors = AACCodebook(.plain, [1, 0, 1, 3, 2, 4, 3, 5, 4, 6, 6, 6, 5, 8, 4, 7, 3, 7, 46], [
         60, 59, 61, 58, 62, 57, 63, 56, 64, 55, 65, 66, 54, 67, 53, 68, 52, 69, 51, 70, 50, 49, 71, 72, 48, 73, 47, 74, 46, 76, 75, 77, 78, 45, 43,
         44, 79, 42, 41, 80, 40, 81, 39, 82, 38, 83, 37, 35, 85, 33, 36, 34, 84, 32, 87, 89, 30, 31, 86, 29, 26, 27, 28, 24, 88, 25, 22, 23, 90, 21,
         19, 3, 1, 2, 0, 98, 99, 100, 101, 102, 117, 97, 91, 92, 93, 94, 95, 96, 104, 111, 112, 113, 114, 115, 116, 110, 105, 106, 107, 108, 109, 118,
@@ -45,45 +114,45 @@ struct AACCodebook {
     ])
 
     static let spectrum = [
-        AACCodebook([1, 0, 0, 0, 8, 0, 24, 0, 24, 8, 16], [
+        AACCodebook(.fours(isSigned: true), [1, 0, 0, 0, 8, 0, 24, 0, 24, 8, 16], [
             40, 67, 13, 39, 49, 41, 37, 43, 31, 58, 22, 38, 46, 34, 42, 76, 36, 4, 28, 64, 48, 16, 44, 70, 32, 52, 50, 10, 68, 12, 66, 14, 30, 73, 19, 61,
             51, 47, 35, 33, 55, 65, 45, 25, 15, 7, 29, 59, 57, 21, 1, 27, 53, 69, 77, 23, 79, 5, 9, 75, 63, 11, 3, 17, 71, 60, 20, 24, 56, 80, 8, 72, 6,
             0, 74, 62, 26, 18, 2, 54, 78
         ]),
-        AACCodebook([0, 0, 1, 1, 7, 24, 15, 19, 14], [
+        AACCodebook(.fours(isSigned: true), [0, 0, 1, 1, 7, 24, 15, 19, 14], [
             40, 67, 13, 41, 37, 39, 31, 43, 49, 34, 22, 46, 42, 48, 38, 12, 58, 64, 4, 36, 70, 68, 32, 16, 50, 28, 14, 30, 10, 76, 52, 44, 66, 47, 65, 19,
             33, 61, 75, 71, 25, 29, 79, 15, 1, 11, 55, 73, 59, 21, 7, 17, 5, 3, 27, 69, 63, 45, 53, 23, 9, 51, 57, 35, 77, 60, 20, 56, 0, 24, 26, 80, 6,
             62, 18, 8, 72, 54, 2, 74, 78
         ]),
-        AACCodebook([1, 0, 0, 4, 2, 6, 3, 5, 15, 15, 8, 9, 3, 3, 5, 2], [
+        AACCodebook(.fours(isSigned: false), [1, 0, 0, 4, 2, 6, 3, 5, 15, 15, 8, 9, 3, 3, 5, 2], [
             0, 27, 1, 9, 3, 36, 4, 12, 10, 30, 13, 28, 39, 40, 31, 37, 54, 2, 5, 63, 48, 7, 16, 45, 14, 66, 6, 21, 15, 18, 11, 57, 49, 22, 42, 43, 46, 33,
             34, 19, 67, 41, 64, 32, 8, 17, 75, 51, 29, 55, 25, 72, 52, 38, 58, 44, 76, 24, 23, 35, 73, 69, 78, 26, 79, 70, 50, 53, 20, 60, 47, 61, 68, 65,
             80, 77, 71, 59, 56, 74, 62
         ]),
-        AACCodebook([0, 0, 0, 10, 6, 0, 9, 21, 8, 14, 11, 2], [
+        AACCodebook(.fours(isSigned: false), [0, 0, 0, 10, 6, 0, 9, 21, 8, 14, 11, 2], [
             40, 13, 37, 39, 31, 27, 36, 0, 4, 30, 28, 12, 1, 10, 3, 9, 67, 43, 49, 41, 66, 64, 48, 58, 16, 14, 42, 22, 32, 46, 38, 34, 63, 57, 45, 55, 11,
             21, 5, 15, 19, 29, 7, 33, 54, 2, 18, 6, 52, 76, 70, 44, 50, 68, 51, 75, 69, 25, 17, 73, 23, 61, 35, 79, 47, 59, 65, 53, 71, 77, 24, 72, 8, 60,
             20, 56, 80, 26, 78, 74, 62
         ]),
-        AACCodebook([1, 0, 0, 4, 4, 0, 4, 12, 12, 12, 18, 10, 4], [
+        AACCodebook(.pairs(base: 9, shift: 4), [1, 0, 0, 4, 4, 0, 4, 12, 12, 12, 18, 10, 4], [
             40, 31, 49, 41, 39, 48, 32, 30, 50, 22, 42, 58, 38, 21, 59, 29, 51, 23, 57, 33, 47, 13, 67, 37, 43, 12, 52, 68, 28, 14, 66, 46, 34, 24, 60,
             20, 56, 11, 65, 25, 55, 69, 61, 15, 19, 36, 4, 77, 76, 3, 44, 75, 27, 53, 35, 5, 45, 64, 10, 16, 26, 2, 78, 54, 62, 70, 6, 18, 74, 63, 1, 7,
             71, 17, 79, 73, 9, 72, 8, 80, 0
         ]),
-        AACCodebook([0, 0, 0, 9, 0, 16, 13, 8, 23, 8, 4], [
+        AACCodebook(.pairs(base: 9, shift: 4), [0, 0, 0, 9, 0, 16, 13, 8, 23, 8, 4], [
             40, 49, 39, 41, 31, 50, 32, 48, 30, 57, 59, 23, 21, 22, 33, 58, 47, 51, 38, 29, 42, 56, 24, 20, 60, 14, 68, 66, 34, 12, 52, 46, 28, 67, 13,
             37, 43, 69, 11, 25, 61, 65, 55, 19, 15, 70, 64, 10, 16, 45, 27, 77, 5, 3, 53, 75, 35, 36, 6, 2, 62, 18, 4, 78, 74, 26, 76, 54, 44, 9, 17, 63,
             73, 71, 79, 7, 1, 80, 8, 0, 72
         ]),
-        AACCodebook([1, 0, 2, 1, 0, 4, 5, 10, 14, 15, 8, 4], [
+        AACCodebook(.pairs(base: 8, shift: 0), [1, 0, 2, 1, 0, 4, 5, 10, 14, 15, 8, 4], [
             0, 8, 1, 9, 17, 10, 16, 2, 25, 11, 18, 24, 3, 19, 26, 12, 33, 13, 41, 27, 20, 4, 32, 34, 21, 42, 5, 49, 40, 14, 35, 29, 28, 43, 22, 50, 15,
             30, 6, 48, 36, 57, 37, 58, 44, 51, 23, 59, 52, 45, 38, 31, 56, 7, 53, 46, 60, 39, 47, 61, 62, 54, 55, 63
         ]),
-        AACCodebook([0, 0, 1, 5, 7, 10, 14, 15, 8, 4], [
+        AACCodebook(.pairs(base: 8, shift: 0), [0, 0, 1, 5, 7, 10, 14, 15, 8, 4], [
             9, 17, 8, 10, 1, 18, 0, 16, 2, 25, 11, 26, 19, 27, 33, 12, 34, 20, 24, 3, 35, 28, 42, 41, 21, 13, 43, 29, 36, 44, 4, 37, 32, 22, 50, 49, 14,
             30, 51, 45, 40, 52, 5, 38, 57, 58, 23, 53, 59, 15, 46, 31, 54, 60, 48, 39, 6, 61, 62, 55, 47, 56, 7, 63
         ]),
-        AACCodebook([1, 0, 2, 1, 0, 4, 3, 8, 11, 20, 31, 38, 32, 14, 4], [
+        AACCodebook(.pairs(base: 13, shift: 0), [1, 0, 2, 1, 0, 4, 3, 8, 11, 20, 31, 38, 32, 14, 4], [
             0, 13, 1, 14, 27, 15, 26, 2, 40, 28, 16, 39, 3, 29, 41, 17, 53, 30, 18, 54, 42, 4, 52, 66, 31, 19, 43, 67, 79, 55, 5, 32, 65, 20, 44, 21, 105,
             56, 68, 80, 92, 6, 106, 34, 45, 33, 57, 118, 22, 93, 78, 69, 81, 107, 7, 119, 47, 58, 46, 8, 131, 82, 35, 70, 104, 91, 94, 132, 120, 108, 23,
             95, 83, 71, 60, 59, 48, 144, 73, 117, 109, 133, 36, 9, 145, 121, 84, 157, 61, 110, 24, 122, 134, 72, 96, 37, 25, 158, 146, 49, 74, 85, 111,
@@ -91,7 +160,7 @@ struct AACCodebook {
             156, 137, 77, 101, 125, 12, 150, 113, 126, 138, 102, 163, 89, 115, 151, 103, 90, 114, 139, 116, 127, 128, 129, 141, 165, 140, 152, 164, 153,
             166, 167, 142, 154, 155, 168
         ]),
-        AACCodebook([0, 0, 0, 3, 8, 14, 17, 25, 31, 41, 22, 8], [
+        AACCodebook(.pairs(base: 13, shift: 0), [0, 0, 0, 3, 8, 14, 17, 25, 31, 41, 22, 8], [
             14, 15, 27, 28, 13, 1, 16, 41, 40, 29, 42, 26, 2, 30, 54, 17, 53, 0, 55, 43, 39, 3, 56, 31, 67, 18, 66, 68, 44, 69, 57, 80, 32, 81, 52, 79, 4,
             19, 45, 70, 82, 58, 83, 93, 46, 33, 71, 106, 94, 65, 92, 5, 105, 20, 107, 95, 59, 34, 84, 96, 21, 47, 108, 60, 72, 109, 73, 97, 85, 119, 78,
             86, 120, 48, 118, 35, 6, 110, 121, 61, 132, 22, 98, 111, 122, 99, 133, 74, 134, 36, 131, 49, 123, 87, 104, 62, 91, 145, 100, 146, 136, 23,
@@ -99,7 +168,7 @@ struct AACCodebook {
             9, 64, 126, 162, 38, 114, 127, 25, 151, 163, 102, 77, 90, 139, 115, 164, 10, 103, 143, 140, 152, 153, 11, 154, 128, 141, 156, 116, 165, 142,
             129, 155, 167, 12, 166, 168
         ]),
-        AACCodebook([0, 0, 0, 2, 6, 7, 16, 59, 55, 95, 43, 6], [
+        AACCodebook(.pairs(base: 17, shift: 0), [0, 0, 0, 2, 6, 7, 16, 59, 55, 95, 43, 6], [
             0, 18, 288, 17, 1, 35, 19, 36, 20, 52, 53, 34, 37, 2, 54, 69, 21, 70, 38, 71, 55, 51, 3, 86, 87, 39, 72, 22, 88, 56, 89, 73, 104, 40, 103,
             105, 57, 23, 84, 67, 277, 275, 276, 106, 278, 68, 74, 4, 50, 90, 101, 279, 274, 280, 41, 121, 58, 107, 91, 118, 282, 122, 120, 281, 135, 33,
             24, 75, 283, 123, 284, 152, 273, 108, 169, 42, 92, 186, 285, 139, 138, 59, 85, 286, 203, 124, 76, 109, 125, 5, 140, 287, 220, 25, 137, 254,

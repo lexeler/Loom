@@ -89,6 +89,41 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNil(layer.hoveredIndex)
     }
 
+    func testVisibleTooltipFollowsThemeAndWindowColorSpace() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state x = []
+        state series = []
+        Chart(type: .line, series: series, x: x, animated: false).id("chart")
+        """, state: ["x": sample.x, "series": sample.series])
+        let window = try XCTUnwrap(view.window)
+        window.colorSpace = .sRGB
+        view.viewDidChangeBackingProperties()
+        let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+        chart.hover(at: CGPoint(x: 100, y: 120))
+        let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
+        XCTAssertEqual(tip.shadowOpacity, ChartPalette(theme: .light).tooltipShadowOpacity)
+        view.theme = .dark
+        view.updateNow()
+        XCTAssertFalse(tip.isHidden)
+        XCTAssertEqual(tip.shadowOpacity, ChartPalette(theme: .dark).tooltipShadowOpacity)
+        let dark = try XCTUnwrap(tip.contents) as! CGImage
+        XCTAssertEqual(dark.colorSpace?.name, CGColorSpace.sRGB)
+        window.colorSpace = .displayP3
+        view.viewDidChangeBackingProperties()
+        view.updateNow()
+        chart.layoutIfNeeded()
+        XCTAssertEqual(chart.rasterSpace.name, CGColorSpace.displayP3)
+        XCTAssertFalse(tip.isHidden)
+        let moved = try XCTUnwrap(tip.contents) as! CGImage
+        XCTAssertEqual(moved.colorSpace?.name, CGColorSpace.displayP3)
+        XCTAssertEqual(tip.shadowOpacity, chart.palette.tooltipShadowOpacity)
+        window.colorSpace = .sRGB
+        view.viewDidChangeBackingProperties()
+        chart.layoutIfNeeded()
+        XCTAssertEqual((try XCTUnwrap(tip.contents) as! CGImage).colorSpace?.name, CGColorSpace.sRGB)
+    }
+
     func testVisibleTooltipFollowsChangedChartStrings() throws {
         let sample = sampleData()
         let view = try mount("""

@@ -7,7 +7,7 @@ pub(super) mod soft;
 
 use super::{
     backdrop::Backdrop,
-    blend::{Blend, MAX_STOPS, Pattern},
+    blend::{Blend, MAX_STOPS, Pattern, soft::Painted},
     glass::{Glass, loom_glass_supported},
     group::{self, Group},
     media, pointer, shader, text,
@@ -16,7 +16,7 @@ use super::{
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
-    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, StrokeOptions, Window,
+    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, Rgba, StrokeOptions, Window,
     fill, linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
 use safer_ffi::prelude::*;
@@ -32,6 +32,7 @@ use text::finite;
 
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_SETS: usize = 128;
+const PIXEL_TOLERANCE: f32 = 1. / 1024.;
 const PATH_CACHE_STEPS: usize = 12;
 const MAX_STEPS: usize = 1 << 20;
 const MITER_LIMIT: f32 = 10.;
@@ -336,7 +337,7 @@ pub fn expect_single_frame() {
 }
 
 pub fn end() -> Scene {
-    STAGE.with_borrow_mut(|s| {
+    let (scene, moves) = STAGE.with_borrow_mut(|s| {
         s.is_single = false;
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
@@ -382,8 +383,12 @@ pub fn end() -> Scene {
             old.stops.clear();
             s.recycle(old);
         }
-        Scene { frame, cursor: pointer::show(s.cursor) }
-    })
+        (Scene { frame, cursor: pointer::show(s.cursor) }, s.layers.asks_again())
+    });
+    if moves {
+        loom_host_redraw();
+    }
+    scene
 }
 
 pub fn reset() {
@@ -441,8 +446,34 @@ impl Stage {
         visible.copied()
     }
 
+    fn blend(&mut self, blend: Blend, bounds: Bounds<Pixels>, radii: Corners<Pixels>, fill: Fill, clip: Bounds<Pixels>, curve: CornerCurve) -> bool {
+        if loom_glass_supported() || self.layers.is_open() {
+            self.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
+            return true;
+        }
+        let bounds = keep_thin(bounds, self.scale);
+        let color = |color: Hsla| {
+            let Rgba { r, g, b, a } = color.into();
+            [r, g, b, a]
+        };
+        let (angle, stops) = match fill {
+            Fill::Solid(solid) => (0., vec![(0., color(solid))]),
+            Fill::Gradient { angle, start, len } => (angle, self.frame.stops[start as usize..][..usize::from(len)].iter().map(|stop| (stop.0, color(stop.1))).collect()),
+        };
+        self.layers.mix(self.frame.items.len());
+        soft::paint_below(self, &Painted { blend, bounds, radii: radii.clamp_radii_for_quad_size(bounds.size), angle, stops })
+    }
+
+    fn fades_part_by_part(&self) -> bool {
+        loom_glass_supported() || !self.layering.fades.is_empty()
+    }
+
     fn draws_in_software(&self) -> bool {
         !loom_glass_supported() && self.depth() > 0
+    }
+
+    fn keeps_steps(&self, area: &Bounds<Pixels>) -> bool {
+        self.draws_in_software() || !loom_glass_supported() && self.is_single || self.layers.reads(area)
     }
 
     fn zooms(&mut self, scale: f32) -> bool {
@@ -788,7 +819,7 @@ impl Shape {
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
-                let bounds = &keep_thin(*bounds, window.scale_factor());
+                let bounds = &settled(keep_thin(*bounds, window.scale_factor()), window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 fill.paint(
                     stops,
@@ -812,13 +843,13 @@ impl Shape {
             Shape::Specks(specks) => window.paint_layer(|window| {
                 let scale = window.scale_factor();
                 for speck in specks {
-                    window.paint_quad(fill(keep_thin(speck.bounds(), scale), rgba(speck.color)));
+                    window.paint_quad(fill(settled(keep_thin(speck.bounds(), scale), scale), rgba(speck.color)));
                 }
             }),
             Shape::Shadow(bounds, radii, shadow) => {
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 if shadow.inset {
-                    window.paint_inset_shadows(*bounds, radii, std::slice::from_ref(shadow));
+                    window.paint_inset_shadows(settled(*bounds, window.scale_factor()), radii, std::slice::from_ref(shadow));
                 } else {
                     window.paint_drop_shadows(*bounds, radii, std::slice::from_ref(shadow));
                 }
@@ -857,9 +888,32 @@ impl Shape {
     }
 }
 
+pub fn settled(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let axis = |start: Pixels, length: Pixels| {
+        let end = start + length;
+        let (from, to) = (settled_edge(start, scale), settled_edge(end, scale));
+        if (from, to) == (start, end) { (start, length) } else { (from, to - from) }
+    };
+    let (x, width) = axis(bounds.origin.x, bounds.size.width);
+    let (y, height) = axis(bounds.origin.y, bounds.size.height);
+    Bounds::new(point(x, y), size(width, height))
+}
+
+pub fn settled_edge(edge: Pixels, scale: f32) -> Pixels {
+    let at = f32::from(edge) * scale;
+    let tie = at.floor() + 0.5;
+    if (at - tie).abs() < PIXEL_TOLERANCE { px((tie - PIXEL_TOLERANCE) / scale) } else { edge }
+}
+
 pub fn snapped(edge: Pixels, scale: f32) -> f32 {
-    let edge = f32::from(edge) * scale;
+    let edge = f32::from(settled_edge(edge, scale)) * scale;
     (edge.abs() - 0.5).ceil().copysign(edge)
+}
+
+fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let bounds = keep_thin(bounds, scale);
+    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
+    Bounds::from_corners(bounds.origin.map(whole), bounds.bottom_right().map(whole))
 }
 
 fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -868,7 +922,7 @@ fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
         if !thin || snapped(start, scale) != snapped(start + length, scale) {
             return (start, length);
         }
-        (px((f32::from(start) * scale).floor() / scale), px(1. / scale))
+        (px((f32::from(start) * scale + PIXEL_TOLERANCE).floor() / scale), px(1. / scale))
     };
     let (x, width) = axis(bounds.origin.x, bounds.size.width);
     let (y, height) = axis(bounds.origin.y, bounds.size.height);
@@ -883,12 +937,24 @@ pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
 }
 
-pub fn backdrop(backdrop: Backdrop) {
-    stage(|s| s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop))));
+pub fn backdrop(backdrop: Backdrop) -> bool {
+    stage(|s| {
+        if s.fades_part_by_part() {
+            s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop)));
+            return true;
+        }
+        soft::paint_below(s, &backdrop)
+    })
 }
 
-pub fn pattern(pattern: Pattern) {
-    stage(|s| s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern))));
+pub fn pattern(pattern: Pattern) -> bool {
+    stage(|s| {
+        if s.fades_part_by_part() {
+            s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern)));
+            return true;
+        }
+        soft::paint_below(s, &pattern)
+    })
 }
 
 pub fn glass(glass: Glass) {
@@ -1017,7 +1083,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let curve = take(&mut s.curve);
-        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
+        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS);
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
             return;
@@ -1026,14 +1092,13 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let edges = Edges::all(px(finite(border).max(0.)));
         let radii = corners(a, b, c, d);
         let fill = match blend {
-            Some(blend) => {
-                s.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
+            Some(blend) if s.blend(blend, bounds, radii, fill, clip, curve) => {
                 if edges == Edges::default() {
                     return;
                 }
                 Fill::Solid(rgba(0).into())
             }
-            None => fill,
+            _ => fill,
         };
         let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
         s.frame.items.push(Item { clip, shape, curve });
@@ -1367,7 +1432,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         let path = build(s, style, |path, _| path.with_style(PathStyle::Fill(FillOptions { fill_rule })));
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1395,7 +1460,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         })).flatten();
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1428,6 +1493,9 @@ pub fn loom_path_again(kept: u64, color: u32) -> bool {
         }
         let Some(cached) = s.long_paths.get_mut(&kept).filter(|c| !c.needs_cut(&clip)) else { return false };
         let outline = cached.shown(Some(&clip), || None);
+        if s.keeps_steps(&outline.area) && let Some(cached) = s.long_paths.get(&kept) {
+            s.layers.record(true, s.frame.items.len(), cached.style, &cached.steps, &[]);
+        }
         let fill = s.fill(color);
         s.push(None, Shape::Path(outline, fill));
         true
@@ -1776,6 +1844,25 @@ mod tests {
                 assert_eq!(snapped(line.bottom(), scale) - snapped(line.top(), scale), 1., "at {at}, scale {scale}");
                 assert_eq!((line.left(), line.right()), (px(at), px(at + 100.)));
                 assert!((f32::from(line.top()) - at).abs() * scale < 1.01, "moved from {at} at scale {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shape_moves_by_whole_pixels_with_its_list() {
+        for scale in SCALES {
+            for (step, height) in (0..400).flat_map(|step| [0.5, 1., 21., 24.5].map(|height| (step, height))) {
+                let places = |scrolled: f32| {
+                    let shape = settled(keep_thin(rect(8., step as f32 * 0.5 - scrolled / scale, 40., height), scale), scale);
+                    [shape.top(), shape.bottom()].map(|edge| {
+                        let edge = f32::from(edge) * scale;
+                        (edge.abs() - 0.5).ceil().copysign(edge) + scrolled
+                    })
+                };
+                let still = places(0.);
+                for scrolled in [1., 7., 58., 333., 1001.] {
+                    assert_eq!(places(scrolled), still, "{height} high at step {step}, scrolled {scrolled}, scale {scale}");
+                }
             }
         }
     }

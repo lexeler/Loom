@@ -8,10 +8,20 @@ public struct Vertex3D: Equatable {
 
     @inline(__always)
     init(_ p: F3, _ n: F3, _ color: UInt32) {
-        x = p.x; y = p.y; z = p.z
         let safe = n.x.isFinite && n.y.isFinite && n.z.isFinite ? n : F3(0, 1, 0)
-        let q = simd_clamp(safe, F3(repeating: -1), F3(repeating: 1)) * 127
-        normal = UInt32(UInt8(bitPattern: Int8(q.x.rounded()))) | UInt32(UInt8(bitPattern: Int8(q.y.rounded()))) << 8 | UInt32(UInt8(bitPattern: Int8(q.z.rounded()))) << 16
+        self.init(at: p, normal: Self.byte(safe.x) | Self.byte(safe.y) << 8 | Self.byte(safe.z) << 16, color: color)
+    }
+
+    @inline(__always)
+    private static func byte(_ side: Float) -> UInt32 {
+        let value = min(max(side, -1), 1) * 127, whole = Int32(value), rest = value - Float(whole)
+        return UInt32(bitPattern: whole + (rest >= 0.5 ? 1 : rest <= -0.5 ? -1 : 0)) & 0xFF
+    }
+
+    @inline(__always)
+    init(at p: F3, normal: UInt32, color: UInt32) {
+        x = p.x; y = p.y; z = p.z
+        self.normal = normal
         self.color = color
     }
 
@@ -32,16 +42,23 @@ public struct MeshData {
     }
 
     mutating func quad(_ a: F3, _ b: F3, _ c: F3, _ d: F3, _ n: F3, _ colors: (UInt32, UInt32, UInt32, UInt32), flip: Bool = false) {
-        let base = UInt32(vertices.count)
-        vertices.append(Vertex3D(a, n, colors.0))
-        vertices.append(Vertex3D(b, n, colors.1))
-        vertices.append(Vertex3D(c, n, colors.2))
-        vertices.append(Vertex3D(d, n, colors.3))
-        if flip {
-            indices += [base + 1, base + 2, base + 3, base + 1, base + 3, base]
-        } else {
-            indices += [base, base + 1, base + 2, base, base + 2, base + 3]
-        }
+        let first = Vertex3D(a, n, colors.0)
+        quad(first, Vertex3D(at: b, normal: first.normal, color: colors.1), Vertex3D(at: c, normal: first.normal, color: colors.2),
+             Vertex3D(at: d, normal: first.normal, color: colors.3), flip: flip)
+    }
+
+    mutating func quad(_ a: Vertex3D, _ b: Vertex3D, _ c: Vertex3D, _ d: Vertex3D, flip: Bool) {
+        let base = UInt32(vertices.count), first = flip ? base + 1 : base, last = flip ? base : base + 3
+        vertices.append(a)
+        vertices.append(b)
+        vertices.append(c)
+        vertices.append(d)
+        indices.append(first)
+        indices.append(first + 1)
+        indices.append(first + 2)
+        indices.append(first)
+        indices.append(first + 2)
+        indices.append(last)
     }
 
     mutating func computeBounds() {
@@ -228,96 +245,4 @@ public struct Value3DSource {
     public var palette: [Int]
     public var grid: String
     public var scale: Float
-}
-
-public enum VoxelMesher {
-    static let aoLevels: [Float] = [0.55, 0.72, 0.87, 1.0]
-
-    public static func mesh(_ m: VoxelModel, ambientOcclusion: Bool = true) -> MeshData {
-        var out = MeshData()
-        let dims = [m.sx, m.sy, m.sz]
-        let origin = F3(-Float(m.sx) / 2, 0, -Float(m.sz) / 2)
-        var mask = [Int32](repeating: 0, count: max(m.sx, m.sy, m.sz) * max(m.sx, m.sy, m.sz))
-        func solid(_ p: SIMD3<Int>) -> Bool { m.at(p.x, p.y, p.z) != 0 }
-        for axis in 0..<3 {
-            let u = (axis + 1) % 3, v = (axis + 2) % 3
-            let du = dims[u], dv = dims[v]
-            for dir in [1, -1] {
-                for slice in 0..<dims[axis] {
-                    for j in 0..<dv {
-                        for i in 0..<du {
-                            var p = SIMD3<Int>(0, 0, 0)
-                            p[axis] = slice; p[u] = i; p[v] = j
-                            let c = m.at(p.x, p.y, p.z)
-                            var q = p
-                            q[axis] += dir
-                            guard c != 0, !solid(q) else { mask[i + j * du] = 0; continue }
-                            var ao: Int32 = 0xFF
-                            if ambientOcclusion && q[axis] >= 0 && q[axis] < dims[axis] {
-                                func sample(_ offsetU: Int, _ offsetV: Int) -> Bool {
-                                    var neighbor = q
-                                    neighbor[u] += offsetU
-                                    neighbor[v] += offsetV
-                                    return solid(neighbor)
-                                }
-                                func level(_ sideU: Bool, _ sideV: Bool, _ offsetU: Int, _ offsetV: Int) -> Int32 {
-                                    if sideU && sideV { return 0 }
-                                    return 3 - (sideU ? 1 : 0) - (sideV ? 1 : 0) - (sample(offsetU, offsetV) ? 1 : 0)
-                                }
-                                let lowU = sample(-1, 0), highU = sample(1, 0)
-                                let lowV = sample(0, -1), highV = sample(0, 1)
-                                ao = level(lowU, lowV, -1, -1)
-                                    | level(highU, lowV, 1, -1) << 2
-                                    | level(highU, highV, 1, 1) << 4
-                                    | level(lowU, highV, -1, 1) << 6
-                            }
-                            mask[i + j * du] = Int32(c) | ao << 8
-                        }
-                    }
-                    var j = 0
-                    while j < dv {
-                        var i = 0
-                        while i < du {
-                            let key = mask[i + j * du]
-                            guard key != 0 else { i += 1; continue }
-                            var w = 1
-                            while i + w < du && mask[i + w + j * du] == key { w += 1 }
-                            var h = 1
-                            grow: while j + h < dv {
-                                for k in 0..<w where mask[i + k + (j + h) * du] != key { break grow }
-                                h += 1
-                            }
-                            for y in j..<(j + h) { for x in i..<(i + w) { mask[x + y * du] = 0 } }
-                            let color = m.palette[Int(key & 0xFF)]
-                            let ao0 = Int(key >> 8 & 3), ao1 = Int(key >> 10 & 3)
-                            let ao2 = Int(key >> 12 & 3), ao3 = Int(key >> 14 & 3)
-                            func col(_ level: Int) -> UInt32 {
-                                let a = UInt32(aoLevels[level] * 255)
-                                return (color & 0x00FF_FFFF) | a << 24
-                            }
-                            var base = F3(0, 0, 0)
-                            base[axis] = Float(slice + (dir > 0 ? 1 : 0))
-                            base[u] = Float(i)
-                            base[v] = Float(j)
-                            var eu = F3(0, 0, 0); eu[u] = Float(w)
-                            var ev = F3(0, 0, 0); ev[v] = Float(h)
-                            var n = F3(0, 0, 0); n[axis] = Float(dir)
-                            let s = m.scale
-                            let p0 = (origin + base) * s, p1 = (origin + base + eu) * s, p2 = (origin + base + eu + ev) * s, p3 = (origin + base + ev) * s
-                            let flip = ao0 + ao2 < ao1 + ao3
-                            if dir > 0 {
-                                out.quad(p0, p1, p2, p3, n, (col(ao0), col(ao1), col(ao2), col(ao3)), flip: flip)
-                            } else {
-                                out.quad(p0, p3, p2, p1, n, (col(ao0), col(ao3), col(ao2), col(ao1)), flip: flip)
-                            }
-                            i += w
-                        }
-                        j += 1
-                    }
-                }
-            }
-        }
-        out.computeBounds()
-        return out
-    }
 }

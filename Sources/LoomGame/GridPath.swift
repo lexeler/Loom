@@ -18,16 +18,25 @@ struct LoomPathHeap {
     }
 
     private var entries: [Entry] = []
+    private var firstIsTaken = false
 
     var capacity: Int { entries.capacity }
-    var isEmpty: Bool { entries.isEmpty }
+    var isEmpty: Bool { entries.count == (firstIsTaken ? 1 : 0) }
 
     mutating func reserve(_ needed: Int) { entries.reserveCapacity(needed) }
 
-    @inline(__always) mutating func removeAll() { entries.removeAll(keepingCapacity: true) }
+    @inline(__always) mutating func removeAll() {
+        entries.removeAll(keepingCapacity: true)
+        firstIsTaken = false
+    }
 
     @inline(__always) mutating func push(node: Int32, score: Float, cost: Float) {
         let item = Entry(node: node, score: score, cost: cost)
+        if firstIsTaken {
+            firstIsTaken = false
+            replaceFirst(item)
+            return
+        }
         var index = entries.count
         entries.append(item)
         while index > 0 {
@@ -41,23 +50,30 @@ struct LoomPathHeap {
     }
 
     @inline(__always) mutating func pop() -> (node: Int32, cost: Float) {
-        let first = entries[0]
-        let item = entries.removeLast()
-        let count = entries.count
-        if count > 0 {
-            var index = 0
-            while index < count / 2 {
-                let left = index * 2 + 1
-                let right = left + 1
-                let child = right < count && entries[right].precedes(entries[left]) ? right : left
-                let next = entries[child]
-                if !next.precedes(item) { break }
-                entries[index] = next
-                index = child
+        if firstIsTaken { replaceFirst(entries.removeLast()) }
+        firstIsTaken = true
+        return (entries[0].node, entries[0].cost)
+    }
+
+    @inline(never) private mutating func replaceFirst(_ item: Entry) {
+        var index = 0
+        while true {
+            var child = index << 1 + 2
+            if child < entries.count {
+                let left = entries[child - 1], right = entries[child]
+                if left.priority == right.priority {
+                    child -= left.node < right.node ? 1 : 0
+                } else {
+                    child -= left.priority < right.priority ? 1 : 0
+                }
+            } else {
+                child -= 1
             }
-            entries[index] = item
+            guard child < entries.count, entries[child].precedes(item) else { break }
+            entries[index] = entries[child]
+            index = child
         }
-        return (first.node, first.cost)
+        entries[index] = item
     }
 }
 

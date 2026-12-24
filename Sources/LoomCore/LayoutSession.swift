@@ -10,11 +10,12 @@ public final class LoomLayoutSession {
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
     private var asked: LoomCurve?
+    public var nextCurve: LoomCurve?
     private let visibleRowsOnly: Bool
     private let margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
-    private var placedRows: [PlacedRow] = []
+    private var placedGroups: [PlacedRowGroup] = []
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
@@ -59,11 +60,11 @@ public final class LoomLayoutSession {
 
     public func layout(in viewport: CGSize) -> Element {
         prepareLayout()
-        asked = nil
+        (asked, nextCurve) = (nextCurve, nil)
         let result = update()
         let visible = visibleRowsByScroll()
         if result.needsLayout, asked != nil || structuralAnimation > 0 { (engine.leftPlaces, engine.rowsResized) = ([], false) }
-        let before = engine.leftPlaces == nil ? [] : placedRows
+        let before = engine.leftPlaces == nil ? [] : placedGroups
         engine.layout(runtime.root, in: viewport)
         let rowsChanged = engine.rowsResized || result.changesChildren
         let anchors = stableAnchors(among: visible, in: viewport).filter { restore($0, in: viewport, keepsNewOffset: true) }
@@ -75,7 +76,7 @@ public final class LoomLayoutSession {
         return runtime.root
     }
 
-    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRow]) {
+    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRowGroup]) {
         let places = engine.leftPlaces ?? [], offsets = engine.leftOffsets
         (engine.leftPlaces, engine.leftOffsets) = (nil, [])
         guard asked != nil || !places.isEmpty || !result.removed.isEmpty else { return }
@@ -85,14 +86,31 @@ public final class LoomLayoutSession {
         onAnimatedUpdate?(LoomAnimatedUpdate(curve: LoomUpdateChange.curve(asked, duration: change.duration), onlyMoves: asked == nil, places: places, scrolls: scrolls(leaving: offsets, since: before)))
     }
 
-    private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [PlacedRow]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
+    private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [PlacedRowGroup]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
         var known = Set<ObjectIdentifier>()
         return offsets.compactMap { scroll, old in
             let by = CGPoint(x: scroll.scrollOffset.x - old.x, y: scroll.scrollOffset.y - old.y)
             guard known.insert(ObjectIdentifier(scroll)).inserted, by != .zero else { return nil }
-            let tops = Dictionary(placedRows.lazy.filter { $0.scroll === scroll }.map { (ObjectIdentifier($0.row), $0.top) }, uniquingKeysWith: { $1 })
-            let shown = before.lazy.filter { $0.scroll === scroll && $0.top + $0.height > old.y + 0.5 && $0.top < old.y + scroll.frame.height }
-            let least = shown.compactMap { row in tops[ObjectIdentifier(row.row)].map { $0 - row.top } }.min { abs($0) < abs($1) }
+            var tops: [ObjectIdentifier: CGFloat] = [:]
+            for group in placedGroups where group.scroll === scroll {
+                let tr = group.translation
+                for entry in group.entries { tops[ObjectIdentifier(entry.row)] = entry.position + tr }
+            }
+            var least: CGFloat?
+            for group in before where group.scroll === scroll {
+                let tr = group.translation
+                for entry in group.entries {
+                    let top = entry.position + tr
+                    guard top + entry.height > old.y + 0.5, top < old.y + scroll.frame.height,
+                          let nowTop = tops[ObjectIdentifier(entry.row)] else { continue }
+                    let diff = nowTop - top
+                    if let cur = least {
+                        if abs(diff) < abs(cur) { least = diff }
+                    } else {
+                        least = diff
+                    }
+                }
+            }
             let held = least ?? (scroll.sticksToBottom ? 0 : by.y), slid = by.y - held
             return (scroll, CGPoint(x: by.x, y: held), CGPoint(x: 0, y: abs(slid) < 0.01 ? 0 : slid))
         }
@@ -147,6 +165,8 @@ public final class LoomLayoutSession {
     }
 
     private func settleVisibleRows(in viewport: CGSize, holding held: [RowAnchor]) {
+        engine.settlesRows = true
+        defer { engine.settlesRows = false }
         guard !runtime.lazyForEaches.isEmpty else { return }
         let released = releaseDistantRows(in: viewport)
         var changed = released
@@ -225,6 +245,20 @@ public final class LoomLayoutSession {
         var top: CGFloat { position + translation }
     }
 
+    private struct PlacedRowEntry {
+        let row: Element
+        let position: CGFloat
+        let height: CGFloat
+        let isSticky: Bool
+    }
+
+    private struct PlacedRowGroup {
+        let rows: Element
+        let scroll: Element
+        let translation: CGFloat
+        var entries: [PlacedRowEntry]
+    }
+
     private struct VisibleRows {
         let scroll: Element
         let offset: CGFloat
@@ -253,47 +287,70 @@ public final class LoomLayoutSession {
     private static let anchorCandidateLimit = 160
 
     private func recordPlacedRows(in viewport: CGSize) {
-        placedRows.removeAll { !isHeld($0.rows) }
+        if !placedGroups.isEmpty {
+            placedGroups.removeAll { !isHeld($0.rows) }
+        }
         for rows in runtime.lazyForEaches where !rows.isConcealed && !rows.isHorizontalOrNested && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll else { continue }
-            let offsets = rows.rowOffsets, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
+            let offsetsCount = rows.rowOffsets.count, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
             let columns = rows.isLazy ? rows.gridGeometry?.columns : nil
             var sections = GridSectionCursor(columns == nil ? [] : rows.sectionRows ?? [])
-            for row in rows.children {
-                guard let index = row.locals.last?.asInt, offsets.indices.contains(index), heights.indices.contains(index) else { continue }
-                if let columns, sections.column(index, columns: columns) != 0 { continue }
-                placedRows.append(PlacedRow(rows: rows, scroll: scroll, row: row, position: window.position(of: index),
-                                            translation: window.translation, height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
+            var entries: [PlacedRowEntry] = []
+            let children = rows.children
+            if let columns {
+                entries.reserveCapacity(max(1, children.count / max(1, columns)))
+            } else {
+                entries.reserveCapacity(children.count)
+            }
+            Element.withEach(children) { row in
+                guard let index = row.locals.last?.asInt, index >= 0, index < offsetsCount, index < heights.count else { return }
+                if let columns, sections.column(index, columns: columns) != 0 { return }
+                entries.append(PlacedRowEntry(row: row, position: window.position(of: index),
+                                              height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
+            }
+            if !entries.isEmpty {
+                placedGroups.append(PlacedRowGroup(rows: rows, scroll: scroll, translation: window.translation, entries: entries))
             }
         }
     }
 
     private func visibleRowsByScroll() -> [VisibleRows] {
-        guard !placedRows.isEmpty else { return [] }
+        guard !placedGroups.isEmpty else { return [] }
         var visible: [VisibleRows] = []
         var known: [ObjectIdentifier: Int]?
-        for placed in placedRows where !placed.scroll.sticksToBottom {
-            let offset = placed.scroll.scrollOffset.y, top = placed.position + placed.translation
-            guard offset > 0.5 || placed.scroll.anchorsBottom, placed.height > 0.5,
-                  top + placed.height > offset + 0.5, top < offset + placed.scroll.frame.height,
-                  !placed.isSticky || top >= offset + placed.scroll.contentInsetTop, !isHeld(placed.rows) else { continue }
-            if visible.count == 1 && visible[0].scroll === placed.scroll {
-                visible[0].append(placed, top: top)
-            } else if visible.isEmpty {
-                visible.append(VisibleRows(scroll: placed.scroll, offset: offset, rows: [placed]))
-            } else {
-                if known == nil {
-                    var table: [ObjectIdentifier: Int] = [:]
-                    table.reserveCapacity(visible.count + 1)
-                    for i in visible.indices { table[ObjectIdentifier(visible[i].scroll)] = i }
-                    known = table
-                }
-                let id = ObjectIdentifier(placed.scroll)
-                if let index = known?[id] {
-                    visible[index].append(placed, top: top)
+        for group in placedGroups where !group.scroll.sticksToBottom && !isHeld(group.rows) {
+            let scroll = group.scroll
+            let offset = scroll.scrollOffset.y
+            guard offset > 0.5 || scroll.anchorsBottom else { continue }
+            let scrollHeight = scroll.frame.height
+            let insetTop = scroll.contentInsetTop
+            let translation = group.translation
+            let rows = group.rows
+            for entry in group.entries {
+                let top = entry.position + translation
+                guard entry.height > 0.5,
+                      top + entry.height > offset + 0.5, top < offset + scrollHeight,
+                      !entry.isSticky || top >= offset + insetTop else { continue }
+                let placed = PlacedRow(rows: rows, scroll: scroll, row: entry.row, position: entry.position,
+                                       translation: translation, height: entry.height, isSticky: entry.isSticky)
+                if visible.count == 1 && visible[0].scroll === scroll {
+                    visible[0].append(placed, top: top)
+                } else if visible.isEmpty {
+                    visible.append(VisibleRows(scroll: scroll, offset: offset, rows: [placed]))
                 } else {
-                    known?[id] = visible.count
-                    visible.append(VisibleRows(scroll: placed.scroll, offset: offset, rows: [placed]))
+                    if known == nil {
+                        var table: [ObjectIdentifier: Int] = [:]
+                        table.reserveCapacity(visible.count + 1)
+                        for i in visible.indices { table[ObjectIdentifier(visible[i].scroll)] = i }
+                        known = table
+                    }
+                    let id = ObjectIdentifier(scroll)
+                    if let index = known?[id] {
+                        visible[index].append(placed, top: top)
+                    } else {
+                        known?[id] = visible.count
+                        visible.append(VisibleRows(scroll: scroll, offset: offset, rows: [placed]))
+                    }
                 }
             }
         }
@@ -524,5 +581,6 @@ private extension Element {
         guard !sorted else { return }
         revise()
         storedChildren = storedChildren.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
+        forgetLayoutChildren()
     }
 }

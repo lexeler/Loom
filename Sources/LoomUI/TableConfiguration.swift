@@ -1,6 +1,14 @@
 import Foundation
 import LoomCore
 
+extension LoomView {
+    func adoptHostOptions(_ meta: LoomRecord) {
+        if let delay = meta["imageReleaseDelay"]?.asFiniteDouble { imageReleaseDelay = delay }
+        if let value = meta["nativesFollowAncestorScale"] { nativesFollowAncestorScale = value.isTruthy }
+        if let value = meta["updateNativesOnScroll"] { updatesNativeContentOnScroll = value.isTruthy }
+    }
+}
+
 public extension LoomView {
     func configureTable(from document: Document, margin: CGFloat? = nil, keep: CGFloat? = nil) {
         guard case let .record(options)? = document.meta["table"] else { return }

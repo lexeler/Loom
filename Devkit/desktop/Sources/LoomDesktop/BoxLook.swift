@@ -17,8 +17,9 @@ struct BoxShadow {
 }
 
 enum BoxEdge {
-    case line(Double, dash: [Double], phase: Double, trim: StrokeTrim?)
+    case line(Double, stroke: Double?, clipped: Bool, dash: [Double], phase: Double, trim: StrokeTrim?)
     case sides(Insets, clipped: Bool)
+    case moving([CGRect], clipped: Bool)
 
     static func hasStrokeBorder(_ e: Element) -> Bool {
         let s = e.style
@@ -38,7 +39,7 @@ enum BoxEdge {
     init?(_ e: Element, _ shown: Moving? = nil) {
         let s = e.style
         if s.borderSides.fields != nil {
-            self = .sides(shown?.sides ?? Painter.sides(s), clipped: s.clip)
+            self = shown?.sides.map { BoxEdge.moving($0, clipped: s.clip) } ?? .sides(Insets(borderSides: s.borderSides), clipped: s.clip)
             return
         }
         let width = shown?.border ?? Double(s.borderWidth)
@@ -47,29 +48,30 @@ enum BoxEdge {
         let strokes = Self.hasStrokeBorder(e)
         let phase = (strokes ? shown?.dashPhase : nil) ?? strokeDash?.phase ?? 0
         let trim = strokes ? shown?.pathStroke : nil
-        self = .line(width, dash: dash, phase: phase, trim: trim)
+        self = .line(width, stroke: strokes ? shown?.strokeWidth : nil, clipped: s.clip, dash: dash, phase: phase, trim: trim)
     }
 
     func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ ink: Ink) {
+        func inside(_ clipped: Bool, _ paint: (Canvas) -> Void) {
+            if clipped, !radii.isZero { c.clipping(bounds, radii, paint) } else { paint(c) }
+        }
         switch self {
-        case let .line(width, dash, phase, trim):
-            if trim != nil || (phase != 0 && dash.contains { $0 > 0 }) {
-                c.strokeBox(bounds, radii, width: width, ink: ink, dash: dash, phase: phase, trim: trim)
+        case let .line(width, stroke, clipped, dash, phase, trim):
+            if stroke != nil || trim != nil || (phase != 0 && dash.contains { $0 > 0 }) {
+                let line = stroke ?? width
+                func draw(_ canvas: Canvas) { canvas.strokeBox(bounds, radii, border: width, width: line, ink: ink, dash: dash, phase: phase, trim: trim) }
+                if clipped, line > width { c.clipping(bounds, radii, draw) } else { draw(c) }
             } else {
                 c.fill(bounds, radii, nil, border: width, borderInk: ink, dash: dash)
             }
         case let .sides(sides, clipped):
-            let top = min(bounds.height, sides.top), bottom = min(bounds.height - top, sides.bottom)
-            let leading = min(bounds.width, sides.leading), trailing = min(bounds.width - leading, sides.trailing)
-            let middle = bounds.height - top - bottom
-            func paint(_ canvas: Canvas) {
-                if top > 0 { canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: top), ink) }
-                if bottom > 0 { canvas.fill(CGRect(x: 0, y: bounds.height - bottom, width: bounds.width, height: bottom), ink) }
-                guard middle > 0 else { return }
-                if leading > 0 { canvas.fill(CGRect(x: 0, y: top, width: leading, height: middle), ink) }
-                if trailing > 0 { canvas.fill(CGRect(x: bounds.width - trailing, y: top, width: trailing, height: middle), ink) }
+            let top = min(bounds.height, sides.top), leading = min(bounds.width, sides.leading)
+            let fitted = Insets(top: top, leading: leading, bottom: min(bounds.height - top, sides.bottom), trailing: min(bounds.width - leading, sides.trailing))
+            inside(clipped) { canvas in
+                for rect in fitted.borderRects(in: bounds.size) { canvas.fill(rect, ink) }
             }
-            if clipped, !radii.isZero { c.clipping(bounds, radii, paint) } else { paint(c) }
+        case let .moving(rects, clipped):
+            inside(clipped) { $0.fill(rects.map { $0.intersection(bounds) }, ink) }
         }
     }
 }

@@ -6,6 +6,7 @@ import LoomSIMD
 struct P3HullLanes {
     private var corners = ContiguousArray<P3V3W>(repeating: P3V3W(), count: p3MaxPolyVertices / p3Lanes)
     private var count = 0
+    private var used = 0
 
     @inline(__always) private static func gather(_ verts: P3Rows<V3>, _ first: Int, _ last: Int) -> P3V3W {
         let (x, y, z, _) = transpose(FW(verts[first], 0), FW(verts[min(first + 1, last)], 0), FW(verts[min(first + 2, last)], 0), FW(verts[min(first + 3, last)], 0))
@@ -14,11 +15,13 @@ struct P3HullLanes {
 
     mutating func load(_ verts: P3Rows<V3>, _ vertices: Int) {
         count = (vertices + p3Lanes - 1) / p3Lanes
+        used = vertices
         for k in 0..<count { corners[k] = Self.gather(verts, k * p3Lanes, vertices - 1) }
     }
 
     mutating func load(_ verts: P3Rows<V3>, _ vertices: Int, _ xf: P3Transform, _ out: inout ContiguousArray<V3>) {
         count = (vertices + p3Lanes - 1) / p3Lanes
+        used = vertices
         let q = P3QuatW(v: P3V3W(xf.q.imag), w: FW(repeating: xf.q.real)), p = P3V3W(xf.p)
         for k in 0..<count {
             let moved = p + q.rotate(Self.gather(verts, k * p3Lanes, vertices - 1)), first = k * p3Lanes
@@ -58,6 +61,69 @@ struct P3HullLanes {
             below = below || any(s .< -tolerance)
         }
         return (above, below)
+    }
+
+    func flattest(_ a: V3, _ axis: V3, _ normal: V3, _ tolerance: Float) -> Int {
+        flattest(P3V3W(a), P3V3W(cross3(axis, normal)), P3V3W(normal), tolerance)
+    }
+
+    @inline(never) private func flattest(_ hub: P3V3W, _ x: P3V3W, _ y: P3V3W, _ tolerance: Float) -> Int {
+        let nearest = FW(repeating: 0.9 * tolerance), zero = FW()
+        var best = FW(repeating: -2), place = 0
+        for k in 0..<count {
+            let d = corners[k] - hub, along = d.dot(x), below = d.dot(y)
+            let size = laneMax(along, zero - along) + laneMax(zero - below, zero)
+            let turn = (along / size).replacing(with: best, where: size .<= nearest)
+            if !any(turn .> best) { continue }
+            best = FW(repeating: turn.highest)
+            for lane in 0..<p3Lanes where turn[lane] == best[0] { place = k * p3Lanes + lane }
+        }
+        return min(place, used - 1)
+    }
+
+    func thin(_ pts: ContiguousArray<V3>, _ height: Float, _ triples: inout ContiguousArray<Int>) {
+        var arms = corners, spans = ContiguousArray<FW>(repeating: FW(), count: count)
+        let slack = 4 * height * height
+        for i in 0..<used {
+            let hub = P3V3W(pts[i])
+            for k in (i / p3Lanes)..<count {
+                arms[k] = corners[k] - hub
+                spans[k] = arms[k].dot(arms[k])
+            }
+            for k in (i - i % p3Lanes)...i { spans[k / p3Lanes][k % p3Lanes] = .infinity }
+            for j in (i + 1)..<max(used - 1, i + 1) {
+                spans[j / p3Lanes][j % p3Lanes] = .infinity
+                let edge = P3V3W(pts[j]) - hub, length = lenSq3(pts[j] - pts[i])
+                let part = FW(repeating: (1 - 2e-6) * length - slack), least = FW(repeating: -slack * length)
+                var most = least
+                for k in ((j + 1) / p3Lanes)..<count {
+                    let along = edge.dot(arms[k])
+                    most = laneMax(most, along * along - spans[k] * part)
+                }
+                if all(most .<= least) { continue }
+                for k in (j + 1)..<used {
+                    let along = dot3(pts[j] - pts[i], pts[k] - pts[i])
+                    if along * along - spans[k / p3Lanes][k % p3Lanes] * part[0] > least[0] { triples.append(i << 12 | j << 6 | k) }
+                }
+            }
+        }
+    }
+
+    func corners(below n: V3, _ offset: Float, within depth: Float, _ tolerance: Float) -> (close: UInt64, level: UInt64)? {
+        let n = P3V3W(n), t = FW(repeating: tolerance), deep = FW(repeating: depth)
+        var found: (close: UInt64, level: UInt64) = (0, 0)
+        for k in 0..<count {
+            let below = FW(repeating: offset) - n.dot(corners[k])
+            if any(below .< -t) { return nil }
+            let close = below .< deep
+            if !any(close) { continue }
+            for lane in 0..<p3Lanes where close[lane] && k * p3Lanes + lane < used {
+                let bit: UInt64 = 1 << UInt64(k * p3Lanes + lane)
+                found.close |= bit
+                if abs(below[lane]) <= 0.05 * tolerance { found.level |= bit }
+            }
+        }
+        return found
     }
 
     static func lowest(_ verts: P3Rows<V3>, _ vertices: Int, _ n: V3) -> Float {

@@ -38,6 +38,19 @@ final class TextDirectionTests: XCTestCase {
         }
     }
 
+    func testEditingParagraphsWithoutRightToLeftLettersStayLeftToRight() {
+        let paragraphs = ["one", "два", "👨‍👩‍👧 🇩🇪", "\u{1100}\u{1161}\u{11A8}", "e\u{301}", "\u{200E}12"], text = paragraphs.joined(separator: "\r\n")
+        XCTAssertEqual(LoomTextDirection.lines(text, starts: Array(0...text.utf8.count)), Array(repeating: false, count: text.utf8.count + 1))
+        for line in ["שלום", "م", "\u{200F}12", "\u{061C}12"] {
+            XCTAssertEqual(LoomTextDirection.lines(text + "\r\n" + line, starts: [0, text.utf8.count + 2]), [false, true], line.debugDescription)
+        }
+    }
+
+    func testRightToLeftIsFoundInLettersAndMarks() {
+        for text in ["one ש", "12 م", "\u{05B0}", "a\u{200F}", "a\u{061C}", "\u{10900}"] { XCTAssertTrue(LoomTextDirection.containsRightToLeft(text), text.debugDescription) }
+        for text in ["", "one", "два", "👨‍👩‍👧 🇩🇪", "\u{1100}\u{1161}\u{11A8}", "e\u{301}", "\u{200E}12", "漢\r\n"] { XCTAssertFalse(LoomTextDirection.containsRightToLeft(text), text.debugDescription) }
+    }
+
     func testTheFirstLetterOrMarkDecides() {
         XCTAssertTrue(LoomTextDirection.isRightToLeft("\u{05D0} more"))
         XCTAssertFalse(LoomTextDirection.isRightToLeft("more \u{05D0}"))

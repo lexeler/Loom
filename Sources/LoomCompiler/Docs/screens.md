@@ -63,6 +63,9 @@ The compiler stores both lists as `meta requires` and `meta libraries`, so a doc
   - `sectionScreens`: the documents of `sections`, one record per title: `["screen": "<document>", …]`, where the other fields are the initial `state` of that document. `sectionsPaging`: a Bool state slot; while it is false the swipe doesn't turn the sections. `sectionsBottom`: a number state slot, the height at the bottom that the sections leave to the page's own body.
   - `sensitive`: `true` for screens that hold payment card data. Only the bundled document runs: no override replaces it or is watched, and the host's snapshot of the current state (which a debug editor opens with) is empty.
   - `structuralAnimation`: seconds for rows inserted, removed or moved by any update, 0.2 by default in the app's screen host and 0 in LoomDesktop; 0 shows updates at once. The engine does not read it, so motion that must work everywhere uses `withAnimation` and a row `.transition` (the `animation` topic).
+  - `imageReleaseDelay`: seconds after which a hidden macOS view gives up its pictures.
+  - `nativesFollowAncestorScale`: `true` scales native content with the static scale of its ancestors on macOS.
+  - `updateNativesOnScroll`: `false` moves native content with the scroll layer on macOS instead of updating it at every step.
   - `background`: the colour token under the screen, `background` by default; `"clear"` lets the view behind show through.
   - `tokens`: a record of theme token overrides for this document, read by the engine itself (the `theme` topic, Document tokens).
   - `tokensState`: the name of a state slot whose record of token overrides applies over `tokens` and follows the slot.

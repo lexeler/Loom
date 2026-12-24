@@ -20,11 +20,25 @@ final class ParagraphTests: XCTestCase {
 
     private final class RecordingShaper: LoomTextShaper {
         private let fixed = FixedShaper()
+        let findsBreaks: Bool
         private(set) var texts: [String] = []
+
+        init(findsBreaks: Bool = false) {
+            self.findsBreaks = findsBreaks
+        }
 
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             texts.append(text)
             return fixed.clusters(of: text, style: style)
+        }
+
+        func lineBreaks(in text: String) -> [Int]? {
+            guard findsBreaks else { return nil }
+            var location = 0
+            return text.compactMap { character in
+                location += character.utf16.count
+                return character.isWhitespace || location == text.utf16.count ? location : nil
+            }
         }
 
         func taken() -> [String] {
@@ -296,6 +310,87 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(part.glyphs.map(\.range.location), [13, 14, 15, 16, 17])
         XCTAssertEqual(part.glyphs.map(\.advance), [10, 10, 10, 10, 10])
         XCTAssertEqual(part.glyphs.map(\.style.face), [1, 1, 1, 0, 0])
+    }
+
+    func testATextThatGrowsShapesOnlyWhatChanged() {
+        let shaper = RecordingShaper(findsBreaks: true), plain = LoomClusterStyle(font: font), bold = LoomClusterStyle(font: small)
+        var spaced = plain, wide = bold, struck = bold
+        spaced.gap = 3
+        wide.kern = 1
+        struck.strikethrough = true
+        func breaker(_ runs: [(String, LoomClusterStyle)], after earlier: LoomClusterBreaker? = nil, by shaper: RecordingShaper) -> LoomClusterBreaker {
+            LoomClusterText(runs.map { .init($0.0, style: $0.1) }, shaper: shaper).breaker(growing: earlier)
+        }
+        let first = breaker([("one ", plain), ("two ", bold), ("thr", plain)], by: shaper)
+        XCTAssertEqual(shaper.taken(), ["one ", "two ", "thr"])
+        for (runs, shaped) in [([("one ", plain), ("two ", bold), ("three", plain), (" four", bold)], ["three", " four"]),
+                               ([("one ", plain), ("two ", struck), ("", plain), ("thr", plain)], []),
+                               ([("one ", plain), ("two ", bold)], []),
+                               ([("one ", plain), ("two ", bold), ("\u{301}", bold)], ["two \u{301}"]),
+                               ([("one ", plain), ("two ", wide), ("thr", plain)], ["two ", "thr"]),
+                               ([("one ", spaced), ("two ", bold), ("thr", plain)], ["one ", "two ", "thr"]),
+                               ([("one ", bold), ("two ", bold), ("thr", plain)], ["one two ", "thr"]),
+                               ([("on\u{435} ", plain), ("two ", bold), ("thr", plain)], ["on\u{435} ", "two ", "thr"]),
+                               ([], [])] as [([(String, LoomClusterStyle)], [String])] {
+            let grown = breaker(runs, after: first, by: shaper)
+            XCTAssertEqual(shaper.taken(), shaped)
+            XCTAssertEqual(grown.length, runs.reduce(0) { $0 + $1.0.utf16.count })
+        }
+        _ = breaker([("one ", plain), ("two ", bold), ("\u{301}", bold), ("x", plain)], after: breaker([("one ", plain), ("two ", bold), ("\u{301}", bold)], by: shaper), by: shaper)
+        XCTAssertEqual(shaper.taken(), ["one ", "two \u{301}", "x"])
+        let composed = breaker([("caf\u{E9}", plain), ("x", bold)], by: shaper)
+        _ = breaker([("cafe\u{301}", plain), ("x", bold)], after: composed, by: shaper)
+        XCTAssertEqual(shaper.taken().map(\.utf16.count), [4, 1, 5, 1])
+        for other in [RecordingShaper(findsBreaks: true), RecordingShaper()] {
+            let second = breaker([("one ", plain), ("two ", bold), ("three", plain)], after: first, by: other)
+            XCTAssertEqual(other.taken(), ["one ", "two ", "three"])
+            _ = breaker([("one ", plain), ("two ", bold), ("three", plain), (" four", bold)], after: second, by: other)
+            XCTAssertEqual(other.taken(), other.findsBreaks ? [" four"] : ["one ", "two ", "three", " four"])
+        }
+    }
+
+    func testATextThatGrowsBreaksLikeANewOne() {
+        let shaper = RecordingShaper(findsBreaks: true)
+        var kerned = LoomClusterStyle(font: font), spaced = kerned, picture = kerned
+        kerned.kern = 1
+        spaced.gap = 4
+        picture.attachment = 20
+        let styles = [LoomClusterStyle(font: font), kerned, spaced, LoomClusterStyle(font: small), picture]
+        let letters = ["a", "b", " ", "1", "-", "\u{301}", "\r", "\n", "\u{1F468}", "\u{200D}", "\u{1F469}", "\u{1F1FA}", "\u{1F1E6}", "\u{1100}", "\u{1161}",
+                       "\u{11A8}", "\u{5D0}", "\u{5B0}", "\u{663}", "\u{65E5}", "\u{A0}", "\u{AD}"]
+        var seed: UInt64 = 7
+        func next(_ below: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33) % below
+        }
+        var runs: [LoomClusterText.Run] = [], earlier: LoomClusterBreaker?
+        for step in 0..<1500 {
+            switch next(runs.isEmpty ? 2 : 16) {
+            case 0, 1: runs.append(.init(letters[next(letters.count)], style: styles[next(styles.count)]))
+            case 2: runs.removeLast()
+            case 3: runs[next(runs.count)] = .init(letters[next(letters.count)], style: styles[next(styles.count)])
+            case 4: if step % 9 == 0 { runs = [] }
+            default: runs[runs.count - 1] = .init(runs[runs.count - 1].text + letters[next(letters.count)], style: styles[next(9) == 0 ? next(styles.count) : 0])
+            }
+            let text = LoomClusterText(runs, shaper: shaper), grown = text.breaker(growing: earlier), new = text.breaker()
+            earlier = next(4) == 0 ? earlier : grown
+            func check(_ line: LoomClusterLine, _ other: LoomClusterLine) {
+                XCTAssertEqual(line.metrics, other.metrics, "\(step) \(runs)")
+                XCTAssertEqual(line.glyphs.map(\.range), other.glyphs.map(\.range), "\(step) \(runs)")
+                XCTAssertEqual(line.glyphs.map(\.x), other.glyphs.map(\.x), "\(step) \(runs)")
+                XCTAssertEqual(line.glyphs.map(\.isRightToLeft), other.glyphs.map(\.isRightToLeft), "\(step) \(runs)")
+            }
+            for width in [25, 90, 1000] as [CGFloat] {
+                var start = 0
+                while start < text.length {
+                    let count = new.count(at: start, width: width)
+                    XCTAssertEqual(grown.count(at: start, width: width), count, "\(step) \(runs)")
+                    check(grown.line(at: start, count: count), new.line(at: start, count: count))
+                    check(grown.rest(at: start), new.rest(at: start))
+                    start += max(1, count)
+                }
+            }
+        }
     }
 
     func testAnEllipsisKeepsItsOwnStyle() {

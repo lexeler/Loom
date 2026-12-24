@@ -14,6 +14,18 @@ final class PortableLayerTests: XCTestCase {
         override func playbackChanged() { events.append(isPlayable ? "plays" : "stops") }
     }
 
+    private final class Motion: LoomHostedArtwork, LoomHostedMotionLayer {
+        var shown: [Bool] = []
+        var onShown: ((Bool) -> Void)?
+
+        func resize(to size: CGSize, curve: LoomCurve?) {}
+
+        func setShown(_ value: Bool) {
+            shown.append(value)
+            onShown?(value)
+        }
+    }
+
     private static let row = """
     state name = "emoji:1"
     state width = 20
@@ -33,6 +45,24 @@ final class PortableLayerTests: XCTestCase {
         return view
     }
 
+    func testALayerAddedToTheLayerOfAViewLivesInTheWindowOfThatView() throws {
+        let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), overlay = SimpleLayer(frame: view.bounds)
+        var log: [String] = []
+        overlay.didEnterHierarchy = { log.append("in") }
+        overlay.didExitHierarchy = { log.append("out") }
+        try XCTUnwrap(view.layer).addSublayer(overlay)
+        XCTAssertTrue(view.paintedOverlays.first === overlay)
+        XCTAssertTrue(log.isEmpty)
+        window.root.addSubview(view)
+        XCTAssertTrue(overlay.isInHierarchy)
+        view.removeFromSuperview()
+        XCTAssertFalse(overlay.isInHierarchy)
+        window.root.addSubview(view)
+        overlay.removeFromSuperlayer()
+        XCTAssertEqual(log, ["in", "out", "in", "out"])
+        XCTAssertTrue(view.paintedOverlays.isEmpty)
+    }
+
     func testFrameFollowsPositionAndAnchor() {
         let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 20))
         XCTAssertEqual(layer.position, CGPoint(x: 30, y: 30))
@@ -47,6 +77,32 @@ final class PortableLayerTests: XCTestCase {
         child.addSublayer(layer)
         XCTAssertNil(layer.superlayer)
         XCTAssertEqual(SimpleLayer(layer: layer).frame, layer.frame)
+    }
+
+    func testASlotHoldsTheLayersOfAnotherDocument() throws {
+        let host = LoomLayerHost(document: try LoomCompiler.compile("Rect()"), trust: .app)
+        let content = LoomLayerHostSlot(plane: .content, name: "row"), front = LoomLayerHostSlot(plane: .foreground, name: "row")
+        var changes = 0
+        content.onChange = { changes += 1 }
+        content.host = host
+        front.host = host
+        content.hostFrame = CGRect(x: 4, y: 6, width: 30, height: 10)
+        content.resize(to: CGSize(width: 60, height: 20), curve: nil)
+        XCTAssertTrue(host.layer.superlayer === content.layer)
+        XCTAssertTrue(host.foreground.superlayer === front.layer)
+        XCTAssertEqual(host.layer.frame, CGRect(x: 4, y: 6, width: 30, height: 10))
+        XCTAssertNil(content.hostPoint(CGPoint(x: 6, y: 7)))
+        let page = SimpleLayer()
+        page.addSublayer(content.layer)
+        XCTAssertEqual(content.hostPoint(CGPoint(x: 6, y: 7)), CGPoint(x: 2, y: 1))
+        content.probe = "at"
+        XCTAssertFalse(content.takesPointer(at: CGPoint(x: 6, y: 7)))
+        XCTAssertEqual(changes, 1)
+        content.host = nil
+        XCTAssertNil(host.layer.superlayer)
+        front.host = nil
+        XCTAssertNil(host.foreground.superlayer)
+        XCTAssertNil(host.foregroundSlot)
     }
 
     func testPicturesKeepTheirShape() {
@@ -94,6 +150,8 @@ final class PortableLayerTests: XCTestCase {
         }
         host.sizesToFit = true
         host.updateNow()
+        XCTAssertFalse(host.playsMedia)
+        XCTAssertFalse(try XCTUnwrap(made.first).events.contains("plays"))
         XCTAssertEqual(host.layer.bounds.size, CGSize(width: 30, height: 20))
         host.set("width", .int(50))
         host.updateNow()
@@ -105,12 +163,147 @@ final class PortableLayerTests: XCTestCase {
         XCTAssertFalse(layer.isInHierarchy)
         window.root.addSubview(shown)
         XCTAssertTrue(layer.isInHierarchy)
+        XCTAssertEqual(made.last?.isPlayable, false)
+        host.playsMedia = true
+        XCTAssertEqual(made.last?.isPlayable, true)
         host.playsMedia = false
         XCTAssertEqual(made.last?.isPlayable, false)
         host.playsMedia = true
         XCTAssertEqual(made.last?.isPlayable, true)
         shown.removeFromSuperview()
         XCTAssertFalse(layer.isInHierarchy)
+    }
+
+    func testMotionInALayerHostFollowsPlaysMediaEvenOffscreen() throws {
+        let motion = Motion(playsMedia: false)
+        let host = LoomLayerHost(document: try LoomCompiler.compile(Self.row), layers: { _ in motion }, trust: .app)
+        XCTAssertEqual(motion.shown, [])
+        host.playsMedia = true
+        host.updateNow()
+        host.playsMedia = true
+        XCTAssertEqual(motion.shown, [true])
+        host.playsMedia = false
+        host.hostedLayers = nil
+        XCTAssertEqual(motion.shown, [true, false])
+    }
+
+    func testMotionFollowsWindowAttachmentWithoutAFrameUpdate() throws {
+        let motion = Motion(playsMedia: false)
+        let view = try view(Self.row)
+        view.hostedLayers = { _ in motion }
+        window.isKeyWindow = false
+        window.root.addSubview(view)
+        XCTAssertEqual(motion.shown, [true])
+        view.setPlaybackActive(false)
+        view.updateNow()
+        view.removeFromSuperview()
+        XCTAssertEqual(motion.shown, [true, false])
+        window.root.addSubview(view)
+        motion.onShown = { [weak view] shown in
+            if !shown { view?.playsHostedLayers = false }
+        }
+        view.hostedLayers = nil
+        XCTAssertEqual(motion.shown, [true, false, true, false])
+    }
+
+    func testAPlayingLayerMovesBetweenHostsInEitherUpdateOrder() throws {
+        let document = try LoomCompiler.compile("""
+        state shows = false
+        ZStack { if shows { Media("gift").frame(width: 20, height: 20) } }
+        """)
+        let motion = Motion()
+        let layer = try XCTUnwrap(motion.nativeContent as? SimpleLayer)
+        func host() -> LoomLayerHost {
+            let host = LoomLayerHost(document: document, size: window.root.bounds.size, layers: { _ in motion }, trust: .app, rendersInitially: false)
+            host.playsMedia = true
+            window.root.addSubview(LoomLayerView(host.layer))
+            return host
+        }
+        let back = host(), front = host()
+        back.set("shows", .bool(true))
+        back.updateNow()
+        XCTAssertEqual(motion.shown, [true])
+
+        front.set("shows", .bool(true))
+        back.set("shows", .bool(false))
+        front.updateNow()
+        back.updateNow()
+        XCTAssertTrue(motion.attachedHost === front.view)
+        XCTAssertTrue(motion.isPlayable)
+        XCTAssertTrue(layer.isInHierarchy)
+        XCTAssertTrue(layer.hostView?.superview === front.view)
+        front.updateNow()
+        XCTAssertEqual(motion.shown, [true])
+
+        front.set("shows", .bool(false))
+        back.set("shows", .bool(true))
+        front.updateNow()
+        XCTAssertFalse(motion.isPlayable)
+        back.updateNow()
+        XCTAssertTrue(motion.attachedHost === back.view)
+        XCTAssertTrue(motion.isPlayable)
+        XCTAssertTrue(layer.isInHierarchy)
+        XCTAssertEqual(motion.shown, [true, false, true])
+
+        front.playsMedia = false
+        front.set("shows", .bool(true))
+        back.set("shows", .bool(false))
+        front.updateNow()
+        back.updateNow()
+        XCTAssertTrue(layer.hostView?.superview === front.view)
+        XCTAssertFalse(motion.isPlayable)
+        XCTAssertEqual(motion.shown, [true, false, true, false])
+    }
+
+    func testReplacingThePlayerOnTheSameLayerStopsOnlyTheOldPlayer() throws {
+        let layer = SimpleLayer(), first = Motion(layer), second = Motion(layer)
+        let view = try view(Self.row)
+        window.root.addSubview(view)
+        view.hostedLayers = { $0.style.image == "emoji:1" ? first : second }
+        view.runtime.set("name", .string("emoji:2"))
+        view.updateNow()
+        XCTAssertEqual(first.shown, [true, false])
+        XCTAssertFalse(first.isPlayable)
+        XCTAssertNil(first.attachedHost)
+        XCTAssertEqual(second.shown, [true])
+        XCTAssertTrue(second.isPlayable)
+        XCTAssertTrue(second.attachedHost === view)
+        XCTAssertTrue(layer.isInHierarchy)
+    }
+
+    func testAPlayerCanMoveToAnotherViewWhileLeavingTheFirst() throws {
+        let motion = Motion()
+        let first = try view(Self.row), second = try view(Self.row)
+        window.root.addSubview(first)
+        window.root.addSubview(second)
+        first.hostedLayers = { _ in motion }
+        motion.onShown = { [weak second, weak motion] shown in
+            if !shown { second?.hostedLayers = { _ in motion } }
+        }
+        first.hostedLayers = nil
+        XCTAssertEqual(motion.shown, [true, false, true])
+        XCTAssertTrue(motion.isPlayable)
+        XCTAssertTrue(motion.attachedHost === second)
+    }
+
+    func testALayerCanBeRehostedAsItLeavesTheHierarchy() throws {
+        let motion = Motion()
+        let layer = try XCTUnwrap(motion.nativeContent as? SimpleLayer)
+        let first = try view(Self.row), second = try view(Self.row)
+        window.root.addSubview(first)
+        window.root.addSubview(second)
+        first.hostedLayers = { _ in motion }
+        var exits = 0
+        layer.didExitHierarchy = { [weak second, weak motion] in
+            exits += 1
+            if exits == 1 { second?.hostedLayers = { _ in motion } }
+        }
+        first.hostedLayers = nil
+        layer.didExitHierarchy = nil
+        XCTAssertEqual(exits, 1)
+        XCTAssertTrue(motion.attachedHost === second)
+        XCTAssertTrue(layer.hostView?.superview === second)
+        XCTAssertTrue(layer.isInHierarchy)
     }
 
     func testATransitionMovesAndFadesALayer() {

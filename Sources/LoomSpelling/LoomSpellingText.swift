@@ -99,7 +99,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
                 if slashes > 1 { return true }
             case 0x2E:
                 guard at > part.startIndex, at + 1 < part.endIndex, SpellingLetters.isLetter(part[at - 1]), SpellingLetters.isLetter(part[at + 1]) else { continue }
-                let letters = SpellingLetters(turkic: false)
+                let letters = SpellingLetters.usual
                 let startsSentence = letters.isUpper(part[at + 1]) && !letters.isUpper(part[at - 1]) && at - part.startIndex > 1 && part.endIndex - at > 2
                 if !startsSentence { return true }
             default: continue
@@ -139,7 +139,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
 
     private static func script(of word: ArraySlice<UInt16>) -> LoomSpellingScript? {
         var result: LoomSpellingScript?, letters = 0, capitals = 0
-        let cases = SpellingLetters(turkic: false)
+        let cases = SpellingLetters.usual
         for letter in word where !isJoiner(letter) {
             letters += 1
             if cases.isUpper(letter) { capitals += 1 }

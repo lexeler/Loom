@@ -48,6 +48,63 @@ final class PressDimmingTests: XCTestCase {
         }
     }
 
+    func testAViewAnswersAPressLikeInLoomUI() throws {
+        final class Layer {}
+        for modifiers in ["", ".pressOpacity(0.3)", ".pressOpacity(1)", ".hoverColor(.highlight)", ".pressColor(.highlight)", ".ripple(.track)", ".glass(radius: 8)", ".disabled(true)",
+                          ".glass(radius: 8, interactive: true)", ".glass(radius: 8, interactive: true).pressScale(0.9)", ".pressScale(0.9)", ".pressScale(1.1).pressOpacity(1)", ".pressScale(0.9).pressColor(.highlight)", ".glass(radius: 8).pressScale(0.9)"] {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { Rect()\(modifiers).onTap {}.id(\"view\") }"))
+            var found: Element?
+            runtime.root.forEachDescendant { if $0.style.id == "view" { found = $0 } }
+            let e = try XCTUnwrap(found, modifiers), layer = Layer()
+            e.renderObject = layer
+            let answer: LoomPressAnswer<Layer> = LoomPressFeedback.answer(to: e, pressed: true, recolored: LoomPressFeedback.recolors(e, byDefault: false),
+                                                                          hasDefaultFeedback: false, allowsScaling: true, host: nil)
+            var expected = (scales: false, dims: false), presses = PressScales()
+            switch answer {
+            case .none: break
+            case .scaleHost, .scale: expected.scales = true
+            case .dim: expected.dims = true
+            }
+            presses.begin(e, at: 0, reducesMotion: false)
+            XCTAssertEqual(presses.target != nil, expected.scales, modifiers)
+            let dimsWhereGlassCannotSwell = LoomGlassTouchPlan.target(e) != nil
+            XCTAssertEqual(PressScales.dims(e), expected.dims || dimsWhereGlassCannotSwell, modifiers)
+        }
+    }
+
+    func testControlsThatShowAPressThemselvesNeitherScaleNorDim() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state on = false
+        state level = 0.5
+        state tab = 0
+        state days = [1704067200.0, 1704153600.0]
+        state series = [["id": "a", "name": "A", "values": [1.0, 5.0]]]
+        state range = [0.0, 1.0]
+        state visible = ["a"]
+        VStack {
+            Toggle(on).pressScale(0.5)
+            Slider(level).pressScale(0.5)
+            StepSlider(value: level, steps: ["a", "b"]).pressScale(0.5)
+            Segments(titles: ["A", "B"], binding: $tab).pressScale(0.5)
+            Chart(type: .line, series: series, x: days, range: $range, visible: $visible).pressScale(0.5)
+            ChartPreview(type: .line, series: series, x: days, range: $range, visible: $visible).pressScale(0.5)
+            ChartLegend(series: series, visible: $visible).pressScale(0.5)
+            Rect().pressScale(0.5)
+        }
+        """))
+        var scaled: [NodeKind] = [], seen: Set<NodeKind> = []
+        runtime.root.forEachDescendant { e in
+            guard e.style.pressScale != 1 else { return }
+            var presses = PressScales()
+            presses.begin(e, at: 0, reducesMotion: false)
+            seen.insert(e.kind)
+            if presses.target != nil { scaled.append(e.kind) }
+            XCTAssertFalse(PressScales.dims(e), "\(e.kind)")
+        }
+        XCTAssertEqual(seen, [.toggle, .slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend, .rect])
+        XCTAssertEqual(scaled, [.rect])
+    }
+
     func testControlsAndFieldsDoNotDim() throws {
         for control in ["Toggle(value: true).onTap {}", "Slider(value: $level)", "StepSlider(value: 1, steps: [\"S\", \"M\", \"L\"]).onChange {}", "Segments(titles: [\"A\", \"B\"], binding: $step)", "TextField(\"Name\", text: $name)"] {
             let screen = try open("state level = 0.5\nstate step = 0\nstate name = \"\"\nZStack { \(control).frame(width: 160, height: 40) }.fillWidth().fillHeight()")

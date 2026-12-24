@@ -51,7 +51,8 @@ final class DocumentShaderTests: XCTestCase {
 
         mutating func bool(_ depth: Int) -> String {
             let test = "\(float(depth)) \(rng.pick(["<", "<=", ">", ">=", "==", "!="])) \(float(depth))"
-            switch rng.below(4) {
+            switch rng.below(5) {
+            case 4: return "(\(rng.pick(["any", "all"]))(\(vector(depth)) \(rng.pick(["<", ">=", "!="])) \(rng.pick(["v", "a"]))) || \(test))"
             case 0: return "(\(test) && \(int(depth)) > \(int(depth)))"
             case 1: return "(\(test) || !(\(int(depth)) == \(int(depth))))"
             default: return "(\(test))"
@@ -78,7 +79,7 @@ final class DocumentShaderTests: XCTestCase {
             case 3: return "list[\(int(1))] = \(float(1)); a += list[\(int(1))];"
             case 4: return "v = \(vector(2));"
             case 5: return "if \(bool(1)) { \(statement(depth - 1, loops: loops)) } else { \(statement(depth - 1, loops: loops)) }"
-            case 6: return "for (int k = 0; k < \(2 + rng.below(6)); k++) { a += float(k) * 0.1; \(statement(depth - 1, loops: true)) }"
+            case 6: return "for (int k = 0; k < \(rng.pick(["3", "7", "min(n, 6)", "5 && a < 3.0"])); k++) { a += float(k) * 0.1; \(statement(depth - 1, loops: true)) }"
             case 7: return loops ? "if \(bool(1)) { \(rng.pick(["break", "continue"])); }" : "n = \(int(2));"
             default: return "if \(bool(1)) { return half4(half3(saturate(v)), 1.0h); }"
             }
@@ -231,6 +232,23 @@ final class DocumentShaderTests: XCTestCase {
         XCTAssertEqual([color(90), color(110)], [blue, red])
     }
 
+    func testAnAppDocumentPacksAColorIntoOneArgument() throws {
+        let unpack = "half4(half3(float3(floor(u.args[0].x / 65536.0), floor(fmod(u.args[0].x, 65536.0) / 256.0), fmod(u.args[0].x, 256.0)) / 255.0), 1.0h)"
+        let bytes = try picture("""
+        shader packed \"""
+        LOOM_FILL(packed) { return \(unpack); }
+        \"""
+        shader painted \"""
+        LOOM_COLOR_EFFECT(painted) { return \(unpack); }
+        \"""
+        HStack(spacing: 0) {
+            MetalView("packed", 16728128).frame(width: 40, height: 40)
+            Rect().fill("#0000FF").frame(width: 40, height: 40).colorEffect("painted", 16728128)
+        }
+        """, CGSize(width: 80, height: 40))
+        for x in [20, 60] { XCTAssertEqual(Array(bytes[(40 * 160 + x * 2) * 4..<(40 * 160 + x * 2) * 4 + 4]), [255, 64, 64, 255], "\(x)") }
+    }
+
     func testABlockReplacesTheBuiltInShaderOfItsName() throws {
         let block = "shader gradient \"\"\"\nLOOM_FILL(gradient) { return half4(0.0h, 1.0h, 0.0h, 1.0h); }\n\"\"\"\n"
         let bytes = try picture(block + "MetalView(\"gradient\").frame(width: 100, height: 60)", CGSize(width: 100, height: 60))
@@ -242,6 +260,73 @@ final class DocumentShaderTests: XCTestCase {
         for side in [60, 200] {
             let bytes = try picture(block + "MetalView(\"plain\").frame(width: \(side), height: \(side))", CGSize(width: side, height: side))
             XCTAssertEqual(Array(bytes[(side * side * 2 + side) * 4..<(side * side * 2 + side) * 4 + 4]), [0, 255, 0, 255], "\(side) pt")
+        }
+    }
+
+    private static let plain = """
+    shader plain \"""
+    LOOM_FILL(plain) { return loom_color(u.args[0]); }
+    \"""
+    shader stamp \"""
+    LOOM_INSTANCE(stamp) { return loom_color(u.args[0]); }
+    \"""
+    shader middle \"""
+    LOOM_PLACE(middle) { return float4x4(float4(u.size * 0.5, u.size.x, 0), float4(1), float4(0), float4(1, 0, 0, 0)); }
+    \"""
+    shader cover \"""
+    LOOM_COLOR_EFFECT(cover) { return loom_color(u.args[0]); }
+    \"""
+
+    """
+
+    func testATranslucentColorIsMultipliedByItsOpacityOnce() throws {
+        let red = "\"#FF000080\"", side = 40
+        let views = [
+            "Rect().fill(\(red))",
+            "MetalView(\"plain\", \(red))",
+            "MetalView(\"stamp\", \(red), instances: 1, place: \"middle\")",
+            "Rect().fill(\"#0000FF\").colorEffect(\"cover\", \(red))",
+            "MetalView(\"plain\", \(red)).cornerRadius(8).clip()",
+            "MetalView(\"plain\", \(red)).rotation(90)"
+        ]
+        let width = views.count * side
+        let bytes = try picture(Self.plain + """
+        HStack(spacing: 0) {
+            \(views.map { "\($0).frame(width: \(side), height: \(side))" }.joined(separator: "\n    "))
+        }.fillWidth().fillHeight().background("#FFFFFF")
+        """, CGSize(width: width, height: side))
+        for (i, view) in views.enumerated() {
+            let at = (side * width * 2 + (i * side + side / 2) * 2) * 4
+            XCTAssertEqual(Array(bytes[at..<at + 4]), [255, 127, 127, 255], view)
+        }
+    }
+
+    func testAGlowOnlyMixesItsColorWithThePictureBelow() throws {
+        let light: [Int] = [255, 230, 153], size = CGSize(width: 60, height: 60)
+        let glow = "half4(half3(1.0, 0.902, 0.6), 1) * half(saturate(1 - length(PLACE - 0.5) * 2))"
+        let shaders = """
+        shader glow \"""
+        LOOM_FILL(glow) { return \(glow.replacingOccurrences(of: "PLACE", with: "position / u.size")); }
+        \"""
+        shader spark \"""
+        LOOM_INSTANCE(spark) { return \(glow.replacingOccurrences(of: "PLACE", with: "instance.uv")); }
+        \"""
+
+        """
+        func page(_ view: String) throws -> [UInt8] {
+            try picture(Self.plain + shaders + "ZStack { Rect().gradient(colors: [\"#1030A0\", \"#E05010\"], angle: 0).fillWidth().fillHeight()\n\(view) }", size)
+        }
+        let below = try page("")
+        for view in ["MetalView(\"glow\")", "MetalView(\"spark\", instances: 1, place: \"middle\")"] {
+            let shown = try page("\(view).frame(width: 60, height: 60)")
+            var outside = 0, changed = 0
+            for at in shown.indices where at % 4 < 3 {
+                let low = min(Int(below[at]), light[at % 4]), high = max(Int(below[at]), light[at % 4])
+                if !(low - 1...high + 1).contains(Int(shown[at])) { outside += 1 }
+                if shown[at] != below[at] { changed += 1 }
+            }
+            XCTAssertEqual(outside, 0, view)
+            XCTAssertGreaterThan(changed, 10_000, view)
         }
     }
 

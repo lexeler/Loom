@@ -2,16 +2,30 @@ import Foundation
 import LoomCore
 @_exported import enum LoomCore.ChartLegendChipLayout
 
-struct TooltipKey: Equatable {
+struct TooltipKey<Space: Equatable>: Equatable {
     let index: Int
     let pieSum: Double
     let type: ChartType
-    let zoomable: Bool
     let zoomed: Bool
     let options: ChartOptions
     let visibleMask: [Bool]
     let themeIdentity: Int
     let scale: CGFloat
+    let space: Space
+
+    func update<Image>(replacing previous: inout Self?, data: ChartData,
+                       draw: (ChartTooltip, CGFloat, Space) -> Image?, present: (Image?) -> Void) {
+        guard self != previous else { return }
+        guard let content = ChartHoverOverlay.tooltipText(data: data, type: type, options: options, visibleMask: visibleMask,
+                                                         zoomed: zoomed, index: index, pieSum: pieSum) else {
+            previous = self
+            present(nil)
+            return
+        }
+        let image = draw(content, scale, space)
+        previous = image == nil ? nil : self
+        present(image)
+    }
 }
 
 struct ChartPlotKey: Equatable {
