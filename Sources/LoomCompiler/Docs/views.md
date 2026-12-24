@@ -90,7 +90,7 @@ Give it a `.frame`. Each path is fitted by its own bounding box, so paths that m
 `Svg("icon.svg")`, `Svg("""<svg viewBox="0 0 24 24">…</svg>""")`
 
 A vector drawing compiled from SVG when the document compiles: inline text starting with `<`, or a file next to the `.loom` source (relative, no `..`). Its size is the SVG's `width`/`height`, else its `viewBox`; a frame with only a width or a height keeps the aspect ratio. `.color(.token)` is SVG `currentColor`, so icons follow the theme; `tint(.token)` recolours the whole drawing.
-The compiler appends shapes and clip paths to the drawing’s shared coordinate and command buffers. Paths, basic shapes, groups, `use`, transforms, gradients and clip paths are drawn; scripts, external references, `text`, filters, masks and animations are ignored with a warning. The full list and the limits are in the `metrics` topic, SVG support.
+The compiler appends shapes and clip paths to the drawing’s shared coordinate and command buffers. Paths, basic shapes, groups, `use`, transforms, gradients, patterns, clip paths and simple masks are drawn; scripts, external references, `text`, filters and animations are ignored with a warning. The full list and the limits are in the `metrics` topic, SVG support.
 
 ### MetalView
 

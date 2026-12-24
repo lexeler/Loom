@@ -40,28 +40,28 @@ extension SVGBuilder {
         defer { if grouped { closeGroup(group) } }
 
         let position = marked ? style.markerIndex : 2
-        if position == 0 { try drawMarkers(style.markers, on: shape, skipping: joins) }
+        if position == 0 { try drawMarkers(style, on: shape, skipping: joins) }
         if position == 1 || (style.strokeFirst && !node.fill.isNone && !node.stroke.isNone) {
             var stroke = node, fill = node
             stroke.fill = .none
             fill.stroke = .none
             let (first, last) = style.strokeFirst ? (stroke, fill) : (fill, stroke)
             if !first.fill.isNone || !first.stroke.isNone { try appendShape(first) }
-            if position == 1 { try drawMarkers(style.markers, on: shape, skipping: joins) }
+            if position == 1 { try drawMarkers(style, on: shape, skipping: joins) }
             if !last.fill.isNone || !last.stroke.isNone { try appendShape(last) }
         } else if !node.fill.isNone || !node.stroke.isNone || boxClipDepth > 0 {
             try appendShape(node)
         }
-        if marked && position >= 2 { try drawMarkers(style.markers, on: shape, skipping: joins) }
+        if marked && position >= 2 { try drawMarkers(style, on: shape, skipping: joins) }
     }
 
-    private mutating func drawMarkers(_ markers: SVGMarkers, on shape: VectorNode, skipping joins: Set<Int>) throws {
+    private mutating func drawMarkers(_ style: SVGStyle, on shape: VectorNode, skipping joins: Set<Int>) throws {
         guard c.verbs.count <= limits.maxPoints * 2 else { throw SVGError(message: "too many path points") }
-        let vertices = c.markerVertices(shape, skipping: joins)
+        let vertices = c.markerVertices(shape, skipping: joins), markers = style.markers
         var drawings: [ObjectIdentifier: SVGMarkerDrawing?] = [:]
         let previous = (markerContext, contextPaints)
         markerContext = shape
-        contextPaints = (.context(shape.fill), .context(shape.stroke))
+        contextPaints = (pattern(style.fill) == nil ? .context(shape.fill) : style.fill, .context(shape.stroke))
         defer { (markerContext, contextPaints) = previous }
         for (i, vertex) in vertices.enumerated() {
             if i == 0, let start = markers.start {
@@ -108,6 +108,7 @@ extension SVGBuilder {
         guard !expanding.contains(id) else { warn("a marker cycle is ignored"); return nil }
         guard useDepth < limits.maxUseDepth else { throw SVGError(message: "marker nested deeper than \(limits.maxUseDepth)") }
         let p = props(target)
+        if reference(p[.mask], kind: "mask") != nil { warn("a mask on a marker is ignored") }
         let width = p["markerWidth"].flatMap { length($0, axis: 0) } ?? 3
         let height = p["markerHeight"].flatMap { length($0, axis: 1) } ?? 3
         let scale = p["markerUnits"] == "userSpaceOnUse" ? 1 : CGFloat(markerContext?.strokeWidth ?? 1)
