@@ -89,8 +89,8 @@ impl Input {
         command.args([
             "-filter_complex",
             &format!(
-                "[0:v:0]{SCALED},format=rgba,split={copies}[wide][tall]{pictures};\
-                 [wide]crop=iw:1:0:0[row];[tall]crop=1:ih:0:0[column]"
+                "[0:v:0]{SCALED},split={copies}[wide][tall]{pictures};\
+                 [wide]crop=iw:1:0:0:exact=1[row];[tall]crop=1:ih:0:0:exact=1[column]"
             ),
         ]);
         command
@@ -477,8 +477,15 @@ mod tests {
     #[test]
     fn a_row_and_a_column_give_the_size() {
         let size = |info| dimensions(info).map(|size| (size.width, size.height));
-        assert_eq!(size("#dimensions 0: 512x1\n#dimensions 1: 1x100\n"), Some((512, 100)));
-        for bad in ["#dimensions 0: 512x1\n", "#dimensions 0: 512x100\n#dimensions 1: 1x100\n", "#dimensions 0: 0x1\n#dimensions 1: 1x9\n"] {
+        assert_eq!(
+            size("#dimensions 0: 512x1\n#dimensions 1: 1x100\n"),
+            Some((512, 100))
+        );
+        for bad in [
+            "#dimensions 0: 512x1\n",
+            "#dimensions 0: 512x100\n#dimensions 1: 1x100\n",
+            "#dimensions 0: 0x1\n#dimensions 1: 1x9\n",
+        ] {
             assert_eq!(size(bad), None, "{bad}");
         }
     }
@@ -670,6 +677,44 @@ mod tests {
                 out == whole[index * bytes..(index + 1) * bytes],
                 "{name} {index}"
             );
+        }
+    }
+
+    #[test]
+    fn opening_keeps_the_pictures_and_times_of_a_single_output() {
+        for (name, demuxer, decoder) in [
+            ("sample.mp4", "mov", "h264"),
+            ("sample.webm", "matroska", "libvpx-vp9"),
+            ("resized.webm", "matroska", "libvpx-vp9"),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let input = Input::new(&data, demuxer, decoder).unwrap();
+            let mut command = input.command(None, MAX_FRAMES);
+            command.args(["-f", "tee", "[f=framecrc]pipe:2|[f=rawvideo]pipe:1"]);
+            let (pixels, info) = process::run(
+                command,
+                |output| read_bounded(output, MAX_OUTPUT),
+                |info| read_bounded(info, MAX_INFO),
+            )
+            .unwrap();
+            let mut pixels = pixels.unwrap();
+            premultiply(&mut pixels);
+            let info = String::from_utf8(info).unwrap();
+            let times: Vec<u64> = info
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(|line| line.split(',').nth(2).unwrap().trim().parse().unwrap())
+                .collect();
+            let media = input.open().unwrap();
+            let size = format!("#dimensions 0: {}x{}", media.size.width, media.size.height);
+            assert!(info.lines().any(|line| line == size), "{name}");
+            assert_eq!(media.starts, times, "{name}");
+            assert_eq!(pixels.len(), times.len() * media.size.bytes, "{name}");
+            let mut out = vec![0; media.size.bytes];
+            for (&start, expected) in times.iter().zip(pixels.chunks(media.size.bytes)) {
+                media.render(start as f64 / SECOND as f64, &mut out).unwrap();
+                assert!(out == expected, "{name} {start}");
+            }
         }
     }
 
