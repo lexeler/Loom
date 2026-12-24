@@ -22,6 +22,85 @@ enum ChartTraces: ChartPathBuilder {
     static func rectangle(_ rect: CGRect) -> ChartTrace { .bars([rect]) }
 }
 
+struct ChartSteps {
+    static let move: UInt8 = 0, line: UInt8 = 1, close: UInt8 = 4
+    private(set) var verbs: [UInt8] = []
+    private(set) var points: [Float] = []
+
+    init(_ trace: ChartTrace, _ t: Affine) {
+        func add(_ verb: UInt8, _ x: CGFloat, _ y: CGFloat) {
+            let p = t.apply(Double(x), Double(y)), x = Float(p.x), y = Float(p.y)
+            verbs.append(verb)
+            points.append(x.isFinite ? x : 0)
+            points.append(y.isFinite ? y : 0)
+        }
+        switch trace {
+        case let .line(corners), let .polygon(corners):
+            verbs.reserveCapacity(corners.count + 1)
+            points.reserveCapacity(corners.count * 2)
+            for (i, p) in corners.enumerated() { add(i == 0 ? Self.move : Self.line, p.x, p.y) }
+            if case .polygon = trace { verbs.append(Self.close) }
+        case let .bars(rects):
+            verbs.reserveCapacity(rects.count * 5)
+            points.reserveCapacity(rects.count * 8)
+            for r in rects {
+                add(Self.move, r.minX, r.minY)
+                add(Self.line, r.maxX, r.minY)
+                add(Self.line, r.maxX, r.maxY)
+                add(Self.line, r.minX, r.maxY)
+                verbs.append(Self.close)
+            }
+        }
+    }
+
+    func send() {
+        #if os(Android)
+        var at = 0
+        for verb in verbs {
+            if verb == Self.close { loom_path_close(); continue }
+            (verb == Self.move ? loom_path_move : loom_path_line)(points[at], points[at + 1])
+            at += 2
+        }
+        #else
+        loom_path_trace_part(verbs, 0, verbs.count, points, 0, points.count, LoomPathPlace(a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0))
+        #endif
+    }
+}
+
+final class ChartOutline {
+    let trace: ChartTrace
+    let type: ChartType
+    let place: Affine
+    private(set) var kept: UInt64 = 0
+    private(set) lazy var top: CGFloat? = {
+        guard case let .polygon(points) = trace else { return nil }
+        return points.lazy.map(\.y).min()
+    }()
+
+    init(_ trace: ChartTrace, _ type: ChartType, at place: Affine) {
+        (self.trace, self.type, self.place) = (trace, type, place)
+    }
+
+    func draw(_ color: UInt32, _ paint: () -> Void) {
+        if kept == 0, loom_path_again(0, color) { return }
+        kept = TracedPath.draw(kept, color) {
+            ChartSteps(trace, place).send()
+            paint()
+        }
+    }
+}
+
+final class ChartOutlines {
+    private(set) var known: [Int: ChartOutline] = [:]
+
+    func outline(_ part: Int, _ trace: ChartTrace, _ type: ChartType, at place: Affine) -> ChartOutline {
+        if let made = known[part], made.type == type, made.place == place, made.trace == trace { return made }
+        let made = ChartOutline(trace, type, at: place)
+        known[part] = made
+        return made
+    }
+}
+
 struct ChartPlane {
     let data: ChartData
     let type: ChartType
@@ -85,7 +164,6 @@ struct ChartPlot {
             shapes = []
             return
         }
-        xTicks = ChartMath.horizontalTicks(x: data.x, plotWidth: area.width, sideInset: area.minX, xFormat: options.xFormat, stepInterval: data.stepInterval, range: viewport.range, type: type)
         shapes = data.isEmpty ? [] : plane.shapes(layout)
     }
 
@@ -123,6 +201,8 @@ final class ChartState {
     private var smallKey: ChartPreviewPlotKey<Bool>?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
+    private(set) var outlines = ChartOutlines()
+    private var labels = ChartXLabels()
     private var jumps = false
     private var stepped = 0.0
     private var leaving: (state: ChartState, fade: ChartFade)?
@@ -152,6 +232,7 @@ final class ChartState {
         if change.reveal { leave() }
         if change.changedData {
             _ = interaction.clearHover()
+            outlines = ChartOutlines()
             drag = nil
             drawn = nil
             smallKey = nil
@@ -209,7 +290,11 @@ final class ChartState {
         let key = ChartPlot.Key(size: size, scale: scale, type: shownType, range: shownRange, weights: motion.weights, left: motion.left, right: motion.right, mask: mask, options: options)
         if let drawn, drawn.key == key { return drawn.plot }
         if shownType == .pie { _ = interaction.cutPie() } else { interaction.dropPie() }
-        let plot = ChartPlot(interaction, scale: scale, size: size)
+        var plot = ChartPlot(interaction, scale: scale, size: size)
+        if shownType != .pie {
+            plot.xTicks = labels.ticks(x: data.x, plotWidth: plot.area.width, sideInset: plot.area.minX, xFormat: options.xFormat,
+                                       stepInterval: data.stepInterval, range: plot.plane.range, type: shownType)
+        }
         drawn = (key, plot)
         interaction.markRendered()
         return plot

@@ -20,6 +20,12 @@ struct Backdrop {
     let darken: Ink
     let tint: Ink
 
+    init(glass isDark: Bool, tint: Ink) {
+        (blur, saturation, brightness) = isDark ? (5.5, 1.12, 0) : (5.5, 1.19, 0.055)
+        (tone, darken, self.tint) = (isDark ? Ink(rgb: 0x606060, 0.4) : Ink(1, 1, 1, 0.365), .clear, tint)
+        (edge, fadesUp) = (nil, false)
+    }
+
     init?(_ value: Value, _ palette: Palette) {
         guard value != .null, value.asString != "glass" else { return nil }
         let fields = value.fields ?? [:]

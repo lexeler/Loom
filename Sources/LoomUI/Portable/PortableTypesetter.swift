@@ -74,7 +74,7 @@ extension LoomTypesetter {
             font = current
             var style = LoomClusterStyle(font: current, color: LoomCoreTextBackend.color(fields[LoomCoreTextBackend.colorKey]), kern: number(fields[.kern]),
                                          strikethrough: number(fields[.strikethroughStyle]) != 0, underline: number(fields[.underlineStyle]) != 0)
-            style.attachment = (fields[spacerKey] as? LoomTextSpacer)?.width
+            style.attachment = fields[spacerKey].map(number)
             runs.append(.init(source.substring(with: range), style: style))
         }
         return LoomClusterText(runs, shaper: LoomTextShapers.current)
@@ -104,7 +104,7 @@ extension LoomCoreTextBackend {
         mutating func apply(_ key: TextKey, font: LoomFont) {
             guard key.kern != 0 || key.strike || key.underline else { return }
             plain = false
-            if key.kern != 0 { fields[.kern] = key.kern }
+            if key.kern != 0 { fields[.kern] = Double(key.kern) }
             if key.strike, key.legacyStrike {
                 fields[LoomCoreTextBackend.legacyStrikeKey] = LoomLegacyStrike.cap(font)
             } else if key.strike {
@@ -166,10 +166,10 @@ extension LoomCoreTextBackend.Label {
 
     func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? { nil }
 
-    func matchesPrefix(of previous: Self, through end: Int) -> Bool {
-        guard end > 0, end < length, end < previous.length else { return false }
-        let prefix = NSRange(location: 0, length: end)
-        return storage.attributedSubstring(from: prefix).isEqual(to: previous.storage.attributedSubstring(from: prefix))
+    func matches(_ previous: Self, from start: Int, to end: Int) -> Bool {
+        guard start < end, end < length, end < previous.length else { return false }
+        let range = NSRange(location: start, length: end - start)
+        return storage.attributedSubstring(from: range).isEqual(to: previous.storage.attributedSubstring(from: range))
     }
 
     func collectInks(_ used: inout Set<Int>, limit: Int) {

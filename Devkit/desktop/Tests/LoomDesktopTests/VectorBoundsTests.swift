@@ -1,3 +1,4 @@
+import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
@@ -63,6 +64,46 @@ final class VectorBoundsTests: XCTestCase {
             let t = round % 3 == 0 ? Affine() : Affine(a: part(-3...3), b: part(-1...1), c: part(-1...1), d: part(-3...3), tx: part(-500...500), ty: part(-500...500))
             for moves in [false, true] {
                 XCTAssertEqual(content.pathBounds(node, at: t, moves: moves), reference(content, node, at: t, moves: moves), "\(content.verbs) \(content.points)")
+            }
+        }
+    }
+
+    func testAKnownPathKeepsTheBoxOfItsCurves() throws {
+        let images = try Images(icons: nil, media: nil)
+        let paths = ["M10 20C40 -20 80 90 60 30", "M0 0H40V25Z", "M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1", "M10 20C40 -20 80 90 60 31", "M0 0L10 0M90 40Q20 80 95 99M5 120"]
+        for data in paths + paths {
+            let content = try XCTUnwrap(Images.compilePath(data)?.content), node = try XCTUnwrap(content.nodes.first { !$0.group && $0.verbCount > 0 })
+            let shape = try XCTUnwrap(images.path(data))
+            XCTAssertEqual(shape.box, reference(content, node, at: Affine(), moves: true), data)
+            XCTAssertEqual(shape.content.points, content.points, data)
+            XCTAssertEqual([shape.node.verbStart, shape.node.verbCount, shape.node.pointStart], [node.verbStart, node.verbCount, node.pointStart], data)
+        }
+        for data in ["", "M", "circle"] { XCTAssertNil(images.path(data), data) }
+    }
+
+    func testAViewKeepsItsOutlineUntilThePathChanges() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state other = false
+        VStack { Path(other ? "M0 0H80V20Z" : "M10 20C40 -20 80 90 60 30").fill(other ? .red : .green).frame(width: 60, height: 40).id("shape") }
+        """))
+        _ = runtime.flush()
+        var found: Element?
+        runtime.root.forEachDescendant { if $0.style.id == "shape" { found = $0 } }
+        let view = try XCTUnwrap(found), size = CGSize(width: 60, height: 40)
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let painter = Painter(type: type, images: type.images, document: runtime.document)
+        for other in [false, true, false] {
+            runtime.set("other", .bool(other))
+            _ = runtime.flush()
+            let content = try XCTUnwrap(Images.compilePath(other ? "M0 0H80V20Z" : "M10 20C40 -20 80 90 60 30")?.content)
+            let box = try XCTUnwrap(content.box(XCTUnwrap(content.nodes.first { !$0.group && $0.verbCount > 0 })))
+            for _ in 0..<2 {
+                let (drawn, node, canvas) = try XCTUnwrap(painter.outline(view, Canvas(), CGRect(origin: .zero, size: size)))
+                XCTAssertEqual(drawn.points, content.points)
+                XCTAssertEqual(Int(node.verbCount), content.verbs.count)
+                let t = canvas.t, fitted = PathFrame.fit(box, in: size)
+                XCTAssertEqual([t.a, t.b, t.c, t.d, t.tx, t.ty], [fitted.a, fitted.b, fitted.c, fitted.d, fitted.tx, fitted.ty])
+                XCTAssertTrue(painter.look(view).outline === painter.images.path(view.style.pathData))
             }
         }
     }

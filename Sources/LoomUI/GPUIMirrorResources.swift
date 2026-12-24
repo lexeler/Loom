@@ -491,7 +491,7 @@ final class GPUIMirrorResources {
 
     private static func stored(_ image: CGImage) -> NSData? {
         guard isStored(image), let data = image.dataProvider?.data as NSData?, data.length == image.bytesPerRow * image.height else { return nil }
-        return data.mutableCopy() as? NSData
+        return GPUIDisplayImages.isFilled(image) ? data : data.mutableCopy() as? NSData
     }
 
     private static func convert(_ image: CGImage, resource: GPUIResource) -> GPUIImageUpload? {

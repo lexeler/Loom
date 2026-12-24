@@ -176,7 +176,7 @@ extension Renderer {
         let v = e.style.replicate
         guard let copies = LoomReplicas(v, limit: limits.replicas) else {
             if let r = l.surface?.replicator {
-                r.removeFromSuperlayer()
+                r.retireFromSuperlayer()
                 l.surface?.replicator = nil
                 l.surface?.hostChanged = true
             }
@@ -228,7 +228,7 @@ extension Renderer {
         let spriteKit = effectBudget == nil && LoomParticles.usesSpriteKit(e)
         guard (v != .null || e.kind == .particles) && !spriteKit else {
             if let em = l.surface?.emitter {
-                em.removeFromSuperlayer()
+                em.retireFromSuperlayer()
                 l.surface?.emitter = nil
             }
             return
@@ -238,7 +238,7 @@ extension Renderer {
             ? (LoomSurfaceValues.field(v, "stationary")?.isTruthy == true ? .stationary : .moving)
             : nil
         if let old = surface.emitter, (old as? LoomMediaDustLayer)?.mode != dustMode {
-            old.removeFromSuperlayer()
+            old.retireFromSuperlayer()
             surface.emitter = nil
         }
         if let dustMode {
@@ -412,9 +412,9 @@ extension Renderer {
                 LoomSurfaceValues.applySampling("", to: l)
                 if let hosted = l.hosted?.layer { LoomSurfaceValues.applySampling("", to: hosted) }
             }
-            s.replicator?.removeFromSuperlayer()
-            s.scene?.removeFromSuperlayer()
-            s.emitter?.removeFromSuperlayer()
+            s.replicator?.retireFromSuperlayer()
+            s.scene?.retireFromSuperlayer()
+            s.emitter?.retireFromSuperlayer()
             if let g = s.glass { recycleGlass(g) }
             if let h = s.hostedGlass { recycleHostedGlass(h) }
             if let m = s.metalGlass { recycleMetalGlass(m, from: l) }

@@ -594,6 +594,12 @@ extension CALayer {
         return nil
     }
 
+    package var hostGlass: (content: CALayer?, tint: CGColor?)? {
+        guard #available(macOS 26.0, *) else { return nil }
+        if let glass = delegate as? NSGlassEffectView { return (glass.contentView?.layer, glass.tintColor?.cgColor) }
+        return (delegate as? NSGlassEffectContainerView).map { ($0.contentView?.layer, nil) }
+    }
+
     package var hostWindowBackground: CGColor {
         var color = NSColor.windowBackgroundColor.cgColor
         if #available(macOS 11, *), let blur = delegate as? NSVisualEffectView {

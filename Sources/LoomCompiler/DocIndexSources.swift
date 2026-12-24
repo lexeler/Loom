@@ -35,7 +35,7 @@ extension LoomDocs {
         for line in LoomDocText.markdownLines(markdown) {
             if line.hasPrefix("```") { fence.toggle() }
             if !fence, let level = headingLevel(line) {
-                let heading = String(line.dropFirst(level + 1)).trimmingCharacters(in: .whitespaces)
+                let heading = LoomDocText.trimmed(String(line.dropFirst(level + 1)))
                 if level == 1 {
                     title = heading
                     blocks[0].lines.append(line)
@@ -52,7 +52,7 @@ extension LoomDocs {
         var out: [LoomDocSection] = []
         var used: Set<String> = []
         for block in blocks {
-            let text = block.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = LoomDocText.trimmed(block.lines.joined(separator: "\n"), newlines: true)
             guard text.count > (block.heading.isEmpty ? 0 : block.heading.count + 6) else { continue }
             let name = block.heading.isEmpty ? base : base + "/" + slug(block.heading.replacingOccurrences(of: "`", with: ""))
             var id = name
@@ -84,7 +84,7 @@ extension LoomDocs {
         func flushParagraph() {
             let size = paragraph.reduce(0) { $0 + $1.utf8.count + 1 }
             if used + size > maxBytes, !current.isEmpty {
-                chunks.append(current.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+                chunks.append(LoomDocText.trimmed(current.joined(separator: "\n"), newlines: true))
                 current = []
                 used = 0
             }
@@ -95,10 +95,10 @@ extension LoomDocs {
         for line in LoomDocText.markdownLines(text) {
             if line.hasPrefix("```") { fence.toggle() }
             paragraph.append(line)
-            if !fence, line.trimmingCharacters(in: .whitespaces).isEmpty { flushParagraph() }
+            if !fence, LoomDocText.trimmed(line).isEmpty { flushParagraph() }
         }
         flushParagraph()
-        if !current.isEmpty { chunks.append(current.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)) }
+        if !current.isEmpty { chunks.append(LoomDocText.trimmed(current.joined(separator: "\n"), newlines: true)) }
         return chunks.flatMap { chunk -> [String] in
             guard chunk.utf8.count > maxBytes * 2 else { return [chunk] }
             return LoomDocIndex.pages(chunk, limit: maxBytes)

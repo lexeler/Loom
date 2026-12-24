@@ -16,6 +16,8 @@ enum GlassSetting {
     static var wanted: GlassBackend { requested ?? environment ?? .gpui }
     static var active: GlassBackend { wanted == .gpui && !reducesTransparency && supported() ? .gpui : .flat }
 
+    static var frosts: Bool { wanted == .gpui && !reducesTransparency && !supported() }
+
     static var summary: String {
         guard wanted != active else { return "glass: \(active.rawValue)" }
         let reason = reducesTransparency ? "the system reduces transparency" : "this renderer has no effects for \(wanted.rawValue)"

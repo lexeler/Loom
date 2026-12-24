@@ -72,6 +72,26 @@ final class SwipeTests: XCTestCase {
 
     private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
 
+    #if os(Linux) || os(Windows)
+    func testAHostSeesClosesAndForbidsAnOpenRow() throws {
+        let screen = try list()
+        XCTAssertFalse(screen.holdsSwipedRow)
+        swipe(screen, by: -160)
+        XCTAssertTrue(screen.holdsSwipedRow && left(screen) == 0 && edge(screen) < 299)
+        screen.closeSwipedRow()
+        pass(screen, 2)
+        XCTAssertFalse(screen.holdsSwipedRow)
+        XCTAssertEqual(edge(screen), 299)
+        var asked: [CGFloat] = []
+        screen.allowsSwipe = { asked.append($0); return $0 > 0 }
+        swipe(screen, by: -160, lift: false)
+        XCTAssertFalse(screen.holdsSwipedRow)
+        swipe(screen, by: 160)
+        XCTAssertTrue(screen.holdsSwipedRow)
+        XCTAssertEqual(Set(asked), [-1, 1])
+    }
+    #endif
+
     func testTheWheelFindsTheScrollViewUncoveredWhenASwipeClosesImmediately() throws {
         let screen = try open("""
         VStack(spacing: 0) {
@@ -382,6 +402,59 @@ final class SwipeTests: XCTestCase {
             swipe(screen, by: -60)
             XCTAssertEqual(events, ["page \(first)", "page \(-first)"])
         }
+    }
+
+    func testANewTouchReleasesThePreviousAxisLockBeforeTheFirstDelta() throws {
+        let screen = try open("""
+        ScrollView {
+            Rect().frame(width: 300, height: 600).onSwipe { emit("page", direction) }
+        }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.scroll(p, dx: 0, dy: -30, precise: true)
+        XCTAssertEqual(screen.scrollRouter.lockedAxis, .vertical)
+
+        now += 0.01
+        screen.cancelScroll()
+        screen.scroll(p, dx: -120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page 1"])
+    }
+
+    func testANewTouchDiscardsTheUnfinishedSwipeBeforeStartingAnother() throws {
+        let screen = try open("""
+        Rect().frame(width: 300, height: 200).onSwipe { emit("page", direction) }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.scroll(p, dx: -120, dy: 0, precise: true)
+        XCTAssertTrue(events.isEmpty)
+
+        now += 0.01
+        screen.cancelScroll()
+        screen.scroll(p, dx: 120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page -1"])
+    }
+
+    func testMomentumAfterLiftDoesNotSwipeButTheNextTouchDoes() throws {
+        let screen = try open("""
+        Rect().frame(width: 300, height: 200).onSwipe { emit("page", direction) }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.cancelScroll()
+        screen.scroll(p, dx: -120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page 1"])
+
+        now += 0.01
+        XCTAssertFalse(screen.glide(p, dx: -120, dy: 0))
+        XCTAssertEqual(events, ["page 1"])
+
+        now += 0.01
+        screen.cancelScroll()
+        screen.scroll(p, dx: 120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page 1", "page -1"])
     }
 
     func testACancelledSwipeLetsTheNextGestureScrollImmediately() throws {

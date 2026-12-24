@@ -49,3 +49,23 @@ struct SpellingRelations: Sendable {
         }
     }
 }
+
+struct SpellingIgnored: Sendable {
+    private var letters: [Bool] = []
+
+    init(_ list: [UInt16] = []) {
+        guard !list.isEmpty else { return }
+        letters = Array(repeating: false, count: 1 << 16)
+        for letter in list { letters[Int(letter)] = true }
+    }
+
+    func remove(from word: inout [UInt16]) {
+        guard !letters.isEmpty else { return }
+        var end = 0
+        for at in word.indices where !letters[Int(word[at])] {
+            if end < at { word[end] = word[at] }
+            end += 1
+        }
+        if end < word.count { word.removeLast(word.count - end) }
+    }
+}

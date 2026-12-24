@@ -90,7 +90,7 @@ public final class LoomSpellingChecker {
     private func isListed(_ word: String) -> Bool {
         if ignored.contains(word) || learned.contains(word) { return true }
         guard !learned.isEmpty else { return false }
-        let letters = SpellingLetters(turkic: false), units = Array(word.utf16)
+        let letters = SpellingLetters.usual, units = Array(word.utf16)
         return letters.shape(units) == .title && learned.contains(String(decoding: letters.untitled(units), as: UTF16.self))
     }
 }

@@ -128,7 +128,43 @@ public enum LoomText {
 
     static func upper(_ value: Value) -> Value {
         guard case let .string(text) = value else { return VM.string(value.text.uppercased()) }
-        return keeps(text, from: 97) ? same(value, text) : VM.string(text.uppercased())
+        if keeps(text, from: 97) { return same(value, text) }
+        return VM.string(isKnownASCII(text) ? text.uppercased() : upperScripts(text) ?? text.uppercased())
+    }
+
+    static func upperScripts(_ text: String) -> String? {
+        var bytes = Array(text.utf8)
+        var i = 0
+        while i < bytes.count {
+            let lead = bytes[i]
+            if lead < 0x80 {
+                if lead &- 97 < 26 { bytes[i] = lead - 32 }
+                i += 1
+                continue
+            }
+            let next = bytes[i + 1]
+            switch lead {
+            case 0xC2 where next != 0xB5, 0xD8 ... 0xDB:
+                i += 2
+            case 0xC3 where next != 0x9F && next != 0xBF:
+                if next >= 0xA0, next != 0xB7 { bytes[i + 1] = next - 0x20 }
+                i += 2
+            case 0xD0:
+                if next >= 0xB0 { bytes[i + 1] = next - 0x20 }
+                i += 2
+            case 0xD1 where next < 0xA0:
+                bytes[i] = 0xD0
+                bytes[i + 1] = next < 0x90 ? next + 0x20 : next - 0x10
+                i += 2
+            case 0xE2, 0xE3 ... 0xE9, 0xEF, 0xF0:
+                let width = unchangedWidth(lead, next)
+                guard width > 0 else { return nil }
+                i += width
+            default:
+                return nil
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     @inline(__always)
@@ -186,7 +222,14 @@ public enum LoomText {
         return true
     }
 
-    static func identical(_ a: String, _ b: String) -> Bool {
+    private static func isKnownASCII(_ text: String) -> Bool {
+        #if compiler(>=6.3)
+        if #available(macOS 26, *) { return text.utf8Span.isKnownASCII }
+        #endif
+        return isASCII(text)
+    }
+
+    package static func identical(_ a: String, _ b: String) -> Bool {
         guard a.utf8.count == b.utf8.count else { return false }
         if #available(macOS 26, *) { return identical(a.utf8.span, b.utf8.span) }
         return a.utf8.elementsEqual(b.utf8)
@@ -296,6 +339,54 @@ public enum LoomText {
     @available(macOS 26, *)
     static func isBoundary(_ bytes: Span<UInt8>, after i: Int) -> Bool {
         i == bytes.count || bytes[i] < 0x80 || startsUnjoined(bytes[i])
+    }
+
+    @available(macOS 26, *)
+    static func literalMatches(of part: String, in text: String) -> [Int]? {
+        literalMatches(part.utf8.span, text.utf8.span, text)
+    }
+
+    @available(macOS 26, *)
+    private static func literalMatches(_ needle: Span<UInt8>, _ bytes: Span<UInt8>, _ text: String) -> [Int]? {
+        let length = needle.count
+        let isPrintable: (UInt8) -> Bool = { (32 ... 126).contains($0) }
+        guard length > 0, isPrintable(needle[0]) || startsUnjoined(needle[0]),
+              isPrintable(needle[length - 1]) || length > 1 && startsUnjoined(needle[length - 2]) else { return nil }
+        var matches: [Int] = []
+        var start = 0
+        while let at = find(bytes, needle, from: start) {
+            guard isBoundary(bytes, before: at) && isBoundary(bytes, after: at + length)
+                    || wholeMatch(in: text, at: text.utf8.index(text.startIndex, offsetBy: at), length: length) else { return nil }
+            matches.append(at)
+            start = at + length
+        }
+        return matches
+    }
+
+    @available(macOS 26, *)
+    static func words(_ text: String) -> [Value]? { words(text.utf8.span, text) }
+
+    @available(macOS 26, *)
+    private static func words(_ bytes: Span<UInt8>, _ text: String) -> [Value]? {
+        var words: [Value] = []
+        var start = 0
+        func add(_ end: Int) {
+            guard end > start else { return }
+            let from = text.utf8.index(text.startIndex, offsetBy: start)
+            words.append(.string(String(text[from ..< text.utf8.index(from, offsetBy: end - start)])))
+        }
+        for i in bytes.indices {
+            let byte = bytes[i]
+            if byte < 0x80 {
+                guard space(byte) else { continue }
+                add(i)
+                start = i + 1
+            } else if byte >= 0xC0 {
+                guard startsUnjoined(byte), byte != 0xC2 || bytes[i + 1] != 0x85 && bytes[i + 1] != 0xA0 else { return nil }
+            }
+        }
+        add(bytes.count)
+        return words
     }
 
     static func startsUnjoined(_ lead: UInt8) -> Bool { (0xC2 ... 0xCB).contains(lead) || lead == 0xD0 || lead == 0xD1 }
@@ -440,17 +531,51 @@ public enum LoomText {
         let bytes = text.utf8
         guard let first = bytes.first, let last = bytes.last else { return value }
         if first > 32, first < 0x7F, last > 32, last < 0x7F { return same(value, text) }
-        guard isASCII(text) else { return VM.string(whitespaceTrimmed(text)) }
-        var lo = bytes.startIndex
-        var hi = bytes.endIndex
-        while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
-        while hi != lo {
-            let before = bytes.index(before: hi)
-            guard space(bytes[before]) else { break }
-            hi = before
+        if isASCII(text) {
+            var lo = bytes.startIndex
+            var hi = bytes.endIndex
+            while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
+            while hi != lo {
+                let before = bytes.index(before: hi)
+                guard space(bytes[before]) else { break }
+                hi = before
+            }
+            if lo == bytes.startIndex, hi == bytes.endIndex { return same(value, text) }
+            return VM.string(String(text[lo..<hi]))
         }
-        if lo == bytes.startIndex, hi == bytes.endIndex { return same(value, text) }
+        let scalars = text.unicodeScalars
+        var lo = scalars.startIndex
+        var hi = scalars.endIndex
+        guard let start = scalars.first else { return same(value, text) }
+        if whitespaceScalar(start.value) {
+            while lo < hi, whitespaceScalar(scalars[lo].value) {
+                var end = scalars.index(after: lo)
+                while end < hi, joins(scalars[scalars.index(before: end)], scalars[end]) { end = scalars.index(after: end) }
+                lo = end
+            }
+        }
+        while hi > lo {
+            var begin = scalars.index(before: hi)
+            while begin > lo, joins(scalars[scalars.index(before: begin)], scalars[begin]) { begin = scalars.index(before: begin) }
+            guard whitespaceScalar(scalars[begin].value) else { break }
+            hi = begin
+        }
+        if lo == scalars.startIndex, hi == scalars.endIndex { return same(value, text) }
+        if hi < lo { hi = lo }
         return VM.string(String(text[lo..<hi]))
+    }
+
+    private static func whitespaceScalar(_ value: UInt32) -> Bool {
+        (value >= 9 && value <= 13) || value == 32 || value == 0x85 || value == 0xA0 || value == 0x1680 || (value >= 0x2000 && value <= 0x200A) || value == 0x2028 || value == 0x2029 || value == 0x202F || value == 0x205F || value == 0x3000
+    }
+
+    @inline(__always)
+    private static func joins(_ first: Unicode.Scalar, _ second: Unicode.Scalar) -> Bool {
+        if first.value < 0x80, second.value < 0x80 { return first.value == 13 && second.value == 10 }
+        var text = ""
+        text.unicodeScalars.append(first)
+        text.unicodeScalars.append(second)
+        return text.count == 1
     }
 }
 

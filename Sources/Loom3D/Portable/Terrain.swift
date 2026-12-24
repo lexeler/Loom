@@ -182,10 +182,9 @@ struct TerrainGrid {
         samples!.heights[z * (width + 1) + x]
     }
 
-    func sample(_ x: Int, _ z: Int) -> Float {
-        let h = raw(x, z)
-        return blocks ? (h / step).rounded() * step : h
-    }
+    func elevation(_ h: Float) -> Float { blocks ? (h / step).rounded() * step : h }
+
+    func sample(_ x: Int, _ z: Int) -> Float { elevation(raw(x, z)) }
 
     func point(_ x: Int, _ h: Float, _ z: Int) -> F3 {
         F3(originX + Float(x) * cell, h, originZ + Float(z) * cell)
@@ -194,15 +193,11 @@ struct TerrainGrid {
     func color(_ h: Float, up: Float) -> UInt32 {
         var rgb = stops.first?.rgb ?? F3(repeating: 1)
         if let first = stops.first, h > first.height {
-            var prev = first
-            for stop in stops.dropFirst() {
-                if h <= stop.height {
-                    rgb = prev.rgb + (stop.rgb - prev.rgb) * ((h - prev.height) / (stop.height - prev.height))
-                    break
-                }
-                prev = stop
-                rgb = stop.rgb
-            }
+            var next = 1
+            while next < stops.count && h > stops[next].height { next += 1 }
+            let below = stops[next - 1]
+            rgb = below.rgb
+            if next < stops.count { rgb += (stops[next].rgb - below.rgb) * ((h - below.height) / (stops[next].height - below.height)) }
         }
         if let steep { rgb += (steep - rgb) * Self.ease(max(0, min(1, (1 - up) * 2))) }
         let bytes = simd_clamp(rgb, .zero, F3(repeating: 1)) * Float(255) + F3(repeating: 0.5)
@@ -268,7 +263,7 @@ struct TerrainGrid {
                 for i in xs {
                     let index = j * (width + 1) + i
                     let old = samples.heights[index]
-                    let world = transform * F4(point(i, blocks ? (old / step).rounded() * step : old, j), 1)
+                    let world = transform * F4(point(i, elevation(old), j), 1)
                     let distance = simd_length(SIMD2(world.x - x, world.z - z)) / radius
                     guard distance < 1 else { continue }
                     let h = max(-1024, min(1024, old + (amount / scaleY) * Self.ease(1 - distance)))

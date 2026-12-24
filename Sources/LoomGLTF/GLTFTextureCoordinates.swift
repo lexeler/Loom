@@ -1,13 +1,19 @@
 import Foundation
 
-struct GLTFTextureCoordinates {
-    private let attribute: String
+struct GLTFTextureCoordinates: Equatable {
+    static let plain = Self(attribute: "TEXCOORD_0", offset: .zero, uAxis: SIMD2(1, 0), vAxis: SIMD2(0, 1))
+
+    let attribute: String
     private let offset: SIMD2<Double>
     private let uAxis: SIMD2<Double>
     private let vAxis: SIMD2<Double>
 
-    init?(info: JObject, material: Int) throws {
-        let what = "material \(material) baseColorTexture"
+    private init(attribute: String, offset: SIMD2<Double>, uAxis: SIMD2<Double>, vAxis: SIMD2<Double>) {
+        (self.attribute, self.offset, self.uAxis, self.vAxis) = (attribute, offset, uAxis, vAxis)
+    }
+
+    init?(info: JObject, material: Int, texture: String = "baseColorTexture") throws {
+        let what = "material \(material) \(texture)"
         guard let extensions = J.object(info["extensions"] ?? JObject()) else { throw GLTFError.malformed("\(what) extensions is invalid") }
         let raw = extensions["KHR_texture_transform"]
         guard raw != nil || info["texCoord"] != nil else { return nil }

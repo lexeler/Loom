@@ -61,9 +61,7 @@ final class ShownContent {
                 let origin = LoomContentTransition.origin(leaving: old.frame, for: shown.frame)
                 let shift = CGPoint(x: origin.x - shown.frame.minX, y: origin.y - shown.frame.minY)
                 let curve = s.animation > 0 ? s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0) : nil
-                var styles: [Span] = []
-                if let from = type.letters(old.placed, styles: &styles), let to = type.letters(next, styles: &styles),
-                   let letters = LoomTextMorph(from: from, to: to, sameInk: old.placed.content.tint == next.content.tint, shift: shift, curve: curve, interrupting: running, at: time) {
+                if let letters = type.morph(from: old.placed, to: next, shift: shift, curve: curve, interrupting: running, at: time) {
                     (swap, morph) = (nil, (letters, old.placed))
                     return true
                 }

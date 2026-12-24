@@ -35,4 +35,17 @@ final class SVGSwitchTests: XCTestCase {
         XCTAssertEqual(try compile("<switch><g requiredExtensions='x'>\(red)</g></switch>").fills, [])
         XCTAssertEqual(try compile("<switch/>").fills, [])
     }
+
+    func testSystemLanguageIsEnglish() throws {
+        let named = "<rect width='4' height='4' fill='#f00' systemLanguage="
+        for (languages, isDrawn) in [("en", true), ("en-US", true), ("EN-gb", true), ("ru, en", true), ("ru,\n en-US ,de", true), ("ru-RU", false), ("eng", false), ("", false)] {
+            let first: VectorPaint = isDrawn ? .color(0xff00_00ff) : .color(0x0000_ffff)
+            XCTAssertEqual(try compile("<switch>\(named)'\(languages)'/>\(blue)\(red)</switch>").fills, [first], languages)
+            XCTAssertEqual(try compile("\(named)'\(languages)'/>").fills.count, isDrawn ? 1 : 0, languages)
+        }
+        XCTAssertEqual(try compile("<g systemLanguage='ru'>\(red)</g><defs systemLanguage='ru'><g id='a'>\(blue)</g></defs><use href='#a'/>").fills, [.color(0x0000_ffff)])
+        let clip = "<clipPath id='c'><rect width='1' height='1' systemLanguage='ru'/><rect width='2' height='2'/></clipPath><rect width='4' height='4' clip-path='url(#c)'/>"
+        XCTAssertEqual(try LoomSVG.compile("<svg viewBox='0 0 10 10'>\(clip)</svg>").vector.content.clipNodes.count, 1)
+        XCTAssertEqual(try LoomSVG.compile("<svg viewBox='0 0 10 10' systemLanguage='ru'>\(red)</svg>").vector.content.nodes.count, 0)
+    }
 }

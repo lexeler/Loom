@@ -127,6 +127,46 @@ final class ScenePhysicsTests: XCTestCase {
         }
     }
 
+    func testAClickSendsTheCharacterToThePointWithTheCameraBehindIt() throws {
+        let screen = try open("""
+        import g3d
+        state path = 0
+        on arrive3d(id) { emit("arrived", id) }
+        VStack(spacing: 0) {
+            Scene3D(camera: .follow("hero", offset: [0, 6, 10], deadZone: [2, 0, 2], shake: 0.4), shadows: false) {
+                Mesh(.plane).size([30, 1, 30]).navmesh().body3d(.static)
+                Mesh(.cylinder).position([0, 1, 0]).body3d(.character).id("hero")
+            }.frame(width: 96, height: 76).onAppear { path = count(g3d.navPath(0, 0, 0, 8, 0, -8) ?? []) }
+            Rect().fill("#ffffff").frame(width: 96, height: 20).onTap { g3d.navigate("hero", 8, 0, -8); g3d.cameraShake(0.6) }
+        }
+        """)
+        var arrivals: [String] = []
+        screen.emitted = { name, args in
+            arrivals.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        let scenes = try XCTUnwrap(screen.scenes)
+        func play(_ seconds: Int) {
+            let start = screen.clock.advanced
+            for step in 1...(60 * 240) where step <= 60 * seconds || scenes.isRunning {
+                screen.clock.advance(to: start + Double(step) / 60)
+                screen.frame(screen.size, scale: 1, time: screen.clock.advanced)
+            }
+        }
+        XCTAssertEqual(screen.runtime.value(of: "path"), .int(2))
+        play(2)
+        XCTAssertFalse(scenes.isRunning)
+        let resting = try XCTUnwrap(scenes.picture(0)).pixels
+        screen.down(CGPoint(x: 48, y: 86), button: 0, clicks: 1, modifiers: 0)
+        screen.up(CGPoint(x: 48, y: 86), button: 0, clicks: 1, modifiers: 0)
+        screen.frame(screen.size, scale: 1, time: screen.clock.advanced)
+        XCTAssertTrue(scenes.isRunning)
+        play(8)
+        XCTAssertEqual(arrivals, ["arrived hero"])
+        XCTAssertFalse(scenes.isRunning)
+        XCTAssertFalse(try XCTUnwrap(scenes.picture(0)).pixels == resting)
+    }
+
     func testSpaceThrowsAPebbleInPebbleMill() throws {
         prepareDesktopText()
         let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }

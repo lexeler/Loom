@@ -53,9 +53,9 @@ public struct GlassProgramSegmented {
         platter.elements[0].cornerRadius = Double(pr.height) / 2
         platter.renderOptions.targetGamma = gamma
         let edge = MetalGlassRecipe.edgeHighlight(scale: scale)
-        platter.inputs.numbers["KeyFillHighlightHeight"] = edge
-        platter.inputs.numbers["KeyFillHighlightEffectOffset"] = -edge
-        if scale > 2 { platter.inputs.numbers["KeyFillHighlightColorBias"] = (platter.inputs.numbers["KeyFillHighlightColorBias"] ?? 0) * 1.2 }
+        platter.inputs.numbers[.keyFillHighlightHeight] = edge
+        platter.inputs.numbers[.keyFillHighlightEffectOffset] = -edge
+        if scale > 2 { platter.inputs.numbers[.keyFillHighlightColorBias] = (platter.inputs.numbers[.keyFillHighlightColorBias] ?? 0) * 1.2 }
         var fixed = platter
         let rest = CGRect(origin: origin, size: size)
         fixed.elements[0].frame = [Double(rest.minX), Double(rest.minY), Double(rest.width), Double(rest.height)]

@@ -65,6 +65,13 @@ public struct LoomLineGrid: Equatable {
         fixedBaseline = (fixedHeight - (ascent + descent)) / 2 + ascent
     }
 
+    public init(_ line: LoomFieldLine) {
+        lineHeight = line.advance
+        spacing = 0
+        lift = 0
+        fixedBaseline = line.baseline
+    }
+
     public var advance: CGFloat { lineHeight + spacing }
 
     public func baseline(_ line: Int) -> CGFloat {
@@ -77,6 +84,7 @@ public struct LoomLineGrid: Equatable {
 public struct LoomTextFlow<Line: LoomFlowLine> {
     public private(set) var lines: [Line] = []
     public private(set) var origins: [CGPoint] = []
+    public private(set) var widths: [CGFloat] = []
     public private(set) var truncated = false
     public private(set) var truncationSource: Line?
     public private(set) var start = 0
@@ -94,8 +102,8 @@ public struct LoomTextFlow<Line: LoomFlowLine> {
         CGSize(width: ceil(widest), height: lines.isEmpty ? grid.advance : height)
     }
 
-    public mutating func reuse(_ known: ArraySlice<Line>, next: Int) {
-        for line in known { append(line, indent: 0) }
+    public mutating func reuse(_ known: ArraySlice<Line>, widths: [CGFloat], next: Int) {
+        for line in known.indices { append(known[line], lineWidth: widths[line], indent: 0) }
         start = next
     }
 
@@ -133,7 +141,12 @@ public struct LoomTextFlow<Line: LoomFlowLine> {
     }
 
     private mutating func append(_ line: Line, indent: CGFloat) {
-        widest = max(widest, min(width, min(width, line.flowWidth) + indent))
+        append(line, lineWidth: line.flowWidth, indent: indent)
+    }
+
+    private mutating func append(_ line: Line, lineWidth: CGFloat, indent: CGFloat) {
+        widest = max(widest, min(width, min(width, lineWidth) + indent))
+        widths.append(lineWidth)
         origins.append(CGPoint(x: indent, y: grid.baseline(lines.count)))
         lines.append(line)
         height += grid.advance

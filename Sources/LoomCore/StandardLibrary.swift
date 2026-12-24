@@ -104,6 +104,18 @@ extension VM {
             }
             var parts: [Value] = []
             var start = text.startIndex
+            if #available(macOS 26, *), let matches = LoomText.literalMatches(of: separator, in: text) {
+                guard matches.count < collectionLimit else { return .null }
+                guard !matches.isEmpty else { return .list([first]) }
+                parts.reserveCapacity(matches.count + 1)
+                for offset in matches {
+                    let match = text.utf8.index(text.startIndex, offsetBy: offset)
+                    parts.append(.string(String(text[start..<match])))
+                    start = text.utf8.index(match, offsetBy: separator.utf8.count)
+                }
+                parts.append(.string(String(text[start...])))
+                return .list(parts)
+            }
             while let match = text.range(of: separator, options: .literal, range: start..<text.endIndex) {
                 guard parts.count < collectionLimit - 1 else { return .null }
                 parts.append(.string(String(text[start..<match.lowerBound])))
@@ -114,11 +126,14 @@ extension VM {
         case .replace:
             guard let text = first.asString, let needle = second.asString, let replacement = args.count == 3 ? args[2].asString : nil,
                   text.utf8.count <= stringLimit, needle.utf8.count <= stringLimit, replacement.utf8.count <= stringLimit else { return .null }
-            guard !needle.isEmpty, let firstMatch = text.range(of: needle, options: .literal) else { return first }
             if text.utf8.count >= 128, needle.utf8.count == 1, let delimiter = needle.utf8.first,
-               (32...126).contains(delimiter), let result = replaceASCII(text, delimiter: delimiter, replacement: replacement) {
+               (32...126).contains(delimiter), let result = replaceASCII(first, text, delimiter: delimiter, replacement: replacement) {
                 return result
             }
+            if #available(macOS 26, *), let matches = LoomText.literalMatches(of: needle, in: text) {
+                return replace(matches, of: needle, in: text, with: replacement) ?? first
+            }
+            guard !needle.isEmpty, let firstMatch = text.range(of: needle, options: .literal) else { return first }
             var out = ""
             var size = 0
             var start = text.startIndex
@@ -143,9 +158,7 @@ extension VM {
             guard let template = first.asString, let result = fill(template, args.dropFirst().map(\.text)) else { return .null }
             return .string(result)
         case .clamp:
-            guard args.count == 3, let low = compare(first, second), let high = compare(first, args[2]),
-                  let bounds = compare(second, args[2]), bounds <= 0 else { return .null }
-            return low < 0 ? second : high > 0 ? args[2] : first
+            return args.count == 3 ? clamp(first, second, args[2]) : .null
         case .regexMatches:
             guard let text = first.asString, let pattern = second.asString,
                   let result = LoomRegex.matches(text, pattern: pattern, cache: (env as? HostEnvironment)?.regexPrograms) else { return .null }
@@ -243,7 +256,7 @@ extension VM {
             let fieldLimit = 256
             if args.count == 2, case let .record(base) = first, case let .record(patch) = second,
                base.count <= fieldLimit {
-                if base.shape === patch.shape { return admitted(second) }
+                if base.shape.hasSameKeys(as: patch.shape) { return admitted(second) }
                 if patch.count == 1, let index = base.shape.index(of: patch.shape.keys[0]) {
                     var values = base.values
                     values[index] = patch.values[0]
@@ -263,19 +276,23 @@ extension VM {
                     }
                 }
             }
-            var merged: [String: Value] = [:]
+            var keys: [String] = []
+            var values: [Value] = []
+            var room = 0
+            for case let .record(r) in args { room += r.count }
+            keys.reserveCapacity(min(room, fieldLimit))
+            values.reserveCapacity(min(room, fieldLimit))
             for arg in args {
                 switch arg {
                 case .null: continue
                 case let .record(r):
-                    for (k, v) in r {
-                        guard merged[k] != nil || merged.count < fieldLimit else { return .null }
-                        merged[k] = v
-                    }
+                    guard r.count <= fieldLimit else { return .null }
+                    r.merge(into: &keys, &values)
+                    guard keys.count <= fieldLimit else { return .null }
                 default: return .null
                 }
             }
-            return admitted(.record(merged))
+            return admitted(.record(LoomRecord(shape: LoomShape.of(sorted: keys), values: values)))
         case .sha256, .uuid:
             guard let text = first.asString, text.utf8.count <= stringLimit else { return .null }
             var digest = sha256(text)
@@ -381,13 +398,31 @@ extension VM {
         }
     }
 
-    private static func replaceASCII(_ text: String, delimiter: UInt8, replacement: String) -> Value? {
+    private static func replace(_ matches: [Int], of needle: String, in text: String, with replacement: String) -> Value? {
+        guard !matches.isEmpty else { return nil }
+        let size = text.utf8.count + matches.count * (replacement.utf8.count - needle.utf8.count)
+        guard size <= stringLimit else { return .null }
+        var out = ""
+        out.reserveCapacity(size)
+        var start = text.startIndex
+        for offset in matches {
+            let match = text.utf8.index(text.startIndex, offsetBy: offset)
+            out.append(contentsOf: text[start..<match])
+            out.append(replacement)
+            start = text.utf8.index(match, offsetBy: needle.utf8.count)
+        }
+        out.append(contentsOf: text[start...])
+        return .string(out)
+    }
+
+    private static func replaceASCII(_ value: Value, _ text: String, delimiter: UInt8, replacement: String) -> Value? {
         let input = text.utf8
         var matches = 0
         for byte in input {
             guard byte < 128 else { return nil }
             if byte == delimiter { matches += 1 }
         }
+        guard matches > 0 else { return value }
         let kept = input.count - matches
         let inserted = replacement.utf8.count
         guard inserted == 0 || matches <= (stringLimit - kept) / inserted else { return .null }

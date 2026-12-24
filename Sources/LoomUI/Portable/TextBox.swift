@@ -144,6 +144,9 @@ final class TextBox {
             box.backgrounds.append(LoomSpanBackground(run, range: run.range, color: color, ascent: font.lineAscent, descent: font.lineDescent))
             box.backgroundInks.append(ink)
         }
+        #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
+        box.highlightBase = self
+        #endif
         box.string = string
         box.lineHeight = lineHeight
         box.wrapped = wrapped
@@ -165,6 +168,8 @@ final class TextBox {
     var rasterized = false
     #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
     var canReuseWrappedLines = false
+    weak var highlightBase: TextBox?
+    var gpuiPlainSpots: GPUIText.PlainSpots?
     var gpuiText: GPUITextNote?
     var gpuiPlaced: GPUIText.Placed?
     #endif

@@ -6,7 +6,7 @@ public enum LoomCaches {
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
-        ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
+        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
             + RadialRaster.cache.bytes + BarLayer.knobs.bytes + ChartTextCache.labels.bytes
     }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
@@ -16,6 +16,7 @@ public enum LoomCaches {
         LoomSharedTextBoxes.shared.removeAll()
         LoomGlyphInk.shared.purge()
         ImageLayer.cache.removeAll()
+        ImageLayer.placeholders.removeAll()
         LoomDrawnBox.cache.removeAll()
         FlatImageKey.cache.removeAll()
         LoomImagePipeline.purge()
@@ -33,12 +34,21 @@ public enum LoomCaches {
     }
 
     private static let relief = LoomAllocatorRelief(
+        now: { LoomHostClock.now },
         schedule: { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) },
         release: { DispatchQueue.global(qos: .utility).async { _ = malloc_zone_pressure_relief(nil, 0) } }
     )
 
     public static func relieveAllocatorSoon(after delay: Double = 2) {
         relief.request(after: delay)
+    }
+
+    static func relievesAllocator(closedLayers: Int) -> Bool {
+        #if (DEBUG || LOOM_BENCH) && os(macOS)
+        return LoomAllocatorRelief.paysOff(closedLayers: closedLayers, drawsWithGPUI: LoomGPUIHost.enabled)
+        #else
+        return LoomAllocatorRelief.paysOff(closedLayers: closedLayers, drawsWithGPUI: false)
+        #endif
     }
 
     static func watchMemoryPressure() {

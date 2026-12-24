@@ -31,14 +31,15 @@ struct SpellingRules: Sendable {
     static let largestList = 1_024
     static let longestLine = 512
     static let largestAffixes = 400_000
+    private static let mostFields = 5
 
     var encoding = SpellingEncoding.latin
     var sets = SpellingFlagSets()
-    var letters = SpellingLetters(turkic: false)
-    var prefixes = SpellingAffixTree(atEnd: false)
-    var suffixes = SpellingAffixTree(atEnd: true)
+    var letters = SpellingLetters.usual
+    var prefixes = SpellingAffixTree()
+    var suffixes = SpellingAffixTree()
 
-    var ignored: Set<UInt16> = []
+    var ignored = SpellingIgnored()
     var input = SpellingConversion()
     var output = SpellingConversion()
     var replacements = SpellingReplacements()
@@ -85,32 +86,44 @@ struct SpellingRules: Sendable {
     var joins: Bool { compound != 0 || compoundFirst != 0 || compoundLast != 0 || !patterns.isEmpty }
 
     init?(_ bytes: [UInt8]) {
-        guard Self.eachLine(bytes, { readHead($0) }) else { return nil }
-        var seen: [String: Int] = [:], left: [[UInt8]: Int] = [:], crosses: [[UInt8]: Bool] = [:]
-        let isWhole = Self.eachLine(bytes) { fields in
-            let name = String(decoding: fields[0], as: UTF8.self)
-            if name == "PFX" || name == "SFX" {
-                guard fields.count >= 4 else { return true }
-                let key = [fields[0][fields[0].startIndex]] + fields[1]
-                if left[key, default: 0] == 0 {
-                    left[key] = SpellingFlagSets.number(fields[3]) ?? 0
-                    crosses[key] = fields[2].first == 0x59
+        guard Self.eachLine(bytes, { Self.isAffix(bytes, $0[0]) || readHead($0.map { bytes[$0] }) }) else { return nil }
+        var seen: [String: Int] = [:], tables: [Table] = [], numbers: [[UInt8]: Int] = [:], last = 0, strip: [UInt16] = [], add: [UInt16] = []
+        var starts = SpellingAffixList(), ends = SpellingAffixList()
+        let isWhole = Self.eachLine(bytes) { ranges in
+            if Self.isAffix(bytes, ranges[0]) {
+                guard ranges.count >= 4 else { return true }
+                let atEnd = bytes[ranges[0].lowerBound] == 0x53
+                if tables.isEmpty || tables[last].atEnd != atEnd || !Self.isSame(bytes, ranges[1], tables[last].name) {
+                    let name = Array(bytes[ranges[1]]), key = [bytes[ranges[0].lowerBound]] + name
+                    last = numbers[key] ?? tables.count
+                    if last == tables.count {
+                        tables.append(Table(name: name, flag: sets.flag(name[...]), atEnd: atEnd))
+                        numbers[key] = last
+                    }
+                }
+                if tables[last].left == 0 {
+                    (tables[last].left, tables[last].crosses) = (SpellingFlagSets.number(bytes[ranges[3]]) ?? 0, bytes[ranges[2].lowerBound] == 0x59)
                 } else {
-                    left[key, default: 0] -= 1
-                    guard prefixes.affixes.count + suffixes.affixes.count < Self.largestAffixes else { return false }
-                    addAffix(fields, atEnd: name == "SFX", crosses: crosses[key] ?? false)
+                    tables[last].left -= 1
+                    guard starts.count + ends.count < Self.largestAffixes else { return false }
+                    if atEnd { addAffix(bytes, ranges, tables[last], &strip, &add, to: &ends) } else { addAffix(bytes, ranges, tables[last], &strip, &add, to: &starts) }
                 }
                 return true
             }
+            let fields = ranges.map { bytes[$0] }
+            let name = String(decoding: fields[0], as: UTF8.self)
             guard seen[name, default: 0] < Self.largestTable else { return true }
             seen[name, default: 0] += 1
             take(name, fields, isFirst: seen[name] == 1)
             return true
         }
         guard isWhole else { return nil }
-        let continued = (prefixes.affixes + suffixes.affixes).reduce(into: Set<UInt32>()) { $0.insert($1.next) }.reduce(into: Set<UInt16>()) { $0.formUnion(sets.flags($1)) }
-        prefixes.build(continued: continued)
-        suffixes.build(continued: continued)
+        var continued = Array(repeating: false, count: 1 << 16)
+        for set in starts.sets.union(ends.sets) {
+            for flag in sets.flags(set) { continued[Int(flag)] = true }
+        }
+        prefixes = SpellingAffixTree(starts, atEnd: false, continued: continued)
+        suffixes = SpellingAffixTree(ends, atEnd: true, continued: continued)
         replacements.index()
         related.index()
     }
@@ -128,47 +141,76 @@ struct SpellingRules: Sendable {
             case "utf-8": sets.kind = .letter
             default: break
             }
-        case "LANG": letters = SpellingLetters(turkic: ["tr", "az", "crh"].contains(String(decoding: fields[1].prefix { $0 != 0x5F && $0 != 0x2D }, as: UTF8.self)))
-        case "IGNORE": ignored = Set(encoding.letters(fields[1]))
+        case "LANG": letters = ["tr", "az", "crh"].contains(String(decoding: fields[1].prefix { $0 != 0x5F && $0 != 0x2D }, as: UTF8.self)) ? .turkic : .usual
+        case "IGNORE": ignored = SpellingIgnored(encoding.letters(fields[1]))
         default: break
         }
         return true
     }
 
-    private static func eachLine(_ bytes: [UInt8], _ read: ([ArraySlice<UInt8>]) -> Bool) -> Bool {
-        var body = bytes[...]
-        if body.starts(with: [0xEF, 0xBB, 0xBF]) { body = body.dropFirst(3) }
-        while !body.isEmpty {
-            let end = body.firstIndex { $0 == 0x0A || $0 == 0x0D } ?? body.endIndex
-            let fields = body[..<end].split(maxSplits: 7, whereSeparator: { $0 == 0x20 || $0 == 0x09 })
-            body = body[min(end + 1, body.endIndex)...]
-            if let first = fields.first, first.first != 0x23, !read(fields) { return false }
+    private static func isAffix(_ bytes: [UInt8], _ name: Range<Int>) -> Bool {
+        let at = name.lowerBound
+        return name.count == 3 && (bytes[at] == 0x53 || bytes[at] == 0x50) && bytes[at + 1] == 0x46 && bytes[at + 2] == 0x58
+    }
+
+    private static func isSame(_ bytes: [UInt8], _ range: Range<Int>, _ name: [UInt8]) -> Bool {
+        guard range.count == name.count else { return false }
+        for offset in name.indices where bytes[range.lowerBound + offset] != name[offset] { return false }
+        return true
+    }
+
+    private static func eachLine(_ bytes: [UInt8], _ read: ([Range<Int>]) -> Bool) -> Bool {
+        var at = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0, fields: [Range<Int>] = []
+        while at < bytes.count {
+            fields.removeAll(keepingCapacity: true)
+            while at < bytes.count, !isEnd(bytes[at]) {
+                let start = at
+                while at < bytes.count, bytes[at] > 0x20 || !isSpace(bytes[at]) && !isEnd(bytes[at]) { at += 1 }
+                if at > start, fields.count < mostFields { fields.append(start ..< at) }
+                while at < bytes.count, isSpace(bytes[at]) { at += 1 }
+            }
+            at += 1
+            if let first = fields.first, bytes[first.lowerBound] != 0x23, !read(fields) { return false }
         }
         return true
     }
 
-    func word(_ bytes: ArraySlice<UInt8>) -> [UInt16] {
-        let word = encoding.letters(bytes)
-        return ignored.isEmpty ? word : word.filter { !ignored.contains($0) }
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 }
+
+    static func isEnd(_ byte: UInt8) -> Bool { byte == 0x0A || byte == 0x0D }
+
+    func read<Bytes: RandomAccessCollection<UInt8>>(_ bytes: Bytes, _ range: Range<Int>, into word: inout [UInt16]) where Bytes.Index == Int {
+        word.removeAll(keepingCapacity: true)
+        encoding.append(bytes, range, to: &word)
+        ignored.remove(from: &word)
+    }
+
+    private static func slash<Bytes: RandomAccessCollection<UInt8>>(_ bytes: Bytes, _ field: Range<Int>) -> Int? where Bytes.Index == Int {
+        for at in field where bytes[at] == 0x2F && (at == field.lowerBound || bytes[at - 1] != 0x5C) { return at }
+        return nil
     }
 
     private static func parts(_ field: ArraySlice<UInt8>) -> (ArraySlice<UInt8>, ArraySlice<UInt8>) {
-        var at = field.startIndex
-        while at < field.endIndex {
-            if field[at] == 0x2F, at == field.startIndex || field[at - 1] != 0x5C { return (field[..<at], field[(at + 1)...]) }
-            at += 1
-        }
-        return (field, [])
+        slash(field, field.indices).map { (field[..<$0], field[($0 + 1)...]) } ?? (field, [])
     }
 
-    private mutating func addAffix(_ fields: [ArraySlice<UInt8>], atEnd: Bool, crosses: Bool) {
-        let (text, flags) = Self.parts(fields[3])
-        let strip = fields[2].elementsEqual([0x30]) ? [] : word(fields[2])
-        let add = text.elementsEqual([0x30]) ? [] : word(text)
+    private mutating func addAffix(_ bytes: [UInt8], _ fields: [Range<Int>], _ table: Table, _ strip: inout [UInt16], _ add: inout [UInt16], to list: inout SpellingAffixList) {
+        let slash = Self.slash(bytes, fields[3]), text = fields[3].lowerBound ..< (slash ?? fields[3].upperBound)
+        read(bytes, Self.isZero(bytes, fields[2]) ? 0 ..< 0 : fields[2], into: &strip)
+        read(bytes, Self.isZero(bytes, text) ? 0 ..< 0 : text, into: &add)
         guard add.count <= SpellingAffixTree.longest, strip.count <= SpellingAffixTree.longest else { return }
-        let condition = fields.count > 4 && fields[4].first != 0x23 ? SpellingCondition(encoding.letters(fields[4])) : SpellingCondition([])
-        let affix = SpellingAffix(flag: sets.flag(fields[1]), crosses: crosses, strip: strip, add: add, next: sets.set(flags), condition: condition)
-        if atEnd { suffixes.append(affix) } else { prefixes.append(affix) }
+        let condition = fields.count > 4 && bytes[fields[4].lowerBound] != 0x23 ? bytes[fields[4]] : [], next = sets.set(bytes, slash.map { $0 + 1 ..< fields[3].upperBound } ?? 0 ..< 0)
+        list.append(flag: table.flag, crosses: table.crosses, strip: strip, add: add, next: next, condition: condition, encoding)
+    }
+
+    private static func isZero(_ bytes: [UInt8], _ field: Range<Int>) -> Bool { field.count == 1 && bytes[field.lowerBound] == 0x30 }
+
+    private struct Table {
+        let name: [UInt8]
+        let flag: UInt16
+        let atEnd: Bool
+        var left = 0
+        var crosses = false
     }
 
     private mutating func take(_ name: String, _ fields: [ArraySlice<UInt8>], isFirst: Bool) {

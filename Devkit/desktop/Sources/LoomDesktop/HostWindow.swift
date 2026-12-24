@@ -12,7 +12,7 @@ final class HostWindow {
             if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
-    var layers: [Desktop.Layer] = []
+    var layers: [Desktop.Layer] = [] { didSet { Desktop.layersChanged?() } }
     var leaving: Page?
     var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
@@ -56,7 +56,7 @@ final class HostWindow {
 
 extension Desktop {
     static let main = HostWindow(id: 0)
-    static var windows: [UInt32: HostWindow] = [0: main]
+    static var windows: [UInt32: HostWindow] = [0: main] { didSet { layersChanged?() } }
     static var window = main
     private static var lastWindow: UInt32 = 0
 
@@ -103,6 +103,7 @@ extension Desktop {
             guard let closed = Desktop.windows[id] else { return }
             closed.ended()
             if id != 0 { Desktop.windows[id] = nil }
+            Desktop.stopLeftTimers()
         })
     }
 }

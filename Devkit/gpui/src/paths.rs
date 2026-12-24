@@ -3,6 +3,7 @@ use gpui::{
     Background, ContentMask, FillOptions, FillRule, PaintedPath, PathStyle, ScaledPixels, point, px,
     rgba,
 };
+use std::rc::Rc;
 use tiny_skia_path::{
     LineCap, LineJoin, Path, PathBuilder, PathSegment, PathVerb, Point, Stroke, StrokeDash,
     Transform,
@@ -255,15 +256,26 @@ fn close_retained(
     }
 }
 
-fn trim_polyline(points: &[Point], from: f32, to: f32) -> Option<Path> {
-    let lengths: Vec<f32> = points.windows(2).map(|w| dist(w[0], w[1])).collect();
-    let mut total = 0.;
-    for &length in &lengths {
-        total += length;
-    }
-    if total <= 0. {
-        return None;
-    }
+/// A path with the lengths of its edges, which every cut of it needs.
+pub(crate) struct Measured {
+    path: Path,
+    polyline: bool,
+    lengths: Vec<f32>,
+    closed: Vec<ClosedContour>,
+    total: f32,
+}
+
+/// The last path that was trimmed. The copies of a loading ring cut the same
+/// path one after another.
+pub(crate) type Trimmed = Option<(Rc<[u8]>, Measured)>;
+
+fn trim_polyline(
+    points: &[Point],
+    lengths: &[f32],
+    total: f32,
+    from: f32,
+    to: f32,
+) -> Option<Path> {
     let (start, end) = (total * from, total * to);
     let frac = (to - from).clamp(0., 1.);
     let cap = ((lengths.len() as f32 * frac) as usize + 4).min(points.len());
@@ -302,7 +314,7 @@ fn trim_polyline(points: &[Point], from: f32, to: f32) -> Option<Path> {
     out.finish()
 }
 
-fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
+fn measure(path: Path) -> Option<Measured> {
     if path.is_empty() {
         return None;
     }
@@ -313,7 +325,18 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
         && verbs[0] == PathVerb::Move
         && verbs[1..].iter().all(|&v| v == PathVerb::Line)
     {
-        return trim_polyline(points, from, to);
+        let lengths: Vec<f32> = points.windows(2).map(|w| dist(w[0], w[1])).collect();
+        let mut total = 0.;
+        for &length in &lengths {
+            total += length;
+        }
+        return (total > 0.).then_some(Measured {
+            path,
+            polyline: true,
+            lengths,
+            closed: Vec::new(),
+            total,
+        });
     }
     let mut lengths = Vec::with_capacity(verbs.len());
     let mut closed = Vec::new();
@@ -324,7 +347,6 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
     let mut in_contour = false;
     let mut pos = Point::default();
     let mut first = pos;
-    let mut quad_count = 0usize;
     let mut pts = points.iter();
     for &verb in verbs {
         match verb {
@@ -351,7 +373,6 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
                 total += length;
             }
             PathVerb::Quad => {
-                quad_count += 1;
                 let &c = pts.next()?;
                 let &p = pts.next()?;
                 if !in_contour {
@@ -401,9 +422,30 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
             }
         }
     }
-    if total <= 0. {
-        return None;
+    (total > 0.).then_some(Measured {
+        path,
+        polyline: false,
+        lengths,
+        closed,
+        total,
+    })
+}
+
+fn cut(measured: &Measured, from: f32, to: f32) -> Option<Path> {
+    let Measured {
+        path,
+        polyline,
+        lengths,
+        closed,
+        total,
+    } = measured;
+    let total = *total;
+    let verbs = path.verbs();
+    let points = path.points();
+    if *polyline {
+        return trim_polyline(points, lengths, total, from, to);
     }
+    let quad_count = verbs.iter().filter(|&&v| v == PathVerb::Quad).count();
     let (start, end) = (total * from, total * to);
     let window = (start, end, total * f32::EPSILON * 2.);
     let frac = (to - from).clamp(0., 1.);
@@ -459,13 +501,7 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
             if offset + length > start {
                 let starts_contour = output_contour != Some(contour);
                 if starts_contour {
-                    close_retained(
-                        &mut out,
-                        output_contour,
-                        &closed,
-                        &mut closed_cursor,
-                        window,
-                    );
+                    close_retained(&mut out, output_contour, closed, &mut closed_cursor, window);
                     output_contour = Some(contour);
                 }
                 if offset >= start && end - offset >= length {
@@ -513,25 +549,30 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
             in_contour = false;
         }
     }
-    close_retained(
-        &mut out,
-        output_contour,
-        &closed,
-        &mut closed_cursor,
-        window,
-    );
+    close_retained(&mut out, output_contour, closed, &mut closed_cursor, window);
     out.finish()
 }
 
-fn draw(
-    commands: &[u8],
+/// An area in the coordinates of its path, and the rule to fill it by.
+pub(crate) type Outline = (Path, FillRule);
+
+/// How finely curves of a stroke are followed under a transform.
+pub(crate) fn stroke_scale([a, b, c, d, ..]: [f32; 6]) -> f32 {
+    a.hypot(b).max(c.hypot(d)).clamp(1., 64.)
+}
+
+/// Returns the area that a path paints, or None for an invalid path. Nothing
+/// to paint is Some(None).
+/// A stroke depends on the transform only through its scale.
+pub(crate) fn outline(
+    commands: &Rc<[u8]>,
     style: &[u8],
     affine: [f32; 6],
-    mask: ContentMask<ScaledPixels>,
-) -> Option<Option<PaintedPath>> {
+    trimmed: &mut Trimmed,
+) -> Option<Option<Outline>> {
     let mut input = Packet(style);
     let paint = input.word()?;
-    let color = input.word()?;
+    input.word()?;
     let width = input.scalar()?;
     let line_cap = match input.word()? {
         0 => LineCap::Butt,
@@ -574,21 +615,29 @@ fn draw(
     } else {
         None
     };
-    let [a, b, c, d, tx, ty] = affine;
-    let Some(mut path) = decode(commands)?.finish() else {
-        return Some(None);
+    let trims = paint == 1 && width > 0. && from < to && (from > 0. || to < 1.);
+    let mut path = if trims {
+        if !matches!(trimmed, Some((last, _)) if Rc::ptr_eq(last, commands)) {
+            *trimmed = decode(commands)?
+                .finish()
+                .and_then(measure)
+                .map(|measured| (commands.clone(), measured));
+        }
+        let Some(part) = trimmed.as_ref().and_then(|(_, path)| cut(path, from, to)) else {
+            return Some(None);
+        };
+        part
+    } else {
+        let Some(path) = decode(commands)?.finish() else {
+            return Some(None);
+        };
+        path
     };
-    let fill_rule = if paint == 1 {
+    if paint == 1 {
         if width <= 0. || from >= to {
             return Some(None);
         }
-        let scale = a.hypot(b).max(c.hypot(d)).clamp(1., 64.);
-        if from > 0. || to < 1. {
-            let Some(part) = trim(&path, from, to) else {
-                return Some(None);
-            };
-            path = part;
-        }
+        let scale = stroke_scale(affine);
         if let Some(dash) = dash {
             let Some(parts) = path.dash(&dash, scale) else {
                 return Some(None);
@@ -602,16 +651,10 @@ fn draw(
             miter_limit,
             dash: None,
         };
-        let Some(outline) = path.stroke(&stroke, scale) else {
-            return Some(None);
-        };
-        path = outline;
-        FillRule::NonZero
-    } else {
-        rule
-    };
-    let path = path.transform(Transform::from_row(a, b, c, d, tx, ty))?;
-    fill(&path, fill_rule, mask, rgba(color).into()).map(Some)
+        let outline = path.stroke(&stroke, scale);
+        return Some(outline.map(|path| (path, FillRule::NonZero)));
+    }
+    Some(Some((path, rule)))
 }
 
 fn fill(
@@ -638,20 +681,24 @@ fn fill(
     Some(PaintedPath::new(builder.build().ok()?, 1., clip, background))
 }
 
-/// Builds the tiles of a path, or None for an invalid one. Nothing to paint
-/// is Some(None).
+/// Builds the tiles of an outline, or None if it leaves the range of numbers.
 pub(crate) fn build(
-    commands: &[u8],
-    style: &[u8],
-    affine: [f32; 6],
+    (path, fill_rule): Outline,
+    color: u32,
+    [a, b, c, d, tx, ty]: [f32; 6],
     mask: ContentMask<ScaledPixels>,
-) -> Option<Option<PaintedPath>> {
-    draw(commands, style, affine, mask)
+) -> Option<PaintedPath> {
+    let path = path.transform(Transform::from_row(a, b, c, d, tx, ty))?;
+    fill(&path, fill_rule, mask, rgba(color).into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
+        cut(&measure(path.clone())?, from, to)
+    }
 
     #[test]
     fn trim_crosses_contours_without_joining_them() {
@@ -680,6 +727,65 @@ mod tests {
         let part = trim(&path.finish().unwrap(), 0.25, 0.75).unwrap();
         assert!((part.points().first().unwrap().x - 1.5625).abs() < 0.01);
         assert!((part.points().last().unwrap().x - 42.1875).abs() < 0.01);
+    }
+
+    #[test]
+    fn copies_of_a_ring_measure_their_path_once() {
+        let commands = |rows: &[(u32, [f32; 6])]| -> Rc<[u8]> {
+            rows.iter()
+                .flat_map(|(verb, p)| [*verb].into_iter().chain(p.map(f32::to_bits)))
+                .flat_map(u32::to_le_bytes)
+                .collect()
+        };
+        let ring = commands(&[
+            (0, [32., 1., 0., 0., 0., 0.]),
+            (3, [49.120827, 1., 63., 14.879172, 63., 32.]),
+            (3, [63., 49.120827, 49.120827, 63., 32., 63.]),
+            (3, [14.879172, 63., 1., 49.120827, 1., 32.]),
+            (3, [1., 14.879172, 14.879172, 1., 32., 1.]),
+        ]);
+        let line = commands(&[
+            (0, [0.; 6]),
+            (1, [80., 0., 0., 0., 0., 0.]),
+            (1, [80., 60., 0., 0., 0., 0.]),
+        ]);
+        let draw = |path: &Rc<[u8]>, copy: usize, trimmed: &mut Trimmed| {
+            let (sin, cos) = (copy as f32 * 0.2).sin_cos();
+            let from = copy as f32 * 0.001;
+            let style = [
+                1,
+                0,
+                2f32.to_bits(),
+                1,
+                0,
+                0,
+                10f32.to_bits(),
+                from.to_bits(),
+                0.0333f32.to_bits(),
+                0,
+                0,
+            ]
+            .map(u32::to_le_bytes);
+            let turned = [2. * cos, 2. * sin, -2. * sin, 2. * cos, 9., 9.];
+            outline(path, style.as_flattened(), turned, trimmed)
+                .unwrap()
+                .unwrap()
+        };
+        let mut trimmed = None;
+        for path in [&ring, &line, &ring] {
+            for copy in 0..30 {
+                assert_eq!(draw(path, copy, &mut trimmed), draw(path, copy, &mut None));
+            }
+        }
+
+        // The kept measurement is what the next copy cuts.
+        trimmed = Some((
+            ring.clone(),
+            measure(decode(&line).unwrap().finish().unwrap()).unwrap(),
+        ));
+        assert_eq!(draw(&ring, 3, &mut trimmed), draw(&line, 3, &mut None));
+        assert_eq!(draw(&line, 3, &mut trimmed), draw(&line, 3, &mut None));
+        assert_eq!(draw(&ring, 3, &mut trimmed), draw(&ring, 3, &mut None));
     }
 
     #[test]

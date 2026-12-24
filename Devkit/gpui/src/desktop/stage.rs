@@ -7,7 +7,7 @@ pub(super) mod soft;
 
 use super::{
     backdrop::Backdrop,
-    blend::{Blend, MAX_STOPS, Pattern},
+    blend::{Blend, MAX_STOPS, Pattern, soft::Painted},
     glass::{Glass, loom_glass_supported},
     group::{self, Group},
     media, pointer, shader, text,
@@ -16,14 +16,14 @@ use super::{
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
-    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, StrokeOptions, Window,
+    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, Rgba, StrokeOptions, Window,
     fill, linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
     collections::HashMap,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{BuildHasherDefault, Hasher},
     mem::take,
     rc::Rc,
     sync::Arc,
@@ -31,7 +31,8 @@ use std::{
 use text::finite;
 
 const MAX_ITEMS: usize = 200_000;
-const PATH_CACHE_ENTRIES: usize = 256;
+const PATH_CACHE_SETS: usize = 128;
+const PIXEL_TOLERANCE: f32 = 1. / 1024.;
 const PATH_CACHE_STEPS: usize = 12;
 const MAX_STEPS: usize = 1 << 20;
 const MITER_LIMIT: f32 = 10.;
@@ -119,11 +120,32 @@ struct Outline {
     key: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Hash)]
+#[derive(Clone, Copy, PartialEq)]
 enum PathStyleKey {
     Fill(bool),
     Stroke { width: u32, cap: u32, join: u32, miter: u32 },
 }
+
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+}
+
+type LongPaths = HashMap<u64, CachedPath, BuildHasherDefault<KeyHasher>>;
 
 struct CachedPath {
     style: PathStyleKey,
@@ -180,6 +202,7 @@ struct Item {
 struct Frame {
     items: Vec<Item>,
     stops: Vec<Stop>,
+    specks: usize,
 }
 
 struct OpenGroup {
@@ -204,9 +227,9 @@ pub struct Stage {
     steps: Vec<Step>,
     dash: Vec<Pixels>,
     miter: f32,
-    paths: Vec<Option<CachedPath>>,
-    long_paths: HashMap<u64, CachedPath>,
-    earlier_long_paths: HashMap<u64, CachedPath>,
+    paths: Vec<[Option<CachedPath>; 2]>,
+    long_paths: LongPaths,
+    earlier_long_paths: LongPaths,
     kept: u64,
     name: Option<u64>,
     cursor: u32,
@@ -245,6 +268,7 @@ impl Drop for Scene {
         }
         frame.items.clear();
         frame.stops.clear();
+        frame.specks = 0;
         let _ = STAGE.try_with(|stage| {
             if let Ok(mut s) = stage.try_borrow_mut() {
                 s.recycle(frame);
@@ -286,6 +310,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         {
             s.frame = s.spares.swap_remove(best);
         }
+        s.frame.specks = 0;
         s.clips.clear();
         s.clips.push(viewport);
         s.stops.clear();
@@ -312,7 +337,7 @@ pub fn expect_single_frame() {
 }
 
 pub fn end() -> Scene {
-    STAGE.with_borrow_mut(|s| {
+    let (scene, moves) = STAGE.with_borrow_mut(|s| {
         s.is_single = false;
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
@@ -358,8 +383,12 @@ pub fn end() -> Scene {
             old.stops.clear();
             s.recycle(old);
         }
-        Scene { frame, cursor: pointer::show(s.cursor) }
-    })
+        (Scene { frame, cursor: pointer::show(s.cursor) }, s.layers.asks_again())
+    });
+    if moves {
+        loom_host_redraw();
+    }
+    scene
 }
 
 pub fn reset() {
@@ -417,8 +446,34 @@ impl Stage {
         visible.copied()
     }
 
+    fn blend(&mut self, blend: Blend, bounds: Bounds<Pixels>, radii: Corners<Pixels>, fill: Fill, clip: Bounds<Pixels>, curve: CornerCurve) -> bool {
+        if loom_glass_supported() || self.layers.is_open() {
+            self.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
+            return true;
+        }
+        let bounds = keep_thin(bounds, self.scale);
+        let color = |color: Hsla| {
+            let Rgba { r, g, b, a } = color.into();
+            [r, g, b, a]
+        };
+        let (angle, stops) = match fill {
+            Fill::Solid(solid) => (0., vec![(0., color(solid))]),
+            Fill::Gradient { angle, start, len } => (angle, self.frame.stops[start as usize..][..usize::from(len)].iter().map(|stop| (stop.0, color(stop.1))).collect()),
+        };
+        self.layers.mix(self.frame.items.len());
+        soft::paint_below(self, &Painted { blend, bounds, radii: radii.clamp_radii_for_quad_size(bounds.size), angle, stops })
+    }
+
+    fn fades_part_by_part(&self) -> bool {
+        loom_glass_supported() || !self.layering.fades.is_empty()
+    }
+
     fn draws_in_software(&self) -> bool {
         !loom_glass_supported() && self.depth() > 0
+    }
+
+    fn keeps_steps(&self, area: &Bounds<Pixels>) -> bool {
+        self.draws_in_software() || !loom_glass_supported() && self.is_single || self.layers.reads(area)
     }
 
     fn zooms(&mut self, scale: f32) -> bool {
@@ -437,7 +492,8 @@ impl Stage {
     }
 
     fn sweep_long_paths(&mut self) {
-        self.earlier_long_paths = take(&mut self.long_paths);
+        self.earlier_long_paths.clear();
+        std::mem::swap(&mut self.long_paths, &mut self.earlier_long_paths);
     }
 
     fn recycle(&mut self, mut frame: Frame) {
@@ -549,24 +605,42 @@ fn needs_cells(bounds: Bounds<Pixels>, quad: bool, angle: f32, stops: &[Stop]) -
     stops.len() > 2 && !(quad && strip(bounds, angle, 0., 1.).is_some()) && stops.iter().any(|stop| stop.1.a < 1.)
 }
 
-fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop], limit: f32) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
-    let mut reached = f32::NEG_INFINITY;
-    let stops: Vec<Stop> = stops
-        .iter()
-        .map(|stop| {
+fn each_cell(
+    bounds: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    scale: f32,
+    angle: f32,
+    stops: &[Stop],
+    limit: f32,
+    mut emit: impl FnMut(Bounds<Pixels>, Stop, Stop),
+) {
+    if area.is_empty() {
+        return;
+    }
+    let mut stack = [(0., Hsla::default()); 16];
+    let mut heap = Vec::new();
+    let monotonic: &[Stop] = if stops.len() <= stack.len() {
+        let mut reached = f32::NEG_INFINITY;
+        for (dst, stop) in stack.iter_mut().zip(stops) {
+            reached = reached.max(stop.0);
+            *dst = (reached, stop.1);
+        }
+        &stack[..stops.len()]
+    } else {
+        let mut reached = f32::NEG_INFINITY;
+        heap.extend(stops.iter().map(|stop| {
             reached = reached.max(stop.0);
             (reached, stop.1)
-        })
-        .collect();
+        }));
+        &heap
+    };
     let (sin, cos) = angle.to_radians().sin_cos();
     let (dx, dy) = (sin, -cos);
     let (width, height) = (f32::from(bounds.size.width) * scale, f32::from(bounds.size.height) * scale);
     let length = (dx * width).abs() + (dy * height).abs();
-    if area.is_empty() {
-        return Vec::new();
-    }
     if length <= 0. {
-        return vec![(area, stops[0], stops[1])];
+        emit(area, monotonic[0], monotonic[1]);
+        return;
     }
     let rows = dx.abs() >= dy.abs();
     let (main, cross) = if rows { (dx, dy) } else { (dy, dx) };
@@ -576,39 +650,47 @@ fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, s
     let center = bounds.center();
     let (x, y) = (f32::from(center.x) * scale, f32::from(center.y) * scale);
     let (middle, level) = if rows { (x, y) } else { (y, x) };
-    let last = stops.len() - 2;
-    let lit = stops.windows(2).filter(|pair| pair[0].1.a > 0. || pair[1].1.a > 0.).count();
+    let last = monotonic.len() - 2;
+    let lit = monotonic.windows(2).filter(|pair| pair[0].1.a > 0. || pair[1].1.a > 0.).count();
     let step = ((bottom - top) * lit as f32 / limit).ceil().max(1.);
     let step = if cross.abs() < 1e-3 { bottom - top } else { step };
-    let mut cells = Vec::new();
+    let inv_scale = 1. / scale;
+    let inv_main = 1. / main;
+    let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
     let mut row = top;
     while row < bottom {
         let end = (row + step).min(bottom);
+        let row_offset = cross * ((row + end) * 0.5 - level);
         let edge = |at: f32| {
-            let along = (at - 0.5) * length - cross * ((row + end) / 2. - level);
-            (middle + along / main).round().clamp(left, right)
+            let along = (at - 0.5) * length - row_offset;
+            (middle + along * inv_main).round().clamp(left, right)
         };
-        for (i, pair) in stops.windows(2).enumerate() {
+        for (i, pair) in monotonic.windows(2).enumerate() {
             if pair[0].1.a <= 0. && pair[1].1.a <= 0. {
                 continue;
             }
-            let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
             let from = if i == 0 { start } else { edge(pair[0].0) };
             let to = if i == last { stop } else { edge(pair[1].0) };
             let (low, high) = (from.min(to), from.max(to));
             if high > low {
-                let cell = |v: f32| px(v / scale);
+                let cell = |v: f32| px(v * inv_scale);
                 let bounds = if rows {
                     Bounds::new(point(cell(low), cell(row)), size(cell(high - low), cell(end - row)))
                 } else {
                     Bounds::new(point(cell(row), cell(low)), size(cell(end - row), cell(high - low)))
                 };
-                cells.push((bounds, pair[0], pair[1]));
+                emit(bounds, pair[0], pair[1]);
             }
         }
         row = end;
     }
-    cells
+}
+
+#[cfg(test)]
+fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop], limit: f32) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
+    let mut out = Vec::new();
+    each_cell(bounds, area, scale, angle, stops, limit, |mask, from, to| out.push((mask, from, to)));
+    out
 }
 
 impl Fill {
@@ -632,11 +714,11 @@ impl Fill {
                 if needs_cells(bounds, radii.is_some(), angle, slice) {
                     let limit = if radii.is_some() { QUAD_CELLS } else { PATH_CELLS };
                     let area = area.intersect(&window.content_mask().bounds);
-                    for (mask, from, to) in cells(bounds, area, window.scale_factor(), angle, slice, limit) {
+                    each_cell(bounds, area, window.scale_factor(), angle, slice, limit, |mask, from, to| {
                         window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
                             draw(window, two(angle, from, to), false);
                         });
-                    }
+                    });
                     if radii.is_some() {
                         draw(window, rgba(0).into(), true);
                     }
@@ -737,7 +819,7 @@ impl Shape {
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
-                let bounds = &keep_thin(*bounds, window.scale_factor());
+                let bounds = &settled(keep_thin(*bounds, window.scale_factor()), window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 fill.paint(
                     stops,
@@ -761,13 +843,13 @@ impl Shape {
             Shape::Specks(specks) => window.paint_layer(|window| {
                 let scale = window.scale_factor();
                 for speck in specks {
-                    window.paint_quad(fill(keep_thin(speck.bounds(), scale), rgba(speck.color)));
+                    window.paint_quad(fill(settled(keep_thin(speck.bounds(), scale), scale), rgba(speck.color)));
                 }
             }),
             Shape::Shadow(bounds, radii, shadow) => {
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 if shadow.inset {
-                    window.paint_inset_shadows(*bounds, radii, std::slice::from_ref(shadow));
+                    window.paint_inset_shadows(settled(*bounds, window.scale_factor()), radii, std::slice::from_ref(shadow));
                 } else {
                     window.paint_drop_shadows(*bounds, radii, std::slice::from_ref(shadow));
                 }
@@ -806,9 +888,32 @@ impl Shape {
     }
 }
 
+pub fn settled(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let axis = |start: Pixels, length: Pixels| {
+        let end = start + length;
+        let (from, to) = (settled_edge(start, scale), settled_edge(end, scale));
+        if (from, to) == (start, end) { (start, length) } else { (from, to - from) }
+    };
+    let (x, width) = axis(bounds.origin.x, bounds.size.width);
+    let (y, height) = axis(bounds.origin.y, bounds.size.height);
+    Bounds::new(point(x, y), size(width, height))
+}
+
+pub fn settled_edge(edge: Pixels, scale: f32) -> Pixels {
+    let at = f32::from(edge) * scale;
+    let tie = at.floor() + 0.5;
+    if (at - tie).abs() < PIXEL_TOLERANCE { px((tie - PIXEL_TOLERANCE) / scale) } else { edge }
+}
+
 pub fn snapped(edge: Pixels, scale: f32) -> f32 {
-    let edge = f32::from(edge) * scale;
+    let edge = f32::from(settled_edge(edge, scale)) * scale;
     (edge.abs() - 0.5).ceil().copysign(edge)
+}
+
+fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let bounds = keep_thin(bounds, scale);
+    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
+    Bounds::from_corners(bounds.origin.map(whole), bounds.bottom_right().map(whole))
 }
 
 fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -817,7 +922,7 @@ fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
         if !thin || snapped(start, scale) != snapped(start + length, scale) {
             return (start, length);
         }
-        (px((f32::from(start) * scale).floor() / scale), px(1. / scale))
+        (px((f32::from(start) * scale + PIXEL_TOLERANCE).floor() / scale), px(1. / scale))
     };
     let (x, width) = axis(bounds.origin.x, bounds.size.width);
     let (y, height) = axis(bounds.origin.y, bounds.size.height);
@@ -832,12 +937,24 @@ pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
 }
 
-pub fn backdrop(backdrop: Backdrop) {
-    stage(|s| s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop))));
+pub fn backdrop(backdrop: Backdrop) -> bool {
+    stage(|s| {
+        if s.fades_part_by_part() {
+            s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop)));
+            return true;
+        }
+        soft::paint_below(s, &backdrop)
+    })
 }
 
-pub fn pattern(pattern: Pattern) {
-    stage(|s| s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern))));
+pub fn pattern(pattern: Pattern) -> bool {
+    stage(|s| {
+        if s.fades_part_by_part() {
+            s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern)));
+            return true;
+        }
+        soft::paint_below(s, &pattern)
+    })
 }
 
 pub fn glass(glass: Glass) {
@@ -945,13 +1062,18 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
 pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
     stage(|s| {
         let Some(clip) = s.visible_clip(None) else { return };
-        let held: usize = s.frame.items.iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).sum();
-        let drawn: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
+        let remaining = MAX_ITEMS.saturating_sub(s.frame.specks);
+        let drawn: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(remaining).copied().collect();
         if drawn.len() < specks.len() {
             s.replay.cull(Some(&clip));
         }
         if !drawn.is_empty() {
+            let added = drawn.len();
+            let before = s.frame.items.len();
             s.push(None, Shape::Specks(drawn));
+            if s.frame.items.len() > before {
+                s.frame.specks += added;
+            }
         }
     });
 }
@@ -961,7 +1083,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let curve = take(&mut s.curve);
-        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
+        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS);
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
             return;
@@ -970,14 +1092,13 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let edges = Edges::all(px(finite(border).max(0.)));
         let radii = corners(a, b, c, d);
         let fill = match blend {
-            Some(blend) => {
-                s.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
+            Some(blend) if s.blend(blend, bounds, radii, fill, clip, curve) => {
                 if edges == Edges::default() {
                     return;
                 }
                 Fill::Solid(rgba(0).into())
             }
-            None => fill,
+            _ => fill,
         };
         let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
         s.frame.items.push(Item { clip, shape, curve });
@@ -1191,24 +1312,52 @@ fn contours(steps: &[Step], mut path: PathBuilder) -> Option<Path> {
     open.then(|| path.build().ok()).flatten()
 }
 
-fn hashed(style: PathStyleKey, steps: &[Step], dash: &[Pixels]) -> u64 {
-    let mut key = DefaultHasher::new();
-    style.hash(&mut key);
-    if let PathStyleKey::Stroke { .. } = style {
-        dash.len().hash(&mut key);
-        for dash in dash {
-            f32::from(*dash).to_bits().hash(&mut key);
+#[inline(always)]
+fn mix_u64(hash: u64, value: u64) -> u64 {
+    (hash ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(27)
+}
+
+#[inline(always)]
+fn pack_f32s(a: f32, b: f32) -> u64 {
+    u64::from(a.to_bits()) | (u64::from(b.to_bits()) << 32)
+}
+
+fn path_key(style: PathStyleKey, dash: &[Pixels], steps: &[Step]) -> u64 {
+    let mut hash = match style {
+        PathStyleKey::Fill(even_odd) => mix_u64(0x517c_c1b7_2722_0a95, u64::from(even_odd)),
+        PathStyleKey::Stroke { width, cap, join, miter } => {
+            let h = mix_u64(0x94d0_49bb_1331_11eb, u64::from(width) | (u64::from(cap) << 32));
+            let mut h = mix_u64(h, u64::from(join) | (u64::from(miter) << 32));
+            h = mix_u64(h, dash.len() as u64);
+            for d in dash {
+                h = mix_u64(h, u64::from(f32::from(*d).to_bits()));
+            }
+            h
         }
-    }
+    };
+    hash = mix_u64(hash, steps.len() as u64);
     for step in steps {
         match *step {
-            Step::Move(x, y) => (0u32, x.to_bits(), y.to_bits()).hash(&mut key),
-            Step::Line(x, y) => (1u32, x.to_bits(), y.to_bits()).hash(&mut key),
-            Step::Cubic(values) => (2u32, values.map(f32::to_bits)).hash(&mut key),
-            Step::Close => 3u32.hash(&mut key),
+            Step::Move(x, y) => {
+                hash = mix_u64(hash, 0x1000_0000_0000_0001 ^ pack_f32s(x, y));
+            }
+            Step::Line(x, y) => {
+                hash = mix_u64(hash, 0x2000_0000_0000_0002 ^ pack_f32s(x, y));
+            }
+            Step::Cubic([ax, ay, bx, by, x, y]) => {
+                hash = mix_u64(hash, 0x3000_0000_0000_0003 ^ pack_f32s(ax, ay));
+                hash = mix_u64(hash, pack_f32s(bx, by));
+                hash = mix_u64(hash, pack_f32s(x, y));
+            }
+            Step::Close => {
+                hash = mix_u64(hash, 0x4000_0000_0000_0004);
+            }
         }
     }
-    key.finish()
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash
 }
 
 fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(PathBuilder, &[Pixels]) -> PathBuilder) -> Option<Outline> {
@@ -1216,21 +1365,35 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(PathBuilder, &
         return None;
     }
     let name = s.name.take().filter(|_| s.dash.is_empty());
-    let key = name.unwrap_or_else(|| hashed(style, &s.steps, &s.dash));
+    let key = name.unwrap_or_else(|| path_key(style, &s.dash, &s.steps));
     let long = name.is_some() || s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
-    let slot = (s.dash.is_empty() && !long).then_some(key as usize % PATH_CACHE_ENTRIES);
-    if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
-        && cached.outlines(key, style, &s.steps)
+    let set = (s.dash.is_empty() && !long).then_some(key as usize & (PATH_CACHE_SETS - 1));
+    if let Some(index) = set
+        && let Some(bucket) = s.paths.get_mut(index)
     {
-        return Some(cached.outline.clone());
+        if let Some(cached) = bucket[0].as_ref()
+            && cached.outlines(key, style, &s.steps)
+        {
+            return Some(cached.outline.clone());
+        }
+        if let Some(cached) = bucket[1].as_ref()
+            && cached.outlines(key, style, &s.steps)
+        {
+            let outline = cached.outline.clone();
+            bucket.swap(0, 1);
+            return Some(outline);
+        }
     }
     if long {
         s.kept = key;
-        if let Some(cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
-            s.long_paths.insert(key, CachedPath { stays: true, ..cached });
-        }
         if let Some(cached) = s.long_paths.get_mut(&key).filter(|c| c.outlines(key, style, &s.steps)) {
             return Some(cached.shown(s.clips.last(), || contours(&s.steps, builder(roomy(&s.steps), &s.dash))));
+        }
+        if let Some(mut cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
+            cached.stays = true;
+            let outline = cached.shown(s.clips.last(), || contours(&s.steps, builder(roomy(&s.steps), &s.dash)));
+            s.long_paths.insert(key, cached);
+            return Some(outline);
         }
     }
     let Some(path) = contours(&s.steps, builder(roomy(&s.steps), &s.dash)) else {
@@ -1243,11 +1406,13 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(PathBuilder, &
     };
     let bounds = extent(&s.steps, width / 2.);
     let outline = Outline { path, bounds, area: bounds.dilate(px(reach * width / 2. + 1.)), key };
-    if let Some(slot) = slot {
+    if let Some(index) = set {
         if s.paths.is_empty() {
-            s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
+            s.paths.resize_with(PATH_CACHE_SETS, || [None, None]);
         }
-        s.paths[slot] = Some(CachedPath::new(style, &s.steps, &outline));
+        let bucket = &mut s.paths[index];
+        bucket[1] = bucket[0].take();
+        bucket[0] = Some(CachedPath::new(style, &s.steps, &outline));
     }
     if long {
         s.long_paths.insert(key, CachedPath::new(style, &s.steps, &outline));
@@ -1267,7 +1432,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         let path = build(s, style, |path, _| path.with_style(PathStyle::Fill(FillOptions { fill_rule })));
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1295,7 +1460,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         })).flatten();
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1328,6 +1493,9 @@ pub fn loom_path_again(kept: u64, color: u32) -> bool {
         }
         let Some(cached) = s.long_paths.get_mut(&kept).filter(|c| !c.needs_cut(&clip)) else { return false };
         let outline = cached.shown(Some(&clip), || None);
+        if s.keeps_steps(&outline.area) && let Some(cached) = s.long_paths.get(&kept) {
+            s.layers.record(true, s.frame.items.len(), cached.style, &cached.steps, &[]);
+        }
         let fill = s.fill(color);
         s.push(None, Shape::Path(outline, fill));
         true
@@ -1377,6 +1545,61 @@ mod tests {
         stage.steps[1] = Step::Line(5., 0.);
         assert!(build(&mut stage, fill, &mut fill_builder).is_some());
         assert_eq!(rebuilt, 2);
+    }
+
+    #[test]
+    fn two_way_path_cache_keeps_colliding_short_paths_without_rebuilding() {
+        let fill = PathStyleKey::Fill(false);
+        let first = vec![Step::Move(0., 0.), Step::Line(4., 0.), Step::Line(4., 4.), Step::Close];
+        let target_set = path_key(fill, &[], &first) as usize & (PATH_CACHE_SETS - 1);
+        let second = (1u32..10_000)
+            .map(|n| vec![Step::Move(0., 0.), Step::Line(4. + n as f32 * 0.25, 0.), Step::Line(4., 4.), Step::Close])
+            .find(|steps| (path_key(fill, &[], steps) as usize & (PATH_CACHE_SETS - 1)) == target_set)
+            .unwrap();
+        let mut stage = Stage::default();
+        let mut built = 0;
+        for _ in 0..8 {
+            stage.steps.clone_from(&first);
+            assert!(build(&mut stage, fill, |_, _| {
+                built += 1;
+                PathBuilder::fill()
+            }).is_some());
+            stage.steps.clone_from(&second);
+            assert!(build(&mut stage, fill, |_, _| {
+                built += 1;
+                PathBuilder::fill()
+            }).is_some());
+        }
+        assert_eq!(built, 2);
+    }
+
+    #[test]
+    fn sweep_long_paths_preserves_map_capacity_across_frames() {
+        let mut stage = Stage::default();
+        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1, miter: 4_f32.to_bits() };
+        let paths: Vec<Vec<Step>> = (0..16)
+            .map(|k| {
+                std::iter::once(Step::Move(k as f32, 0.))
+                    .chain((1..32).map(|i| Step::Line((i + k) as f32, (i % 5) as f32)))
+                    .collect()
+            })
+            .collect();
+        let mut built = 0;
+        for _ in 0..3 {
+            for steps in &paths {
+                stage.steps.clone_from(steps);
+                assert!(build(&mut stage, stroke, |_, _| {
+                    built += 1;
+                    PathBuilder::stroke(px(2.))
+                }).is_some());
+            }
+            stage.sweep_long_paths();
+        }
+        assert_eq!(built, paths.len());
+        assert!(stage.earlier_long_paths.capacity() >= paths.len());
+        assert!(stage.long_paths.capacity() >= paths.len());
+        stage.sweep_long_paths();
+        assert!(stage.long_paths.is_empty() && stage.earlier_long_paths.is_empty());
     }
 
     #[test]
@@ -1621,6 +1844,25 @@ mod tests {
                 assert_eq!(snapped(line.bottom(), scale) - snapped(line.top(), scale), 1., "at {at}, scale {scale}");
                 assert_eq!((line.left(), line.right()), (px(at), px(at + 100.)));
                 assert!((f32::from(line.top()) - at).abs() * scale < 1.01, "moved from {at} at scale {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shape_moves_by_whole_pixels_with_its_list() {
+        for scale in SCALES {
+            for (step, height) in (0..400).flat_map(|step| [0.5, 1., 21., 24.5].map(|height| (step, height))) {
+                let places = |scrolled: f32| {
+                    let shape = settled(keep_thin(rect(8., step as f32 * 0.5 - scrolled / scale, 40., height), scale), scale);
+                    [shape.top(), shape.bottom()].map(|edge| {
+                        let edge = f32::from(edge) * scale;
+                        (edge.abs() - 0.5).ceil().copysign(edge) + scrolled
+                    })
+                };
+                let still = places(0.);
+                for scrolled in [1., 7., 58., 333., 1001.] {
+                    assert_eq!(places(scrolled), still, "{height} high at step {step}, scrolled {scrolled}, scale {scale}");
+                }
             }
         }
     }
@@ -1916,6 +2158,33 @@ mod tests {
             let scene = end();
             let counts: Vec<_> = scene.items().iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).collect();
             assert_eq!(counts, [MAX_ITEMS - 10, 10]);
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_reused_buffer_starts_without_specks() {
+        let speck = LoomSpeck { x: 10., y: 10., w: 1., h: 1., color: 0xffffffff };
+        let specks = vec![speck; MAX_ITEMS - 10];
+        let draw = |quads: usize, has_specks: bool| {
+            begin(rect(0., 0., 100., 100.), 1.);
+            for _ in 0..quads {
+                loom_quad(0., 0., 10., 10., 0., 0., 0., 0., 0xffffffff, 0., 0);
+            }
+            if has_specks {
+                loom_specks(specks.as_slice().into());
+            }
+            end().items().iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).sum::<usize>()
+        };
+        reset();
+        for quads in [0, 1, 40] {
+            for _ in 0..4 {
+                draw(quads, true);
+                draw(0, false);
+                draw(1, false);
+                assert_eq!(draw(quads, true), MAX_ITEMS - 10);
+                assert_eq!(draw(quads, true), MAX_ITEMS - 10);
+            }
         }
         reset();
     }

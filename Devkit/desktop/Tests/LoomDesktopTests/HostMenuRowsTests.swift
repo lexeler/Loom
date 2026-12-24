@@ -276,6 +276,20 @@ final class HostMenuRowsTests: HostMenuTestCase {
         XCTAssertEqual(rtlFrame.minY, 57, accuracy: 0.5)
     }
 
+    func testAMenuHangsOnThePictureOfAPaddedAnchor() throws {
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        ZStack(alignment: .topLeading) {
+            Image("").frame(width: 120, height: 40).padding(leading: 40, top: 10).margin(leading: 180, top: 20).id("face")
+            Rect().fillWidth().fillHeight().onMenu { ui.menu("picked", ["Add", "Edit"], "", ["trailingAnchor": "face", "anchorX": 80, "anchorY": 30]) }
+        }
+        """)
+        click(screen, CGPoint(x: 40, y: 200), button: 1)
+        let frame = try XCTUnwrap(screen.hostMenu?.levels.first?.frame)
+        XCTAssertEqual(frame.maxX, 300, accuracy: 0.5)
+        XCTAssertEqual(frame.minY, 60, accuracy: 0.5)
+    }
+
     func testScrollNearBottomTriggersOptionsMoreOncePerPageAndForSubmenu() throws {
         let screen = try open("""
         state countItems = 40

@@ -28,6 +28,101 @@ final class PortableCommandLineTests: XCTestCase {
         )
     }
 
+    private let button = #"component Action(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") } }"#
+    private let catalog = #"""
+    {
+      "Action": {"family":"test","version":1,"summary":"","parameters":["h = 32"],"sample":"","variants":["h: 48"],
+                 "ids":["press"],"roles":["button"],"events":{"open":[0]},"sizes":{"press":{"height":"h"}}},
+      "Missing": {"family":"test","version":1,"summary":"","parameters":[],"sample":""}
+    }
+    """#
+
+    private func contracts(_ args: [String], in folder: URL, exit: Int32, line: UInt = #line) throws -> [String: Any] {
+        let result = LoomPortableCommandLine.run(["loomc", "contract-test", "--json"] + args, currentDirectory: folder)
+        XCTAssertEqual(result.exitCode, exit, result.stdout + result.stderr, line: line)
+        XCTAssertTrue(result.stderr.isEmpty, result.stderr, line: line)
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])
+        XCTAssertEqual(report["ok"] as? Bool, exit == 0, line: line)
+        return report
+    }
+
+    func testContractCatalogAndComponentSelection() throws {
+        let folder = try makeDirectory()
+        try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
+        try button.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
+        let args = ["--contracts", "catalog.json", "--prelude", "skin.loom"]
+        let selected = try contracts(args + ["Action"], in: folder, exit: 0)
+        XCTAssertEqual(selected["checked"] as? Int, 1)
+        XCTAssertEqual(selected["events"] as? Int, 1)
+        let all = try contracts(args, in: folder, exit: 1)
+        XCTAssertEqual(all["checked"] as? Int, 2)
+        XCTAssertEqual((all["failures"] as? [String: [String]])?.keys.sorted(), ["Missing"])
+        let broken = #"component Action(h = 32) { Text("Open").frame(height: 32).id("press") }"#
+        try broken.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
+        let result = try contracts(args + ["Action"], in: folder, exit: 1)
+        let failures = try XCTUnwrap((result["failures"] as? [String: [String]])?["Action"])
+        XCTAssertTrue(failures.contains("missing role button"))
+        XCTAssertTrue(failures.contains("event missing open"))
+        XCTAssertTrue(failures.contains { $0.contains("measured") && $0.contains("48") })
+    }
+
+    func testExportedProfileKeepsContractAndReferenceWhenOverridingPrelude() throws {
+        let folder = try makeDirectory()
+        let silent = #"component Action(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button") }"#
+        var host = LoomHostProfile(name: "Sample", prelude: { silent }, libraries: { .standard })
+        host.referencePrelude = { silent }
+        host.previewContracts = try JSONDecoder().decode([String: LoomComponentContract].self, from: Data(catalog.utf8))
+        host.previewContracts["Action"]?.name = "Action"
+        host.previewContracts["Missing"] = nil
+        try button.write(to: folder.appendingPathComponent("active.loom"), atomically: true, encoding: .utf8)
+        let export = LoomPortableCommandLine.run(["loomc", "export-profile", "host", "--prelude", "active.loom"], host: host, currentDirectory: folder)
+        XCTAssertEqual(export.exitCode, 0, export.stderr)
+        let loaded = try LoomHostProfileFile.load(folder.appendingPathComponent("host"))
+        XCTAssertEqual(loaded.previewContracts, host.previewContracts)
+        XCTAssertEqual(loaded.contractNames, ["Action"])
+        XCTAssertEqual(loaded.referencePrelude?(), silent)
+        let args = ["--profile", "host"]
+        let active = try contracts(args, in: folder, exit: 0)
+        XCTAssertEqual(active["events"] as? Int, 1)
+        try silent.write(to: folder.appendingPathComponent("silent.loom"), atomically: true, encoding: .utf8)
+        let override = args + ["--prelude", "silent.loom"]
+        let compared = try contracts(override, in: folder, exit: 0)
+        XCTAssertEqual((compared["conditional"] as? [String: [String]])?["Action"], ["event missing open"])
+        _ = try contracts(override + ["--reference", "active.loom"], in: folder, exit: 1)
+    }
+
+    func testVersionedContractRegistryUsesComponentAlias() throws {
+        let folder = try makeDirectory()
+        let url = folder.appendingPathComponent("registry.json")
+        let registry = #"{"version":1,"contracts":{"Primary":{"component":"Action","family":"test","version":1,"summary":"","parameters":["h = 32"],"sample":"","events":{"open":[0]}}}}"#
+        try registry.write(to: url, atomically: true, encoding: .utf8)
+        try button.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
+        let args = ["Primary", "--contracts", "registry.json", "--prelude", "skin.loom"]
+        let report = try contracts(args, in: folder, exit: 0)
+        XCTAssertEqual(report["events"] as? Int, 1)
+        for invalid in [#"{"version":2,"contracts":{}}"#, #"{"version":1,"contracts":{},"contracts":{}}"#] {
+            try invalid.write(to: url, atomically: true, encoding: .utf8)
+            let result = try contracts(args, in: folder, exit: 1)
+            XCTAssertNotNil(result["error"])
+        }
+    }
+
+    func testContractInputErrorsAreReportedAsJSON() throws {
+        let folder = try makeDirectory()
+        try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
+        for args in [[], ["--contracts"], ["--bad"], ["a", "b"], ["--contracts", "catalog.json", "Unknown"],
+                     ["--profile", "no-profile"], ["--contracts", "catalog.json", "--contracts", "catalog.json"]] {
+            let result = try contracts(args, in: folder, exit: 1)
+            XCTAssertNotNil(result["error"] as? String, "\(args)")
+        }
+        for key in ["contracts", "referencePrelude"] {
+            let json = #"{"name":"test","libraries":[],"\#(key)":"../outside"}"#
+            try json.write(to: folder.appendingPathComponent("profile.json"), atomically: true, encoding: .utf8)
+            let result = try contracts(["--profile", "."], in: folder, exit: 1)
+            XCTAssertTrue((result["error"] as? String)?.contains("outside the profile") == true, "\(result)")
+        }
+    }
+
     func testHelpAndMissingArguments() {
         for flag in ["help", "--help", "-h"] {
             let result = LoomPortableCommandLine.run(["loomc", flag])
@@ -58,6 +153,142 @@ final class PortableCommandLineTests: XCTestCase {
         XCTAssertEqual(duplicate.exitCode, 1)
         XCTAssertTrue(duplicate.stderr.contains("already exists"))
     }
+
+    private func json(_ arguments: [String], exitCode: Int32, in folder: URL) throws -> [String: Any] {
+        let result = LoomPortableCommandLine.run(["loomc"] + arguments, currentDirectory: folder)
+        XCTAssertEqual(result.exitCode, exitCode, result.stdout + result.stderr)
+        XCTAssertEqual(result.stderr, "")
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any], result.stdout)
+    }
+
+    func testNewReportsItsFilesAsJSON() throws {
+        let folder = try makeDirectory()
+        for (arguments, name) in [(["new", "screen", "demo", "--json"], "demo"), (["new", "--json", "screen"], "example.screen")] {
+            let created = try json(arguments, exitCode: 0, in: folder)
+            XCTAssertEqual(Set(created.keys), ["ok", "files"])
+            XCTAssertEqual(created["ok"] as? Bool, true)
+            let files = try XCTUnwrap(created["files"] as? [String])
+            XCTAssertEqual(files.map { URL(fileURLWithPath: $0).lastPathComponent }, ["\(name).loom", "\(name).test.loom", "\(name).mock.json"])
+            XCTAssertTrue(files.allSatisfy(FileManager.default.fileExists))
+        }
+        for (arguments, message) in [(["new", "screen", "demo", "--json"], "already exists"), (["new", "--json"], "wrong number of arguments")] {
+            let failed = try json(arguments, exitCode: 1, in: folder)
+            XCTAssertEqual(Set(failed.keys), ["ok", "error"])
+            XCTAssertEqual(failed["ok"] as? Bool, false)
+            XCTAssertEqual((failed["error"] as? String)?.contains(message), true, "\(failed)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 6)
+    }
+
+    func testDocsAnswerInJSON() throws {
+        let folder = try makeDirectory()
+        let list = try json(["docs", "--json"], exitCode: 0, in: folder)
+        XCTAssertEqual(Set(list.keys), ["ok", "topics"])
+        XCTAssertEqual(list["ok"] as? Bool, true)
+        XCTAssertEqual((list["topics"] as? [String])?.contains("start"), true)
+
+        let entry = try json(["docs", "search", "sticky", "--json"], exitCode: 0, in: folder)
+        XCTAssertEqual(Set(entry.keys), ["ok", "topic", "text"])
+        XCTAssertEqual(entry["ok"] as? Bool, true)
+        XCTAssertEqual(entry["topic"] as? String, "search sticky")
+        XCTAssertEqual((entry["text"] as? String)?.contains("sticky"), true)
+
+        for arguments in [["docs", "definitely_not_a_real_loom_topic_xyz", "--json"], ["docs", "start", "--profile", "missing", "--json"]] {
+            let failed = try json(arguments, exitCode: 1, in: folder)
+            XCTAssertEqual(Set(failed.keys), ["ok", "error"])
+            XCTAssertEqual(failed["ok"] as? Bool, false)
+        }
+    }
+
+    func testCompilingCannotReplaceItsSourceWithBytecode() throws {
+        let folder = try makeDirectory()
+        let input = folder.appendingPathComponent("screen.loom")
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        for output in ["screen.loom", "./screen.loom"] {
+            try bytes.write(to: input)
+            let result = LoomPortableCommandLine.run(["loomc", "screen.loom", "-o", output], currentDirectory: folder)
+            XCTAssertEqual(result.exitCode, 2)
+            XCTAssertTrue(result.stderr.contains("overwrite"))
+            XCTAssertEqual(try Data(contentsOf: input), bytes)
+        }
+        let output = folder.appendingPathComponent("screen.loomb")
+        try bytes.write(to: output)
+        let compiled = LoomPortableCommandLine.run(["loomc", "screen.loom", "-o", output.path], currentDirectory: folder)
+        XCTAssertEqual(compiled.exitCode, 0, compiled.stderr)
+        XCTAssertNoThrow(try Document(data: Data(contentsOf: output)))
+        XCTAssertEqual(try Data(contentsOf: input), bytes)
+    }
+
+    #if !os(Windows)
+    func testCompilingCannotReplaceALinkedSource() throws {
+        let folder = try makeDirectory()
+        let input = folder.appendingPathComponent("screen.loom")
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        try bytes.write(to: input)
+        let symlink = folder.appendingPathComponent("soft.loomb"), hardlink = folder.appendingPathComponent("hard.loomb")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: input)
+        try FileManager.default.linkItem(at: input, to: hardlink)
+        for link in [symlink, hardlink] {
+            try bytes.write(to: input)
+            let result = LoomPortableCommandLine.run(["loomc", "screen.loom", "-o", link.path], currentDirectory: folder)
+            XCTAssertNotEqual(result.exitCode, 0)
+            XCTAssertEqual(try Data(contentsOf: input), bytes)
+        }
+    }
+    #endif
+
+    func testFolderBuildDoesNotClearSourcesAsBuildProducts() throws {
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        for withCache in [false, true] {
+            for relative in [".", "..", ".artwork", ".artwork/original.svg", "new/products"] {
+                let folder = try makeDirectory()
+                let source = folder.appendingPathComponent("Project/Screens", isDirectory: true)
+                let input = source.appendingPathComponent("screen.loom")
+                let assets = source.appendingPathComponent(".artwork", isDirectory: true)
+                let original = assets.appendingPathComponent("original.svg")
+                try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+                try bytes.write(to: input)
+                try bytes.write(to: original)
+                let overlap = source.appendingPathComponent(relative).standardizedFileURL
+                var errors: [String] = []
+                let build = LoomScreenBuild.buildFolder(source: source,
+                    output: withCache ? folder.appendingPathComponent("Output") : overlap,
+                    cache: withCache ? overlap : folder.appendingPathComponent("Cache"),
+                    identity: "test", prelude: "", libraries: { .standard }, log: { errors.append($0) })
+                XCTAssertFalse(build.ok)
+                XCTAssertFalse(errors.isEmpty)
+                XCTAssertEqual(try Data(contentsOf: input), bytes)
+                XCTAssertEqual(try Data(contentsOf: original), bytes)
+                if relative == "new/products" { XCTAssertFalse(FileManager.default.fileExists(atPath: overlap.path)) }
+            }
+        }
+    }
+
+    #if !os(Windows)
+    func testFolderBuildRecognizesTheSourceThroughALink() throws {
+        let root = try makeDirectory()
+        let project = root.appendingPathComponent("Project", isDirectory: true)
+        let sources = project.appendingPathComponent("Screens", isDirectory: true)
+        let alias = root.appendingPathComponent("linked-project", isDirectory: true)
+        let screen = sources.appendingPathComponent("screen.loom")
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: project)
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        try bytes.write(to: screen)
+        let build = LoomScreenBuild.buildFolder(source: alias.appendingPathComponent("Screens"), output: project,
+            cache: root.appendingPathComponent("Cache"), identity: "test", prelude: "", libraries: { .standard }, log: { _ in })
+        XCTAssertFalse(build.ok)
+        XCTAssertEqual(try Data(contentsOf: screen), bytes)
+        let oldOutput = root.appendingPathComponent("Build", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldOutput, withIntermediateDirectories: false)
+        let borrowedSource = oldOutput.appendingPathComponent("linked-sources", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: borrowedSource, withDestinationURL: sources)
+        let throughOutput = LoomScreenBuild.buildFolder(source: borrowedSource, output: oldOutput,
+            cache: root.appendingPathComponent("Cache"), identity: "test", prelude: "", libraries: { .standard }, log: { _ in })
+        XCTAssertFalse(throughOutput.ok)
+        XCTAssertEqual(try Data(contentsOf: borrowedSource.appendingPathComponent("screen.loom")), bytes)
+    }
+    #endif
 
     func testCompileDumpOutputAndSkipModules() throws {
         let folder = try makeDirectory()

@@ -3,6 +3,12 @@ import XCTest
 @testable import LoomDesktop
 
 final class OptionsTests: XCTestCase {
+    #if os(macOS)
+    func testWatchSaysThatMacOSDoesNotHaveIt() {
+        XCTAssertThrowsError(try Options(["screen.loom", "--watch"])) { XCTAssertEqual("\($0)", "--watch is only available on Linux and Windows") }
+    }
+    #endif
+
     func testDarkMockDoesNotOverrideAnExplicitThemeName() throws {
         XCTAssertEqual(try Options(["screen.loom"]).resolvedTheme(mockTheme: "dark"), "Night")
         XCTAssertEqual(try Options(["screen.loom"]).resolvedTheme(mockTheme: nil), "Day")

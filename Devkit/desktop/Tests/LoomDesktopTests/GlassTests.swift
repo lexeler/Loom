@@ -82,6 +82,22 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(kinds, [1, 3, 2])
     }
 
+    func testSegmentsAreGlassWithoutAModifier() throws {
+        func drawn(_ modifier: String, x: Int = 20, y: Int = 30) throws -> [[UInt8]] {
+            programs = []
+            _ = try screen(page("Segments(titles: [\"One\", \"Two\"], selected: 0)\(modifier).offset(x: \(x), y: \(y))"))
+            return programs
+        }
+        let plain = try drawn("")
+        XCTAssertEqual(plain.count, 1)
+        XCTAssertEqual(plain, try drawn(".glass()"))
+        XCTAssertNotEqual(plain, try drawn(".glass(appearance: \"dark\")"))
+        XCTAssertEqual(try drawn(".width(200).padding(h: 20, v: 8)", x: 0, y: 22), try drawn(".width(160)"))
+        XCTAssertEqual(try drawn(".rotation(10)"), [])
+        GlassSetting.requested = .flat
+        XCTAssertEqual(try drawn(""), [])
+    }
+
     func testModifiersBecomeTheLook() throws {
         let palette = try Palette(file: nil, name: "Day")
         func look(_ modifier: String) throws -> GlassLook? {

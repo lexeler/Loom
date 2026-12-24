@@ -12,6 +12,17 @@ struct LoomPixelGrid {
         (self.width, self.height, self.bytesPerRow, self.pixels) = (width, height, bytesPerRow, pixels)
     }
 
+    var colorsFitAlpha: Bool {
+        for y in 0 ..< height {
+            let row = y * bytesPerRow
+            for x in 0 ..< width {
+                let start = row + x * 4, alpha = pixels[start + 3]
+                if pixels[start] > alpha || pixels[start + 1] > alpha || pixels[start + 2] > alpha { return false }
+            }
+        }
+        return true
+    }
+
     func bytes(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
         let start = max(0, min(height - 1, y)) * bytesPerRow + max(0, min(width - 1, x)) * 4
         return SIMD4(pixels[start], pixels[start + 1], pixels[start + 2], pixels[start + 3])
@@ -130,9 +141,13 @@ struct LoomPixelSampler {
         let isSmaller = max(stepX, stepY) > 1.0001, reduces = isSmaller && !nearest && quality != .low
         if !nearest, !isSmaller, place.b == 0, place.c == 0 {
             let left = (place.a * (visible.minX + 0.5) + place.tx - rect.minX) * across, top = (rect.maxY - place.d * (visible.minY + 0.5) - place.ty) * down
-            self.grid = grid.resampled(
-                columns: (0 ..< Int(visible.width)).map { LoomPixelTaps(at: Double(left + CGFloat($0) * place.a * across), step: Double(stepX), count: grid.width, quality: quality) },
-                rows: (0 ..< Int(visible.height)).map { LoomPixelTaps(at: Double(top - CGFloat($0) * place.d * down), step: Double(stepY), count: grid.height, quality: quality) })
+            let columns = (0 ..< Int(visible.width)).map { LoomPixelTaps(at: Double(left + CGFloat($0) * place.a * across), step: Double(stepX), count: grid.width, quality: quality) }
+            let rows = (0 ..< Int(visible.height)).map { LoomPixelTaps(at: Double(top - CGFloat($0) * place.d * down), step: Double(stepY), count: grid.height, quality: quality) }
+            func unchanged(_ taps: [LoomPixelTaps], count: Int) -> Bool {
+                taps.count == count && taps.indices.allSatisfy { taps[$0].first == $0 && taps[$0].weights == [1] }
+            }
+            let direct = unchanged(columns, count: grid.width) && unchanged(rows, count: grid.height) && grid.colorsFitAlpha
+            self.grid = direct ? grid : grid.resampled(columns: columns, rows: rows)
             (size, origin, corner) = (.zero, .zero, (Int(visible.minX), Int(visible.minY)))
             return
         }
@@ -261,6 +276,18 @@ struct LoomShapeCoverage {
 
     private func part(x: Int, y: Int) -> Float {
         let left = CGFloat(x), top = CGFloat(y)
+        if case let .ellipse(rect) = shape {
+            let a = CGPoint(x: left, y: top).applying(place)
+            let b = CGPoint(x: left + 1, y: top).applying(place)
+            let c = CGPoint(x: left, y: top + 1).applying(place)
+            let d = CGPoint(x: left + 1, y: top + 1).applying(place)
+            func nearest(_ center: CGFloat, _ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+                let low = min(min(a, b), min(c, d)), high = max(max(a, b), max(c, d))
+                return min(high, max(low, center))
+            }
+            let closest = CGPoint(x: nearest(rect.midX, a.x, b.x, c.x, d.x), y: nearest(rect.midY, a.y, b.y, c.y, d.y))
+            if !shape.contains(closest) { return 0 }
+        }
         func holds(_ dx: CGFloat, _ dy: CGFloat) -> Bool { shape.contains(CGPoint(x: left + dx, y: top + dy).applying(place)) }
         var hits = 0
         let side = CGFloat(Self.grid)
@@ -310,9 +337,10 @@ struct LoomSoftwarePicture {
     private(set) var pixels: [UInt8]
     private let isOpaque: Bool
 
-    init?(_ drawing: LoomPictureDrawing, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+    init?(_ drawing: LoomPictureDrawing, packedRows: Bool = false, grid: (LoomPixelImage) -> LoomPixelGrid?) {
         guard let (width, height) = LoomRuntimeLimits.bitmap(width: CGFloat(drawing.pixelWidth), height: CGFloat(drawing.pixelHeight), scale: 1) else { return nil }
-        (self.width, self.height, bytesPerRow, isOpaque) = (width, height, LoomBitmapPlan.rowBytes(width), drawing.isOpaque)
+        (self.width, self.height, isOpaque) = (width, height, drawing.isOpaque)
+        bytesPerRow = packedRows ? width * 4 : LoomBitmapPlan.rowBytes(width)
         pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
         if isOpaque { for index in stride(from: 3, to: pixels.count, by: 4) { pixels[index] = 255 } }
         let base = CGAffineTransform(a: drawing.scale, b: 0, c: 0, d: -drawing.scale, tx: 0, ty: CGFloat(height))
@@ -324,6 +352,15 @@ struct LoomSoftwarePicture {
             }
             if mask == nil || cut != nil { draw(step, transform: step.transform.concatenating(base), cut: cut, grid: grid) }
         }
+    }
+
+    var grid: LoomPixelGrid {
+        LoomPixelGrid(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+    }
+
+    consuming func adjusted(_ adjust: (inout [UInt8], Int, Int, Int) -> Void) -> LoomPixelGrid {
+        adjust(&pixels, width, height, bytesPerRow)
+        return grid
     }
 
     static func premultiplied(_ color: SIMD4<Float>) -> SIMD4<Float> {

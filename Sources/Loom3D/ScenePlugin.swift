@@ -137,9 +137,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var needsDraw = true
     var skippedFrames: UInt32 = 0
     static let sustainedSkips = 8
-    var followTarget: F3?
-    var followSettled = true
-    var cameraOverride: (eye: F3, target: F3, up: F3, fov: Float?)?
+    var followSettled: Bool { game.followSettled }
     let gameKeys: LoomGameKeys
     var focused = false
     var uniforms = Uniforms3D()
@@ -414,11 +412,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.wetness = Scene3DModel.float(r["wetness"], 0).clamped(0...1)
             c.atmosphere = SceneAtmosphere3D(r)
         }
-        if c.camera.follow != config.camera.follow {
-            followTarget = nil
-            game.rig = LoomCameraRig()
-            game.lastTarget = nil
-        }
+        if c.camera.follow != config.camera.follow { game.forgetTarget() }
         let fieldsChanged = c.fieldSpec != config.fieldSpec
         if c.ticks, !config.ticks { lastTick = scene.time }
         config = c
@@ -500,6 +494,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             stop()
             if needsDraw && slowFrames < Self.slowFramesToPause {
                 render(dt: 0)
+                if !followSettled && wantsClock { schedule() }
             } else if needsDraw && usesPanels {
                 placePausedPanels()
             }
@@ -599,47 +594,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func updateCamera(dt: Double) {
         let cam = config.camera
-        var target = cam.target
-        var position = cam.position
-        if !cam.follow.isEmpty {
-            if let n = scene.node(cam.follow) {
-                let want = n.worldPosition
-                if game.rigged {
-                    followTarget = followRig(want, node: n, dt: dt)
-                } else if let cur = followTarget, cam.smoothing > 0, dt > 0 {
-                    let k = Float(1 - exp(-dt / Double(cam.smoothing)))
-                    let next = cur + (want - cur) * k
-                    followTarget = next
-                    followSettled = simd_length(want - next) < 0.002
-                    if followSettled { followTarget = want }
-                } else if followTarget == nil || cam.smoothing == 0 {
-                    followTarget = want
-                    followSettled = true
-                } else {
-                    followSettled = simd_length(want - followTarget!) < 0.002
-                }
-                target = followTarget ?? want
-            } else {
-                followSettled = true
-            }
-            position = target + cam.offset
-            target += cam.target
-        } else {
-            followSettled = true
-        }
-        if !(game.rigged && !cam.follow.isEmpty) {
-            let shake = shakeOnly(dt: dt)
-            position += shake
-            target += shake
-        }
-        var up = F3(0, 1, 0)
-        var fov = cam.fov
-        if let o = cameraOverride {
-            position = o.eye
-            target = o.target
-            up = o.up
-            fov = o.fov ?? fov
-        }
+        let (position, target, up, fov) = game.look(cam, in: scene, physics: physics, after: dt)
         let w = Float(max(1, size.width)), h = Float(max(1, size.height))
         let aspect = w / h
         let view = M3D.lookAt(eye: position, target: target, up: up)
@@ -934,8 +889,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func answer(_ name: String, _ args: [Value]) -> Value {
-        if let result = queryGame(name, args) { return result }
-        if let result = queryCustom(name, args) { return result }
+        if let result = game.query(name, args, in: scene, trust: view?.trust ?? .untrusted, now: ProcessInfo.processInfo.systemUptime) { return result }
+        if name == "g3d.tickBudget" { return game.budget.value }
         if name == "g3d.keys" { return gameKeys.list }
         if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
         return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
@@ -946,8 +901,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func act(_ name: String, _ args: [Value]) {
-        if performGame(name, args) { return }
-        if performCustom(name, args) { return }
+        if let effect = game.applyCommand(name, args, in: scene, physics: physics) {
+            if effect.awake { physicsAwake = true }
+            if effect.redraw { needsDraw = true }
+            if effect.awake || effect.redraw { schedule() }
+            return
+        }
         if name == "g3d.sculpt" {
             guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return }
             needsDraw = true

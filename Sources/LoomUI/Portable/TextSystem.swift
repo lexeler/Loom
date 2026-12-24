@@ -141,6 +141,16 @@ public final class TextSystem: TextMeasurer {
         let width: CGFloat
         let palette: Int
         let lines: [LoomShapedLine]
+        let widths: [CGFloat]
+
+        // A line breaks the same way when the whole line after it is still the same text.
+        func keptLines(for text: LoomCoreTextBackend.Label) -> Int {
+            func start(_ line: Int) -> Int { lines[line].characterRange.location }
+            var same = max(1, lines.count - 8)
+            guard text.matches(label, from: 0, to: start(same)) else { return 0 }
+            while same + 1 < lines.count, text.matches(label, from: start(same), to: start(same + 1)) { same += 1 }
+            return same - 1
+        }
     }
 
     private struct RecentWraps {
@@ -1555,10 +1565,8 @@ public final class TextSystem: TextMeasurer {
         }
         var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width)
         if let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
-            let count = previous.lines.count - 3
-            if string.matchesPrefix(of: previous.label, through: previous.lines[count + 1].characterRange.location) {
-                flow.reuse(previous.lines[..<count], next: previous.lines[count].characterRange.location)
-            }
+            let count = previous.keptLines(for: string)
+            if count > 0 { flow.reuse(previous.lines[..<count], widths: previous.widths, next: previous.lines[count].characterRange.location) }
         }
         let breaker = sharedBreaker(from: flow.start)
         let mode = LoomCoreTextBackend.truncation(k.truncation)
@@ -1633,7 +1641,7 @@ public final class TextSystem: TextMeasurer {
             #endif
             lock.lock()
             if revision == generation {
-                let wrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines)
+                let wrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines, widths: flow.widths)
                 if isLong { longWraps.keep(wrap) } else { shortWraps.keep(wrap) }
             }
             lock.unlock()

@@ -1,14 +1,14 @@
 import Foundation
 
-indirect enum KV {
+enum KV {
     case c(Value)
     case s(Int32)
     case v(Int32)
     case local(Int32)
     case slot(Int32)
     case elem(Int32, Int32)
-    case field(KV, Int32)
-    case indexK(KV, Int32)
+    indirect case field(KV, Int32)
+    indirect case indexK(KV, Int32)
     case tuple([KV])
     case rec(Int32, [KV])
     case range([KV])
@@ -25,6 +25,11 @@ struct KMemo: Hashable {
     var access: UInt8
     var param: Int32
     var scalar: Bool
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(UInt64(UInt32(bitPattern: a)) << 32 | UInt64(UInt32(bitPattern: b)))
+        hasher.combine(UInt64(UInt32(bitPattern: param)) << 32 | UInt64(base) << 16 | UInt64(access) << 8 | (scalar ? 1 : 0))
+    }
 }
 
 struct KArgAtom: Hashable {
@@ -33,6 +38,52 @@ struct KArgAtom: Hashable {
     var b: Int32 = 0
     var access: UInt8 = 0
     var param: Int32 = 0
+}
+
+struct KScopes<Key: Hashable, Element> {
+    private struct Entry {
+        let key: Key
+        let value: Element
+        let outer: Int?
+    }
+
+    private var places: [Key: Int] = [:]
+    private var entries: [Entry] = []
+    private var kept: [Element] = []
+    private var starts: [Int] = []
+
+    private func isCurrent(_ place: Int, _ key: Key) -> Bool { place < 0 || place < entries.count && entries[place].key == key }
+
+    subscript(key: Key) -> Element? {
+        guard let place = places[key], isCurrent(place, key) else { return nil }
+        return place < 0 ? kept[-1 - place] : entries[place].value
+    }
+
+    mutating func insert(_ key: Key, _ value: Element) {
+        let previous = places.updateValue(entries.count, forKey: key)
+        entries.append(Entry(key: key, value: value, outer: previous.flatMap { isCurrent($0, key) ? $0 : nil }))
+    }
+
+    mutating func keep(_ key: Key, _ value: Element) {
+        assert(self[key] == nil)
+        kept.append(value)
+        places[key] = -kept.count
+    }
+
+    mutating func push() { starts.append(entries.count) }
+
+    mutating func clear() {
+        let start = starts.last ?? 0
+        while entries.count > start {
+            let entry = entries.removeLast()
+            if let outer = entry.outer { places[entry.key] = outer }
+        }
+    }
+
+    mutating func pop() {
+        clear()
+        starts.removeLast()
+    }
 }
 
 struct KExprKey: Hashable {
@@ -56,7 +107,7 @@ struct KEnv {
     }
 }
 
-private indirect enum KMerge {
+private enum KMerge {
     case same(KV)
     case scalar(Int32)
     case box(Int32)
@@ -99,8 +150,8 @@ struct KCompiler {
     var scalarConsts: [KConstant: Int32] = [:]
     var values: Int32 = 0
     var lists: Int32 = 0
-    var memo: [[KMemo: Int32]] = [[:]]
-    var exprMemo: [[KExprKey: (value: KV, cost: Int, operands: Int32, costDelta: Int32)]] = [[:]]
+    var memo = KScopes<KMemo, Int32>()
+    var exprMemo = KScopes<KExprKey, (value: KV, cost: Int, operands: Int32, costDelta: Int32)>()
     var strings: Set<Int32> = []
     var inline: [Int32] = []
     var depth = 0
@@ -221,26 +272,23 @@ struct KCompiler {
     mutating func hoist(_ k: KMemo, _ i: KI) throws {
         guard prologue.count < Kernel.codeLimit else { throw KFail() }
         prologue.append(i)
-        memo[0][k] = i.d
+        memo.keep(k, i.d)
     }
 
-    func recall(_ k: KMemo) -> Int32? {
-        for level in memo.reversed() { if let r = level[k] { return r } }
-        return nil
-    }
+    func recall(_ k: KMemo) -> Int32? { memo[k] }
 
     mutating func remember(_ k: KMemo, _ r: Int32) {
-        memo[memo.count - 1][k] = r
+        memo.insert(k, r)
     }
 
     mutating func pushScope() {
-        memo.append([:])
-        exprMemo.append([:])
+        memo.push()
+        exprMemo.push()
     }
 
     mutating func popScope() {
-        memo.removeLast()
-        exprMemo.removeLast()
+        memo.pop()
+        exprMemo.pop()
     }
 
     mutating func argAtom(_ k: KV) -> KArgAtom? {
@@ -280,13 +328,12 @@ struct KCompiler {
 
     func recallExpr(_ k: KExprKey) -> (value: KV, cost: Int, operands: Int32, costDelta: Int32)? {
         guard !looping, inPlaceSlot == nil, volatileSlots.isEmpty else { return nil }
-        for level in exprMemo.reversed() { if let r = level[k] { return r } }
-        return nil
+        return exprMemo[k]
     }
 
     mutating func rememberExpr(_ k: KExprKey, _ r: KV, _ c: Int, operands start: Int32 = -1, costDelta: Int32 = -1) {
         guard !looping, inPlaceSlot == nil, volatileSlots.isEmpty, !aggregate(r) else { return }
-        exprMemo[exprMemo.count - 1][k] = (r, Swift.max(0, c), start, costDelta)
+        exprMemo.insert(k, (r, Swift.max(0, c), start, costDelta))
     }
 
     mutating func addCost(_ delta: Int) throws {
@@ -859,10 +906,9 @@ struct KCompiler {
 
     mutating func relocate(_ buffer: [KI], by offset: Int) throws {
         guard code.count + buffer.count <= Kernel.codeLimit else { throw KFail() }
-        for var i in buffer {
-            if i.hasTarget { i.a += Int32(offset) }
-            code.append(i)
-        }
+        let start = code.count
+        code.append(contentsOf: buffer)
+        for place in start..<code.count where code[place].hasTarget { code[place].a += Int32(offset) }
     }
 
     fileprivate mutating func plan(_ a: KV, _ b: KV) throws -> KMerge {
@@ -1062,6 +1108,14 @@ struct KCompiler {
         let d = try newV()
         try emit(KI(op: .applyV, d: d, a: start, b: Int32(args.count), c: f, e: Int32(calleeDepth)))
         return .v(d)
+    }
+
+    private mutating func takeAddition(_ result: KV, to acc: Int32) -> Int32? {
+        guard case let .v(sum) = result, !strings.contains(sum), code.count >= 2 else { return nil }
+        let add = code[code.count - 2], charge = code[code.count - 1]
+        guard charge.op == .charge, charge.a == sum, add.op == .binV, add.d == sum, add.a == acc, add.c == Int32(BinaryOp.add.rawValue) else { return nil }
+        code.removeLast(2)
+        return add.b
     }
 
     private mutating func charge(_ result: KV) throws {
@@ -1364,6 +1418,11 @@ struct KCompiler {
                 guard scalarResult || scalarish(r) else { throw KFail() }
                 try emit(KI(op: .smov, d: acc, a: try toScalar(r)))
                 result = .s(acc)
+            } else if let added = takeAddition(r, to: acc) {
+                let nodes = try newS()
+                setup.append(KI(op: .smov, d: nodes, a: try constS(.int(0))))
+                try emit(KI(op: .extendV, d: acc, a: added, b: nodes))
+                result = .v(acc)
             } else {
                 try emit(KI(op: .vmov, d: acc, a: try toBox(r)))
                 result = .v(acc)

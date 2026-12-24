@@ -80,3 +80,9 @@ public extension LoomRaster {
         }
     }
 }
+
+public extension LoomCoreTextBackend.Label {
+    func picture(size: CGSize, at origin: CGPoint, scale: CGFloat) -> CGImage? {
+        LoomRaster.text(size: size, scale: scale, flipped: false) { draw(at: origin) }
+    }
+}

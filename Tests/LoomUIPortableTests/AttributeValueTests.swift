@@ -41,6 +41,60 @@ final class AttributeValueTests: XCTestCase {
         }
     }
 
+    private func runs(_ values: [Any]) -> Int {
+        let label = LoomCoreTextBackend.Label(spans: values.map { value in
+            var span = LoomCoreTextBackend.Label.Span("aa", font: .systemFont(ofSize: 13))
+            span.linkValue = value
+            return span
+        })
+        var runs = 0
+        label.bridged.enumerateAttributes(in: NSRange(location: 0, length: label.length)) { _, _, _ in runs += 1 }
+        return runs
+    }
+
+    func testTouchingQuotesAreCompared() {
+        func quote(_ id: Int) -> TextViewBlockQuoteData { TextViewBlockQuoteData(id: id, colors: LoomQuoteColors(main: .black)) }
+        XCTAssertEqual(runs([quote(0), quote(1)]), 2)
+        XCTAssertEqual(runs([quote(1), quote(1)]), 1)
+    }
+
+    func testTouchingDatesAreCompared() {
+        for date in ["", "24.12.2026", "24 December 2026"] {
+            let first = TextViewFormattedDateData(text: "today", date: 1, fullDate: date), second = TextViewFormattedDateData(text: "today", date: 1, fullDate: date)
+            XCTAssertEqual(runs([first, second]), 2)
+            XCTAssertEqual(runs([first, first]), 1)
+        }
+    }
+
+    func testTouchingLetterSpacingsAreCompared() throws {
+        let kerned: [Value] = [("aa", 1), ("bb", 2), ("cc", 2)].map { .record(["text": .string($0.0), "kern": .int($0.1)]) }
+        let label = try XCTUnwrap(LoomCoreTextBackend.Label.spans(.list(kerned), font: FontSpec(size: 14), theme: .light))
+        var kerns: [Double] = []
+        label.bridged.enumerateAttribute(.kern, in: NSRange(location: 0, length: 6)) { value, _, _ in (value as? Double).map { kerns.append($0) } }
+        XCTAssertEqual(kerns, [1, 2])
+        let filled: [Value] = [.record(["text": .string("aa "), "kern": .int(1)]), .record(["text": .string("bb"), "background": .string("accent")])]
+        for spans in [kerned, filled] {
+            let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false, spans: .list(spans))
+            XCTAssertEqual(try XCTUnwrap(TextSystem(theme: .light).box(for: key, width: 300)).lines.count, 1)
+        }
+    }
+
+    func testFoundationKnowsEveryAttributeOfASpan() {
+        var span = LoomCoreTextBackend.Label.Span("aa", font: .systemFont(ofSize: 13), color: .black, underline: true)
+        span.background = .white
+        span.strikethrough = true
+        span.baseline = 1
+        span.kern = 1
+        span.identity = 1
+        span.alignment = .center
+        span.spacer = LoomTextSpacer(width: 16, ascent: 10, descent: 2)
+        span.linkValue = TextViewFormattedDateData(text: "today", date: 1)
+        let text = LoomCoreTextBackend.Label(spans: [span]).bridged, fields = text.attributes(at: 0, effectiveRange: nil)
+        XCTAssertEqual(fields.count, 11)
+        for (key, value) in fields { XCTAssertTrue(value is LoomAttributeValue || value is NSNumber, key.rawValue) }
+        XCTAssertEqual(LoomTypesetter.line(text).glyphs.first?.style.attachment, 16)
+    }
+
     func testTouchingRunsWithEqualValuesJoin() {
         let text = NSMutableAttributedString(string: "aabb")
         for start in [0, 2] {

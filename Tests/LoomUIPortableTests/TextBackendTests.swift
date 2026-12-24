@@ -36,6 +36,29 @@ final class TextBackendTests: XCTestCase {
         }
     }
 
+    func testAGrowingTextKeepsItsLinesAndBreaksAsAFreshOne() throws {
+        func span(_ text: String, bold: Bool = false) -> Value { .record(bold ? ["text": .string(text), "weight": .string("bold")] : ["text": .string(text)]) }
+        func box(_ system: TextSystem, _ spans: [Value]) throws -> TextBox {
+            try XCTUnwrap(system.box(for: TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false, spans: .list(spans)), width: 220))
+        }
+        let kept = TextSystem(theme: .light), body = (0..<40).map { span("word\($0) longer text well-known gjpqy ", bold: $0 % 5 == 0) }
+        var last = try box(kept, body + [span("first ending")])
+        XCTAssertGreaterThan(last.lines.count, 12)
+        func change(_ spans: [Value]) throws -> Int {
+            let next = try box(kept, spans), fresh = try box(TextSystem(theme: .light), spans)
+            XCTAssertEqual(next.lineRanges, fresh.lineRanges)
+            XCTAssertEqual(next.origins, fresh.origins)
+            XCTAssertEqual(next.size, fresh.size)
+            let same = zip(next.lines, last.lines).prefix { $0 === $1 }.count
+            last = next
+            return same
+        }
+        let count = last.lines.count
+        XCTAssertGreaterThanOrEqual(try change(body + [span("first ending grows")]), count - 2)
+        XCTAssertGreaterThan(try change(Array(body.dropLast()) + [span("short")]), 0)
+        XCTAssertEqual(try change([span("word0 longer text well-known gjpqy ")] + body.dropFirst().dropLast() + [span("short")]), 0)
+    }
+
     func testLineLimitKeepsTheLineInsideTheWidth() throws {
         for sample in TextBackendSample.all where sample.name != "quote" {
             let box = try box(sample, width: 90, lineLimit: 1)

@@ -150,7 +150,7 @@ private struct VectorPicture {
             trace(n, at: t)
             loom_drawing_fill(ink.packed, n.evenOdd)
         }
-        if n.isStroked, let ink = paint(n.stroke, on: n, opacity: opacity * Double(n.strokeOpacity)) {
+        if n.isStroked, stroke?.lineWidth != 0, let ink = paint(n.stroke, on: n, opacity: opacity * Double(n.strokeOpacity)) {
             loom_drawing_place(t.matrix)
             loom_path_begin()
             Canvas().traceStroke(c, n, stroke, unit: unit / t.magnitude)

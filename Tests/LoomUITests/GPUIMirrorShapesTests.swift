@@ -279,6 +279,72 @@ final class GPUIMirrorShapesTests: XCTestCase {
         }
     }
 
+    func testARingThatTurnsForManyFramesDrawsLikeANewOne() throws {
+        let root = CALayer(), group = CAReplicatorLayer()
+        root.frame = rect
+        group.frame = rect
+        group.instanceCount = 30
+        group.instanceDelay = 0.025
+        group.instanceTransform = CATransform3DMakeRotation(.pi / 15, 0, 0, 1)
+        root.addSublayer(group)
+        let ring = shape(CGPath(ellipseIn: CGRect(x: 18, y: 2, width: 60, height: 60), transform: nil))
+        ring.fillColor = nil
+        ring.strokeColor = red
+        ring.strokeStart = 0.012
+        ring.strokeEnd = 0.0333
+        group.addSublayer(ring)
+        func trim(_ values: [Double], key: String = "trim") {
+            let animation = CAKeyframeAnimation(keyPath: "strokeStart")
+            animation.values = values
+            animation.keyTimes = [0, 0.5, 1]
+            animation.timingFunctions = [.linear, .easeInEaseOut].map(CAMediaTimingFunction.init(name:))
+            animation.duration = 2.5
+            animation.beginTime = 10
+            animation.repeatCount = 2
+            ring.add(animation, forKey: key)
+        }
+        trim([0, 0.0333, 0])
+        let other = shape(CGPath(rect: CGRect(x: 40, y: 20, width: 10, height: 8), transform: nil))
+        let changes: [(name: String, keepsPath: Bool, change: () -> Void)] = [
+            ("time", true, {}), ("color", true, { ring.strokeColor = self.blue }), ("width", true, { ring.lineWidth = 7 }),
+            ("end", true, { ring.strokeEnd = 0.05 }), ("fill", true, { ring.fillColor = self.red }), ("dashes", true, { ring.lineDashPattern = [3, 2] }),
+            ("cap", true, { ring.lineCap = .round }), ("rest", true, { ring.strokeStart = 0.04 }), ("place", true, { ring.position.x += 5 }),
+            ("opacity", true, { ring.opacity = 0.5 }), ("speed", true, { ring.speed = 1.5 }), ("time of the group", true, { group.timeOffset = 0.75 }),
+            ("tint", true, { group.instanceAlphaOffset = -0.04 }), ("delay", true, { group.instanceDelay = 0.04 }), ("count", true, { group.instanceCount = 12 }),
+            ("path", false, { ring.path = CGPath(rect: CGRect(x: 20, y: 6, width: 50, height: 44), transform: nil) }),
+            ("another animation", true, { trim([0.03, 0, 0.02]) }), ("second animation", false, { trim([0.01, 0.02, 0.03], key: "more") }),
+            ("one animation again", false, { ring.removeAnimation(forKey: "more") }), ("hidden", false, { ring.isHidden = true }),
+            ("shown", false, { ring.isHidden = false }), ("neighbor", true, { group.addSublayer(other) }), ("alone", true, { other.removeFromSuperlayer() }),
+            ("no delay", false, { group.instanceDelay = 0 }), ("delay again", false, { group.instanceDelay = 0.03 }), ("stopped", false, { ring.removeAllAnimations() }),
+        ]
+        func strokes(_ mirror: GPUIMirror, at time: Double) -> (items: [GPUIItem], paths: Set<GPUIResource>, animates: Bool) {
+            let frame = mirror.frame(root: root, size: rect.size, scale: 2, time: time, sink: GPUIRecordingSink())
+            var paths = Set<GPUIResource>()
+            let items = mirror.items.map { item -> GPUIItem in
+                guard case var .path(path) = item else { return item }
+                if path.paint == .stroke { paths.insert(path.resource) }
+                path.resource = GPUIResource(handle: 0)
+                return .path(path)
+            }
+            return (items, paths, frame.animates)
+        }
+        let kept = GPUIMirror()
+        var time = 10.25, last = Set<GPUIResource>()
+        for (name, keepsPath, change) in changes {
+            change()
+            for step in 0 ..< 3 {
+                let (items, paths, animates) = strokes(kept, at: time), new = strokes(GPUIMirror(), at: time)
+                XCTAssertEqual(items, new.items, "\(name), step \(step)")
+                if step > 0 { XCTAssertEqual(animates, new.animates, "\(name), step \(step)") }
+                XCTAssertEqual(paths.isEmpty, ring.isHidden, name)
+                if keepsPath, !last.isEmpty { XCTAssertEqual(paths, last, "\(name), step \(step)") }
+                last = paths
+                time += 0.11
+            }
+        }
+        XCTAssertGreaterThan(time, 15)
+    }
+
     func testNestedReplicasSampleTheirOwnStroke() throws {
         func ring(_ values: [Double]) -> CAShapeLayer {
             let ring = shape(CGPath(ellipseIn: CGRect(x: 18, y: 2, width: 60, height: 60), transform: nil))
@@ -404,9 +470,51 @@ final class GPUIMirrorShapesTests: XCTestCase {
             glass.wantsLayer = true
             glass.cornerRadius = 12
             XCTAssertEqual(glass.layer?.hostMaterial, .glass(cornerRadius: 12))
+            let content = NSView(frame: rect)
+            content.wantsLayer = true
+            glass.contentView = content
+            glass.tintColor = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)
+            let shown = try XCTUnwrap(glass.layer?.hostGlass)
+            XCTAssertNotNil(content.layer)
+            XCTAssertTrue(shown.content === content.layer)
+            XCTAssertEqual(shown.tint, glass.tintColor?.cgColor)
+            let container = NSGlassEffectContainerView(frame: rect)
+            container.wantsLayer = true
+            let members = NSView(frame: rect)
+            members.wantsLayer = true
+            container.contentView = members
+            let group = try XCTUnwrap(container.layer?.hostGlass)
+            XCTAssertNotNil(members.layer)
+            XCTAssertTrue(group.content === members.layer)
+            XCTAssertNil(group.tint)
         }
+        XCTAssertNil(layer.hostGlass)
+        XCTAssertNil(CALayer().hostGlass)
         XCTAssertNil(CALayer().hostMaterial)
         XCTAssertFalse(CALayer().isHostDark)
+    }
+
+    func testSystemClassesAreFoundByName() throws {
+        func kind(_ type: AnyClass) -> GPUIMirrorKind { GPUIMirror.classes.kind { type.isSubclass(of: $0) } }
+        let players = try ["AVPlayerLayer", "AVSampleBufferDisplayLayer"].map { try XCTUnwrap(NSClassFromString($0), $0) }
+        for native in [CAMetalLayer.self, NSText.self, NSTextView.self] + players {
+            XCTAssertEqual(kind(native), .native, "\(native)")
+        }
+        XCTAssertEqual(kind(try XCTUnwrap(NSClassFromString("CABackdropLayer"))), .backdrop)
+        XCTAssertEqual(kind(NSVisualEffectView.self), .material)
+        XCTAssertEqual(kind(LoomGlassLayer.self), .material)
+        XCTAssertEqual(kind(CAShapeLayer.self), .shape)
+        XCTAssertEqual(kind(CAGradientLayer.self), .gradient)
+        XCTAssertEqual(kind(CAReplicatorLayer.self), .replicator)
+        XCTAssertEqual(kind(CAEmitterLayer.self), .emitter)
+        XCTAssertEqual(kind(CATransformLayer.self), .transform)
+        XCTAssertEqual(kind(CALayer.self), .plain)
+        XCTAssertEqual(kind(NSView.self), .plain)
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(kind(NSGlassEffectView.self), .material)
+            XCTAssertTrue(GPUIMirror.classes.isGlassContainer { NSGlassEffectContainerView.self.isSubclass(of: $0) })
+        }
+        XCTAssertFalse(GPUIMirror.classes.isGlassContainer { NSView.self.isSubclass(of: $0) })
     }
 
     func testTheFiltersOfALayerAreReadBack() throws {

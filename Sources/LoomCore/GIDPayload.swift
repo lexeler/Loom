@@ -16,8 +16,13 @@ enum LoomGIDPayload {
 
     @available(macOS 10.14.4, *)
     @inline(never)
-    private static func decodeBorrowedBytes(_ owner: Data, count: Int) -> [UInt32]? {
+    private static func decodeBorrowedBytes(_ data: Data, count: Int) -> [UInt32]? {
+        #if canImport(Darwin)
+        let bytes = data.span
+        #else
+        let owner = [UInt8](data)
         let bytes = owner.span
+        #endif
         return decode(bytes, count: count)
     }
 

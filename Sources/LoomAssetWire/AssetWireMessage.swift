@@ -49,6 +49,16 @@ private struct AssetFrameReader {
     }
 }
 
+fileprivate struct AssetEnvelopeHeader {
+    let version: UInt16
+    let kind: LoomAssetEnvelope.Kind
+    let status: LoomAssetEnvelope.Status
+    let operation: LoomAssetEnvelope.Operation
+    let requestId: UInt64
+    let generation: UInt64
+    let bodyRange: Range<Data.Index>
+}
+
 public struct LoomAssetEnvelope: Equatable {
     public typealias Operation = LoomAssetServiceInterface.Operation
     public typealias Status = LoomAssetServiceInterface.Status
@@ -100,7 +110,16 @@ public struct LoomAssetEnvelope: Equatable {
 
     public func encode() -> Data {
         var writer = AssetFrameWriter(capacity: Self.headerBytes + body.count)
-        writer.put(UInt32(body.count))
+        Self.appendHeader(to: &writer, version: version, kind: kind, status: status, operation: operation,
+                          requestId: requestId, generation: generation, bodyLength: body.count)
+        writer.data.append(body)
+        return writer.data
+    }
+
+    fileprivate static func appendHeader(to writer: inout AssetFrameWriter, version: UInt16, kind: Kind,
+                                         status: Status, operation: Operation, requestId: UInt64,
+                                         generation: UInt64, bodyLength: Int) {
+        writer.put(UInt32(bodyLength))
         writer.put(Self.magic)
         writer.put(version)
         writer.putByte(kind.rawValue)
@@ -109,11 +128,17 @@ public struct LoomAssetEnvelope: Equatable {
         writer.put(requestId)
         writer.put(generation)
         writer.put(UInt32(0))
-        writer.data.append(body)
-        return writer.data
     }
 
     public static func decode(_ data: Data) -> LoomAssetEnvelope? {
+        guard let header = decodeHeader(data) else { return nil }
+        let body = Data(data[header.bodyRange])
+        return LoomAssetEnvelope(version: header.version, kind: header.kind, status: header.status,
+                                 operation: header.operation, requestId: header.requestId,
+                                 generation: header.generation, body: body)
+    }
+
+    fileprivate static func decodeHeader(_ data: Data) -> AssetEnvelopeHeader? {
         guard data.count >= headerBytes else { return nil }
         var reader = AssetFrameReader(data)
         guard let rawLength = reader.take(UInt32.self),
@@ -134,9 +159,9 @@ public struct LoomAssetEnvelope: Equatable {
               reader.remaining == length else {
             return nil
         }
-        let body = Data(data[reader.offset ..< data.endIndex])
-        return LoomAssetEnvelope(version: version, kind: kind, status: status, operation: operation,
-                                 requestId: requestId, generation: generation, body: body)
+        return AssetEnvelopeHeader(version: version, kind: kind, status: status, operation: operation,
+                                   requestId: requestId, generation: generation,
+                                   bodyRange: reader.offset ..< data.endIndex)
     }
 }
 
@@ -170,13 +195,17 @@ public enum LoomAssetWireMessage {
 
     public static func encodeFilesReply(_ files: [String: Data], operation: Operation,
                                         requestId: UInt64 = 1, generation: UInt64 = 1) -> Data? {
-        guard operation.valueLimits == nil,
-              let payload = try? LoomAssetArchivePayload.encode(files),
-              let envelope = LoomAssetEnvelope(kind: .reply, status: .success, operation: operation,
-                                               requestId: requestId, generation: generation, body: payload) else {
+        guard operation.valueLimits == nil, requestId > 0, generation > 0,
+              let payloadSize = try? LoomAssetArchivePayload.checkedSize(files),
+              LoomAssetEnvelope.acceptsLength(payloadSize, kind: .reply, status: .success, operation: operation) else {
             return nil
         }
-        return envelope.encode()
+        var writer = AssetFrameWriter(capacity: LoomAssetEnvelope.headerBytes + payloadSize)
+        LoomAssetEnvelope.appendHeader(to: &writer, version: LoomAssetEnvelope.currentVersion, kind: .reply,
+                                       status: .success, operation: operation, requestId: requestId,
+                                       generation: generation, bodyLength: payloadSize)
+        LoomAssetArchivePayload.append(files, to: &writer.data)
+        return writer.data
     }
 
     public static func encodeValueReply(_ valuePayload: Data, operation: Operation,
@@ -213,25 +242,24 @@ public enum LoomAssetWireMessage {
 
     public static func decodeReply(_ data: Data, expectedOperation: Operation,
                                    requestId: UInt64 = 1, generation: UInt64 = 1) -> LoomAssetWireResult? {
-        guard let envelope = LoomAssetEnvelope.decode(data),
-              envelope.kind == .reply,
-              envelope.requestId == requestId,
-              envelope.generation == generation,
-              envelope.operation == expectedOperation else {
+        guard let header = LoomAssetEnvelope.decodeHeader(data),
+              header.kind == .reply,
+              header.requestId == requestId,
+              header.generation == generation,
+              header.operation == expectedOperation else {
             return nil
         }
-        guard envelope.status == .success else {
-            return .status(envelope.status)
+        guard header.status == .success else {
+            return .status(header.status)
         }
         if let limits = expectedOperation.valueLimits {
-            guard let value = try? LoomAssetValuePayload.decode(envelope.body, limits: limits),
+            guard let value = try? LoomAssetValuePayload.decode(data[header.bodyRange], limits: limits),
                   acceptsDecodedValue(value, for: expectedOperation) else {
                 return nil
             }
             return .success(.value(value))
         }
-        guard let files = try? LoomAssetArchivePayload.decode(envelope.body),
-              (try? LoomAssetArchivePayload.checkedSize(files)) != nil else {
+        guard let files = try? LoomAssetArchivePayload.decode(data[header.bodyRange]) else {
             return nil
         }
         return .success(.files(files))

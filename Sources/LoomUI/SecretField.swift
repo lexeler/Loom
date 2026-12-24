@@ -1,7 +1,5 @@
 import LoomCore
 
-public protocol LoomSecretInput: LoomNativeTextInput, LoomSecretHolder {}
-
 extension CodeFieldLayer: LoomSecretHolder {
     var secretText: String { code }
     func submitSecretText() { invoke() }

@@ -129,12 +129,12 @@ open class LoomNavigationHost: LoomScreenHost {
         }
         containerView.setPageFrame(rect, for: page.view, animated: transition.isAnimated)
         let layout = NavigationPageLayout(page: rect, offset: plan.offset, traits: screen.pageTraits, columns: columns(for: screen, body: true))
-        transition.updateFrame(view: page.backdrop, frame: layout.backdrop)
+        LoomViewSlot(page.backdrop).move(to: layout.backdrop, curve: transition.curve)
         (page.backdrop as? any NavigationBackdropSurface)?.updateLayout(size: layout.backdrop.size, transition: transition)
-        if let custom = screen.hostedNavigationBackdrop { transition.updateFrame(view: custom.view, frame: CGRect(origin: .zero, size: layout.backdrop.size)) }
-        if let trailing = screen.trailingPane { transition.updateFrame(view: trailing, frame: layout.trailing) }
+        if let custom = screen.hostedNavigationBackdrop { LoomViewSlot(custom.view).move(to: CGRect(origin: .zero, size: layout.backdrop.size), curve: transition.curve) }
+        if let trailing = screen.trailingPane { LoomViewSlot(trailing).move(to: layout.trailing, curve: transition.curve) }
         if let content = screen.pageContent {
-            transition.updateFrame(view: content, frame: page.view.bounds)
+            LoomViewSlot(content).move(to: page.view.bounds, curve: transition.curve)
             screen.applyPageCorners()
             let install = screen.navigationBarSurface == nil && layout.showsBar
             if install {
@@ -143,7 +143,7 @@ open class LoomNavigationHost: LoomScreenHost {
                 screen.navigationBarSurface = bar
             }
             if let bar = screen.navigationBarSurface {
-                if bar.frame != layout.surface { (install ? ContainedViewLayoutTransition.immediate : transition).updateFrame(view: bar, frame: layout.surface) }
+                if bar.frame != layout.surface { LoomViewSlot(bar).move(to: layout.surface, curve: install ? nil : transition.curve) }
                 for (key, value) in layout.chrome { bar.runtime.set(key, value) }
                 screen.syncNavigationBar()
                 if install { bar.updateNow() }
@@ -230,7 +230,7 @@ open class LoomNavigationHost: LoomScreenHost {
         let slot = columns(for: controller)
         headerOverflow = navigation.stage.layoutHeaders(
             loomHeaders, x: slot.headerX, width: slot.headerWidth,
-            place: { transition.updateFrame(view: $0, frame: $1) }
+            place: { LoomViewSlot($0).move(to: $1, curve: transition.curve) }
         )
     }
 

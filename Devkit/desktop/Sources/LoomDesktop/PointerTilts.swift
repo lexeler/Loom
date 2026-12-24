@@ -75,9 +75,9 @@ final class PointerTilts {
         }
         _ = binding.state.apply(binding.controls)
         advance(binding, toward: reference)
-        let state = binding.state, spec = binding.spec, anchor = e.style.transformAnchor
-        let pose = state.compose(spec: spec, size: e.frame.size, backingScale: CGFloat(scale))
-        return Tilt(matrix: pose.transform.map { Self.flat($0, size: e.frame.size, anchor: anchor, turns: spec.rotate != 0) },
+        let state = binding.state, spec = binding.spec, anchor = e.style.transformAnchor, size = e.layerFrame.size
+        let pose = state.compose(spec: spec, size: size, backingScale: CGFloat(scale))
+        return Tilt(matrix: pose.transform.map { Self.flat($0, size: size, anchor: anchor, turns: spec.rotate != 0) },
                     color: state.colorIndex(spec: spec, count: binding.colors.count).map { binding.colors[$0] },
                     visible: pose.shiftVisible || !spec.hidesWithoutShift, moving: state.moving)
     }

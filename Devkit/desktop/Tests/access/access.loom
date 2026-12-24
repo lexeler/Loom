@@ -25,5 +25,9 @@ ScrollView {
         Text("Read the [rules](https://example.com/rules)").markdown().textAlign(.trailing).fillWidth().onLink { link = url }
         Text("Nothing here").accessibility(role: "none")
         Text("state \(alerts) \(volume) \(taps) \(tab) \(link)")
+        Text("amber leaf").accessibility(role: "sensitive")
+        HStack { Text("river stone").accessibility(role: "sensitive"); Text("Code") }.onTap { emit("copy") }
+        Rect().fill("#00000000").frame(height: 900)
+        Button { Text("Below") }.onTap { link = "below" }
     }.padding(16)
 }

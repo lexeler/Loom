@@ -4,12 +4,25 @@ import LoomCore
 #if LOOM_PORTABLE
 public typealias LoomSlotViewProvider = AnyObject
 public typealias LoomSlotHostProvider = AnyObject
+public typealias LoomSlotResponderProvider = AnyObject
 #endif
 
 public protocol LoomNativeControl: LoomControlPlacement, LoomSlotViewProvider {
     var mountHost: LoomHost { get }
     func update(_ element: Element, theme: LoomTheme, animated: Bool)
 }
+
+public protocol LoomNativeTextInput: LoomNativeControl, LoomSlotResponderProvider {
+    var onSubmit: ((String) -> Void)? { get set }
+    func shake()
+    func shake(silent: Bool)
+}
+
+public extension LoomNativeTextInput {
+    func shake(silent: Bool) { shake() }
+}
+
+public protocol LoomSecretInput: LoomNativeTextInput, LoomSecretHolder {}
 
 public protocol LoomHostProvider: LoomNativeControl, LoomSlotHostProvider {
     var nativeHost: LoomHost { get }
@@ -52,7 +65,10 @@ public extension LoomNativeSlot {
     func applySlot(_ element: Element) {}
 
     func move(to frame: CGRect, curve: LoomCurve?) {
-        mountHost.frame = frame
+        guard let curve, let view = mountHost.hostView else { return mountHost.frame = frame }
+        let shown = view.shownFrame.origin
+        view.frame = frame
+        if shown != frame.origin { view.slide(from: CGPoint(x: shown.x - frame.minX, y: shown.y - frame.minY), curve, completion: nil) }
     }
 #endif
 }

@@ -166,7 +166,7 @@ final class LoomMetalLens {
         var neutral: CALayer?
     }
 
-    private func sheets(_ items: CALayer, lens frame: CGRect, size: CGSize, progress: CGFloat, lift: CGFloat, shown: CGFloat) -> Sheets? {
+    private func sheets(_ items: CALayer, lens frame: CGRect, whole pixels: CGRect, size: CGSize, progress: CGFloat, lift: CGFloat, shown: CGFloat) -> Sheets? {
         let live = !LoomMetalGlass.stills
         guard let host = output.superlayer else { return nil }
         let lens = items.convert(frame, from: host), rounded = CGMutablePath(), radius = min(size.width, size.height) / 2
@@ -196,6 +196,14 @@ final class LoomMetalLens {
             path.addPath(rounded)
             window.path = path
             window.fillRule = outside ? .evenOdd : .nonZero
+            if outside {
+                let edge = CAShapeLayer(), around = CGMutablePath()
+                around.addRect(everything)
+                around.addRect(pixels)
+                edge.path = around
+                edge.fillRule = .evenOdd
+                window.addSublayer(edge)
+            }
             clip.mask = window
             clip.opacity = Float(opacity)
             return clip
@@ -314,7 +322,9 @@ final class LoomMetalLens {
         var keep: [Float]?
         let content: (MTLCommandBuffer, MTLTexture) -> Bool
         if raises, let items, let tabs {
-            guard let made = sheets(items, lens: frame, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
+            let edge = GlassTabLens.wholePixels(rect, scale: Double(scale)).map { CGFloat($0) / scale }
+            let pixels = items.convert(CGRect(x: edge[0], y: edge[1], width: edge[2] - edge[0], height: edge[3] - edge[1]), from: root)
+            guard let made = sheets(items, lens: frame, whole: pixels, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
             let grown = items.convert(items.bounds, to: root), origin = items.convert(plan.canvas.origin, from: root)
             let stretch = CGSize(width: grown.width / max(1, items.bounds.width), height: grown.height / max(1, items.bounds.height))
             func picture(_ layer: CALayer, owner: CALayer) -> MTLTexture? {

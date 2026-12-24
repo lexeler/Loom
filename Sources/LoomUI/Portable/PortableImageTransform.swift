@@ -17,16 +17,14 @@ public extension LoomImageTransform {
         drawing.transform = CGAffineTransform(scaleX: scale, y: scale)
         drawing.draw(image, in: drawRect(natural, in: CGRect(origin: .zero, size: size), mode: options.contentMode), quality: .medium, blend: .copy)
         guard let picture = LoomSoftwarePicture(drawing, grid: { LoomPixelGrid($0) }) else { return nil }
-        var pixels = picture.pixels
-        if options.blur > 0, let kernel = LoomImageBlur.kernelSize(radius: Double(options.blur * scale)) {
-            LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: picture.bytesPerRow, kernel: kernel, passes: 3)
-        }
-        if options.hasCorners {
-            var data = Data(pixels)
-            LoomImageCorners.round(&data, width: width, height: height, rowBytes: picture.bytesPerRow, options: options, scale: scale) { mask($0, radius: $1) }
-            pixels = [UInt8](data)
-        }
-        return LoomPixelGrid(width: width, height: height, bytesPerRow: picture.bytesPerRow, pixels: pixels).image
+        return picture.adjusted { pixels, width, height, rowBytes in
+            if options.blur > 0, let kernel = LoomImageBlur.kernelSize(radius: Double(options.blur * scale)) {
+                LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: rowBytes, kernel: kernel, passes: 3)
+            }
+            if options.hasCorners {
+                LoomImageCorners.round(&pixels, width: width, height: height, rowBytes: rowBytes, options: options, scale: scale) { mask($0, radius: $1) }
+            }
+        }.image
     }
 
     private static func mask(_ corner: LoomImageCorner, radius: Int) -> LoomImageCornerMask? {

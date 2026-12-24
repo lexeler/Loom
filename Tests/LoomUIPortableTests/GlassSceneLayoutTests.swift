@@ -56,6 +56,16 @@ final class GlassSceneLayoutTests: XCTestCase {
         }
     }
 
+    func testATabBarRepeatsTheEdgeOfTheScreenAndOtherGlassMirrorsIt() throws {
+        var layout = GlassSceneLayout(look: MetalGlassLook(), spacing: 8, single: true)
+        layout.add(CGRect(x: 120, y: 80, width: 160, height: 90), radius: 22)
+        let glass = try XCTUnwrap(layout.plan(size: size, scale: 2, gamma: 2.2, pressScale: 1, members: 0)).core
+        let bar = try XCTUnwrap(layout.plan(size: size, scale: 2, gamma: 2.2, pressScale: 1, members: 0, tabBar: true)).core
+        XCTAssertEqual(glass.root.renderOptions.pyramidEdgeMode, 2)
+        XCTAssertEqual(bar.root.renderOptions.pyramidEdgeMode, 1)
+        XCTAssertLessThan(bar.pyramid.capSize[0], glass.pyramid.capSize[0])
+    }
+
     func testGroupUsesTheSmallestMemberForRefractionAndTheUnionForTheField() throws {
         var look = MetalGlassLook()
         look.dark = true

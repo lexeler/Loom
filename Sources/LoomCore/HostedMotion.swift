@@ -23,7 +23,7 @@ package struct LoomSlide: Equatable {
 
     package func offset(distance: CGFloat?, size: CGSize, flipped: Bool) -> CGPoint {
         let along = direction.x != 0 ? size.width : size.height
-        let length = max(0, distance ?? along)
+        let length = min(100_000, max(0, distance ?? along))
         return CGPoint(x: direction.x * length, y: direction.y * length * (flipped ? 1 : -1))
     }
 }

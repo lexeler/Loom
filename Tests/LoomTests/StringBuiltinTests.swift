@@ -228,6 +228,17 @@ final class StringBuiltinTests: XCTestCase {
         assertSame(call(.trim, .int(7)), .string("7"), "int")
     }
 
+    func testTrimCutsNonASCIIClustersAtTheEdges() {
+        for (text, expected) in [
+            ("  \nКот\t ", "Кот"), (" Кот", "Кот"), ("Кот ", "Кот"), ("Кот", "Кот"),
+            ("\u{A0}Кот\u{3000}", "Кот"), ("😀 ", "😀"), (" 😀", "😀"), (" 👩\u{200D}💻 ", "👩\u{200D}💻"),
+            (" \u{1F3FB}", ""), ("\u{1F3FB} ", "\u{1F3FB}"), (" \u{301}", ""), (" \u{301} ", ""),
+            (" \u{0903}x", "x"), ("x \u{0903}", "x"), ("\u{0600} ", "\u{0600} "), ("a\u{301} \u{301}b", "a\u{301} \u{301}b"),
+        ] {
+            assertSame(call(.trim, .string(text)), VM.string(expected), "trim \(text.debugDescription)")
+        }
+    }
+
     func testRowTextMemoReusesOnlyByteIdenticalInputs() {
         var memo = KTextMemo()
         let first = memo.call(.lower, .string("Caf\u{E9} ONE"))

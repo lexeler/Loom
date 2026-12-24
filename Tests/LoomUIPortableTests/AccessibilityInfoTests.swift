@@ -206,6 +206,37 @@ final class AccessibilityInfoTests: XCTestCase {
         XCTAssertEqual(host.accessibilityInfo(for: try host.element(), prefix: "").value, .text("1234"))
     }
 
+    func testARowEndsWithoutTheCommaOfItsChevron() throws {
+        try assert("HStack { Text(\"Language\"); Text(\"English\"); Text(\"›\") }.onTap { }", .button, "Language", .text("English"))
+        try assert("HStack { Text(\"Language\"); Text(\"›\"); Text(\"→\") }.onTap { }", .button, "Language", nil)
+    }
+
+    func testAnEmptyValueIsNotGiven() throws {
+        try assert("StepSlider(value: 1, steps: [\"S\", \"M\"]).accessibilityValue(\"\")", .slider, "S \u{2013} M", .text("M"))
+        try assert("Slider(value: $v).accessibilityValue(\"\")", .slider, "", .number(0.5))
+        try assert("HStack { Text(\"Language\"); Text(\"English\") }.onTap { }.accessibilityValue(\"\")", .button, "Language", .text("English"))
+        try assert("HStack { Text(\"Sound\"); Text(\"Loud\"); Toggle(value: true) }.onTap { }.accessibilityValue(\"\")", .checkBox, "Sound, Loud", .state(true))
+        try assert("Text(\"Hello\").accessibilityValue(\"\")", .staticText, "Hello", .text("Hello"))
+        let series = "series: [[\"id\": \"a\", \"name\": \"Joined\", \"values\": [1, 2]]]"
+        try assert("Chart(type: .bars, \(series), title: \"Members\").accessibilityValue(\"\")", .image, "Members", .text("bars"))
+    }
+
+    func testAStaticValueMayBeANumber() throws {
+        let stars = "Text(\"\u{2605}\u{2605}\u{2605}\")"
+        try assert(stars + ".accessibility(\"Rating\", role: \"staticTextValue\", value: 3)", .staticText, "Rating", .text("3"))
+        try assert(stars + ".accessibility(\"Rating\", role: \"staticTextValue\", value: \"\")", .staticText, "Rating", .text("\u{2605}\u{2605}\u{2605}"))
+    }
+
+    func testAGivenValueOfAControlIsRead() throws {
+        try assert("Toggle(\"Wi-Fi\", isOn: $on).accessibilityValue(\"Quiet\")", .checkBox, "Wi-Fi, Quiet", .state(true))
+        try assert("Toggle(\"Wi-Fi\", isOn: $on).accessibilityValue(false)", .checkBox, "Wi-Fi", .state(true))
+        try assert("Image(\"box\").checkmark(\"check\").selected(true).accessibility(\"Agree\", value: \"required\")", .checkBox, "Agree, required", .state(true))
+        let series = "series: [[\"id\": \"a\", \"name\": \"Joined\", \"values\": [1, 2]]]"
+        try assert("Chart(type: .bars, \(series), title: \"Members\").accessibilityValue(\"rising\")", .image, "Members", .text("rising"))
+        try assert("ChartPreview(type: .line, \(series), range: [0.25, 0.75]).accessibilityValue(\"spring\")", .slider, "Chart range", .text("spring"))
+        try assert("ChartLegend(\(series)).accessibilityValue(\"one line\")", .group, "Chart series", .text("one line"))
+    }
+
     func testARowWithASwitchHoldsItsState() throws {
         try assert("HStack { Text(\"Sound\"); Text(\"Loud\"); Toggle(value: true) }.onTap { }", .checkBox, "Sound, Loud", .state(true))
         try assert("HStack { Text(\"Sound\"); Text(\"Loud\"); Toggle(value: true) }.onTap { }.accessibilityValue(\"Quiet\")", .checkBox, "Sound, Quiet", .state(true))

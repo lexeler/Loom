@@ -13,6 +13,9 @@ enum LoomUnicode {
         guard let text = first.asString, text.utf8.count <= VM.stringLimit else { return .null }
         switch fn {
         case .splitWhitespace:
+            if #available(macOS 26, *), let words = LoomText.words(text) {
+                return words.count <= VM.collectionLimit ? .list(words) : .null
+            }
             let parts = text.split(whereSeparator: { $0.isWhitespace })
             guard parts.count <= VM.collectionLimit else { return .null }
             return .list(parts.map { .string(String($0)) })

@@ -18,11 +18,34 @@ final class Transitions {
     struct Pose {
         var opacity: Double
         var scale: Double
+        var offset: CGPoint
     }
 
     private struct Moving {
         let link: ElementLink
         var opacity = Track(1.0), scale = Track(1.0)
+        var shifts: [Track<CGPoint>] = []
+        var exit: Pace?
+
+        mutating func shift(from start: CGPoint, to end: CGPoint, _ pace: Pace, at time: Double) {
+            var track = Track(start)
+            _ = track.aim(end, pace: pace, at: time)
+            shifts.append(track)
+        }
+
+        func moves(at time: Double) -> Bool {
+            if let exit { return !exit.isOver(at: time) }
+            return opacity.moves(at: time) || scale.moves(at: time) || shifts.contains { $0.moves(at: time) }
+        }
+
+        func pose(at time: Double) -> Pose {
+            var offset = CGPoint.zero
+            for shift in shifts {
+                let value = shift.value(at: time)
+                offset = CGPoint(x: offset.x + value.x, y: offset.y + value.y)
+            }
+            return Pose(opacity: max(0, min(1, opacity.value(at: time))), scale: max(0, scale.value(at: time)), offset: offset)
+        }
     }
 
     private struct Leaving {
@@ -50,6 +73,7 @@ final class Transitions {
     private var removals: [(root: Element, animation: Double)] = []
     private var animation = 0.0
     private var changed = false
+    var quiet = false
     private var time = 0.0
     private var screen: (size: CGSize, scale: CGFloat)?
 
@@ -76,22 +100,19 @@ final class Transitions {
         (self.root, self.time) = (root.link, time)
         screen = (size, scale)
         if !still { for removal in removals { leave(removal.root, animation: removal.animation) } }
-        if still || changed { scan(root, entering: !still, order: order) }
-        (removals, changed, animation) = ([], false, 0)
-        for (id, var motion) in moving {
-            _ = motion.opacity.aim(motion.opacity.target, nil, at: time)
-            _ = motion.scale.aim(motion.scale.target, nil, at: time)
-            let gone = motion.opacity.target == 0
-            moving[id] = motion.opacity.running || !gone && motion.scale.running ? motion : nil
-        }
+        if still || changed { scan(root, entering: !still && !quiet, order: order) }
+        (removals, changed, animation, quiet) = ([], false, 0, false)
+        if !moving.isEmpty { moving = moving.filter { $0.value.moves(at: time) } }
         leaving.removeAll { moving[ObjectIdentifier($0.element)] == nil }
         if !leaving.isEmpty || !before.isEmpty || !last.isEmpty { arrange(order) }
     }
 
     func pose(_ e: Element) -> Pose? {
         guard !moving.isEmpty, let motion = moving[ObjectIdentifier(e)], motion.link === e.link else { return nil }
-        return Pose(opacity: max(0, min(1, motion.opacity.value(at: time))), scale: max(0, motion.scale.value(at: time)))
+        return motion.pose(at: time)
     }
+
+    func drop(_ e: Element) { moving[ObjectIdentifier(e)] = nil }
 
     func leaving(before e: Element) -> [Element] { before.isEmpty ? [] : before[ObjectIdentifier(e)] ?? [] }
 
@@ -117,7 +138,7 @@ final class Transitions {
     }
 
     private static func plays(_ side: LoomTransition.Side) -> Bool {
-        ["fade", "opacity", "grow", "shrink"].contains(side.name) && side.curve != .spring && side.offset == nil && side.blurRadius == nil && !side.sinksBelowSiblings
+        side.name != "none" && side.blurRadius == nil && !side.sinksBelowSiblings
     }
 
     private func scan(_ root: Element, entering: Bool, order: (Element) -> [Element]) {
@@ -143,69 +164,75 @@ final class Transitions {
                     leaving.removeAll { $0.element === e }
                     moving[ids[index]] = nil
                 }
-                if entering, places[ids[index]]?.link !== e.link { enter(e) }
+                if entering, places[ids[index]]?.link !== e.link { enter(e, in: host) }
             }
         }
         if !root.style.hidden, !root.isLazy, paths[Int(root.node)] { visit(root) }
         places = known
     }
 
-    private func enter(_ e: Element) {
+    private func enter(_ e: Element, in host: Element) {
         let side = LoomTransition(e.style.transition).enter
-        guard Self.plays(side), e.style.matchedGeometry.isEmpty else { return }
-        let sideMotion = LoomSideMotion(side, animation: e.style.animation, curve: e.style.animationCurve)
+        guard Self.plays(side) else { return }
+        let own = e.style.animationCurve, sideMotion = LoomSideMotion(side, animation: e.style.animation, curve: own)
         var motion = Moving(link: e.link)
-        for track in LoomEntranceTrack.tracks(side, duration: sideMotion.duration, curve: e.style.animationCurve, animation: animation, outside: 0) {
-            let curve: LoomCurve
-            switch track.motion {
-            case let .curve(own): curve = own
-            case let .timed(seconds, easing):
-                let timing: LoomTiming
-                switch easing {
-                case .plain: timing = .named("linear")
-                case .out: timing = .named("easeOut")
-                case .side: timing = sideMotion.timing
-                }
-                curve = LoomCurve.timed(timing, duration: seconds, delay: 0)
-            case .spring: continue
+        for track in LoomEntranceTrack.tracks(side, duration: sideMotion.duration, curve: own, animation: animation,
+                                              outside: LoomEntranceTrack.outside(e.frame, containerWidth: host.frame.width, mirrored: e.mirroredInParent)) {
+            let pace = Pace(track.motion.curve(side: sideMotion.timing), from: time)
+            switch track.property {
+            case .opacity:
+                motion.opacity = Track(Double(track.from))
+                _ = motion.opacity.aim(1, pace: pace, at: time)
+            case .scale:
+                motion.scale = Track(Double(track.from))
+                _ = motion.scale.aim(1, pace: pace, at: time)
+            case .x: motion.shift(from: CGPoint(x: track.from, y: 0), to: .zero, pace, at: time)
+            case .y: motion.shift(from: CGPoint(x: 0, y: track.from), to: .zero, pace, at: time)
             }
-            var value = Track(Double(track.from))
-            _ = value.aim(Double(track.to ?? 1), curve, at: time)
-            if track.property == .scale { motion.scale = value } else { motion.opacity = value }
         }
-        if motion.opacity.running || motion.scale.running { moving[ObjectIdentifier(e)] = motion }
+        for shift in LoomSideShift.entering(side, size: e.frame.size, duration: sideMotion.duration, curve: own) {
+            motion.shift(from: shift.offset, to: .zero, Pace(shift.motion.curve(side: sideMotion.timing), from: time), at: time)
+        }
+        if motion.moves(at: time) { moving[ObjectIdentifier(e)] = motion }
     }
 
     private func leave(_ root: Element, animation: Double) {
         func visit(_ e: Element) {
             if e.kind.isTransparent { return e.children.forEach(visit) }
             let id = ObjectIdentifier(e)
-            guard e.style.matchedGeometry.isEmpty, let place = places[id], place.link === e.link, let host = place.host.element, !swaps.contains(host.node),
-                  let exit = departure(e, root: root, animation: animation) else { return }
-            var motion = moving[id].flatMap { $0.link === e.link ? $0 : nil } ?? Moving(link: e.link)
-            _ = motion.opacity.aim(0, exit.curve, at: time)
-            if let scale = exit.scale { _ = motion.scale.aim(scale, exit.curve, at: time) }
+            guard let place = places[id], place.link === e.link, let host = place.host.element, !swaps.contains(host.node),
+                  let motion = departure(e, from: moving[id].flatMap { $0.link === e.link ? $0 : nil } ?? Moving(link: e.link), root: root, animation: animation) else { return }
             moving[id] = motion
             leaving.append(Leaving(element: e, host: host, followers: place.order[(place.index + 1)...]))
         }
         visit(root)
     }
 
-    private func departure(_ e: Element, root: Element, animation: Double) -> (curve: LoomCurve, scale: Double?)? {
+    private func departure(_ e: Element, from shown: Moving, root: Element, animation: Double) -> Moving? {
+        var motion = shown
+        func fade(_ curve: LoomCurve) {
+            let pace = Pace(curve, from: time)
+            _ = motion.opacity.aim(0, pace: pace, at: time)
+            motion.exit = pace
+        }
         switch LoomExit(e, root: root, ownFade: root.style.ownFade, animation: animation) {
         case let .transition(side, owner)?:
             guard Self.plays(side) else { return nil }
-            let motion = LoomHostedMotion(leaving: side, of: owner, size: e.frame.size, flipped: false)
-            guard let fade = motion.fade else { return nil }
-            return (LoomCurve.timed(fade.timing, duration: fade.duration, delay: 0), motion.scale.map { Double($0.factor) })
-        case let .own(curve)?:
-            return (curve, nil)
-        case let .timed(duration)?:
-            guard Self.plays(LoomTransition(e.style.transition).enter) else { return nil }
-            return (LoomCurve(kind: .timing("linear"), duration: duration, delay: 0), nil)
-        case nil:
-            return nil
+            let sideMotion = LoomSideMotion(side, animation: owner.style.animation, curve: owner.style.animationCurve)
+            if let shift = LoomSideShift.leaving(side, size: e.frame.size, duration: sideMotion.duration) {
+                let pace = Pace(shift.motion.curve(side: sideMotion.timing), from: time)
+                motion.shift(from: .zero, to: shift.offset, pace, at: time)
+                motion.exit = pace
+            }
+            for track in LoomEntranceTrack.leaving(side, duration: sideMotion.duration) {
+                let curve = track.motion.curve(side: sideMotion.timing)
+                if track.property == .scale, let scale = track.to { _ = motion.scale.aim(Double(scale), curve, at: time) } else { fade(curve) }
+            }
+        case let .own(curve)?: fade(curve)
+        case let .timed(duration)?: fade(LoomCurve(kind: .timing("linear"), duration: duration, delay: 0))
+        case nil: return nil
         }
+        return motion
     }
 }
 

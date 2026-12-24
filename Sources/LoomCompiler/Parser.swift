@@ -55,6 +55,8 @@ struct Parser {
     static let maxConditionalChain = 1024
     var conditionalChain = 0
     var awaits = 0
+    var acceptsModulesOnly = false
+    private static let moduleKeywords: Set<String> = ["export", "type", "enum", "async", "func", "import", "title", "state", "let", "var", "component"]
 
     mutating func enter() throws {
         depth += 1
@@ -114,6 +116,9 @@ struct Parser {
         var handlerNames: Set<String> = []
         var functionNames: Set<String> = []
         while tok.kind != .eof {
+            if acceptsModulesOnly {
+                guard case let .ident(keyword) = tok.kind, Parser.moduleKeywords.contains(keyword) else { throw error("not a module") }
+            }
             if isIdent("export"), case let .ident(kw) = tokens[min(p + 1, tokens.count - 1)].kind,
                ["type", "enum", "func", "async", "component", "let"].contains(kw) {
                 next()

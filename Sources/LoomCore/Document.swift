@@ -623,6 +623,15 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
 
     public mutating func reserveCapacity(_ n: Int) {}
 
+    package mutating func renumber(_ places: [Int32]) {
+        guard let first = list.first else {
+            if run > 0 { base = places[Int(base)] }
+            return
+        }
+        for index in list.indices { list[index] = places[Int(list[index])] }
+        if NodeChildren.isRun(list, from: places[Int(first)]) { self = NodeChildren(list) }
+    }
+
     public static func == (a: NodeChildren, b: NodeChildren) -> Bool {
         if a.list.isEmpty && b.list.isEmpty { return a.run == b.run && (a.run == 0 || a.base == b.base) }
         return a.elementsEqual(b)
@@ -792,15 +801,6 @@ final class LoomDocumentFacts {
         return scans
     }
 
-    private var appearances: Bool?
-    private var appearanceScanCount = 0
-
-    var appearanceScans: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return appearanceScanCount
-    }
-
     private var used: [Bool]?
     private var usedPropScanCount = 0
 
@@ -834,16 +834,6 @@ final class LoomDocumentFacts {
         memos[key] = made
         lock.unlock()
         return made
-    }
-
-    func appearanceHandlers(_ find: () -> Bool) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if let appearances { return appearances }
-        appearanceScanCount += 1
-        let found = find()
-        appearances = found
-        return found
     }
 }
 
@@ -925,11 +915,7 @@ public struct Document: Hashable {
 
     package var tooltipNodeScans: Int { facts.facts.tooltipScans }
 
-    package var hasAppearanceHandlers: Bool {
-        facts.facts.appearanceHandlers { nodes.contains { node in node.props.contains { $0.key == .onAppear || $0.key == .onDisappear } } }
-    }
-
-    package var appearanceHandlerScans: Int { facts.facts.appearanceScans }
+    package var hasAppearanceHandlers: Bool { uses(.onAppear, .onDisappear) }
 
     package var hasRowPins: Bool { uses(.rowPin) }
 

@@ -72,6 +72,43 @@ final class StreamingRasterTests: XCTestCase {
         }
     }
 
+    func testKeepsTheLinesBeforeTheChangeAndBreaksTheRestAsWithoutThem() throws {
+        let kept = TextSystem(theme: .light)
+        let body = (0..<40).map { i -> Span in ("word\(i) longer text привет 日本語 well-known gjpqy ", i % 5 == 0 ? ["weight": .string("bold")] : [:]) }
+        func change(_ tail: [Span], from last: TextBox) throws -> (box: TextBox, same: Int) {
+            let next = try box(kept, tail)
+            let fresh = try box(TextSystem(theme: .light), tail)
+            XCTAssertEqual(next.lines.map { [$0.characterRange.location, $0.characterRange.length] }, fresh.lines.map { [$0.characterRange.location, $0.characterRange.length] })
+            XCTAssertEqual(next.origins, fresh.origins)
+            XCTAssertEqual(next.size, fresh.size)
+            return (next, zip(next.lines, last.lines).prefix { $0 === $1 }.count)
+        }
+        var last = try box(kept, body + [("first ending", [:])])
+        XCTAssertGreaterThan(last.lines.count, 12)
+
+        var (next, same) = try change(body + [("first ending grows", [:])], from: last)
+        XCTAssertGreaterThanOrEqual(same, last.lines.count - 2)
+        last = next
+
+        (next, same) = try change(body + [("another tail that is long enough to fill the line and the lines after it with new words", [:])], from: last)
+        XCTAssertGreaterThanOrEqual(same, last.lines.count - 4)
+        last = next
+
+        (next, same) = try change(Array(body.dropLast()) + [("short", [:])], from: last)
+        XCTAssertGreaterThan(same, 0)
+        last = next
+
+        var early = body
+        early[0].text = "changed at the start "
+        (next, same) = try change(early, from: last)
+        XCTAssertEqual(same, 0)
+        last = next
+
+        early[39].style = ["weight": .string("bold")]
+        (_, same) = try change(early, from: last)
+        XCTAssertGreaterThan(same, 0)
+    }
+
     func testHeightChangesMatchFullDrawingInBothDirections() throws {
         let system = TextSystem(theme: .light)
         let body = (0..<30).map { i -> Span in

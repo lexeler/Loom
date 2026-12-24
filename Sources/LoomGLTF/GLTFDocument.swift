@@ -16,6 +16,7 @@ struct GLTFNode {
     var s: GF3
     var weights: [Float]?
     var instances: GLTFInstances?
+    var isHidden = false
 }
 
 struct GLTFSkin {
@@ -59,6 +60,8 @@ struct GLTFDocument {
     private var baseColorUV: [Int: GLTFTextureCoordinates] = [:]
     private var metalRoughAverages: [Int: (Float, Float)] = [:]
     private var unreadableMetalRough: Set<Int> = []
+    private var coordinateSets: [Int: Set<String>]?
+    private var glowUV: Set<Int> = []
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
@@ -85,38 +88,42 @@ struct GLTFDocument {
         for (i, m) in materialsJSON.enumerated() {
             materials.append(try material(m, index: i))
         }
+        let paintings = textures.count
+        for (i, m) in materialsJSON.enumerated() { addEmission(m, index: i, to: &materials[i]) }
         var defaultMaterial: Int32 = -1
         var meshes: [ModelPreviewPayload.Mesh] = []
-        for n in order where inScene[n] {
-            guard let meshIndex = nodes[n].mesh else { continue }
-            let primitives = try J.list(meshesJSON[meshIndex], "primitives", max: limits.maxMeshes, what: "primitives")
-            let instances = nodes[n].instances
-            let copies = instances?.count ?? 1
-            var transforms: [GM4] = []
-            for (pi, p) in primitives.enumerated() {
-                let what = "mesh \(meshIndex) primitive \(pi)"
-                guard var mesh = try primitive(p, node: n, meshIndex: meshIndex, what: what, copies: copies) else { continue }
-                guard copies <= limits.maxMeshes - meshes.count else { throw GLTFError.limitExceeded("more than \(limits.maxMeshes) primitives") }
-                if mesh.material < 0 {
-                    if defaultMaterial < 0 {
-                        defaultMaterial = Int32(materials.count)
-                        materials.append(ModelPreviewPayload.Material(color: GF4(1, 1, 1, 1), metalness: 1, roughness: 1, texture: -1, lighting: .physicallyBased, isDoubleSided: false))
+        for isHidden in [false, true] where meshes.isEmpty {
+            for n in order where inScene[n] && nodes[n].isHidden == isHidden {
+                guard let meshIndex = nodes[n].mesh else { continue }
+                let primitives = try J.list(meshesJSON[meshIndex], "primitives", max: limits.maxMeshes, what: "primitives")
+                let instances = nodes[n].instances
+                let copies = instances?.count ?? 1
+                var transforms: [GM4] = []
+                for (pi, p) in primitives.enumerated() {
+                    let what = "mesh \(meshIndex) primitive \(pi)"
+                    guard var mesh = try primitive(p, node: n, meshIndex: meshIndex, what: what, copies: copies) else { continue }
+                    guard copies <= limits.maxMeshes - meshes.count else { throw GLTFError.limitExceeded("more than \(limits.maxMeshes) primitives") }
+                    if mesh.material < 0 {
+                        if defaultMaterial < 0 {
+                            defaultMaterial = Int32(materials.count)
+                            materials.append(ModelPreviewPayload.Material(color: GF4(1, 1, 1, 1), metalness: 1, roughness: 1, texture: -1, lighting: .physicallyBased, isDoubleSided: false))
+                        }
+                        mesh.material = defaultMaterial
                     }
-                    mesh.material = defaultMaterial
-                }
-                if let instances {
-                    if transforms.isEmpty { transforms = try instances.transforms(store: store, world: bindTransform(for: n)) }
-                    var previous: GM4?
-                    var copy = mesh
-                    for transform in transforms {
-                        let reuse = previous.map { GLTFMath.sameLinearPart($0, transform) } ?? false
-                        if reuse { copy.positions = mesh.positions } else { copy = mesh }
-                        try bake(&copy, transform: transform, what: what, reuseSurface: reuse)
-                        meshes.append(copy)
-                        previous = transform
+                    if let instances {
+                        if transforms.isEmpty { transforms = try instances.transforms(store: store, world: bindTransform(for: n)) }
+                        var previous: GM4?
+                        var copy = mesh
+                        for transform in transforms {
+                            let reuse = previous.map { GLTFMath.sameLinearPart($0, transform) } ?? false
+                            if reuse { copy.positions = mesh.positions } else { copy = mesh }
+                            try bake(&copy, transform: transform, what: what, reuseSurface: reuse)
+                            meshes.append(copy)
+                            previous = transform
+                        }
+                    } else {
+                        meshes.append(mesh)
                     }
-                } else {
-                    meshes.append(mesh)
                 }
             }
         }
@@ -130,7 +137,9 @@ struct GLTFDocument {
             })
             clips = try animation.clips(nodeJoints: nodeJoints)
         }
-        return ModelPreviewPayload(meshes: meshes, materials: materials, textures: textures, skeleton: skeleton, animations: clips)
+        var payload = ModelPreviewPayload(meshes: meshes, materials: materials, textures: textures, skeleton: skeleton, animations: clips)
+        if payload.estimatedEncodedBytes().map({ $0 > limits.maxPayloadBytes }) ?? true { payload.leaveOutColorsAndGlow(after: paintings) }
+        return payload
     }
 
     private mutating func parseNodes() throws {
@@ -179,7 +188,8 @@ struct GLTFDocument {
             let mesh = try J.optionalIndex(o, "mesh", below: Int.max, what: "node \(i)")
             let skin = try J.optionalIndex(o, "skin", below: Int.max, what: "node \(i)")
             let instances = try GLTFInstances(node: o, index: i, store: store)
-            nodes.append(GLTFNode(name: GLTFNames.sanitize(J.string(o["name"]), fallback: "node\(i)", maxBytes: limits.maxNameBytes), children: children, mesh: mesh, skin: skin, t: t, r: r, s: s, weights: weights, instances: instances))
+            nodes.append(GLTFNode(name: GLTFNames.sanitize(J.string(o["name"]), fallback: "node\(i)", maxBytes: limits.maxNameBytes), children: children, mesh: mesh, skin: skin, t: t, r: r, s: s, weights: weights, instances: instances,
+                                  isHidden: J.bool(J.object(J.object(o["extensions"])?["KHR_node_visibility"])?["visible"]) == false))
         }
         let meshCount = (J.array(json["meshes"]))?.count ?? 0
         let skinCount = (J.array(json["skins"]))?.count ?? 0
@@ -197,6 +207,7 @@ struct GLTFDocument {
             let local = GLTFMath.tqs(nodes[n].t, nodes[n].r, nodes[n].s)
             let p = parent[n]
             global[n] = p >= 0 ? global[p] * local : local
+            if p >= 0, nodes[p].isHidden { nodes[n].isHidden = true }
             if p >= 0 {
                 depth[n] = depth[p] + 1
                 guard depth[n] <= options.maxNodeDepth else { throw GLTFError.limitExceeded("node hierarchy is deeper than \(options.maxNodeDepth)") }
@@ -377,11 +388,21 @@ struct GLTFDocument {
         }
         let material = try J.optionalIndex(p, "material", below: materialsJSON.count, what: what)
         let mapping = material.flatMap { baseColorUV[$0] }
-        let uvs = try GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)
+        let uvs: [Float]
+        if let material, glowUV.contains(material) {
+            uvs = (try? GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)) ?? []
+        } else {
+            uvs = try GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)
+        }
         var cards: [Float] = []
         if let ci = try J.optionalIndex(attributes, "_CARD", below: accessorCount, what: what) {
             guard store.count(ci) == vc else { throw GLTFError.malformed("\(what) _CARD count differs from POSITION") }
             cards = try store.floats(ci, [.vec2], what: "\(what) _CARD")
+        }
+        var colors: [UInt8] = []
+        if let ci = J.index(attributes["COLOR_0"]), ci < accessorCount, store.count(ci) == vc,
+           let values = try? store.floats(ci, [.vec3, .vec4], what: "\(what) COLOR_0"), values.allSatisfy(\.isFinite) {
+            colors = Self.colors(values, count: vc)
         }
         try applyMorphs(p, node: node, meshIndex: meshIndex, vertexCount: vc, positions: &positions, normals: &normals, what: what)
 
@@ -426,11 +447,25 @@ struct GLTFDocument {
             }
         }
         let materialIndex = Int32(material ?? -1)
-        var mesh = ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards)
+        var mesh = ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards, colors: colors)
         if nodes[node].instances == nil {
             try bake(&mesh, transform: transform, what: what)
         }
         return mesh
+    }
+
+    private static func colors(_ values: [Float], count: Int) -> [UInt8] {
+        let parts = values.count / max(1, count)
+        guard values.contains(where: { $0 < 1 }) else { return [] }
+        let table = (0...255).map { UInt8(GLTFMath.srgb(Float($0) / 255) * 255 + 0.5) }
+        var bytes = [UInt8](repeating: 255, count: count * 4)
+        for i in 0 ..< count {
+            for part in 0 ..< parts {
+                let value = values[i * parts + part], level = min(1, max(0, value)) * 255, whole = Int(level + 0.5)
+                bytes[i * 4 + part] = part == 3 ? UInt8(whole) : (abs(level - Float(whole)) < 1e-3 ? table[whole] : UInt8(GLTFMath.srgb(value) * 255 + 0.5))
+            }
+        }
+        return bytes
     }
 
     private static func cardScale(_ m: GM4) -> Double {
@@ -560,14 +595,67 @@ struct GLTFDocument {
         metal = min(1, max(0, metal))
         rough = min(1, max(0, rough))
         let name = GLTFNames.sanitize(J.string(m["name"]), fallback: "", maxBytes: limits.maxNameBytes)
-        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name)
+        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name,
+                                            coverage: coverage(m), wrap: texture >= 0 ? wrap(J.object(pbr["baseColorTexture"])) : .init())
+    }
+
+    private func coverage(_ m: JObject) -> ModelPreviewPayload.Coverage {
+        switch J.string(m["alphaMode"]) {
+        case "MASK": return .mask(cutoff: Float(min(1, max(0, J.number(m["alphaCutoff"]) ?? 0.5))))
+        case "BLEND": return .blend
+        default: return .opaque
+        }
+    }
+
+    private func wrap(_ texture: JObject?) -> ModelPreviewPayload.Wrap {
+        guard let ti = J.index(texture?["index"]), ti < texturesJSON.count, let si = J.index(texturesJSON[ti]["sampler"]),
+              let samplers = J.array(json["samplers"]), si < samplers.count, let sampler = J.object(samplers[si]) else { return .init() }
+        func mode(_ key: String) -> ModelPreviewPayload.Wrap.Mode {
+            switch J.index(sampler[key]) {
+            case 33071: return .clamp
+            case 33648: return .mirror
+            default: return .repeat
+            }
+        }
+        return .init(u: mode("wrapS"), v: mode("wrapT"))
+    }
+
+    private mutating func addEmission(_ m: JObject, index: Int, to material: inout ModelPreviewPayload.Material) {
+        guard material.lighting != .constant, let factor = J.floats(m["emissiveFactor"], count: 3), factor.contains(where: { $0 > 0 }) else { return }
+        let strength = Float(min(1e6, max(0, J.number(J.object(J.object(m["extensions"])?["KHR_materials_emissive_strength"])?["emissiveStrength"]) ?? 1)))
+        let color = GF3(GLTFMath.srgb(factor[0] * strength), GLTFMath.srgb(factor[1] * strength), GLTFMath.srgb(factor[2] * strength))
+        guard let raw = m["emissiveTexture"] else { return material.emission = .init(color: color) }
+        guard let info = J.object(raw), let ti = J.index(info["index"]), ti < texturesJSON.count,
+              let mapping = try? GLTFTextureCoordinates(info: info, material: index, texture: "emissiveTexture") ?? .plain else { return }
+        guard material.texture < 0 ? provides(mapping.attribute, material: index) : mapping == baseColorUV[index] ?? .plain,
+              let texture = try? loadTexture(ti, keepsAlpha: false), texture >= 0 else { return }
+        if material.texture < 0 {
+            baseColorUV[index] = mapping
+            glowUV.insert(index)
+        }
+        material.emission = .init(color: color, texture: texture, wrap: wrap(info))
+    }
+
+    private mutating func provides(_ attribute: String, material: Int) -> Bool {
+        if coordinateSets == nil {
+            var sets: [Int: Set<String>] = [:]
+            for mesh in meshesJSON {
+                for case let primitive as JObject in J.array(mesh["primitives"]) ?? [] {
+                    guard let index = J.index(primitive["material"]) else { continue }
+                    let names = Set((J.object(primitive["attributes"]) ?? [:]).keys)
+                    sets[index] = sets[index].map { $0.intersection(names) } ?? names
+                }
+            }
+            coordinateSets = sets
+        }
+        return coordinateSets?[material]?.contains(attribute) == true
     }
 
     private func imageIndex(forTexture ti: Int) -> Int? {
         let t = texturesJSON[ti]
         if let s = J.index(t["source"]), s < imagesJSON.count { return s }
         let extensions = J.object(t["extensions"])
-        return ["EXT_texture_webp", "KHR_texture_basisu"].lazy.compactMap { J.index(J.object(extensions?[$0])?["source"]) }.first { $0 < imagesJSON.count }
+        return ["EXT_texture_webp", "KHR_texture_basisu", "MSFT_texture_dds"].lazy.compactMap { J.index(J.object(extensions?[$0])?["source"]) }.first { $0 < imagesJSON.count }
     }
 
     private func imageData(_ ii: Int) throws -> Data? {
@@ -631,6 +719,14 @@ struct GLTFDocument {
             metalRoughAverages[ii] = averages
         }
         return averages
+    }
+}
+
+private extension ModelPreviewPayload {
+    mutating func leaveOutColorsAndGlow(after count: Int) {
+        for i in meshes.indices { meshes[i].colors = [] }
+        for i in materials.indices where Int(materials[i].emission.texture) >= count { materials[i].emission = Emission() }
+        textures.removeLast(textures.count - count)
     }
 }
 

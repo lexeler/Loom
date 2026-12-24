@@ -38,7 +38,7 @@ final class RasterShadow3D {
         return (right, simd_cross(direction, right))
     }
 
-    func cast(_ a: F3, _ b: F3, _ c: F3, culls: Bool, cutout: RasterGlyphTriangle3D? = nil) {
+    func cast(_ a: F3, _ b: F3, _ c: F3, culls: Bool, cutout: RasterGlyphTriangle3D? = nil, opacity: RasterOpacity3D? = nil) {
         guard remaining >= 0 else { return }
         let first = project(a), second = project(b), third = project(c)
         let p = SIMD2(Double(first.x), Double(first.y))
@@ -60,7 +60,7 @@ final class RasterShadow3D {
         let slopeBias = min(0.02, 2.5 * max(abs(across), abs(down)) + Double(Float.ulpOfOne) * 2)
         let edges = (RasterEdge3D(p, q), RasterEdge3D(q, r), RasterEdge3D(r, p))
         var dx = F3.zero, dy = F3.zero
-        if cutout != nil {
+        if cutout != nil || opacity != nil {
             dx = F3(SIMD3(q.y - r.y, r.y - p.y, p.y - q.y) / area)
             dy = F3(SIMD3(r.x - q.x, p.x - r.x, q.x - p.x) / area)
             if flipped { dx = F3(dx.x, dx.z, dx.y); dy = F3(dy.x, dy.z, dy.y) }
@@ -77,13 +77,19 @@ final class RasterShadow3D {
             remaining -= end - start
             guard remaining >= 0 else { return }
             let initial = Double(first.z) + down * (line - p.y) + across * (Double(start) + 0.5 - p.x)
-            if let cutout {
+            if cutout != nil || opacity != nil {
                 let origin = F3(1, 0, 0) + dy * Float(line - p.y)
-                for x in start..<end {
-                    let z = initial + Double(x - start) * across, i = row * Self.side + x
-                    guard z >= 0, Float(z + slopeBias) < depth[i] else { continue }
-                    let share = origin + dx * Float(Double(x) + 0.5 - p.x)
-                    if cutout.sample(share, dx, dy).ink >= cutout.g.extra.x { depth[i] = Float(z + slopeBias) }
+                for first in stride(from: start, to: end, by: 4) {
+                    var values = F4.zero, steps = F4.zero, open = SIMDMask<SIMD4<Int32>>(repeating: false)
+                    for x in first..<min(first + 4, end) {
+                        let z = initial + Double(x - start) * across, value = Float(z + slopeBias)
+                        guard z >= 0, value < depth[row * Self.side + x] else { continue }
+                        (values[x - first], steps[x - first], open[x - first]) = (value, Float(Double(x) + 0.5 - p.x), true)
+                    }
+                    guard any(open) else { continue }
+                    if let cutout { open = cutout.covers(origin, dx, dy, steps: steps, seen: open) }
+                    if let opacity { for i in 0..<4 where open[i] { open[i] = opacity.covers(origin + dx * steps[i]) } }
+                    for i in 0..<4 where open[i] { depth[row * Self.side + first + i] = values[i] }
                 }
             } else {
                 Self.write(&depth, row * Self.side + start, end - start, initial, across, slopeBias)
@@ -114,38 +120,63 @@ final class RasterShadow3D {
     }
 
     func visibility(_ world: F3, _ normal: F3) -> Float {
-        guard remaining >= 0 else { return 1 }
-        let p = project(world + normal * offset), side = Float(Self.side)
-        guard p.x > 0, p.x < side, p.y > 0, p.y < side, p.z < 1 else { return 1 }
-        let reference = p.z - bias, isShaded: Bool
-        switch Self.evenly(depth, p.x - 1.25, p.y - 1.25, reference) {
-        case true?: return 1
-        case false?: isShaded = true
-        case nil: isShaded = false
-        }
-        let fade = min(1, min(min(p.x, side - p.x), min(p.y, side - p.y)) * (24 / side))
-        return 1 + ((isShaded ? 0 : Self.filtered(depth, p.x, p.y, reference)) - 1) * fade
+        remaining >= 0 ? Self.visibility(depth, project(world + normal * offset), bias) : 1
     }
 
     @inline(__always)
-    static func evenly(_ depth: [Float], _ x: Float, _ y: Float, _ z: Float) -> Bool? {
+    static func visibility(_ depth: [Float], _ p: F4, _ bias: Float) -> Float {
+        let side = Float(Self.side)
+        guard p.x > 0, p.x < side, p.y > 0, p.y < side, p.z < 1 else { return 1 }
+        let left = p.x - 1.25, top = p.y - 1.25, reference = p.z - bias, share: Float
+        if let nearer = nearer(depth, left, top, reference) {
+            let every = nearer.0 .& nearer.1 .& nearer.2 .& nearer.3, some = nearer.0 .| nearer.1 .| nearer.2 .| nearer.3
+            if every[0] && every[1] && every[2] && every[3] { return 1 }
+            share = some[0] || some[1] || some[2] || some[3] ? blended(bits(nearer), p.x, p.y, Int32(left), Int32(top)) : 0
+        } else {
+            share = filtered(depth, p.x, p.y, reference)
+        }
+        let fade = min(1, min(min(p.x, side - p.x), min(p.y, side - p.y)) * (24 / side))
+        return 1 + (share - 1) * fade
+    }
+
+    typealias Nearer = SIMDMask<SIMD4<Int32>>
+
+    @inline(__always)
+    static func nearer(_ depth: [Float], _ x: Float, _ y: Float, _ z: Float) -> (Nearer, Nearer, Nearer, Nearer)? {
         guard x >= 0, y >= 0 else { return nil }
         let column = Int(x), row = Int(y)
-        guard column + 3 < side, row + 3 < side else { return nil }
-        let start = row &* side &+ column
-        guard start >= 0, start &+ 3 &* side &+ 3 < depth.count else { return nil }
+        guard column >= 0, row >= 0, column < side - 3, row < side - 3 else { return nil }
+        let start = row * side + column
+        guard start + 3 * side + 3 < depth.count else { return nil }
+        let reference = SIMD4(repeating: z)
         @inline(__always)
-        func nearer(_ line: Int) -> SIMDMask<SIMD4<Int32>> {
-            let first = start &+ line &* side
-            return SIMD4(repeating: z) .< SIMD4(depth[first], depth[first &+ 1], depth[first &+ 2], depth[first &+ 3])
+        func line(_ index: Int) -> Nearer {
+            let first = start + index * side
+            return reference .< SIMD4(depth[first], depth[first + 1], depth[first + 2], depth[first + 3])
         }
-        let a = nearer(0), b = nearer(1), c = nearer(2), d = nearer(3)
-        if a[0] {
-            let all = a .& b .& c .& d
-            return all[0] && all[1] && all[2] && all[3] ? true : nil
+        return (line(0), line(1), line(2), line(3))
+    }
+
+    @inline(__always)
+    static func bits(_ nearer: (Nearer, Nearer, Nearer, Nearer)) -> Int32 {
+        let zero = SIMD4<Int32>.zero
+        let upper = zero.replacing(with: SIMD4(1, 2, 4, 8), where: nearer.0) | zero.replacing(with: SIMD4(16, 32, 64, 128), where: nearer.1)
+        let lower = zero.replacing(with: SIMD4(256, 512, 1024, 2048), where: nearer.2) | zero.replacing(with: SIMD4(4096, 8192, 16384, 32768), where: nearer.3)
+        return (upper | lower).wrappedSum()
+    }
+
+    @inline(__always)
+    private static func blended(_ nearer: Int32, _ x: Float, _ y: Float, _ column: Int32, _ row: Int32) -> Float {
+        @inline(__always)
+        func tap(_ x: Float, _ y: Float) -> Float {
+            let i = Int32(x), j = Int32(y)
+            let bits = nearer &>> ((j &- row) &* 4 &+ i &- column)
+            let a = Float(bits & 1), b = Float(bits >> 1 & 1), c = Float(bits >> 4 & 1), d = Float(bits >> 5 & 1)
+            let upper = a + (b - a) * (x - Float(i)), lower = c + (d - c) * (x - Float(i))
+            return upper + (lower - upper) * (y - Float(j))
         }
-        let any = a .| b .| c .| d
-        return any[0] || any[1] || any[2] || any[3] ? nil : false
+        let left = x - 1.25, right = x + 0.25, top = y - 1.25, bottom = y + 0.25
+        return ((tap(left, top) + tap(right, top)) + (tap(left, bottom) + tap(right, bottom))) * 0.25
     }
 
     static func filtered(_ depth: [Float], _ x: Float, _ y: Float, _ z: Float) -> Float {

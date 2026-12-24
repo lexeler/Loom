@@ -75,26 +75,27 @@ public struct LoomTextEdit: Equatable, Sendable {
         return units
     }
 
-    public func characters(before offset: Int) -> Int {
-        let offset = snapped(offset)
-        var units = 0, count = 0
-        for character in text {
-            units += character.utf16.count
-            if units > offset { break }
-            count += 1
-        }
-        return count
+    private func start(holding offset: Int) -> String.Index {
+        let at = index(offset)
+        guard at < text.endIndex else { return at }
+        let held = text[..<text.unicodeScalars.index(after: at)]
+        return held.index(before: held.endIndex)
     }
 
+    public func characters(before offset: Int) -> Int { text[..<start(holding: offset)].count }
+
     public func offset(character: Int) -> Int { text.prefix(max(0, character)).utf16.count }
-    public func character(at offset: Int) -> Int { self.offset(character: characters(before: offset)) }
+    public func character(at offset: Int) -> Int { start(holding: offset).utf16Offset(in: text) }
 
     public func before(_ offset: Int) -> Int {
         let offset = snapped(offset), start = character(at: offset)
-        return start < offset ? start : self.offset(character: characters(before: offset) - 1)
+        return start < offset ? start : character(at: offset - 1)
     }
 
-    public func after(_ offset: Int) -> Int { self.offset(character: characters(before: offset) + 1) }
+    public func after(_ offset: Int) -> Int {
+        let start = index(character(at: offset))
+        return start < text.endIndex ? text.index(after: start).utf16Offset(in: text) : length
+    }
 
     public func pasted(_ text: String) -> String { multiline ? text : LoomSingleLine.joined(text) ?? text }
 

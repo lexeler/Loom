@@ -84,7 +84,7 @@ mod tests {
     fn paint(id: u32, tick: i64, sides: &[f32], scale: f32) -> bool {
         stage::begin(rect(0., 0., 800., 600.), scale);
         for &side in sides {
-            loom_image_paint(id, tick as f64 * TICK, 0., 0., side, side, 0., 0., side, side, 0., 0., 0., 0., 0, 1.);
+            loom_image_paint(id, tick as f64 * TICK, 0., 0., side, side, 0., 0., side, side, 0., 0., 0., 0., 0, 1., 1.);
         }
         let asks = media(id, |media| media.wanted.is_some());
         stage::end();

@@ -77,7 +77,7 @@ Source paths below are relative to the repository root.
 | Asset records and runtime libraries | `LoomCore` | `Sources/LoomCore/GameValues.swift`, `Library.swift` |
 | Asset syntax, physics and scene code generation, file imports | `LoomCompiler` | `Sources/LoomCompiler/GameCodegen.swift`, `Codegen.swift`, `Codegen3D.swift`, `Modules.swift` |
 | 2D game runtime and rigid-body solver | `Loom2D` | `Sources/Loom2D/Game2D.swift`, `PhysicsPlugin.swift`, `Portable/PhysicsSimulation.swift`, `Portable/GameRules2D.swift`, `Portable/World.swift`, `Portable/GameQueries2D.swift`, `Portable/GameActions2D.swift`, `Portable/GamePictures2D.swift`, `Portable/Camera2D.swift`, `Portable/Controllers2D.swift`, `Portable/Sprites2D.swift`, `Portable/Tilemaps2D.swift`, `Portable/Tiles2D.swift`, `Portable/Geometry.swift` |
-| 3D game runtime and rigid-body solver | `Loom3D`, `Loom3DPhysics` | `Sources/Loom3D/Game3D.swift`, `Physics3D.swift`, `ScenePlugin.swift`, `Sources/Loom3DPhysics` |
+| 3D game runtime and rigid-body solver | `Loom3D`, `Loom3DPhysics` | `Sources/Loom3D/Game3D.swift`, `ScenePlugin.swift`, `Portable/GameCommands3D.swift`, `Portable/Physics3D.swift`, `Sources/Loom3DPhysics` |
 | Game core gallery | `LoomTools` | `Sources/LoomTools/Gallery/GalleryGameCore.swift` |
 | Tests | `LoomGameTests`, `Loom2DPortableTests`, `Loom2DTests`, `Loom3DTests` | `Tests/LoomGameTests`, `Tests/Loom2DPortableTests/PhysicsSimulationTests.swift`, `Tests/Loom2DTests/GameCoreTests.swift`, `Tests/Loom3DTests/GameCore3DTests.swift` |
 
@@ -92,7 +92,7 @@ state paused = false
 state frames = 0
 on fixedTick(dt) { frames += 1 }
 Physics(gravity: [0, 900], hz: 120, timeScale: slow ? 0.25 : 1, tickHz: 60, paused: paused) {
-    Circle().frame(width: 24, height: 24).body(.dynamic).id("ball")
+    Circle().fill(.accent).frame(width: 24, height: 24).body(.dynamic).id("ball")
 }
 ```
 
@@ -107,7 +107,7 @@ Physics(gravity: [0, 900], hz: 120, timeScale: slow ? 0.25 : 1, tickHz: 60, paus
 Physics(layers: ["player", "enemy", "ground", "coin"]) {
     Tilemap("level", layer: "ground")
     Sprite("hero").body(.platformer, layer: "player", collidesWith: ["ground", "coin"])
-    Circle().body(.sensor, layer: "coin", collidesWith: ["player"]).id("coin")
+    Circle().fill("orange").body(.sensor, layer: "coin", collidesWith: ["player"]).id("coin")
 }
 ```
 
@@ -187,7 +187,7 @@ The original `LoomTiled.parse(_:)` overloads and the `tiled:` compiler path stil
 ## Sprites
 
 ```swift
-spritesheet heroSheet(image: "hero", frame: 16, clips: [
+spritesheet heroSheet(image: "hero", frame: 16, columns: 4, clips: [
     "idle": ["frames": [0, 1], "fps": 3],
     "run": ["frames": [2, 3, 4, 5], "fps": 12, "events": ["1": "step", "3": "step"]],
     "jump": ["frames": [6], "loop": false],

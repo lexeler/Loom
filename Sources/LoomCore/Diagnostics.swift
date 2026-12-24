@@ -123,7 +123,7 @@ extension LoomRuntime {
             guard let diagnostics, diagnostics.onEntry != nil else { body(args, call); return }
             let redactor = self?.redactor() ?? LoomRedactor(slots: [], secrets: [])
             let started = DispatchTime.now().uptimeNanoseconds
-            let observed = LoomCall(origin: call.origin, current: call.current, previous: call.previous, trust: call.trust, cancelAwaits: call.cancelPendingAwaits) { [weak diagnostics] handler, values in
+            let observed = LoomCall(origin: call.renderer, current: call.current, previous: call.previous, trust: call.trust, cancelAwaits: call.cancelPendingAwaits) { [weak diagnostics] handler, values in
                 diagnostics?.record("reply", name, arguments: values.map(redactor.value), value: .string(handler), started: started)
                 call.send(handler, values)
             }

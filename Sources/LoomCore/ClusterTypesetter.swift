@@ -6,7 +6,7 @@ extension LoomTypesetter {
 
     package static let spacerKey = NSAttributedString.Key("CTRunDelegate")
 
-    package static func field(_ spacer: LoomTextSpacer) -> Any? { spacer }
+    package static func field(_ spacer: LoomTextSpacer) -> Any? { Double(spacer.width) }
 
     public static func lineWidth(_ line: LoomClusterLine) -> CGFloat { line.metrics.inkWidth }
 

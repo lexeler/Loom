@@ -27,7 +27,7 @@ public enum LoomAudio {
             switch f.kind {
             case .action:
                 LoomStandardLibrary.pluginActions[name] = { args, call in
-                    guard let p = (call.origin as? LoomAudioHost)?.audioPlugin else { return }
+                    guard let p = (call.renderer as? LoomAudioHost)?.audioPlugin else { return }
                     p.perform(name, args)
                 }
             default:
@@ -427,13 +427,18 @@ public final class LoomAudioPlugin {
         guard trust != .untrusted else { return done(nil) }
         if let source = view?.sounds {
             guard source.audioAllowed else { return completion(nil) }
-            guard let data = source.audioPayloadData(named: name) else {
-                return smallHostPayloadOnly ? completion(nil) : done(nil)
+            let scope = source.audioAssetScope, limits = LoomAudioLibrary.limits(for: trust)
+            func load(_ data: Data) { LoomAudioLibrary.load(scope: scope, name: name, data: data, limits: limits, completion: done) }
+            if smallHostPayloadOnly {
+                guard let data = source.audioPayloadData(named: name), data.count <= LoomAudioLibrary.syncBuildBytes else { return completion(nil) }
+                holdScope(scope)
+                return load(data)
             }
-            if smallHostPayloadOnly && data.count > LoomAudioLibrary.syncBuildBytes { return completion(nil) }
-            holdScope(source.audioAssetScope)
-            LoomAudioLibrary.load(scope: source.audioAssetScope, name: name, data: data, limits: LoomAudioLibrary.limits(for: trust), completion: done)
-            return
+            holdScope(scope)
+            return source.loadAudioPayload(named: name) { data in
+                guard let data else { return done(nil) }
+                load(data)
+            }
         }
         guard trust == .app else { return done(nil) }
         if let clip = LoomAudioLibrary.registeredClip(name) ?? LoomAudioLibrary.cached(scope: "app", name: name) { return done(clip) }

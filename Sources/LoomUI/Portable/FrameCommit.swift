@@ -5,7 +5,7 @@ import LoomCoreAnimation
 enum LoomFrameCommit {
     static var transaction = LoomAnimationTransaction()
     private static var scheduler = LoomFrameCommitScheduler()
-    private static var retiredLayers: [AnyObject] = []
+    private static var retired = LoomRetirement<AnyObject>()
     static var shaderContentsChanged: (() -> Void)?
 
     static var defers: Bool { scheduler.defers }
@@ -27,6 +27,8 @@ enum LoomFrameCommit {
         let result = scheduler.endFrames()
         if result.releaseRetired {
             LoomRetiredContents.releaseLater()
+            let held = retired.takeAll()
+            if !held.isEmpty { DispatchQueue.main.async { withExtendedLifetime(held) {} } }
             let now = LoomHostClock.now
             if hasPending || result.timedWork.contains(where: { $0.due <= now }), LoomFrameClock.requestFrame() {
                 scheduler.restore(result.timedWork)
@@ -57,22 +59,44 @@ enum LoomFrameCommit {
 
     static func retire(_ layer: AnyObject) {
         guard defers else { return }
-        if retiredLayers.isEmpty {
-            _ = scheduler.deferWork {
-                var releasing: [AnyObject] = []
-                swap(&releasing, &retiredLayers)
-            }
-        }
-        retiredLayers.append(layer)
+        retired.retire(layer)
+    }
+
+    static func releaseRetired() {
+        let now = LoomHostClock.now
+        let outlived = transaction.targetTime.map { retired.turn(to: $0, now: now) } ?? retired.turnIfStalled(now: now)
+        withExtendedLifetime(outlived) {}
     }
 
     static func deferWork(requestsFrame: Bool = true, _ work: @escaping () -> Void) -> Bool {
         (requestsFrame ? waitsForFrame() : defers) && scheduler.deferWork(work)
     }
 
-    static func afterAnimations(on layer: LoomAnimatedLayer, keys: [String], _ work: @escaping () -> Void) -> Bool {
-        guard defers else { return false }
-        return scheduler.scheduleAfterAnimations(now: LoomHostClock.now, tracks: layer.timingTracks(for: keys), work)
+    static func afterAnimations(on layer: LoomAnimatedLayer, keys: [String], again: Bool = false, _ work: @escaping () -> Void) {
+        let tracks = layer.timingTracks(for: keys), now = LoomHostClock.now
+        let end = LoomAnimationTimingTrack.end(of: tracks, now: now) ?? now + (tracks.map(\.duration).max() ?? 0)
+        after(end - now, if: { [weak layer] in layer != nil }) { [weak layer] in
+            if let layer, timeLeft(on: layer, keys: keys, again: again) != nil { return afterAnimations(on: layer, keys: keys, again: true, work) }
+            work()
+            shaderContentsChanged?()
+        }
+    }
+
+    static func timeLeft(on layer: LoomAnimatedLayer, keys: [String], again: Bool = false) -> Double? {
+        let tracks = layer.timingTracks(for: keys).filter { !again || $0.startTime != nil }, now = LoomHostClock.now
+        guard let end = LoomAnimationTimingTrack.end(of: tracks, now: now), end > now else { return nil }
+        return end - now
+    }
+
+    static func after(_ delay: Double, if needed: @escaping () -> Bool = { true }, _ work: @escaping () -> Void) {
+        if scheduler.scheduleInNextFrame(now: LoomHostClock.now + delay, if: needed, work) { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + delay, leeway: .milliseconds(1))
+        timer.setEventHandler {
+            timer.cancel()
+            if needed(), !inNextFrame(work) { work() }
+        }
+        timer.resume()
     }
 
     static func inNextFrame(_ work: @escaping () -> Void) -> Bool {
@@ -86,7 +110,7 @@ enum LoomFrameCommit {
 
     private static func scheduleTimedWork(_ pending: [LoomFrameCommitScheduler.TimedWork]) {
         for item in pending {
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, item.due - LoomHostClock.now), execute: item.work)
+            after(max(0, item.due - LoomHostClock.now), if: item.needed, item.work)
         }
     }
 
@@ -99,6 +123,7 @@ enum LoomFrameCommit {
         case let .topLevel(shouldBracket):
             LoomRetiredContents.release()
             LoomLayerTransaction.joinRunLoopCommit()
+            releaseRetired()
             guard shouldBracket else {
                 step()
                 return

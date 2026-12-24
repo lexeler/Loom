@@ -156,6 +156,25 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
     }
 
+    func testATurnedBodyWithPaddingIsHitWhereItIsDrawn() throws {
+        let screen = try open("""
+        import p2d
+        Physics(gravity: [0, 0]) {
+            Image("").frame(width: 120, height: 40).padding(leading: 40).offset(x: 100, y: 100).body(.dynamic).accessibilityLabel("Bar").id("bar")
+        }.frame(width: 320, height: 480)
+        """)
+        let bar = try element(screen, "bar")
+        try XCTUnwrap(screen.physicsSimulation).perform("p2d.place", [.string("bar"), .int(160), .int(300), .int(90)])
+        run(screen, 1.0 / 30)
+        let shown = try XCTUnwrap(screen.accessNodes().first { $0.label == "Bar" }).frame
+        XCTAssertEqual(shown.width, 40, accuracy: 0.001)
+        XCTAssertEqual(shown.height, 80, accuracy: 0.001)
+        for (x, y) in [(shown.minX, shown.minY), (shown.maxX, shown.minY), (shown.minX, shown.maxY), (shown.maxX, shown.maxY)] {
+            let point = CGPoint(x: x + (shown.midX - x) / 20, y: y + (shown.midY - y) / 20)
+            XCTAssertTrue(screen.hit(point) { $0 === bar }?.element === bar, "\(point)")
+        }
+    }
+
     private func shot(_ source: String, _ prepare: (LoomPhysicsSimulation) -> Void = { _ in }) throws -> Data {
         let screen = try open(source)
         prepare(try XCTUnwrap(screen.physicsSimulation))

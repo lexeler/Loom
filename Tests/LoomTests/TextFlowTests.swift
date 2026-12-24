@@ -157,7 +157,8 @@ final class TextFlowTests: XCTestCase {
     func testReusedLineKeepsItsDirectionWhenWrappingResumes() {
         let text = breaker("אבhello")
         var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: 75)
-        flow.reuse([text.line(at: 0, count: 2)], next: 2)
+        let kept = text.line(at: 0, count: 2)
+        flow.reuse([kept], widths: [kept.flowWidth], next: 2)
         flow.wrap(text, breakWidth: 75) { start, _, _ in
             let line = text.rest(at: start)
             return (line, line)

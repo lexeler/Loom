@@ -1247,7 +1247,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     public func insert(_ template: String, importing library: String? = nil) {
         guard codeView.isEditable else { return }
         var caret = codeView.selectedRange()
-        if let library, !library.isEmpty, !CodeTyping(codeView.string, syntax: language.syntax).imports(library) {
+        if let library, !library.isEmpty {
             caret = codeView.insertLibraryImport(library, preserving: caret)
         }
         window?.makeFirstResponder(codeView)

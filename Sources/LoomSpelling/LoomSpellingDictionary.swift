@@ -5,62 +5,63 @@ public final class LoomSpellingDictionary: Sendable {
 
     let rules: SpellingRules
     let words: SpellingWords
+    let flags: SpellingFlagTable
 
     public var wordCount: Int { words.count }
 
     public init?(affixes: [UInt8], words source: [UInt8]) {
         guard affixes.count <= Self.largestAffixFile, source.count <= Self.largestWordFile, var rules = SpellingRules(affixes) else { return nil }
-        var words = SpellingWords()
-        var body = source[...], isFirst = true
-        if body.starts(with: [0xEF, 0xBB, 0xBF]) { body = body.dropFirst(3) }
-        while !body.isEmpty {
-            let end = body.firstIndex { $0 == 0x0A || $0 == 0x0D } ?? body.endIndex
-            let line = body[..<end]
-            body = body[min(end + 1, body.endIndex)...]
-            if line.isEmpty { continue }
-            if isFirst {
-                isFirst = false
-                if line.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 || $0 == 0x20 || $0 == 0x09 }) || SpellingFlagSets.number(line) != nil && line.contains(0x23) { continue }
-            }
-            Self.add(line, &rules, &words)
-        }
-        words.index()
-        rules.sets.finish()
-        (self.rules, self.words) = (rules, words)
+        var words = SpellingWordList(source.count), word: [UInt16] = [], at = source.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+        while at < source.count, SpellingRules.isEnd(source[at]) { at += 1 }
+        let first = source[at...].prefix { !SpellingRules.isEnd($0) }
+        if first.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 || $0 == 0x20 || $0 == 0x09 }) || SpellingFlagSets.number(first) != nil && first.contains(0x23) { at = first.endIndex }
+        while at < source.count { at = Self.add(source, at, &rules, &words, &word) + 1 }
+        flags = SpellingFlagTable(rules.sets)
+        rules.sets = SpellingFlagSets()
+        (self.rules, self.words) = (rules, SpellingWords(words))
     }
 
-    private static func add(_ line: ArraySlice<UInt8>, _ rules: inout SpellingRules, _ words: inout SpellingWords) {
-        var at = line.startIndex, end = line.endIndex, slash: Int?
-        while at < line.endIndex {
-            let byte = line[at]
-            if byte == 0x09 || byte == 0x20 && slash != nil {
-                end = at
-                break
+    private static func add(_ source: [UInt8], _ start: Int, _ rules: inout SpellingRules, _ words: inout SpellingWordList, _ word: inout [UInt16]) -> Int {
+        var at = start, slash: Int?, isEscaped = false
+        while at < source.count {
+            let byte = source[at]
+            if byte > 0x2F, byte != 0x5C {
+                at += 1
+                continue
             }
+            if SpellingRules.isEnd(byte) || byte == 0x09 || byte == 0x20 && slash != nil { break }
             if byte == 0x20 {
-                let next: Int = line[at...].firstIndex { $0 != 0x20 } ?? line.endIndex
-                if isField(line[next...]) {
-                    end = at
-                    break
-                }
+                let next: Int = source[at...].firstIndex { $0 != 0x20 } ?? source.count
+                if isField(source, next) { break }
                 at = next
                 continue
             }
-            if byte == 0x2F, slash == nil, at > line.startIndex, line[at - 1] != 0x5C { slash = at }
+            if byte == 0x5C, slash == nil { isEscaped = true }
+            if byte == 0x2F, slash == nil, at > start, source[at - 1] != 0x5C { slash = at }
             at += 1
         }
-        var text = line[..<(slash ?? end)]
-        while text.last == 0x20 { text = text.dropLast() }
-        let word = rules.word(text.contains(0x5C) ? ArraySlice(unescaped(text)) : text)
-        guard !word.isEmpty, word.count <= longestWord else { return }
-        let set = slash.map { rules.sets.set(line[($0 + 1) ..< end]) } ?? SpellingFlagSets.none
+        let end = at
+        while at < source.count, !SpellingRules.isEnd(source[at]) { at += 1 }
+        var last = slash ?? end
+        while last > start, source[last - 1] == 0x20 { last -= 1 }
+        if isEscaped {
+            let text = unescaped(source[start ..< last])
+            rules.read(text, text.indices, into: &word)
+        } else {
+            rules.read(source, start ..< last, into: &word)
+        }
+        guard !word.isEmpty, word.count <= longestWord else { return at }
+        let set = rules.sets.set(source, (slash.map { $0 + 1 } ?? end) ..< end)
         words.append(word, set)
-        for sound in line[end...].split(whereSeparator: { $0 == 0x20 || $0 == 0x09 }) where sound.starts(with: Array("ph:".utf8)) {
-            learn(rules.encoding.letters(sound.dropFirst(3)), of: word, &rules)
+        if end < at {
+            for sound in source[end ..< at].split(whereSeparator: { $0 == 0x20 || $0 == 0x09 }) where sound.starts(with: [0x70, 0x68, 0x3A]) {
+                learn(rules.encoding.letters(sound.dropFirst(3)), of: word, &rules)
+            }
         }
         let shape = rules.letters.shape(word)
-        guard shape == .mixed || shape == .mixedTitle || shape == .upper && set != SpellingFlagSets.none, !rules.sets.contains(set, rules.forbidden) else { return }
+        guard shape == .mixed || shape == .mixedTitle || shape == .upper && set != SpellingFlagSets.none, !rules.sets.flags(set).contains(rules.forbidden) else { return at }
         words.append(rules.letters.title(rules.letters.lower(word)), rules.sets.adding(SpellingFlagSets.hidden, to: set))
+        return at
     }
 
     private static func learn(_ sound: [UInt16], of word: [UInt16], _ rules: inout SpellingRules) {
@@ -75,9 +76,9 @@ public final class LoomSpellingDictionary: Sendable {
         }
     }
 
-    private static func isField(_ rest: ArraySlice<UInt8>) -> Bool {
-        guard rest.count > 3 else { return false }
-        return rest[rest.startIndex + 2] == 0x3A && rest.prefix(2).allSatisfy { $0 >= 0x61 && $0 <= 0x7A }
+    private static func isField(_ source: [UInt8], _ start: Int) -> Bool {
+        guard start + 3 < source.count, !SpellingRules.isEnd(source[start + 3]) else { return false }
+        return source[start + 2] == 0x3A && source[start ..< start + 2].allSatisfy { $0 >= 0x61 && $0 <= 0x7A }
     }
 
     private static func unescaped(_ text: ArraySlice<UInt8>) -> [UInt8] {

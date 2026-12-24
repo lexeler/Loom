@@ -49,6 +49,8 @@ extension LoomViewWindow: LoomRoutedWindow {
 
     public func send(_ event: LoomInputEvent) -> Bool { LoomPortableInput.shared.deliver(event, to: route) }
 
+    private static let longestChain = 8
+
     private func route(_ event: LoomInputEvent) -> Bool {
         guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked }
         guard event.eventKind != .keyUp else { return false }
@@ -56,7 +58,7 @@ extension LoomViewWindow: LoomRoutedWindow {
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
-        return (root.hitTest(event.locationInWindow) as? LoomView)?.takesPointer(event) == true
+        return sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).contains { ($0 as? LoomView)?.takesPointer(event) == true }
     }
 }
 #endif

@@ -37,6 +37,22 @@ final class AssetValueTests: XCTestCase {
         XCTAssertEqual(try LoomAssetValuePayload.encode(expected, limits: .widgetState), reply)
     }
 
+    func testEveryKindOfValueInsideListsAndRecords() throws {
+        let kinds: [(String, LoomAssetValue)] = [
+            ("null", .null), ("true", .bool(true)), ("false", .bool(false)), ("1", .int(1)), ("0", .int(0)), ("0.5", .double(0.5)),
+            ("\"1\"", .string("1")), ("\"\"", .string("")), ("[]", .list([])), ("{}", .record([:])),
+            ("[[],{}]", .list([.list([]), .record([:])])), (#"{"a":{"b":[null]}}"#, .record(["a": .record(["b": .list([.null])])]))
+        ]
+        for (text, value) in kinds {
+            for (other, second) in kinds {
+                let input = Data(#"{"list":[\#(text),\#(other)],"record":{"x":\#(other),"y":\#(text)}}"#.utf8)
+                XCTAssertEqual(try LoomAssetJSONParser.parse(input, limits: .json, requiresRecord: true),
+                               .record(["list": .list([value, second]), "record": .record(["x": second, "y": value])]), "\(text) \(other)")
+            }
+            XCTAssertEqual(try LoomAssetJSONParser.parse(Data(text.utf8), limits: .json, requiresRecord: false), value)
+        }
+    }
+
     func testWholeNumbersBecomeIntegersOnEveryPlatform() throws {
         let input = Data("[1.0,-0.0,1e2,1e15,1e16,2.5,9223372036854775807,-9223372036854775808,18446744073709551615]".utf8)
         XCTAssertEqual(try LoomAssetJSONParser.parse(input, limits: .json, requiresRecord: false), .list([

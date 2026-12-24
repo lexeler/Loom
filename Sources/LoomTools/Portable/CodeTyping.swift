@@ -120,8 +120,12 @@ struct CodeTyping {
         return CodeEdit(text: replaced, range: range, selection: NSRange(location: range.location, length: replaced.utf16.count))
     }
 
-    func imports(_ library: String) -> Bool {
-        source.split(whereSeparator: { $0.isNewline }).contains { line in
+    func imports(_ library: String, replacing selection: NSRange = NSRange()) -> Bool {
+        if syntax == .loom {
+            let remaining = selection.length == 0 ? source : text.replacingCharacters(in: selection, with: " ")
+            return LoomCompletion.imports(library, in: remaining)
+        }
+        return source.split(whereSeparator: { $0.isNewline }).contains { line in
             line.trimmingCharacters(in: .whitespaces) == "import \(library)"
         }
     }
@@ -137,7 +141,8 @@ struct CodeTyping {
             let ending = line.last.flatMap { $0.isNewline ? String($0) : nil }
             let content = line.trimmingCharacters(in: .whitespacesAndNewlines)
             separator = ending ?? separator
-            if content.hasPrefix("import ") {
+            if selection.length > 0, NSMaxRange(range) > selection.location { break }
+            if content.hasPrefix("import ") || content.hasPrefix("import\t") {
                 insertion = NSMaxRange(range)
                 needsLeadingSeparator = ending == nil
             } else if !content.isEmpty && !content.hasPrefix("//") {
@@ -145,7 +150,14 @@ struct CodeTyping {
             }
             position = NSMaxRange(range)
         }
-        let declaration = (needsLeadingSeparator ? separator : "") + "import " + library + separator
+        let declaration: String
+        if imports(library, replacing: selection) {
+            guard syntax == .loom, needsLeadingSeparator, insertion == selection.location else { return CodeEdit() }
+            declaration = separator
+        } else {
+            if syntax == .loom, !needsLeadingSeparator, context(at: insertion) != .code { insertion = 0 }
+            declaration = (needsLeadingSeparator ? separator : "") + "import " + library + separator
+        }
         var caret = selection
         if insertion <= caret.location { caret.location += declaration.utf16.count }
         return CodeEdit(text: declaration, range: NSRange(location: insertion, length: 0), selection: caret)

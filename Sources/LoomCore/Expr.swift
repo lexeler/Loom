@@ -218,6 +218,7 @@ public struct Expr: Hashable {
     public private(set) var compiles = false
     var iterates = false
     private(set) var refinable = false
+    private(set) var extendsLocal = false
     public var code: [Instr]
     var exec: [Instr] = []
     private var depSet: SlotSet
@@ -400,6 +401,49 @@ public struct Expr: Hashable {
     public static func link(_ exprs: inout [Expr]) {
         guard let first = exprs.indices.first(where: { exprs[$0].calls }) else { return }
         linkCallers(&exprs, from: first)
+        var bodies = Set<Int32>()
+        for i in first..<exprs.count where exprs[i].iterates {
+            for case let .each(.reduce, f, _) in exprs[i].code where exprs.indices.contains(Int(f)) && bodies.insert(f).inserted {
+                exprs[Int(f)].extendsLocal = extendsLocal(exprs[Int(f)].code)
+            }
+        }
+    }
+
+    static func extendsLocal(_ code: [Instr]) -> Bool {
+        let end = code.count - 1
+        guard end >= 2, case .local = code[0], case .binary(.add) = code[end] else { return false }
+        var heights = [Int?](repeating: nil, count: code.count)
+        heights[1] = 0
+        for pc in 1..<end {
+            guard let height = heights[pc] else { return false }
+            func reaches(_ target: Int, _ height: Int) -> Bool {
+                guard height >= 0, height < VM.stackLimit, target > pc, target <= end, (heights[target] ?? height) == height else { return false }
+                heights[target] = height
+                return true
+            }
+            let taken: Int
+            switch code[pc] {
+            case .push, .slot, .local, .localField, .localIndex: taken = 0
+            case .field, .unary: taken = 1
+            case .index, .binary: taken = 2
+            case let .call(_, n), let .host(_, n), let .apply(_, n): taken = Int(n)
+            case let .concat(n), let .makeList(n): taken = Int(n)
+            case let .makeRecord(literal): taken = literal.keys.count
+            case let .each(op, _, _): taken = op == .reduce ? 2 : 1
+            case let .jump(target):
+                guard reaches(Int(target), height) else { return false }
+                continue
+            case let .jumpIfFalse(target):
+                guard reaches(Int(target), height - 1), reaches(pc + 1, height - 1) else { return false }
+                continue
+            case let .shortCircuit(_, target):
+                guard height > 0, reaches(Int(target), height), reaches(pc + 1, height - 1) else { return false }
+                continue
+            case .frame, .store: return false
+            }
+            guard height >= taken, reaches(pc + 1, height - taken + 1) else { return false }
+        }
+        return heights[end] == 1
     }
 
     private static func linkCallers(_ exprs: inout [Expr], from first: Int) {
@@ -783,14 +827,15 @@ public enum VM {
         return interpret(expr, from: 0, slots, VMLocals(locals), env, program, depth, &steps, &stack)
     }
 
-    static func interpret(_ expr: Expr, from start: Int, _ slots: [Value], _ entryLocals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value {
+    static func interpret(_ expr: Expr, from start: Int, to limit: Int = .max, _ slots: [Value], _ entryLocals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value {
         let entry = stack.count
         var bottom = entry
         defer { stack.trim(to: entry) }
         var locals = entryLocals
         var pc = start
         let code = expr.exec.isEmpty ? expr.code : expr.exec
-        while pc >= 0 && pc < code.count {
+        let end = Swift.min(limit, code.count)
+        while pc >= 0 && pc < end {
             steps += 1
             if steps > stepLimit || stack.count - bottom > stackLimit {
                 stack.probe?.fault(steps > stepLimit ? .instructionLimit : .stackLimit, stack)
@@ -1000,6 +1045,7 @@ public enum VM {
             }
             pc += 1
         }
+        steps += code.count - end
         return stack.count > bottom ? stack[stack.count - 1] : .null
     }
 
@@ -1016,7 +1062,7 @@ public enum VM {
                 return .list(ranks.map { items[$0.1] })
             }
         }
-        let order = keys.indices.sorted { precedes(keys[$0], keys[$1], earlier: $0 < $1) }
+        let order = LoomSortKeys.order(of: keys) ?? keys.indices.sorted { precedes(keys[$0], keys[$1], earlier: $0 < $1) }
         return .list(order.map { items[$0] })
     }
 
@@ -1079,6 +1125,9 @@ public enum VM {
         stack.append(.null)
         stack.append(.null)
         let view = VMLocals(frame: frame, size: stack.count - frame)
+        if op == .reduce, body.extendsLocal, stack.probe == nil, case .local(Int32(base))? = body.code.first {
+            return extended(items, x, body, slots, view, env, program, depth, &steps, &stack)
+        }
         var out: [Value] = []
         var acc: Value = op == .sum ? .int(0) : .null
         var best: Value = .null
@@ -1160,6 +1209,51 @@ public enum VM {
         case .reduce: return stack.at(x - 1) ?? .null
         case .groupBy: return admitted(.record(grouped.mapValues(Value.list)))
         }
+    }
+
+    private static func extended(_ items: EachItems, _ item: Int, _ body: Expr, _ slots: [Value], _ locals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value? {
+        let end = (body.exec.isEmpty ? body.code : body.exec).count - 1
+        var nodes = 0
+        for i in 0..<items.count {
+            stack.set(item, items[i])
+            stack.set(item + 1, .int(i))
+            steps += 1
+            let added: Value
+            if case let .binary(_, right, _) = body.fast {
+                added = operand(right, slots, locals, stack, &steps)
+            } else {
+                added = steps > stepLimit ? .null : interpret(body, from: 1, to: end, slots, locals, env, program, depth + 1, &steps, &stack)
+                if steps > stepLimit {
+                    steps += 1
+                    return nil
+                }
+            }
+            steps += 1
+            stack.extend(item - 1, by: added, &nodes, &steps)
+            if steps > stepLimit { return nil }
+        }
+        return stack.at(item - 1) ?? .null
+    }
+
+    static func extend(_ value: inout Value, by added: Value, _ nodes: inout Int, _ steps: inout Int) {
+        steps += binaryCost(.add, value, added)
+        if !appends(added, to: &value, &nodes) {
+            value = binary(.add, value, added)
+            nodes = 0
+        }
+        steps += cost(value)
+    }
+
+    private static func appends(_ added: Value, to value: inout Value, _ nodes: inout Int) -> Bool {
+        guard case let .list(more) = added, case var .list(items) = value, items.count + more.count <= collectionLimit else { return false }
+        if !(1...LoomRuntimeLimits.valueNodes).contains(nodes) { nodes = LoomRuntimeLimits.consumed(value) }
+        let total = nodes + LoomRuntimeLimits.consumed(added) - 1
+        guard total <= LoomRuntimeLimits.valueNodes else { return false }
+        value = .null
+        items.append(contentsOf: more)
+        value = .list(items)
+        nodes = total
+        return true
     }
 
     static func toInt(_ d: Double) -> Value {
@@ -1488,6 +1582,51 @@ public enum VM {
         call(fn, ValueBuffer(args), env)
     }
 
+    static func least(_ a: Value, _ b: Value) -> Value {
+        if a.isNull { return b }
+        return !b.isNull && (compare(b, a) ?? 0) < 0 ? b : a
+    }
+
+    static func greatest(_ a: Value, _ b: Value) -> Value {
+        if a.isNull { return b }
+        return !b.isNull && (compare(a, b) ?? 0) < 0 ? b : a
+    }
+
+    static func clamp(_ value: Value, _ low: Value, _ high: Value) -> Value {
+        guard let below = compare(value, low), let above = compare(value, high),
+              let bounds = compare(low, high), bounds <= 0 else { return .null }
+        return below < 0 ? low : above > 0 ? high : value
+    }
+
+    static func number(_ fn: Builtin, _ a: Value, _ b: Value) -> Value {
+        switch fn {
+        case .abs:
+            if case let .int(i) = a, i != .min { return .int(Swift.abs(i)) }
+            return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
+        case .round, .floor, .ceil:
+            if case .int = a { return a }
+            guard let number = a.asDouble else { return .null }
+            if fn == .floor { return toInt(number.rounded(.down)) }
+            if fn == .ceil { return toInt(number.rounded(.up)) }
+            return toInt(number.rounded())
+        case .sin: return a.asDouble.map { .double(Foundation.sin($0)) } ?? .null
+        case .cos: return a.asDouble.map { .double(Foundation.cos($0)) } ?? .null
+        case .tan: return a.asDouble.map { .double(Foundation.tan($0)) } ?? .null
+        case .atan2:
+            guard let y = a.asDouble, let x = b.asDouble else { return .null }
+            return .double(Foundation.atan2(y, x))
+        case .sqrt:
+            guard let x = a.asDouble, x >= 0 else { return .null }
+            return .double(x.squareRoot())
+        case .pow:
+            if case let .int(base) = a, case let .int(exponent) = b, let power = integerPower(base, exponent) { return .int(power) }
+            guard let x = a.asDouble, let y = b.asDouble else { return .null }
+            let r = Foundation.pow(x, y)
+            return r.isFinite ? .double(r) : .null
+        default: return .null
+        }
+    }
+
     static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         let a0 = args.first ?? .null
         let a1 = args.count > 1 ? args[1] : .null
@@ -1505,20 +1644,13 @@ public enum VM {
         case .upper: return LoomText.upper(a0)
         case .lower: return LoomText.lower(a0)
         case .min:
-            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
-            return vs.min { (compare($0, $1) ?? 0) < 0 } ?? .null
+            if args.count == 2 { return least(a0, a1) }
+            return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.min { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .max:
-            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
-            return vs.max { (compare($0, $1) ?? 0) < 0 } ?? .null
-        case .abs:
-            if case let .int(i) = a0, i != .min { return .int(Swift.abs(i)) }
-            return a0.asDouble.map { .double(Swift.abs($0)) } ?? .null
-        case .round, .floor, .ceil:
-            if case .int = a0 { return a0 }
-            guard let number = a0.asDouble else { return .null }
-            if fn == .floor { return toInt(number.rounded(.down)) }
-            if fn == .ceil { return toInt(number.rounded(.up)) }
-            return toInt(number.rounded())
+            if args.count == 2 { return greatest(a0, a1) }
+            return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.max { (compare($0, $1) ?? 0) < 0 } ?? .null
+        case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .atan2, .sqrt, .pow:
+            return number(fn, a0, a1)
         case .fixed:
             let digits = Swift.max(0, Swift.min(10, a1.asInt ?? 0))
             if case let .int(integer) = a0 {
@@ -1616,7 +1748,10 @@ public enum VM {
             return .int(total)
         case .sort:
             guard let l = a0.asList else { return .null }
-            guard args.count > 1 else { return .list(l.sorted { sortOrder($0, $1) < 0 }) }
+            guard args.count > 1 else {
+                if let order = LoomSortKeys.order(of: l) { return .list(order.map { l[$0] }) }
+                return .list(l.sorted { sortOrder($0, $1) < 0 })
+            }
             let site = LoomFieldSite.make(a1.text)
             if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
                 if l.allSatisfy({ value in
@@ -1632,7 +1767,7 @@ public enum VM {
                 return .list(l.sorted { sortOrder(field($0, site), field($1, site)) < 0 })
             }
             let keys = l.map { field($0, site) }
-            let order = l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }
+            let order = LoomSortKeys.order(of: keys) ?? l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }
             return .list(order.map { l[$0] })
         case .reverse:
             if case let .string(s) = a0 { return string(String(s.reversed())) }
@@ -1682,20 +1817,6 @@ public enum VM {
             guard repetitions <= stringLimit / padBytes, repetitions * padBytes + tail.utf8.count + s.utf8.count <= stringLimit else { return .null }
             let fill = String(repeating: pad, count: repetitions) + tail
             return .string(fn == .padStart ? fill + s : s + fill)
-        case .sin: return a0.asDouble.map { .double(Foundation.sin($0)) } ?? .null
-        case .cos: return a0.asDouble.map { .double(Foundation.cos($0)) } ?? .null
-        case .tan: return a0.asDouble.map { .double(Foundation.tan($0)) } ?? .null
-        case .atan2:
-            guard let y = a0.asDouble, let x = a1.asDouble else { return .null }
-            return .double(Foundation.atan2(y, x))
-        case .sqrt:
-            guard let x = a0.asDouble, x >= 0 else { return .null }
-            return .double(x.squareRoot())
-        case .pow:
-            if case let .int(base) = a0, case let .int(exponent) = a1, let power = integerPower(base, exponent) { return .int(power) }
-            guard let x = a0.asDouble, let y = a1.asDouble else { return .null }
-            let r = Foundation.pow(x, y)
-            return r.isFinite ? .double(r) : .null
         case .random:
             (env as? LoomSeedObserver)?.seed(a0.asInt ?? 0)
             var z = UInt64(bitPattern: Int64(a0.asInt ?? 0)) &+ 0x9E3779B97F4A7C15

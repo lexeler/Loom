@@ -35,6 +35,11 @@ public enum LoomScreenBuild {
         return root
     }
 
+    public static func moduleFile(_ path: String, importedBy importer: String?, root: URL) -> URL {
+        let folder = importer.map { URL(fileURLWithPath: $0).standardizedFileURL.deletingLastPathComponent() } ?? root
+        return folder.appendingPathComponent(path).standardizedFileURL
+    }
+
     public static func moduleFiles(root: URL) -> LoomModuleResolver {
         let root = root.standardizedFileURL.resolvingSymlinksInPath()
         let components = root.pathComponents
@@ -43,15 +48,8 @@ public enum LoomScreenBuild {
             return path.count > components.count && path.starts(with: components)
         }
         return { path, importer in
-            let base: URL
-            if let importer {
-                let source = URL(fileURLWithPath: importer).standardizedFileURL
-                guard contains(source) else { throw Failure(description: "module importer leaves the source directory") }
-                base = source.deletingLastPathComponent()
-            } else {
-                base = root
-            }
-            let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+            if let importer, !contains(URL(fileURLWithPath: importer).standardizedFileURL) { throw Failure(description: "module importer leaves the source directory") }
+            let file = moduleFile(path, importedBy: importer, root: root).resolvingSymlinksInPath()
             guard contains(file) else { throw Failure(description: "module path leaves the source directory") }
             let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             guard info.isRegularFile == true, let size = info.fileSize, size <= 1_048_576 else {
@@ -222,11 +220,41 @@ public enum LoomScreenBuild {
         buildFolder(source: source, output: output, cache: cache, identity: identity, prelude: prelude, preludeInputs: [:], libraries: libraries, log: log)
     }
 
+    private static func overlapsSource(_ source: URL, with destination: URL, manager: FileManager) throws -> Bool {
+        func overlaps(_ lhs: URL, _ rhs: URL) -> Bool {
+            let a = lhs.pathComponents, b = rhs.pathComponents
+            let equal: (String, String) -> Bool = { $0.utf8.elementsEqual($1.utf8) }
+            return a.starts(with: b, by: equal) || b.starts(with: a, by: equal)
+        }
+        let folder = source.resolvingSymlinksInPath(), target = destination.resolvingSymlinksInPath()
+        if overlaps(source.standardizedFileURL, destination.standardizedFileURL) || overlaps(folder, target) { return true }
+        var existing = target
+        var isDirectory: ObjCBool = false
+        while !manager.fileExists(atPath: existing.path, isDirectory: &isDirectory) {
+            let parent = existing.deletingLastPathComponent()
+            guard parent != existing else { return false }
+            existing = parent
+        }
+        var relationship = FileManager.URLRelationship.other
+        try manager.getRelationship(&relationship, ofDirectoryAt: folder, toItemAt: existing)
+        if relationship != .other { return true }
+        guard existing == target, isDirectory.boolValue else { return false }
+        try manager.getRelationship(&relationship, ofDirectoryAt: target, toItemAt: folder)
+        return relationship != .other
+    }
+
     private static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude: () throws -> LoomCompiler.PreparedPrelude, preludeInputs: [String: Input], libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
         var result = FolderResult()
         let manager = FileManager.default
         let names: [String]
         do {
+            for destination in [output, cache] {
+                guard try !overlapsSource(source, with: destination, manager: manager) else {
+                    log("\(destination.path): error: build output and cache paths must not overlap the source folder")
+                    result.ok = false
+                    return result
+                }
+            }
             names = try manager.contentsOfDirectory(atPath: source.path).filter { !$0.hasPrefix(".") && !$0.hasSuffix(".loomb") }.sorted()
         } catch {
             log("\(source.path): error: \(error.localizedDescription)")

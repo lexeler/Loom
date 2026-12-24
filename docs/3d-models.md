@@ -40,7 +40,7 @@ Scene3D(camera: .perspective(fov: 45, position: [0, 2.2, 5], target: [0, 1, 0]))
 untrusted .glb / .gltf / .usdz / .obj
        │
        ▼  host's sandboxed import process (LoomGLTF for glTF; the host's own extractor for USD/OBJ)
-LoomModelPayload bytes (v1 static, v2 skinned and animated), validated before they leave the process
+LoomModelPayload bytes (v1 static, v2 skinned and animated, v3 with cut-outs, blending, glow, texture wrapping or vertex colours), validated before they leave the process
        │
        ▼  decoded and validated again under the view's trust limits
 Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per node) ──▶ Metal GPU skinning
@@ -72,8 +72,9 @@ On Linux and Windows, supply the same `LoomModelAssetSource` to `SceneDriver3D(t
 |---|---|
 | v1 | Meshes (positions, normals, optional UVs, triangle indices, material index), PBR/Phong/constant materials, RGBA8 textures. |
 | v2 | All v1 data plus optional per-mesh skinning (`4 × UInt16` joint indices and `4 × Float` normalised weights per vertex), an optional `Skeleton` (joint names, parent indices, local bind transforms, inverse bind matrices) and an `AnimationClip` list (name, duration, per-joint T/R/S keyframe tracks, keyframe event markers). |
+| v3 | All v2 data plus optional fields. Bit 4 in the flags of a material adds 32 bytes after its name: alpha mode (0 opaque, 1 mask, 2 blend), cutoff, wrap modes, emissive colour, emissive texture and its wrap modes. Wrap modes are one `UInt32`: U in bits 0 and 1, V in bits 2 and 3, each 0 repeat, 1 clamp or 2 mirror. Bit 32 in the flags of a mesh adds vertex colours, 4 bytes per vertex, before the indices. |
 
-`ModelPreviewPayload.encoded()` selects v1 when a model has no skeleton, skin weights or animation clips, and v2 otherwise.
+`ModelPreviewPayload.encoded()` selects v3 when a model uses one of these fields, v1 when it has no skeleton, skin weights or animation clips, and v2 otherwise. A reader refuses a version or a flag that it doesn't know.
 
 ### Limits (`ModelPreviewLimits`)
 
@@ -113,7 +114,7 @@ Every decode rejects:
 
 ## glTF 2.0 (`LoomGLTF`)
 
-`GLTFImporter.payload(from:options:)` turns a `.glb` or `.gltf` into a `ModelPreviewPayload`, so everything after import (validation, `Model3DAsset`, GPU skinning, instancing, culling, attachments, events) is the same as for other formats. It depends only on `LoomModelPayload` and `LoomWireBytes`. PNG, JPEG and WebP textures are decoded in Swift on every platform; embedded colour profiles are ignored.
+`GLTFImporter.payload(from:options:)` turns a `.glb` or `.gltf` into a `ModelPreviewPayload`, so everything after import (validation, `Model3DAsset`, GPU skinning, instancing, culling, attachments, events) is the same as for other formats. It depends only on `LoomModelPayload` and `LoomWireBytes`. PNG, JPEG, WebP, KTX2 and DDS textures are decoded in Swift on every platform. Embedded colour profiles are ignored.
 
 | glTF | Payload and engine |
 |---|---|
@@ -121,7 +122,12 @@ Every decode rejects:
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` (required or optional) | A compressed buffer view is decompressed when the file is read: attributes, triangles and index sequences, with the octahedral, quaternion, exponential and color filters. If the extension is optional and the file has an uncompressed copy, the copy is read instead. |
 | `KHR_draco_mesh_compression` (required or optional) | The indices and the listed attributes of a primitive are decompressed when it is read. If the extension is optional and the file has uncompressed data, that data is read instead. |
 | Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` is averaged into the two factors. |
-| `baseColorTexture` (PNG, JPEG, still WebP via `EXT_texture_webp`, or KTX2 via `KHR_texture_basisu`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. Its alpha counts only when the material's `alphaMode` is `MASK` or `BLEND`. |
+| `alphaMode` and `alphaCutoff` | `MASK` drops the pixels below the cutoff, also in shadows. `BLEND` mixes with what is behind, see [Cut-outs and blending](#cut-outs-and-blending). |
+| `emissiveFactor`, `emissiveTexture`, `KHR_materials_emissive_strength` | Added after the light and before the fog, at most white. Emissive textures are loaded after all base colour textures, so they never push one out of the limits. One that can't be read or uses other UVs than the base colour is dropped with its factor. |
+| `COLOR_0` | Multiplied with the base colour, eight bits per channel. Colours that can't be read are ignored. Their alpha counts when the material’s `alphaMode` is `MASK` or `BLEND`. |
+| Sampler `wrapS` and `wrapT` of the base colour and emissive textures | Repeat, clamp or mirror. Filters are ignored: textures are filtered linearly. |
+| `KHR_node_visibility` | A node with `visible: false` and everything below it is left out, also when an animation would show it later. If a model has nothing else, the flag is ignored. |
+| `baseColorTexture` (PNG, JPEG, still WebP via `EXT_texture_webp`, KTX2 via `KHR_texture_basisu` or DDS via `MSFT_texture_dds`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. Its alpha counts only when the material's `alphaMode` is `MASK` or `BLEND`. |
 | Base colour UVs: `baseColorTexture.texCoord` and `KHR_texture_transform` (required or optional) | Each primitive keeps one UV set. The extension’s `texCoord` overrides the texture’s set (default `0`). Scale, rotation in radians about the origin and offset are applied in that order, **before** converting V to `1 − V`. UVs are not clamped. |
 | Node hierarchy: TRS or `matrix`, default scene or all roots | Skeleton joints: every skin joint and every animated node with a mesh below it, plus their ancestors, so joint names are node names (`.attach("head")`). Meshes on non-skinned nodes under an animated node are bound rigidly to it (a spinning propeller). |
 | Skins: `joints`, `inverseBindMatrices`, `JOINTS_0/1`, `WEIGHTS_0/1` | All skins share one skeleton; a node bound by two skins with different inverse bind matrices is duplicated (`name~skin`). The 4 largest influences are kept and normalised. |
@@ -129,11 +135,13 @@ Every decode rejects:
 | `EXT_mesh_gpu_instancing` (required or optional) | Each instance of a triangle primitive becomes a payload mesh. Its local translation, quaternion rotation and scale are applied before the node’s world transform. Children are not duplicated; animated nodes retain rigid binding. |
 | Morph targets | Baked at the default weights; `weights` channels are ignored. |
 
-Not supported: cameras, lights, vertex colours, normal, occlusion and emissive maps, texture samplers (textures repeat), alpha blending, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
+Not supported: cameras, lights, normal and occlusion maps, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
 
 `KHR_draco_mesh_compression` is read by a Swift decoder for bitstream 2.2 triangle meshes: sequential and Edgebreaker connectivity (standard and valence), attribute seams, and quantized, integer, float and normal attributes. The indices and the listed attributes come from the compressed view, in the order of the reference decoder, so other attributes and morph targets still match. Accessor counts and types must agree with the compressed mesh. If the extension is optional and the file also has uncompressed data, that data is used. Point clouds, triangle strips and older bitstreams are rejected as unsupported.
 
-KTX2 textures hold UASTC blocks, plain or with Zstandard, or ETC1S blocks with BasisLZ. They are decoded to RGBA: they save space in the file, not in memory. Of the stored levels, the smallest one that covers `maxTextureDimension` is read. A texture that also has a PNG or JPEG `source` uses that one. Cube maps, arrays, HDR and other KTX2 formats are not read.
+KTX2 textures hold UASTC blocks, plain or with Zstandard, or ETC1S blocks with BasisLZ. DDS textures can hold unsigned BC1–BC5 or BC7 blocks. Both the DX10 header and the older DXT1, DXT3, DXT5, ATI1/BC4U and ATI2/BC5U codes are supported. Premultiplied DDS input, cube maps, volumes, arrays and HDR are unsupported.
+
+For both containers the importer reads the smallest stored level that covers `maxTextureDimension`, or the largest level if none covers it. Textures are stored in memory as RGBA. If the texture also has a PNG or JPEG `source`, the importer uses that image.
 
 Only the selected UV accessor is decoded for base colour, using the same read budget and sparse, strided and normalised decoding as other attributes. An explicit selection or transform requires a matching `VEC2` per position. Without either, the importer keeps `TEXCOORD_0` when present. Transforms belong to materials, not images; two materials can share an atlas and use different regions. The metallic/roughness average still uses the entire image.
 
@@ -146,11 +154,18 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 - File size (`maxFileSize`), JSON size (at most 16 MiB) and JSON nesting (48, checked by a byte scan before parsing); GLB magic, version 2, total length equal to the file, chunk lengths inside the file, the JSON chunk first.
 - Counts of nodes, accessors, buffer views, buffers (64), images, animations, channels and morph targets; node depth (256); total buffer bytes with the decompressed ones (twice the file size), checked before a view is decompressed; a read budget on accessor components so an accessor without a buffer view cannot expand into gigabytes. The Draco meshes of a file unpack to at most as many numbers as the payload limit holds (`maxPayloadBytes / 4`).
 - Every index is range-checked; each node has at most one parent and the hierarchy may not cycle; accessor ranges must fit their views with overflow-checked arithmetic; `byteStride` is 4…252 and a multiple of 4; sparse indices strictly increase; vertex and joint indices are in range; key times are non-negative and non-decreasing; every float is finite.
-- External URIs go only through the caller's resolver, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). Images are sniffed (PNG/JPEG/WebP magic), refused above 16384 px a side or 64 Mpx before decoding, and downscaled. An image that cannot be decoded (animated WebP, CMYK JPEG) is dropped and the material keeps its colour.
+- External URIs go only through the caller's resolver, first as written and then without percent-encoding, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). The importer checks the PNG, JPEG, WebP, KTX2 or DDS signature. Each side is limited to 16384 px. The level to be decoded must fit the source pixel budget (64 Mpx by default) before downscaling. An image that cannot be decoded (animated WebP, CMYK JPEG) is dropped and the material keeps its colour.
 - Names are sanitised (`/`, `\` and control characters replaced, length capped, duplicate clip names suffixed).
 - Errors are `GLTFError.notGLTF`, `.malformed`, `.limitExceeded` and `.unsupported`.
 
 ## Runtime
+
+### Cut-outs and blending
+
+- The fully opaque parts of a `BLEND` material are drawn with the solid surfaces, so they hide what is behind them and cast shadows. Many exporters mark opaque models as `BLEND`.
+- The other parts come after the solid ones, back to front: the meshes by the distance of the camera to their middle, then the triangles of each mesh. They test the depth, don't write it and cast no shadow. A double-sided mesh draws its back faces before its front faces. Meshes that reach into each other, and triangles of one mesh that cross or are very large, like a floor under a glass, can mix in the wrong order. Particles are drawn over them.
+- LoomDesktop sorts the triangles inside a mesh too, and blends the nearest surfaces up to 16 times the area of the picture. What is farther away is drawn solid. The Metal renderer sorts only the meshes.
+- In `.ascii` and `linear` scenes models are drawn without all of this: solid, without glow and with repeating textures.
 
 ### Shared assets and GPU skinning
 
@@ -180,7 +195,7 @@ Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and
 ## Demos, fuzzing and tests
 
 - Demo gallery ([tools/demo.md](tools/demo.md)): **Animated 3D models** (`g3d-models`: a solo, 12 or 50 character crowd, clip buttons, speed and cross-fade sliders, attachments) and **glTF characters** (`g3d-gltf`: `robot.glb` with a 17-joint skin, a textured face, a rigid animated antenna, a baked morph target and LINEAR, CUBICSPLINE and STEP clips; a run mix slider, a wave layer on the chest, a lantern on `leftHand`, an instanced crowd and an inspector using `g3d.clips`, `g3d.joints` and `g3d.jointPosition`).
-- `loomc fuzz --targets modelPayload` mutates valid v1 and v2 payloads and random blobs (bit and byte flips, extreme integer and NaN/Inf patches, header fuzzing, truncation, trailing bytes, splices) under all three limit sets, re-encodes valid outputs, builds a `Model3DAsset` and evaluates an `AnimationPlayer3D` with CPU skinning.
+- `loomc fuzz --targets modelPayload` mutates valid v1, v2 and v3 payloads and random blobs (bit and byte flips, extreme integer and NaN/Inf patches, header fuzzing, truncation, trailing bytes, splices) under all three limit sets, re-encodes valid outputs, builds a `Model3DAsset` and evaluates an `AnimationPlayer3D` with CPU skinning.
 - `loomc fuzz --targets gltf` mutates the demo robot and a textured two-node quad (`.glb` and embedded `.gltf`) with byte-level edits and structural JSON edits re-packed into valid GLB containers, imports them under `.untrusted` and `.plugin` limits, and requires every accepted model to re-encode, decode, build an asset and evaluate clips with a `.mix` layer.
 - `swift test --filter 'GLTFImportTests|GLTFInstancingTests|GLTFTextureTransformTests'` (importer), `swift test --filter 'Model3DTests|AnimationLayers3DTests'` (assets, playback, layers, attachments).
 

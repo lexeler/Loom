@@ -9,6 +9,8 @@ public extension LoomKeyframedControl {
     func handle(event name: String, arguments: [Value]) {}
 }
 
+public protocol LoomNativeAnimatedControl: LoomNativeControl, LoomKeyframedControl {}
+
 extension LoomKeyframes {
     var drivesControl: Bool { !params.isEmpty || !events.isEmpty }
 

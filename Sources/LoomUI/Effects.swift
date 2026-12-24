@@ -302,13 +302,13 @@ extension Renderer {
                 applyBoxBorder(l, s, border, width: s.borderWidth, radii: nil, needsPath: false)
             } else if let border {
                 l.removeAnimation(forKey: "borderWidth")
-                border.removeFromSuperlayer()
+                border.retireFromSuperlayer()
             }
             return
         }
         let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius)
         if let r = radii, r.drawn {
-            fill?.removeFromSuperlayer()
+            fill?.retireFromSuperlayer()
             if l.cornerRadius != 0 { l.cornerRadius = 0 }
             l.setCornerCurve(continuous: false)
             l.setMaskedCorners(LoomCornerRadii.all)
@@ -406,7 +406,7 @@ extension Renderer {
         if let curve = l.tintCurve {
             l.add(curve.animation(keyPath: "backgroundColor", from: (fill.presentation() ?? fill).fillColor), forKey: "backgroundColor")
         }
-        fill.removeFromSuperlayer()
+        fill.retireFromSuperlayer()
     }
 
     func fillBox(_ l: LoomLayer, _ e: Element, with color: CGColor?, curve: LoomCurve?) {
@@ -462,7 +462,7 @@ extension Renderer {
         let strokeBorder = sides == .null && width > 0 && (dashed != nil || needsPath)
         guard sides != .null || strokeBorder else {
             if border != nil { l.removeAnimation(forKey: "borderWidth") }
-            border?.removeFromSuperlayer()
+            border?.retireFromSuperlayer()
             return
         }
         let b = border ?? LoomBorderLayer()
@@ -533,7 +533,7 @@ extension Renderer {
             return false
         }
         if let old = fx.gradient {
-            old.removeFromSuperlayer()
+            old.retireFromSuperlayer()
             if fx.boxGradient === old { fx.boxGradient = nil }
             fx.gradient = nil
         }
@@ -652,7 +652,7 @@ extension Renderer {
             return false
         }
         if let old = fx.gradient {
-            old.removeFromSuperlayer()
+            old.retireFromSuperlayer()
             if fx.boxGradient === old { fx.boxGradient = nil }
             fx.gradient = nil
         }
@@ -767,7 +767,7 @@ extension Renderer {
         }
         guard case let .record(g) = gradient, case let .list(items)? = g["colors"], items.count >= 1 else {
             if let old = existing {
-                old.removeFromSuperlayer()
+                old.retireFromSuperlayer()
                 if fx.boxGradient === old { fx.boxGradient = nil }
                 fx.gradient = nil
             }
@@ -915,7 +915,7 @@ extension Renderer {
         LoomCaptureMask.setRequest(nil, on: l)
         if l.mask is LoomCaptureMask || l.mask is LoomCaptureMask.Placeholder { recycleCaptureMask(l) }
         if s.mask == .null {
-            if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.mask = nil }
+            if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.retireMask() }
             return
         }
         applyMask(l, bounds: l.bounds, shimmerBounds: bounds, s)
@@ -930,7 +930,7 @@ extension Renderer {
         }
         switch style {
         case .none:
-            if l.mask != nil { l.mask = nil }
+            if l.mask != nil { l.retireMask() }
             return
         case .passthrough:
             if l.mask is LoomSlicedImageMask { l.mask = nil }
@@ -967,11 +967,11 @@ extension Renderer {
             return
         case .image:
             guard let image = resolvedImage else {
-                if l.mask != nil { l.mask = nil }
+                if l.mask != nil { l.retireMask() }
                 return
             }
             if LoomSurfaceValues.field(s.backdrop, "material") != nil, !LoomMaterialEdge.masksLayer(s.backdrop) {
-                if l.mask != nil { l.mask = nil }
+                if l.mask != nil { l.retireMask() }
                 return
             }
             if case let .record(record) = mask, let sliced = LoomSlicedMaskGeometry(record, width: image.width, height: image.height) {
@@ -1012,7 +1012,7 @@ extension Renderer {
             if let nested { spareSlicedMask(nested) }
             captureMasks.append(mask)
         }
-        l.mask = nil
+        l.retireMask()
     }
 
     func spareSlicedMask(_ mask: LoomSlicedImageMask) {
@@ -1029,7 +1029,7 @@ extension Renderer {
         l.endShading()
         if l.hasEffectSublayers || !(l is TextLayer || l is FlatLayer || l is ImageLayer) {
             for layer in l.sublayers ?? [] where layer is LoomGradientLayer || layer is LoomWallpaperLayer || layer is LoomShimmerLayer || layer is LoomShimmerBandLayer || layer is LoomShimmerOutsideLayer || layer is LoomPathLayer || layer is LoomBoxFillLayer || layer is LoomBorderLayer || layer is LoomVectorLayer {
-                layer.removeFromSuperlayer()
+                layer.retireFromSuperlayer()
             }
         }
         if l.hasRipples {
@@ -1042,6 +1042,18 @@ extension Renderer {
         if l.filters != nil { l.filters = nil }
         l.hasFilters = false
         resetSurface(l)
+    }
+}
+
+extension CALayer {
+    func retireFromSuperlayer() {
+        LoomFrameCommit.retire(self)
+        removeFromSuperlayer()
+    }
+
+    func retireMask() {
+        if let mask { LoomFrameCommit.retire(mask) }
+        mask = nil
     }
 }
 

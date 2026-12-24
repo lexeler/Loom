@@ -23,6 +23,28 @@ extension LoomCurve {
     static let standard = LoomCurve.spring(response: 0.5, bounce: 0)
 }
 
+enum LoomSharedMove {
+    static var position = LoomMoveTemplate(
+        "position", make: LoomCellAnimations.move, reuse: LoomCellAnimations.reuse)
+    static var bounds = LoomMoveTemplate(
+        "bounds", make: LoomCellAnimations.move, reuse: LoomCellAnimations.reuse)
+}
+
+extension LoomPaintedCell {
+    init(_ layer: LoomLayer) {
+        let shown = layer.displayed
+        self.init(position: shown.position, bounds: shown.bounds)
+    }
+
+    func place(_ layer: LoomLayer, radius: CGFloat) {
+        LoomLayerTransaction.still {
+            layer.bounds = bounds
+            layer.position = position
+            layer.cornerRadius = cornerRadius(radius)
+        }
+    }
+}
+
 extension LoomLayer {
     static let animatableKeys: Set<String> = ["position", "bounds", "opacity", "transform", "backgroundColor", "cornerRadius", "borderWidth", "borderColor", "shadowOpacity", "shadowRadius", "shadowOffset"]
 
@@ -690,10 +712,13 @@ final class LoomPixelStepAction: NSObject, CAAction {
 }
 
 public extension ContainedViewLayoutTransition {
-    func updateFrame(layer: CALayer, frame: CGRect) {
+    var curve: LoomCurve? {
+        guard isAnimated else { return nil }
         let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
-        LoomCurve.place(layer, in: frame, curve: isAnimated ? LoomCurve(kind: kind, duration: duration, delay: 0) : nil)
+        return LoomCurve(kind: kind, duration: duration, delay: 0)
     }
+
+    func updateFrame(layer: CALayer, frame: CGRect) { LoomCurve.place(layer, in: frame, curve: curve) }
 
     func updateAlpha(layer: CALayer, alpha: CGFloat, completion: ((Bool) -> Void)? = nil) {
         let previous = layer.presentation()?.opacity ?? layer.opacity

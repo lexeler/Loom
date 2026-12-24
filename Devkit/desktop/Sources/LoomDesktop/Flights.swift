@@ -1,6 +1,9 @@
 import CLoomHost
 import Foundation
 import LoomCore
+#if os(Linux) || os(Windows)
+import LoomUI
+#endif
 
 final class FlightPicture {
     let id: UInt32
@@ -8,17 +11,25 @@ final class FlightPicture {
 
     private init(_ id: UInt32) { self.id = id }
 
+    #if os(Linux) || os(Windows)
+    init?(_ image: LoomPixelImage) {
+        id = loom_image_create()
+        guard id > 0, PicturePixels.show(image, as: id) else { return nil }
+    }
+    #endif
+
     deinit {
         if session == loom_image_session() { loom_image_close(id) }
     }
 
-    static func taken(of e: Element, in screen: Screen) -> FlightPicture? {
-        guard !screen.protects(around: e), !screen.protects(inside: e) else { return nil }
+    static func taken(of e: Element, in screen: Screen, withPadding: Bool = true) -> FlightPicture? {
+        guard screen.canCapture(e) else { return nil }
         let picture = FlightPicture(loom_image_create()), painter = screen.painter
-        guard picture.id > 0, let back = (painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.pose(e)).inverse else { return nil }
+        let layer = painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.layer(e)
+        guard picture.id > 0, let back = (withPadding ? e.frameInLayer.then(layer) : layer).inverse else { return nil }
         var canvas = Canvas(t: back)
         (canvas.scale, canvas.frame, canvas.isFlat) = (screen.scale, Affine(), true)
-        let bounds = CGRect(origin: .zero, size: e.frame.size)
+        let bounds = CGRect(origin: .zero, size: withPadding ? e.frame.size : e.layerFrame.size)
         loom_snapshot_begin()
         screen.betweenFrames { _ = painter.glass.capture { painter.draw(e, painter.look(e), canvas, Area(bounds), raised: true) } }
         return loom_snapshot_end(picture.id, 0, 0, Float(bounds.width), Float(bounds.height)) ? picture : nil
@@ -78,6 +89,7 @@ final class Flights {
     private struct Source {
         let serial: Int
         weak var element: Element?
+        var show: () -> Void = {}
     }
 
     private var registry = LoomFlightRegistry<FlightLanding>()
@@ -101,11 +113,12 @@ final class Flights {
     func isPending(_ id: String) -> Bool { registry.isPending(id, in: self) }
     func isLanding(_ id: String) -> Bool { registry.isLanding(id, in: self) }
 
-    func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, from screen: Screen) {
+    func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, from screen: Screen, shows show: (() -> Void)? = nil) {
         let documents = screen.top.documents.filter { $0.document.hasFlightTargets }
         let record = registry.launch(launch, picture: picture, in: self, known: documents.flatMap { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
         if let source { concealed.append(Source(serial: record.serial, element: source)) }
+        if let show { concealed.append(Source(serial: record.serial, show: show)) }
         deadlines[record.serial] = screen.clock.now + launch.wait
         loom_host_redraw()
     }
@@ -154,6 +167,7 @@ final class Flights {
     func end() {
         for record in registry.pending { take(record) }
         for landing in registry.landings { registry.finish(landing) }
+        concealed.forEach { $0.show() }
         (parked, concealed, posters) = ([], [], [])
         (standIns, nextPoll) = (LoomFlightStandInQueue(), nil)
     }
@@ -163,7 +177,10 @@ final class Flights {
         for landing in registry.landings where documents.contains(where: { $0 === landing.screen }) { land(landing) }
     }
 
-    private func reveal(_ record: LoomFlightRecord) { concealed.removeAll { $0.serial == record.serial } }
+    private func reveal(_ record: LoomFlightRecord) {
+        concealed.forEach { if $0.serial == record.serial { $0.show() } }
+        concealed.removeAll { $0.serial == record.serial }
+    }
 
     func update(_ screen: Screen) -> Bool {
         guard screen.document.hasFlightTargets else { return false }
@@ -200,10 +217,10 @@ final class Flights {
     }
 
     private func standIn(_ picture: FlightPicture, inside spot: LoomFlightArrival.Spot, of arrival: LoomFlightArrival, on screen: Screen, until: Double) {
-        func shown(_ e: Element) -> CGRect { screen.window(e).bounds(CGRect(origin: .zero, size: e.frame.size)) }
+        func shown(_ e: Element) -> CGRect { screen.layer(e).bounds(CGRect(origin: .zero, size: e.layerFrame.size)) }
         let placed = spot.frame.origin, origin = shown(spot.element).origin
         spot.element.forEachDescendant { child in
-            guard child.kind == .image, screen.images.standsIn(for: child.style.image, Painter.pictureSize(child.frame.size, child.style.padding)),
+            guard child.kind == .image, screen.images.standsIn(for: child.style.image, child.layerFrame.size),
                   let crop = arrival.crop(shown(child).offsetBy(dx: placed.x - origin.x, dy: placed.y - origin.y)) else { return }
             posters.removeAll { $0.element === child }
             let poster = Poster(picture, over: child, on: screen, crop: crop)
@@ -214,7 +231,7 @@ final class Flights {
 
     private func checkStandIns(at time: Double) {
         let pass = standIns.check(at: time, covers: { poster, e in poster.screen?.isShown(e) == true }, isDrawn: { [posters] e in
-            posters.first { $0.element === e }?.screen?.images.hasVisiblePixels(e.style.image, Painter.pictureSize(e.frame.size, e.style.padding)) == true
+            posters.first { $0.element === e }?.screen?.images.hasVisiblePixels(e.style.image, e.layerFrame.size) == true
         })
         for poster in pass.fading { poster.faded = time }
         posters.removeAll { poster in pass.dropped.contains { $0 === poster } }
@@ -285,11 +302,13 @@ extension Screen {
         return own.intersection(back.bounds(parent.placement.bounds(shown)))
     }
 
-    fileprivate func protects(around e: Element) -> Bool {
-        sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
+    func canCapture(_ e: Element) -> Bool { !protects(around: e) && !protects(inside: e) }
+
+    private func protects(around e: Element) -> Bool {
+        isHeldFromCapture() || sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
     }
 
-    fileprivate func protects(inside e: Element) -> Bool {
+    private func protects(inside e: Element) -> Bool {
         e.style.preventsCapture || child(in: e).map { $0.protects(inside: $0.runtime.root) } == true || e.children.contains(where: protects(inside:))
     }
 
@@ -300,7 +319,7 @@ extension Screen {
 
     private func child(in e: Element) -> Screen? { e.kind == .media ? shownDocuments[Painter.source(e)] : nil }
 
-    fileprivate func betweenFrames(_ draw: () -> Void) {
+    func betweenFrames(_ draw: () -> Void) {
         painter.betweenFrames(embed: { [unowned self] _, element, canvas, rect, radii in
             guard let child = child(in: element) else { return false }
             canvas.clipping(rect, radii) { inner in

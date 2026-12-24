@@ -37,6 +37,18 @@ impl<'a> Plane<'a> {
     }
 }
 
+fn pairs(source: &[u8]) -> impl Iterator<Item = u16> {
+    source.as_chunks().0.iter().map(|pair| u16::from_le_bytes(*pair))
+}
+
+fn evens(source: &[u8], output: &mut [u8]) {
+    output.iter_mut().zip(pairs(source)).for_each(|(value, pair)| *value = pair as u8);
+}
+
+fn odds(source: &[u8], output: &mut [u8]) {
+    output.iter_mut().zip(pairs(source)).for_each(|(value, pair)| *value = (pair >> 8) as u8);
+}
+
 enum Chroma<'a> {
     Packed,
     Interleaved(Plane<'a>),
@@ -67,7 +79,7 @@ impl Layout {
         }
     }
 
-    pub fn pack(self, planes: &[Plane<'_>]) -> Option<Vec<u8>> {
+    pub fn pack(self, planes: &[Plane<'_>], mut bytes: Vec<u8>) -> Option<Vec<u8>> {
         let Self { width, height, packing } = self;
         let (&first, rest) = planes.split_first()?;
         let pitch = first.pitch;
@@ -94,26 +106,25 @@ impl Layout {
             _ => return None,
         };
         let plane = width * height;
-        let mut bytes = vec![0; plane + plane / 2];
+        bytes.resize(plane / 2 * 3, 0);
         let (y, colors) = bytes.split_at_mut(plane);
         let (u, v) = colors.split_at_mut(plane / 4);
+        let colors = u.chunks_exact_mut(width / 2).zip(v.chunks_exact_mut(width / 2));
         match chroma {
             Chroma::Packed => {
-                let source = first.bytes;
-                for row in 0..height / 2 {
-                    let start = row * 2 * pitch;
-                    for col in 0..width / 2 {
-                        let a = start + 4 * col;
-                        let b = a + pitch;
-                        let dst = row * 2 * width + 2 * col;
-                        y[dst] = source[a];
-                        y[dst + 1] = source[a + 2];
-                        y[dst + width] = source[b];
-                        y[dst + width + 1] = source[b + 2];
-                        let pair = row * (width / 2) + col;
-                        u[pair] = source[a + 1].midpoint(source[b + 1]);
-                        v[pair] = source[a + 3].midpoint(source[b + 3]);
+                let mut mixed = vec![0; width];
+                let rows = first.bytes.chunks(2 * pitch).zip(y.chunks_exact_mut(2 * width));
+                for ((rows, y), (u, v)) in rows.zip(colors) {
+                    let (above, below) = rows.split_at(pitch);
+                    let (above, below) = (&above[..2 * width], &below[..2 * width]);
+                    let (top, bottom) = y.split_at_mut(width);
+                    evens(above, top);
+                    evens(below, bottom);
+                    for ((mixed, above), below) in mixed.iter_mut().zip(pairs(above)).zip(pairs(below)) {
+                        *mixed = (((above >> 8) + (below >> 8)) / 2) as u8;
                     }
+                    evens(&mixed, u);
+                    odds(&mixed, v);
                 }
             }
             Chroma::Separate(a, b) => {
@@ -123,12 +134,9 @@ impl Layout {
             }
             Chroma::Interleaved(uv) => {
                 first.copy(y, width);
-                for (i, row) in uv.bytes.chunks(uv.pitch).take(half).enumerate() {
-                    for (j, pair) in row[..width].chunks_exact(2).enumerate() {
-                        let offset = i * (width / 2) + j;
-                        u[offset] = pair[0];
-                        v[offset] = pair[1];
-                    }
+                for (row, (u, v)) in uv.bytes.chunks(uv.pitch).zip(colors) {
+                    evens(&row[..width], u);
+                    odds(&row[..width], v);
                 }
             }
         }
@@ -168,15 +176,18 @@ mod tests {
             for n in 0..source.len() {
                 assert!(
                     layout
-                        .pack(&[Plane {
-                            bytes: &source[..n],
-                            pitch
-                        }])
+                        .pack(
+                            &[Plane {
+                                bytes: &source[..n],
+                                pitch
+                            }],
+                            Vec::new()
+                        )
                         .is_none()
                 );
             }
             assert_eq!(
-                layout.pack(&[Plane { bytes: &source, pitch }]),
+                layout.pack(&[Plane { bytes: &source, pitch }], vec![7; 99]),
                 Some((1..=12).collect())
             );
         }
@@ -209,18 +220,21 @@ mod tests {
             bytes: &[17, 21, 18, 22, 0, 19, 23, 20, 24],
             pitch: 5,
         };
-        assert_eq!(planar.pack(&[y, u, v]), Some((1..=24).collect()));
-        assert_eq!(nv12.pack(&[y, uv]), Some((1..=24).collect()));
-        assert!(planar.pack(&[y, u]).is_none());
-        assert!(nv12.pack(&[y, u, v]).is_none());
+        assert_eq!(planar.pack(&[y, u, v], vec![7; 5]), Some((1..=24).collect()));
+        assert_eq!(nv12.pack(&[y, uv], vec![7; 99]), Some((1..=24).collect()));
+        assert!(planar.pack(&[y, u], Vec::new()).is_none());
+        assert!(nv12.pack(&[y, u, v], Vec::new()).is_none());
         assert!(
-            nv12.pack(&[
-                y,
-                Plane {
-                    pitch: usize::MAX,
-                    ..uv
-                }
-            ])
+            nv12.pack(
+                &[
+                    y,
+                    Plane {
+                        pitch: usize::MAX,
+                        ..uv
+                    }
+                ],
+                Vec::new()
+            )
             .is_none()
         );
         for mut input in [vec![y, u, v], vec![y, uv]] {
@@ -229,9 +243,58 @@ mod tests {
                 let bytes = input[index].bytes;
                 for size in 0..bytes.len() {
                     input[index].bytes = &bytes[..size];
-                    assert!(layout.pack(&input).is_none());
+                    assert!(layout.pack(&input, Vec::new()).is_none());
                 }
                 input[index].bytes = bytes;
+            }
+        }
+    }
+
+    fn expected(layout: Layout, bytes: &[u8], pitch: usize) -> Vec<u8> {
+        let Layout { width, height, packing } = layout;
+        let (colors, half) = (bytes.get(pitch * height..).unwrap_or(&[]), height / 2);
+        let mut parts = [Vec::new(), Vec::new(), Vec::new()];
+        for y in 0..height {
+            for x in 0..width {
+                let step = if packing == Packing::Yuyv { 2 } else { 1 };
+                parts[0].push(bytes[y * pitch + x * step]);
+                if x % 2 > 0 || y % 2 > 0 {
+                    continue;
+                }
+                for at in 0..2 {
+                    let value = match packing {
+                        Packing::Yuyv => {
+                            let near = y * pitch + 2 * x + 2 * at + 1;
+                            ((u16::from(bytes[near]) + u16::from(bytes[near + pitch])) / 2) as u8
+                        }
+                        Packing::Nv12 => colors[y / 2 * pitch + x + at],
+                        Packing::I420 => colors[(at * half + y / 2) * (pitch / 2) + x / 2],
+                    };
+                    parts[at + 1].push(value);
+                }
+            }
+        }
+        parts.concat()
+    }
+
+    #[test]
+    fn every_size_matches_a_plain_conversion_in_a_used_buffer() {
+        let mut seed = 43_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        let mut used = Vec::new();
+        for packing in [Packing::I420, Packing::Nv12, Packing::Yuyv] {
+            for width in (2..=70).step_by(2).chain([126, 128, 642]) {
+                for (height, padding) in [(2, 0), (4, 6), (10, 2), (6, 64)] {
+                    let layout = Layout { width, height, packing };
+                    let pitch = width * if packing == Packing::Yuyv { 2 } else { 1 } + padding;
+                    let source: Vec<u8> = (0..layout.required(pitch).unwrap()).map(|_| next()).collect();
+                    let packed = layout.pack(&[Plane { bytes: &source, pitch }], used).unwrap();
+                    assert_eq!(packed, expected(layout, &source, pitch), "{layout:?} {pitch}");
+                    used = packed;
+                }
             }
         }
     }

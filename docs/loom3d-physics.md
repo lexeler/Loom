@@ -60,6 +60,8 @@ let xf = world.interpolatedTransform(box, alpha: 0.5)
 
 Each world tracks the most recently prepared box hull and reuses it for matching local half-extents. The shared hull describes geometry. Each shape owns its transform, material and body reference.
 
+A convex hull of more than 12 points is first walked face by face (`HullWrap.swift`), four points at a time. Only points close to one of those faces, or almost on one line, are then tried as the three points of a side, in the order in which every triple would be tried, so the hull is the same to the last bit. If the walk doesn't close, as with nearly flat points, every triple is tried.
+
 ## Step
 
 `step(dt, substeps:)` (substeps default 4, clamped to 1…16; a `dt` outside 10⁻⁷…1 s only clears the event lists) runs these stages, in this order:
@@ -172,7 +174,7 @@ The table reports avg, median, p95 and max ms, M instructions per step (whole pr
 - **continuous collision:** no tunnelling through a 10 cm wall or a single triangle at 250–300 m/s;
 - **events and sleep:** contact and sensor events; islands sleep and wake, including when a heightfield tile changes;
 - **allocations:** none once warm;
-- **robustness:** limits and the watchdog; random world operations with extreme values stay in bounds and every refused create reports a reason (`AdmissionFuzzTests`); destroying a body keeps contacts consistent; the hull builder's mass matches a box.
+- **robustness:** limits and the watchdog; random world operations with extreme values stay in bounds and every refused create reports a reason (`AdmissionFuzzTests`); destroying a body keeps contacts consistent; the hull builder's mass matches a box, and its hulls match the ones found by trying every triple (`HullBuildTests`).
 
 `swift test --filter 'Physics3DFlowTests|Scene3DPhysicsLeakTests'` covers the document side: compile, fall and settle with events and a stopped clock, actions and queries, element removal, static and kinematic following, hinge motors and joints waiting for their target, compounds, trust caps, determinism and leaks.
 

@@ -206,13 +206,13 @@ extension Screen {
         if registry.function("ui.confirm", kind: .action) != nil {
             registry.implementAction("ui.confirm") { arguments, call in
                 guard let event = arguments.first?.asString else { return }
-                (call.origin as? Screen)?.confirm(Array(arguments.dropFirst())) { if $0 { call.send(event, []) } }
+                (call.renderer as? Screen)?.confirm(Array(arguments.dropFirst())) { if $0 { call.send(event, []) } }
             }
         }
         if registry.function("ui.confirm", kind: .async) != nil {
             registry.implementAsync("ui.confirm") { arguments, call in
                 call.waiveTimeout()
-                guard let screen = call.origin as? Screen, screen.confirm(arguments, answered: { call.reply(.bool($0)) }) else { return call.reply(.bool(false)) }
+                guard let screen = call.renderer as? Screen, screen.confirm(arguments, answered: { call.reply(.bool($0)) }) else { return call.reply(.bool(false)) }
             }
         }
     }

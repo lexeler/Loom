@@ -85,9 +85,9 @@ public struct MetalGlassGroupLayout {
 
 extension MetalGlassScene {
     public mutating func tuneGroup(innerMinimum m: Double) {
-        guard inputs.numbers["InnerRefractionAmount"] != nil else { return }
-        inputs.numbers["InnerRefractionAmount"] = -min(60, m / 2)
-        inputs.numbers["InnerRefractionHeight"] = min(20, m / 4)
+        guard inputs.numbers[.innerRefractionAmount] != nil else { return }
+        inputs.numbers[.innerRefractionAmount] = -min(60, m / 2)
+        inputs.numbers[.innerRefractionHeight] = min(20, m / 4)
     }
 }
 
@@ -102,9 +102,9 @@ extension MetalGlassControlScenes {
         s.canvas = canvas
         s.scale = scale
         s.elements = [MetalGlassElement(frame: [Double(frame.minX), Double(frame.minY), Double(frame.width), h], cornerRadius: r, continuous: true, gradientOvalization: 0)]
-        s.inputs.numbers["InnerRefractionAmount"] = -0.15 * h
-        s.inputs.numbers["InnerRefractionHeight"] = 0.10 * h
-        s.inputs.numbers["ShadowAmount"] = 0.25 * h
+        s.inputs.numbers[.innerRefractionAmount] = -0.15 * h
+        s.inputs.numbers[.innerRefractionHeight] = 0.10 * h
+        s.inputs.numbers[.shadowAmount] = 0.25 * h
         if var f = s.foreground {
             f.aberrationAmount = -h / 19
             f.aberrationOffset = r / 0.9

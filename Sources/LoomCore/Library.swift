@@ -232,6 +232,7 @@ public struct LoomCall {
     public let id: UInt64
     public let send: (String, [Value]) -> Void
     public weak var origin: AnyObject?
+    public private(set) weak var renderer: AnyObject?
     public let current: Value
     public let trust: LoomTrust
     public let previous: [Value]?
@@ -241,7 +242,8 @@ public struct LoomCall {
 
     public init(id: UInt64 = 0, origin: AnyObject? = nil, current: Value = .null, previous: [Value]? = nil, trust: LoomTrust = .untrusted, token: LoomCallToken? = nil, cancelAwaits: (() -> Void)? = nil, listOps: ((String?, [LoomListOp]) -> Bool)? = nil, send: @escaping (String, [Value]) -> Void) {
         self.id = id
-        self.origin = origin
+        renderer = origin
+        self.origin = (origin as? LoomRuntimeDelegate)?.loomCallOrigin ?? origin
         self.current = current
         self.trust = trust
         self.previous = previous

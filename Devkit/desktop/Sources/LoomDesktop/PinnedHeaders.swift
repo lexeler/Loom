@@ -80,10 +80,7 @@ extension Painter {
             if !s.pathData.isEmpty || s.gradient != .null || s.backdrop != .null || s.mask != .null || s.shader != .null { return true }
             if (ink(e)?.a ?? 0) > 0 { return true }
             guard palette.ink(s.borderColor, "separator").a > 0 else { return false }
-            if let sides = s.borderSides.fields {
-                return p.x < CGFloat(sides["leading"]?.asDouble ?? 0) || p.x >= size.width - CGFloat(sides["trailing"]?.asDouble ?? 0)
-                    || p.y < CGFloat(sides["top"]?.asDouble ?? 0) || p.y >= size.height - CGFloat(sides["bottom"]?.asDouble ?? 0)
-            }
+            if s.borderSides.fields != nil { return Insets(borderSides: s.borderSides).borderRects(in: size).contains { $0.contains(p) } }
             return onEdge(s.borderWidth)
         }
     }

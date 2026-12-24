@@ -2,7 +2,7 @@
 
 Sizes, timings, spring constants, formulas and formats of the built-in controls, scroll views, lists, text and images. Not needed to write a screen; read it to match another renderer pixel for pixel or for the exact behaviour of a control. Each entry names the reference topic that documents the view or modifier itself.
 
-[Controls](#controls) · [Lists and scroll](#lists-and-scroll) · [Text](#text) · [Images and SVG](#images-and-svg) · [Layout](#layout). Animation and surface effects are in the `effect-metrics` topic.
+[Controls](#controls) · [Lists and scroll](#lists-and-scroll) · [Text](#text) · [Images](#images) · [Layout](#layout). SVG support is in the `views` topic, animation and surface effects are in `effect-metrics`.
 
 ## Controls
 
@@ -65,7 +65,7 @@ Return submits a full code, or focuses and shakes the first empty cell. Another 
 ### Horizontal scroll views
 
 `ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller or bounce. When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list.
-`reveal:` centres a clipped or hidden child by ID on first layout or a change of ID, content width or direction. If it ends in the left half, the offset stays 0. Narrowing scrolls just enough to keep a fully visible child in view.
+`reveal:` centres a clipped or hidden child by ID on first layout or a change of ID, content width (not from cells measured in a scroll) or direction. If it ends in the left half, the offset stays 0. Narrowing scrolls just enough to keep a fully visible child in view.
 `justify: .center` always centres on reveal (clamped `midX - width / 2`). Later ID or content width changes use a spring (mass 3, stiffness 1000, damping 500, 0.35 s). During it, `matchedGeometry` moves in viewport space. Direction and resize corrections are immediate.
 `ScrollView(.horizontal, wheel: "horizontal")` sets the `stripWheel` property. `"horizontal"` is the only value `wheel:` accepts. It takes trackpad gestures that start more horizontal than vertical and wheel events with a horizontal delta.
 It scrolls by the horizontal delta and lets the surrounding list scroll vertically even over a strip wider than its row.
@@ -155,7 +155,7 @@ shrinking to 0.3 and fading as the next comes up, on linear keyframes sampled at
 - **Code blocks.** A quote record with `code: true` fills with `tertiary` (else `color`) at 0.25 instead of `color` at 0.1, like a chat bubble's `pre` block. `header: "swift"` adds 20 pt above the first line and a 22 pt bar across the top (rounded top corners, `color` at 0.2).
   The title uses the text's font at medium weight in `color`, inset 8 pt. The block is at least the title width plus quote insets. The `icon` (e.g. a copy glyph), tinted `color`, sits 3 pt from the bar's trailing end instead of at the block's corner. `link: "copy:1"` sends that target to the Text's `onLink` when the bar is clicked so the document can copy the block's text.
 
-## Images and SVG
+## Images
 
 ### Image details
 
@@ -164,23 +164,6 @@ shrinking to 0.3 and fading as the next comes up, on linear keyframes sampled at
 `crossfade()` (or `crossfade(seconds)`, 0.2 by default): a changed name cross-fades its contents (linear), a name appearing after `""` fades in (easeOut); a freshly created image never fades.
 `checkmark("selectedName").selected(on)` makes it a selection control on one layer: both images centred at their own size, the frame is the larger one, and the checkmark image appears over the image with a 0.2 s easeOut fade and a scale spring from 0.2 (mass 5, stiffness 900, damping 88, sped to 0.3 s) and leaves the same way.
 The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · scale · translate(-w/2, -h/2), halves floored to device pixels); a change mid-way starts from what is on screen. A state change sets only that layer's animations (no repaint, no layout). It is a VoiceOver check box with a 0/1 value (`accessibility(role: "radioButton")` for a radio).
-
-### SVG support
-
-`Svg(…)` takes literal SVG (`<…>`) or a relative path without `..`, resolved beside the `.loom` file by `loomc` or by the host (default: main bundle).
-Each drawing is validated and compiled once per `.loomb`. A one-axis `frame`, even in percent, keeps its aspect ratio.
-
-- **Drawn:** `path` (the whole grammar;
-  arcs become cubics), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `transform-origin`, `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
-  `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `pathLength`, `paint-order`, `fill-rule`, `clip-rule`, `opacity`, `fill-opacity`, `stroke-opacity`, `color`/`currentColor`, `display`, `visibility`, `linearGradient` and `radialGradient` (`gradientUnits`, `gradientTransform`, `spreadMethod`, focal points, stops with `stop-opacity`, `href` inheritance),
-  `clipPath` (both units, also clipped itself) and the same properties inside `style="…"` and `<style>` sheets. Colours: hex, `rgb()`/`rgba()`, `hsl()`/`hsla()` and the CSS names. Lengths take `px`, `pt`, `mm`, `cm`, `in`, `em` and `%`.
-- **Markers.** Set `marker-start`, `marker-mid`, `marker-end` or `marker` to `url(#id)`. `orient` accepts angles, `auto` and `auto-start-reverse`. Only solid `context-fill` and `context-stroke` work. Gradient context paints and markers under `objectBoundingBox` clips are skipped with a warning.
-- **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `mask`, `pattern`, `text`, CSS variables, SMIL animations, `clip-path` on one of several clip shapes. Only XML entities and character references are expanded.
-- **`<style>` selectors:** type, `*`, `.class`, `#id`, `[name]`, `[name=value]` and `:root`, joined by a space or `>`. Others, `transform` and `@media` conditions warn.
-- **`switch`:** draws the first supported child with no `requiredExtensions`.
-- **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks these limits and every index, range and number again.
-- **Rendering.** Layer mode uses one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient. Views share a bounded Core Graphics bitmap cache keyed by size, scale, `currentColor` and tint. Memory pressure purges it.
-  Flattened rows draw `Svg` into their bitmap. `tint(.token)` recolours the whole drawing.
 
 ## Layout
 

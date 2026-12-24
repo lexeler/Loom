@@ -485,6 +485,7 @@ extension MetalGlassTests {
         XCTAssertNotNil(lib.makeFunction(name: "gc_vibrant_frag_tex"))
         XCTAssertNotNil(lib.makeFunction(name: "gc_mix_frag_tex"))
         XCTAssertNotNil(lib.makeFunction(name: "gc_lift_frag_tex"))
+        XCTAssertNotNil(lib.makeFunction(name: "gc_most_frag_tex"))
         let savedClock = LoomMetalGlassSettings.clock
         defer {
             LoomMetalGlassSettings.forceNoFramebufferFetch = false
