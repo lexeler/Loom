@@ -93,12 +93,12 @@ public final class LoomClusterLine: LoomLineGeometry {
     private let logical: [Int]
     private let isRightToLeft: Bool
 
-    fileprivate init(_ unplaced: [Cluster], styles: [LoomClusterStyle], range: NSRange, isRightToLeft: Bool, cut: Range<Int>?, measuring: Bool) {
+    fileprivate init(_ unplaced: [Cluster], styles: [LoomClusterStyle], range: NSRange, isRightToLeft: Bool, cut: Range<Int>?, measuring: Bool, levels known: [Int]? = nil) {
         self.styles = styles
         self.isRightToLeft = isRightToLeft
         self.cut = cut
         characterRange = range
-        var simple = !isRightToLeft, hasTabs = false
+        var simple = !isRightToLeft && known?.contains { $0 > 0 } != true, hasTabs = false
         var fonts: [LoomFont] = [], style = -1
         for cluster in unplaced {
             if cluster.direction == .rightToLeft { simple = false }
@@ -110,7 +110,7 @@ public final class LoomClusterLine: LoomLineGeometry {
         }
         let clusters = hasTabs ? Self.resolvingTabs(unplaced, isRightToLeft: isRightToLeft) : unplaced
         self.clusters = clusters
-        let levels: [Int] = simple ? [] : Self.levels(clusters, isRightToLeft: isRightToLeft)
+        let levels: [Int] = simple ? [] : known ?? Self.levels(clusters, isRightToLeft: isRightToLeft)
         let order: [Int] = simple ? [] : Self.visualOrder(levels)
         let trailing = clusters.reversed().prefix { $0.isWhitespace }.reduce(0) { $0 + $1.advance }
         let start = isRightToLeft ? -clusters.reversed().prefix { $0.isWhitespace && $0.direction != .tab }.reduce(0) { $0 + $1.advance } : 0
@@ -240,7 +240,30 @@ public final class LoomClusterLine: LoomLineGeometry {
         let tail = clusters.dropFirst(head.count).suffix(truncation == .end ? 0 : Self.count(clusters.reversed(), fitting: share)).drop { truncation == .start && $0.isWhitespace }
         let start = head.last.map { NSMaxRange($0.range) } ?? characterRange.location
         let end = max(start, tail.first?.range.location ?? NSMaxRange(characterRange))
-        return LoomClusterLine(head + token + tail, styles: styles + mark.styles, range: characterRange, isRightToLeft: isRightToLeft, cut: start..<end, measuring: measuring)
+        var levels: [Int]?
+        if !clusters.isEmpty, isRightToLeft || clusters.contains(where: { $0.direction == .rightToLeft }) {
+            var whole = Self.levels(clusters, isRightToLeft: isRightToLeft)
+            let word = tail.firstIndex { !$0.isWhitespace }
+            let hidden = clusters[head.count..<(word == nil ? clusters.count : tail.startIndex)]
+            var beside = (word == nil ? hidden.firstIndex { !$0.isWhitespace } : hidden.lastIndex { !$0.isWhitespace }) ?? max(0, head.count - 1)
+            if let word, !head.isEmpty {
+                if whole[word] % 2 == 0 {
+                    beside = word
+                    for space in tail.startIndex..<word { whole[space] = whole[word] }
+                    if isRightToLeft, let last = head.lastIndex(where: { !$0.isWhitespace }), whole[last] == whole[word] {
+                        for space in (last + 1)..<head.count { whole[space] = whole[word] }
+                    }
+                } else if isRightToLeft, whole[head.count - 1] == 2 {
+                    beside = head.count - 1
+                }
+            }
+            var placed = Array(whole[..<head.count])
+            placed.append(contentsOf: repeatElement(whole[beside], count: token.count))
+            placed.append(contentsOf: whole[tail.indices])
+            levels = placed
+        }
+        return LoomClusterLine(head + token + tail, styles: styles + mark.styles, range: characterRange, isRightToLeft: isRightToLeft, cut: start..<end,
+                               measuring: measuring, levels: levels)
     }
 
     static func isRightToLeft(_ clusters: [Cluster]) -> Bool {

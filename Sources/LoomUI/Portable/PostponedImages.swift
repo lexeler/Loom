@@ -5,12 +5,14 @@ protocol LoomPostponableImage: AnyObject {
     associatedtype Key
     var postponed: (key: Key, resized: Bool)? { get set }
     var showsPicture: Bool { get }
+    var shrinks: Bool { get }
 }
 
 final class LoomPostponedImages<Image: LoomPostponableImage> {
     private let pause: Double
     private var waiting: [Image] = []
     private var lastResize = -Double.infinity
+    private var lastShrink = -Double.infinity
     private var isScheduled = false
 
     init(pause: Double) {
@@ -28,23 +30,29 @@ final class LoomPostponedImages<Image: LoomPostponableImage> {
     func load(margin: CGFloat, clock: () -> Double, isNear: (Image, CGFloat) -> Bool, load: (Image) -> Void) -> Double? {
         var images: [Image] = []
         swap(&images, &waiting)
-        var distant: [(image: Image, key: Image.Key)] = []
+        var distant: [(image: Image, key: Image.Key)] = [], shrinking = distant
         for image in images {
             guard let postponed = image.postponed else { continue }
+            let shrinks = image.showsPicture && image.shrinks
             image.postponed = nil
             if isNear(image, image.showsPicture ? 0 : margin) {
-                load(image)
+                if shrinks, postponed.resized { lastShrink = clock() }
+                if shrinks, clock() - lastShrink < pause {
+                    shrinking.append((image, postponed.key))
+                } else {
+                    load(image)
+                }
             } else {
                 if postponed.resized { lastResize = clock() }
                 distant.append((image, postponed.key))
             }
         }
-        guard !distant.isEmpty else { return nil }
-        guard resizes(at: clock()) else {
+        if !resizes(at: clock()) {
             for (image, _) in distant { load(image) }
-            return nil
+            distant = []
         }
-        for (image, key) in distant {
+        guard !distant.isEmpty || !shrinking.isEmpty else { return nil }
+        for (image, key) in distant + shrinking {
             image.postponed = (key, resized: false)
             waiting.append(image)
         }
@@ -53,13 +61,13 @@ final class LoomPostponedImages<Image: LoomPostponableImage> {
 
     func wake(clock: () -> Double) -> Double? {
         isScheduled = false
-        return resizes(at: clock()) ? schedule(clock: clock) : nil
+        return clock() - max(lastResize, lastShrink) < pause ? schedule(clock: clock) : nil
     }
 
     private func schedule(clock: () -> Double) -> Double? {
         guard !isScheduled else { return nil }
         isScheduled = true
-        return max(0.01, lastResize + pause - clock())
+        return max(0.01, max(lastResize, lastShrink) + pause - clock())
     }
 }
 

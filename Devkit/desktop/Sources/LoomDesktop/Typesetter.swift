@@ -292,7 +292,13 @@ final class TextBlock {
 
     func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Mark) -> Void) {
         Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
+            if let cut = layout.cuts[line], cut.lowerBound <= bytes.lowerBound, bytes.upperBound <= cut.upperBound { return }
             let extent = extent(line, bytes), at = origin(line)
+            if mark.isEmoji {
+                let metrics = lineMetrics[line], left = at.x + CGFloat(extent.left), right = at.x + CGFloat(extent.right)
+                let frame = LoomInlineMediaFrame.rect(from: left, to: right, ascent: metrics.ascent, descent: metrics.descent)
+                return draw(name, frame.offsetBy(dx: 0, dy: at.y + CGFloat(baselines[line])), mark)
+            }
             draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), mark)
         }
     }
@@ -711,7 +717,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 let own = run.image.flatMap { size($0, for: element) }
                 if let name = run.image { pictures.append((name, own)) }
                 mark.height = own.map { Double($0.height) }
-                span.attachment = own.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
+                mark.isEmoji = run.image == nil
+                span.attachment = own.map { Double($0.width) } ?? shaper.width(of: piece, style: shaper.style(face, italic: run.italic, kern: span.kern))
             }
             if run.spoiler { span.ink = span.ink.faded(mark.shown) }
             if let ink = run.background.map({ palette.ink($0, "surface") }), ink.a > 0 {

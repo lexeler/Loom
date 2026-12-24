@@ -220,5 +220,42 @@ final class TextFlowTests: XCTestCase {
             }
         }
     }
+
+    func testTheEllipsisOfAMixedLineStandsWhereCoreTextPutsIt() {
+        let shaper = CoreTextShaper(), style = LoomClusterStyle(font: font), attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        var compared = 0
+        for text in ["אבגדה - long title", "long title - אבגדה וזחט", "אבגדה long title וזחט", "long title 123 אבגדה וזחט", "אבגדה וזחט 12345678 90", "אבגדה 123 אבג", "price אבגדה 12-34", "Order אבג דהו 2024 - 15", "Order אבג דהו 2024 end", "אבגדהוז-ab", "abcdef 12 אבג דה 34", "אב 1234567 גד", "ab אבגדהו cd", "Total שלום 250", "Order אבגדהוז 12", "Paid to אבגדהוז 2024", "הזמנה 20245678 בדרך אליכם", "12 קבצים נמחקו מתוך 34", "3 הודעות חדשות 15"] {
+            let native = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            let portable = LoomClusterText([.init(text, style: style)], shaper: shaper).breaker()
+            func shown(_ width: Int, _ type: CTLineTruncationType) -> String {
+                var result = ""
+                for run in CTLineGetGlyphRuns(CTLineCreateTruncatedLine(native, Double(width), type, token)!) as! [CTRun] {
+                    let count = CTRunGetGlyphCount(run)
+                    var indices = [CFIndex](repeating: 0, count: count), glyphs = [CGGlyph](repeating: 0, count: count)
+                    CTRunGetStringIndices(run, CFRange(), &indices)
+                    CTRunGetGlyphs(run, CFRange(), &glyphs)
+                    let face = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName as String] as! CTFont
+                    var dots = CGGlyph(0), unit: UniChar = 0x2026
+                    CTFontGetGlyphsForCharacters(face, &unit, &dots, 1)
+                    for (index, glyph) in zip(indices, glyphs) { result += glyph == dots ? "…" : (text as NSString).substring(with: NSRange(location: index, length: 1)) }
+                }
+                return result.filter { $0 != " " }
+            }
+            func letters(_ text: String) -> [UInt32] { text.unicodeScalars.map(\.value).sorted() }
+            for width in stride(from: 24, to: Int(native.flowWidth), by: 1) {
+                for (mode, type) in [(LoomTextTruncation.end, CTLineTruncationType.end), (.start, .start), (.middle, .middle)] {
+                    let line = portable.lastLine(at: 0, count: 1, width: CGFloat(width), truncation: mode) {
+                        LoomClusterText([.init("…", style: style)], shaper: shaper).breaker().rest(at: 0)
+                    }.line
+                    let left = shown(width, type), right = line.glyphs.reduce(into: "") { $0 += $1.isToken ? "…" : (text as NSString).substring(with: $1.range) }.filter { $0 != " " }
+                    guard letters(left) == letters(right) else { continue }
+                    compared += 1
+                    XCTAssertTrue(right == left || right == shown(width + 4, type), "\(mode) \(width) \(right) \(left)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(compared, 400)
+    }
     #endif
 }

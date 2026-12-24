@@ -244,13 +244,28 @@ final class ImageResizeTests: XCTestCase {
             if shows { Image("peer:row").frame(width: 40, height: 40) }
         }
         """, NSRect(x: 0, y: 0, width: 200, height: 200), images)
-        view.runtime.set("side", .int(90))
+        view.runtime.set("side", .int(110))
         view.updateNow()
-        XCTAssertEqual(images.loads.map(\.size.width), [100, 90])
-        view.runtime.set("side", .int(80))
+        XCTAssertEqual(images.loads.map(\.size.width), [100, 110])
+        view.runtime.set("side", .int(120))
         view.runtime.set("shows", .bool(true))
         view.updateNow()
         XCTAssertEqual(names(images), ["peer:header", "peer:header", "peer:header", "peer:row"])
+    }
+
+    func testATileThatShrinksOnTheScreenIsAskedForOnceItsSizeSettles() throws {
+        let images = FakeImageSource()
+        let view = try grid(images)
+        images.loads = []
+        for columns in [5, 6, 5] { setColumns(columns, view) }
+        XCTAssertFalse(images.loads.contains { $0.name == "peer:0" })
+        XCTAssertTrue(layer(0, view)?.contents as AnyObject? === FakeImageSource.image("peer:0"))
+        passThePause(view)
+        XCTAssertEqual(images.loads.filter { $0.name == "peer:0" }.map(\.size.width), [80])
+        images.loads = []
+        setColumns(6, view)
+        setColumns(4, view)
+        XCTAssertEqual(images.loads.filter { $0.name == "peer:0" }.map(\.size.width), [100], "a larger size is asked for at once")
     }
 
     func testAGridThatDoesNotResizeLoadsNewRowsAtOnce() throws {

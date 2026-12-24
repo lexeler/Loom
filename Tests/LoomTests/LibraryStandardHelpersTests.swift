@@ -350,19 +350,19 @@ final class LibraryStandardHelpersTests: XCTestCase {
             let zone = try XCTUnwrap(TimeZone(identifier: name))
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = zone
-            func formatter(_ time: DateFormatter.Style) -> DateFormatter {
+            let locale = Locale(identifier: "en_US")
+            func text(_ date: Date, _ time: DateFormatter.Style) -> String {
                 let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US")
-                f.timeZone = zone
+                f.locale = locale
+                f.timeZone = LoomLocaleFormatters.formatterZone(zone, at: date)
                 f.dateStyle = .medium
                 f.timeStyle = time
-                return f
+                return f.string(from: date)
             }
-            let full = formatter(.short), written = formatter(.none)
             func shown(_ offset: Int, now: Int) throws -> String {
                 let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + offset, hour: 15)))
                 let clock = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + now, hour: 18)))
-                return LoomStandardLibrary.namingNearDay(date, writtenAs: written.string(from: date), in: full.string(from: date), now: clock, locale: full.locale, timeZone: zone)
+                return LoomStandardLibrary.namingNearDay(date, writtenAs: text(date, .none), in: text(date, .short), now: clock, locale: locale, timeZone: zone)
             }
             XCTAssertTrue(try shown(0, now: 0).hasPrefix("Today"), name)
             XCTAssertTrue(try shown(1, now: 0).hasPrefix("Tomorrow"), name)

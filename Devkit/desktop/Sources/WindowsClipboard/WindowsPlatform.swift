@@ -44,6 +44,8 @@ public final class WindowsPlatform: PlatformServicing {
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
     }
+
+    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
     #endif
     public let location: PlatformLocation
     public let userVerification: PlatformUserVerification
@@ -59,7 +61,7 @@ public final class WindowsPlatform: PlatformServicing {
     public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
-         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil) {
+         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil) {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
         self.notifications = notifications ?? base.notifications
@@ -72,7 +74,14 @@ public final class WindowsPlatform: PlatformServicing {
             : WindowsHostApplication(base: base.application, makeStatusItem: items?.make, appearance: appearance, taskbar: taskbar)
         host = appHost
         application = appHost.map { WindowsApplication(host: $0) } ?? base.application
-        accessibility = appearance.map { WindowsAccessibility(appearance: $0, assistive: UnwatchedAssistiveTechnology()) } ?? base.accessibility
+        accessibility = appearance.map {
+            let source = assistive ?? HostAssistive(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
+            #if os(Windows)
+            return WindowsAccessibility(appearance: $0, assistive: source, deliver: Self.onMain)
+            #else
+            return WindowsAccessibility(appearance: $0, assistive: source)
+            #endif
+        } ?? base.accessibility
         pasteboard = WindowsPasteboard(Clipboard(owner))
         #if os(Windows)
         workspace = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),

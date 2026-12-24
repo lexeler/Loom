@@ -8,6 +8,8 @@ mod camera;
 #[cfg(target_os = "windows")]
 mod appearance;
 #[cfg(target_os = "windows")]
+mod assistive;
+#[cfg(target_os = "windows")]
 mod capabilities;
 #[cfg(target_os = "windows")]
 mod hello;
@@ -115,6 +117,8 @@ mod tray;
 mod turn;
 #[cfg(target_os = "windows")]
 mod transport;
+#[cfg(target_os = "windows")]
+mod video;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;

@@ -486,6 +486,10 @@ int64_t loom_protection_run(bool opens, LoomClipboardBytes data, LoomClipboardBy
 bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
+bool loom_assistive_screen_reader(void);
+bool loom_assistive_observe(void (*_Nonnull changed)(void));
+void loom_assistive_stop(void);
+bool loom_assistive_announce(uint64_t window, const char *_Nonnull text);
 void loom_sound_beep(void);
 typedef struct { const int16_t *_Nonnull data; size_t length; } LoomSpeechSamples;
 void loom_speech_engines(void (*_Nonnull attribute)(const char *_Nonnull engine, const char *_Nonnull name, const char *_Nonnull value));
@@ -501,6 +505,15 @@ static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data
 bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
 bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
 void loom_hello_cancel(uint32_t id);
+typedef struct { uint32_t width, height, rate, rate_base, bit_rate, key_interval; bool hevc; } LoomVideoFormat;
+typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomVideoPixels;
+bool loom_video_start(uint32_t id, const char *_Nonnull path, LoomVideoFormat format, void (*_Nonnull wanted)(uint32_t id), void (*_Nonnull finished)(uint32_t id, bool done));
+void loom_video_frame(uint32_t id, LoomVideoPixels rgba, int64_t time, int64_t duration);
+void loom_video_end(uint32_t id);
+void loom_video_cancel(uint32_t id);
+static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time, int64_t duration) {
+    if (length > 0) { loom_video_frame(id, (LoomVideoPixels){data, length}, time, duration); }
+}
 bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);

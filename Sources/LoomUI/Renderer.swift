@@ -5,6 +5,7 @@ import LoomCoreAnimationCA
 
 extension ImageLayer: LoomPostponableImage {
     var showsPicture: Bool { contents != nil }
+    var shrinks: Bool { picture.shrinks }
 }
 
 extension LoomLayer: LoomThemeBoundLayer {}

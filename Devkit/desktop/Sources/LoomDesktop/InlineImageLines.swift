@@ -4,6 +4,7 @@ struct Mark {
     var link: String?
     var image: String?
     var height: Double?
+    var isEmoji = false
     var spoiler = false
     var imageRGBA: UInt32 = 0
     var shown = 1.0

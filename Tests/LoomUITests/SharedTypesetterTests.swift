@@ -83,6 +83,19 @@ final class SharedTypesetterTests: XCTestCase {
         XCTAssertEqual(kept.typesetterMisses, 3)
     }
 
+    func testAShortStreamedTextKeepsItsFirstLinesAtAnotherWidth() throws {
+        let text = String(repeating: "Words and numbers go on until the line is full. ", count: 22)
+        for (length, step) in [(400, 12), (700, 40), (980, 44)] {
+            let kept = system()
+            _ = try XCTUnwrap(kept.layout(streamed(String(text.prefix(length))), width: 300, generation: nil))
+            let grown = streamed(String(text.prefix(length + step)))
+            for width: CGFloat in [300, 420, 220, .greatestFiniteMagnitude] {
+                assertSame(try XCTUnwrap(kept.layout(grown, width: width, generation: nil)), try XCTUnwrap(system().layout(grown, width: width, generation: nil)))
+            }
+            XCTAssertEqual(kept.typesetterMisses, 3)
+        }
+    }
+
     func testWarmingLeavesOutTheTextThatIsBeingMeasured() throws {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("""
         Text(spans: [["text": "#", "image": "spark"], ["text": " with enough words after it to wrap over a few lines"]])

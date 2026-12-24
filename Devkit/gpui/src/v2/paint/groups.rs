@@ -20,6 +20,10 @@ fn map(bounds: Rect, m: Transform) -> Rect {
     .unwrap_or_default()
 }
 
+fn scaled(r: Rect, [x, y]: [f32; 2]) -> Rect {
+    rect(r.left().0 * x, r.top().0 * y, r.size.width.0 * x, r.size.height.0 * y)
+}
+
 fn cover(bounds: Rect) -> Rect {
     if bounds.is_empty() {
         return Rect::default();
@@ -555,7 +559,7 @@ impl Painter<'_, '_> {
             return Ok(());
         }
         let drawn = shadow_scale(scale);
-        let stretch = scale / drawn;
+        let stretch = [scale / drawn, m.sy / drawn];
         let sigma = shadow_sigma(blur * drawn);
         let reach = (3. * sigma).ceil() + GUTTER as f32;
         let local = Transform::from_scale(drawn, drawn);
@@ -574,8 +578,8 @@ impl Painter<'_, '_> {
             Some(outline) => outline.bounds,
             None => measure(items, i + 1..item.end, local),
         };
-        let offset = point(Px(m.tx + dx * scale), Px(m.ty + dy * scale));
-        let visible = (state.clip - offset).map(|v| Px(v.0 / stretch));
+        let offset = point(Px(m.tx + dx * scale), Px(m.ty + dy * m.sy));
+        let visible = scaled(state.clip - offset, stretch.map(f32::recip));
         let mut source = cover(bounds);
         let too_large = |area: Rect| {
             area.size.width.0 * area.size.height.0 > MAX_SHADOW_PIXELS
@@ -624,7 +628,7 @@ impl Painter<'_, '_> {
                 );
             }
         }
-        let dest = shape.map(|v| Px(v.0 * stretch)) + offset;
+        let dest = scaled(shape, stretch) + offset;
         let (l, t, r, b) = (dest.left().0, dest.top().0, dest.right().0, dest.bottom().0);
         let placement = [l, t, r - l, b - t];
         let damage_start = self.cache.gradient_damage().len();
@@ -755,7 +759,7 @@ impl Painter<'_, '_> {
                     return Ok(());
                 }
                 state.matrix = m;
-                let nonuniform = (m.sx - m.sy).abs() > 1e-5 * m.sx.abs().max(m.sy.abs());
+                let nonuniform = (m.sx - m.sy).abs() > 1e-2 * m.sx.abs().max(m.sy.abs());
                 if (m.kx != 0. || m.ky != 0. || m.sx <= 0. || m.sy <= 0. || nonuniform)
                     && !(children.len() == 1 && single.op == 6)
                 {

@@ -98,9 +98,13 @@ public final class LoomNavigationStage: LoomHostView {
     public static func fade(_ host: LoomHost, to value: Float, duration: TimeInterval, animated: Bool = true, curve: LoomStageCurve? = nil, timing: LoomStageTiming? = nil) {
         guard value.isFinite, let view = host.hostView else { return }
         let target = min(1, max(0, value))
-        if case let .run(plan) = LoomStageChange(from: Double(view.alphaValue), to: Double(target), running: view.isFading, shown: view.shownOpacity, duration: duration, animated: animated) {
+        switch LoomStageChange(from: Double(view.alphaValue), to: Double(target), running: view.isFading,
+                               shown: view.shownOpacity, duration: duration, animated: animated) {
+        case let .run(plan):
             view.fade(from: plan.from, to: plan.to, animation(plan.duration, curve, timing), completion: nil)
-        } else if !animated || view.alphaValue != CGFloat(target) {
+        case .keep where animated && view.alphaValue == CGFloat(target):
+            break
+        case .stop, .keep:
             view.alphaValue = CGFloat(target)
         }
     }

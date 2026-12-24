@@ -163,10 +163,12 @@ do {
                 "#" + [color.red, color.green, color.blue].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
             }
             Log.warn("appearance: dark \(application.effectiveAppearance == .dark), accent \(accent ?? "none"), "
-                + "reduced motion \(accessibility.reduceMotion), reduced transparency \(accessibility.reduceTransparency)")
+                + "reduced motion \(accessibility.reduceMotion), reduced transparency \(accessibility.reduceTransparency), "
+                + "screen reader \(accessibility.voiceOverEnabled)")
         }
         report()
-        Desktop.settings = [application.observeAppearance(report), accessibility.observeDisplayOptions(report)]
+        Desktop.settings = [application.observeAppearance(report), accessibility.observeDisplayOptions(report),
+                            accessibility.observeAssistiveTechnology(report)]
         Desktop.settings.append(Platform.current.power.observeBattery(on: .main) { battery in
             Log.warn("battery: " + (battery.percent.map { "\($0)%" } ?? "absent"))
         })
