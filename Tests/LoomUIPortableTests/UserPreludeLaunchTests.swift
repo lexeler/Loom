@@ -2,6 +2,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
+@testable import LoomTools
 
 extension UserPreludeTests {
     var skinFile: URL { directory.appendingPathComponent("Skins/test.tgskin") }

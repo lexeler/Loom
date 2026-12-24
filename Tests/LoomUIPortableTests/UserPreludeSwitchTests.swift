@@ -1,8 +1,11 @@
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
+@testable import LoomTools
 
 extension UserPreludeTests {
     func skin(inset: Int, file: String) -> LoomScreenResolver.Skin {
@@ -31,17 +34,19 @@ extension UserPreludeTests {
             let before = store.counters.decodes
             XCTAssertNil(active)
             var revealed = false
-            LoomView.replaceAppearance {
+            LoomAppearance.change {
+                #if canImport(QuartzCore)
                 XCTAssertTrue(CATransaction.disableActions())
+                #endif
                 active = next
                 store.componentsChanged()
-                LoomView.afterAppearanceChange { revealed = true }
+                LoomAppearance.afterChange { revealed = true }
                 XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .userPrelude(next.source))
                 XCTAssertEqual(resolver.resolve(id: "settings.rows", bundled: rows).1, .userPrelude(next.source))
                 XCTAssertFalse(revealed)
             }
             XCTAssertTrue(revealed)
-            XCTAssertFalse(LoomView.isReplacingAppearance)
+            XCTAssertFalse(LoomAppearance.isChanging)
             XCTAssertEqual(store.counters.decodes, before)
             ready.fulfill()
         }

@@ -20,7 +20,7 @@ public final class LoomOverrideReconciler {
     public func overrideIDs() -> [String] {
         guard let directory = resolver.directory else { return [] }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideWatcher.isTemplate($0) && $0 != "components.loom" }
+        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideFileRules.isTemplate($0) && $0 != "components.loom" }
             .map { String($0.dropLast(".loom".count)) }
             .filter { LoomScreenResolver.isValidScreenId($0) }
         return Array(ids.sorted().prefix(LoomOverrideReconciler.maxOverrides))

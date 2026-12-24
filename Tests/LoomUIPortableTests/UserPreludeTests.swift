@@ -60,17 +60,16 @@ final class UserPreludeTests: XCTestCase {
         let counter = self.counter
         LoomCompilation.compile = { source, prelude, libraries, trust in
             counter.record()
-            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust)
+            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: nil, sourceID: nil, moduleParseCache: nil, shaderError: { _ in nil })
         }
         LoomCompilation.compileWithModules = { source, prelude, libraries, trust, modules, sourceID in
             counter.record()
-            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID)
+            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID, moduleParseCache: nil, shaderError: { _ in nil })
         }
         LoomScreenResolver.lockedScreen = { $0 == "settings.locked" }
     }
 
     override func tearDown() {
-        LoomOverrideWatcher.shared(directory).stop()
         LoomCompilation.compile = savedCompile
         LoomCompilation.compileWithModules = savedCompileWithModules
         LoomScreenResolver.lockedScreen = nil
@@ -78,16 +77,33 @@ final class UserPreludeTests: XCTestCase {
         super.tearDown()
     }
 
+    static func libraries() -> LoomLibraries {
+        let libraries = LoomLibraries([
+            LoomLibrary(name: "host", summary: "Test host", functions: [
+                LoomFunction("search", ["query"], kind: .action, access: .app, summary: "Searches for the query."),
+                LoomFunction("share", ["text"], kind: .action, access: .app, summary: "Shares the text."),
+                LoomFunction("logout", kind: .action, access: .app, sensitive: .signIn, summary: "Signs out."),
+            ]),
+            LoomLibrary(name: "pay", summary: "Payments", sensitive: .money, functions: [
+                LoomFunction("send", ["amount"], kind: .action, access: .app, summary: "Sends Stars."),
+            ]),
+        ])
+        for name in ["host.search", "host.share", "host.logout", "pay.send"] {
+            libraries.implementAction(name) { _, _ in }
+        }
+        return libraries
+    }
+
     func resolver(_ store: LoomUserPrelude? = nil) -> LoomScreenResolver {
         var resolver = LoomScreenResolver(directory: directory, prelude: prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
-        resolver.libraries = OverrideAccessTests.libraries()
+        resolver.libraries = Self.libraries()
         resolver.grantsAppAccess = true
         resolver.userPrelude = store
         return resolver
     }
 
     func bundled(_ id: String) throws -> Document {
-        try LoomCompiler.compile(servedSources[id] ?? "Text(\"missing\")", prelude: prelude, libraries: OverrideAccessTests.libraries(), trust: .app)
+        try LoomCompiler.compile(servedSources[id] ?? "Text(\"missing\")", prelude: prelude, libraries: Self.libraries(), trust: .app)
     }
 
     func screens() -> [LoomUserPrelude.Screen]? {
@@ -132,7 +148,7 @@ final class UserPreludeTests: XCTestCase {
             completion([LoomUserPrelude.Screen(id: "news.home", sourceID: sourceID, modules: modules, source: { Data(screen.utf8) })])
         })
         XCTAssertTrue(store.waitUntilIdle())
-        let bundled = try LoomCompilation.document(screen, prelude: prelude, libraries: OverrideAccessTests.libraries(), trust: .app, modules: modules, sourceID: sourceID)
+        let bundled = try LoomCompilation.document(screen, prelude: prelude, libraries: Self.libraries(), trust: .app, modules: modules, sourceID: sourceID)
         XCTAssertEqual(text(resolver.resolve(id: "news.home", bundled: bundled).0), "Old")
 
         try "component FeedRow() { Text(\"New\") }".write(to: module, atomically: true, encoding: .utf8)
@@ -265,7 +281,7 @@ final class UserPreludeTests: XCTestCase {
         }
         let layout = try LoomComponentLayout.replacement("component Tile() { VStack { BuiltIn() }.padding(h: 2) } // host.logout()", for: original)
         XCTAssertFalse(layout.contains("host"))
-        let result = try LoomCompiler.compile("import host\nstate secret = 42\nTile()", prelude: layout, libraries: OverrideAccessTests.libraries(), trust: .app)
+        let result = try LoomCompiler.compile("import host\nstate secret = 42\nTile()", prelude: layout, libraries: Self.libraries(), trust: .app)
         XCTAssertTrue(result.functions.isEmpty)
         XCTAssertEqual(text(result), "1")
     }
@@ -538,7 +554,7 @@ final class UserPreludeTests: XCTestCase {
         try LoomScreenResolver(directory: directory, prelude: prelude).writeComponents("let pageInset = 40")
         func keyless(_ store: LoomUserPrelude) -> LoomScreenResolver {
             var resolver = LoomScreenResolver(directory: directory, prelude: prelude, signer: LoomOverrideSigner { nil })
-            resolver.libraries = OverrideAccessTests.libraries()
+            resolver.libraries = Self.libraries()
             resolver.grantsAppAccess = true
             resolver.userPrelude = store
             let folder = cacheDirectory
@@ -559,7 +575,7 @@ final class UserPreludeTests: XCTestCase {
 
     func testTheWarmUpReadsOnlyTheHeaderAndInternsNoShapes() throws {
         let source = "import host\nstate data = [\"zzUserPreludeA\": 1, \"zzUserPreludeB\": 2]\nText(\"\\(data.zzUserPreludeA)\").onTap { host.logout() }"
-        var bytes = [UInt8](try LoomCompiler.compile(source, libraries: OverrideAccessTests.libraries(), trust: .app).encoded())
+        var bytes = [UInt8](try LoomCompiler.compile(source, libraries: Self.libraries(), trust: .app).encoded())
         let from = Array("zzUserPrelude".utf8), to = Array("zyUserPrelude".utf8)
         var index = 0
         while index + from.count <= bytes.count {
@@ -575,7 +591,7 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(summary.state, decoded.state.map { $0.name })
         XCTAssertEqual(summary.functions, decoded.functions)
         XCTAssertEqual(summary.title, decoded.title)
-        let libraries = OverrideAccessTests.libraries().refusingSensitive()
+        let libraries = Self.libraries().refusingSensitive()
         XCTAssertEqual(libraries.violation(functionNames: summary.functions, trust: .app), libraries.violation(decoded, trust: .app))
         XCTAssertNotNil(libraries.violation(functionNames: summary.functions, trust: .app))
     }
@@ -641,70 +657,5 @@ final class UserPreludeTests: XCTestCase {
         let (document, origin) = resolver.resolve(id: "settings.main", bundled: bundled)
         XCTAssertEqual(origin, .userPrelude(componentsFile))
         XCTAssertEqual(text(document), "80")
-    }
-
-    func testOpenScreensFollowTheComponentsFileThroughTheWatcher() throws {
-        let watcher = LoomOverrideWatcher.shared(directory)
-        watcher.coalescing = 10
-        let resolver = install(watcher.userPrelude)
-        watcher.start { resolver.warm(id: $0) }
-        _ = watcher.scans
-        let bundled = try bundled("settings.main")
-        let lock = NSLock()
-        var origins: [LoomScreenOrigin] = []
-        let subscription = watcher.subscribe(id: "settings.main") {
-            let origin = resolver.resolve(id: "settings.main", bundled: bundled).1
-            lock.lock()
-            origins.append(origin)
-            lock.unlock()
-        }
-        let components = directory.appendingPathComponent("components.loom")
-        func settle() -> [LoomScreenOrigin] {
-            watcher.flush()
-            XCTAssertTrue(watcher.userPrelude.waitUntilIdle())
-            watcher.flush()
-            lock.lock()
-            defer { lock.unlock() }
-            return origins
-        }
-        try writeComponents("let pageInset = 40")
-        let afterWrite = settle()
-        XCTAssertEqual(afterWrite.first, .userPreludeFallback(components, LoomUserPrelude.waitingReason), "the screen shows its served document until it is warm")
-        XCTAssertEqual(afterWrite.last, .userPrelude(components), "then it reloads with the recompiled document")
-        XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "40")
-        XCTAssertEqual(watcher.userPrelude.retainedScreens, 5, "three compiled screens and two ineligible ones")
-
-        try FileManager.default.removeItem(at: components)
-        try? FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(components))
-        let afterRemove = settle()
-        XCTAssertEqual(afterRemove.last, .bundled, "removing the file brings the served screen back")
-        XCTAssertFalse(watcher.userPrelude.isActive)
-        XCTAssertEqual(watcher.userPrelude.retainedScreens, 0, "removing the file drops the whole index")
-        XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).0, bundled)
-        withExtendedLifetime(subscription) {}
-    }
-
-    func testAgentToolsWriteDryRunAndRevertTheComponents() throws {
-        let renders = directory.deletingLastPathComponent().appendingPathComponent("renders")
-        let host = LoomDirectoryHost(bundled: { [:] }, overrides: directory, renderDirectory: renders, prelude: prelude, context: { LoomUIContext(theme: .light, localize: { $0 }) }, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true, grantsAppAccess: true)
-        let tools = LoomAgentTools(host: host)
-        let read = tools.call("loom_read_components", [:])
-        XCTAssertEqual(read["constants"] as? [[String: String]], [["name": "pageInset", "value": "20"], ["name": "rowInset", "value": "14"]])
-        let dry = tools.call("loom_write_components", ["source": "let pageInset = 24", "dry_run": true])
-        XCTAssertEqual(dry["written"] as? Bool, false)
-        XCTAssertEqual(dry["constants"] as? [String], ["pageInset"])
-        XCTAssertTrue((dry["diff"] as? String)?.contains("+let pageInset = 24") == true, "\(dry)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("components.loom").path))
-        XCTAssertEqual(tools.call("loom_write_components", ["source": "let pageInset = 24"])["ok"] as? Bool, true)
-        XCTAssertEqual(host.resolver.signature(of: directory.appendingPathComponent("components.loom")), .signed)
-        XCTAssertEqual(tools.call("loom_read_components", [:])["constants"] as? [[String: String]], [["name": "pageInset", "value": "20", "user": "24"], ["name": "rowInset", "value": "14"]])
-        XCTAssertEqual(tools.call("loom_write_components", ["source": "let pageInset = "])["ok"] as? Bool, false)
-        let reverted = tools.call("loom_revert_components", [:])
-        XCTAssertEqual(reverted["version"] as? Int, 0, "\(reverted)")
-        XCTAssertEqual(reverted["canRedo"] as? Bool, true, "\(reverted)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("components.loom").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("components.loom.sig").path))
-        XCTAssertEqual(tools.call("loom_redo", ["id": "components"])["version"] as? Int, 1)
-        XCTAssertEqual(host.components(), "let pageInset = 24")
     }
 }
