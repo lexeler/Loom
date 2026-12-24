@@ -49,6 +49,7 @@ public struct LoomPortableCommandLine {
           \(command) ast <screen> '<JSON edit array>' [--output path] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
           \(command) tools [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
           \(command) tool <name> ['<json args>'] [--repo <dir>] [--overrides <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
+          \(command) lsp [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app]
           \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling] [--out dir] [--repo <dir>]
           \(command) new <screen|component|plugin> [path]
           \(command) export-profile <dir> \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
@@ -585,7 +586,23 @@ public struct LoomPortableCommandLine {
         }
     }
 
+    public static func serve(_ arguments: [String], host: LoomHostProfile = .current, command: String = "loomc", currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) -> Int32 {
+        do {
+            let parsed = try parseSubcommand("lsp", arguments: arguments.filter { $0 != "--stdio" }, allowed: ["--repo", "--profile", "--prelude", "--library", "--trust"], command: command)
+            guard parsed.positionals.isEmpty else { throw LoomToolError("wrong number of arguments for \(command) lsp. Run \(command) help.") }
+            let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
+            LoomHostProfile.current = env.profile
+            let prelude = parsed.values["--prelude"].map { resolvePath($0, relativeTo: currentDirectory).standardizedFileURL } ?? parsed.values["--profile"].flatMap { LoomHostProfileFile.preludeFile(in: resolvePath($0, relativeTo: currentDirectory)) }
+            let server = LoomLanguageServer(profile: env.profile, libraries: env.libraries, trust: env.trust, root: env.root, preludeFile: prelude)
+            return server.run(input: .standardInput, output: .standardOutput)
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            return 2
+        }
+    }
+
     public static func main(_ arguments: [String] = CommandLine.arguments, host: LoomHostProfile = .current, command: String = "loomc", preludeFlags: [String] = ["--host-prelude"]) -> Never {
+        if arguments.dropFirst().first == "lsp" { exit(serve(Array(arguments.dropFirst(2)), host: host, command: command)) }
         let result = run(arguments, host: host, command: command, preludeFlags: preludeFlags)
         if !result.stderr.isEmpty {
             FileHandle.standardError.write(Data(result.stderr.utf8))
