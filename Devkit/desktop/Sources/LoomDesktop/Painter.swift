@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
+import LoomUI
 
 struct ShownChildren: Sequence, IteratorProtocol {
     private let painter: Painter
@@ -100,6 +101,7 @@ final class Painter {
     var flights: Flights?
     var flightsPaint: ((Canvas) -> Void)?
     var pressed: Element?
+    var plugins: ((Element) -> LoomPluginPose?)?
     var scrub: (element: Element, fraction: Double)?
     var mediaOffset = 0.0
     var media: Double {
@@ -265,14 +267,14 @@ final class Painter {
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty && plugins == nil
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
         if !transitions.isEmpty {
             isCalm = false
             again(1.0 / 60)
         }
         prepareExternalGlassPresses(in: root)
-        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
+        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil && externalGlassPresses.isEmpty && plugins == nil
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
         startRows()
         fireTimerEvents.removeAll(keepingCapacity: true)
@@ -399,8 +401,16 @@ final class Painter {
 
     func layer(_ e: Element) -> Affine { shifted(e, Self.pose(e, in: e.layerFrame, bodies)) }
 
+    func moved(_ base: Affine, by matrix: CGAffineTransform, _ e: Element) -> Affine {
+        let anchor = e.style.transformAnchor, size = e.layerFrame.size
+        let spot = base.apply(Double(size.width * anchor.x), Double(size.height * anchor.y))
+        return base.then(.translation(-spot.x, -spot.y)).then(Affine(matrix)).then(.translation(spot.x, spot.y))
+    }
+
     private func shifted(_ e: Element, _ pose: Affine) -> Affine {
-        let offset = swipes.offset(e), own = offset == 0 ? pose : Affine.translation(Double(offset), 0).then(pose)
+        let offset = swipes.offset(e)
+        let base = plugins?(e)?.forHits.map { moved($0.owns ? Affine.translation(Double(e.frame.minX), Double(e.frame.minY)) : pose, by: $0.transform, e) } ?? pose
+        let own = offset == 0 ? base : Affine.translation(Double(offset), 0).then(base)
         return rowPins?.shift(of: e).map { own.then(.translation(0, Double($0))) } ?? own
     }
 
@@ -636,9 +646,11 @@ final class Painter {
             again(1.0 / 60)
         }
         guard c.alpha > 0.001 || cardPose != nil || moving != nil && !drawsGone && animations.matchesViews else { return }
-        if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
-            let own = turned ?? pose(e, shown?.turn, frame)
-            c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
+        let plugin = plugins?(e)
+        if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || plugin?.transform != nil || look.moves(e) {
+            let own = plugin?.transform != nil && plugin?.ownsTransform == true ? Affine.translation(Double(frame.minX), Double(frame.minY)) : turned ?? pose(e, shown?.turn, frame)
+            let placed = tab.map { own.then($0.pose.affine(e, frame)) } ?? own
+            c.t = (plugin?.transform.map { moved(placed, by: $0, e) } ?? placed).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
             if shown?.turn.matrix != nil || look.hasMatrix, own.inverse == nil { return }
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)

@@ -250,10 +250,11 @@ final class DesktopStage {
         let eventNumber = 0, clickCount = 0
         let deltaX: CGFloat = 0, deltaY: CGFloat = 0
         var scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
-        let hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
+        var hasPreciseScrollingDeltas = true
+        let isDirectionInvertedFromDevice = true
         let magnification: CGFloat = 0, rotation: Float = 0
         var keyCode: UInt16 = 0
-        let isARepeat = false
+        var isARepeat = false
         var characters: String?
         var charactersIgnoringModifiers: String? { characters }
 
@@ -332,7 +333,12 @@ final class DesktopStage {
     private var painted: [String: UInt32] = [:]
     private weak var hoveredPane: PaintedPane?
     private weak var pressedPane: PaintedPane?
+    private struct HoveredView {
+        weak var view: LoomView?
+    }
+
     private var order: [LoomView] = []
+    private var hovered: [HoveredView] = []
     private var shown: Value?
     private var scrolling = false
     private var isActive = false
@@ -384,10 +390,12 @@ final class DesktopStage {
         return screen
     }
 
-    private var keyScreen: Screen? {
-        if let view = window.focusTarget as? LoomView ?? (window.focusTarget as? LoomViewInput)?.view, view.window === window { return view.surface as? Screen }
-        return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
+    private var keyView: LoomView? {
+        if let view = window.focusTarget as? LoomView ?? (window.focusTarget as? LoomViewInput)?.view, view.window === window { return view }
+        return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }
     }
+
+    private var keyScreen: Screen? { keyView?.surface as? Screen }
 
     private func follow(_ size: CGSize) {
         guard window.root.frame.size != size else { return }
@@ -570,12 +578,45 @@ final class DesktopStage {
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         if name == "tab", modifiers & 14 == 0, entersPane(back: modifiers & 1 != 0) { return true }
-        guard let code = LoomKeyNames.code(of: name) else { return false }
-        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        guard let event = keyEvent(name, modifiers: modifiers, kind: .keyDown) else { return false }
+        return window.send(event)
+    }
+
+    private func keyEvent(_ name: String, modifiers: UInt32, kind: LoomEventKind) -> Input? {
+        guard let code = LoomKeyNames.code(of: name) else { return nil }
+        let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
+        event.isARepeat = modifiers & 32 != 0
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
         event.eventModifiers = Self.modifiers(modifiers)
-        return window.send(event)
+        return event
+    }
+
+    func pluginsTakeKey(_ name: String, modifiers: UInt32, down: Bool) -> Bool {
+        guard let view = keyView, view.hasPlugins, let event = keyEvent(name, modifiers: modifiers, kind: down ? .keyDown : .keyUp) else { return false }
+        return view.pluginTakesKey(event, down: down)
+    }
+
+    func pluginsTakeWheel(at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
+        for view in order.reversed() where view.hasPlugins {
+            let local = view.convert(p, from: nil)
+            guard view.bounds.contains(local) else { continue }
+            let event = Input(.scroll, in: window, at: p)
+            (event.scrollingDeltaX, event.scrollingDeltaY, event.hasPreciseScrollingDeltas) = (CGFloat(dx), CGFloat(dy), precise)
+            if view.pluginTakesWheel(event, at: local) { return true }
+        }
+        return false
+    }
+
+    private func pluginsHover(at p: CGPoint?) {
+        var now: [HoveredView] = []
+        for view in order where view.hasPlugins {
+            guard let p, view.bounds.contains(view.convert(p, from: nil)) else { continue }
+            view.pluginHover(at: view.convert(p, from: nil))
+            now.append(HoveredView(view: view))
+        }
+        for left in hovered where !now.contains(where: { $0.view === left.view }) { left.view?.pluginHover(at: nil) }
+        hovered = now
     }
 
     private static func modifiers(_ flags: UInt32) -> LoomModifierFlags {
@@ -666,6 +707,7 @@ final class DesktopStage {
     }
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        if kind == 3 || kind == 0 && button != 1 { pluginsHover(at: kind == 3 ? nil : p) }
         if paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         guard kind < 3 else { return false }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
@@ -704,6 +746,8 @@ final class DesktopStage {
     func holder(of _: String) -> Screen? { nil }
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
+    func pluginsTakeKey(_: String, modifiers _: UInt32, down _: Bool) -> Bool { false }
+    func pluginsTakeWheel(at _: CGPoint, dx _: Double, dy _: Double, precise _: Bool) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) -> Bool { false }
     func publishText(on _: Screen) -> Bool { false }
     func caret(_: UInt32) -> CGRect? { nil }

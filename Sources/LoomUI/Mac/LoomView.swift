@@ -2114,7 +2114,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !interactionHidden.isEmpty { applyInteractionHidden() }
         renderer.slideCurve = nil
         if !resumes.isEmpty { renderer.clearPinOffsets() }
-        if !plugins.isEmpty { for p in plugins { p.didRender(self) } }
+        LoomPluginCalls.tells(plugins) { $0.didRender(self) }
         if !rowPinFollowers.isEmpty { notePinnedRowsRendered() }
         traceFrame?(self)
         if hasTooltips, !isLiveResizing { syncTooltips() }
@@ -3873,7 +3873,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if revealMouseDown(p) { return }
         if layerScrollMotion.scrollerMouseDown(at: p) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseDown(self, at: p, event: event) }) { return }
+        if !plugins.isEmpty, LoomPluginCalls.takes(plugins, { $0.mouseDown(self, at: p, event: event) }) { return }
         if lazyFieldMouseDown(event, p) { return }
         if let s = spoiler(at: p) {
             clearTextSelection()
@@ -4039,7 +4039,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let p = convert(event.locationInWindow, from: nil)
         if layerScroll?.scrollerMouseDragged(at: p) == true { return }
         if revealMouseDragged(p) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseDragged(self, at: p) }) { return }
+        if !plugins.isEmpty, LoomPluginCalls.takes(plugins, { $0.mouseDragged(self, at: p) }) { return }
         if let e = dragging, e.style.vertical {
             if let last = knobGrab {
                 knobGrab = p
@@ -4222,7 +4222,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if selecting { return }
         if revealMouseUp(convert(event.locationInWindow, from: nil)) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseUp(self, at: convert(event.locationInWindow, from: nil)) }) { return }
+        if !plugins.isEmpty, LoomPluginCalls.takes(plugins, { $0.mouseUp(self, at: convert(event.locationInWindow, from: nil)) }) { return }
         if reorderMouseUp() { return }
         let release = convert(event.locationInWindow, from: nil)
         let dragged = gestureMouseUp(release, time: event.timestamp)
@@ -4477,7 +4477,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func routeGameKey(_ event: NSEvent, down: Bool) {
         if down, event.keyCode == 53 { releasePointerLock() }
-        if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
+        if LoomPluginCalls.takes(plugins, { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
         let name = LoomPlugins.keyName(event)
         if down {
             if focusTakesKey(name) { keyDown(with: event) }
@@ -4488,7 +4488,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func keyUp(with event: NSEvent) {
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyUp(self, event: event) }) { return }
+        if !plugins.isEmpty, LoomPluginCalls.takes(plugins, { $0.keyUp(self, event: event) }) { return }
         super.keyUp(with: event)
     }
 
@@ -4499,7 +4499,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if event.keyCode == 53 { releasePointerLock() }
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
+        if !plugins.isEmpty, LoomPluginCalls.takes(plugins, { $0.keyDown(self, event: event) }) { return }
         let name = LoomView.keyName(event)
         if routesKeys, let routed = name ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(routed),
            handleTaking("key", [.string(routed), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
@@ -4561,7 +4561,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func scrollWheelAfterReveal(_ event: NSEvent, at p: CGPoint) {
-        if !plugins.isEmpty, plugins.contains(where: { $0.scrollWheel(self, at: p, event: event) }) { return }
+        if !plugins.isEmpty, LoomPluginCalls.takes(plugins, { $0.scrollWheel(self, at: p, event: event) }) { return }
         if verticalSliderWheel(event, at: p) { return }
         if swipeScrollWheel(event, at: p) { return }
         if pagerScrollWheel(event, at: p) { return }
@@ -5794,7 +5794,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             listScrollWindow = nil
         }
         defer { refreshInlinePlayback() }
-        if !plugins.isEmpty { for p in plugins { p.didScroll(self, e) } }
+        LoomPluginCalls.tells(plugins) { $0.didScroll(self, e) }
         traceFrame?(self)
         let movable = e.kind == .scroll && !isLiveResizing
             && !heldBlocksFastPath(e) && minimalRevealAlignment == nil
@@ -6159,7 +6159,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
             endLiveResizeState(relayout: true)
         }
-        for plugin in plugins { plugin.windowChanged(self) }
+        LoomPluginCalls.tells(plugins) { $0.windowChanged(self) }
         if window == nil { cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil }
         if window == nil { finishAllReveals() }
         if window == nil { DispatchQueue.main.async { [weak self] in if let self, window == nil { renderer.finishRetirements() } } }
@@ -6327,7 +6327,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             updateChartHover(p)
             if !renderer.scrolls.isEmpty { layerScrollMotion.hover(at: p) }
         }
-        for plugin in plugins { plugin.mouseMoved(self, at: p) }
+        LoomPluginCalls.tells(plugins) { $0.mouseMoved(self, at: p) }
         onHostPointerMove?(p)
     }
 
@@ -6353,7 +6353,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         updateHover(nil)
         updateChartHover(nil)
         layerScroll?.hover(at: nil)
-        for plugin in plugins { plugin.mouseMoved(self, at: nil) }
+        LoomPluginCalls.tells(plugins) { $0.mouseMoved(self, at: nil) }
         onHostPointerMove?(nil)
     }
 

@@ -20,7 +20,7 @@ extension Painter {
     }
 
     private func reach(of e: Element, _ look: Look) -> Area {
-        if !e.touched, let known = look.reach { return known }
+        if plugins == nil, !e.touched, let known = look.reach { return known }
         let reach = e.isLazy ? .everywhere : e.children.reduce(Area.nowhere) { $0.joined(outerReach(of: $1)) }
         look.reach = reach
         e.touched = false
@@ -32,7 +32,7 @@ extension Painter {
         if look.skipped { return .nowhere }
         let inner = !child.hasChildren || look.bounded ? Area.nowhere : reach(of: child, look)
         if child.kind.isTransparent { return inner }
-        if look.holdsBody || child.style.physics != .null || cubes.rest(child) != nil { return .everywhere }
+        if look.holdsBody || child.style.physics != .null || cubes.rest(child) != nil || plugins?(child) != nil { return .everywhere }
         let frame = child.frame, own = Area(CGRect(origin: .zero, size: frame.size)).joined(inner)
         guard look.moves(child) else {
             let x = frame.origin.x.native, y = frame.origin.y.native

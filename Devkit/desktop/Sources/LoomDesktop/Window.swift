@@ -127,6 +127,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
 func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
+    if Desktop.stage?.pluginsTakeWheel(at: p, dx: Double(dx), dy: Double(dy), precise: precise) == true { return }
     Desktop.leavePopovers(at: p)
     if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true { return }
@@ -137,6 +138,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
+        if Desktop.screen?.editing != true, Desktop.stage?.pluginsTakeKey(name, modifiers: modifiers, down: true) == true { return }
         if name == "menu" {
             if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
             return
@@ -185,7 +187,11 @@ func listen() {
     loom_host_access { id, part, action, value, text in
         Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
     }
-    loom_host_on_key_up { Desktop.screen?.keyUp(String(cString: $0)) }
+    loom_host_on_key_up {
+        let name = String(cString: $0)
+        if Desktop.stage?.pluginsTakeKey(name.lowercased(), modifiers: 0, down: false) == true { return }
+        Desktop.screen?.keyUp(name)
+    }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
     loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
     loom_host_on_scroll_start(cancelHostScroll)

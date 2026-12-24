@@ -49,6 +49,7 @@ public protocol LoomViewSurface: AnyObject {
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)?
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage?
     var keepsFocus: ((CGPoint) -> Bool)? { get set }
+    var pluginPoses: ((Element) -> LoomPluginPose?)? { get set }
     var pointerCursor: ((CGPoint) -> String?)? { get set }
     func isLifted(_ element: Element) -> Bool
 }
@@ -138,6 +139,10 @@ public extension LoomViewSurface {
         set {}
     }
     var pointerCursor: ((CGPoint) -> String?)? {
+        get { nil }
+        set {}
+    }
+    var pluginPoses: ((Element) -> LoomPluginPose?)? {
         get { nil }
         set {}
     }
@@ -284,6 +289,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     let scrolling = LoomViewScrolling()
     var keyframeMirrors: [LoomKeyframeMirror] = []
     var plugins: [LoomViewPlugin] = []
+    var pluginScrollObserver: Int?
     public static var buttonPointer = false
     public static var buttonFeedback = false
     public static var buttonHoverFallback = true
@@ -458,7 +464,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         renderPasses += 1
         LoomHostMotion.requestFrame()
         onHostLayout?()
-        plugins.forEach { $0.didRender(self) }
+        LoomPluginCalls.tells(plugins) { $0.didRender(self) }
         onUpdate?(metrics)
         recheckPendingMinimalReveal()
         schedulePendingReveal()
@@ -739,7 +745,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if window != nil { updateIfPending() }
         syncHostedLayers()
         followsKeyWindow()
-        plugins.forEach { $0.windowChanged(self) }
+        LoomPluginCalls.tells(plugins) { $0.windowChanged(self) }
         onWindowChange?(.attachment(window))
     }
 

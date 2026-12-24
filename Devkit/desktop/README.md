@@ -252,6 +252,18 @@ It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that 
 
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
+## View plugins
+
+A `LoomViewPlugin` that an app registers with `LoomPlugins.register` gets the same calls on Linux and Windows as on macOS, from the same protocol: `mouseDown`, `mouseDragged`, `mouseUp`, `windowChanged`, `didRender` and `detach`, and now also `mouseMoved`, `scrollWheel`, `keyDown`, `keyUp`, `didScroll`, `transform`, `hitTransform`, `needs`, `transformOrder`, `ownsPose` and `renderOrder`. Plugins are asked in the order of `renderOrder`, and the first that answers true takes the event.
+
+- **Pointer:** `mouseMoved(view, at:)` comes once for each move of the pointer inside the view, and `nil` once when the pointer leaves the view or the window. A move with a button held is a drag, not a move.
+- **Wheel:** `scrollWheel` is asked before the screen scrolls, for a trackpad and for a mouse wheel, from the topmost view under the pointer. A plugin that takes it stops the scroll.
+- **Keys:** `keyDown` and `keyUp` go to the view that has the keyboard, before `on key`, and not while a text field is being edited. The key has the name and code of macOS, so `LoomPlugins.keyName` gives `"left"`, `"return"` and so on.
+- **Scrolling:** `didScroll(view, scroll)` comes once for each change of the offset of a scroll view, also when the document scrolled itself.
+- **Moves:** with `.transforms` in `needs`, `transform(for:)` moves a view, with everything inside it, about its transform anchor, on top of its own turn. With `.hitMapping`, `hitTransform(for:)` maps clicks, hover and the screen reader instead, and without it they follow the drawn move. Moves of several plugins add up in the order of `transformOrder`, and `ownsPose` replaces the turn of the view with the move. A move is read as a flat matrix: depth and perspective are dropped, and one with a value that is not a number is left out.
+- **Order:** a press, a key or the wheel is offered to the plugins first and only then to the view's own handling (`on key`, sliders, swipes, pagers, segments); the plugins are asked one after another in the order of `renderOrder` and the first that answers true ends it. Hover, scrolling, window changes and detaching are told to every plugin in the same order. macOS and Linux and Windows make these calls through the same two functions, `LoomPluginCalls.takes` and `LoomPluginCalls.tells`, and `PluginCallOrderTests` checks the order on both.
+- **Not used here:** `contentTransform(for:)` and `blocksScrollFastPath`. The first needs a layer that carries the content, the second guards a list window that macOS keeps while a list scrolls.
+
 ## Backdrops
 
 `.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view gets a panel instead, or nothing with `variableBlur`.

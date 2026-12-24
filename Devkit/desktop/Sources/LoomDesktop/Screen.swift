@@ -141,6 +141,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var keepsFocus: ((CGPoint) -> Bool)?
     var pointerCursor: ((CGPoint) -> String?)?
     #if os(Linux) || os(Windows)
+    var pluginPoses: ((Element) -> LoomPluginPose?)? {
+        didSet {
+            painter.plugins = pluginPoses
+            loom_host_redraw()
+        }
+    }
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: LoomNativeControlMeasure?
     #endif
@@ -943,7 +949,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if look.oneSided, Turn(e).facesAway { return nil }
         let frame = e.frame, side = painter.cubes.rest(e), local: CGPoint
         if let side, !side.shows(side.pose(e.layerFrame)) { return nil }
-        if side != nil || painter.swipes.swipe(e) != nil || painter.rowPins?.shift(of: e) != nil || look.moves(e) {
+        if side != nil || painter.swipes.swipe(e) != nil || painter.rowPins?.shift(of: e) != nil || painter.plugins?(e)?.forHits != nil || look.moves(e) {
             guard let back = painter.pose(e).inverse else { return nil }
             local = back.apply(p)
         } else {
