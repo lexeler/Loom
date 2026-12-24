@@ -150,10 +150,10 @@ final class RasterGrass3DTests: XCTestCase {
                             picture += buffer.info
                             for i in 0..<count { picture.append(SIMD4(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3])) }
                         } else {
-                            var samples = [SIMD4<UInt8>](repeating: .zero, count: count * 4), part = [F4](repeating: F4(repeating: 1), count: count)
+                            var samples = [SIMD4<UInt32>](repeating: .zero, count: count), part = [F4](repeating: F4(repeating: 1), count: count)
                             raster.draw(frame, top: top, bottom: bottom, depth: &part, samples: &samples)
                             depth += part
-                            picture += samples
+                            picture += samples.flatMap { [$0.x, $0.y, $0.z, $0.w].map(RasterLane3D.unpacked) }
                         }
                     }
                     depths.append(depth)

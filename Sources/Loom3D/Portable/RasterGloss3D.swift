@@ -216,17 +216,17 @@ extension RasterLane3D {
         }
     }
 
-    static func fill(_ frame: RasterFrame3D, _ gloss: RasterGlossScene3D, _ columns: Range<Int>, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ samples: inout [SIMD4<UInt8>]) {
+    static func fill(_ frame: RasterFrame3D, _ gloss: RasterGlossScene3D, _ columns: Range<Int>, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ samples: inout [SIMD4<UInt32>]) {
         var brush = RasterGlossBrush3D(clear: frame.clear)
         for y in top..<bottom {
             for x in columns {
                 let i = (y - top) * frame.width + x, ids = owner[i]
-                var color = brush.color(frame, gloss, ids.x, x: x, y: y)
-                samples[i * 4] = color
+                var last = packed(brush.color(frame, gloss, ids.x, x: x, y: y)), colors = SIMD4(repeating: last)
                 for s in 1..<4 {
-                    if ids[s] != ids[s - 1] { color = brush.color(frame, gloss, ids[s], x: x, y: y) }
-                    samples[i * 4 + s] = color
+                    if ids[s] != ids[s - 1] { last = packed(brush.color(frame, gloss, ids[s], x: x, y: y)) }
+                    colors[s] = last
                 }
+                samples[i] = colors
             }
         }
     }
