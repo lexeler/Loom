@@ -331,26 +331,36 @@ extension RasterFrame3D {
             let l = (v * v).sum().squareRoot()
             return l > 0 ? v / l : v
         }
-        for v in data.vertices {
-            let clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, world4 = m0 * v.x + m1 * v.y + m2 * v.z + m3
-            let world = F3(world4.x, world4.y, world4.z), local = F3(v.x, v.y, v.z)
-            let packed = MeshEntry.unpackedNormal(v.normal)
-            let normal = unit(turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z)
-            var color = Self.unpacked(v.color)
-            color = F4(color.x * tint.x, color.y * tint.y, color.z * tint.z, color.w)
-            let view3 = unit(view.eye - world), localView = unit(localEye - local)
-            let screen = clip.w != 0 ? SIMD2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) : SIMD2<Float>(0.5, 0.5)
-            machine.set(.surfaceWorld, SIMD4(world.x, world.y, world.z, 0))
-            machine.set(.surfaceNormal, SIMD4(normal.x, normal.y, normal.z, 0))
-            machine.set(.surfaceColor, color)
-            machine.set(.surfaceView, SIMD4(view3.x, view3.y, view3.z, 0))
-            machine.set(.surfaceScreen, SIMD4(screen.x, screen.y, 0, 0))
-            machine.set(.surfaceLocal, SIMD4(local.x, local.y, local.z, 0))
-            machine.set(.surfaceLocalNormal, SIMD4(packed.x, packed.y, packed.z, 0))
-            machine.set(.surfaceLocalView, SIMD4(localView.x, localView.y, localView.z, 0))
-            let out = machine.run()
-            let shaded = F4(out.x.isFinite ? out.x : 0, out.y.isFinite ? out.y : 0, out.z.isFinite ? out.z : 0, 1)
-            vertices.append(RasterVertex3D(clip: clip, world: world, normal: normal, color: shaded, half: half))
+        for start in stride(from: 0, to: data.vertices.count, by: 4) {
+            let count = min(4, data.vertices.count - start), first = vertices.count
+            var world = RasterQuad3D(F4.zero), normal = world, toEye = world, local = world, localNormal = world, localToEye = world, color = world
+            var alpha = F4.zero, column = F4.zero, row = F4.zero
+            func put(_ v: F3, _ i: Int, _ lanes: inout RasterQuad3D) { (lanes.x[i], lanes.y[i], lanes.z[i]) = (v.x, v.y, v.z) }
+            for i in 0..<count {
+                let v = data.vertices[start + i], clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, at = m0 * v.x + m1 * v.y + m2 * v.z + m3
+                let place = F3(at.x, at.y, at.z), own = F3(v.x, v.y, v.z), packed = MeshEntry.unpackedNormal(v.normal), base = Self.unpacked(v.color)
+                let turned = unit(turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z)
+                put(place, i, &world)
+                put(turned, i, &normal)
+                put(unit(view.eye - place), i, &toEye)
+                put(own, i, &local)
+                put(packed, i, &localNormal)
+                put(unit(localEye - own), i, &localToEye)
+                put(F3(base.x * tint.x, base.y * tint.y, base.z * tint.z), i, &color)
+                alpha[i] = base.w
+                (column[i], row[i]) = clip.w != 0 ? (clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) : (0.5, 0.5)
+                vertices.append(RasterVertex3D(clip: clip, world: place, normal: turned, color: .zero, half: half))
+            }
+            machine.set(.surfaceWorld, lanes: world.x, world.y, world.z)
+            machine.set(.surfaceNormal, lanes: normal.x, normal.y, normal.z)
+            machine.set(.surfaceColor, lanes: color.x, color.y, color.z, alpha)
+            machine.set(.surfaceView, lanes: toEye.x, toEye.y, toEye.z)
+            machine.set(.surfaceScreen, lanes: column, row)
+            machine.set(.surfaceLocal, lanes: local.x, local.y, local.z)
+            machine.set(.surfaceLocalNormal, lanes: localNormal.x, localNormal.y, localNormal.z)
+            machine.set(.surfaceLocalView, lanes: localToEye.x, localToEye.y, localToEye.z)
+            let out = machine.run(SIMD4<Int32>(0, 1, 2, 3) .< Int32(count))
+            for i in 0..<count { vertices[first + i].color = F4(out.x[i].isFinite ? out.x[i] : 0, out.y[i].isFinite ? out.y[i] : 0, out.z[i].isFinite ? out.z[i] : 0, 1) }
         }
         var surface = RasterSurface3D(material: RasterSurface3D.unlit, roughness: node.roughness, metalness: node.metalness)
         surface.casts = node.castShadow
