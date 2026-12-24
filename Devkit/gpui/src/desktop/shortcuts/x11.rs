@@ -298,6 +298,36 @@ mod tests {
 
     #[test]
     #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn locked_modifiers_change_no_key() {
+        assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        let other = Server::connect().unwrap();
+        let connection = &other.connection;
+        let fake = |kind: u8, detail: u8| connection.xtest_fake_input(kind, detail, 0, x11rb::NONE, 0, 0, 0).unwrap().check().unwrap();
+        let tap = |detail: u8| {
+            fake(KEY_PRESS_EVENT, detail);
+            fake(KEY_RELEASE_EVENT, detail);
+        };
+        let lights = || connection.get_keyboard_control().unwrap().reply().unwrap().led_mask & 3;
+        let (sender, receiver) = mpsc::channel();
+        let _listener = Listener::listen(move |event| _ = sender.send(event)).unwrap();
+        let next = || receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        let tapped = |code: u32| [key(code, true).unwrap(), key(code, false).unwrap()];
+        let letters: Vec<Event> = [38, 80].into_iter().flat_map(tapped).collect();
+        assert_eq!(lights(), 0);
+        for lit in [3, 0] {
+            for lock in [66, 77, 78] {
+                tap(lock);
+                assert_eq!([next(), next()], tapped(lock.into()));
+            }
+            assert_eq!(lights(), lit);
+            tap(38);
+            tap(80);
+            assert_eq!((0..4).map(|_| next()).collect::<Vec<_>>(), letters);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
     fn a_lost_connection_ends_the_thread() {
         assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
         let server = Server::connect().unwrap();
