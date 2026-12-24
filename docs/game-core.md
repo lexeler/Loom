@@ -92,7 +92,7 @@ state paused = false
 state frames = 0
 on fixedTick(dt) { frames += 1 }
 Physics(gravity: [0, 900], hz: 120, timeScale: slow ? 0.25 : 1, tickHz: 60, paused: paused) {
-    Circle().frame(width: 24, height: 24).body(.dynamic).id("ball")
+    Circle().fill(.accent).frame(width: 24, height: 24).body(.dynamic).id("ball")
 }
 ```
 
@@ -107,7 +107,7 @@ Physics(gravity: [0, 900], hz: 120, timeScale: slow ? 0.25 : 1, tickHz: 60, paus
 Physics(layers: ["player", "enemy", "ground", "coin"]) {
     Tilemap("level", layer: "ground")
     Sprite("hero").body(.platformer, layer: "player", collidesWith: ["ground", "coin"])
-    Circle().body(.sensor, layer: "coin", collidesWith: ["player"]).id("coin")
+    Circle().fill("orange").body(.sensor, layer: "coin", collidesWith: ["player"]).id("coin")
 }
 ```
 
@@ -187,7 +187,7 @@ The original `LoomTiled.parse(_:)` overloads and the `tiled:` compiler path stil
 ## Sprites
 
 ```swift
-spritesheet heroSheet(image: "hero", frame: 16, clips: [
+spritesheet heroSheet(image: "hero", frame: 16, columns: 4, clips: [
     "idle": ["frames": [0, 1], "fps": 3],
     "run": ["frames": [2, 3, 4, 5], "fps": 12, "events": ["1": "step", "3": "step"]],
     "jump": ["frames": [6], "loop": false],

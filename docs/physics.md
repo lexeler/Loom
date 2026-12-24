@@ -70,8 +70,8 @@ Rigid bodies use `material: .rubber | .ice | .wood | .metal | .jelly`. Explicit 
 
 ```loom
 Physics {
-    Circle().frame(width: 32, height: 32).offset(x: 42, y: 144).body(.dynamic, drag: true).id("left")
-    Circle().frame(width: 32, height: 32).offset(x: 122, y: 176).body(.dynamic, drag: true)
+    Circle().fill(.accent).frame(width: 32, height: 32).offset(x: 42, y: 144).body(.dynamic, drag: true).id("left")
+    Circle().fill(.accent).frame(width: 32, height: 32).offset(x: 122, y: 176).body(.dynamic, drag: true)
         .joint(to: "left", kind: .pulley, anchor: [58, 38], pulleyAnchor: [138, 38], ratio: 2)
         .id("right")
 }.frame(width: 240, height: 320)
@@ -113,7 +113,7 @@ Physics(fields: [
     .buoyancy(center: [200, 282], size: [400, 56], strength: 1.35),
     .vortex(center: [200, 90], radius: 60, strength: 700)
 ]) {
-    Circle().frame(width: 34, height: 34).body(.dynamic, category: 2, drag: true)
+    Circle().fill(.accent).frame(width: 34, height: 34).body(.dynamic, category: 2, drag: true)
 }.frame(width: 400, height: 310)
 ```
 
