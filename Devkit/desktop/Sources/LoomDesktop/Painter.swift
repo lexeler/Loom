@@ -164,6 +164,7 @@ final class Painter {
     let bar = ScrollBar()
     private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
+    var spaceInks: ((Element, Value, CGFloat, CGFloat) -> [Ink])?
     let tabs: TabGroup?
     let rowPins: RowPins?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
@@ -1174,7 +1175,8 @@ final class Painter {
         let stencil = e === maskOwner ? nil : imageMask(s.mask.fields)
         let hasStencil = stencil?.isImage == true
         let shader = e.kind == .rect && !hasStencil ? ShaderFill(s.shader) : nil
-        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette, shown: shown) : nil
+        let spaced = spaceInks != nil && s.gradient.fields?["space"]?.asString?.isEmpty == false
+        let gradient = shader != nil ? nil : spaced ? spacedGradient(e, s.gradient, bounds, on: c) : Self.gradient(s.gradient, bounds, palette, shown: shown)
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
@@ -1191,7 +1193,8 @@ final class Painter {
         #endif
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
-        let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
+        let filled = gradient == nil && shader == nil && wallpaper == nil
+        let ink = filled && !spaced ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = e.kind == .segments ? e.glassBackdrop : s.desktopBackdrop, isFlat = look == nil && !(e.kind == .segments && glassSegments(e) != nil), baked = isFlat && GlassLook.isBaked(backdrop)
         if baked {
             if let ink, !hasStencil { c.fill(bounds, radii, ink) }
@@ -1251,6 +1254,13 @@ final class Painter {
         guard let fields = style.gradient.fields else { return true }
         let type = fields["type"]?.asString
         return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
+    }
+
+    private func spacedGradient(_ e: Element, _ value: Value, _ bounds: CGRect, on c: Canvas) -> Gradient? {
+        let inks = spaceInks?(e, value, CGFloat(c.t.area(bounds).top), bounds.height) ?? []
+        let last = Double(max(1, inks.count - 1))
+        let stops = inks.enumerated().map { (at: Double($0.offset) / last, ink: $0.element) }
+        return Self.linear(CGPoint(x: bounds.width / 2, y: 0), CGPoint(x: bounds.width / 2, y: bounds.height), stops, bounds.size)
     }
 
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Moving? = nil) -> Gradient? {

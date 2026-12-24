@@ -150,6 +150,7 @@ public struct LoomViewSurfaceRequest {
     public let state: [String: Value]
     public let trust: LoomTrust
     public let environment: LoomEnvironment
+    public let gradientSpaces: LoomSurfaceGradientSpaces
 }
 
 public enum LoomWindowChange {
@@ -207,6 +208,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private static var waiting: [Waiting] = []
 
     public private(set) var surface: LoomViewSurface
+    let gradientSpaces: LoomSurfaceGradientSpaces
     public var trust: LoomTrust
     public private(set) var context: LoomUIContext
     public var runtime: LoomRuntime { surface.session.runtime }
@@ -340,7 +342,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         self.hostTextRegistry = hostTextRegistry
         self.media = media
         hostedLayers = layers
-        surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
+        let spaces = LoomSurfaceGradientSpaces()
+        gradientSpaces = spaces
+        surface = Self.surface(for: document, context: context, state: initialState, trust: trust, gradientSpaces: spaces)
         super.init(frame: frame)
         autoresizesSubviews = true
         attachPlugins()
@@ -364,8 +368,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     deinit { runtime.stopSources() }
 
-    private static func surface(for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust) -> LoomViewSurface {
-        let request = LoomViewSurfaceRequest(document: document, context: context, state: state, trust: trust, environment: context.makeEnvironment())
+    private static func surface(for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust,
+                                gradientSpaces: LoomSurfaceGradientSpaces) -> LoomViewSurface {
+        let request = LoomViewSurfaceRequest(document: document, context: context, state: state, trust: trust, environment: context.makeEnvironment(),
+                                             gradientSpaces: gradientSpaces)
         return makeSurface.flatMap { $0(request) } ?? LoomPlainSurface(request)
     }
 
@@ -532,7 +538,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         #if os(Linux) || os(Windows)
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         #endif
-        surface = Self.surface(for: next, context: context, state: state, trust: trust)
+        surface = Self.surface(for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
         retired.replacement = runtime
         dropScrolling()

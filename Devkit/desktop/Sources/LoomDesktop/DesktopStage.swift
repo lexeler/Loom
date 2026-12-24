@@ -44,6 +44,9 @@ extension Screen: LoomViewSurface {
         startsSourcesOnOpen = false
         paintsBackground = false
         keepsTheme = true
+        painter.spaceInks = { element, gradient, top, height in
+            request.gradientSpaces.colors(of: element, gradient: gradient, top: top, height: height)?.compactMap(Ink.init) ?? []
+        }
         images.wear(request.context.theme)
         images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
         hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
