@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if (os(Linux) || os(Windows)) && LOOM_PLATFORM_SERVICES
 @testable import LoomDesktop
 import CLoomHost
 import HostInput
