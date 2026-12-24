@@ -160,7 +160,7 @@ While hovering, the pose follows the pointer by 20% per 60 Hz frame. On exit a c
 
 `hitShape("circle")` makes a view take the pointer only inside the circle inscribed in its frame (centred, as wide as the shorter side), for the cursor, hover, taps, presses, drags, menus and click routing to native views. A point in a corner reaches what lies below the view.
 
-    Rect().frame(width: 84, height: 84).hitShape("circle").cursor("openHand").onDrag { move(dx, dy) }
+    Rect().fill(.accent).frame(width: 84, height: 84).hitShape("circle").cursor("openHand").onDrag { move(dx, dy) }
 
 It shapes only the view it is written on: children keep their own hit areas, and a hosted native view keeps its own. `"rect"` is the default, so the shape can follow state: `hitShape(round ? "circle" : "rect")`. A `Media` element whose hosted layer adopts `LoomHostedHitShape` takes the pointer only where the layer's `takesPointer(at:)` says (the `hosting-windows` topic).
 

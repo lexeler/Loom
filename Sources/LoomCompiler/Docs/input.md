@@ -87,7 +87,9 @@ Runs during a drag over the view after 3 pt of movement (see `dragThreshold`). `
 `modifiers` lists held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`), so Shift can unlock an aspect ratio. `vx`, `vy` give the `NSPanGestureRecognizer` velocity estimate in points per second over the last 80 ms of moves. `vx` follows reading direction like `dx`.
 Release reports 0 velocity after more than 80 ms at rest. `began` is true only on the first call, even if that call is the release. Use velocity to fling on release:
 
-    .onDrag { if ended { withAnimation(.spring) { pos = abs(vx) > 600 ? (vx > 0 ? 160 : -160) : 0 } } else { pos = dx } }
+    state pos = 0
+    Circle().fill(.accent).frame(width: 40, height: 40).offset(x: pos)
+        .onDrag { if ended { withAnimation(0.3) { pos = abs(vx) > 600 ? (vx > 0 ? 160 : -160) : 0 } } else { pos = dx } }
 
 
 In lazy lists, drag and `onPress` follow the row key. After recycling, moves, the single `ended` and `onPress(false)` reach the view for that key or the original view's block if the key is gone. `dx`, `dy` still use the mouse-down point.
@@ -96,7 +98,7 @@ In lazy lists, drag and `onPress` follow the row key. After recycling, moves, th
 `dragThreshold(points)` sets how far the pointer must move from mouse down to start `onDrag`. `dragThreshold(0)` starts it on the first move, even by 1 pt or 2 pt. At this threshold, releasing elsewhere without a drag event runs the block once with `ended`. A release without movement still taps.
 
     state size = 0.5
-    Rect().frame(width: 30, height: 240)
+    Rect().fill(.accent).frame(width: 30, height: 240)
         .onDrag { size = max(0, min(1, 1 - (y + dy) / 240)) }
         .dragThreshold(0)
 
