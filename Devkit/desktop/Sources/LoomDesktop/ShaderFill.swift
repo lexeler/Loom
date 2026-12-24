@@ -63,6 +63,13 @@ struct ShaderArguments: Blended {
         values[2].x = plan.invert ? 1 : 0
     }
 
+    func lit(_ light: PointerTilts.Light?) -> Self {
+        guard let light else { return self }
+        var shown = self
+        shown.values[light.index] = light.value
+        return shown
+    }
+
     func blended(_ to: Self, _ t: Double) -> Self {
         var shown = self
         for i in values.indices { shown.values[i] += (to.values[i] - values[i]) * Float(t) }
@@ -372,22 +379,23 @@ extension Painter {
         } else {
             time.fillMotion = nil
         }
-        return !c.shader(shader.raster, arguments, at: seconds, bounds, radii, passes: passes) || moving || transitioning
+        return !c.shader(shader.raster, arguments.lit(tilts.light(e)), at: seconds, bounds, radii, passes: passes) || moving || transitioning
     }
 
     private func portable(_ name: String, _ fields: LoomRecord, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area, place: String? = nil) -> Bool {
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
         let animated = !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? ShaderArguments.unlimited : Double(LoomShaderCode.maxUntrustedArgument))
+        let light = tilts.light(e), changes = animated || light?.moving == true
+        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? ShaderArguments.unlimited : Double(LoomShaderCode.maxUntrustedArgument)).lit(light)
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600)), magnitude = Double(c.t.magnitude * c.scale)
         guard place != nil || fields["passes"] ?? .null == .null && fields["textures"] ?? .null == .null else {
-            return chained(name, fields, e, c, bounds, radii, arguments, at: seconds, animated: animated) || moving
+            return chained(name, fields, e, c, bounds, radii, arguments, light, at: seconds, animated: changes) || moving
         }
         let limit = Double(trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances)
         let count = Int(max(0, min(limit, fields["instances"]?.asDouble ?? 0)))
-        let drawn = if let place { portableFills.placed(name, place: place, count: count, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
-            else { portableFills.picture(name, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
+        let drawn = if let place { portableFills.placed(name, place: place, count: count, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: changes, turn: turn) }
+            else { portableFills.picture(name, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: changes, turn: turn) }
         guard let picture = drawn else { return false }
         c.pixels(picture.bgra, width: picture.width, bounds, picture: bounds, radii)
         return moving
@@ -411,7 +419,7 @@ extension Painter {
         return node != nil && c.mixing !== node
     }
 
-    private func chained(_ name: String, _ fields: LoomRecord, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ target: ShaderArguments, at seconds: Float, animated: Bool) -> Bool {
+    private func chained(_ name: String, _ fields: LoomRecord, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ target: ShaderArguments, _ light: PointerTilts.Light?, at seconds: Float, animated: Bool) -> Bool {
         var arguments = target, passes = passes(fields["passes"] ?? .null), transitioning = false
         let time = ShaderTime.of(e)
         if passes.contains(where: { $0.name != nil }), losesBlend(e, c) { passes = [] }
@@ -421,6 +429,7 @@ extension Painter {
             let motion = time.fillMotion ?? FillMotion(arguments, passes)
             time.fillMotion = motion
             transitioning = motion.sample(name, e, self, tween: false, args: &arguments, chain: &passes)
+            if let light { _ = LoomShaderPass.inject(light.value, into: &passes) }
             passes.removeAll { $0.name == nil && max($0.radius, $0.radiusY) * Float(c.scale) <= 0.01 }
         }
         let own = passes.lastIndex { $0.name != nil }.map { $0 + 1 } ?? 0, size = bounds.size, magnitude = Double(c.t.magnitude * c.scale), moving = animated || transitioning
@@ -429,11 +438,11 @@ extension Painter {
         let turns = moving || portableFills.textures.movesPictures
         let bgra: [UInt8], width: Int
         if own > 0 {
-            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: turns, loading: portableFills.textures.isLoading, now: self.time, turn: turn) else { return false }
+            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments.lit(light), inputs: inputs, time: seconds, moving: turns, loading: portableFills.textures.isLoading, now: self.time, turn: turn) else { return false }
             (bgra, width) = (made.bgra, made.width)
             if let wait = made.wait { again(wait) }
         } else {
-            guard let made = portableFills.picture(name, for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: moving, turn: turn) else { return false }
+            guard let made = portableFills.picture(name, for: e, size: size, magnitude: magnitude, arguments: arguments.lit(light), inputs: inputs, time: seconds, moving: moving, turn: turn) else { return false }
             (bgra, width) = made
         }
         c.softened(by: Array(passes[own...]), bounds, radii) { c, radii in c.pixels(bgra, width: width, bounds, picture: bounds, radii) }

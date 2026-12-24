@@ -277,6 +277,17 @@ final class ShaderPassTests: XCTestCase {
         }
     }
 
+    func testAChainWithoutItsPictureSharesTheWorkWhenItsArgumentsChange() throws {
+        let stage = try Stage("MetalView(\"paint\", textures: [[\"asset\": \"art\"]], passes: [[\"shader\": \"slow\"]]).frame(width: 40, height: 20)"), fills = stage.painter.portableFills
+        fills.drawsOneFrame = false
+        let widths = try (0..<6).map { frame in
+            _ = fills.finish(turn: 0)
+            return try stage.picture(size: Self.card, now: 100 + Double(frame) / 60, arguments: [.int(frame)]).width
+        }
+        XCTAssertTrue(fills.textures.isLoading)
+        XCTAssertLessThan(try XCTUnwrap(widths[2...].max()), widths[0], "\(widths)")
+    }
+
     func testAChangeWhileAChainGetsSharpStartsItAgain() throws {
         let stage = try Stage(Self.costly), other = try Stage(Self.costly), fills = stage.painter.portableFills
         fills.drawsOneFrame = false

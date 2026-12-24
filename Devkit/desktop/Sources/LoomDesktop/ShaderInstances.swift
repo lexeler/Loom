@@ -62,7 +62,7 @@ final class ShaderInstances {
     func draw(_ e: Element, _ fields: LoomRecord, _ painter: Painter, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) -> Bool {
         update(e, fields, painter)
         guard !targets.isEmpty, fields["value"]?.asString == "quad" || glyphs != nil else { return false }
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        let arguments = ShaderArguments(fields["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument)).lit(painter.tilts.light(e))
         let ink = arguments.ink(0) ?? Ink(1, 1, 1)
         let face = glyphs.map { painter.palette.face($0.font) }
         var lines: [String: TextBlock] = [:]

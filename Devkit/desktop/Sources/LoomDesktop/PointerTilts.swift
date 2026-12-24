@@ -10,6 +10,12 @@ final class PointerTilts {
         var moving: Bool
     }
 
+    struct Light {
+        let index: Int
+        let value: SIMD4<Float>
+        let moving: Bool
+    }
+
     private final class Binding {
         weak var element: Element?
         let link: ElementLink
@@ -20,9 +26,12 @@ final class PointerTilts {
         var spec = LoomPointerTransformSpec(value: .null)
         var state = LoomPointerTransformState()
         var colors: [Ink] = []
+        var light: SIMD4<Float>?
         var generation = -1
         var paint = 0
         var ran = false
+        var rolls = false
+        var moving: Bool { state.moving || rolls }
 
         init(_ e: Element) {
             element = e
@@ -70,16 +79,24 @@ final class PointerTilts {
                 binding.spec = LoomPointerTransformSpec(value: rest)
                 binding.colors = Self.colors(fields["colors"], palette)
                 binding.generation = generation
+                binding.light = nil
                 specifications += 1
             }
         }
-        _ = binding.state.apply(binding.controls)
+        let rolls = binding.state.apply(binding.controls).rolls
+        if binding.paint != paint { binding.rolls = rolls && binding.light != nil }
         advance(binding, toward: reference)
         let state = binding.state, spec = binding.spec, anchor = e.style.transformAnchor
         let pose = state.compose(spec: spec, size: e.frame.size, backingScale: CGFloat(scale))
         return Tilt(matrix: pose.transform.map { Self.flat($0, size: e.frame.size, anchor: anchor, turns: spec.rotate != 0) },
                     color: state.colorIndex(spec: spec, count: binding.colors.count).map { binding.colors[$0] },
-                    visible: pose.shiftVisible || !spec.hidesWithoutShift, moving: state.moving)
+                    visible: pose.shiftVisible || !spec.hidesWithoutShift, moving: binding.moving)
+    }
+
+    func light(_ e: Element) -> Light? {
+        guard !nodes.isEmpty, let binding = bindings[ObjectIdentifier(e)], binding.element === e, binding.paint == paint,
+              let index = binding.spec.shaderArgument, let value = binding.light else { return nil }
+        return Light(index: index, value: value, moving: binding.moving)
     }
 
     private static func reference(_ e: Element, _ id: String?) -> Element? {
@@ -118,6 +135,9 @@ final class PointerTilts {
             if binding.ran, binding.state.moving { binding.state.step(spec: binding.spec, dt: elapsed) }
         }
         binding.ran = binding.state.moving
+        if binding.spec.shaderArgument != nil, binding.state.shaderDue(spec: binding.spec, throttled: binding.light != nil) {
+            binding.light = binding.state.argument(spec: binding.spec)
+        }
     }
 
     private func target(_ reference: Element) -> SIMD3<Double> {

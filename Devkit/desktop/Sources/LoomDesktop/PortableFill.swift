@@ -119,11 +119,12 @@ final class PortableFills {
             let quick = moving || drawsOneFrame ? whole : sides(since < Self.runs ? share() : since < Self.settles ? Self.stillWork : Self.sharpeningWork)
             var work = Double.infinity
             guard let made = chain(quick).advance(&work) else { return nil }
+            let waits = loading && held.key.map { $0.arguments == key.arguments && $0.passes == key.passes && $0.time == key.time } ?? true
             held.key = key
             held.bgra = made.bgra
             held.width = made.width
             held.chain = quick == whole ? nil : chain(whole)
-            if !moving, !loading { held.changed = now }
+            if !moving, !waits { held.changed = now }
             held.sharpens = since < Self.runs ? now + 2 * Self.runs : since < Self.settles ? now + Self.settles : now
             computed += 1
         } else if let chain = held.chain, sharpened > 0, now >= held.sharpens {
