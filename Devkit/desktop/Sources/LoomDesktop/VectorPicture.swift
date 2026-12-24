@@ -78,6 +78,44 @@ extension VectorContent {
         return visit(index, t)
     }
 
+    private func paintedArea(_ index: Int, at t: Affine) -> CGRect {
+        let n = nodes[index], at = affine(n.transform).then(t)
+        guard n.group else {
+            let edge = n.isStroked ? Double(n.strokeWidth) * at.magnitude * max(n.join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
+            return pathBounds(n, at: at).insetBy(dx: -edge, dy: -edge)
+        }
+        var area = CGRect.null, child = index + 1
+        while child < Int(n.end) {
+            area = area.union(paintedArea(child, at: at))
+            child = Int(nodes[child].end)
+        }
+        return area
+    }
+
+    fileprivate func effectMargin(around frame: CGRect, at t: Affine) -> Int {
+        var margin = 0.0, open: [(end: Int, at: Affine)] = []
+        var i = 0
+        while i < nodes.count {
+            while let last = open.last, last.end <= i { open.removeLast() }
+            let n = nodes[i], outer = open.last?.at ?? t
+            if n.effect >= 0 {
+                let area = paintedArea(i, at: outer)
+                if !area.isNull {
+                    let across = max(frame.minX - area.minX, area.maxX - frame.maxX), down = max(frame.minY - area.minY, area.maxY - frame.maxY)
+                    let reach = Double(effects[Int(n.effect)].reach) * affine(n.transform).then(outer).magnitude
+                    margin = max(margin, min(reach, Double(max(across, down))))
+                }
+                i = Int(n.end)
+                continue
+            }
+            if n.group { open.append((Int(n.end), affine(n.transform).then(outer))) }
+            i += 1
+        }
+        let whole = Int(min(1024, max(0, margin)).rounded(.up))
+        let width = Double(frame.width) + Double(2 * whole), height = Double(frame.height) + Double(2 * whole)
+        return max(width, height) <= PictureFrame.side && width * height <= PictureFrame.pixels ? whole : 0
+    }
+
     func placement(_ g: VectorGradient, on n: VectorNode) -> Affine? {
         let own = affine(g.transform)
         if g.userSpace { return own }
@@ -105,12 +143,23 @@ private struct PictureFrame {
     }
 }
 
-private final class VectorEffectBudget {
-    private var left = VectorEffectPixels.maxPixels
+private final class VectorEffectMargin {
+    let place: Affine
+    let width, height, margin: Int
 
-    func spend(_ count: Int) -> Bool {
-        left -= count
-        return left >= 0
+    init(_ content: VectorContent, width: Int, height: Int, at place: Affine) {
+        (self.place, self.width, self.height) = (place, width, height)
+        margin = content.effectMargin(around: CGRect(x: 0, y: 0, width: width, height: height), at: place)
+    }
+}
+
+extension LoomVector {
+    fileprivate func effectMargin(width: Int, height: Int, at place: Affine) -> Int {
+        guard !content.effects.isEmpty else { return 0 }
+        if let last = renderCache as? VectorEffectMargin, last.width == width, last.height == height, last.place == place { return last.margin }
+        let next = VectorEffectMargin(content, width: width, height: height, at: place)
+        renderCache = next
+        return next.margin
     }
 }
 
@@ -119,9 +168,9 @@ private struct VectorPicture {
     let current: Ink
     let stroke: VectorStroke?
     let unit: Double
-    let effects = VectorEffectBudget()
+    var effects = VectorEffectBudget()
 
-    func nodes(_ from: Int, _ to: Int, at t: Affine) {
+    mutating func nodes(_ from: Int, _ to: Int, at t: Affine) {
         var i = from
         while i < to {
             let n = c.nodes[i], index = i
@@ -149,10 +198,10 @@ private struct VectorPicture {
         }
     }
 
-    private func apply(_ effect: VectorEffect, at t: Affine) {
+    private mutating func apply(_ effect: VectorEffect, at t: Affine) {
         let area = loom_drawing_group_area(UInt32(min(4096, max(0, Double(effect.reach) * t.magnitude)).rounded(.up)) + 1)
         let width = Int(area.width), height = Int(area.height)
-        guard width > 0, height > 0, effects.spend(width * height * (1 + effect.shadows.count)) else { return }
+        guard effects.spend(effect, width: width, height: height) else { return }
         var bgra = [UInt8](repeating: 0, count: width * height * 4)
         guard loom_drawing_group_copy(area, &bgra, bgra.count), var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return }
         pixels.apply(effect, at: CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: 0, ty: 0))
@@ -210,11 +259,14 @@ private struct VectorPicture {
 extension Canvas {
     func picture(_ v: LoomVector, _ rect: CGRect, at place: Affine, current: Ink, tint: Ink?, stroke: VectorStroke?) -> Bool {
         guard let frame = PictureFrame(t.area(rect), scale: scale) else { return true }
-        let at = place.then(frame.place)
+        let inside = place.then(frame.place)
+        let margin = v.effectMargin(width: frame.width, height: frame.height, at: inside)
+        let shift = Affine.translation(Double(margin), Double(margin)), at = inside.then(shift)
+        let width = frame.width + 2 * margin, height = frame.height + 2 * margin
         var key = Hasher()
         key.combine(v.digest)
         key.combine([at.a, at.b, at.c, at.d, at.tx, at.ty].map(Float.init))
-        key.combine([UInt32(frame.width), UInt32(frame.height), current.packed, tint?.packed ?? 0])
+        key.combine([UInt32(width), UInt32(height), current.packed, tint?.packed ?? 0])
         key.combine(stroke?.trim.start)
         key.combine(stroke?.trim.end)
         key.combine(stroke?.capOverride)
@@ -226,21 +278,23 @@ extension Canvas {
         let id = UInt64(bitPattern: Int64(key.finalize()))
         var flat = self
         flat.t = Affine()
-        let whole = Area(frame.rect), (area, radii) = flat.shaped(frame.rect, Radii())
+        let edge = CGFloat(margin) * frame.rect.width / CGFloat(frame.width)
+        let whole = Area(frame.rect.insetBy(dx: -edge, dy: -edge)), (area, radii) = flat.shaped(frame.rect, Radii())
         func paint() -> Bool {
             loom_drawing_paint(id, Float(area.left), Float(area.top), Float(area.width), Float(area.height),
                                Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                Float(radii.tl), Float(radii.tr), Float(radii.br), Float(radii.bl), Float(alpha))
         }
         if paint() { return true }
-        guard loom_drawing_begin(UInt32(frame.width), UInt32(frame.height)) else { return false }
+        guard loom_drawing_begin(UInt32(width), UInt32(height)) else { return false }
         if !t.isStraight {
-            loom_drawing_place(t.then(frame.place).matrix)
+            loom_drawing_place(t.then(frame.place).then(shift).matrix)
             Canvas().outline(rect, Radii())
             loom_drawing_clip(false)
             loom_drawing_open_group(1, true)
         }
-        VectorPicture(c: v.content, current: current, stroke: stroke, unit: (stroke?.unit ?? 1) * frame.place.magnitude).nodes(0, v.content.nodes.count, at: at)
+        var picture = VectorPicture(c: v.content, current: current, stroke: stroke, unit: (stroke?.unit ?? 1) * frame.place.magnitude)
+        picture.nodes(0, v.content.nodes.count, at: at)
         return loom_drawing_end(id, tint?.packed ?? 0) && paint()
     }
 }
@@ -248,10 +302,23 @@ extension Canvas {
 extension LoomVector {
     func pixels(width: Int, height: Int, current: Ink) -> [UInt8]? {
         let sides = 1...Int(PictureFrame.side)
-        guard sides ~= width, sides ~= height, size.width > 0, size.height > 0, loom_drawing_begin(UInt32(width), UInt32(height)) else { return nil }
-        let place = Affine.scale(Double(width) / Double(size.width), Double(height) / Double(size.height))
-        VectorPicture(c: content, current: current, stroke: nil, unit: place.magnitude).nodes(0, content.nodes.count, at: place)
-        var bgra = [UInt8](repeating: 0, count: width * height * 4)
-        return loom_drawing_copy(&bgra, bgra.count) ? bgra : nil
+        guard sides ~= width, sides ~= height, size.width > 0, size.height > 0 else { return nil }
+        let inside = Affine(content.fit(size)).then(.scale(Double(width) / Double(size.width), Double(height) / Double(size.height)))
+        let margin = effectMargin(width: width, height: height, at: inside)
+        let place = inside.then(.translation(Double(margin), Double(margin)))
+        let columns = width + 2 * margin, rows = height + 2 * margin
+        guard loom_drawing_begin(UInt32(columns), UInt32(rows)) else { return nil }
+        var picture = VectorPicture(c: content, current: current, stroke: nil, unit: place.magnitude)
+        picture.nodes(0, content.nodes.count, at: place)
+        var bgra = [UInt8](repeating: 0, count: columns * rows * 4)
+        guard loom_drawing_copy(&bgra, bgra.count) else { return nil }
+        guard margin > 0 else { return bgra }
+        var out: [UInt8] = []
+        out.reserveCapacity(width * height * 4)
+        for row in margin..<margin + height {
+            let start = (row * columns + margin) * 4
+            out += bgra[start..<start + width * 4]
+        }
+        return out
     }
 }

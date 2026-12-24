@@ -52,6 +52,26 @@ final class VectorEffectTests: XCTestCase {
         XCTAssertEqual((0..<8).map { alpha(p, $0, 4) }, [0, 0, 0, 0, 0, 255, 0, 0])
     }
 
+    func testTheBudgetCountsThePixelsOfEveryLayer() {
+        var one = VectorEffect(), three = VectorEffect()
+        one.blur = 1e4
+        three.shadows = [VectorShadow(), VectorShadow()]
+        var budget = VectorEffectBudget(left: 1000)
+        XCTAssertTrue(budget.spend(three, width: 10, height: 20))
+        XCTAssertEqual(budget.left, 400)
+        XCTAssertFalse(budget.spend(three, width: 10, height: 20))
+        XCTAssertEqual(budget.left, 400)
+        XCTAssertTrue(budget.spend(one, width: 20, height: 20))
+        XCTAssertFalse(budget.spend(one, width: 1, height: 1))
+        for side in [0, -1, Int.max] { XCTAssertFalse(budget.spend(one, width: side, height: side)) }
+        var whole = VectorEffectBudget(), painted = 0
+        while whole.spend(three, width: 1024, height: 1024) { painted += 1 }
+        XCTAssertEqual(painted, 5)
+        var large = VectorEffectBudget()
+        XCTAssertFalse(large.spend(one, width: 2048, height: 2049))
+        XCTAssertTrue(large.spend(one, width: 2048, height: 2048))
+    }
+
     func testExtremeValuesStayInside() throws {
         var effect = VectorEffect(), shadow = VectorShadow()
         (effect.blur, shadow.blur, shadow.dx, shadow.dy) = (1e4, 1e4, 9e5, -9e5)
