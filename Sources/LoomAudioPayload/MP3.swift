@@ -83,10 +83,14 @@ struct MP3Decoder {
     private static let gains = (0..<446).map { Float(pow(2, Double($0 - 400) / 4)) }
     private static let extraBits = [1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13]
     private static let bookPlaces = [-1, 0, 1, 2, -1, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1, 12]
-    private static let turns = [-0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037].map { (value: Double) -> (Float, Float) in
-        let length = (1 + value * value).squareRoot()
-        return (Float(1 / length), Float(value / length))
-    }
+    private static let turns: (near: SIMD8<Float>, far: SIMD8<Float>) = {
+        var turns = (near: SIMD8<Float>.zero, far: SIMD8<Float>.zero)
+        for (step, value) in [-0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037].enumerated() {
+            let length = (1 + value * value).squareRoot()
+            (turns.near[step], turns.far[step]) = (Float(1 / length), Float(value / length))
+        }
+        return turns
+    }()
 
     private static let balance = Float(0.5).squareRoot()
 
@@ -97,6 +101,66 @@ struct MP3Decoder {
         var values = [Int](repeating: 0, count: 576)
         var spectrum = [Float](repeating: 0, count: 576)
         var used = 0
+        private var lines = [MP3Synthesis.Lines](repeating: .zero, count: 36)
+        private var sound = [Float](repeating: 0, count: 576)
+
+        mutating func scale(_ layout: [MP3Bands.Band], _ granule: MP3Granule, isRaised: Bool) {
+            let powers = MP3Decoder.powers
+            for line in 0..<576 { spectrum[line] = 0 }
+            for band in layout where band.start < used {
+                var gain = granule.gain - 210 - granule.step * factors[band.factor]
+                if band.window >= 0 { gain -= 8 * granule.softer[band.window] } else if isRaised { gain -= granule.step * MP3Factors.raised[band.factor] }
+                let scale = MP3Decoder.gains[gain + 400]
+                for line in band.start..<min(band.start + band.width, used) {
+                    let value = values[line]
+                    if value != 0 { spectrum[line] = value < 0 ? -powers[-value] * scale : powers[value] * scale }
+                }
+            }
+        }
+
+        mutating func render(_ layout: [MP3Bands.Band], _ granule: MP3Granule, into output: inout [Float]) {
+            if granule.isShort {
+                for index in lines.indices { lines[index] = .zero }
+                for band in layout where band.start < used {
+                    for line in 0..<band.width {
+                        let place = band.window < 0 ? band.start + line : band.position + 3 * line
+                        let row: Int = place % 18 * 2 + place / 288, lane: Int = place / 18 % 16
+                        lines[row][lane] = spectrum[band.start + line]
+                    }
+                }
+                if granule.isMixed {
+                    for step in 0..<8 {
+                        let upper: Int = 34 - 2 * step, lower: Int = 2 * step
+                        let low: Float = lines[upper][0], high: Float = lines[lower][1], near: Float = MP3Decoder.turns.near[step], far: Float = MP3Decoder.turns.far[step]
+                        lines[upper][0] = low * near - high * far
+                        lines[lower][1] = high * near + low * far
+                    }
+                }
+            } else {
+                let turns = MP3Decoder.turns
+                for border in 1...min(31, used / 18 + 1) {
+                    let low = spectrum[eight: 18 * border - 8], high = spectrum[eight: 18 * border]
+                    let mirrored = SIMD8(low[7], low[6], low[5], low[4], low[3], low[2], low[1], low[0])
+                    let near: SIMD8<Float> = mirrored * turns.near - high * turns.far
+                    spectrum[eight: 18 * border - 8] = SIMD8(near[7], near[6], near[5], near[4], near[3], near[2], near[1], near[0])
+                    spectrum[eight: 18 * border] = high * turns.near + mirrored * turns.far
+                }
+                for line in 0..<18 {
+                    for half in 0..<2 {
+                        let first = 288 * half + line
+                        precondition(first + 270 < spectrum.count)
+                        lines[2 * line + half] = MP3Synthesis.Lines(
+                            spectrum[first], spectrum[first &+ 18], spectrum[first &+ 36], spectrum[first &+ 54],
+                            spectrum[first &+ 72], spectrum[first &+ 90], spectrum[first &+ 108], spectrum[first &+ 126],
+                            spectrum[first &+ 144], spectrum[first &+ 162], spectrum[first &+ 180], spectrum[first &+ 198],
+                            spectrum[first &+ 216], spectrum[first &+ 234], spectrum[first &+ 252], spectrum[first &+ 270]
+                        )
+                    }
+                }
+            }
+            synthesis.render(lines, kind: granule.kind, isMixed: granule.isMixed, into: &sound)
+            output += sound
+        }
     }
 
     let header: MP3Header
@@ -136,7 +200,10 @@ struct MP3Decoder {
             }
             if frame.channels == 2, isWhole { join(granule[0], granule[1], frame.stereo) }
             if frame.channels < channels.count { (channels[1].spectrum, channels[1].used) = (channels[0].spectrum, channels[0].used) }
-            for index in channels.indices { render(index, granule[min(index, sides.count - 1)], into: &output[index]) }
+            for index in channels.indices {
+                let own = granule[min(index, sides.count - 1)]
+                channels[index].render(layouts[own.shape], own, into: &output[index])
+            }
         }
         store.removeFirst(max(0, store.count - Self.longestReach))
     }
@@ -157,7 +224,7 @@ struct MP3Decoder {
             readParts(index, granule, isIntensity: isIntensity, &bits)
         }
         readValues(index, granule, end, &bits)
-        scale(index, granule, isRaised: header.version == 0 ? granule.isRaised : granule.code >= 500 && !isIntensity)
+        channels[index].scale(layouts[granule.shape], granule, isRaised: header.version == 0 ? granule.isRaised : granule.code >= 500 && !isIntensity)
         return true
     }
 
@@ -219,20 +286,6 @@ struct MP3Decoder {
         channels[index].used = line
     }
 
-    private mutating func scale(_ index: Int, _ granule: MP3Granule, isRaised: Bool) {
-        let used = channels[index].used
-        for line in 0..<576 { channels[index].spectrum[line] = 0 }
-        for band in layouts[granule.shape] where band.start < used {
-            var gain = granule.gain - 210 - granule.step * channels[index].factors[band.factor]
-            if band.window >= 0 { gain -= 8 * granule.softer[band.window] } else if isRaised { gain -= granule.step * MP3Factors.raised[band.factor] }
-            let scale = Self.gains[gain + 400]
-            for line in band.start..<min(band.start + band.width, used) {
-                let value = channels[index].values[line]
-                if value != 0 { channels[index].spectrum[line] = value < 0 ? -Self.powers[-value] * scale : Self.powers[value] * scale }
-            }
-        }
-    }
-
     private mutating func join(_ first: MP3Granule, _ second: MP3Granule, _ mode: Int) {
         guard mode > 0 else { return }
         let layout = layouts[second.shape], back = second.isShort ? 3 : 1, used = max(channels[0].used, channels[1].used)
@@ -269,33 +322,5 @@ struct MP3Decoder {
         }
         let weight = Float(pow(2, -Double((position + 1) / 2) / (isWide ? 2 : 4)))
         return position.isMultiple(of: 2) ? (1, weight) : (weight, 1)
-    }
-
-    private mutating func render(_ index: Int, _ granule: MP3Granule, into output: inout [Float]) {
-        var lines = [MP3Synthesis.Lines](repeating: .zero, count: 36)
-        if granule.isShort {
-            for band in layouts[granule.shape] where band.start < channels[index].used {
-                for line in 0..<band.width {
-                    let place = band.window < 0 ? band.start + line : band.position + 3 * line
-                    lines[place % 18 * 2 + place / 288][place / 18 % 16] = channels[index].spectrum[band.start + line]
-                }
-            }
-            if granule.isMixed {
-                for (step, turn) in Self.turns.enumerated() {
-                    let low = lines[34 - 2 * step][0], high = lines[2 * step][1]
-                    (lines[34 - 2 * step][0], lines[2 * step][1]) = (low * turn.0 - high * turn.1, high * turn.0 + low * turn.1)
-                }
-            }
-        } else {
-            for border in 1...min(31, channels[index].used / 18 + 1) {
-                for (step, turn) in Self.turns.enumerated() {
-                    let low = channels[index].spectrum[18 * border - 1 - step], high = channels[index].spectrum[18 * border + step]
-                    channels[index].spectrum[18 * border - 1 - step] = low * turn.0 - high * turn.1
-                    channels[index].spectrum[18 * border + step] = high * turn.0 + low * turn.1
-                }
-            }
-            for place in 0..<min(576, channels[index].used + 18) { lines[place % 18 * 2 + place / 288][place / 18 % 16] = channels[index].spectrum[place] }
-        }
-        channels[index].synthesis.render(lines, kind: granule.kind, isMixed: granule.isMixed, into: &output)
     }
 }

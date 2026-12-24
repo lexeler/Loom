@@ -84,8 +84,12 @@ struct SoundTrack {
         var samples: [Float] = []
         samples.reserveCapacity(frames * channels)
         for index in planes.indices {
-            guard planes[index][..<frames].allSatisfy(\.isFinite) else { throw LoomAudioPayloadError.badSamples }
-            samples += planes[index][..<frames].lazy.map { min(max($0, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude) }
+            planes[index].removeLast(planes[index].count - frames)
+            if !planes[index].stays(within: LoomAudioPayload.maxAmplitude) {
+                guard planes[index].allSatisfy(\.isFinite) else { throw LoomAudioPayloadError.badSamples }
+                planes[index] = planes[index].map { min(max($0, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude) }
+            }
+            samples += planes[index]
             planes[index] = []
         }
         return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
