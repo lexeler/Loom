@@ -183,6 +183,8 @@ final class RasterLane3D {
                 } else if frame.surfaces[Int(t.surface)].finish >= 0,
                           let opacity = RasterOpacity3D(frame, Int(t.a), Int(t.b), Int(t.c), frame.surfaces[Int(t.surface)]) {
                     Self.coverCutout(t, index &+ 1, top: top, bottom: bottom, width: frame.width, opacity, &depth, &owner)
+                } else if t.maxX - t.minX > 15 {
+                    Self.coverWide(t, index &+ 1, top: top, bottom: bottom, width: frame.width, &depth, &owner)
                 } else {
                     Self.cover(t, index &+ 1, top: top, bottom: bottom, width: frame.width, &depth, &owner)
                 }
@@ -290,17 +292,33 @@ final class RasterLane3D {
         return (wholeAfter(left), wholeAfter(right) &- 1, spread + (t.depth.x + t.depth.z * Float(y - Int(t.minY))))
     }
 
-    @inline(never)
     private static func cover(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int, _ depth: inout [SIMD4<Float>], _ owner: inout [SIMD4<UInt32>]) {
+        let mark = SIMD4(repeating: id)
+        for y in rows(t, top: top, bottom: bottom) {
+            let (from, to, base) = span(t, y), first = from.min(), last = to.max(), row = (y - top) * width
+            guard first <= last else { continue }
+            var at = SIMD4(repeating: first), across = SIMD4<Float>(repeating: Float(first - t.minX))
+            for i in row + Int(first)...row + Int(last) {
+                let z = base + t.depth.y * across, before = depth[i], closer = z .< before .& (at .>= from) .& (at .<= to)
+                depth[i] = before.replacing(with: z, where: closer)
+                owner[i] = owner[i].replacing(with: mark, where: closer)
+                at &+= 1
+                across += 1
+            }
+        }
+    }
+
+    @inline(never)
+    private static func coverWide(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int, _ depth: inout [SIMD4<Float>], _ owner: inout [SIMD4<UInt32>]) {
         let mark = SIMD4(repeating: id), count = min(depth.count, owner.count)
         for y in rows(t, top: top, bottom: bottom) {
             let (from, to, base) = span(t, y), first = from.min(), last = to.max(), row = (y - top) * width
             guard first <= last, first >= 0, row >= 0, row + Int(last) < count else { continue }
             @inline(__always)
-            func visit(_ start: Int32, _ end: Int32, isInside: Bool) {
-                guard start <= end else { return }
-                var at = SIMD4(repeating: start), across = SIMD4<Float>(repeating: Float(start - t.minX))
-                for i in row &+ Int(start)...row &+ Int(end) {
+            func visit(_ first: Int32, _ last: Int32, isInside: Bool) {
+                guard first <= last else { return }
+                var at = SIMD4(repeating: first), across = SIMD4<Float>(repeating: Float(first - t.minX))
+                for i in row &+ Int(first)...row &+ Int(last) {
                     let z = base + t.depth.y * across, before = depth[i], isNear = z .< before, closer = isInside ? isNear : isNear .& (at .>= from) .& (at .<= to)
                     depth[i] = before.replacing(with: z, where: closer)
                     owner[i] = owner[i].replacing(with: mark, where: closer)
@@ -713,7 +731,6 @@ final class RasterLane3D {
         }
     }
 
-    @inline(never)
     private static func shade(_ frame: RasterFrame3D, _ columns: Range<Int>, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ pixels: inout [UInt8], _ start: Int) {
         var brushes = [Brush](repeating: Brush(), count: 8)
         for y in top..<bottom {
