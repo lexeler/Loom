@@ -230,7 +230,7 @@ An app-trusted host can call `LoomView.bindLazyRowResources(to:prepare:retire:)`
 - `ui.reveal` waits for an id that does not exist yet (data arriving later) and retries after each update on the next run-loop turn, then drops it. A scroll, a new reveal or a new document drops it too:
 
 ```swift
-state focus: String = ""
+state focus: string = ""
 on appear() { if focus != "" { ui.reveal(focus) } }
 ```
 

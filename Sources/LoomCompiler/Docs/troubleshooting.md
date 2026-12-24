@@ -28,6 +28,8 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `unknown mocked library function` | The mock file scripts a library `loomc` doesn't declare | Pass the host's `--profile <dir>` or a `--library <manifest.json>` |
 | An unknown colour token, font style or malformed hex colour | A strict lint: an error in `loomc check` | Use a name from the `theme` topic; the message lists the nearest ones |
 | A warning about `contentTransition("textMorph")` on a view that is not a `Text` | On a title-form `Button` the modifier lands on the button | Put it on the `Text` inside a label-form `Button` |
+| `.keyframes doesn't know the curve "easeInEaseOut"` (also a weight or a text alignment) | A misspelled or foreign name, which silently plays or shows the default | Use the name in the message; values that come from a variable or a parameter aren't checked |
+| `regexMatches can't read this pattern and always returns nil` | The pattern uses syntax that Loom doesn't have | The message names the reason and the character; the `stdlib` topic lists what a pattern may contain |
 | A warning about `.frame(...)` followed by `.padding(...)` | Padding on a fixed axis is inside the frame | Use `margin` for space outside |
 | `skipped: <screen> does not compile` | The test or mock file's screen has an error | Fix the error reported under the screen |
 
