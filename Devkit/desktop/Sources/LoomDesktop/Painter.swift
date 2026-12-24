@@ -140,6 +140,8 @@ final class Painter {
     let tabs: TabGroup?
     let rowPins: RowPins?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
+    var hostArea = Area.everywhere
+    private(set) var shownArea = Area.everywhere
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
     var confetti: ((Element, Canvas) -> Void)?
@@ -530,7 +532,7 @@ final class Painter {
             return drawAfresh(e, look, canvas, visible)
         }
         if replay(row, setting, on: canvas) { return }
-        guard row.resumes <= turn, canvas.t.area(e.frame).isInside(visible) else { return drawAfresh(e, look, canvas, visible) }
+        guard row.resumes <= turn, canvas.t.area(e.frame).isInside(visible.shared(hostArea)) else { return drawAfresh(e, look, canvas, visible) }
         record(row, setting, on: canvas) { drawAfresh(e, look, canvas, visible) }
     }
 
@@ -1305,7 +1307,7 @@ final class Painter {
                 let stroke = VectorStroke(LoomStrokeOverride(s), trim: shown?.pathStroke, dashPhase: shown?.dashPhase, lineWidth: shown?.strokeWidth, unit: c.t.magnitude)
                 c.vector(vector, inner, current: palette.ink(foreground(e), "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
             }
-        case .media: asking(e, look, shown: bounds.size) { media(e, c, inner, radii) }
+        case .media: asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible) }
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, look, c, inner)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c, blurred: blurred) }
@@ -1797,10 +1799,11 @@ final class Painter {
         return nil
     }
 
-    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode, tint = palette.ink(e.style.tint)
         if embed != nil { spoil() }
+        shownArea = visible.shared(hostArea)
         if embed?(name, e, c, rect, radii) == true { return }
         guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, useRegistry: true) else {
             return

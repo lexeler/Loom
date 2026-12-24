@@ -1,0 +1,7 @@
+title "Library"
+meta sections = "tabs"
+meta sectionScreens = [["screen": "sections.list", "kind": "Song", "count": 40], ["screen": "sections.list", "kind": "Album", "count": 24], ["screen": "sections.about"]]
+
+state tabs = ["titles": ["Songs", "Albums", "About"], "selected": 0, "label": "Library"]
+
+Spacer()

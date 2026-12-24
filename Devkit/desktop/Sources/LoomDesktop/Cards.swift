@@ -267,6 +267,18 @@ extension Desktop {
         var page: Page?
 
         var screen: Screen { card?.window ?? page?.window ?? document }
+        var documents: [Screen] { page?.documents ?? [document] }
+
+        func holds(_ screen: Screen) -> Bool { documents.contains { $0 === screen } }
+
+        func leave() {
+            screen.makeWay()
+            page?.sections?.leave()
+            for document in documents {
+                document.unfocus()
+                document.reportSteps()
+            }
+        }
     }
 
     private static var popoverPointer: Card.Pointer? {
@@ -276,13 +288,14 @@ extension Desktop {
 
     static var card: Card? { layers.last?.card }
     static var reader: Screen? { (layers.last { $0.card?.hasKeys != false } ?? layers.first)?.document }
+    static func reads(_ document: Screen) -> Bool { layers.last { $0.card?.hasKeys != false }.map { $0.holds(document) } ?? layers.first?.holds(document) == true }
 
     static func screen(under card: Card) -> Screen? {
         layers.firstIndex { $0.card === card }.flatMap { $0 > 0 ? layers[$0 - 1].screen : nil }
     }
 
     fileprivate static func containsAnchorScreen(_ screen: Screen) -> Bool {
-        sequence(first: screen) { $0.enclosing }.contains { source in layers.contains { $0.document === source || $0.page?.window === source } }
+        sequence(first: screen) { $0.enclosing }.contains { source in layers.contains { $0.holds(source) || $0.page?.window === source } }
     }
 
     static func start(with document: Screen) throws -> Screen {
@@ -307,7 +320,7 @@ extension Desktop {
     }
 
     private static func push(_ layer: Layer) {
-        layer.document.hasKeyboard = { [weak document = layer.document] in reader === document }
+        for document in layer.documents { document.hasKeyboard = { [weak document] in document.map(reads) == true } }
         if layer.card == nil { for covered in layers { covered.screen.departures = [] } }
         layers.append(layer)
         screen = layer.screen
@@ -319,7 +332,7 @@ extension Desktop {
         let isPopover = next.meta("presentation")?.asString == "popover"
         let origin = isPopover ? (page(of: opener)?.popoverOpener ?? opener).popoverOrigin : (frame: nil, anchor: nil)
         guard origin.anchor == nil || origin.frame != nil else { return }
-        let kept = isPopover ? layers.firstIndex { $0.document === opener } ?? 0 : 0
+        let kept = isPopover ? layers.firstIndex { $0.holds(opener) } ?? 0 : 0
         if let replaced = layers.dropFirst(kept + 1).first(where: { $0.card?.closesItself == true }) { close(replaced.document, fades: !isPopover) }
         guard let below = screen else { return }
         let layer = try layer(next, over: below, at: origin.frame, anchor: origin.anchor, asPage: asPage)
@@ -339,7 +352,7 @@ extension Desktop {
 
     @discardableResult
     static func close(_ document: Screen, includingPopovers: Bool = true, fades: Bool = true) -> Bool {
-        guard let first = layers.firstIndex(where: { $0.document === document }), first > 0 else { return false }
+        guard let first = layers.firstIndex(where: { $0.holds(document) }), first > 0 else { return false }
         let previous = card, next = first + 1
         let end = includingPopovers ? layers[next...].firstIndex { $0.card?.isModal != false } ?? layers.endIndex : next
         let closed = layers[first..<end]
@@ -353,9 +366,7 @@ extension Desktop {
         }
         if card !== previous, let pointer = popoverPointer { card?.track(pointer) }
         for layer in closed.reversed() {
-            layer.screen.makeWay()
-            layer.document.unfocus()
-            layer.document.reportSteps()
+            layer.leave()
         }
         loom_host_redraw()
         return true
@@ -401,7 +412,7 @@ extension Desktop {
 
     static func holder(of id: String) -> Screen? {
         for layer in layers.reversed() where layer.card?.isModal != false || layer.document.hasElement(id) {
-            return layer.page.flatMap { !layer.document.hasElement(id) && $0.window.hasElement(id) ? $0.window : nil } ?? layer.document
+            return layer.page.flatMap { page in ([layer.document, page.shownSection, page.window].compactMap { $0 }).first { $0.hasElement(id) } } ?? layer.document
         }
         return screen
     }
@@ -427,22 +438,29 @@ extension Desktop {
     }
 
     private static func closeWindow(of document: Screen) -> Bool {
-        guard window !== main, layers.first?.document === document else { return false }
+        guard window !== main, layers.first?.holds(document) == true else { return false }
         window.close()
         return true
     }
 
     private static func open(_ args: [Value], from opener: Screen, showing: (Screen) throws -> Void) -> Bool {
         guard let name = args.first?.asString else { return false }
-        do {
-            guard let options = try opener.options?.sibling(name) else { throw Failure("cannot open \(name): its folder has no such document") }
-            let next = try Screen(options, state: args.count > 1 ? args[1].fields ?? [:] : [:]), needs = next.unmetNeeds
-            guard needs.isEmpty else { throw Failure("\(name) needs \(needs.joined(separator: ", "))") }
-            next.takeTheme(of: opener)
-            try showing(next)
-        } catch {
-            Log.warn("\(error)")
-        }
+        do { try showing(sibling(name, state: args.count > 1 ? args[1].fields ?? [:] : [:], of: opener)) } catch { Log.warn("\(error)") }
         return true
+    }
+
+    private static func sibling(_ name: String, state: [String: Value], of opener: Screen) throws -> Screen {
+        guard let options = try opener.options?.sibling(name) else { throw Failure("cannot open \(name): its folder has no such document") }
+        let next = try Screen(options, state: state), needs = next.unmetNeeds
+        guard needs.isEmpty else { throw Failure("\(name) needs \(needs.joined(separator: ", "))") }
+        next.takeTheme(of: opener)
+        return next
+    }
+
+    static func section(_ name: String, state: [String: Value], of content: Screen) throws -> Screen {
+        let section = try sibling(name, state: state, of: content)
+        serve(section)
+        section.returned = { [weak content] in _ = content.map(accept) }
+        return section
     }
 }

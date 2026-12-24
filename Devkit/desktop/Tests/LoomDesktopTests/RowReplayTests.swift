@@ -57,6 +57,29 @@ final class RowReplayTests: XCTestCase {
         })
     }
 
+    private func slide(reuses: Bool) throws -> (picture: Data, replayed: Int) {
+        let size = CGSize(width: 260, height: 300), list = try Screen(document: LoomCompiler.compile("ScrollView { VStack { for i in range(0, 20) key i { HStack { Text(\"Album \" + i) Spacer() }.padding(10).fillWidth() } } }"), title: "", size: size, state: [:])
+        let screen = try Screen(document: LoomCompiler.compile("state x = 220\nMedia(\"list\").frame(width: 260, height: 300).offset(x: x)"), title: "", size: size, state: [:])
+        screen.embedded = { $0 == "list" ? list : nil }
+        list.painter.reusesRows = reuses
+        var time = 0.0
+        screen.clock.uptime = { time }
+        let picture = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+            guard step < 14 else { return false }
+            time = Double(step + 1) / 60
+            screen.change(0) { $0.set("x", .int(max(0, 200 - step * 20))) }
+            return true
+        }))
+        return (picture, list.painter.replayed)
+    }
+
+    func testRowsOfAListThatSlidesIntoTheWindowAreNotCutOff() throws {
+        let painted = try slide(reuses: false), reused = try slide(reuses: true)
+        XCTAssertEqual(painted.replayed, 0)
+        XCTAssertGreaterThan(reused.replayed, 0)
+        XCTAssertEqual(painted.picture, reused.picture)
+    }
+
     private func feed(_ change: String = "", steps: Int, scale: Float, reuses: Bool) throws -> (picture: Data, replayed: Int) {
         let size = CGSize(width: 260, height: 300), source = source.replacingOccurrences(of: ".padding(4)", with: ".padding(4)" + change)
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": rows(30)])

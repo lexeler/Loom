@@ -169,6 +169,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var draggedChild: Screen?
     private(set) var placement = Affine()
     var keyScreen: (() -> Screen?)?
+    var turnsSection: (() -> Bool)?
     var hasKeyboard = { true }
     var paintsBackground = true
     private let children = ChildScreens()
@@ -494,6 +495,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard let self, let rootScreen, let child = find(name) else { return false }
             self.prepare(child, for: element)
             self.nested[name] = child
+            child.painter.hostArea = self.painter.shownArea
             child.parent = self
             child.hostElement = element
             child.layoutOriginAtPaint = self.window(element).apply(.zero)
@@ -3579,6 +3581,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func takesShortcut(_ name: String, modifiers: UInt32) -> Bool {
+        if name == "tab", modifiers & 30 == 0, painter.hostMenu == nil, turnsSection?() == true { return true }
         if let menu = painter.hostMenu, name.count == 1 {
             if modifiers & 16 != 0, modifiers & 5 == 0 { menu.press(LoomMenuKeyPress(command: name)) }
             loom_host_redraw()
