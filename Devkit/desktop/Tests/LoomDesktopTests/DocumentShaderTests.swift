@@ -231,6 +231,23 @@ final class DocumentShaderTests: XCTestCase {
         XCTAssertEqual([color(90), color(110)], [blue, red])
     }
 
+    func testAnAppDocumentPacksAColorIntoOneArgument() throws {
+        let unpack = "half4(half3(float3(floor(u.args[0].x / 65536.0), floor(fmod(u.args[0].x, 65536.0) / 256.0), fmod(u.args[0].x, 256.0)) / 255.0), 1.0h)"
+        let bytes = try picture("""
+        shader packed \"""
+        LOOM_FILL(packed) { return \(unpack); }
+        \"""
+        shader painted \"""
+        LOOM_COLOR_EFFECT(painted) { return \(unpack); }
+        \"""
+        HStack(spacing: 0) {
+            MetalView("packed", 16728128).frame(width: 40, height: 40)
+            Rect().fill("#0000FF").frame(width: 40, height: 40).colorEffect("painted", 16728128)
+        }
+        """, CGSize(width: 80, height: 40))
+        for x in [20, 60] { XCTAssertEqual(Array(bytes[(40 * 160 + x * 2) * 4..<(40 * 160 + x * 2) * 4 + 4]), [255, 64, 64, 255], "\(x)") }
+    }
+
     func testABlockReplacesTheBuiltInShaderOfItsName() throws {
         let block = "shader gradient \"\"\"\nLOOM_FILL(gradient) { return half4(0.0h, 1.0h, 0.0h, 1.0h); }\n\"\"\"\n"
         let bytes = try picture(block + "MetalView(\"gradient\").frame(width: 100, height: 60)", CGSize(width: 100, height: 60))

@@ -1340,7 +1340,7 @@ pub fn loom_effect_pass(across: f32, down: f32, flags: u32, x: f32, y: f32, w: f
 
 #[ffi_export]
 pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, across: f32, down: f32, starts: c_slice::Ref<'_, f32>, columns: u32) -> bool {
-    let arguments = shader::arguments();
+    let given = shader::arguments();
     stage(|s| {
         let passes = std::mem::take(&mut s.layers.passes);
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
@@ -1348,7 +1348,7 @@ pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, acr
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return false };
         let region = std::mem::replace(&mut s.clips, outer).first().copied().unwrap_or_default();
-        let shade = Kind::new(kind).map(|kind| Shade { kind, time: finite(time), size: [finite(across), finite(down)], arguments, starts: &starts, columns: columns as usize, passes: &passes });
+        let shade = Kind::new(kind).map(|kind| Shade { kind, time: finite(time), size: [finite(across), finite(down)], arguments: if matches!(kind, Kind::Program(_)) { given } else { given.map(|v| v.map(finite)) }, starts: &starts, columns: columns as usize, passes: &passes });
         if let Some(shade) = shade
             && !region.is_empty()
             && paint_layer(s, start, Effect::Shade(shade, rect(x, y, w, h), region))
