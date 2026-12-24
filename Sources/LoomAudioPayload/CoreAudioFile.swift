@@ -49,14 +49,18 @@ struct CoreAudioFile {
         default:
             throw LoomAudioPayloadError.badFormat
         }
-        guard codec.rate == rate, codec.channels == channels else { throw LoomAudioPayloadError.badFormat }
-        var track = try SoundTrack(codec: codec, packets: Self.packets(bytes, table, audio, packetBytes))
+        let packets = try Self.packets(bytes, table, audio, packetBytes)
+        guard codec.coreRate == rate, codec.coreChannels == channels else { throw LoomAudioPayloadError.badFormat }
+        let resolved = codec.resolved(bytes, packets)
+        var track = SoundTrack(codec: resolved, packets: packets)
         bits = SoundBits(bytes, table)
         bits.skip(64)
         let high = bits.read(32), valid = high << 32 | bits.read(32)
         track.skipped = bits.readSigned(32)
-        guard high < 0x7fff_ffff, track.skipped >= 0 else { throw LoomAudioPayloadError.badFormat }
-        track.end = track.skipped + valid
+        let scale = resolved.gapScale
+        guard high < 0x7fff_ffff / scale, track.skipped >= 0 else { throw LoomAudioPayloadError.badFormat }
+        track.skipped *= scale
+        track.end = track.skipped + valid * scale
         content = .track(track)
     }
 

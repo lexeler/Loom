@@ -13,31 +13,82 @@ struct AACConfiguration: Equatable {
     let rateIndex: Int
     let channels: Int
     let layout: [Element]
+    private(set) var hasSBR = false
+    private(set) var hasPS = false
+
+    var outputRate: Int { hasSBR ? rate * 2 : rate }
+    var outputChannels: Int { hasPS ? 2 : channels }
+    var outputFrameLength: Int { hasSBR ? AACDecoder.frameLength * 2 : AACDecoder.frameLength }
 
     init(rateIndex: Int, channels: Int) throws {
         guard Self.rates.indices.contains(rateIndex), (1...2).contains(channels) else { throw LoomAudioPayloadError.badFormat }
         (rate, self.rateIndex, self.channels, layout) = (Self.rates[rateIndex], rateIndex, channels, [])
     }
 
-    init(_ bits: inout SoundBits) throws {
-        guard Self.readKind(&bits) == 2 else { throw LoomAudioPayloadError.badFormat }
+    private static func readRate(_ bits: inout SoundBits) throws -> (rate: Int, index: Int) {
         let index = bits.read(4)
         if index == 15 {
             let rate = bits.read(24)
-            self.rate = rate
-            rateIndex = Self.boundaries.firstIndex { rate >= $0 } ?? 11
-        } else {
-            guard Self.rates.indices.contains(index) else { throw LoomAudioPayloadError.badFormat }
-            (rate, rateIndex) = (Self.rates[index], index)
+            return (rate, boundaries.firstIndex { rate >= $0 } ?? 11)
         }
+        guard rates.indices.contains(index) else { throw LoomAudioPayloadError.badFormat }
+        return (rates[index], index)
+    }
+
+    func extended(hasSBR: Bool, hasPS: Bool) -> AACConfiguration {
+        var copy = self
+        copy.hasSBR = hasSBR
+        copy.hasPS = hasPS && hasSBR
+        return copy
+    }
+
+    init(_ bits: inout SoundBits) throws {
+        var kind = Self.readKind(&bits)
+        let core = try Self.readRate(&bits)
+        (rate, rateIndex) = (core.rate, core.index)
         let count = bits.read(4)
+        var extensionRate = 0
+        if kind == 5 || kind == 29 {
+            hasSBR = true
+            hasPS = kind == 29
+            extensionRate = try Self.readRate(&bits).rate
+            kind = Self.readKind(&bits)
+        }
+        guard kind == 2 else { throw LoomAudioPayloadError.badFormat }
         guard !bits.flag() else { throw LoomAudioPayloadError.badFormat }
         if bits.flag() { bits.skip(14) }
         bits.skip(1)
         layout = count == 0 ? try Self.readLayout(&bits) : []
         channels = count == 0 ? layout.reduce(0) { $0 + ($1.isPair ? 2 : 1) } : count
         guard bits.left >= 0, (1...2).contains(channels) else { throw LoomAudioPayloadError.badFormat }
-        if bits.left >= 17, bits.read(11) == 0x2b7, Self.readKind(&bits) == 5, bits.flag() { throw LoomAudioPayloadError.badFormat }
+        if !hasSBR, bits.left >= 17, bits.peek(11) == 0x2b7 {
+            bits.skip(11)
+            if Self.readKind(&bits) == 5, bits.flag() {
+                hasSBR = true
+                extensionRate = try Self.readRate(&bits).rate
+                if bits.left >= 12, bits.peek(11) == 0x548 {
+                    bits.skip(11)
+                    hasPS = bits.flag()
+                }
+            }
+        }
+        guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
+        if hasSBR {
+            guard HEAACTables.isAvailable, extensionRate == rate * 2, !hasPS || channels == 1 else { throw LoomAudioPayloadError.badFormat }
+        }
+    }
+
+    func resolved(_ bytes: [UInt8], _ packets: [Range<Int>]) -> AACConfiguration {
+        guard HEAACTables.isAvailable, !hasPS else { return self }
+        var decoder = AACDecoder(extended(hasSBR: true, hasPS: channels == 1))
+        var planes = [[Float]](repeating: [], count: 2)
+        for (index, packet) in packets.prefix(32).enumerated() {
+            var bits = SoundBits(bytes, packet)
+            guard (try? decoder.decode(&bits, into: &planes)) != nil else { return self }
+            let isSBR = hasSBR || decoder.sawSBR
+            if decoder.sawPS || (isSBR && channels != 1) || (!isSBR && index >= 3) { break }
+        }
+        return extended(hasSBR: hasSBR || decoder.sawSBR, hasPS: decoder.sawPS)
     }
 
     private static func readKind(_ bits: inout SoundBits) -> Int {
@@ -76,9 +127,16 @@ struct AACDecoder {
     private var block = [SIMD4<Float>](repeating: .zero, count: 512)
     private var frame = [Float](repeating: 0, count: frameLength)
     private var noise: UInt32 = 0x1f2e_3d4c
+    private var sbr: SBRDecoder?
+    private var synthesis: [SBRSynthesis]
+    private(set) var sawSBR = false
+
+    var sawPS: Bool { sbr?.hasParametricStereo ?? false }
 
     init(_ configuration: AACConfiguration) {
         self.configuration = configuration
+        sbr = configuration.hasSBR ? SBRDecoder(rate: configuration.outputRate, channels: configuration.channels) : nil
+        synthesis = [SBRSynthesis](repeating: SBRSynthesis(), count: configuration.hasSBR ? configuration.outputChannels : 0)
         channels = [AACChannel](repeating: AACChannel(), count: configuration.channels)
         spectrum = [SIMD4<Float>](repeating: .zero, count: 256 * configuration.channels)
         overlaps = [SIMD4<Float>](repeating: .zero, count: 512 * configuration.channels)
@@ -86,11 +144,13 @@ struct AACDecoder {
 
     mutating func decode(_ bits: inout SoundBits, into output: inout [[Float]]) throws {
         var filled = Set<Int>()
+        var payload: SoundBits?, isPayloadPair = false, isPair = false
         while true {
             let element = bits.read(3)
             guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
             switch element {
             case 0, 1:
+                isPair = element == 1
                 let first = try place(.init(tag: bits.read(4), isPair: element == 1), after: filled.count)
                 for channel in first...(first + element) {
                     guard channel < channels.count, filled.insert(channel).inserted else { throw LoomAudioPayloadError.badFormat }
@@ -113,11 +173,26 @@ struct AACDecoder {
             case 6:
                 var count = bits.read(4)
                 if count == 15 { count += bits.read(8) - 1 }
-                if count > 0, [13, 14].contains(bits.peek(4)) { throw LoomAudioPayloadError.badFormat }
+                if count > 0, [13, 14].contains(bits.peek(4)) {
+                    guard sbr != nil else { throw LoomAudioPayloadError.badFormat }
+                    payload = bits.limited(count * 8)
+                    isPayloadPair = isPair
+                    sawSBR = true
+                }
                 bits.skip(count * 8)
             case 7:
                 guard filled.count == channels.count else { throw LoomAudioPayloadError.badFormat }
-                for index in channels.indices { render(index, into: &output[index]) }
+                guard var enhancer = sbr else {
+                    for index in channels.indices { render(index, into: &output[index]) }
+                    return
+                }
+                var core = [[Float]](repeating: [], count: channels.count)
+                for index in channels.indices { render(index, into: &core[index]) }
+                try enhancer.read(payload, isPair: isPayloadPair)
+                try enhancer.decode(core, synthesis: &synthesis, output: &output)
+                sbr = enhancer
+                if configuration.hasPS, output.count > 1 { output[1] += output[0].suffix(configuration.outputFrameLength) }
+                if enhancer.hasParametricStereo && !configuration.hasPS { throw LoomAudioPayloadError.badFormat }
                 return
             default:
                 throw LoomAudioPayloadError.badFormat

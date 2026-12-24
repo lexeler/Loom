@@ -10,8 +10,9 @@ extension SoundTrack {
               let entry = try table.first("stsd") else {
             throw LoomAudioPayloadError.badFormat
         }
-        let codec = try Self.codec(bytes, entry)
-        self.init(codec: codec, packets: try Self.packets(bytes, table))
+        let packets = try Self.packets(bytes, table)
+        let codec = try Self.codec(bytes, entry).resolved(bytes, packets)
+        self.init(codec: codec, packets: packets)
         let scale = try clock.word(clock.word(0) >> 24 == 1 ? 20 : 12)
         guard scale > 0 else { throw LoomAudioPayloadError.badFormat }
         let length = try Self.length(table)
@@ -21,7 +22,7 @@ extension SoundTrack {
             let slack = scale / edit.scale + 1, stop = try edit.start + Self.convert(edit.length, edit.scale, scale)
             if edit.length > 0, stop < length - slack { end = try Self.convert(stop, scale, codec.rate) }
         } else if let gaps = try Self.gaps(bytes, movie) {
-            (skipped, end) = (gaps.start, gaps.start + gaps.length)
+            (skipped, end) = (gaps.start * codec.gapScale, (gaps.start + gaps.length) * codec.gapScale)
         }
     }
 

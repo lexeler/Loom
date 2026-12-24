@@ -26,15 +26,35 @@ struct SoundTrack {
 
         var rate: Int {
             switch self {
-            case .aac(let configuration): configuration.rate
+            case .aac(let configuration): configuration.outputRate
             case .alac(let decoder): decoder.rate
             case .mp3(let header, _): header.rate
             }
         }
 
+        var coreRate: Int {
+            guard case .aac(let configuration) = self else { return rate }
+            return configuration.rate
+        }
+
+        var coreChannels: Int {
+            guard case .aac(let configuration) = self else { return channels }
+            return configuration.channels
+        }
+
+        var gapScale: Int {
+            guard case .aac(let configuration) = self, configuration.hasSBR else { return 1 }
+            return 2
+        }
+
+        func resolved(_ bytes: [UInt8], _ packets: [Range<Int>]) -> Codec {
+            guard case .aac(let configuration) = self else { return self }
+            return .aac(configuration.resolved(bytes, packets))
+        }
+
         var channels: Int {
             switch self {
-            case .aac(let configuration): configuration.channels
+            case .aac(let configuration): configuration.outputChannels
             case .alac(let decoder): decoder.channels
             case .mp3(_, let channels): channels
             }
@@ -72,7 +92,7 @@ struct SoundTrack {
         }
         switch codec {
         case .aac(let configuration):
-            reserve(AACDecoder.frameLength)
+            reserve(configuration.outputFrameLength)
             var decoder = AACDecoder(configuration)
             for packet in packets {
                 var bits = SoundBits(bytes, packet)
@@ -131,7 +151,7 @@ extension SoundTrack {
             offset += length
         }
         guard let configuration else { throw LoomAudioPayloadError.badFormat }
-        self.init(codec: .aac(configuration), packets: packets)
+        self.init(codec: Codec.aac(configuration).resolved(bytes, packets), packets: packets)
     }
 
     static func aac(descriptor bytes: [UInt8], _ range: Range<Int>) throws -> Codec {

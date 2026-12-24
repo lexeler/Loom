@@ -1,6 +1,6 @@
 struct SoundBits {
     private let bytes: [UInt8]
-    private let end: Int
+    private var end: Int
     private var position: Int
 
     var left: Int { end &- position }
@@ -29,8 +29,9 @@ struct SoundBits {
     @inline(never)
     private func lastWindow() -> UInt64 {
         guard left > 0 else { return 0 }
-        let rest = bytes[(position / 8)..<min(position / 8 + 8, end / 8)]
-        return rest.reduce(0) { $0 << 8 | UInt64($1) } << UInt64(64 - rest.count * 8 + position % 8)
+        let rest = bytes[(position / 8)..<min(position / 8 + 8, (end + 7) / 8)]
+        let word = rest.reduce(0) { $0 << 8 | UInt64($1) } << UInt64(64 - rest.count * 8 + position % 8)
+        return end & 7 == 0 ? word : word & (UInt64.max << UInt64(truncatingIfNeeded: 64 - min(left, 64)))
     }
 
     @inline(__always)
@@ -59,4 +60,10 @@ struct SoundBits {
     mutating func flag() -> Bool { read(1) == 1 }
 
     mutating func align() { skip(left & 7) }
+
+    func limited(_ count: Int) -> SoundBits {
+        var copy = self
+        copy.end = min(end, position &+ max(count, 0))
+        return copy
+    }
 }
