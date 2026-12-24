@@ -301,13 +301,21 @@ final class RasterLane3D {
         for y in rows(t, top: top, bottom: bottom) {
             let (from, to, base) = span(t, y), first = from.min(), last = to.max(), yOffset = (y - top) * frame.width
             guard first <= last else { continue }
-            let origin = t.weight + t.weightY * Float(y - Int(t.minY))
-            for x in first...last {
-                let i = yOffset + Int(x), across = Float(x - t.minX)
-                let z = base + t.depth.y * across, before = depth[i], at = SIMD4(repeating: x)
-                let closer = (z .< before) .& (at .>= from) .& (at .<= to)
-                if any(closer), cutout.covers(origin + t.weightX * across, t, frame) {
-                    depth[i] = before.replacing(with: z, where: closer)
+            let origin = RasterQuad3D(F4(t.weight + t.weightY * Float(y - Int(t.minY)), 0)), step = RasterQuad3D(F4(t.weightX, 0))
+            @inline(__always)
+            func reach(_ x: Int32, _ before: SIMD4<Float>) -> (z: SIMD4<Float>, closer: SIMDMask<SIMD4<Int32>>) {
+                let z = base + t.depth.y * Float(x - t.minX), at = SIMD4(repeating: x)
+                return (z, (z .< before) .& (at .>= from) .& (at .<= to))
+            }
+            for start in stride(from: first, through: last, by: 4) {
+                var open = SIMDMask<SIMD4<Int32>>(repeating: false)
+                let end = min(start + 3, last), steps = SIMD4<Float>(0, 1, 2, 3) + Float(start - t.minX)
+                for x in start...end { open[Int(x - start)] = any(reach(x, depth[yOffset + Int(x)]).closer) }
+                guard any(open) else { continue }
+                open = cutout.covers(origin + step * steps, t, frame, seen: open)
+                for x in start...end where open[Int(x - start)] {
+                    let i = yOffset + Int(x), (z, closer) = reach(x, depth[i])
+                    depth[i] = depth[i].replacing(with: z, where: closer)
                     owner[i] = owner[i].replacing(with: mark, where: closer)
                 }
             }
