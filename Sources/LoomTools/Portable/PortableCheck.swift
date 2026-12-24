@@ -82,7 +82,7 @@ public enum LoomPortableCheck {
     }
 
     public static func resolveScreen(_ value: String, root: URL?, currentDirectory: URL) throws -> URL {
-        let path = URL(fileURLWithPath: value, relativeTo: currentDirectory).standardizedFileURL
+        let path = URL(fileURLWithPath: value, relativeTo: currentDirectory).standardizedFile
         if FileManager.default.fileExists(atPath: path.path) { return path }
         if let root, let file = repositoryScreens(root: root)[value] { return file }
         throw LoomToolError("screen or path not found: \(value)")
@@ -243,7 +243,7 @@ public enum LoomPortableCheck {
     ) throws -> Document {
         let text = try source ?? String(contentsOf: file, encoding: .utf8)
         let folder = file.deletingLastPathComponent()
-        let resolvedFolder = folder.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedFolder = folder.resolvedFile
         let document = try LoomCompiler.compile(
             text,
             prelude: prelude,
@@ -321,13 +321,13 @@ public enum LoomPortableCheck {
                     let registry = try fixtureRegistry(for: screen, base: baseRegistry)
                     let doc: Document
                     do {
-                        if let previousScreen, previousScreen.url == screen.standardizedFileURL {
+                        if let previousScreen, previousScreen.url == screen.standardizedFile {
                             doc = previousScreen.document
                         } else {
                             doc = try compileScreen(screen, registry: registry)
                         }
                     } catch let error as CompileError {
-                        if files.contains(where: { $0.standardizedFileURL.path == screen.standardizedFileURL.path }) {
+                        if files.contains(where: { $0.standardizedFile.path == screen.standardizedFile.path }) {
                             skipped += 1
                             issues.append(LoomCheckIssue(file: file.path, severity: "skipped", message: "skipped: \(screen.lastPathComponent) does not compile"))
                         } else {
@@ -355,7 +355,7 @@ public enum LoomPortableCheck {
                         let doc = try compileScreen(file, registry: registry, localizationReferences: strings.isEmpty ? nil : checkLocalization) { warning in
                             issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
                         }
-                        previousScreen = (file.standardizedFileURL, doc)
+                        previousScreen = (file.standardizedFile, doc)
                         nodes += doc.nodes.count
                     } catch let error as CompileError where error.isViewlessModule {}
                 }

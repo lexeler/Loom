@@ -1,6 +1,6 @@
 import CLoomHost
 import Foundation
-import LoomCompiler
+@_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
 #if os(Linux) || os(Windows)
@@ -248,7 +248,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     static func load(_ options: Options, prelude: Prelude, cache: Cache?) throws -> Document {
         guard let url = options.screen else { throw Failure(Options.usage) }
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let path = LoomScreenBuild.sourceFile(url).path
         do {
             return try compile(url, prelude: prelude, cache: cache)
         } catch let error as CompileError {
@@ -260,7 +260,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     static func compile(_ url: URL, prelude: Prelude, source text: String? = nil, registry: LoomLibraries? = nil, cache: Cache? = nil) throws -> Document {
         let source = try text ?? String(contentsOf: url, encoding: .utf8)
-        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        let file = LoomScreenBuild.sourceFile(url)
         let folder = file.deletingLastPathComponent()
         let libraries = registry ?? prelude.libraries
         let svg = LoomSVG.fileResolver(base: folder)

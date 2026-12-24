@@ -21,7 +21,7 @@ enum LoomPortableJSON {
         guard bytes.count <= limit else { throw LoomToolError("File exceeds its size limit") }
         return bytes
         #else
-        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let resolved = url.resolvedFile
         let info = try resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard info.isRegularFile == true, let size = info.fileSize, size > 0, size <= limit else {
             throw LoomToolError("Invalid file size or type")

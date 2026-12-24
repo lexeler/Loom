@@ -1,4 +1,5 @@
 import Foundation
+@_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 #if os(Linux) || os(Windows)
 import protocol LoomUI.LoomModelAssetSource
@@ -118,7 +119,7 @@ struct Options {
     let home: Bool
 
     private static func start() -> URL? {
-        guard var base = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() else { return nil }
+        guard var base = Bundle.main.executableURL.map({ LoomScreenBuild.sourceFile($0).deletingLastPathComponent() }) else { return nil }
         while base.pathComponents.count > 1 {
             let page = base.appendingPathComponent("demo/home.loom")
             if FileManager.default.fileExists(atPath: page.path) { return page }

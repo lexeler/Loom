@@ -36,20 +36,22 @@ public enum LoomScreenBuild {
     }
 
     public static func moduleFile(_ path: String, importedBy importer: String?, root: URL) -> URL {
-        let folder = importer.map { URL(fileURLWithPath: $0).standardizedFileURL.deletingLastPathComponent() } ?? root
-        return folder.appendingPathComponent(path).standardizedFileURL
+        let folder = importer.map { URL(fileURLWithPath: $0).standardizedFile.deletingLastPathComponent() } ?? root
+        return folder.appendingPathComponent(path).standardizedFile
     }
 
+    @_spi(LoomDesktop) public static func sourceFile(_ url: URL, followingLinks: Bool = true) -> URL { followingLinks ? url.resolvedFile : url.standardizedFile }
+
     public static func moduleFiles(root: URL) -> LoomModuleResolver {
-        let root = root.standardizedFileURL.resolvingSymlinksInPath()
+        let root = root.resolvedFile
         let components = root.pathComponents
         func contains(_ file: URL) -> Bool {
             let path = file.pathComponents
             return path.count > components.count && path.starts(with: components)
         }
         return { path, importer in
-            if let importer, !contains(URL(fileURLWithPath: importer).standardizedFileURL) { throw Failure(description: "module importer leaves the source directory") }
-            let file = moduleFile(path, importedBy: importer, root: root).resolvingSymlinksInPath()
+            if let importer, !contains(URL(fileURLWithPath: importer).standardizedFile) { throw Failure(description: "module importer leaves the source directory") }
+            let file = moduleFile(path, importedBy: importer, root: root).resolvedFile
             guard contains(file) else { throw Failure(description: "module path leaves the source directory") }
             let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             guard info.isRegularFile == true, let size = info.fileSize, size <= 1_048_576 else {
@@ -77,7 +79,7 @@ public enum LoomScreenBuild {
     }
 
     public static func identity(tool: URL, prelude: String?) -> String {
-        let path = tool.standardizedFileURL.resolvingSymlinksInPath().path
+        let path = tool.resolvedFile.path
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
         let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -96,7 +98,7 @@ public enum LoomScreenBuild {
         } catch {
             throw Failure(description: "\(file.path): error: \(error.localizedDescription)")
         }
-        let input = file.standardizedFileURL.resolvingSymlinksInPath()
+        let input = file.resolvedFile
         let base = input.deletingLastPathComponent()
         let files = moduleFiles(root: moduleRoot(from: base))
         let svg = LoomSVG.fileResolver(base: base)
@@ -226,8 +228,8 @@ public enum LoomScreenBuild {
             let equal: (String, String) -> Bool = { $0.utf8.elementsEqual($1.utf8) }
             return a.starts(with: b, by: equal) || b.starts(with: a, by: equal)
         }
-        let folder = source.resolvingSymlinksInPath(), target = destination.resolvingSymlinksInPath()
-        if overlaps(source.standardizedFileURL, destination.standardizedFileURL) || overlaps(folder, target) { return true }
+        let folder = source.linkedFile, target = destination.linkedFile
+        if overlaps(source.standardizedFile, destination.standardizedFile) || overlaps(folder, target) { return true }
         var existing = target
         var isDirectory: ObjCBool = false
         while !manager.fileExists(atPath: existing.path, isDirectory: &isDirectory) {
@@ -288,7 +290,7 @@ public enum LoomScreenBuild {
             let recordURL = cache.appendingPathComponent(id + ".inputs", isDirectory: false)
             let binaryURL = cache.appendingPathComponent(id + ".loomb", isDirectory: false)
             if let data = try? Data(contentsOf: recordURL), let record = try? JSONDecoder().decode(Record.self, from: data),
-               record.inputs.first?.path == file.standardizedFileURL.resolvingSymlinksInPath().path,
+               record.inputs.first?.path == file.resolvedFile.path,
                validator.matches(record) {
                 if record.module { continue }
                 if let binary = try? Data(contentsOf: binaryURL) {

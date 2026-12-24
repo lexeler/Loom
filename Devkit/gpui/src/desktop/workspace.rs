@@ -173,6 +173,16 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_not_opened_as_a_folder() {
+        let plain = file("plain.txt");
+        let (send, shown) = mpsc::channel();
+        let folder = plain.clone();
+        assert!(worker(move || send.send(loom_win32_shell::reveal(&folder, &[])).unwrap()));
+        assert!(!shown.recv().unwrap());
+        fs::remove_file(plain).unwrap();
+    }
+
+    #[test]
     fn missing_files_do_not_open() {
         assert!(!open_file(r"C:\loom-missing\file.txt"));
     }

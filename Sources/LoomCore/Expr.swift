@@ -1538,6 +1538,19 @@ public enum VM {
         return String(decoding: out, as: UTF8.self)
     }
 
+    private static func sortedByCase(_ list: [Value], _ site: LoomFieldSite) -> [Value] {
+        var size = 0
+        for case let .string(text) in list {
+            size += text.utf8.count
+            guard size <= stringLimit else { return list.sorted { sortOrder(field($0, site), field($1, site)) < 0 } }
+        }
+        let keys = list.map { value -> Value in
+            guard case .string = value else { return field(value, site) }
+            return site.name == "upper" ? LoomText.upper(value) : LoomText.lower(value)
+        }
+        return list.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }.map { list[$0] }
+    }
+
     private static func precedesASCII(_ lhs: String, _ rhs: String, upper: Bool) -> Bool {
         func converted(_ byte: UInt8) -> UInt8 {
             if upper { return byte >= 97 && byte <= 122 ? byte - 32 : byte }
@@ -1764,7 +1777,7 @@ public enum VM {
                         return precedesASCII(lhs, rhs, upper: upper)
                     })
                 }
-                return .list(l.sorted { sortOrder(field($0, site), field($1, site)) < 0 })
+                return .list(sortedByCase(l, site))
             }
             let keys = l.map { field($0, site) }
             let order = LoomSortKeys.order(of: keys) ?? l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }

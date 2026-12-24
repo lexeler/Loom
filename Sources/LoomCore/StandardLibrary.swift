@@ -463,13 +463,12 @@ extension VM {
             if LoomText.isPlain(needle), LoomText.isPlain(bytes) {
                 return LoomText.find(bytes, needle, from: start) ?? -1
             }
-            if start == 0, LoomText.hasOneSpelling(needle) {
-                guard let offset = LoomText.find(bytes, needle) else { return -1 }
-                if LoomText.isBoundary(bytes, before: offset), LoomText.isBoundary(bytes, after: offset + needle.count) {
-                    let at = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
-                    if LoomText.wholeMatch(in: text, at: at, length: needle.count) {
-                        return text.distance(from: text.startIndex, to: at)
-                    }
+            let offset = start == 0 ? LoomText.find(bytes, needle) : nil
+            if start == 0, LoomText.hasOneSpelling(needle) || LoomText.areComposed(part, text, before: offset) {
+                guard let offset else { return -1 }
+                let at = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
+                if LoomText.wholeMatch(in: text, at: at, length: needle.count) {
+                    return text.distance(from: text.startIndex, to: at)
                 }
             }
         } else {

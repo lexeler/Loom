@@ -39,6 +39,7 @@ final class FileDialogTests: XCTestCase {
     func testSave() {
         check("save", ["Отчёт 2.txt"], save("Отчёт 2"), act: { Self.accept($0) })
         check("save-variable", ["_TEMP_.txt"], save("%TEMP%"), act: { Self.accept($0) })
+        check("save-percent", ["100% paid.txt"], save("100% paid"), act: { Self.accept($0) })
         check("replace", ["cancelled"], save("a b"), act: { dialog in
             Self.accept(dialog)
             XCTAssertTrue(Self.wait { !IsWindowEnabled(dialog) }, "no question about replacing the file")

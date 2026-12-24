@@ -29,6 +29,8 @@ mod encoders;
 mod badge;
 mod blur;
 mod field;
+#[cfg(any(target_os = "windows", test))]
+mod file_name;
 #[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]

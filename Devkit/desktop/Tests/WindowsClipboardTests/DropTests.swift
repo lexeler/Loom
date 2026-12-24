@@ -55,14 +55,17 @@ final class DropTests: XCTestCase {
 
     func testUNCDropPreservesCombiningMarksAtComponentStarts() throws {
         let cases = [
-            (#"\\host\share\two.txt"#, "file://host/share/two.txt"),
-            ("\\\\host\\\u{0301}share", "file://host/%CC%81share"),
-            ("\\\\host\\\u{0301}share\\\u{0308}e\u{0301}.txt", "file://host/%CC%81share/%CC%88e%CC%81.txt"),
+            (#"\\host\share\two.txt"#, "host/share/two.txt"),
+            ("\\\\host\\\u{0301}share", "host/%CC%81share"),
+            ("\\\\host\\\u{0301}share\\\u{0308}e\u{0301}.txt", "host/%CC%81share/%CC%88e%CC%81.txt"),
         ]
-        for (path, expectedURL) in cases {
-            XCTAssertEqual(WindowsFormat.fileURL(path)?.absoluteString, expectedURL)
-            let url = try XCTUnwrap(URL(string: expectedURL))
-            XCTAssertEqual(WindowsFormat.path(url).map { Array($0.utf16) }, Array(path.utf16))
+        for (path, address) in cases {
+            let url = try XCTUnwrap(WindowsFormat.fileURL(path))
+            XCTAssertEqual(url.absoluteString, "file:////" + address)
+            XCTAssertEqual(Array(url.path.utf16), Array(path.replacingOccurrences(of: "\\", with: "/", options: .literal).utf16))
+            for url in [url, try XCTUnwrap(URL(string: "file://" + address))] {
+                XCTAssertEqual(WindowsFormat.path(url).map { Array($0.utf16) }, Array(path.utf16))
+            }
         }
 
         let board = Clipboard(FakeOwner())
@@ -70,6 +73,20 @@ final class DropTests: XCTestCase {
         XCTAssertTrue(board.copyPaths(paths))
         XCTAssertEqual(board.paths?.map { Array($0.utf16) }, paths.map { Array($0.utf16) })
     }
+
+    #if os(Windows)
+    func testADroppedFileOfAShareCanBeRead() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString) #1 東京.txt")
+        try Data("from the share".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let local = file.path.replacingOccurrences(of: "/", with: "\\")
+        let board = Clipboard(FakeOwner())
+        XCTAssertTrue(board.copyPaths([#"\\localhost\"# + local.prefix(1) + "$" + local.dropFirst(2)]))
+        let url = try XCTUnwrap(board.paths?.first.flatMap(WindowsFormat.fileURL))
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "//localhost/C$"), "the drives of this computer are not shared")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "from the share")
+    }
+    #endif
 
     func testLocalFileURLRoundTripPreservesLeadingCombiningMark() throws {
         let path = "C:\\\u{0301}file"

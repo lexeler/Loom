@@ -394,77 +394,70 @@ public enum ChartMath {
         maxBuckets: Int,
         stepInterval: Double
     ) -> [ChartBarBucket] {
+        guard !series.isEmpty else { return [] }
+        let weights = series.indices.map { $0 < weights.count ? weights[$0] : 1 }
+        return barSlots(x: x, series: series, weights: weights, window: window, maxBuckets: maxBuckets, stepInterval: stepInterval).map { slot in
+            let values = series.indices.map { weights[$0] > 0.001 ? Swift.max(0, series[$0].values[slot.index]) * weights[$0] : 0 }
+            return ChartBarBucket(x: slot.x, width: slot.width, index: slot.index, values: values)
+        }
+    }
+
+    struct BarSlot {
+        let index: Int
+        let x: Double
+        let width: Double
+    }
+
+    static func barSlots(
+        x: [Double], series: [ChartSeries], weights: [Double], window: Range<Int>, maxBuckets: Int, stepInterval: Double
+    ) -> [BarSlot] {
         let lo = Swift.max(0, window.lowerBound)
         let hi = Swift.min(x.count, window.upperBound)
+        guard lo < hi, !series.isEmpty else { return [] }
         let count = hi - lo
-        guard count > 0, !series.isEmpty else { return [] }
         let buckets = Swift.max(8, maxBuckets)
-        let sCount = series.count
-
         if count <= buckets {
-            var out: [ChartBarBucket] = []
-            out.reserveCapacity(count)
-            var i = lo
-            while i < hi {
-                var vals = [Double](repeating: 0, count: sCount)
-                for s in 0..<sCount {
-                    let w = s < weights.count ? weights[s] : 1
-                    vals[s] = w > 0.001 ? Swift.max(0, series[s].values[i]) * w : 0
-                }
-                let bw: Double
-                if i > 0 {
-                    bw = Swift.max(1e-9, x[i] - x[i - 1])
-                } else if i + 1 < x.count {
-                    bw = Swift.max(1e-9, x[i + 1] - x[i])
-                } else {
-                    bw = stepInterval
-                }
-                out.append(ChartBarBucket(x: x[i], width: bw, index: i, values: vals))
-                i += 1
+            return (lo..<hi).map { i in
+                let interval = i > 0 ? x[i] - x[i - 1] : i + 1 < x.count ? x[i + 1] - x[i] : nil
+                return BarSlot(index: i, x: x[i], width: interval.map { Swift.max(1e-9, $0) } ?? stepInterval)
             }
-            return out
         }
-
-        var out: [ChartBarBucket] = []
-        out.reserveCapacity(buckets)
+        let totals = weightedTotals(series: series, weights: weights, window: lo..<hi)
+        var slots: [BarSlot] = []
+        slots.reserveCapacity(buckets)
         let stride = Double(count) / Double(buckets)
-        var sums = [Double](repeating: 0, count: Swift.min(256, Int(stride.rounded(.up)) + 1))
         for b in 0..<buckets {
             let bLo = lo + Int(Double(b) * stride)
             let bHi = b == buckets - 1 ? hi : lo + Int(Double(b + 1) * stride)
             guard bLo < bHi else { continue }
-            var bestIdx = bLo
-            var bestSum = -1.0
-            var i = bLo
-            while i < bHi {
-                let length = Swift.min(bHi - i, sums.count)
-                for s in 0..<sCount {
-                    let weight = s < weights.count ? weights[s] : 1
-                    guard weight > 0.001 else { continue }
-                    let values = series[s].values
-                    for offset in 0..<length {
-                        sums[offset] += Swift.max(0, values[i + offset]) * weight
-                    }
+            var bestIndex = bLo
+            var bestTotal = -1.0
+            for i in bLo..<bHi {
+                let total = totals[i - lo]
+                if total > bestTotal {
+                    bestTotal = total
+                    bestIndex = i
                 }
-                for offset in 0..<length {
-                    if sums[offset] > bestSum {
-                        bestSum = sums[offset]
-                        bestIdx = i + offset
-                    }
-                    sums[offset] = 0
-                }
-                i += length
             }
-            var vals = [Double](repeating: 0, count: sCount)
-            for s in 0..<sCount {
-                let w = s < weights.count ? weights[s] : 1
-                vals[s] = w > 0.001 ? Swift.max(0, series[s].values[bestIdx]) * w : 0
-            }
-            let rightX = x[bHi - 1]
-            let leftX = bLo > 0 ? x[bLo - 1] : (x[bLo] - stepInterval)
-            out.append(ChartBarBucket(x: rightX, width: Swift.max(1e-9, rightX - leftX), index: bestIdx, values: vals))
+            let right = x[bHi - 1]
+            let left = bLo > 0 ? x[bLo - 1] : (x[bLo] - stepInterval)
+            slots.append(BarSlot(index: bestIndex, x: right, width: Swift.max(1e-9, right - left)))
         }
-        return out
+        return slots
+    }
+
+    private static func weightedTotals(series: [ChartSeries], weights: [Double], window: Range<Int>) -> [Double] {
+        var totals = [Double](repeating: 0, count: window.count)
+        for s in series.indices {
+            let weight = s < weights.count ? weights[s] : 1
+            guard weight > 0.001 else { continue }
+            add(series[s].values[window], weight: weight, to: &totals)
+        }
+        return totals
+    }
+
+    private static func add(_ values: ArraySlice<Double>, weight: Double, to totals: inout [Double]) {
+        for (i, value) in zip(0..<totals.count, values) { totals[i] += Swift.max(0, value) * weight }
     }
 
     public static func decimateStacked(
@@ -479,38 +472,34 @@ public enum ChartMath {
         let hi = Swift.min(x.count, window.upperBound)
         guard lo < hi, !series.isEmpty else { return ([], []) }
         let buckets = Swift.max(16, maxBuckets)
-        let sCount = series.count
         let indices = stackedSampleIndices(series: series, weights: weights, window: lo..<hi, budget: buckets, normalized: normalized)
         let sampleCount = indices.count
         let xs = indices.map { x[$0] }
-        var scale = [Double]()
+        func rise(_ s: Int) -> [Double]? {
+            let weight = s < weights.count ? weights[s] : 1
+            guard weight > 0.001 else { return nil }
+            let values = series[s].values
+            return indices.map { Swift.max(0, values[$0]) * weight }
+        }
+        let rises = series.indices.map(rise)
+        var scale = [Double](repeating: 0, count: normalized ? sampleCount : 0)
         if normalized {
-            scale = [Double](repeating: 0, count: sampleCount)
-            for s in 0..<sCount {
-                let w = s < weights.count ? weights[s] : 1
-                guard w > 0.001 else { continue }
-                let values = series[s].values
-                for (col, i) in indices.enumerated() {
-                    scale[col] += Swift.max(0, values[i]) * w
-                }
+            for rise in rises {
+                guard let rise else { continue }
+                for col in 0..<sampleCount { scale[col] += rise[col] }
             }
-            for col in scale.indices {
-                scale[col] = scale[col] > 0 ? 100 / scale[col] : 0
-            }
+            for col in 0..<sampleCount { scale[col] = scale[col] > 0 ? 100 / scale[col] : 0 }
         }
 
-        var bands = [[Double]]()
-        bands.reserveCapacity(sCount)
         var heights = [Double](repeating: 0, count: sampleCount)
-        for s in 0..<sCount {
-            let w = s < weights.count ? weights[s] : 1
-            if w > 0.001 {
-                let values = series[s].values
-                for (col, i) in indices.enumerated() {
-                    heights[col] += Swift.max(0, values[i]) * w * (normalized ? scale[col] : 1)
-                }
+        let bands = rises.map { rise -> [Double] in
+            guard let rise else { return heights }
+            if normalized {
+                for col in 0..<sampleCount { heights[col] += rise[col] * scale[col] }
+            } else {
+                for col in 0..<sampleCount { heights[col] += rise[col] }
             }
-            bands.append(heights)
+            return heights
         }
         return (xs, bands)
     }
@@ -549,6 +538,7 @@ public enum ChartMath {
         indices.reserveCapacity(budget)
         var heights = [Double](repeating: 0, count: active.count)
         var extrema = [StackExtrema](repeating: StackExtrema(), count: active.count)
+        let totals = normalized ? [] : weightedTotals(series: series, weights: weights, window: window)
         var start = window.lowerBound + 1
         for pair in 0..<pairs {
             let end = start + width + (pair < remainder ? 1 : 0)
@@ -558,17 +548,24 @@ public enum ChartMath {
                 start = end
                 continue
             }
+            if !normalized {
+                var top = StackExtrema()
+                for i in start..<end { top.include(totals[i - window.lowerBound], at: i) }
+                if top.high > top.low {
+                    appendExtrema(top.firstLow, top.firstHigh, into: &indices)
+                    start = end
+                    continue
+                }
+            }
             for s in active.indices { extrema[s] = StackExtrema() }
             for i in start..<end {
                 var total = 0.0
-                for s in active.indices {
+                for s in 0..<heights.count {
                     total += Swift.max(0, active[s].values[i]) * active[s].weight
                     heights[s] = total
                 }
-                for s in active.indices {
-                    let height = normalized ? (total > 0 ? heights[s] / total : 0) : heights[s]
-                    extrema[s].include(height, at: i)
-                }
+                let isShare = normalized && total > 0
+                for s in 0..<heights.count { extrema[s].include(isShare ? heights[s] / total : normalized ? 0 : heights[s], at: i) }
             }
             var envelope = extrema[active.count - 1]
             if normalized || envelope.high == envelope.low {

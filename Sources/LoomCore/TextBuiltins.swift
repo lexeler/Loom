@@ -273,21 +273,26 @@ public enum LoomText {
                 if wholeMatch(in: text, at: at, length: needle.count) { return true }
             }
         }
-        #if (os(Linux) || os(Windows)) && compiler(>=6.3)
-        if let isFound = containsBytes(text, part) { return isFound }
-        #endif
+        if #available(macOS 26, *), let isFound = containsBytes(text, part) { return isFound }
         return firstMatch(of: part, in: text) != nil
     }
 
-    #if (os(Linux) || os(Windows)) && compiler(>=6.3)
+    @available(macOS 26, *)
     private static func containsBytes(_ text: String, _ part: String) -> Bool? {
-        var query = part.utf8Span, input = text.utf8Span
-        guard let at = find(input.span, query.span) else {
-            return query.checkForNFC(quickCheck: true) && input.checkForNFC(quickCheck: true) ? false : nil
-        }
-        return wholeMatch(in: text, at: text.utf8.index(text.startIndex, offsetBy: at), length: query.count) ? true : nil
+        guard let at = find(text.utf8.span, part.utf8.span) else { return areComposed(part, text) ? false : nil }
+        return wholeMatch(in: text, at: text.utf8.index(text.startIndex, offsetBy: at), length: part.utf8.count) ? true : nil
     }
-    #endif
+
+    @available(macOS 26, *)
+    static func areComposed(_ part: String, _ text: String, before end: Int? = nil) -> Bool {
+        #if compiler(>=6.3)
+        let start = end.flatMap { String(text.utf8.prefix($0)) } ?? text
+        var query = part.utf8Span, input = start.utf8Span
+        return query.checkForNFC(quickCheck: true) && input.checkForNFC(quickCheck: true)
+        #else
+        return false
+        #endif
+    }
 
     static func firstMatch(of part: String, in text: String) -> Range<String.Index>? {
         #if os(Linux) || os(Windows)
