@@ -24,18 +24,25 @@ struct MP3Codebook {
     }
 
     func read(_ bits: inout SoundBits) -> Int {
-        var entry = quick[bits.peek(Self.quickBits)]
-        if entry == 0 {
-            let window = bits.peek(Self.longest)
-            var low = 0, high = starts.count
-            while high - low > 1 {
-                let middle = (low + high) / 2
-                if starts[middle] <= window { low = middle } else { high = middle }
-            }
-            entry = entries[low]
-        }
+        let entry = entry(bits.window)
         bits.skip(Int(entry & 31))
         return Int(entry >> 5)
+    }
+
+    @inline(__always)
+    func entry(_ window: UInt64) -> UInt16 {
+        let entry = quick[SoundBits.top(window, Self.quickBits)]
+        return entry != 0 ? entry : longEntry(SoundBits.top(window, Self.longest))
+    }
+
+    @inline(never)
+    private func longEntry(_ code: Int) -> UInt16 {
+        var low = 0, high = starts.count
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if starts[middle] <= code { low = middle } else { high = middle }
+        }
+        return entries[low]
     }
 
     static let quads = MP3Codebook(

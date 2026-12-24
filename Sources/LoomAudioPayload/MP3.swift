@@ -98,22 +98,71 @@ struct MP3Decoder {
         var synthesis = MP3Synthesis()
         var factors = [Int](repeating: 0, count: 39)
         var limits = [Int](repeating: 0, count: 39)
-        var values = [Int](repeating: 0, count: 576)
         var spectrum = [Float](repeating: 0, count: 576)
         var used = 0
         private var lines = [MP3Synthesis.Lines](repeating: .zero, count: 36)
         private var sound = [Float](repeating: 0, count: 576)
 
-        mutating func scale(_ layout: [MP3Bands.Band], _ granule: MP3Granule, isRaised: Bool) {
+        mutating func read(_ granule: MP3Granule, _ end: Int, _ bits: inout SoundBits) {
             let powers = MP3Decoder.powers
-            for line in 0..<576 { spectrum[line] = 0 }
+            var line = 0
+            for region in 0..<3 {
+                let stop = min(region < 2 ? granule.ends[region] : 576, granule.pairs * 2), name = granule.books[region]
+                let place = name < 16 ? MP3Decoder.bookPlaces[name] : name < 24 ? 13 : 14, extra = name < 16 ? 0 : MP3Decoder.extraBits[name - 16]
+                guard place >= 0 else {
+                    while line < stop {
+                        spectrum[line] = 0
+                        line += 1
+                    }
+                    continue
+                }
+                let book = MP3Codebook.pairs[place]
+                while line < stop, bits.left > end {
+                    let window = bits.window, entry = book.entry(window), length = Int(entry & 31)
+                    var first = Int(entry >> 9), second = Int(entry >> 5 & 15), signs = window &<< UInt64(length)
+                    if extra > 0, first == 15 || second == 15 {
+                        bits.skip(length)
+                        if first == 15 { first += bits.read(extra) }
+                        let isFirstNegative = first != 0 && bits.flag()
+                        if second == 15 { second += bits.read(extra) }
+                        let isSecondNegative = second != 0 && bits.flag()
+                        (spectrum[line], spectrum[line + 1]) = (isFirstNegative ? -powers[first] : powers[first], isSecondNegative ? -powers[second] : powers[second])
+                    } else {
+                        let isFirst: UInt64 = first == 0 ? 0 : 1, isSecond: UInt64 = second == 0 ? 0 : 1
+                        spectrum[line] = Self.signed(powers[first], signs &>> 63 & isFirst)
+                        signs = signs &<< isFirst
+                        spectrum[line + 1] = Self.signed(powers[second], signs &>> 63 & isSecond)
+                        bits.skip(length &+ Int(isFirst &+ isSecond))
+                    }
+                    line += 2
+                }
+            }
+            while line <= 572, bits.left > end {
+                let symbol = granule.quads == 1 ? 15 - bits.read(4) : MP3Codebook.quads.read(&bits)
+                for place in 0..<4 { spectrum[line + place] = symbol >> (3 - place) & 1 == 0 ? 0 : bits.flag() ? -1 : 1 }
+                guard bits.left >= end else { break }
+                line += 4
+            }
+            used = line
+            for line in line..<576 { spectrum[line] = 0 }
+        }
+
+        @inline(__always)
+        private static func signed(_ value: Float, _ sign: UInt64) -> Float { Float(bitPattern: value.bitPattern | UInt32(truncatingIfNeeded: sign) &<< 31) }
+
+        mutating func scale(_ layout: [MP3Bands.Band], _ granule: MP3Granule, isRaised: Bool) {
             for band in layout where band.start < used {
                 var gain = granule.gain - 210 - granule.step * factors[band.factor]
                 if band.window >= 0 { gain -= 8 * granule.softer[band.window] } else if isRaised { gain -= granule.step * MP3Factors.raised[band.factor] }
-                let scale = MP3Decoder.gains[gain + 400]
-                for line in band.start..<min(band.start + band.width, used) {
-                    let value = values[line]
-                    if value != 0 { spectrum[line] = value < 0 ? -powers[-value] * scale : powers[value] * scale }
+                let scale = MP3Decoder.gains[gain + 400], end = band.start + band.width
+                var line = band.start
+                while line + 8 <= end {
+                    spectrum[eight: line] *= scale
+                    line += 8
+                }
+                while line < end {
+                    spectrum[line] *= scale
+                    line += 1
                 }
             }
         }
@@ -223,7 +272,7 @@ struct MP3Decoder {
         } else {
             readParts(index, granule, isIntensity: isIntensity, &bits)
         }
-        readValues(index, granule, end, &bits)
+        channels[index].read(granule, end, &bits)
         channels[index].scale(layouts[granule.shape], granule, isRaised: header.version == 0 ? granule.isRaised : granule.code >= 500 && !isIntensity)
         return true
     }
@@ -253,37 +302,6 @@ struct MP3Decoder {
             }
         }
         for band in band..<39 { (channels[index].factors[band], channels[index].limits[band]) = (0, Self.anyPosition) }
-    }
-
-    private mutating func readValues(_ index: Int, _ granule: MP3Granule, _ end: Int, _ bits: inout SoundBits) {
-        var line = 0
-        for region in 0..<3 {
-            let stop = min(region < 2 ? granule.ends[region] : 576, granule.pairs * 2), name = granule.books[region]
-            let place = name < 16 ? Self.bookPlaces[name] : name < 24 ? 13 : 14, extra = name < 16 ? 0 : Self.extraBits[name - 16]
-            guard place >= 0 else {
-                while line < stop {
-                    channels[index].values[line] = 0
-                    line += 1
-                }
-                continue
-            }
-            let book = MP3Codebook.pairs[place]
-            while line < stop, bits.left > end {
-                let symbol = book.read(&bits)
-                for value in [symbol >> 4, symbol & 15] {
-                    let size = value == 15 && extra > 0 ? 15 + bits.read(extra) : value
-                    channels[index].values[line] = size != 0 && bits.flag() ? -size : size
-                    line += 1
-                }
-            }
-        }
-        while line <= 572, bits.left > end {
-            let symbol = granule.quads == 1 ? 15 - bits.read(4) : MP3Codebook.quads.read(&bits)
-            for place in 0..<4 { channels[index].values[line + place] = symbol >> (3 - place) & 1 == 0 ? 0 : bits.flag() ? -1 : 1 }
-            guard bits.left >= end else { break }
-            line += 4
-        }
-        channels[index].used = line
     }
 
     private mutating func join(_ first: MP3Granule, _ second: MP3Granule, _ mode: Int) {
