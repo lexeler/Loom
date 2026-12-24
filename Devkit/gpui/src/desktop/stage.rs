@@ -119,6 +119,18 @@ struct Outline {
     key: u64,
 }
 
+impl Outline {
+    fn moved(&self, x: f32, y: f32) -> Self {
+        let by = point(px(x), px(y));
+        Self {
+            path: self.path.translated(by),
+            bounds: self.bounds + by,
+            area: self.area + by,
+            key: mix_u64(self.key, pack_f32s(x, y)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum PathStyleKey {
     Fill(bool),
@@ -150,6 +162,7 @@ struct CachedPath {
     style: PathStyleKey,
     steps: Vec<Step>,
     outline: Outline,
+    place: [f64; 2],
     cut: Option<Path>,
     stays: bool,
     whole: bool,
@@ -157,7 +170,7 @@ struct CachedPath {
 
 impl CachedPath {
     fn new(style: PathStyleKey, steps: &[Step], outline: &Outline) -> Self {
-        Self { style, steps: steps.to_vec(), outline: outline.clone(), cut: None, stays: false, whole: false }
+        Self { style, steps: steps.to_vec(), outline: outline.clone(), place: [0.; 2], cut: None, stays: false, whole: false }
     }
 
     fn shown(&mut self, clip: Option<&Bounds<Pixels>>, make: impl FnOnce() -> Option<Path>) -> Outline {
@@ -231,6 +244,7 @@ pub struct Stage {
     earlier_long_paths: LongPaths,
     kept: u64,
     name: Option<u64>,
+    place: [f64; 2],
     cursor: u32,
     blend: Option<Blend>,
     curve: CornerCurve,
@@ -1059,6 +1073,7 @@ pub fn loom_path_begin() {
         s.dash.clear();
         s.kept = 0;
         s.name = None;
+        s.place = [0.; 2];
         s.miter = MITER_LIMIT;
     });
 }
@@ -1350,7 +1365,7 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(PathBuilder, &
         bucket[0] = Some(CachedPath::new(style, &s.steps, &outline));
     }
     if long {
-        s.long_paths.insert(key, CachedPath::new(style, &s.steps, &outline));
+        s.long_paths.insert(key, CachedPath { place: s.place, ..CachedPath::new(style, &s.steps, &outline) });
     }
     Some(outline)
 }
@@ -1404,8 +1419,8 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
 }
 
 #[ffi_export]
-pub fn loom_path_name(name: u64) {
-    stage(|s| s.name = Some(name));
+pub fn loom_path_name(name: u64, x: f64, y: f64) {
+    stage(|s| (s.name, s.place) = (Some(name), [x, y]));
 }
 
 #[ffi_export]
@@ -1414,7 +1429,7 @@ pub fn loom_path_kept() -> u64 {
 }
 
 #[ffi_export]
-pub fn loom_path_again(kept: u64, color: u32) -> bool {
+pub fn loom_path_again(kept: u64, color: u32, x: f64, y: f64) -> bool {
     stage(|s| {
         let Some(clip) = s.visible_clip(None) else {
             s.clear_stops(s.stops.len());
@@ -1426,8 +1441,15 @@ pub fn loom_path_again(kept: u64, color: u32) -> bool {
         if let Some(cached) = s.earlier_long_paths.remove(&kept) {
             s.long_paths.insert(kept, CachedPath { stays: true, ..cached });
         }
-        let Some(cached) = s.long_paths.get_mut(&kept).filter(|c| !c.needs_cut(&clip)) else { return false };
-        let outline = cached.shown(Some(&clip), || None);
+        let Some(cached) = s.long_paths.get_mut(&kept) else { return false };
+        let by = [x - cached.place[0], y - cached.place[1]].map(|v| finite(v as f32));
+        let outline = if by != [0.; 2] {
+            cached.outline.moved(by[0], by[1])
+        } else if cached.needs_cut(&clip) {
+            return false;
+        } else {
+            cached.shown(Some(&clip), || None)
+        };
         let fill = s.fill(color);
         s.push(None, Shape::Path(outline, fill));
         true
@@ -1671,7 +1693,7 @@ mod tests {
             if let Some(width) = cut {
                 loom_clip_push(-10., -10., width, 200.);
             }
-            let again = kept != 0 && loom_path_again(kept, 0xff0000ff);
+            let again = kept != 0 && loom_path_again(kept, 0xff0000ff, 0., 0.);
             if !again {
                 loom_path_begin();
                 loom_path_move(0., 0.);
@@ -1720,10 +1742,10 @@ mod tests {
             loom_gradient(90.);
             loom_gradient_stop(0., 0xff0000ff);
             loom_gradient_stop(1., 0x0000ffff);
-            let again = loom_path_again(name, 0xff);
+            let again = loom_path_again(name, 0xff, 0., 0.);
             if !again {
                 loom_path_begin();
-                loom_path_name(name);
+                loom_path_name(name, 0., 0.);
                 loom_path_move(x, 0.);
                 (1..corners).for_each(|i| loom_path_line(x + i as f32, (i * i % 11) as f32));
                 loom_path_close();

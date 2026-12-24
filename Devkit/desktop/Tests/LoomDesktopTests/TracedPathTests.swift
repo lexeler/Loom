@@ -19,8 +19,8 @@ final class TracedPathTests: XCTestCase {
     }.frame(width: 200, height: 160)
     """
 
-    private func stage(_ state: [String: Value] = [:]) throws -> PaintStage {
-        let stage = try PaintStage(Self.source)
+    private func stage(_ state: [String: Value] = [:], size: CGSize = CGSize(width: 200, height: 160)) throws -> PaintStage {
+        let stage = try PaintStage(Self.source, size)
         state.forEach { stage.session.runtime.set($0.key, $0.value) }
         return stage
     }
@@ -34,12 +34,12 @@ final class TracedPathTests: XCTestCase {
         let still = try stage()
         XCTAssertEqual(try still.shot(0, 0.1, 0.2), try stage().shot(0))
         let whole = try XCTUnwrap(still.painter.look(find("whole", still)).traced)
-        XCTAssertEqual(whole.fill, 0)
-        XCTAssertNotEqual(whole.stroke, 0)
+        XCTAssertEqual(whole.fill.name, 0)
+        XCTAssertNotEqual(whole.stroke.name, 0)
         let filled = try XCTUnwrap(still.painter.look(find("filled", still)).traced)
-        XCTAssertNotEqual(filled.fill, 0)
-        XCTAssertNotEqual(filled.stroke, 0)
-        XCTAssertNotEqual(filled.fill, filled.stroke)
+        XCTAssertNotEqual(filled.fill.name, 0)
+        XCTAssertNotEqual(filled.stroke.name, 0)
+        XCTAssertNotEqual(filled.fill.name, filled.stroke.name)
     }
 
     func testAPathFollowsItsPlaceSizeAndStyle() throws {
@@ -55,6 +55,24 @@ final class TracedPathTests: XCTestCase {
             XCTAssertEqual(shot, try stage(state).shot(0), name)
             XCTAssertNotEqual(shot, earlier, name)
             earlier = shot
+        }
+    }
+
+    func testAPathIsTracedAgainOnlyAfterAMoveByAFractionOrAFarOne() throws {
+        let size = CGSize(width: 800, height: 160)
+        for (shift, again) in [(24.0, false), (-60, false), (256, false), (257, true), (0.5, true)] {
+            let moved = try stage(size: size)
+            var names: [UInt64] = []
+            moved.before = { _ in
+                names.append((try? self.find("filled", moved)).flatMap { moved.painter.look($0).traced?.fill.name } ?? 0)
+                if names.count == 3 { moved.session.runtime.set("shift", .double(shift)) }
+            }
+            let shot = try XCTUnwrap(TestPNG.decode(moved.shot(0, 0.1, 0.2, 0.3, 0.4)))
+            XCTAssertNotEqual(names[2], 0)
+            XCTAssertEqual(names[2] != names[4], again, "\(shift)")
+            let new = try XCTUnwrap(TestPNG.decode(stage(["shift": .double(shift)], size: size).shot(0)))
+            let differences = zip(shot.rgba, new.rgba).map { abs(Int($0) - Int($1)) }
+            XCTAssertLessThanOrEqual(differences.max() ?? 255, 1, "\(shift)")
         }
     }
 

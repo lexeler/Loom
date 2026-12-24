@@ -77,11 +77,25 @@ final class ChartOutlineTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(first.count, 4, type)
                 XCTAssertEqual(first.map(ObjectIdentifier.init), second.map(ObjectIdentifier.init), type)
                 for outline in second {
-                    XCTAssertNotEqual(outline.kept, 0, type)
-                    outline.draw(0xff) { XCTFail(type) }
+                    XCTAssertNotEqual(outline.kept.name, 0, type)
+                    outline.draw(0xff, Canvas(t: outline.kept.place)) { XCTFail(type) }
                 }
             }, last: 0.2)
             XCTAssertEqual(twice, try picture(stage(type), last: 0.2), type)
+        }
+    }
+
+    func testAChartThatScrollsKeepsItsOutlines() throws {
+        for type in ["line", "area", "stackedBars"] {
+            let scrolled = try stage(type)
+            try picture(scrolled, {
+                _ = scrolled.frame(0)
+                let first = ((try? self.outlines(scrolled)) ?? []).map(\.kept.name)
+                XCTAssertFalse(first.contains(0), type)
+                scrolled.session.runtime.set("shift", .double(12))
+                _ = scrolled.frame(0.1)
+                XCTAssertEqual(first, ((try? self.outlines(scrolled)) ?? []).map(\.kept.name), type)
+            }, last: 0.2)
         }
     }
 
@@ -89,9 +103,9 @@ final class ChartOutlineTests: XCTestCase {
         let stage = try stage("line")
         try picture(stage, {
             _ = stage.frame(0)
-            let outline = ChartOutline(.line((0..<20).map { CGPoint(x: Double($0 * 5), y: Double($0 % 3)) }), .line, at: Affine())
+            let outline = ChartOutline(.line((0..<20).map { CGPoint(x: Double($0 * 5), y: Double($0 % 3)) }), .line)
             var sent = 0
-            func draw() { outline.draw(0xff) { sent += 1; loom_path_stroke(0xff, 1, 1, 1) } }
+            func draw() { outline.draw(0xff, Canvas()) { sent += 1; loom_path_stroke(0xff, 1, 1, 1) } }
             loom_clip_push(0, 0, 0, 0)
             draw()
             loom_clip_pop()
@@ -99,7 +113,7 @@ final class ChartOutlineTests: XCTestCase {
             draw()
             draw()
             XCTAssertEqual(sent, 1)
-            XCTAssertNotEqual(outline.kept, 0)
+            XCTAssertNotEqual(outline.kept.name, 0)
         }, last: 0.1)
     }
 
@@ -108,14 +122,14 @@ final class ChartOutlineTests: XCTestCase {
         try picture(moving, {
             guard let chart = try? self.find("chart", moving) else { return XCTFail() }
             _ = moving.frame(0)
-            let kept = ChartState.of(chart).outlines.known[0]?.kept
+            let kept = ChartState.of(chart).outlines.known[0]?.kept.name
             XCTAssertGreaterThan(kept ?? 0, 0)
             moving.session.runtime.set("visible", .list([.string("a")]))
             var weights: Set<[Double]> = []
             for time in [1, 1.02, 1.04, 1.06, 1.08] {
                 _ = moving.frame(time)
                 weights.insert(ChartState.of(chart).motion.weights)
-                XCTAssertEqual(ChartState.of(chart).outlines.known[0]?.kept, kept)
+                XCTAssertEqual(ChartState.of(chart).outlines.known[0]?.kept.name, kept)
             }
             XCTAssertGreaterThan(weights.count, 2)
         }, last: 5)

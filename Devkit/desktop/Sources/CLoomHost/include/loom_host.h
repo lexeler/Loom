@@ -130,9 +130,9 @@ void loom_path_dash(float length);
 void loom_path_miter(float limit);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
-void loom_path_name(uint64_t name);
+void loom_path_name(uint64_t name, double x, double y);
 uint64_t loom_path_kept(void);
-bool loom_path_again(uint64_t kept, uint32_t color);
+bool loom_path_again(uint64_t kept, uint32_t color, double x, double y);
 typedef struct { float a, b, c, d, tx, ty; } LoomMatrix;
 typedef struct {
     LoomMatrix matrix;

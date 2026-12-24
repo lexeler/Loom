@@ -1265,13 +1265,13 @@ final class Painter {
 
     private func path(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
         let s = e.style
-        let traced = shown == nil ? resolved.traced.flatMap { $0.fits(c.t, bounds.size) ? $0 : nil } : nil
-        var next = TracedPath(t: c.t, size: bounds.size)
+        let traced = shown == nil ? resolved.traced.flatMap { $0.size == bounds.size ? $0 : nil } : nil
+        var next = TracedPath(size: bounds.size)
         lazy var shape = outline(e, c, bounds, frame: shown?.pathFrame)
         defer { resolved.traced = shown == nil ? next : nil }
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
             let color = ink.faded(c.alpha).packed
-            next.fill = TracedPath.draw(traced?.fill, color) {
+            next.fill = KeptPath.draw(traced?.fill, c, color) {
                 guard let (vector, node, inner) = shape else { return }
                 inner.trace(vector, node)
                 loom_path_fill(color, s.fillRule == "evenOdd")
@@ -1280,7 +1280,7 @@ final class Painter {
         let border = shown?.border ?? Double(s.borderWidth)
         guard border > 0 else { return }
         let color = (shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed
-        next.stroke = TracedPath.draw(traced?.stroke, color) {
+        next.stroke = KeptPath.draw(traced?.stroke, c, color) {
             guard let (vector, node, inner) = shape else { return }
             let dash = LoomStrokeDash(s.dash).map { LoomStrokeDash(pattern: $0.pattern, phase: shown?.dashPhase ?? $0.phase) }
             inner.traceStroke(vector, node, trim: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash, unit: c.t.magnitude)

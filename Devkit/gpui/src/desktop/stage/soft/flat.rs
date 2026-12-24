@@ -433,9 +433,9 @@ mod tests {
         shape(&points, RED);
         let kept = loom_path_kept();
         assert_ne!(kept, 0);
-        assert!(loom_path_again(kept, RED));
+        assert!(loom_path_again(kept, RED, 0., 0.));
         assert!(loom_fade_begin());
-        assert!(!loom_path_again(kept, RED));
+        assert!(!loom_path_again(kept, RED, 0., 0.));
         shape(&points, RED);
         quad(0., 0., 20., 20., BLUE);
         assert!(loom_fade_end(0.5));

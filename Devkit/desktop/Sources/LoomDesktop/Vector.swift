@@ -195,12 +195,13 @@ extension Canvas {
             hasher.combine(digest)
             hasher.combine(index)
             hasher.combine(stroked)
-            for value in [t.a, t.b, t.c, t.d, t.tx, t.ty] { hasher.combine(value.bitPattern) }
+            for value in [t.a, t.b, t.c, t.d] { hasher.combine(value.bitPattern) }
+            for value in [t.tx, t.ty] { hasher.combine(KeptPath.cell(value * scale)) }
             name = UInt64(bitPattern: Int64(hasher.finalize()))
         }
-        if let name, loom_path_again(name, color) { return }
+        if let name, loom_path_again(name, color, t.tx, t.ty) { return }
         loom_path_begin()
-        if let name { loom_path_name(name) }
+        if let name { loom_path_name(name, t.tx, t.ty) }
         trace()
     }
 

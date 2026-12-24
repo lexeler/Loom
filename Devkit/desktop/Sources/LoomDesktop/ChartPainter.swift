@@ -29,16 +29,16 @@ extension Painter {
         let ink = ink(plane.data.series[shape.seriesIndex], shape.seriesIndex).faded(c.alpha), part = shape.seriesIndex * 2
         let paint = ChartSeriesPaint(type: plane.type, weight: plane.weights[shape.seriesIndex], highlighting: highlighting)
         if let fillOpacity = paint.fillOpacity, let underlay = shape.underlay {
-            let area = outlines.outline(part + 1, underlay, plane.type, at: c.t)
+            let area = outlines.outline(part + 1, underlay, plane.type)
             if let top = area.top, top < plane.size.height {
                 loom_gradient(180)
                 loom_gradient_stop(0, ink.faded(fillOpacity * ChartSeriesPaint.fillAlpha * Double(1 - max(0, top) / plane.size.height)).packed)
                 loom_gradient_stop(1, ink.opaque(0).packed)
-                area.draw(ink.packed) { loom_path_fill(ink.packed, false) }
+                area.draw(ink.packed, c) { loom_path_fill(ink.packed, false) }
             }
         }
         let color = ink.faded(paint.opacity).packed
-        outlines.outline(part, shape.path, plane.type, at: c.t).draw(color) {
+        outlines.outline(part, shape.path, plane.type).draw(color, c) {
             if case .line = shape.path {
                 let width = plane.isPreview ? ChartSeriesPaint.previewLineWidth(plane.type) : ChartSeriesPaint.lineWidth
                 loom_path_stroke(color, Float(Double(width) * c.t.magnitude), paint.isMitered ? 0 : 1, paint.isMitered ? 0 : 1)

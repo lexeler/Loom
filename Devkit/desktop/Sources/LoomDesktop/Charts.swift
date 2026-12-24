@@ -70,21 +70,20 @@ struct ChartSteps {
 final class ChartOutline {
     let trace: ChartTrace
     let type: ChartType
-    let place: Affine
-    private(set) var kept: UInt64 = 0
+    private(set) var kept = KeptPath()
     private(set) lazy var top: CGFloat? = {
         guard case let .polygon(points) = trace else { return nil }
         return points.lazy.map(\.y).min()
     }()
 
-    init(_ trace: ChartTrace, _ type: ChartType, at place: Affine) {
-        (self.trace, self.type, self.place) = (trace, type, place)
+    init(_ trace: ChartTrace, _ type: ChartType) {
+        (self.trace, self.type) = (trace, type)
     }
 
-    func draw(_ color: UInt32, _ paint: () -> Void) {
-        if kept == 0, loom_path_again(0, color) { return }
-        kept = TracedPath.draw(kept, color) {
-            ChartSteps(trace, place).send()
+    func draw(_ color: UInt32, _ c: Canvas, _ paint: () -> Void) {
+        if kept.name == 0, loom_path_again(0, color, 0, 0) { return }
+        kept = KeptPath.draw(kept, c, color) {
+            ChartSteps(trace, c.t).send()
             paint()
         }
     }
@@ -93,9 +92,9 @@ final class ChartOutline {
 final class ChartOutlines {
     private(set) var known: [Int: ChartOutline] = [:]
 
-    func outline(_ part: Int, _ trace: ChartTrace, _ type: ChartType, at place: Affine) -> ChartOutline {
-        if let made = known[part], made.type == type, made.place == place, made.trace == trace { return made }
-        let made = ChartOutline(trace, type, at: place)
+    func outline(_ part: Int, _ trace: ChartTrace, _ type: ChartType) -> ChartOutline {
+        if let made = known[part], made.type == type, made.trace == trace { return made }
+        let made = ChartOutline(trace, type)
         known[part] = made
         return made
     }
