@@ -130,59 +130,42 @@ public struct LoomMarkdown {
         var start = 0
         for link in links(in: bytes) {
             plain(start..<link.open)
-            append(piece(link.open + 1 ..< link.close), unescape(piece(link.close + 2 ..< link.end)))
+            append(piece(link.open + 1 ..< link.close), unescape(piece(link.target)))
             start = link.end + 1
         }
         plain(start..<bytes.count)
     }
 
-    static func codeInteriors<Unit: BinaryInteger>(in units: [Unit]) -> [Bool] {
-        let tick = Unit(UInt8(ascii: "`"))
-        var interior = [Bool](repeating: false, count: units.count)
-        var i = 0
-        while i < units.count {
-            if units[i] == tick, !escapedTerminator(in: units, at: i) {
-                var close = i + 1
-                while close < units.count, units[close] != tick { close += 1 }
-                guard close < units.count else { break }
-                if close > i + 1 {
-                    for position in (i + 1)..<close { interior[position] = true }
-                    i = close + 1
-                } else {
-                    i = close
-                }
-            } else {
-                i += 1
-            }
+    static func links<Unit: BinaryInteger>(in units: [Unit], code: [LoomMarkdownCode] = []) -> [LoomMarkdownLink] {
+        var interior = [Bool](repeating: false, count: code.isEmpty ? 0 : units.count)
+        for span in code {
+            for position in span.open..<span.end { interior[position] = true }
         }
-        return interior
-    }
-
-    static func links<Unit: BinaryInteger>(in units: [Unit], ignoringCode: Bool = false) -> [(open: Int, close: Int, end: Int)] {
-        func isEscaped(_ i: Int) -> Bool {
-            escapedTerminator(in: units, at: i)
-        }
-        let code = ignoringCode ? codeInteriors(in: units) : [Bool]()
         func usable(_ i: Int) -> Bool {
-            !ignoringCode || !code[i]
+            interior.isEmpty || !interior[i]
         }
-        var links: [(open: Int, close: Int, end: Int)] = []
+        var links: [LoomMarkdownLink] = []
         var start = 0
         var opens: [Int] = []
         var targets = LinkTargets()
         for i in units.indices where i >= start {
             guard usable(i) else { continue }
-            if units[i] == 91, !isEscaped(i) {
+            if units[i] == 91, !isEscaped(in: units, at: i) {
                 opens.append(i)
                 continue
             }
-            guard units[i] == 93, !isEscaped(i), let open = opens.popLast() else { continue }
+            guard units[i] == 93, !isEscaped(in: units, at: i), let open = opens.popLast() else { continue }
             guard i + 1 < units.count, units[i + 1] == 40 else { continue }
-            guard let first = (i + 2..<units.count).first(where: { usable($0) && units[$0] == 41 && !isEscaped($0) }) else { break }
-            let end = targets.end(in: units, open: i + 1, firstClose: first, usable: usable)
-            links.append((open, i, end))
+            if let (target, end) = targetWithTitle(in: units, from: i + 2), usable(end) {
+                links.append(LoomMarkdownLink(open: open, close: i, target: target, end: end))
+                start = end + 1
+            } else {
+                guard let first = (i + 2..<units.count).first(where: { usable($0) && units[$0] == 41 && !isEscaped(in: units, at: $0) }) else { break }
+                let end = targets.end(in: units, open: i + 1, firstClose: first, usable: usable)
+                links.append(LoomMarkdownLink(open: open, close: i, target: (i + 2)..<end, end: end))
+                start = end + 1
+            }
             opens.removeAll(keepingCapacity: true)
-            start = end + 1
         }
         return links
     }
@@ -229,16 +212,6 @@ public struct LoomMarkdown {
     }
 }
 
-private func escapedTerminator<Unit: BinaryInteger>(in units: [Unit], at index: Int) -> Bool {
-    var slashes = 0
-    var cursor = index
-    while cursor > 0, units[cursor - 1] == 92 {
-        slashes += 1
-        cursor -= 1
-    }
-    return slashes % 2 == 1
-}
-
 struct LinkTargets {
     private var pairs: [Int: Int]?
 
@@ -255,8 +228,8 @@ struct LinkTargets {
             guard usable(i) else { continue }
             switch units[i] {
             case 9, 10, 13, 32: opens.removeAll(keepingCapacity: true)
-            case 40 where !escapedTerminator(in: units, at: i): opens.append(i)
-            case 41 where !escapedTerminator(in: units, at: i):
+            case 40 where !LoomMarkdown.isEscaped(in: units, at: i): opens.append(i)
+            case 41 where !LoomMarkdown.isEscaped(in: units, at: i):
                 if let open = opens.popLast() { pairs[open] = i }
             default: break
             }
