@@ -32,7 +32,7 @@ extension LoomPhysicsSimulation {
         }
         let keys = parsed.map.tilesets.map { registerAtlas($0.image, pixels: parsed.pixels[$0.image]) }
         var t = LoomGameRules2D.Tilemap(element: e, mapValue: r["map"] ?? .null, map: parsed.map, origin: o, atlasKeys: keys, drawing: tilemapDrawing())
-        for name in parsed.map.singlePictures { t.pictureKeys[name] = registerAtlas(name, pixels: parsed.pixels[name]) }
+        for name in parsed.map.singlePictures where parsed.pixels[name] != nil { t.pictureKeys[name] = registerAtlas(name, pixels: parsed.pixels[name]) }
         let chunks = t.columns * t.rows
         t.bodies = Array(repeating: -1, count: chunks)
         t.dirty = Array(repeating: true, count: chunks)
