@@ -33,6 +33,7 @@ class LoomGameRules2D {
         var mask: UInt32 = .max
         var friction: Float = 0.6
         var atlasKeys: [String]
+        var pictureKeys: [String: String] = [:]
         var bodies: [Int32] = []
         var dirty: [Bool] = []
         var anyDirty = true
@@ -42,6 +43,7 @@ class LoomGameRules2D {
         var blocked: [UInt8]?
         var collisionCodes: LoomTileCodeTable?
         var drawing: P2GameDrawing?
+        private(set) var plan = P2MapPlan.empty
         var layout: P2TileLayout { P2TileLayout(map, origin: origin, scale: scale) }
         var columns: Int { layout.columns }
         var rows: Int { layout.rows }
@@ -51,7 +53,9 @@ class LoomGameRules2D {
         mutating func changed(chunk: Int? = nil) {
             Self.changeCount += 1
             lastChange = Self.changeCount
-            if let chunk { changes[chunk] = lastChange } else { changes = Array(repeating: lastChange, count: columns * rows) }
+            let parts = plan.parts.count
+            if chunk == nil || !plan.animated.isEmpty { plan = P2MapPlan(map, draw: draw) }
+            if let chunk, !plan.spreads, plan.parts.count == parts { changes[chunk] = lastChange } else { changes = Array(repeating: lastChange, count: columns * rows) }
         }
     }
 

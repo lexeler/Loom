@@ -7,7 +7,9 @@ import LoomCore
 final class GamePictures {
     private enum Key: Hashable {
         case sprite(atlas: String, part: LoomPixelRect, flipped: Bool, width: Int, height: Int)
-        case tiles(map: ObjectIdentifier, chunk: Int, part: LoomPixelRect)
+        case tiles(map: ObjectIdentifier, layers: Int, chunk: Int, part: LoomPixelRect)
+        case tile(atlas: String, part: LoomPixelRect, flips: UInt32, degrees: Double, width: Int, height: Int)
+        case backdrop(atlas: String, width: Int, height: Int)
     }
 
     private final class Raster {
@@ -27,9 +29,10 @@ final class GamePictures {
             if !loom_image_show(shown, UInt32(width), UInt32(height), pixels.bytes, pixels.bytes.count) { close() }
         }
 
-        func paint(_ canvas: Canvas, _ place: CGRect) {
+        func paint(_ canvas: Canvas, _ place: CGRect, opacity: Double = 1) {
             guard let image else { return }
             var flat = canvas
+            flat.alpha *= opacity
             flat.t = Affine()
             _ = flat.image(image, place, picture: place, Radii(), time: 0, tint: nil)
         }
@@ -51,29 +54,37 @@ final class GamePictures {
     static let longestSide = 2048
     static let longestPart = 1024
     static let spareBytes = 32 << 20
+    static let sceneryBytes = 128 << 20
 
     private let simulation: LoomPhysicsSimulation
     private let images: Images
     private var rasters: [Key: Raster] = [:]
     private var atlases: [String: LoomGamePixels] = [:]
+    private var clocks: [ObjectIdentifier: (clock: LoomSceneryClock, turn: Int)] = [:]
     private var isDrawn = false
+    private var scenery = 0
     private(set) var drawn = 0
 
     init(_ simulation: LoomPhysicsSimulation, _ images: Images) { (self.simulation, self.images) = (simulation, images) }
 
     var count: Int { rasters.count }
 
-    func paint(_ element: Element, _ canvas: Canvas, _ bounds: CGRect, turn: Int, visible: Area) -> Bool {
+    func paint(_ element: Element, _ canvas: Canvas, _ bounds: CGRect, turn: Int, time: Double, visible: Area) -> Double? {
         if let sprite = simulation.sprite(of: element) {
             paint(sprite, canvas, bounds, turn: turn, visible: visible)
-        } else if let map = simulation.tilemap(of: element) {
-            return paint(map, ObjectIdentifier(element), canvas, turn: turn, visible: visible)
+            return nil
         }
-        return true
+        let id = ObjectIdentifier(element), scale = simulation.timeScale(of: element)
+        var clock = clocks[id]?.clock ?? LoomSceneryClock()
+        guard let map = simulation.tilemap(of: element, time: clock.advance(to: time, by: scale)) else { return nil }
+        clocks[id] = (clock, turn)
+        guard paint(map, id, canvas, turn: turn, visible: visible) else { return 0 }
+        return scale > 0 ? map.nextFrame.map { $0 / scale } : nil
     }
 
     func finish(turn: Int) {
-        defer { isDrawn = false }
+        defer { (isDrawn, scenery) = (false, 0) }
+        clocks = clocks.filter { $0.value.turn == turn }
         guard isDrawn else {
             rasters.removeAll()
             atlases.removeAll()
@@ -113,10 +124,64 @@ final class GamePictures {
         isDrawn = true
         var left = LoomTilemapPicture.chunkDrawsPerFrame, isDone = true
         let sheets = map.atlases.map(pixels), loaded = sheets.count { $0 != nil }
-        for chunk in map.chunks {
+        for part in map.parts {
+            switch part {
+            case let .chunks(chunks): isDone = paint(chunks, of: map, sheets, loaded, id, canvas, turn: turn, visible: visible, left: &left) && isDone
+            case let .tiles(tiles): for tile in tiles { paint(tile, map.atlases[tile.sheet], sheets[tile.sheet], canvas, turn: turn, visible: visible) }
+            case let .backdrop(backdrop): paint(backdrop, map.atlases[backdrop.sheet], sheets[backdrop.sheet], canvas, turn: turn, visible: visible)
+            }
+        }
+        return isDone
+    }
+
+    private func paint(_ tile: LoomTilemapPicture.Tile, _ atlas: LoomGameAtlas, _ sheet: LoomGamePixels?, _ canvas: Canvas, turn: Int, visible: Area) {
+        guard let sheet, tile.frame.width > 0 else { return }
+        let scale = canvas.t.area(tile.frame).width * canvas.scale / tile.frame.width
+        let (width, height) = tile.pixelSize(scale: scale, limit: scenery < Self.sceneryBytes / 2 ? Self.longestPart : Self.longestPart / 4)
+        let box = LoomGamePixels.box(width: width, height: height, degrees: tile.degrees)
+        guard let place = place(tile.turnedFrame(width: width, height: height), canvas, visible: visible) else { return }
+        let key = Key.tile(atlas: atlas.key, part: tile.part, flips: tile.flips, degrees: tile.degrees, width: width, height: height)
+        let raster = rasters[key] ?? Raster()
+        guard admits(raster, box.width * box.height * 4, turn: turn) else { return }
+        if rasters[key] == nil {
+            drawn += 1
+            raster.show(sheet.turned(tile.part, width: width, height: height, flips: tile.flips, degrees: tile.degrees), width: box.width, height: box.height)
+            rasters[key] = raster
+        }
+        raster.turn = turn
+        raster.paint(canvas, place.rect, opacity: tile.opacity)
+    }
+
+    private func admits(_ raster: Raster, _ bytes: Int, turn: Int) -> Bool {
+        guard raster.turn != turn || raster.bytes == 0 else { return true }
+        guard scenery + bytes <= Self.sceneryBytes else { return false }
+        scenery += bytes
+        return true
+    }
+
+    private func paint(_ backdrop: LoomTilemapPicture.Backdrop, _ atlas: LoomGameAtlas, _ sheet: LoomGamePixels?, _ canvas: Canvas, turn: Int, visible: Area) {
+        guard let sheet else { return }
+        for frame in backdrop.frames(width: sheet.width, height: sheet.height) {
+            guard let place = place(frame, canvas, visible: visible) else { continue }
+            let key = Key.backdrop(atlas: atlas.key, width: place.width, height: place.height), raster = rasters[key] ?? Raster()
+            guard admits(raster, place.width * place.height * 4, turn: turn) else { return }
+            if rasters[key] == nil {
+                drawn += 1
+                raster.show(sheet.scaled(LoomPixelRect(x: 0, y: 0, width: sheet.width, height: sheet.height), width: place.width, height: place.height), width: place.width, height: place.height)
+                rasters[key] = raster
+            }
+            raster.turn = turn
+            raster.paint(canvas, place.rect, opacity: backdrop.opacity)
+        }
+    }
+
+    private func paint(_ chunks: [LoomTilemapPicture.Chunk], of map: LoomTilemapPicture, _ sheets: [LoomGamePixels?], _ loaded: Int, _ id: ObjectIdentifier, _ canvas: Canvas,
+                       turn: Int, visible: Area, left: inout Int) -> Bool {
+        var isDone = true
+        for chunk in chunks {
             for (part, rect) in parts(of: chunk, map, canvas) {
                 guard let place = place(rect, canvas, visible: visible) else { continue }
-                let key = Key.tiles(map: id, chunk: chunk.index, part: part), known = rasters[key], raster = known ?? Raster()
+                let key = Key.tiles(map: id, layers: chunk.part, chunk: chunk.index, part: part), known = rasters[key], raster = known ?? Raster()
                 if known == nil || raster.tiles != (chunk.change, loaded) || (raster.width, raster.height) != (place.width, place.height) {
                     let rests = raster.tiles != (chunk.change, loaded) || raster.asked == (place.width, place.height)
                     raster.asked = (place.width, place.height)
@@ -156,7 +221,7 @@ final class GamePictures {
 
     private func pixels(_ atlas: LoomGameAtlas) -> LoomGamePixels? {
         if let known = atlases[atlas.key] { return known }
-        let made = atlas.isDrawnInDocument ? atlas.pixels() : pixels(ofImage: atlas.image)
+        let made = (atlas.isDrawnInDocument ? atlas.pixels() : pixels(ofImage: atlas.image)).map(atlas.adjusted)
         if let made { atlases[atlas.key] = made }
         return made
     }
