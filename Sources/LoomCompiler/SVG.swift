@@ -1297,7 +1297,7 @@ struct SVGBuilder {
         let clipsToBox = (outer + [clip]).contains { $0 >= 0 && !c.clips[Int($0)].userSpace }
         if clipsToBox { boxClipDepth += 1 }
         defer { if clipsToBox { boxClipDepth -= 1 } }
-        if let raw = p[.filter], !isFiltered, let filters = usableFilters(raw) {
+        if let raw = p[.filter], !isFiltered, let filters = usableFilters(raw, current: style.color) {
             let place = (e.name == "use" ? usePlacement(p).concatenating(local) : local).concatenating(pending)
             return try drawFiltered(e, filters, isRoot: isRoot, style: parentStyle, at: place, opacity: opacity, clips: outer + [clip])
         }

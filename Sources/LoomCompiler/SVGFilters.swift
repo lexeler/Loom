@@ -4,7 +4,7 @@ import LoomCore
 
 struct SVGFilter {
     var effect = VectorEffect()
-    var source: XMLElement?
+    var chain: [XMLElement] = []
 }
 
 private struct SVGFilterShade {
@@ -123,8 +123,16 @@ private struct SVGFilterReader {
         }
     }
 
+    func currentColor(_ e: XMLElement) -> UInt32? {
+        for node in [e, filter] {
+            guard let raw = attribute(node, "color"), raw.trimmed().lowercased() != "currentcolor" else { continue }
+            return SVGBuilder.color(raw, current: nil)
+        }
+        return nil
+    }
+
     func flood(_ e: XMLElement) -> UInt32? {
-        guard let color = SVGBuilder.color(attribute(e, "flood-color") ?? "black", current: 0xff) else { return nil }
+        guard let color = SVGBuilder.color(attribute(e, "flood-color") ?? "black", current: currentColor(e)) else { return nil }
         let opacity = SVGBuilder.fraction(attribute(e, "flood-opacity") ?? "1") ?? 1
         return color & 0xffff_ff00 | UInt32((Float(color & 0xff) * opacity).rounded())
     }
@@ -255,13 +263,13 @@ private struct SVGFilterReader {
 }
 
 extension SVGBuilder {
-    mutating func filters(_ raw: String) -> [SVGFilter]? {
+    mutating func filters(_ raw: String, current: UInt32?) -> [SVGFilter]? {
         let value = raw.trimmed(newlines: true)
         guard value.lowercased() != "none", !value.isEmpty else { return [] }
         var out: [SVGFilter] = [], rest = Substring(value)
         while let open = rest.firstIndex(of: "("), let close = Self.closing(rest, open) {
             let name = rest[..<open].lowercased().trimmed(newlines: true), body = String(rest[rest.index(after: open)..<close])
-            guard let filter = name == "url" ? reference("url(\(body))") : function(name, body) else { return nil }
+            guard let filter = name == "url" ? reference("url(\(body))") : function(name, body, current: current) else { return nil }
             out.append(filter)
             rest = rest[rest.index(after: close)...]
         }
@@ -278,7 +286,7 @@ extension SVGBuilder {
         return nil
     }
 
-    private func function(_ name: String, _ body: String) -> SVGFilter? {
+    private func function(_ name: String, _ body: String, current: UInt32?) -> SVGFilter? {
         var filter = SVGFilter()
         switch name {
         case "blur":
@@ -294,12 +302,13 @@ extension SVGBuilder {
                     return depth == 0 && character.isWhitespace
                 } ?? rest.endIndex
                 let part = String(rest[..<end])
-                if let value = length(part, axis: 2), !part.contains("%") { lengths.append(value) } else if color == nil, let paint = Self.color(part, current: 0xff) { color = paint } else { return nil }
+                if let value = length(part, axis: 2), !part.contains("%") { lengths.append(value) } else if color == nil, let paint = Self.color(part, current: current) { color = paint } else { return nil }
                 rest = rest[end...].drop { $0.isWhitespace }
             }
             guard (2...3).contains(lengths.count), lengths.count == 2 || lengths[2] >= 0 else { return nil }
+            let ink = color ?? current ?? 0x0000_00ff
             var shadow = VectorShadow()
-            (shadow.dx, shadow.dy, shadow.blur, shadow.color) = (Float(lengths[0]), Float(lengths[1]), lengths.count == 3 ? Float(lengths[2]) : 0, color ?? 0xff)
+            (shadow.dx, shadow.dy, shadow.blur, shadow.color) = (Float(lengths[0]), Float(lengths[1]), lengths.count == 3 ? Float(lengths[2]) : 0, ink)
             filter.effect.shadows = [shadow]
         default: return nil
         }
@@ -314,19 +323,33 @@ extension SVGBuilder {
         return filter
     }
 
+    private func filterChain(_ target: XMLElement) -> [XMLElement] {
+        var chain = [target]
+        while chain.count < 16, let last = chain.last,
+              let next = [.href, .xlinkHref].compactMap({ last.attrs[$0] }).first.flatMap({ ids[String($0.dropFirst())] }),
+              next.name == "filter", !chain.contains(where: { $0 === next }) {
+            chain.append(next)
+        }
+        return chain
+    }
+
     private func read(_ target: XMLElement) -> SVGFilter? {
-        let linked = [.href, .xlinkHref].compactMap { target.attrs[$0] }.first.flatMap { ids[String($0.dropFirst())] }
-        let steps = target.children.isEmpty && linked?.name == "filter" ? linked ?? target : target
-        guard target.attrs["primitiveUnits"] != "objectBoundingBox" else { return nil }
+        let chain = filterChain(target)
+        guard chain.compactMap({ $0.attrs["primitiveUnits"] }).first != "objectBoundingBox" else { return nil }
+        guard let steps = chain.first(where: { !$0.children.isEmpty }) else {
+            var nothing = VectorEffect()
+            nothing.drawsSource = false
+            return SVGFilter(effect: nothing, chain: chain)
+        }
         var reader = SVGFilterReader(steps)
         guard let image = reader.read(), var effect = image.effect else { return nil }
         effect.isLinear = reader.blursInLinear
-        return SVGFilter(effect: effect, source: target)
+        return SVGFilter(effect: effect, chain: chain)
     }
 
-    mutating func usableFilters(_ raw: String) -> [SVGFilter]? {
+    mutating func usableFilters(_ raw: String, current: UInt32?) -> [SVGFilter]? {
         guard raw.trimmed(newlines: true).lowercased() != "none" else { return nil }
-        guard let filters = filters(raw) else {
+        guard let filters = filters(raw, current: current) else {
             warn("filters other than blur and shadows are ignored")
             return nil
         }
@@ -360,29 +383,57 @@ extension SVGBuilder {
         filteredElement = e
         try element(e, isRoot: isRoot, style: style, pending: .identity)
         filteredElement = nil
-        for filter in filters where c.nodes.count > start { try apply(filter, from: start) }
+        for filter in filters where c.nodes.count > start { try apply(filter, from: start, at: place) }
     }
 
-    private mutating func apply(_ filter: SVGFilter, from start: Int) throws {
+    private mutating func apply(_ filter: SVGFilter, from start: Int, at place: CGAffineTransform) throws {
         let effect = filter.effect
         if !effect.drawsSource, effect.shadows.isEmpty {
             c.nodes.removeSubrange(start...)
             return
         }
         let box = try contentBox(from: start)
-        if effect.blur > 0 || !effect.shadows.isEmpty {
+        var region: CGRect?
+        if !filter.chain.isEmpty {
+            guard let found = filterRegion(filter.chain, box.outline) else {
+                c.nodes.removeSubrange(start...)
+                return
+            }
+            region = found
+        }
+        let hasEffect = effect.blur > 0 || !effect.shadows.isEmpty
+        var clip: Int32 = -1
+        if let region, hasEffect, !region.contains(box.painted) {
+            clip = try rectangleClip(region)
+            var inner = VectorNode()
+            inner.clip = clip
+            try insert(inner, at: start)
+        }
+        if hasEffect {
             let index = c.effects.firstIndex(of: effect) ?? c.effects.count
             if index == c.effects.count { c.effects.append(effect) }
             var group = VectorNode()
             group.effect = Int32(index)
             try insert(group, at: start)
         }
-        guard let source = filter.source, let region = filterRegion(source, box.outline) else { return }
         let reach = CGFloat(max(effect.blur, effect.shadows.map { $0.isInner ? 0 : max(abs($0.dx), abs($0.dy)) + 2 * $0.blur }.max() ?? 0)) + CGFloat(effect.blur)
+        if hasEffect { warnAboutLargeArea(box.painted.insetBy(dx: -reach, dy: -reach), region, at: place) }
+        guard let region else { return }
         guard !region.contains(box.painted.insetBy(dx: -reach, dy: -reach)) else { return }
         var clipped = VectorNode()
-        clipped.clip = try rectangleClip(region)
+        clipped.clip = clip >= 0 ? clip : try rectangleClip(region)
         try insert(clipped, at: start)
+    }
+
+    private mutating func warnAboutLargeArea(_ painted: CGRect, _ region: CGRect?, at place: CGAffineTransform) {
+        let area = region.map { painted.intersection($0) } ?? painted
+        guard !area.isNull else { return }
+        let size = Double(c.width * c.height), box = Double(c.viewBox[2] * c.viewBox[3])
+        let fit = size > 0 && box > 0 ? size / box : 1
+        let pixels = Double(area.width * area.height) * abs(Double(place.a * place.d - place.b * place.c)) * fit
+        if pixels > Double(VectorEffectBudget.largestGroup) {
+            warn("an effect on more than \(VectorEffectBudget.largestGroup) pixels at the size of the drawing is drawn without the effect")
+        }
     }
 
     private mutating func insert(_ group: VectorNode, at start: Int) throws {
@@ -394,10 +445,10 @@ extension SVGBuilder {
         c.nodes.insert(group, at: start)
     }
 
-    private func filterRegion(_ e: XMLElement, _ box: CGRect) -> CGRect? {
-        let isBoxed = e.attrs["filterUnits"] != "userSpaceOnUse"
+    private func filterRegion(_ chain: [XMLElement], _ box: CGRect) -> CGRect? {
+        let isBoxed = chain.compactMap { $0.attrs["filterUnits"] }.first != "userSpaceOnUse"
         func side(_ name: SVGName, _ fallback: String, _ axis: Int, _ whole: CGFloat) -> CGFloat? {
-            let raw = e.attrs[name] ?? fallback
+            let raw = chain.compactMap { $0.attrs[name] }.first ?? fallback
             return isBoxed ? SVGBuilder.boxFraction(raw).map { CGFloat($0) * whole } : length(raw, axis: axis).map { CGFloat($0) }
         }
         guard let x = side(.x, "-10%", 0, box.width), let y = side(.y, "-10%", 1, box.height),

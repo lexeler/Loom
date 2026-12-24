@@ -90,6 +90,63 @@ final class SVGFilterTests: XCTestCase {
         XCTAssertEqual(try regions("filterUnits='userSpaceOnUse' x='0' y='0' width='30' height='90'"), [CGRect(x: 0, y: 0, width: 30, height: 90)])
     }
 
+    func testCurrentColorOfAShadow() throws {
+        let green = try compile("<filter id='f' color='green'><feDropShadow dx='1' dy='2' stdDeviation='0' flood-color='currentColor'/></filter><rect width='9' height='9' filter='url(#f)'/>")
+        XCTAssertEqual(green.effects.flatMap(\.shadows), [shadow(1, 2, 0, 0x0080_00ff)])
+        let step = try compile("<filter id='f'><feDropShadow dx='1' dy='2' stdDeviation='0' flood-color='currentColor' color='red'/></filter><rect width='9' height='9' filter='url(#f)'/>")
+        XCTAssertEqual(step.effects.flatMap(\.shadows), [shadow(1, 2, 0, 0xff00_00ff)])
+        let named = try compile("<circle r='9' color='blue' filter='drop-shadow(currentColor 10 20)'/><circle r='9' color='blue' filter='drop-shadow(10 20)'/><circle r='9' color='blue' filter='drop-shadow(red 10 20)'/>")
+        XCTAssertEqual(named.effects.flatMap(\.shadows), [shadow(10, 20, 0, 0x0000_ffff), shadow(10, 20, 0, 0xff00_00ff)])
+        let ignored = ["filters other than blur and shadows are ignored"]
+        XCTAssertEqual(try compile("<rect width='9' height='9' filter='drop-shadow(currentColor 1 2)'/>", warnings: ignored).effects, [])
+        XCTAssertEqual(try compile("<rect width='9' height='9' filter='drop-shadow(1 2)'/>").effects.flatMap(\.shadows), [shadow(1, 2, 0, 0x0000_00ff)])
+        XCTAssertEqual(try compile("<filter id='f'><feDropShadow flood-color='currentColor'/></filter><rect width='9' height='9' filter='url(#f)'/>", warnings: ignored).effects, [])
+    }
+
+    func testAFilterTakesWhatItLacksFromItsLink() throws {
+        func regions(_ filters: String) throws -> [CGRect] {
+            let c = try compile("<filter id='base' x='.5' height='1'><feGaussianBlur stdDeviation='1'/></filter>\(filters)<rect x='10' width='40' height='20' filter='url(#f)'/>")
+            return c.clips.map { c.outlineBox(c.clipNodes[Int($0.start)]) }
+        }
+        let expected = [CGRect(x: 30, y: 4, width: 48, height: 20)]
+        XCTAssertEqual(try regions("<filter id='f' y='.2' href='#base'/>"), expected)
+        XCTAssertEqual(try regions("<filter id='f' y='.2' href='#base'><feGaussianBlur stdDeviation='1'/></filter>"), expected)
+        XCTAssertEqual(try regions("<filter id='f' y='.2' href='#mid'/><filter id='mid' href='#base'/>"), expected)
+        let loop = try compile("<filter id='f' href='#f'><feGaussianBlur stdDeviation='1'/></filter><rect width='9' height='9' filter='url(#f)'/>")
+        XCTAssertEqual(loop.effects.count, 1)
+    }
+
+    func testTheRegionCutsWhatGoesIn() throws {
+        let c = try compile("<filter id='f' x='.2' y='0' width='.5' height='1'><feGaussianBlur stdDeviation='2'/></filter><rect width='40' height='20' filter='url(#f)'/>")
+        XCTAssertEqual(c.nodes.map(\.effect), [-1, -1, 0, -1, -1])
+        XCTAssertEqual(c.nodes.map(\.clip), [-1, 0, -1, 0, -1])
+        XCTAssertEqual(c.clips.count, 1)
+        let inside = try compile("<filter id='f' x='-1' y='-1' width='3' height='3'><feGaussianBlur stdDeviation='2'/></filter><rect width='40' height='20' filter='url(#f)'/>")
+        XCTAssertEqual(inside.clips.count, 0)
+        let reach = try compile("<filter id='f' x='0' y='0' width='1' height='1'><feGaussianBlur stdDeviation='2'/></filter><rect width='40' height='20' filter='url(#f)'/>")
+        XCTAssertEqual(reach.nodes.map(\.clip), [-1, 0, -1, -1])
+    }
+
+    func testAFilterThatCannotDrawHidesTheShape() throws {
+        func shapes(_ filter: String, _ element: String = "<rect x='20' y='20' width='60' height='60' filter='url(#f)'/>") throws -> Int {
+            try compile("\(filter)\(element)<rect width='5' height='5'/>").nodes.filter { !$0.group }.count
+        }
+        XCTAssertEqual(try shapes("<filter id='f'/>"), 1)
+        XCTAssertEqual(try shapes("<filter id='f' width='-50'><feGaussianBlur stdDeviation='2'/></filter>"), 1)
+        XCTAssertEqual(try shapes("<filter id='f' height='0'><feGaussianBlur stdDeviation='2'/></filter>"), 1)
+        XCTAssertEqual(try shapes("<filter id='f'><feGaussianBlur stdDeviation='1'/></filter>", "<line x1='50' y1='20' x2='50' y2='80' stroke='red' stroke-width='9' filter='url(#f)'/>"), 1)
+        XCTAssertEqual(try shapes("<filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='99' height='99'><feGaussianBlur stdDeviation='1'/></filter>", "<line x1='50' y1='20' x2='50' y2='80' stroke='red' stroke-width='9' filter='url(#f)'/>"), 2)
+        XCTAssertEqual(try shapes("<filter id='f'><feGaussianBlur stdDeviation='2'/></filter>"), 2)
+    }
+
+    func testAnEffectOnTooLargeAnAreaIsReported() throws {
+        let large = ["an effect on more than \(VectorEffectBudget.largestGroup) pixels at the size of the drawing is drawn without the effect"]
+        XCTAssertEqual(try compile("<rect width='2500' height='2500' filter='blur(2px)'/>", warnings: large).effects.count, 1)
+        XCTAssertEqual(try compile("<filter id='f'><feGaussianBlur stdDeviation='2'/></filter><rect width='2500' height='2500' filter='url(#f)'/>", warnings: large).effects.count, 1)
+        XCTAssertEqual(try compile("<rect width='800' height='800' filter='blur(2px)'/>").effects.count, 1)
+        XCTAssertEqual(try compile("<filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='100' height='100'><feGaussianBlur stdDeviation='2'/></filter><rect width='2500' height='2500' filter='url(#f)'/>").effects.count, 1)
+    }
+
     func testAnOlderReaderDrawsWithoutTheEffects() throws {
         let c = try compile("<path d='M0 0h9' stroke='red' stroke-dasharray='3 2'/><rect width='9' height='9' filter='drop-shadow(-3px 2px 1px #12345678)'/>")
         var old = c
