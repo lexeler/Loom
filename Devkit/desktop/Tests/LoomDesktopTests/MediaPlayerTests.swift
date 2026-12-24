@@ -197,7 +197,7 @@ final class MediaPlayerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
         var names: [String: String] = [:]
-        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "plane.tgs"] {
+        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "square.tgs"] {
             for copy in ["a", "b", "c"] {
                 names["\(kind):\(copy)"] = copy + file
                 try FileManager.default.copyItem(at: fixtures.appendingPathComponent(file), to: folder.appendingPathComponent(copy + file))
@@ -216,17 +216,23 @@ final class MediaPlayerTests: XCTestCase {
     private func page(_ second: String, _ third: String, kind: String, flags: (String, String, String)) -> String {
         func media(_ name: String, _ flags: String) -> String { "Media(\"\(kind):\(name)\(flags)\").frame(width: 60, height: 45)" }
         return """
-        state late = false
+        state step = 0
         HStack(spacing: 5) {
-            \(media("a", flags.0))
-            if late { \(media(second, flags.1)) }
-            \(media(third, flags.2))
-        }.id("box").onTap { late = true }
+            if step == 0 {
+                \(media("a", ""))
+                \(media("b", ""))
+                \(media("c", ""))
+            } else {
+                \(media("a", flags.0))
+                if step == 2 { \(media(second, flags.1)) }
+                \(media(third, flags.2))
+            }
+        }.fillWidth().id("box").onTap { step += 1 }
         """
     }
 
     func testEveryCopyOfAPicturePlaysAtItsOwnTime() throws {
-        let steps = ["--wait", "0.35", "--tap", "box", "--wait", "0.15", "--wait", "0.12"]
+        let steps = ["--wait", "0.2", "--tap", "box", "--wait", "0.35", "--tap", "box", "--wait", "0.15", "--wait", "0.12"]
         for kind in ["gif", "video", "webp", "lottie"] {
             for flags in [("", "", ""), (":loop", ":once", ":paused"), (":from=1:to=2", "", ":still"), (":once", ":loop", ":last")] {
                 let same = try pictures(page("a", "a", kind: kind, flags: flags), steps)
@@ -235,9 +241,31 @@ final class MediaPlayerTests: XCTestCase {
         }
     }
 
+    func testACopyThatScrollsOutAndBackKeepsToItsOwnTime() throws {
+        func rows(_ second: String) -> String {
+            """
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    for row in range(60) {
+                        HStack(spacing: 5) {
+                            if row == 0 { Media("gif:a").frame(width: 40, height: 30) }
+                            if row == 1 { Media("gif:\(second):paused").frame(width: 40, height: 30) }
+                            Text("Row \\(row)")
+                        }.frame(height: 30)
+                    }
+                }
+            }.fillWidth().fillHeight()
+            """
+        }
+        for distance in ["45", "1200"] {
+            let steps = ["--wait", "0.35", "--scroll", "100,30,0,-\(distance)", "--wait", "0.15", "--scroll", "100,30,0,\(distance)", "--wait", "0.35"]
+            XCTAssertEqual(try pictures(rows("a"), steps), try pictures(rows("b"), steps), distance)
+        }
+    }
+
     func testCopiesThatRunTogetherShareTheirPicture() throws {
-        func copies(_ steps: [String]) throws -> Int {
-            var shown = 0
+        func copies(_ steps: [String]) throws -> [Int] {
+            var shown: [Int] = []
             _ = try pictures("""
             state mode = 0
             HStack(spacing: 5) {
@@ -245,10 +273,15 @@ final class MediaPlayerTests: XCTestCase {
                 Media("gif:a").frame(width: 40, height: 30)
                 if mode == 1 { Media("gif:a").frame(width: 40, height: 30) }
             }.id("box").onTap { mode += 1 }
-            """, steps) { shown = Set($0.painter.mediaPlayers.players.values.filter { $0.element?.parent != nil }.compactMap(\.copy?.id)).count }
+            """, steps) {
+                let players = $0.painter.mediaPlayers.players.values
+                shown = [players.count, Set(players.compactMap(\.copy?.id)).count]
+            }
             return shown
         }
-        XCTAssertEqual(try copies([]), 1)
-        XCTAssertEqual(try copies(["--wait", "0.25", "--tap", "box", "--wait", "0.1"]), 2)
+        XCTAssertEqual(try copies([]), [2, 1])
+        let late = ["--wait", "0.25", "--tap", "box", "--wait", "0.1"]
+        XCTAssertEqual(try copies(late), [3, 2])
+        XCTAssertEqual(try copies(late + ["--tap", "box", "--wait", "0.1", "--wait", "0.1"]), [2, 1])
     }
 }

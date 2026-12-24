@@ -649,6 +649,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         painter.settleToggles()
+        painter.mediaPlayers.settle()
         #if os(Linux) || os(Windows)
         if let scenes {
             scenes.sync()

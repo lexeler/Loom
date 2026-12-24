@@ -36,13 +36,17 @@ final class MediaPlayers {
         let own = source(name).flatMap { $0.controlsPlayback ? $0 : nil }
         guard let source = own ?? (loom_image_frame_count(id) > 1 ? Self.loop : nil) else { return nil }
         let key = ObjectIdentifier(e), timeline = timeline(id, revision: revision)
-        if players[key] == nil { players = players.filter { $0.value.element != nil } }
         var player = players.removeValue(forKey: key).flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
         if timeline.isAnimated { PictureCopy.show(shown.phase, of: id, revision: revision, in: &player.copy) }
         players[key] = player
         if own != nil, !isGone, e.style.onChange != nil { events += shown.events.map { (e, $0) } }
         return (player.copy?.id ?? id, timeline.time(showing: shown.frame), shown.moves)
+    }
+
+    func settle() {
+        guard players.values.contains(where: { $0.element == nil }) else { return }
+        players = players.filter { $0.value.element != nil }
     }
 
     func takeEvents() -> [(element: Element, event: Value)] {

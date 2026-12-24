@@ -856,7 +856,7 @@ pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_image_copy(id: u32, keeps: bool) -> u32 {
+pub fn loom_image_share(id: u32, keeps: bool) -> u32 {
     STORE.with_borrow_mut(|s| {
         let Some(source) = s.items.get(id.wrapping_sub(1) as usize).filter(|media| media.frames > 1 && media.handle != hosted::HANDLE) else { return 0 };
         let Some(ticket) = s.last_ticket.checked_add(1) else { return 0 };
@@ -866,6 +866,9 @@ pub fn loom_image_copy(id: u32, keeps: bool) -> u32 {
         copy.extent.scales = source.extent.scales;
         if keeps {
             (copy.tick, copy.pixels) = (source.tick, source.pixels.clone());
+            if let Some(pixels) = &copy.pixels {
+                s.still_images.shared.insert(pixels.image.id, Arc::downgrade(&pixels.image));
+            }
         }
         s.last_ticket = ticket;
         s.place(copy) + 1
@@ -1381,7 +1384,7 @@ pub mod tests {
             let settle = |id: u32| wait_until(|| read(id, |media| media.wanted.is_none()));
             paint(id, 0.);
             settle(id);
-            let (copy, kept) = (loom_image_copy(id, false), loom_image_copy(id, true));
+            let (copy, kept) = (loom_image_share(id, false), loom_image_share(id, true));
             assert!(copy != 0 && kept != 0 && copy != id && kept != copy, "{name}");
             assert!(read(copy, |media| media.pixels.is_none()));
             assert!(read(kept, |media| media.pixels.is_some()));
@@ -1402,7 +1405,7 @@ pub mod tests {
         }
         let still = open_path(&fixture("sample.png"));
         wait_until(|| loom_image_state(still) == 1);
-        assert_eq!((loom_image_copy(still, false), loom_image_copy(0, true), loom_image_copy(9999, true)), (0, 0, 0));
+        assert_eq!((loom_image_share(still, false), loom_image_share(0, true), loom_image_share(9999, true)), (0, 0, 0));
         reset();
         stage::reset();
     }

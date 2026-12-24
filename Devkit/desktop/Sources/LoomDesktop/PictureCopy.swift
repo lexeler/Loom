@@ -37,7 +37,7 @@ final class PictureCopy {
         } else if !others.contains(where: { $0.id == picture }) {
             shown = PictureCopy(picture, of: picture, revision: revision, session: session, phase: phase)
         } else {
-            let id = others.count < most ? loom_image_copy(last?.id ?? picture, last != nil) : 0
+            let id = others.count < most ? loom_image_share(last?.id ?? picture, last != nil) : 0
             shown = id == 0 ? others.first { $0.id == picture } : PictureCopy(id, of: picture, revision: revision, session: session, phase: phase)
         }
     }
