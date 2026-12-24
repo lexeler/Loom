@@ -314,7 +314,7 @@ final class RasterGrass3D {
         }
     }
 
-    func draw(_ frame: RasterFrame3D, top: Int, bottom: Int, depth: inout [SIMD4<Float>], samples: inout [SIMD4<UInt8>]) {
+    func draw(_ frame: RasterFrame3D, top: Int, bottom: Int, depth: inout [SIMD4<Float>], samples: inout [SIMD4<UInt32>]) {
         let spans = spans, rows = rows
         var surface = RasterSurface3D(material: 1, roughness: 0, metalness: 0)
         let sx = RasterLane3D.samplesX, sy = RasterLane3D.samplesY
@@ -337,7 +337,7 @@ final class RasterGrass3D {
                     let center = at + (dx + dy) * 0.5
                     guard let pixel = blade.ink(center, surface, frame.light)?.pixel else { continue }
                     depth[i] = depth[i].replacing(with: z, where: covered)
-                    for s in 0..<4 where covered[s] { samples[i * 4 + s] = pixel }
+                    samples[i].replace(with: RasterLane3D.packed(pixel), where: covered)
                 }
             }
         }

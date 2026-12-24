@@ -456,4 +456,20 @@ final class SceneRaster3DTests: XCTestCase {
         XCTAssertGreaterThan(solid, 12_000)
         XCTAssertLessThan(Double(differing) / Double(solid), 0.01)
     }
+
+    func testFourSamplesAreAveragedByChannel() {
+        var state: UInt32 = 7
+        func byte() -> UInt8 {
+            state = state &* 1_664_525 &+ 1_013_904_223
+            return state >> 28 == 0 ? 255 : state >> 28 == 1 ? 0 : UInt8(state >> 20 & 255)
+        }
+        for i in 0..<4000 {
+            var samples = (0..<4).map { _ in SIMD4(byte(), byte(), byte(), byte()) }
+            for s in 1..<4 where i >> s & 1 == 1 { samples[s] = samples[s - 1] }
+            var sum = SIMD4<Int>(repeating: 2)
+            for sample in samples { sum &+= SIMD4(Int(sample.x), Int(sample.y), Int(sample.z), Int(sample.w)) }
+            let colors = SIMD4(RasterLane3D.packed(samples[0]), RasterLane3D.packed(samples[1]), RasterLane3D.packed(samples[2]), RasterLane3D.packed(samples[3]))
+            XCTAssertEqual(RasterLane3D.unpacked(RasterLane3D.average(colors)), SIMD4(UInt8(sum.x / 4), UInt8(sum.y / 4), UInt8(sum.z / 4), UInt8(sum.w / 4)))
+        }
+    }
 }
