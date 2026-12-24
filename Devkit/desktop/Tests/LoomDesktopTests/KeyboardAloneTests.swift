@@ -164,6 +164,17 @@ final class KeyboardAloneTests: XCTestCase {
         XCTAssertEqual(focus, "stays")
     }
 
+    func testAnOpenerThatWasDisabledMeanwhileGetsNoFocus() throws {
+        try write("page", "state locked = false\nVStack(spacing: 0) { Button(\"Locks\") { locked = true; emit(\"open\", \"modal\") }.disabled(locked).id(\"locks\"); Button(\"Stays\") { }.id(\"stays\") }")
+        try write("modal", "meta presentation = \"modal\"\nRect().frame(height: 60)")
+        try start()
+        try press("tab", "enter")
+        XCTAssertEqual(Desktop.layers.count, 2)
+        try press("escape")
+        XCTAssertEqual(Desktop.layers.count, 1)
+        XCTAssertNil(focus)
+    }
+
     func testAFieldComesBackWithItsSelectionAndAPickerWithItsPart() throws {
         try openers()
         try tap("name")
@@ -203,12 +214,10 @@ final class KeyboardAloneTests: XCTestCase {
     }
 
     func testASwipeBackGivesTheFocusBack() throws {
-        let reports = Screen.reportsLift
-        Screen.reportsLift = true
-        defer { Screen.reportsLift = reports }
         try openers()
         try press("tab", "tab", "tab", "enter")
         XCTAssertEqual(Desktop.layers.count, 2)
+        draw(after: 1)
         draw()
         for dx: Float in [4, 0, 30, 60, 60] { pan(dx) }
         XCTAssertTrue(Desktop.liftScroll() || Desktop.screen?.lift() == true)
@@ -221,8 +230,10 @@ final class KeyboardAloneTests: XCTestCase {
         try openers()
         try press("tab", "tab", "enter")
         XCTAssertEqual(Desktop.layers.count, 2)
-        for _ in 0..<5 { try press("enter", isRepeat: true) }
-        XCTAssertEqual(Desktop.layers.count, 1)
+        for _ in 0..<4 {
+            try press("enter", isRepeat: true)
+            XCTAssertEqual(Desktop.layers.count, 1)
+        }
         XCTAssertEqual(focus, "modal")
         try press("enter")
         XCTAssertEqual(Desktop.layers.count, 2)
@@ -273,7 +284,9 @@ final class KeyboardAloneTests: XCTestCase {
         let document = try LoomCompiler.compile("state tab = 0\nSegments(titles: [\"One\", \"Two\", \"Three\"], binding: $tab).frame(width: 300, height: 30)")
         Desktop.screen = try Desktop.start(with: Screen(document: document, title: "", size: size, state: [:], rightToLeft: true))
         draw()
-        try press("tab", "left", "left", "right")
+        try press("tab", "left", "left")
+        XCTAssertEqual(value("tab"), .int(2))
+        try press("right")
         XCTAssertEqual(value("tab"), .int(1))
     }
 
