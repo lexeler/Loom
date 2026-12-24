@@ -323,10 +323,10 @@ final class PortableHostedLayerTests: XCTestCase {
         window.backingScaleFactor = 1
         let view = try hosting("Media(\"sticker\").frame(width: 30, height: 30)", picture)
         let layer = try XCTUnwrap(picture.nativeContent as? SimpleLayer)
-        XCTAssertEqual(picture.scales, [1])
+        XCTAssertEqual(picture.scales, [2, 1])
         XCTAssertEqual(layer.contentsScale, 1)
         window.backingScaleFactor = 3
-        XCTAssertEqual(picture.scales, [1, 3])
+        XCTAssertEqual(picture.scales, [2, 1, 3])
         XCTAssertEqual(layer.contentsScale, 3)
         XCTAssertNotNil(view.window)
     }
@@ -341,6 +341,20 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual([Int(grid.bytes(20, 20).z), Int(grid.bytes(20, 20).x)], [255, 0])
         XCTAssertEqual([Int(grid.bytes(4, 20).z), Int(grid.bytes(4, 20).x)], [0, 255])
         XCTAssertEqual([Int(grid.bytes(20, 4).z), Int(grid.bytes(20, 4).x)], [0, 255])
+    }
+
+    func testAShrunkPictureFollowsTheMinificationFilter() throws {
+        let columns = (0 ..< 64).flatMap { index -> [UInt8] in index % 2 == 0 ? [0, 0, 0, 255] : [255, 255, 255, 255] }
+        let picture = try XCTUnwrap(LoomBitmap.image(columns, width: 8, height: 8, bytesPerRow: 32, space: LoomRasterSpace.sRGB))
+        let layer = try placed(box(4))
+        layer.contents = picture
+        layer.magnificationFilter = .nearest
+        let blended = try pixel(layer, 10, 10)[0]
+        XCTAssertTrue((127 ... 128).contains(blended), "\(blended)")
+        layer.magnificationFilter = .linear
+        layer.minificationFilter = .nearest
+        XCTAssertEqual(try pixel(layer, 10, 10)[0], 255)
+        XCTAssertEqual(SimpleLayer(layer: layer).minificationFilter, .nearest)
     }
 
     func testAHostViewSubclassHearsItsSizeAndBackingChanges() {

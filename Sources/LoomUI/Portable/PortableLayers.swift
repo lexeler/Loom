@@ -100,6 +100,13 @@ open class SimpleLayer: LoomHostLayer {
             changed()
         }
     }
+    public var minificationFilter = LoomLayerFilter.linear {
+        didSet {
+            guard minificationFilter != oldValue else { return }
+            enlarged = nil
+            changed()
+        }
+    }
     public var isGeometryFlipped = false { didSet { if isGeometryFlipped != oldValue { changed() } } }
     public var autoresizingMask: LoomLayerAutoresizingMask = []
     public var actions: [String: Any]?
@@ -131,6 +138,7 @@ open class SimpleLayer: LoomHostLayer {
         (zPosition, affineTransform) = (layer.zPosition, layer.affineTransform)
         (borderWidth, borderColor, magnificationFilter) = (layer.borderWidth, layer.borderColor, layer.magnificationFilter)
         (isGeometryFlipped, autoresizingMask) = (layer.isGeometryFlipped, layer.autoresizingMask)
+        minificationFilter = layer.minificationFilter
     }
 
     open func setAffineTransform(_ transform: LoomTransform) {
@@ -197,11 +205,15 @@ open class SimpleLayer: LoomHostLayer {
         }
         if let drawn = drawnContent { return (drawn.image, drawn.frame, nil) }
         guard let picture, let frame = pictureFrame else { return nil }
-        if magnificationFilter == .nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }
+        if filter(for: picture, across: frame.width * Self.screenScale) == .nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }
         return (picture, frame, contentsTint)
     }
 
     public var paintedFill: LoomColor? { stencil == nil ? shownBackground : nil }
+
+    func filter(for picture: LoomPixelImage, across pixels: CGFloat) -> LoomLayerFilter {
+        CGFloat(picture.width) > pixels ? minificationFilter : magnificationFilter
+    }
 
     private func sharpened(_ picture: LoomPixelImage, to size: CGSize) -> LoomPixelImage? {
         let scale = Self.screenScale

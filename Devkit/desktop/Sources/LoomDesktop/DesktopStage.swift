@@ -99,7 +99,7 @@ extension Screen: LoomViewSurface {
 
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { picture(of: element, in: element.frame, scale: scale) }
 
-    private func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+    func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
         guard canCapture(element) else { return nil }
         let area = Area(CGRect(origin: .zero, size: frame.size)), painter = painter
         let look = painter.look(element)

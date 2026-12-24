@@ -252,7 +252,8 @@ enum LoomLayerRaster {
                 draw(image, in: CGRect(origin: .zero, size: host.view.frame.size), into: &canvas, transform, nearest: false, tint: nil, clip: nil)
             }
         } else if let picture = layer.picture, let frame = layer.pictureFrame {
-            draw(picture, in: frame, into: &canvas, transform, nearest: layer.magnificationFilter == .nearest, tint: layer.contentsTint, clip: layer.masksToBounds || radius > 0 ? round : nil)
+            let filter = layer.filter(for: picture, across: frame.width * hypot(transform.a, transform.b))
+            draw(picture, in: frame, into: &canvas, transform, nearest: filter == .nearest, tint: layer.contentsTint, clip: layer.masksToBounds || radius > 0 ? round : nil)
         }
         if let children = layer.sublayers, !children.isEmpty {
             if layer.masksToBounds {
@@ -615,7 +616,7 @@ enum LoomLayerRaster {
     }
 
     static func magnified(_ picture: LoomPixelImage, size: CGSize, scale: CGFloat) -> LoomPixelImage? {
-        guard size.width * scale > CGFloat(picture.width), let used = LoomLayerCanvas.scale(scale, fitting: size) else { return nil }
+        guard size.width * scale != CGFloat(picture.width), let used = LoomLayerCanvas.scale(scale, fitting: size) else { return nil }
         let device = LoomTransform(scaleX: used, y: used), bounds = CGRect(origin: .zero, size: size)
         guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
         draw(picture, in: bounds, into: &canvas, device, nearest: true, tint: nil, clip: nil)
