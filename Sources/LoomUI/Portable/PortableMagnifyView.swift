@@ -50,7 +50,9 @@ public final class LoomMagnifyView: LoomHostView {
         interaction = LoomMagnifyInteraction(contentSize: frame.size)
     }
 
-    public var contentFrame: CGRect { interaction.model.unmagnified(contentView.frame) }
+    private var goal: CGRect { glide?.to ?? contentView.frame }
+
+    public var contentFrame: CGRect { interaction.model.unmagnified(goal) }
 
     public var mouseInContent: Bool {
         guard let window else { return false }
@@ -76,7 +78,7 @@ public final class LoomMagnifyView: LoomHostView {
     public func zoomOut() { zoomAroundCenter(by: -LoomMagnifyModel.step) }
 
     private func zoomAroundCenter(by delta: CGFloat) {
-        interaction.zoomAroundCenter(by: delta, from: contentView.frame, in: canvas, place: place)
+        interaction.zoomAroundCenter(by: delta, from: goal, in: canvas, place: place)
     }
 
     public override func frameSizeDidChange(from previous: CGSize) {
@@ -86,7 +88,7 @@ public final class LoomMagnifyView: LoomHostView {
     }
 
     public func updateLayout(size: CGSize, animated: Bool) {
-        if let target = interaction.model.layout(size, content: contentView.frame.size) { place(target, animated: animated) }
+        if let target = interaction.model.layout(size, content: goal.size) { place(target, animated: animated) }
     }
 
     private func place(_ target: CGRect, animated: Bool) {
@@ -96,7 +98,7 @@ public final class LoomMagnifyView: LoomHostView {
             contentView.frame = target
             return
         }
-        let next = LoomFrameGlide(contentView, to: target)
+        let next = LoomFrameGlide(contentView, to: target) { [weak self] in self?.glide = nil }
         glide = next
         LoomHostMotion.play(next)
     }
@@ -106,7 +108,14 @@ public final class LoomMagnifyView: LoomHostView {
     }
 
     public func add(magnify delta: CGFloat, for location: CGPoint, animated: Bool = false) {
-        if let target = interaction.model.zoom(by: delta, at: location, from: contentView.frame, in: canvas) { place(target, animated: animated) }
+        if let target = interaction.model.zoom(by: delta, at: location, from: goal, in: canvas) { place(target, animated: animated) }
+    }
+
+    private func settle() {
+        guard let glide else { return }
+        LoomHostMotion.stop(glide)
+        self.glide = nil
+        contentView.frame = glide.to
     }
 
     private func move(to origin: CGPoint) {
@@ -117,6 +126,7 @@ public final class LoomMagnifyView: LoomHostView {
         let location = convert(event.locationInWindow, from: nil)
         switch event.eventKind {
         case .primaryDown:
+            settle()
             interaction.model.press(at: location, content: contentView.frame.origin)
         case .primaryDragged:
             move(to: interaction.model.dragged(contentView.frame.origin, to: location, in: canvas))
@@ -146,6 +156,7 @@ public final class LoomMagnifyView: LoomHostView {
             interaction.reportMagnify()
             return true
         case let .scroll(forwards, pans):
+            if pans { settle() }
             if forwards { superview?.scrollWheel(with: event) }
             if pans { move(to: interaction.model.scrolled(contentView.frame.origin, by: event, in: canvas)) }
             return true
@@ -162,12 +173,13 @@ private final class LoomFrameGlide: LoomHostMotionPlayer {
     private static let duration = 0.25
     private weak var view: LoomHostView?
     private let from: CGRect
-    private let to: CGRect
+    let to: CGRect
+    private let done: () -> Void
     private let start = LoomHostMotion.now()
     private let eased = LoomRunCurves.progress(.timed(.named("easeInEaseOut"), duration: 0.25, delay: 0))
 
-    init(_ view: LoomHostView, to: CGRect) {
-        (self.view, from, self.to) = (view, view.frame, to)
+    init(_ view: LoomHostView, to: CGRect, done: @escaping () -> Void) {
+        (self.view, from, self.to, self.done) = (view, view.frame, to, done)
     }
 
     func advance(to time: TimeInterval) -> Bool {
@@ -177,6 +189,7 @@ private final class LoomFrameGlide: LoomHostMotionPlayer {
         let origin = CGPoint(x: from.minX + (to.minX - from.minX) * k, y: from.minY + (to.minY - from.minY) * k)
         let size = CGSize(width: from.width + (to.width - from.width) * k, height: from.height + (to.height - from.height) * k)
         view.frame = part < 1 ? CGRect(origin: origin, size: size) : to
+        if part >= 1 { done() }
         return part < 1
     }
 }
