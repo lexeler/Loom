@@ -377,6 +377,33 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_does_not_shrink_under_a_window_that_still_shows_it() {
+        use media::tests::{Photo, is_reading, kept, leave, paint_scaled, wait_until};
+        two(|cx, _, second| {
+            let photo = Photo::new("two-windows", 800, 600);
+            let id = photo.open();
+            loom_host_select_window(0);
+            wait_until(|| paint_scaled(id, 100., 1.));
+            assert_eq!(kept(id), Some((100, 75)));
+            loom_host_select_window(1);
+            assert!(paint_scaled(id, 350., 2.));
+            wait_until(|| kept(id) == Some((800, 600)));
+            loom_host_select_window(0);
+            assert!(paint_scaled(id, 100., 1.));
+            leave();
+            assert!(!is_reading(id));
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            loom_host_select_window(0);
+            leave();
+            assert!(is_reading(id));
+            wait_until(|| !is_reading(id));
+            assert_eq!(kept(id), Some((100, 75)));
+            media::reset();
+        });
+    }
+
+    #[test]
     fn text_goes_to_the_field_of_its_window() {
         two(|cx, first, second| {
             loom_host_select_window(0);
