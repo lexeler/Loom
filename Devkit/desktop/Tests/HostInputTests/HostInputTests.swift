@@ -4,6 +4,24 @@ import PlatformServices
 import XCTest
 
 final class HostInputTests: XCTestCase {
+    private final class DeadWindow: PlatformWindow {
+        var frame = CGRect.zero
+        var isKeyWindow = false
+        var canBecomeKey = false
+        var windowNumber = 0
+        var backingScaleFactor: CGFloat = 1
+        var visibleScreenFrame: CGRect? { nil }
+        var contentHost: PlatformHost? { nil }
+        var pointerLocation = CGPoint.zero
+        var isExposed = false
+        func hasFocus(in host: PlatformHost) -> Bool { false }
+        func orderFrontRegardless() {}
+        func setCaptureExclusion(_ rect: CGRect?) -> Bool { false }
+        func convertToScreen(_ rect: CGRect) -> CGRect { rect }
+        func convertFromScreen(_ rect: CGRect) -> CGRect { rect }
+        func host(at point: CGPoint) -> PlatformHost? { nil }
+    }
+
     private final class Base: PlatformInput {
         let keyboardLanguages = ["en", "ru"]
         let keyboardLanguage: String? = "ru"
@@ -85,6 +103,25 @@ final class HostInputTests: XCTestCase {
         XCTAssertNotNil(input.monitorLocalShortcuts { _, _ in })
         XCTAssertNotNil(input.monitorLocal(mask: 2) { $0 })
         XCTAssertNotNil(input.monitorGlobal(mask: 4) { _ in })
-        XCTAssertEqual(base.calls, ["permission", "global shortcuts", "local shortcuts", "local 2", "global 4"])
+        XCTAssertEqual(base.calls, ["permission", "global shortcuts", "local shortcuts", "global 4"])
+    }
+
+    func testTheHostAnswersTheEventsItHasSeen() {
+        let events = HostInputEvents(screenTop: { 1000 })
+        let input = HostInput(base: Base(), idle: { 0 }, events: events)
+        XCTAssertNil(input.currentEvent)
+        var inside: PlatformInputEvent?
+        var heard = 0
+        let monitor = input.monitorLocal(mask: PlatformEventKind.mouseDown.mask) { heard += 1; return $0 }
+        events.pointer(.pressed(button: 1), at: CGPoint(x: 2, y: 3), clicks: 1, modifiers: 0, in: nil, place: HostInputPlace(origin: CGPoint(x: 10, y: 20), size: CGSize(width: 100, height: 100))) {
+            inside = input.currentEvent
+        }
+        XCTAssertEqual(inside?.kind, .rightMouseDown)
+        XCTAssertNil(input.currentEvent)
+        XCTAssertEqual(input.mouseLocation, CGPoint(x: 12, y: 977))
+        XCTAssertEqual(input.pressedMouseButtons, 2)
+        XCTAssertEqual(heard, 0)
+        XCTAssertNotNil(input.pointerEvent(.mouseDown, at: .zero, in: DeadWindow()))
+        withExtendedLifetime(monitor) {}
     }
 }

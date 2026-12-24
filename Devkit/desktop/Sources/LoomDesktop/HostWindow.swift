@@ -43,6 +43,7 @@ final class HostWindow {
     }
 
     func ended() {
+        Desktop.windowEnded(self)
         PointerLock.end(in: self)
         flights?.end()
         for layer in layers.reversed() {

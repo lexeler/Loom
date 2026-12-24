@@ -537,6 +537,20 @@ LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The 
 
 `LOOM_IDLE_SMOKE` turns on the native test on Windows. It moves the pointer.
 
+## Input events
+
+With PlatformServices, LoomDesktop answers `Platform.current.input.currentEvent`, `mouseLocation`, `pressedMouseButtons`, `pointerEvent` and `monitorLocal` on Linux and Windows. Every pointer move, press, release, exit, wheel step, key press, key release and change of modifiers of the host becomes one `DesktopInputEvent` of the Mac's kinds (`mouseDown`, `rightMouseDragged`, `otherMouseUp`, `mouseMoved`, `mouseEntered`, `scroll`, `keyDown`, `modifiersChanged`, and so on). The back and forward buttons are `otherMouse` events with button numbers 3.
+
+`currentEvent` is the event while local monitors and the screen handle it, and nil before and after. A handler that runs later, from a timer or a task, sees nil. `pressedMouseButtons` holds `1 << button` (left 1, right 2, middle 4, back 8) and is already updated when the press or release is handled. It drops to zero when the window loses the focus, when a press is cancelled by a file drag, when a move says that no button is held, and when the window closes, because the release may never arrive.
+
+`locationInWindow` has its origin at the bottom left of the window in points, as on the Mac. `mouseLocation` is in the coordinates of `Platform.current.screens`: points, origin at the bottom left of the main screen, y up. Windows on a screen above or left of the main screen get values above or below zero. A scale of 2 changes nothing, because the host already reports points. Where the system reports no window position (Wayland, `WAYLAND_DISPLAY` or `XDG_SESSION_TYPE=wayland`), the window is placed at the top left of the main screen, and the last place is kept while the pointer is outside of the windows. Without any screen list, the bottom of the window is y 0. On X11 the position of a window is taken relative to the main screen's position in the root window; a layout with different scales per screen may be off by the difference.
+
+A key has the virtual key code of the Mac in `keyPress` (`a` is 0, `return` 36, `left` 123) and its characters, as the Mac writes them, for the keys that have a name (`\r` for return, U+F702 for left). The `hostWindow` of an event is the window of the stage when it is a `PlatformWindow`, and nil otherwise.
+
+`monitorLocal` runs before the screen sees the event, in the order the monitors were added. A monitor that returns nil swallows the event, and the screen never sees it; one that returns another `DesktopInputEvent` makes it the current event, while the screen still handles the host's own values. Taking a monitor away, also from inside a handler or from an earlier monitor of the same event, is safe: it is not called again, and one added during an event starts with the next. `monitorGlobal` returns nil, because no program can see the input of other programs on these hosts.
+
+The Rust host offers every key to `loom_host_on_input` before the screen: `kind` 0 down, 1 up, 2 modifiers changed, `key` as GPUI names it, `text` as typed, `modifiers` as in the key callback and whether it repeats. The call returns true to swallow the key, and the end callback follows when the screen is done. The last callback is called when the window loses the focus. `postEvent` and `latinCharacter` are not answered here.
+
 ## Windows network state
 
 LoomDesktop reports the connection that Windows uses for the internet as `Platform.current.network`: whether there is one, and whether it is metered, which includes roaming and going over the data limit. In a window, `--verbose` prints the state at startup and after each change, for example after turning on "Metered connection" in the Windows settings.
