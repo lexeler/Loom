@@ -2,7 +2,7 @@ use super::{blur::reduce_to, panes, stage::{self, corners, rect}, window};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
-use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_share, loom_media_take_frame, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_decoders, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_share, loom_media_take_frame, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -36,6 +36,7 @@ const SOFT: f32 = 1.02;
 const BLURRED: f32 = 1.1;
 const GROWING: Range<f32> = 1.005..1.5;
 const RETRY_FILE: Duration = Duration::from_secs(2);
+const DECODERS: usize = 4;
 
 #[derive(Clone)]
 struct Pixmap {
@@ -860,6 +861,7 @@ pub fn loom_image_share(id: u32, keeps: bool) -> u32 {
     STORE.with_borrow_mut(|s| {
         let Some(source) = s.items.get(id.wrapping_sub(1) as usize).filter(|media| media.frames > 1 && media.handle != hosted::HANDLE) else { return 0 };
         let Some(ticket) = s.last_ticket.checked_add(1) else { return 0 };
+        if loom_media_decoders(source.handle) >= DECODERS { return 0 }
         let handle = loom_media_share(source.handle);
         if handle == 0 { return 0 }
         let mut copy = Media { ticket, owners: 1, handle, duration: source.duration, frames: source.frames, size: source.size, softens: source.softens, ..Media::default() };
@@ -1406,6 +1408,26 @@ pub mod tests {
         let still = open_path(&fixture("sample.png"));
         wait_until(|| loom_image_state(still) == 1);
         assert_eq!((loom_image_share(still, false), loom_image_share(0, true), loom_image_share(9999, true)), (0, 0, 0));
+        reset();
+        stage::reset();
+    }
+
+    #[test]
+    fn a_long_video_gets_no_more_than_four_pictures() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture("long.mp4"));
+        wait_until(|| loom_image_state(id) == 1);
+        let copies = [loom_image_share(id, false), loom_image_share(id, false), loom_image_share(id, false)];
+        assert!(copies.iter().all(|&copy| copy != 0));
+        assert_eq!(loom_image_share(id, false), 0);
+        assert_eq!(loom_image_share(copies[0], true), 0);
+        hosted::loom_image_close(copies[1]);
+        assert_ne!(loom_image_share(id, false), 0);
+        reset();
+        let gif = open_path(&fixture("sample.gif"));
+        wait_until(|| loom_image_state(gif) == 1);
+        assert!((0..6).all(|_| loom_image_share(gif, false) != 0));
         reset();
         stage::reset();
     }

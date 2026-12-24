@@ -258,6 +258,13 @@ impl Media {
         })
     }
 
+    fn decoders(&self) -> usize {
+        match &self.source {
+            Source::Clip(clip) => clip.decoders(),
+            _ => 0,
+        }
+    }
+
     fn duration_seconds(&self) -> f64 {
         match &self.source {
             Source::Pixels(_) | Source::Packed(_) | Source::Frames(_) | Source::Clip(_) => {
@@ -375,6 +382,10 @@ pub fn loom_media_open_lottie_json(json: &[u8]) -> u64 {
 
 pub fn loom_media_share(id: u64) -> u64 {
     keep(|| get(id).map(Media::share))
+}
+
+pub fn loom_media_decoders(id: u64) -> usize {
+    get(id).map_or(0, |media| media.decoders())
 }
 
 #[ffi_export]

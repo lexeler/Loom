@@ -199,7 +199,7 @@ final class MediaPlayerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
         var names: [String: String] = [:]
-        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "square.tgs", "still": "sample.png"] {
+        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "square.tgs", "still": "sample.png", "clip": "long.mp4"] {
             for copy in ["a", "b", "c"] {
                 names["\(kind):\(copy)"] = copy + file
                 try FileManager.default.copyItem(at: fixtures.appendingPathComponent(file), to: folder.appendingPathComponent(copy + file))
@@ -303,6 +303,20 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertEqual(shown.count, 9)
         XCTAssertEqual(Set(shown).count, 1)
         XCTAssertEqual(times.count, 1)
+    }
+
+    func testACopyOfALongVideoGetsADecoderOnlyUpToTheLimit() throws {
+        let body = """
+        state n = 0
+        HStack(spacing: 5) {
+            for i in range(6) { if n > i { Media("clip:a").frame(width: 20, height: 20) } }
+        }.id("box").onTap { n += 1 }
+        """
+        var steps = ["--wait", "0.1"]
+        for _ in 0..<6 { steps += ["--tap", "box", "--wait", "0.13"] }
+        var shown: [Int] = []
+        _ = try pictures(body, steps) { shown = [$0.painter.mediaPlayers.players.count, Set($0.painter.mediaPlayers.players.values.compactMap(\.copy?.id)).count] }
+        XCTAssertEqual(shown, [6, 4])
     }
 
     func testCopiesThatRunTogetherShareTheirPicture() throws {

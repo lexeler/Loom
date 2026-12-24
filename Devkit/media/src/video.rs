@@ -228,6 +228,10 @@ impl Clip {
         }
     }
 
+    pub(super) fn decoders(&self) -> usize {
+        Arc::strong_count(&self.input)
+    }
+
     pub(super) fn render(&self, index: usize, starts: &[u64], out: &mut [u8]) -> Option<()> {
         self.show(index, starts, out.len(), |pixels| {
             out.copy_from_slice(pixels);

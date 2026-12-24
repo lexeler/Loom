@@ -520,6 +520,23 @@ fn a_gif_with_an_unknown_extension_opens() {
 }
 
 #[test]
+fn every_handle_of_a_long_video_counts_as_a_decoder() {
+    let first = loom_media_open_path("fixtures/long.mp4".as_bytes().into());
+    assert_eq!(loom_media_decoders(first), 1);
+    let second = loom_media_share(first);
+    assert_eq!((loom_media_decoders(first), loom_media_decoders(second)), (2, 2));
+    loom_media_close(second);
+    assert_eq!(loom_media_decoders(first), 1);
+    loom_media_close(first);
+    assert_eq!(loom_media_decoders(first), 0);
+    for name in ["sample.gif", "sample.webm", "plane.tgs"] {
+        let id = loom_media_open_path(format!("fixtures/{name}").as_bytes().into());
+        assert_eq!(loom_media_decoders(id), 0, "{name}");
+        loom_media_close(id);
+    }
+}
+
+#[test]
 fn a_shared_animation_outlives_the_first_handle() {
     for name in ["sample.gif", "sample-animated.webp", "plane.tgs", "sample.webm", "long.mp4"] {
         let first = loom_media_open_path(format!("fixtures/{name}").as_bytes().into());
