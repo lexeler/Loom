@@ -88,7 +88,7 @@ struct Access {
             return node
         }
 
-        func send() {
+        var flags: UInt32 {
             var flags = allowed.rawValue
             if !enabled { flags |= 1 }
             if let on { flags |= on ? 6 : 2 }
@@ -96,6 +96,11 @@ struct Access {
             if range != nil { flags |= 1 << 8 }
             if focused { flags |= 1 << 10 }
             if speaks { flags |= 1 << 14 }
+            if Field.secret(element) { flags |= 1 << 15 }
+            return flags
+        }
+
+        func send() {
             loom_access_node(id, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
                                                       value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0), Self.clean(label), Self.clean(value), Self.clean(help))
             for name in names { loom_access_action(Self.clean(name)) }
@@ -226,67 +231,21 @@ struct Access {
         }
     }
 
-    private static func explicit(_ e: Element) -> String { e.style.accessibilityValue == .null ? "" : e.style.accessibilityValue.text }
-
     private func describe(_ e: Element, _ role: Role) -> Node {
         let s = e.style
-        var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, value: Self.explicit(e), help: s.accessibilityHelp, enabled: !s.disabled)
-        switch e.kind {
-        case .text:
-            if s.accessibilityRole == "staticTextValue" {
-                if node.value.isEmpty { node.value = text(of: e) }
-            } else if node.label.isEmpty {
-                node.label = text(of: e)
-            }
-            if role.holdsState, s.accessibilityValue != .null { (node.on, node.value) = (s.accessibilityValue.isTruthy, "") }
-        case .toggle:
-            if node.label.isEmpty { node.label = e.children.first.map { text(of: $0) } ?? "" }
-            node.on = screen.painter.toggleChoice(e) ?? (s.value != 0)
-        case .image where !s.checkmark.isEmpty:
-            node.on = s.value != 0
-        case .slider, .progress:
-            let low = e.kind == .slider ? s.minValue : 0, high = e.kind == .slider ? s.maxValue : 1
-            node.range = (s.value, low, high)
-        case .stepSlider:
-            let options = LoomStepOption.read(s.steps), index = screen.shownStep(e)
-            node.range = (Double(index), 0, Double(max(0, s.stepCount - 1)))
-            if node.label.isEmpty { node.label = [options.first, options.last].compactMap { $0?.label }.joined(separator: " \u{2013} ") }
-            if node.value.isEmpty, options.indices.contains(index) { node.value = options[index].label }
-        case .textField, .searchField, .tokenField:
-            if node.label.isEmpty { node.label = s.placeholder }
-            if !Field.secret(e) { node.value = field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
-        case .keyEntry:
-            if !node.value.isEmpty { node.help = node.value }
+        var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, help: s.accessibilityHelp, enabled: !s.disabled)
+        if e.kind == .keyEntry {
+            if s.accessibilityValue != .null, !s.accessibilityValue.text.isEmpty { node.help = s.accessibilityValue.text }
             node.value = s.text
-        case .chart, .chartPreview, .chartLegend:
-            let chart = ChartAccessibility(e)
-            if node.label.isEmpty { node.label = chart.label }
-            if node.value.isEmpty { node.value = chart.value }
-        default:
-            gather(e, &node)
+            return node
         }
-        if node.role == .text, !node.value.isEmpty {
-            node.label = node.label.isEmpty || node.label == node.value ? node.value : "\(node.label), \(node.value)"
-            node.value = ""
-        }
+        let spoken = spoken(e, role: self.role(of: e) ?? .group)
+        if let state = spoken.state { node.role = Role(state) }
+        (node.label, node.value, node.on, node.help) = (spoken.label, spoken.value ?? "", spoken.isOn, spoken.help)
+        if let number = spoken.number { node.range = e.kind == .slider ? (number, s.minValue, s.maxValue) : (number, 0, 1) }
+        if e.kind == .stepSlider { node.range = (Double(screen.shownStep(e)), 0, Double(max(0, s.stepCount - 1))) }
+        if node.role == .text, !node.value.isEmpty { (node.label, node.value) = (node.label == node.value ? node.value : spoken.labelWithValue, "") }
         return node
-    }
-
-    private func gather(_ e: Element, _ node: inout Node) {
-        let content = Self.exposesChildren(e) ? LoomSpokenContent() : LoomSpokenContent(of: e, readsSensitive: false) { text(of: $0) }
-        if Role(named: e.style.accessibilityRole) == nil, let state = content.state { node.role = Role(state.kind) }
-        var details: [String]
-        (node.label, details) = content.named(node.label)
-        while let last = details.last, last.allSatisfy(LoomSpokenContent.isChevron) { details.removeLast() }
-        let rest = LoomSpokenContent.trimmed(details.joined(separator: ", "))
-        if node.role.holdsState {
-            node.on = content.isOn(e.style.accessibilityValue)
-            node.value = e.style.accessibilityValue.asString ?? rest
-        } else if node.value.isEmpty {
-            node.value = rest
-        }
-        node.label = LoomSpokenContent.trimmed(node.label)
-        if node.help.isEmpty { node.help = content.help }
     }
 
     private func segments(_ e: Element) -> [Node] {
@@ -323,6 +282,11 @@ extension Access: LoomAccessibilityReader {
     func isReadable(_ e: Element) -> Bool { embedded(e) != nil || shownRole(e) != nil }
     func offersTextActions(_ e: Element) -> Bool { false }
     func secretText(_ e: Element) -> String? { nil }
+    func readsParts(of e: Element) -> Bool { !Self.exposesChildren(e) }
+    func shownChoice(_ e: Element) -> Bool { screen.painter.toggleChoice(e) ?? (e.style.value != 0) }
+    func shownStep(_ e: Element, count _: Int) -> Int { screen.shownStep(e) }
+    func shownChart(_ e: Element) -> ChartAccessibility { ChartAccessibility(e) }
+    func fieldValue(_ e: Element) -> String? { Field.secret(e) ? nil : field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
 
     func styledText(_ e: Element) -> LoomAccessibilityText? {
         guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }

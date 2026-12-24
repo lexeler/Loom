@@ -44,6 +44,52 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes()[1].on, false)
     }
 
+    func testAGivenValueIsReadInWordsOnly() throws {
+        let screen = try open("""
+        state on = true
+        VStack {
+            Toggle("Wi-Fi", isOn: $on).accessibilityValue(false)
+            Toggle("Wi-Fi", isOn: $on).accessibilityValue("Quiet")
+            Image("box").checkmark("check").selected(true).accessibility("Agree", value: false)
+            HStack { Text("Language"); Text("English") }.onTap { }.accessibilityValue("German ›")
+            HStack { Text("Language"); Text("English") }.onTap { }.accessibilityValue(" ")
+            Chart(type: .bars, series: [["id": "a", "name": "Joined", "values": [1, 2]]], title: "Members").accessibilityValue("rising")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Wi-Fi", "Wi-Fi", "Agree", "Language", "Language", "Members"])
+        XCTAssertEqual(nodes.map(\.value), ["", "Quiet", "", "German", "", "rising"])
+        XCTAssertEqual(nodes.map(\.on), [true, true, true, nil, nil, nil])
+    }
+
+    func testAKeyEntryIsDescribedByItsGivenValue() throws {
+        let screen = try open("""
+        state name = "Ann"
+        VStack {
+            KeyEntry(text: name, selection: [0, 0]).accessibility("Phone", value: "typed")
+            KeyEntry(text: name, selection: [0, 0]).accessibility("Phone", value: "", help: "Type it")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map { [$0.label, $0.value, $0.help] }, [["Phone", "Ann", "typed"], ["Phone", "Ann", "Type it"]])
+    }
+
+    func testSecretInputsAreMarked() throws {
+        let screen = try open("""
+        state code = "12"
+        VStack {
+            CodeField(count: 4).secretField("secret").accessibilityLabel("Secret code")
+            CodeField(count: 4, code: $code).accessibilityLabel("Open code")
+            TextField("Password", text: $code).secure()
+            TextField("Name", text: $code)
+        }
+        """)
+        let marked = screen.accessNodes().map { ($0.element.style.accessibilityLabel + $0.element.style.placeholder, $0.flags & 1 << 15 != 0) }
+        XCTAssertEqual(marked.filter { $0.0 == "Secret code" }.map(\.1), Array(repeating: true, count: 5))
+        XCTAssertEqual(marked.filter { $0.0 == "Open code" }.map(\.1), Array(repeating: false, count: 5))
+        XCTAssertEqual(marked.suffix(2).map(\.1), [true, false])
+    }
+
     func testASwitchIsNamedByItsTitle() throws {
         let screen = try open("""
         state on = true
