@@ -107,6 +107,16 @@ final class SVGFilterTests: XCTestCase {
         XCTAssertEqual(LoomVector(try compile("<rect width='9' height='9'/>")).encoded().count, 92)
     }
 
+    func testLayersThatDoubleWithEveryStepEndTheFilter() throws {
+        let ignored = ["filters other than blur and shadows are ignored"]
+        for step in ["<feMerge><feMergeNode/><feMergeNode/></feMerge>", "<feBlend/>", "<feComposite/>"] {
+            XCTAssertNil(try effect(String(repeating: step, count: 40), warnings: ignored), step)
+            XCTAssertNil(try effect("<feOffset in='SourceAlpha' dy='2'/>" + String(repeating: step, count: 40), warnings: ignored), step)
+        }
+        let shapes = String(repeating: "<rect width='9' height='9' filter='url(#f)'/>", count: 20)
+        XCTAssertEqual(try compile("<filter id='f' x='-9' y='-9' width='99' height='99'><feGaussianBlur stdDeviation='1'/></filter>\(shapes)").effects.count, 1)
+    }
+
     func testTooManyEffectsAreLeftOutTogether() throws {
         let one = (0..<20).map { "<rect width='9' height='9' filter='blur(\($0 + 1)px)'/>" }.joined()
         XCTAssertEqual(try compile(one, limits: .skinIcon, warnings: ["filters need more than the limits allow and are ignored"]).nodes.count, 20)

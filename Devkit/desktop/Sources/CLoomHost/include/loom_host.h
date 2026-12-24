@@ -156,7 +156,6 @@ static inline bool loom_drawing_copy(uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_drawing_read((LoomMaskBuffer){data, length});
 }
 typedef struct { uint32_t x, y, width, height; } LoomDrawingArea;
-LoomDrawingArea loom_drawing_group_area(uint32_t margin);
 bool loom_drawing_group_read(LoomDrawingArea area, LoomMaskBuffer bgra);
 bool loom_drawing_group_write(LoomDrawingArea area, LoomMaskBuffer bgra);
 static inline bool loom_drawing_group_copy(LoomDrawingArea area, uint8_t *_Nonnull data, size_t length) {

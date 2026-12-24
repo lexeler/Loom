@@ -66,7 +66,7 @@ private enum SVGFilterImage {
     func over(_ below: SVGFilterImage) -> SVGFilterImage? {
         if below.isEmpty { return self }
         if isEmpty { return below }
-        guard let top = layers, let bottom = below.layers else { return nil }
+        guard let top = layers, let bottom = below.layers, top.count + bottom.count <= VectorEffect.maxShadows + 1 else { return nil }
         return .picture(bottom + top, blur: 0)
     }
 
@@ -308,6 +308,13 @@ extension SVGBuilder {
 
     private mutating func reference(_ raw: String) -> SVGFilter? {
         guard let target = reference(raw, kind: "filter") else { return nil }
+        if let known = readFilters[ObjectIdentifier(target)] { return known }
+        let filter = read(target)
+        readFilters[ObjectIdentifier(target)] = .some(filter)
+        return filter
+    }
+
+    private func read(_ target: XMLElement) -> SVGFilter? {
         let linked = [.href, .xlinkHref].compactMap { target.attrs[$0] }.first.flatMap { ids[String($0.dropFirst())] }
         let steps = target.children.isEmpty && linked?.name == "filter" ? linked ?? target : target
         guard target.attrs["primitiveUnits"] != "objectBoundingBox" else { return nil }

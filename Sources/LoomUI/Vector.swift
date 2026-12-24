@@ -176,7 +176,7 @@ enum LoomVectorRender {
                 ctx.saveGState()
                 ctx.concatenate(c.transform(n.transform))
                 if n.clip >= 0 { clip(n.clip, node: i) }
-                if n.effect >= 0, effect(c.effects[Int(n.effect)], i + 1, Int(n.end)) {
+                if n.effect >= 0, effect(c.effects[Int(n.effect)], opacity: n.opacity, i + 1, Int(n.end)) {
                     ctx.restoreGState()
                     i = Int(n.end)
                     continue
@@ -195,26 +195,33 @@ enum LoomVectorRender {
             }
         }
 
-        func painted(_ from: Int, _ to: Int) -> CGRect {
+        func painted(_ from: Int, _ to: Int, at place: CGAffineTransform) -> CGRect {
             var box = CGRect.null, i = from
             while i < to {
-                let n = c.nodes[i], own: CGRect
-                if n.group { own = painted(i + 1, Int(n.end)) } else {
+                let n = c.nodes[i], at = c.transform(n.transform).concatenating(place)
+                var own = CGRect.null
+                if n.group {
+                    own = painted(i + 1, Int(n.end), at: at)
+                    if n.effect >= 0, !own.isNull {
+                        let reach = -CGFloat(c.effects[Int(n.effect)].reach(at: VectorEffect.scale(of: at)))
+                        own = own.insetBy(dx: reach, dy: reach)
+                    }
+                } else if let path = p.paths[i] {
                     let edge = n.stroke.isNone ? 0 : CGFloat(n.strokeWidth) / 2 * max(1.5, n.join == 0 ? CGFloat(n.miter) : 1)
-                    own = p.paths[i]?.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge) ?? .null
+                    own = path.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge).applying(at)
                 }
-                if !own.isNull { box = box.union(own.applying(c.transform(n.transform))) }
+                box = box.union(own)
                 i = n.group ? Int(n.end) : i + 1
             }
             return box
         }
 
-        mutating func effect(_ effect: VectorEffect, _ from: Int, _ to: Int) -> Bool {
-            let place = ctx.userSpaceToDeviceSpaceTransform, reach = -CGFloat(effect.reach)
-            let shown = ctx.boundingBoxOfClipPath.insetBy(dx: reach, dy: reach)
-            let content = painted(from, to).insetBy(dx: reach, dy: reach).intersection(shown)
+        mutating func effect(_ effect: VectorEffect, opacity: Float, _ from: Int, _ to: Int) -> Bool {
+            let place = ctx.userSpaceToDeviceSpaceTransform, reach = -CGFloat(effect.reach(at: VectorEffect.scale(of: place)))
+            let shown = ctx.boundingBoxOfClipPath.applying(place).insetBy(dx: reach, dy: reach)
+            let content = painted(from, to, at: place).insetBy(dx: reach, dy: reach).intersection(shown)
             guard !content.isEmpty else { return true }
-            let area = content.applying(place).integral
+            let area = content.integral
             guard area.width > 0, area.height > 0, area.width <= 1 << 14, area.height <= 1 << 14 else { return false }
             let width = Int(area.width), height = Int(area.height)
             guard effects.spend(effect, width: width, height: height), let layer = LoomBitmap(width: width, height: height, space: LoomRasterSpace.sRGB) else { return false }
@@ -234,6 +241,7 @@ enum LoomVectorRender {
                                       bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return false }
             ctx.saveGState()
             ctx.concatenate(place.inverted())
+            ctx.setAlpha(CGFloat(opacity))
             ctx.interpolationQuality = .none
             ctx.draw(image, in: area)
             ctx.restoreGState()

@@ -69,51 +69,70 @@ extension VectorContent {
             }
             guard !n.fill.isNone || n.isStroked else { return false }
             if !n.fill.isNone, n.isStroked { return true }
-            let join = stroke?.join(n) ?? UInt32(n.join)
-            let strokeWidth = stroke?.lineWidth.map { $0 * (stroke?.unit ?? 1) } ?? Double(n.strokeWidth) * t.magnitude
-            let reach = n.isStroked ? strokeWidth * max(join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
+            let reach = strokeReach(n, at: t, stroke)
             let area = pathBounds(n, at: t).insetBy(dx: -reach, dy: -reach)
             return areas.intersectsPreviousOrAppend(area)
         }
         return visit(index, t)
     }
 
-    private func paintedArea(_ index: Int, at t: Affine) -> CGRect {
-        let n = nodes[index], at = affine(n.transform).then(t)
+    private func strokeReach(_ n: VectorNode, at t: Affine, _ stroke: VectorStroke?) -> Double {
+        guard n.isStroked else { return 0 }
+        let join = stroke?.join(n) ?? UInt32(n.join)
+        let width = stroke?.lineWidth.map { $0 * (stroke?.unit ?? 1) } ?? Double(n.strokeWidth) * t.magnitude
+        return width * max(join == 0 ? Double(n.miter) : 1, 1.5) / 2
+    }
+
+    fileprivate func paintedArea(_ index: Int, at t: Affine, stroke: VectorStroke?) -> CGRect {
+        let n = nodes[index]
         guard n.group else {
-            let edge = n.isStroked ? Double(n.strokeWidth) * at.magnitude * max(n.join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
-            return pathBounds(n, at: at).insetBy(dx: -edge, dy: -edge)
+            let edge = strokeReach(n, at: t, stroke)
+            return pathBounds(n, at: t).insetBy(dx: -edge, dy: -edge)
         }
         var area = CGRect.null, child = index + 1
         while child < Int(n.end) {
-            area = area.union(paintedArea(child, at: at))
+            area = area.union(paintedArea(child, at: affine(nodes[child].transform).then(t), stroke: stroke))
             child = Int(nodes[child].end)
         }
-        return area
+        guard n.effect >= 0, !area.isNull else { return area }
+        let reach = -CGFloat(effects[Int(n.effect)].reach(at: Float(t.magnitude)))
+        return area.insetBy(dx: reach, dy: reach)
+    }
+
+    private func effectReach(_ index: Int, at t: Affine) -> Double {
+        let n = nodes[index]
+        guard n.group else { return 0 }
+        var inner = 0.0, child = index + 1
+        while child < Int(n.end) {
+            inner = max(inner, effectReach(child, at: affine(nodes[child].transform).then(t)))
+            child = Int(nodes[child].end)
+        }
+        return inner + (n.effect >= 0 ? Double(effects[Int(n.effect)].reach(at: Float(t.magnitude))) : 0)
     }
 
     fileprivate func effectMargin(around frame: CGRect, at t: Affine) -> Int {
-        var margin = 0.0, open: [(end: Int, at: Affine)] = []
-        var i = 0
-        while i < nodes.count {
-            while let last = open.last, last.end <= i { open.removeLast() }
-            let n = nodes[i], outer = open.last?.at ?? t
-            if n.effect >= 0 {
-                let area = paintedArea(i, at: outer)
-                if !area.isNull {
-                    let across = max(frame.minX - area.minX, area.maxX - frame.maxX), down = max(frame.minY - area.minY, area.maxY - frame.maxY)
-                    let reach = Double(effects[Int(n.effect)].reach) * affine(n.transform).then(outer).magnitude
-                    margin = max(margin, min(reach, Double(max(across, down))))
-                }
-                i = Int(n.end)
-                continue
+        var margin = 0.0, child = 0
+        func visit(_ index: Int, _ at: Affine) {
+            let n = nodes[index]
+            guard n.group else { return }
+            guard n.effect < 0 else {
+                let area = paintedArea(index, at: at, stroke: nil)
+                guard !area.isNull else { return }
+                let across = max(frame.minX - area.minX, area.maxX - frame.maxX), down = max(frame.minY - area.minY, area.maxY - frame.maxY)
+                margin = max(margin, min(effectReach(index, at: at), Double(max(across, down))))
+                return
             }
-            if n.group { open.append((Int(n.end), affine(n.transform).then(outer))) }
-            i += 1
+            var child = index + 1
+            while child < Int(n.end) {
+                visit(child, affine(nodes[child].transform).then(at))
+                child = Int(nodes[child].end)
+            }
         }
-        let whole = Int(min(1024, max(0, margin)).rounded(.up))
-        let width = Double(frame.width) + Double(2 * whole), height = Double(frame.height) + Double(2 * whole)
-        return max(width, height) <= PictureFrame.side && width * height <= PictureFrame.pixels ? whole : 0
+        while child < nodes.count {
+            visit(child, affine(nodes[child].transform).then(t))
+            child = Int(nodes[child].end)
+        }
+        return PictureFrame.margin(margin, around: frame.size)
     }
 
     func placement(_ g: VectorGradient, on n: VectorNode) -> Affine? {
@@ -124,8 +143,16 @@ extension VectorContent {
     }
 }
 
-private struct PictureFrame {
+struct PictureFrame {
     static let side = 4096.0, pixels = Double(1 << 23), steps = 4.0
+
+    static func margin(_ wanted: Double, around size: CGSize) -> Int {
+        let width = Double(size.width), height = Double(size.height), longer = max(width, height)
+        let half = (width + height) / 2, room = Double(VectorEffectBudget.largestGroup) - width * height
+        guard wanted > 0, room > 0 else { return 0 }
+        let fitting = ((half * half + room).squareRoot() - half) / 2
+        return Int(min(wanted.rounded(.up), max(64, longer), fitting, (side - longer) / 2))
+    }
 
     let width, height: Int
     let rect: CGRect
@@ -168,6 +195,7 @@ private struct VectorPicture {
     let current: Ink
     let stroke: VectorStroke?
     let unit: Double
+    let size: (width: Int, height: Int)
     var effects = VectorEffectBudget()
 
     mutating func nodes(_ from: Int, _ to: Int, at t: Affine) {
@@ -189,19 +217,26 @@ private struct VectorPicture {
             let fades = n.opacity < 1 && (n.group || (!n.fill.isNone && n.isStroked))
             if fades || clipped { loom_drawing_open_group(fades ? n.opacity : 1, clipped) }
             if n.effect >= 0 {
-                loom_drawing_open_group(1, false)
-                nodes(index + 1, i, at: at)
-                apply(c.effects[Int(n.effect)], at: at)
-                loom_drawing_close_group()
+                painted(index, at: at)
             } else if n.group { nodes(index + 1, i, at: at) } else { shape(n, at: at, opacity: fades ? 1 : Double(n.opacity)) }
             if fades || clipped { loom_drawing_close_group() }
         }
     }
 
-    private mutating func apply(_ effect: VectorEffect, at t: Affine) {
-        let area = loom_drawing_group_area(UInt32(min(4096, max(0, Double(effect.reach) * t.magnitude)).rounded(.up)) + 1)
-        let width = Int(area.width), height = Int(area.height)
-        guard effects.spend(effect, width: width, height: height) else { return }
+    private mutating func painted(_ index: Int, at t: Affine) {
+        let n = c.nodes[index], effect = c.effects[Int(n.effect)]
+        let whole = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        let shown = c.paintedArea(index, at: t, stroke: stroke).insetBy(dx: -1, dy: -1).integral.intersection(whole)
+        guard !shown.isEmpty else { return }
+        let width = Int(shown.width), height = Int(shown.height)
+        guard effects.spend(effect, width: width, height: height, picture: size.width * size.height) else {
+            nodes(index + 1, Int(n.end), at: t)
+            return
+        }
+        loom_drawing_open_group(1, false)
+        defer { loom_drawing_close_group() }
+        nodes(index + 1, Int(n.end), at: t)
+        let area = LoomDrawingArea(x: UInt32(shown.minX), y: UInt32(shown.minY), width: UInt32(width), height: UInt32(height))
         var bgra = [UInt8](repeating: 0, count: width * height * 4)
         guard loom_drawing_group_copy(area, &bgra, bgra.count), var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return }
         pixels.apply(effect, at: CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: 0, ty: 0))
@@ -293,7 +328,7 @@ extension Canvas {
             loom_drawing_clip(false)
             loom_drawing_open_group(1, true)
         }
-        var picture = VectorPicture(c: v.content, current: current, stroke: stroke, unit: (stroke?.unit ?? 1) * frame.place.magnitude)
+        var picture = VectorPicture(c: v.content, current: current, stroke: stroke, unit: (stroke?.unit ?? 1) * frame.place.magnitude, size: (width, height))
         picture.nodes(0, v.content.nodes.count, at: at)
         return loom_drawing_end(id, tint?.packed ?? 0) && paint()
     }
@@ -308,7 +343,7 @@ extension LoomVector {
         let place = inside.then(.translation(Double(margin), Double(margin)))
         let columns = width + 2 * margin, rows = height + 2 * margin
         guard loom_drawing_begin(UInt32(columns), UInt32(rows)) else { return nil }
-        var picture = VectorPicture(c: content, current: current, stroke: nil, unit: place.magnitude)
+        var picture = VectorPicture(c: content, current: current, stroke: nil, unit: place.magnitude, size: (columns, rows))
         picture.nodes(0, content.nodes.count, at: place)
         var bgra = [UInt8](repeating: 0, count: columns * rows * 4)
         guard loom_drawing_copy(&bgra, bgra.count) else { return nil }
