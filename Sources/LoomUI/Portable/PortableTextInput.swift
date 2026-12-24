@@ -3,17 +3,6 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, completed: ((Bool) -> Void)? = nil) {
-    guard animated, let host = view.hostView else {
-        if animated { completed?(true) }
-        return view.removeFromSuperview()
-    }
-    host.fade(from: host.shownOpacity, to: 0, .named("easeOut", duration)) { [weak host] finished in
-        completed?(finished)
-        host?.removeFromSuperview()
-    }
-}
-
 #if !(canImport(AppKit) && canImport(CoreText))
 extension LoomTypesetter {
     public struct Text {

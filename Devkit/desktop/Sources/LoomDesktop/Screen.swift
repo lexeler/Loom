@@ -201,6 +201,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let children = ChildScreens()
     private weak var sizedBy: Screen?
     private var isOpen = false
+    var raised: [String: Screen] = [:]
     var embedded: ((String) -> Screen?)? {
         didSet {
             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
@@ -571,6 +572,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         defer { drawing = false }
         follow(scale: scale)
         painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
+            if let self, let child = self.raised[name] {
+                child.painter.paintRaised(in: rect, radii, on: canvas)
+                return true
+            }
             guard let self, let rootScreen, let child = find(name) else { return false }
             self.prepare(child, for: element)
             self.nested[name] = child
@@ -750,6 +755,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         awaitsFrame = false
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+        raised.values.forEach { $0.painter.finishRaised() }
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }

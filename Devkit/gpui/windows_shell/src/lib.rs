@@ -8,6 +8,7 @@ pub mod preview;
 pub mod raw_input;
 pub mod resources;
 pub mod speech;
+pub mod text;
 pub mod web;
 
 pub use pictures::{Picture, icon, thumbnail};

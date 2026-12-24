@@ -231,7 +231,10 @@ final class GPUIGlyphFace {
         let box = font.bounds(of: glyph)
         let origin = CGPoint(x: colored ? -box.minX * scale : fraction, y: rise)
         let made = GPUIGlyph(glyph, box: box, font: font, scale: scale, origin: origin, ink: ink, smooth: smooth, colorSpace: colorSpace)
-        glyphs[key] = .some(made)
+        var known: [UInt32: GPUIGlyph?] = [:]
+        swap(&known, &glyphs)
+        known[key] = .some(made)
+        swap(&known, &glyphs)
         Self.drawn += 1
         return made
     }

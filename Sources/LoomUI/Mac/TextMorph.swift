@@ -11,6 +11,7 @@ final class TextMorph {
     let size: CGSize
     let total: Double
     let counts: TextMorphCounts
+    let drawn: Drawn?
     weak var host: TextLayer?
     private(set) var ended = false
 
@@ -41,12 +42,26 @@ final class TextMorph {
         }
     }
 
-    private init(container: CALayer, target: UInt64, size: CGSize, total: Double, counts: TextMorphCounts) {
+    struct Drawn {
+        let side: Side
+        let ink: Int
+        let atlas: LoomGlyphAtlas
+        let scale: CGFloat
+        let space: CGColorSpace
+
+        func matches(_ other: Side, scale: CGFloat, space: CGColorSpace) -> Bool {
+            side.box === other.box && ink == other.box.inkVersion && other.box.key.host == nil && side.bounds == other.bounds && side.inset == other.inset && side.align == other.align
+                && self.scale == scale && self.space === space && CFEqual(side.color, other.color)
+        }
+    }
+
+    private init(container: CALayer, target: UInt64, size: CGSize, total: Double, counts: TextMorphCounts, drawn: Drawn? = nil) {
         self.container = container
         self.target = target
         self.size = size
         self.total = total
         self.counts = counts
+        self.drawn = drawn
         #if DEBUG
         TextMorph.live += 1
         #endif
@@ -58,10 +73,10 @@ final class TextMorph {
         #endif
     }
 
-    static func make(from old: Side, to new: Side, shift: CGPoint, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?) -> TextMorph? {
+    static func make(from old: Side, to new: Side, shift: CGPoint, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?, drawn: Drawn? = nil) -> TextMorph? {
         if LoomGlyphAtlas.supports(old.box), LoomGlyphAtlas.supports(new.box),
            glyphCount(old.box) + glyphCount(new.box) <= maxGlyphs + maxGlyphs / 2,
-           let m = glyphs(from: old, to: new, shift: shift, scale: scale, space: space, curve: curve) {
+           let m = glyphs(from: old, to: new, shift: shift, scale: scale, space: space, curve: curve, drawn: drawn) {
             return m
         }
         let window = TextMorphDiff.window(old.box.string, new.box.string, expandToSpace: true)
@@ -230,8 +245,9 @@ final class TextMorph {
         }
     }
 
-    static func glyphs(from old: Side, to new: Side, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve?) -> TextMorph? {
-        guard case .atlas(let a) = old.atlas(scale: rawScale, space: space, limit: maxGlyphs),
+    static func glyphs(from old: Side, to new: Side, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve?, drawn: Drawn? = nil) -> TextMorph? {
+        let kept = drawn.flatMap { $0.matches(old, scale: rawScale, space: space) ? $0.atlas : nil }
+        guard case .atlas(let a) = kept.map(LoomGlyphAtlas.BuildResult.atlas) ?? old.atlas(scale: rawScale, space: space, limit: maxGlyphs),
               case .atlas(let b) = new.atlas(scale: rawScale, space: space, limit: maxGlyphs - a.glyphs.count) else { return nil }
         let stage = Stage(new.bounds, scale: max(1, rawScale), curve: curve)
         let lines = max(old.box.lines.count, new.box.lines.count)
@@ -247,7 +263,8 @@ final class TextMorph {
         }
         let counts = TextMorphCounts(moved: plan.moves.count, removed: plan.removed.count, inserted: plan.inserted.count, lines: lines)
         return TextMorph(container: stage.container, target: new.box.serial, size: new.bounds.size,
-                         total: max(stage.timing.settle, plan.insertionEnd, plan.removalEnd), counts: counts)
+                         total: max(stage.timing.settle, plan.insertionEnd, plan.removalEnd), counts: counts,
+                         drawn: Drawn(side: new, ink: new.box.inkVersion, atlas: b, scale: rawScale, space: space))
     }
 
     static func windowed(from old: Side, to new: Side, window: TextMorphDiff.Window, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve?) -> TextMorph? {

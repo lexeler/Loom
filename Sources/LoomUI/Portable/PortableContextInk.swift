@@ -4,6 +4,7 @@ import LoomCore
 import LoomGeometry
 
 public struct LoomInkScene {
+    public let document: Document
     public let root: Element
     public let frame: CGRect
     public let theme: LoomTheme
@@ -16,6 +17,7 @@ public protocol LoomInkBackend: LoomPictureBackend {
 }
 
 public final class LoomContextInk {
+    private let document: Document
     private let runtime: LoomRuntime
     private let measurer = LoomLabelMeasurer()
     private lazy var layout = LayoutEngine(measurer: measurer)
@@ -24,6 +26,7 @@ public final class LoomContextInk {
     public convenience init(document: Document) { self.init(document: document, trust: .app) }
 
     public init(document: Document, trust: LoomTrust) {
+        self.document = document
         runtime = LoomRuntime(document: document, libraries: .standard, trust: trust)
         layout.fractionalFrames = true
     }
@@ -57,7 +60,7 @@ public final class LoomContextInk {
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }
 
     private var scene: LoomInkScene {
-        LoomInkScene(root: runtime.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels)
+        LoomInkScene(document: document, root: runtime.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels)
     }
 
     public func attachmentImage() -> LoomImage? { renderedImage(scale: 2).map { LoomImage($0, size: size) } }

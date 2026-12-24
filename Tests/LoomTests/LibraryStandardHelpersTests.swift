@@ -323,6 +323,59 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(mismatches, 0)
     }
 
+    func testDayStartsAreThoseOfTheCalendarAroundZoneChanges() throws {
+        let previous = ProcessInfo.processInfo.environment["TZ"]
+        func use(_ zone: String?) {
+            if let zone { setenv("TZ", zone, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+        defer { use(previous) }
+        func dayStart(_ year: Int, _ month: Int, _ day: Int) -> Value {
+            libs.callPure("time.dayStart", [.int(year), .int(month), .int(day)])
+        }
+        let years: [String: [Int]] = [
+            "UTC": [1, 4, 1500, 1581, 1582, 1583, 1700, 1900, 1969, 1970, 2000, 2023, 2024, 2100, 9999],
+            "Europe/Berlin": [1582, 1893, 1945, 2026],
+            "America/New_York": [1583, 1883, 2026, 9999],
+            "Africa/Monrovia": [1919, 1972],
+            "Africa/Cairo": [2010, 2014],
+            "America/Havana": [2024],
+            "America/Sao_Paulo": [2017],
+            "Asia/Beirut": [2022],
+            "Asia/Manila": [1844],
+            "Australia/Lord_Howe": [2026],
+            "Pacific/Apia": [1892, 2011],
+            "Pacific/Kiritimati": [1994, 1995, 2026],
+        ]
+        for (name, years) in years {
+            use(name)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: name))
+            var differences: [String] = []
+            for year in years {
+                for month in 1...12 {
+                    for day in 1...31 {
+                        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day)))
+                        let expected: Value = calendar.component(.day, from: date) == day ? .int(Int(calendar.startOfDay(for: date).timeIntervalSince1970)) : .null
+                        if dayStart(year, month, day) != expected { differences.append("\(year)-\(month)-\(day)") }
+                    }
+                }
+            }
+            XCTAssertEqual(differences, [], name)
+        }
+        for (year, month, day) in [(0, 1, 1), (10000, 1, 1), (2026, 0, 1), (2026, 13, 1), (2026, 1, 0), (2026, 1, 32)] {
+            XCTAssertEqual(dayStart(year, month, day), .null)
+        }
+        use("America/Sao_Paulo")
+        XCTAssertEqual(dayStart(2017, 10, 15), .int(1_508_036_400))
+        use("America/Havana")
+        XCTAssertEqual(dayStart(2024, 11, 3), .int(1_730_606_400))
+        use("Pacific/Apia")
+        XCTAssertEqual(dayStart(2011, 12, 30), .null)
+        use("Asia/Tokyo")
+        XCTAssertEqual(dayStart(2026, 1, 1), .int(1_767_193_200))
+    }
+
     #if !canImport(Darwin)
     func testDateTimeNamesTheDaysAroundToday() throws {
         let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))

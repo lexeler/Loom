@@ -256,6 +256,10 @@ impl Layers {
         }
     }
 
+    pub(super) fn forget_glyphs(&mut self) {
+        self.glyphs.clear();
+    }
+
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);

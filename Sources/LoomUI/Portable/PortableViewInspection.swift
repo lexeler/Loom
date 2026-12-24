@@ -17,7 +17,10 @@ public final class LoomViewInput: LoomFocusObserver {
 }
 
 extension LoomView: LoomFocusObserver {
-    public func focusChanged(_ focused: Bool) { onKeyboardFocus?(focused) }
+    public func focusChanged(_ focused: Bool) {
+        if !focused { documentTextInput?.unmark() }
+        onKeyboardFocus?(focused)
+    }
 }
 
 public extension LoomHostView {
@@ -223,7 +226,10 @@ public extension LoomView {
         return LoomViewInput(element, in: self)
     }
 
-    func passEvent() { eventPassed = true }
+    func passEvent() {
+        eventPassed = true
+        surface.passEvent()
+    }
 
     @discardableResult
     func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {

@@ -106,6 +106,7 @@ mod shade;
 mod shader;
 mod shader_code;
 mod shader_fill;
+mod shader_texture;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;
@@ -128,6 +129,8 @@ mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod text;
+#[cfg(target_os = "windows")]
+mod text_reader;
 #[cfg(target_os = "linux")]
 mod thumbnails;
 #[cfg(target_os = "windows")]

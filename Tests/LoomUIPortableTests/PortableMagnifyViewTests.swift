@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 import Foundation
+import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
 @testable import LoomUI
@@ -66,6 +67,37 @@ final class PortableMagnifyViewTests: XCTestCase {
         zoom.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
         XCTAssertEqual(laid, 1)
         XCTAssertEqual(content.frame.midX, 150, accuracy: 1)
+    }
+
+    func testAPressOnATextInTheZoomedContentGoesToItAndADragBesideItPans() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 80, y: 90, width: 60, height: 30), trust: .app)
+        content.addSubview(view)
+        let editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
+        editor.attach(to: view)
+        defer { editor.detach() }
+        editor.insert("one two", replacing: NSRange(location: NSNotFound, length: 0))
+        zoom.maxMagnify = 8
+        XCTAssertTrue(send(.magnify, at: CGPoint(x: 100, y: 100)) { $0.magnification = 2 })
+        pass(1)
+        XCTAssertEqual(content.frame, CGRect(x: -50, y: -50, width: 300, height: 300))
+        func text(_ kind: LoomEventKind, at index: Int) -> Bool {
+            let caret = editor.caretRect(at: index)
+            return send(kind, at: view.convert(CGPoint(x: caret.minX, y: caret.midY), to: nil)) { $0.clickCount = 1 }
+        }
+        XCTAssertTrue(text(.primaryDown, at: 4))
+        XCTAssertTrue(window.isPressingText)
+        XCTAssertTrue(text(.primaryDragged, at: 7))
+        XCTAssertTrue(text(.primaryUp, at: 7))
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
+        XCTAssertFalse(window.isPressingText)
+        XCTAssertEqual(content.frame.origin, CGPoint(x: -50, y: -50))
+        XCTAssertTrue(send(.primaryDown, at: CGPoint(x: 100, y: 180)) { $0.clickCount = 1 })
+        XCTAssertFalse(window.isPressingText)
+        XCTAssertTrue(send(.primaryDragged, at: CGPoint(x: 130, y: 180)))
+        XCTAssertTrue(send(.primaryUp, at: CGPoint(x: 130, y: 180)))
+        XCTAssertEqual(content.frame.origin, CGPoint(x: -20, y: -50))
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
     }
 
     func testAPinchGrowsTheContentAndADragMovesIt() {

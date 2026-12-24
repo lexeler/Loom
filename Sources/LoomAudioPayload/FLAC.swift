@@ -21,15 +21,21 @@ struct FLACDecoder {
         }
         let end = (bits.position + 7) / 8
         guard end + 2 <= bytes.count else { throw LoomAudioPayloadError.truncated }
-        guard FLACChecksum.frame(bytes[offset..<end]) == Int(bytes[end]) << 8 | Int(bytes[end + 1]) else { throw LoomAudioPayloadError.badFormat }
+        guard FLACChecksum.frame(bytes, offset..<end) == Int(bytes[end]) << 8 | Int(bytes[end + 1]) else { throw LoomAudioPayloadError.badFormat }
         if frame.stereo != .separate {
             var second = planes.removeLast()
             Self.join(frame.stereo, &planes[0], &second, frame.count)
             planes.append(second)
         }
-        let spare = Int32(32 - depth)
-        for channel in planes.indices { output[channel] += planes[channel][..<frame.count].lazy.map { Float($0 << spare) * 0x1p-31 } }
+        for channel in planes.indices { Self.append(planes[channel], frame.count, Int32(32 - depth), to: &output[channel]) }
         return end + 2
+    }
+
+    private static func append(_ plane: [Int32], _ count: Int, _ spare: Int32, to output: inout [Float]) {
+        let start = output.count
+        output.append(contentsOf: repeatElement(0, count: count))
+        precondition(count <= plane.count && start &+ count <= output.count)
+        for index in 0..<count { output[start &+ index] = Float(plane[index] &<< spare) * 0x1p-31 }
     }
 
     private static func join(_ stereo: FLACStereo, _ first: inout [Int32], _ second: inout [Int32], _ count: Int) {
@@ -70,7 +76,7 @@ struct FLACDecoder {
                 for index in 0..<order { weights[order - 1 - index] = bits.readSigned(precision) }
                 try readResiduals(&output, order, count)
                 let isNarrow = depth + precision + (Int.bitWidth - 1 - order.leadingZeroBitCount) <= 32
-                if isNarrow { Self.predict(&output, weights, order, Int32(shift), count) } else { Self.predictWide(&output, weights, order, Int64(shift), count) }
+                if isNarrow { Self.predict(&output, weights, order, Int32(shift), count) } else { Self.predict(&output, weights, order, Int64(shift), count) }
             }
         default:
             throw LoomAudioPayloadError.badFormat
@@ -97,36 +103,90 @@ struct FLACDecoder {
     }
 
     private static func restore(_ output: inout [Int32], _ order: Int, _ count: Int) {
-        guard order > 0 else { return }
-        var values = [Int32](repeating: 0, count: 5)
-        for index in 0..<order {
-            var value = output[index]
-            for step in 0...index { (value, values[step]) = (value &- values[step], value) }
-        }
-        var (a, b, c, d) = (values[0], values[1], values[2], values[3])
-        for index in order..<count {
-            let residual = output[index]
-            if order > 3 { d = d &+ residual }
-            if order > 2 { c = c &+ (order > 3 ? d : residual) }
-            if order > 1 { b = b &+ (order > 2 ? c : residual) }
-            a = a &+ (order > 1 ? b : residual)
-            output[index] = a
+        precondition(order <= count && count <= output.count)
+        switch order {
+        case 1:
+            var a = output[0]
+            for index in 1..<count {
+                a = a &+ output[index]
+                output[index] = a
+            }
+        case 2:
+            var a = output[1], b = a &- output[0]
+            for index in 2..<count {
+                b = b &+ output[index]
+                a = a &+ b
+                output[index] = a
+            }
+        case 3:
+            var a = output[2], b = a &- output[1], c = b &- (output[1] &- output[0])
+            for index in 3..<count {
+                c = c &+ output[index]
+                b = b &+ c
+                a = a &+ b
+                output[index] = a
+            }
+        case 4:
+            let last = output[2] &- output[1], old = last &- (output[1] &- output[0])
+            var a = output[3], b = a &- output[2], c = b &- last, d = c &- old
+            for index in 4..<count {
+                d = d &+ output[index]
+                c = c &+ d
+                b = b &+ c
+                a = a &+ b
+                output[index] = a
+            }
+        default: break
         }
     }
 
-    private static func predict(_ output: inout [Int32], _ weights: [Int32], _ order: Int, _ shift: Int32, _ count: Int) {
-        for index in order..<count {
-            var sum: Int32 = 0
-            for tap in 0..<order { sum = sum &+ weights[tap] &* output[index - order + tap] }
-            output[index] = output[index] &+ sum >> shift
+    private static func predict<Sum: FixedWidthInteger & SignedInteger>(_ output: inout [Int32], _ weights: [Int32], _ order: Int, _ shift: Sum, _ count: Int) {
+        let start = min(count, 32)
+        for index in order..<max(order, start) {
+            var sum: Sum = 0
+            for tap in 0..<order { sum = sum &+ Sum(weights[tap]) &* Sum(output[index - order + tap]) }
+            output[index] = output[index] &+ Int32(truncatingIfNeeded: sum &>> shift)
+        }
+        guard count > 32 else { return }
+        let taps = [Sum](repeating: 0, count: 32 - order) + weights[..<order].map { Sum($0) }
+        switch order {
+        case ...8: predict(&output, taps, more: 0, shift, count)
+        case ...12: predict(&output, taps, more: 4, shift, count)
+        default: predict(&output, taps, more: 24, shift, count)
         }
     }
 
-    private static func predictWide(_ output: inout [Int32], _ weights: [Int32], _ order: Int, _ shift: Int64, _ count: Int) {
-        for index in order..<count {
-            var sum: Int64 = 0
-            for tap in 0..<order { sum = sum &+ Int64(weights[tap]) &* Int64(output[index - order + tap]) }
-            output[index] = output[index] &+ Int32(truncatingIfNeeded: sum >> shift)
+    @inline(__always)
+    private static func predict<Sum: FixedWidthInteger & SignedInteger>(_ output: inout [Int32], _ taps: [Sum], more: Int, _ shift: Sum, _ count: Int) {
+        precondition(taps.count == 32 && count <= output.count && count > 32)
+        let w8 = taps[24], w7 = taps[25], w6 = taps[26], w5 = taps[27], w4 = taps[28], w3 = taps[29], w2 = taps[30], w1 = taps[31]
+        var a = Sum(output[24]), b = Sum(output[25]), c = Sum(output[26]), d = Sum(output[27])
+        var e = Sum(output[28]), f = Sum(output[29]), g = Sum(output[30]), h = Sum(output[31])
+        @inline(__always)
+        func next(_ output: inout [Int32], _ index: Int, _ x8: Sum, _ x7: Sum, _ x6: Sum, _ x5: Sum, _ x4: Sum, _ x3: Sum, _ x2: Sum, _ x1: Sum) -> Sum {
+            var sum: Sum = 0
+            for tap in 0..<more { sum = sum &+ taps[24 &- more &+ tap] &* Sum(output[index &- 8 &- more &+ tap]) }
+            sum = sum &+ w8 &* x8 &+ w7 &* x7 &+ w6 &* x6 &+ w5 &* x5
+            sum = sum &+ w4 &* x4 &+ w3 &* x3 &+ w2 &* x2 &+ w1 &* x1
+            let value = output[index] &+ Int32(truncatingIfNeeded: sum &>> shift)
+            output[index] = value
+            return Sum(value)
+        }
+        var index = 32
+        while index &+ 8 <= count {
+            a = next(&output, index, a, b, c, d, e, f, g, h)
+            b = next(&output, index &+ 1, b, c, d, e, f, g, h, a)
+            c = next(&output, index &+ 2, c, d, e, f, g, h, a, b)
+            d = next(&output, index &+ 3, d, e, f, g, h, a, b, c)
+            e = next(&output, index &+ 4, e, f, g, h, a, b, c, d)
+            f = next(&output, index &+ 5, f, g, h, a, b, c, d, e)
+            g = next(&output, index &+ 6, g, h, a, b, c, d, e, f)
+            h = next(&output, index &+ 7, h, a, b, c, d, e, f, g)
+            index &+= 8
+        }
+        while index < count {
+            (a, b, c, d, e, f, g, h) = (b, c, d, e, f, g, h, next(&output, index, a, b, c, d, e, f, g, h))
+            index &+= 1
         }
     }
 }
@@ -138,15 +198,25 @@ struct FLACBits {
 
     init(_ bytes: [UInt8]) {
         end = bytes.count * 8
-        words = stride(from: 0, to: bytes.count, by: 8).map { start in
-            (0..<8).reduce(0) { $0 << 8 | (start + $1 < bytes.count ? UInt64(bytes[start + $1]) : 0) }
+        let whole = bytes.count / 8
+        var words = [UInt64](repeating: 0, count: whole + 3)
+        for index in 0..<whole {
+            let start = index &* 8
+            let high = UInt32(bytes[start]) &<< 24 | UInt32(bytes[start &+ 1]) &<< 16 | UInt32(bytes[start &+ 2]) &<< 8 | UInt32(bytes[start &+ 3])
+            let low = UInt32(bytes[start &+ 4]) &<< 24 | UInt32(bytes[start &+ 5]) &<< 16 | UInt32(bytes[start &+ 6]) &<< 8 | UInt32(bytes[start &+ 7])
+            words[index] = UInt64(high) &<< 32 | UInt64(low)
         }
+        for index in (whole * 8)..<bytes.count { words[whole] |= UInt64(bytes[index]) << UInt64(56 - index % 8 * 8) }
+        self.words = words
     }
 
+    @inline(__always)
+    private func word(_ index: Int) -> UInt64 { index < words.count ? words[index] : 0 }
+
+    @inline(__always)
     private func peek() -> UInt64 {
         let index = position >> 6, shift = UInt64(truncatingIfNeeded: position & 63)
-        let high = index < words.count ? words[index] : 0, low = index + 1 < words.count ? words[index + 1] : 0
-        return high &<< shift | (low &>> 1) &>> (63 &- shift)
+        return word(index) &<< shift | (word(index &+ 1) &>> 1) &>> (63 &- shift)
     }
 
     mutating func read(_ count: Int) -> Int {
@@ -177,21 +247,33 @@ struct FLACBits {
     }
 
     mutating func readRice(_ output: inout [Int32], _ range: Range<Int>, _ parameter: UInt64) throws {
-        var overflow: UInt64 = 0
-        for index in range {
-            let window = peek(), zeros = UInt64(truncatingIfNeeded: window.leadingZeroBitCount)
-            var folded: UInt64
-            if zeros + parameter < 64 {
-                folded = zeros &<< parameter | (((window &<< zeros) &<< 1) &>> 1) &>> (63 &- parameter)
-                position += Int(truncatingIfNeeded: zeros &+ parameter) &+ 1
-            } else {
-                folded = UInt64(try readZeros()) << parameter
-                if parameter > 0 { folded |= UInt64(read(Int(parameter))) }
+        precondition(range.upperBound <= output.count)
+        let group = max(1, 64 / (Int(parameter) + 5))
+        var overflow: UInt64 = 0, index = range.lowerBound
+        while index < range.upperBound {
+            let stop = min(index &+ group, range.upperBound), start = index
+            var window = peek(), used = 0
+            while index < stop {
+                let zeros = UInt64(truncatingIfNeeded: window.leadingZeroBitCount), next = used &+ Int(truncatingIfNeeded: zeros &+ parameter) &+ 1
+                guard next <= 64 else { break }
+                let rest = (window &<< zeros) &<< 1, folded = zeros &<< parameter | (rest &>> 1) &>> (63 &- parameter)
+                (window, used) = (rest &<< parameter, next)
+                overflow |= folded
+                output[index] = Self.unfold(folded)
+                index &+= 1
             }
+            position += used
+            guard index == start else { continue }
+            var folded = UInt64(try readZeros()) << parameter
+            if parameter > 0 { folded |= UInt64(read(Int(parameter))) }
             overflow |= folded
-            output[index] = Int32(truncatingIfNeeded: folded >> 1) ^ -Int32(truncatingIfNeeded: folded & 1)
+            output[index] = Self.unfold(folded)
+            index += 1
         }
         guard overflow >> 32 == 0 else { throw LoomAudioPayloadError.badFormat }
         try require(0)
     }
+
+    @inline(__always)
+    private static func unfold(_ value: UInt64) -> Int32 { Int32(truncatingIfNeeded: value &>> 1) ^ (0 &- Int32(truncatingIfNeeded: value & 1)) }
 }

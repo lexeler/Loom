@@ -185,6 +185,15 @@ package enum LoomDate {
         return last / 4 - last / 100 + last / 400
     }
 
+    static func gregorianDays(year: Int, month: Int, day: Int) -> Int? {
+        let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+        let monthStart = commonYearMonthOffsets[month - 1]
+        let monthLength = commonYearMonthOffsets[month] - monthStart + (leap && month == 2 ? 1 : 0)
+        guard day <= monthLength else { return nil }
+        let daysBeforeYear = (year - 1970) * 365 + leapYears(before: year) - leapYears(before: 1970)
+        return daysBeforeYear + monthStart + (leap && month > 2 ? 1 : 0) + day - 1
+    }
+
     package static func parse(_ text: String) -> Value {
         guard (20...29).contains(text.utf8.count) else { return .null }
         let bytes = Array(text.utf8)
@@ -222,12 +231,7 @@ package enum LoomDate {
         }
         let date: Date
         if year > 1582 {
-            let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
-            let monthStart = commonYearMonthOffsets[month - 1]
-            let monthLength = commonYearMonthOffsets[month] - monthStart + (leap && month == 2 ? 1 : 0)
-            guard day <= monthLength else { return .null }
-            let daysBeforeYear = (year - 1970) * 365 + leapYears(before: year) - leapYears(before: 1970)
-            let days = daysBeforeYear + monthStart + (leap && month > 2 ? 1 : 0) + day - 1
+            guard let days = gregorianDays(year: year, month: month, day: day) else { return .null }
             let seconds = Double(days) * 86400 + Double(hour * 3600 + minute * 60 + second)
             date = Date(timeIntervalSince1970: seconds)
         } else {

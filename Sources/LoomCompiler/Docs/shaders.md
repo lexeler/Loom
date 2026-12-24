@@ -17,8 +17,8 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 - A `shader` block is written in **Loom shader**, a safe subset of Metal Shading Language (below), or in full Metal. The compiler tries Loom shader first. A block outside it needs `app` trust; below it the block is a compile error at the first construct outside the subset.
 - Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
-- With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
-- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a `MetalView` (at most 1,024 pixels a side, fewer when costly) or as an effect over a view.
+- Without a Metal device, or with an unknown name, the view is plain, except `.layerEffect("identity", passes:)` with only `blur` passes: it is blurred on the CPU off the main thread with equal `within`, `edge` and `linear`.
+- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a view effect or a `MetalView` (at most 1,024 pixels a side, fewer when costly) with `passes:` and `textures:` from images, noise and numbers.
 - There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry.
 
 ## Built-in shaders

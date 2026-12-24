@@ -319,15 +319,19 @@ extension Screen {
 
     private func child(in e: Element) -> Screen? { e.kind == .media ? shownDocuments[Painter.source(e)] : nil }
 
-    func betweenFrames(_ draw: () -> Void) {
-        painter.betweenFrames(embed: { [unowned self] _, element, canvas, rect, radii in
+    func betweenFrames(holdingRaised: Bool = false, _ draw: () -> Void) {
+        painter.betweenFrames(holdingRaised: holdingRaised, embed: { [unowned self] name, element, canvas, rect, radii in
+            if let child = raised[name] {
+                child.betweenFrames { child.painter.paintRaised(in: rect, radii, on: canvas) }
+                return true
+            }
             guard let child = child(in: element) else { return false }
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
                 inner.t = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
                 let root: Element = child.runtime.root, look = child.painter.look(root), bounds = CGRect(origin: .zero, size: rect.size)
                 inner.fill(bounds, child.paintsBackground ? child.background : .clear)
-                if !look.hidden { child.betweenFrames { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
+                if !look.hidden { child.betweenFrames(holdingRaised: raised.values.contains { $0 === child }) { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
             }
             return true
         }, draw)

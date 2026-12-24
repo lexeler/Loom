@@ -679,6 +679,7 @@ final class LoomShaderState {
     private var needsDraw = true
     private var dynamic = false
     private var needsCapture = false
+    private var preparedSize: SIMD2<Int>?
     var waitsForCapture: Bool { needsCapture }
     var inputs: LoomShaderTextures?
     var holdsTexture: Bool { texture != nil }
@@ -1008,6 +1009,11 @@ final class LoomShaderState {
     func captureIfNeeded() {
         guard needsCapture, let owner = owner else { return }
         if pending(source) || (contents == nil && (owner as? TextLayer).map { $0.box != nil && !$0.hasGlyphs } == true) { return }
+        guard preparedSize == LoomShaderState.pixelSize(owner) else {
+            LoomShaders.scheduleCaptures()
+            return
+        }
+        preparedSize = nil
         needsCapture = false
         signature = currentSignature()
         capture()
@@ -1098,15 +1104,22 @@ final class LoomShaderState {
     private(set) var refreshes = 0
     private var framesInFlight = 0
 
+    private static func pixelSize(_ owner: LoomLayer) -> SIMD2<Int> {
+        let scale = owner.contentsScale
+        return SIMD2(Int((owner.bounds.width * scale).rounded(.up)), Int((owner.bounds.height * scale).rounded(.up)))
+    }
+
     func prepareCapture() {
         guard needsCapture, let owner = owner else { return }
+        let size = LoomShaderState.pixelSize(owner)
+        preparedSize = size
         if software {
             texture = nil
             renderer = nil
             return
         }
         let scale = owner.contentsScale
-        let pw = Int((owner.bounds.width * scale).rounded(.up)), ph = Int((owner.bounds.height * scale).rounded(.up))
+        let pw = size.x, ph = size.y
         let shaders = LoomShaders.shared
         guard pw > 0, ph > 0, pw <= 8192, ph <= 8192, let queue = shaders.queue else {
             texture = nil

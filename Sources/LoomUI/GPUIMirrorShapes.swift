@@ -11,6 +11,13 @@ struct GPUIMirrorNode {
     var kind: GPUIMirrorKind { state.kind }
     var bounds: CGRect { state.geometry.bounds }
     var rect: CGRect { space.rect(bounds) }
+
+    func clipped(to rect: CGRect) -> GPUIMirrorNode {
+        var inner = self
+        inner.space.clip = space.clip.intersection(rect)
+        return inner
+    }
+
     var radii: GPUIRadii {
         if kind == .material, case let .glass(cornerRadius)? = layer.hostMaterial {
             return space.radii(cornerRadius, corners: .init(rawValue: 15), size: bounds.size)

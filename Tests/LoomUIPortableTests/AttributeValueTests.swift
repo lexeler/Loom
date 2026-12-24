@@ -66,6 +66,36 @@ final class AttributeValueTests: XCTestCase {
         }
     }
 
+    func testTouchingLinksOfAnyKindAreComparedAndReadBack() {
+        enum Target: Equatable { case peer(Int), address(String) }
+        struct Place: Hashable { let url: String }
+        let targets = [Target.peer(1), .peer(2), .address("https://telegram.org/faq"), .address("https://telegram.org/faq")]
+        let places = [Place(url: "https://telegram.org/faq"), Place(url: "https://telegram.org/api"), Place(url: "https://telegram.org/api")]
+        func label(_ values: [Any]) -> LoomCoreTextBackend.Label {
+            LoomCoreTextBackend.Label(spans: values.map { value in
+                var span = LoomCoreTextBackend.Label.Span("aa", font: .systemFont(ofSize: 13))
+                span.linkValue = value
+                return span
+            })
+        }
+        for _ in 0 ..< 1000 {
+            XCTAssertEqual(Set(label(targets).extractingLinks().values.compactMap { $0 as? Target }.map { "\($0)" }).count, 3)
+            XCTAssertEqual(label(places).extractingLinks().values as? [Place], [places[0], places[1]])
+        }
+        for step in 0 ..< 3000 {
+            let text = NSMutableAttributedString(string: "aabbcc")
+            for start in 0 ..< 3 { text.addAttribute(.link, value: LoomAttributeValue.stored(Place(url: "https://example.com/\(step + start)")), range: NSRange(location: start * 2, length: 2)) }
+            text.replaceCharacters(in: NSRange(location: 2, length: 2), with: label([Place(url: "https://example.com/\(step + 5)")]).bridged)
+            text.deleteCharacters(in: NSRange(location: 2, length: 2))
+            var urls: [String?] = []
+            text.enumerateAttribute(.link, in: NSRange(location: 0, length: 4)) { value, _, _ in urls.append(value.flatMap { LoomAttributeValue.restored($0) as? Place }?.url) }
+            XCTAssertEqual(urls, ["https://example.com/\(step)", "https://example.com/\(step + 2)"])
+        }
+        var plain = LoomCoreTextBackend.Label.Span("aa", font: .systemFont(ofSize: 13))
+        plain.link = "https://telegram.org"
+        XCTAssertEqual(LoomCoreTextBackend.Label(spans: [plain]).bridged.attribute(.link, at: 0, effectiveRange: nil) as? String, "https://telegram.org")
+    }
+
     func testTouchingLetterSpacingsAreCompared() throws {
         let kerned: [Value] = [("aa", 1), ("bb", 2), ("cc", 2)].map { .record(["text": .string($0.0), "kern": .int($0.1)]) }
         let label = try XCTUnwrap(LoomCoreTextBackend.Label.spans(.list(kerned), font: FontSpec(size: 14), theme: .light))
@@ -93,6 +123,29 @@ final class AttributeValueTests: XCTestCase {
         XCTAssertEqual(fields.count, 11)
         for (key, value) in fields { XCTAssertTrue(value is LoomAttributeValue || value is NSNumber, key.rawValue) }
         XCTAssertEqual(LoomTypesetter.line(text).glyphs.first?.style.attachment, 16)
+    }
+
+    func testTouchingAttachmentsStayApart() {
+        for step in 0 ..< 3000 {
+            let text = NSMutableAttributedString(string: "aabb")
+            for start in [0, 2] {
+                let attachment = LoomTextInlineAttachment(identifier: "\(step)", size: CGSize(width: step, height: start), text: "face")
+                text.addAttribute(.attachment, value: attachment, range: NSRange(location: start, length: 2))
+            }
+            var heights: [CGFloat] = []
+            text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: 4)) { value, _, _ in (value as? LoomTextInlineAttachment).map { heights.append($0.size.height) } }
+            XCTAssertEqual(heights, [0, 2])
+        }
+    }
+
+    func testLetterSpacingTypedAsCGFloatIsKeptAsANumber() {
+        let editor = LoomTypesetEditor()
+        for (letter, kern) in [("a", 1), ("b", 2), ("c", 2)] as [(String, CGFloat)] {
+            editor.typingAttributes[.kern] = kern
+            editor.insert(letter, replacing: NSRange(location: NSNotFound, length: 0))
+        }
+        let kerns = (0..<3).map { editor.attributedText.attribute(.kern, at: $0, effectiveRange: nil) }
+        XCTAssertEqual(kerns.map { $0 as? Double }, [1, 2, 2])
     }
 
     func testTouchingRunsWithEqualValuesJoin() {

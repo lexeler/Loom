@@ -435,7 +435,7 @@ final class PortableRowMembersTests: XCTestCase {
     }
 
     func testALayerGivesThePictureItShows() throws {
-        let image = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255])), parent = SimpleLayer(), child = SimpleLayer()
+        let image = try XCTUnwrap(LoomBitmap.image([1, 2, 3, 255], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB)), parent = SimpleLayer(), child = SimpleLayer()
         XCTAssertNil(LoomLayerSnapshot.image(of: parent))
         parent.addSublayer(child)
         child.contents = image

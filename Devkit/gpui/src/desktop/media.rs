@@ -371,6 +371,7 @@ struct Media {
     soft: Vec<Soft>,
     texture: Option<pattern::Texture>,
     stamp: u32,
+    content: u32,
 }
 
 fn next_stamp() -> u32 {
@@ -382,6 +383,16 @@ fn next_stamp() -> u32 {
 }
 
 impl Media {
+    fn replace_pixels(&mut self, pixels: Pixmap) {
+        let same = self.pixels.as_ref().is_some_and(|held| {
+            (held.width, held.height) == (pixels.width, pixels.height) && (Arc::ptr_eq(&held.image, &pixels.image) || held.image.as_bytes(0) == pixels.image.as_bytes(0))
+        });
+        if !same || self.content == 0 {
+            self.content = next_stamp();
+        }
+        self.pixels = Some(pixels);
+    }
+
     fn request(&self, generation: u64, id: u32) -> Request {
         Request { generation, id, ticket: self.request_ticket() }
     }
@@ -463,7 +474,8 @@ impl Media {
         if self.pixels.as_ref().is_some_and(|held| (held.width, held.height) != (pixels.width, pixels.height)) {
             self.retire(retired);
         }
-        self.pixels = Some(if self.frames == 1 { still_images.intern(pixels) } else { pixels });
+        let pixels = if self.frames == 1 { still_images.intern(pixels) } else { pixels };
+        self.replace_pixels(pixels);
         self.reduced = reduced;
         self.reducing = false;
         self.stamp = next_stamp();
@@ -1056,6 +1068,11 @@ pub fn loom_image_keep(id: u32) -> u32 {
         media.used.extend(media.prepared.keys());
         media.stamp.max(1)
     })
+}
+
+#[ffi_export]
+pub fn loom_image_stamp(id: u32) -> u32 {
+    STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize).map_or(0, |media| media.content))
 }
 
 #[cfg(test)]

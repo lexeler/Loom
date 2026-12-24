@@ -29,6 +29,7 @@ public enum Builtin: UInt8, CaseIterable {
     case placeDisc
     case luma
     case entries
+    case keyLabel
 
     public var isInternal: Bool { self == .entries }
 

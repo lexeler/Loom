@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 import CLoomHost
+import Foundation
 import LoomCore
 import LoomUI
 
@@ -25,6 +26,37 @@ final class PicturePixels: LoomPictureBackend {
         guard let pixels = picture.vector.pixels(width: columns, height: rows, current: Ink(0, 0, 0, 1)),
               let image = LoomPixelImage(width: columns, height: rows, bytesPerRow: columns * 4, pixels: pixels) else { return nil }
         return LoomImage(image).image(scale: 1, tint: picture.tint)
+    }
+}
+
+extension PicturePixels: LoomInkBackend {
+    func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool { false }
+
+    func image(of scene: LoomInkScene, width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage? {
+        guard scene.frame.width > 0, scene.frame.height > 0, let palette = try? Palette(scene.theme), let images = try? Images(icons: nil, media: nil) else { return nil }
+        images.wear(scene.theme)
+        let borrowsFonts = loom_ink_begin()
+        defer { if borrowsFonts { loom_ink_end() } }
+        let scale = Double(width) / Double(scene.frame.width), stretch = Double(height) / Double(scene.frame.height) / scale
+        let painter = Painter(type: Typesetter(palette: palette, images: images), images: images, document: scene.document)
+        painter.isFixture = true
+        painter.scale = CGFloat(scale)
+        let sheet = CGSize(width: scene.frame.width, height: scene.frame.height * CGFloat(stretch))
+        guard case let .drawn(columns, rows, texels) = PictureSheet().draw(sheet, scale: scale, with: painter, { canvas in
+            var canvas = canvas
+            canvas.t = Affine.scale(1, stretch).then(canvas.t)
+            _ = painter.paint(scene.root, size: scene.frame.size, background: Ink(0, 0, 0, 0), on: canvas)
+        }) else { return nil }
+        var pixels = previous.map { image in (0 ..< height).flatMap { image.pixels[$0 * image.bytesPerRow ..< $0 * image.bytesPerRow + width * 4] } } ?? [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0 ..< min(rows, height) {
+            for x in 0 ..< min(columns, width) {
+                let texel = texels[y * columns + x], start = (y * width + x) * 4, under = 255 - Int(texel.w)
+                for (offset, level) in [texel.z, texel.y, texel.x, texel.w].enumerated() {
+                    pixels[start + offset] = under == 255 ? pixels[start + offset] : UInt8(min(255, Int(level) + (Int(pixels[start + offset]) * under + 127) / 255))
+                }
+            }
+        }
+        return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: space ?? LoomRasterSpace.sRGB)
     }
 }
 #endif

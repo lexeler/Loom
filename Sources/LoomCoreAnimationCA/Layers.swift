@@ -827,3 +827,81 @@ public class LoomEmitterLayer: CAEmitterLayer {
     package var burstSeconds: Double?
     public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
+
+private let loomDisabledLayerActions: NSDictionary = {
+    let disabled = NSNull()
+    return [
+        "onOrderIn": disabled,
+        "sublayers": disabled,
+        "bounds": disabled,
+        "frame": disabled,
+        "background": disabled,
+        "position": disabled,
+        "contents": disabled,
+        "backgroundColor": disabled,
+        "border": disabled,
+        "shadowOffset": disabled
+    ] as NSDictionary
+}()
+
+public extension CAMediaTimingFunctionName {
+    static let spring = Self(rawValue: "spring")
+}
+
+public extension CALayer {
+    func disableActions() {
+        setValue(loomDisabledLayerActions, forKey: "actions")
+        removeAllAnimations()
+    }
+
+    func animateContents() {
+        let animation = CABasicAnimation(keyPath: "contents")
+        animation.duration = 0.2
+        add(animation, forKey: animation.keyPath)
+    }
+
+    func apply(_ curve: LoomCurve, keyPath: String, from: Any, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        let animation = curve.animation(keyPath: keyPath, from: from, to: to, additive: additive)
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = removeOnCompletion
+        animation.delegate = completion.map(LoomAnimationCompletion.init)
+        add(animation, forKey: key ?? keyPath)
+    }
+
+    package func animate(from: Any, to: Any, keyPath: String, timingFunction: CAMediaTimingFunctionName, duration: Double, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
+        apply(LoomCurve(kind: kind, duration: duration, delay: 0), keyPath: keyPath, from: from, to: to, removeOnCompletion: removeOnCompletion, completion: completion)
+    }
+
+    func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: CAMediaTimingFunctionName = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        animate(from: Float(from), to: Float(to), keyPath: "opacity", timingFunction: timingFunction, duration: duration, removeOnCompletion: removeOnCompletion, completion: completion)
+    }
+
+    package func shakeSideways() {
+        shake(0.04, from: CGPoint(x: position.x - 3, y: position.y), to: CGPoint(x: position.x + 3, y: position.y))
+    }
+
+    package func shake(_ duration: Double, from: CGPoint, to: CGPoint) {
+        let motion = CABasicAnimation(keyPath: "position")
+        motion.duration = duration
+        motion.repeatCount = 4
+        motion.autoreverses = true
+        motion.fromValue = NSValue(point: from)
+        motion.toValue = NSValue(point: to)
+        add(motion, forKey: motion.keyPath)
+    }
+}
+
+public func performSublayerRemoval(_ view: CALayer, animated: Bool, duration: Double = 0.2) {
+    if animated {
+        view.animateAlpha(from: CGFloat(view.opacity), to: 0, duration: duration, timingFunction: .easeOut, removeOnCompletion: false) { [weak view] _ in
+            view?.removeFromSuperlayer()
+        }
+    } else {
+        view.removeFromSuperlayer()
+    }
+}
+
+extension CAMediaTimingFunctionName: LoomTransitionCurve {}
+
+public typealias ContainedViewLayoutTransition = LoomLayoutTransition<CAMediaTimingFunctionName>

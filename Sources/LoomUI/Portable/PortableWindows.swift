@@ -140,18 +140,6 @@ open class LoomPictureLayer: LoomLayerProvider {
 }
 
 public extension LoomHostView {
-    func _change(pos position: CGPoint, animated: Bool, duration: Double = 0.2, completion: ((Bool) -> Void)? = nil) {
-        guard let layer else { return completion?(true) ?? () }
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: .easeOut) : .immediate
-        transition.updateFrame(layer: layer, frame: CGRect(origin: position, size: frame.size), completion: completion)
-    }
-
-    func _change(opacity: CGFloat, animated: Bool, duration: Double = 0.2, completion: ((Bool) -> Void)? = nil) {
-        guard let layer else { return completion?(true) ?? () }
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: .easeOut) : .immediate
-        transition.updateAlpha(layer: layer, alpha: opacity, completion: completion)
-    }
-
     func trackHover(moved: ((CGPoint?) -> Void)? = nil, exited: @escaping () -> Void = {}) -> LoomEventMonitor {
         var inside = false
         return LoomView.input.monitor([.moved]) { [weak self] event in

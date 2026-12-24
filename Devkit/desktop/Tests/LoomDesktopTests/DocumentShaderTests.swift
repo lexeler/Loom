@@ -108,10 +108,10 @@ final class DocumentShaderTests: XCTestCase {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
         XCTAssertTrue(try Desktop.run(screen, Options(["shader.loom", "--shot", file.path, "--scale", "2"])))
-        return try unpacked(Data(contentsOf: file), Int(size.width) * 2, Int(size.height) * 2)
+        return try Self.unpacked(Data(contentsOf: file), Int(size.width) * 2, Int(size.height) * 2)
     }
 
-    private func unpacked(_ file: Data, _ width: Int, _ height: Int) throws -> [UInt8] {
+    static func unpacked(_ file: Data, _ width: Int, _ height: Int) throws -> [UInt8] {
         let file = [UInt8](file)
         func number(_ at: Int) -> Int { file[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
         XCTAssertEqual([number(16), number(20), Int(file[24]), Int(file[25])], [width, height, 8, 6])

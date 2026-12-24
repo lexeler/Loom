@@ -8,7 +8,7 @@ extension Builtin {
 
     public var requiresEnvironment: Bool {
         switch self {
-        case .l10n, .l10nPlural, .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration, .symbolAvailable, .imageSize: return true
+        case .l10n, .l10nPlural, .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration, .symbolAvailable, .imageSize, .keyLabel: return true
         default: return isFormatBuiltin
         }
     }
@@ -341,6 +341,7 @@ extension VM {
             return formatBuiltin(fn, args, env)
         case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32:
             return integerBits(fn, args)
+        case .keyLabel: return first.asString.map { VM.string(LoomKeyNames.label($0)) } ?? .null
         case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiWithSkinTone, .emojiNormalize:
             return LoomUnicode.call(fn, args)
         default: return .null

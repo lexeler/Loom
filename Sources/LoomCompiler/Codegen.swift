@@ -280,6 +280,8 @@ final class CompileWork {
 
     func add(_ units: Int) { self.units += units }
 
+    func reset(to units: Int) { self.units = units }
+
     func counted(_ type: LoomType?) -> LoomType {
         guard let type, count(type) else { return .unknown }
         return type
@@ -655,17 +657,12 @@ struct Codegen {
         return error
     }
 
-    private static func isLiteralData(_ expression: ExprAST, budget: inout Int) -> Bool {
-        switch expression {
-        case .literal, .enumCase: return true
-        case let .list(items):
-            budget -= items.count
-            return budget >= 0 && items.allSatisfy { isLiteralData($0, budget: &budget) }
-        case let .record(fields):
-            budget -= fields.count
-            return budget >= 0 && fields.allSatisfy { isLiteralData($0.1, budget: &budget) }
-        default: return false
-        }
+    mutating func discardExpressions() {
+        exprs.removeAll(keepingCapacity: true)
+        exprIndex.removeAll(keepingCapacity: true)
+        userFunctions.removeAll(keepingCapacity: true)
+        foldable.removeAll(keepingCapacity: true)
+        recorder.symbols.exprs.removeAll(keepingCapacity: true)
     }
 
     mutating func run(sourceIsModule: Bool) throws -> Document {
@@ -676,38 +673,11 @@ struct Codegen {
             slots[s.0] = Int32(i)
         }
         try validateDeclarations()
+        let hasConstants = evaluateConstantsBeforeFunctions()
         try compileFunctions()
-        if let modules, !modules.orderedConstants.isEmpty {
-            let functionsUseConstants = emittedModuleConstant
-            var dataBudget = functionsUseConstants ? 0 : exprs.reduce(0) { $0 + $1.code.count }
-            var recompileFunctions = false
-            for name in modules.orderedConstants {
-                guard let (expression, loc) = modules.constants[name] else { continue }
-                let module = modules.origins[name] ?? 0
-                if let type = modules.constantTypes[name] {
-                    do {
-                        try validateType(type, loc)
-                        try requireType(expression, type, scope: Scope(parent: nil, module: module), loc: loc)
-                    } catch let error as CompileError {
-                        throw Self.located(error, in: module, of: modules)
-                    }
-                }
-                guard let value = try constant(expression, Scope(parent: nil, module: module)) else {
-                    throw Self.located(error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc), in: module, of: modules)
-                }
-                moduleValues[name] = value
-                if recompileFunctions { continue }
-                if case .literal = expression { continue }
-                recompileFunctions = functionsUseConstants || !Self.isLiteralData(expression, budget: &dataBudget)
-            }
-            if recompileFunctions {
-                exprs.removeAll(keepingCapacity: true)
-                exprIndex.removeAll(keepingCapacity: true)
-                userFunctions.removeAll(keepingCapacity: true)
-                foldable.removeAll(keepingCapacity: true)
-                recorder.symbols.exprs.removeAll(keepingCapacity: true)
-                try compileFunctions()
-            }
+        if !hasConstants, try evaluateConstantsAfterFunctions() {
+            discardExpressions()
+            try compileFunctions()
         }
         for (name, e, l) in file.state {
             if let type = file.stateTypes[name] { try requireType(e, type, scope: global, loc: l) }
@@ -3574,7 +3544,7 @@ struct Codegen {
             return (2...3).contains(count) ? nil : "textRuns takes a string, a list of marks with UTF-16 offset and length, and an optional base span record"
         case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32:
             return count == 2 ? nil : "\(fn) takes two integers"
-        case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiNormalize:
+        case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiNormalize, .keyLabel:
             return count == 1 ? nil : "\(fn) takes one argument"
         case .emojiWithSkinTone:
             return count == 2 ? nil : "emojiWithSkinTone takes an emoji and a skin tone modifier"

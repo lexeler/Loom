@@ -164,6 +164,19 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertNil(HostEnvironment(inner: nil, pure: []).drawsSymbol("star"))
     }
 
+    func testAKeyIsNamedAsTheComputerNamesIt() throws {
+        let labels = ["⌘K": "Ctrl+K", "⇧⌘F": "Ctrl+Shift+F", "⌃⌘⌥D": "Ctrl+Alt+D", "⌘ + ?": "Ctrl + ?", "⌘+K or ESC": "Ctrl+K or ESC", "⌘+": "Ctrl++", "⌘↑ / ⌘↓": "Ctrl+↑ / Ctrl+↓", "⌘,": "Ctrl+,", "Stop (⌘.)": "Stop (Ctrl+.)",
+                      "⇧⌘↩": "Ctrl+Shift+Enter", "Add ⌘, ⌃ or ⌥ to the key.": "Add Ctrl, Ctrl or Alt to the key.", "⌘": "Ctrl", "⌘B / **": "Ctrl+B / **", "Привет → é": "Привет → é", "": ""]
+        for (text, label) in labels { XCTAssertEqual(LoomKeyNames.controlLabel(text), label) }
+        #if os(macOS)
+        XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "⇧⌘F")
+        #else
+        XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "Ctrl+Shift+F")
+        #endif
+        let doc = try LoomCompiler.compile("Text(keyLabel(\"⌘K\"))")
+        XCTAssertTrue(doc.exprs.contains { $0.code.contains { if case .call(.keyLabel, _) = $0 { return true } else { return false } } })
+    }
+
     func testSymbolAvailableFollowsTheSystemAndIsNeverFolded() throws {
         var system = false
         #if canImport(AppKit)

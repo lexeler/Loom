@@ -71,7 +71,7 @@ struct GPUIAnimatedLook: Equatable {
     var outline: Double?
 }
 
-struct GPUILayerTracks {
+final class GPUILayerTracks {
     enum Target {
         case position, positionX, positionY, bounds, boundsOrigin, boundsX, boundsY, boundsSize, width, height, opacity, cornerRadius
         case transform, angle, scale, scaleX, scaleY, rotation, translation, translationX, translationY, unseen

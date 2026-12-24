@@ -125,11 +125,11 @@ final class GPUILayerState {
     var knownArea: CGRect??
     var spill: GPUILayerSpill?
 
-    var corners: GPUILayerCorners { style.corners }
+    var corners: GPUILayerCorners { readStyle?.corners ?? style.corners }
     var cornerRadius: CGFloat { corners.radius }
     var isContinuous: Bool { corners.isContinuous }
-    var background: UInt32 { style.background }
-    var borderWidth: CGFloat { style.borderWidth }
+    var background: UInt32 { readStyle?.background ?? style.background }
+    var borderWidth: CGFloat { readStyle?.borderWidth ?? style.borderWidth }
     var border: UInt32 { style.border }
     var isStale: Bool { !stale.isEmpty }
     var shadow: GPUILayerShadow? { shadowOpacity > 0 ? style.shadow : nil }
@@ -365,7 +365,9 @@ final class GPUILayerState {
         geometry.position = sample.position
         geometry.bounds = sample.bounds
         if sample.movesTransform || animatesTransform {
-            geometry.transform = sample.matrix
+            var turned = geometry
+            turned.transform = sample.matrix
+            geometry = turned
         }
         animatesTransform = sample.movesTransform
         opacity = Float(sample.opacity)
@@ -375,13 +377,26 @@ final class GPUILayerState {
         return true
     }
 
+    func space(in outer: GPUIMirrorSpace, of parent: GPUILayerState) -> (space: GPUIMirrorSpace, facesAway: Bool) {
+        guard outer.projection == nil, parent.geometry.sublayerTransformIsIdentity, geometry.transformIsIdentity, !geometry.isTransformLayer else {
+            return outer.child(geometry, of: parent.geometry)
+        }
+        return (outer.child(geometry.bounds, anchor: geometry.anchor, position: geometry.position, flips: geometry.isFlipped), false)
+    }
+
+    func follow(_ moved: GPUIEmission) {
+        guard var known = emitted else { return }
+        known.follow(moved)
+        emitted = known
+    }
+
     func matches(_ other: GPUILayerState) -> Bool {
         guard isHidden == other.isHidden else { return false }
         guard !isHidden else { return true }
-        return kind == other.kind && isAnimated == other.isAnimated && opacity == other.opacity && geometry.bounds == other.geometry.bounds
-            && geometry.position == other.geometry.position && geometry.anchor == other.geometry.anchor && geometry.zPosition == other.geometry.zPosition
-            && geometry.isFlipped == other.geometry.isFlipped && geometry.transform == other.geometry.transform
-            && geometry.sublayerTransform == other.geometry.sublayerTransform
+        let own = geometry, known = other.geometry
+        return kind == other.kind && isAnimated == other.isAnimated && opacity == other.opacity && own.bounds == known.bounds
+            && own.position == known.position && own.anchor == known.anchor && own.zPosition == known.zPosition
+            && own.isFlipped == known.isFlipped && own.transform == known.transform && own.sublayerTransform == known.sublayerTransform
             && masksToBounds == other.masksToBounds && cornerRadius == other.cornerRadius && maskedCorners == other.maskedCorners && isContinuous == other.isContinuous
             && background == other.background && borderWidth == other.borderWidth && border == other.border
             && contents?.value === other.contents?.value && drawing?.value === other.drawing?.value

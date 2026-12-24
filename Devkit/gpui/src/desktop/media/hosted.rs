@@ -48,7 +48,7 @@ fn show(id: u32, width: u32, height: u32, bgra: Vec<u8>) -> bool {
         s.last_ticket = ticket;
         media.host_ticket = ticket;
         media.size = (width, height);
-        media.pixels = Some(if shares { s.still_images.intern(pixels) } else { pixels });
+        media.replace_pixels(if shares { s.still_images.intern(pixels) } else { pixels });
         media.tick += 1;
         media.stamp = super::next_stamp();
         media.reduced = None;

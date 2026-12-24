@@ -303,6 +303,45 @@ final class GPUIMirrorReuseTests: XCTestCase {
         }
     }
 
+    func testAFadedGroupDrawsItsReusedContentAnew() throws {
+        let icon = try picture(0.5)
+        for stretches in [false, true] {
+            let root = makeRoot(), mirror = GPUIMirror()
+            box(CGRect(x: 0, y: 0, width: 20, height: 20), color(0, 1, 0), in: root)
+            let group = box(CGRect(x: 30, y: 10, width: 90, height: 60), nil, in: root)
+            let content = box(CGRect(x: 5, y: 5, width: 60, height: 40), stretches ? nil : color(1, 0, 0), in: group)
+            if stretches {
+                content.contents = icon
+                content.contentsCenter = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+            }
+            box(CGRect(x: 120, y: 90, width: 20, height: 20), color(0, 0, 1), in: root)
+            for opacity in [1, 0.5, 0.5, 0.25, 1, 0.75, 1] as [Float] {
+                group.opacity = opacity
+                check(mirror, root, "stretches \(stretches) opacity \(opacity)")
+            }
+            XCTAssertEqual(mirror.items.count, stretches ? 12 : 4)
+        }
+    }
+
+    func testNativeContentUnderAShadowIsCutByTheClip() {
+        let root = makeRoot(), mirror = GPUIMirror()
+        let clip = box(CGRect(x: 10, y: 10, width: 50, height: 50), nil, in: root)
+        clip.masksToBounds = true
+        let card = box(CGRect(x: 10, y: 10, width: 80, height: 80), color(1, 1, 1), in: clip)
+        card.shadowOpacity = 0.5
+        card.shadowRadius = 3
+        let metal = CAMetalLayer()
+        metal.delegate = LoomActionlessDelegate.shared
+        metal.frame = CGRect(x: 10, y: 10, width: 100, height: 100)
+        card.addSublayer(metal)
+        for step in 0 ..< 3 {
+            XCTAssertEqual(mirror.frame(root: root, size: size, scale: 2, time: 1).natives, [CGRect(x: 30, y: 30, width: 30, height: 30)], "step \(step)")
+            card.opacity = step == 0 ? 0.5 : 1
+        }
+        metal.frame.origin.x = 60
+        XCTAssertEqual(mirror.frame(root: root, size: size, scale: 2, time: 1).natives, [])
+    }
+
     func testScrollingMatchesAFreshWalkAndReusesTheRows() throws {
         let icon = try picture(0.5)
         for seed in 1 ... 8 {
@@ -399,6 +438,33 @@ final class GPUIMirrorReuseTests: XCTestCase {
         autoreleasepool { for step in 0 ..< 3 { check(mirror, root, "after \(step)") } }
         XCTAssertNil(replaced)
         XCTAssertNil(last)
+    }
+
+    func testAResetLetsGoOfShownAndRemovedLayers() {
+        let mirror = GPUIMirror()
+        weak var shown: CALayer?
+        weak var removed: CALayer?
+        autoreleasepool {
+            let root = makeRoot()
+            let rows = (0 ..< 40).map { box(CGRect(x: 0, y: $0 * 4, width: 90, height: 3), color(1, 0, 0), in: root) }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.2
+            fade.toValue = 0.9
+            fade.beginTime = CACurrentMediaTime()
+            fade.duration = 60
+            rows[0].add(fade, forKey: "fade")
+            _ = mirror.frame(root: root, size: size, scale: 2, time: fade.beginTime + 1)
+            rows.dropFirst(2).forEach { $0.removeFromSuperlayer() }
+            XCTAssertTrue(mirror.frame(root: root, size: size, scale: 2, time: fade.beginTime + 2).animates)
+            (shown, removed) = (rows[1], rows[2])
+        }
+        CATransaction.flush()
+        XCTAssertNotNil(shown)
+        XCTAssertNotNil(removed)
+        autoreleasepool { mirror.reset() }
+        CATransaction.flush()
+        XCTAssertNil(shown)
+        XCTAssertNil(removed)
     }
 
     func testAStillTreeIsNotWalkedAndAChangeVisitsOnlyItsPath() {

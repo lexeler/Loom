@@ -28,21 +28,6 @@ final class PortableTextInputTests: XCTestCase {
         LoomHostMotion.advance(to: Self.clock)
     }
 
-    func testARemovedViewFadesOutFirst() {
-        var ended: [Bool] = []
-        performSubviewRemoval(host, animated: true) { ended.append($0) }
-        XCTAssertTrue(host.superview === window.root)
-        wait(0.1)
-        XCTAssertTrue(ended.isEmpty)
-        wait(0.2)
-        XCTAssertEqual(ended, [true])
-        XCTAssertNil(host.superview)
-        window.root.addSubview(host)
-        performSubviewRemoval(host, animated: false) { ended.append($0) }
-        XCTAssertNil(host.superview)
-        XCTAssertEqual(ended, [true])
-    }
-
     func testAScrollNobodyTakesGoesToTheViewAround() {
         let outer = ScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 50)), inner = ScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         let document = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 200))

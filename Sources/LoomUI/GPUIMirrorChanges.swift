@@ -23,28 +23,31 @@ final class GPUIMirrorChanges {
     }
 
     func touch(_ layer: CALayer, _ parts: GPUILayerParts) {
-        lock.lock()
-        defer { lock.unlock() }
-        log.touch(ObjectIdentifier(layer), parts)
+        change { $0.touch(ObjectIdentifier(layer), parts) }
     }
 
     func add(_ reader: AnyObject) {
         install()
-        lock.lock()
-        defer { lock.unlock() }
-        log.add(ObjectIdentifier(reader))
+        change { $0.add(ObjectIdentifier(reader)) }
     }
 
     func remove(_ reader: ObjectIdentifier) {
-        lock.lock()
-        defer { lock.unlock() }
-        log.remove(reader)
+        change { $0.remove(reader) }
     }
 
     func take(_ reader: AnyObject) -> [GPUIMirrorLog.Change]? {
+        change { $0.take(ObjectIdentifier(reader)) }
+    }
+
+    @inline(__always)
+    private func change<Answer>(_ edit: (inout GPUIMirrorLog) -> Answer) -> Answer {
         lock.lock()
         defer { lock.unlock() }
-        return log.take(ObjectIdentifier(reader))
+        var taken = GPUIMirrorLog()
+        swap(&taken, &log)
+        let answer = edit(&taken)
+        swap(&taken, &log)
+        return answer
     }
 
     private func install() {
@@ -606,7 +609,7 @@ private extension GPUIAnimationSource.Kind {
 }
 
 extension GPUILayerTracks {
-    init?(_ layer: CALayer, model: GPUILayerGeometry) {
+    convenience init?(_ layer: CALayer, model: GPUILayerGeometry) {
         guard let keys = layer.animationKeys() else { return nil }
         let sources = keys.map { key in layer.animation(forKey: key).map { GPUIAnimationSource($0) } }
         self.init(sources, transform: model.trackTransform, looks: GPUILayerLooks(layer: layer)) { $0.value($1) }

@@ -118,7 +118,7 @@ protocol GPUILookValues {
 extension GPUILayerTracks {
     typealias Reading = (Target, Any) -> SIMD4<Double>?
 
-    init?(_ sources: [GPUIAnimationSource?], transform: LoomTransform3D?, looks: (any GPUILookValues)? = nil, value: @escaping Reading) {
+    convenience init?(_ sources: [GPUIAnimationSource?], transform: LoomTransform3D?, looks: (any GPUILookValues)? = nil, value: @escaping Reading) {
         var reader = GPUITrackReader(turnsModel: transform.map { GPUIAnimated.parts($0) == nil } ?? false, looks: looks, value: value)
         for source in sources {
             guard let source, source.clock.begin != 0, reader.read(source) else { return nil }
