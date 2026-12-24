@@ -1,4 +1,5 @@
 import Foundation
+import LoomAudioPayload
 import PlatformLinux
 import PlatformServices
 import XCTest
@@ -30,6 +31,24 @@ final class SoundTests: XCTestCase {
         XCTAssertTrue(sound.play())
         XCTAssertTrue(sound.stop())
         XCTAssertFalse(sound.stop())
+    }
+
+    func testCommonFormatsNeedNoOtherProgram() throws {
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
+        for name in ["tone.mp3", "tone.flac", "tone.m4a", "tone.aac", "tone.caf"] {
+            let file = try Data(contentsOf: fixtures.appendingPathComponent(name)), wave = try XCTUnwrap(HostSounds.plainWave(file), name)
+            XCTAssertEqual(try LoomAudioPayload.decodeWave(Data(wave), limits: .plugin), try LoomAudioPayload.decodeFile(file, limits: .plugin), name)
+        }
+        let stereo = LoomAudioPayload(sampleRate: 11025, channels: 2, frames: 3, samples: [0.5, -1, 0, 0.25, 2, -0.125])
+        XCTAssertEqual(try LoomAudioPayload.decodeWave(Data(HostSounds.wave(stereo)), limits: .plugin), stereo)
+        func plain(seconds: Int) -> Data {
+            func number(_ value: Int, _ width: Int) -> Data { Data((0..<width).map { UInt8(truncatingIfNeeded: value >> ((width - 1 - $0) * 8)) }) }
+            let length = seconds * 8000, format = [number(Int(8000.0.bitPattern), 8), Data("lpcm".utf8), number(0, 4), number(1, 4), number(1, 4), number(1, 4), number(8, 4)].reduce(Data(), +)
+            return [Data("caff".utf8), number(1 << 16, 4), Data("desc".utf8), number(32, 8), format, Data("data".utf8), number(length + 4, 8), Data(count: length + 4)].reduce(Data(), +)
+        }
+        XCTAssertEqual(HostSounds.plainWave(plain(seconds: 180))?.count, 180 * 8000 * 4 + 44)
+        XCTAssertNil(HostSounds.plainWave(plain(seconds: 181)))
+        for data in [silence, Data("OggS".utf8) + Data(count: 60), Data()] { XCTAssertNil(HostSounds.plainWave(data)) }
     }
 
     func testNamesComeFromTheThemeOfTheUserFirst() throws {
