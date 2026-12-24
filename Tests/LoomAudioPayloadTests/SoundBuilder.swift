@@ -2,7 +2,7 @@ import Foundation
 
 struct SoundBuilder {
     private(set) var bytes: [UInt8] = []
-    private var count = 0
+    private(set) var count = 0
 
     mutating func write(_ value: Int, _ width: Int) {
         for shift in stride(from: width - 1, through: 0, by: -1) {
