@@ -197,7 +197,7 @@ final class MediaPlayerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
         var names: [String: String] = [:]
-        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "square.tgs"] {
+        for (kind, file) in ["gif": "sample.gif", "video": "sample.webm", "webp": "clear-animated.webp", "lottie": "square.tgs", "still": "sample.png"] {
             for copy in ["a", "b", "c"] {
                 names["\(kind):\(copy)"] = copy + file
                 try FileManager.default.copyItem(at: fixtures.appendingPathComponent(file), to: folder.appendingPathComponent(copy + file))
@@ -261,6 +261,17 @@ final class MediaPlayerTests: XCTestCase {
             let steps = ["--wait", "0.35", "--scroll", "100,30,0,-\(distance)", "--wait", "0.15", "--scroll", "100,30,0,\(distance)", "--wait", "0.35"]
             XCTAssertEqual(try pictures(rows("a"), steps), try pictures(rows("b"), steps), distance)
         }
+    }
+
+    func testAnElementThatBecomesAStillShowsTheStill() throws {
+        func page(_ first: String) -> String {
+            """
+            state name = "\(first)"
+            Media(name).frame(width: 60, height: 45).id("box").onTap { name = "still:a:paused" }
+            """
+        }
+        let steps = ["--wait", "0.3", "--tap", "box", "--wait", "0.2"]
+        XCTAssertEqual(try pictures(page("gif:a"), steps), try pictures(page("still:a:paused"), steps))
     }
 
     func testCopiesThatRunTogetherShareTheirPicture() throws {

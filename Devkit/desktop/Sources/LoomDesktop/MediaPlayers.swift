@@ -38,7 +38,7 @@ final class MediaPlayers {
         let key = ObjectIdentifier(e), timeline = timeline(id, revision: revision)
         var player = players.removeValue(forKey: key).flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
-        if timeline.isAnimated { PictureCopy.show(shown.phase, of: id, revision: revision, in: &player.copy) }
+        if timeline.isAnimated { PictureCopy.show(shown.phase, of: id, revision: revision, in: &player.copy) } else { player.copy = nil }
         players[key] = player
         if own != nil, !isGone, e.style.onChange != nil { events += shown.events.map { (e, $0) } }
         return (player.copy?.id ?? id, timeline.time(showing: shown.frame), shown.moves)
