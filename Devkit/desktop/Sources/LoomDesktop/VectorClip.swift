@@ -146,6 +146,7 @@ extension VectorContent {
             if i != index, i >= hidden, !clipContains(area, for: i, at: at) { return nil }
             let fade = i == index ? 1 : (stack.last?.opacity ?? 1) * Double(node.opacity)
             if node.group {
+                if node.effect >= 0 { return nil }
                 stack.append((Int(node.end), at, fade))
                 continue
             }

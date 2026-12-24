@@ -73,6 +73,7 @@ public struct VectorNode: Hashable {
     public var dashStart: Int32 = 0
     public var dashCount: Int32 = 0
     public var dashOffset: Float = 0
+    public var effect: Int32 = -1
 
     public init() {}
 }
@@ -112,6 +113,7 @@ public struct VectorContent: Hashable {
     public var dashes: [Float] = []
     public var gradients: [VectorGradient] = []
     public var clips: [VectorClip] = []
+    public var effects: [VectorEffect] = []
 
     public init() {}
 
@@ -149,6 +151,7 @@ public struct VectorContent: Hashable {
         for c in clips {
             guard c.start >= 0, c.start <= c.end, Int(c.end) <= clipNodes.count, c.transform < Int32(transforms.count / 6) else { return "bad clip" }
         }
+        guard effects.count <= limits.maxClips, effects.allSatisfy({ $0.validate() }) else { return "bad effect" }
         var verbBudget = limits.maxPoints * 2
         if let e = check(clipNodes, nested: false, limits: limits, verbBudget: &verbBudget) { return e }
         return check(nodes, nested: true, limits: limits, verbBudget: &verbBudget)
@@ -162,6 +165,7 @@ public struct VectorContent: Hashable {
             while let last = ends.last, last <= index { ends.removeLast() }
             guard n.transform < transformCount, n.opacity.isFinite, n.opacity >= 0, n.opacity <= 1 else { return "bad node" }
             guard n.clip < Int32(clips.count), nested || n.clip < 0 else { return "bad clip reference" }
+            guard n.effect < Int32(effects.count), n.group || n.effect < 0 else { return "bad effect reference" }
             if n.group {
                 guard nested, n.end > index, n.end <= (ends.last ?? Int32(list.count)) else { return "bad group" }
                 ends.append(n.end)
@@ -242,7 +246,7 @@ public final class LoomVector: Hashable {
         w.u8(c.slice ? 1 : 0)
         w.uint(c.verbs.count)
         w.bytes += c.verbs
-        for list in [c.points, c.transforms, c.dashes] {
+        for list in [c.points, c.transforms, c.dashes + VectorEffect.pack(c.effects, c.nodes)] {
             w.uint(list.count)
             for f in list { w.float(f) }
         }
@@ -345,6 +349,7 @@ public final class LoomVector: Hashable {
         }
         c.clipNodes = try decodeNodes(&r, limits: limits)
         c.nodes = try decodeNodes(&r, limits: limits)
+        VectorEffect.unpack(&c)
         if let problem = c.validate(limits) { throw r.fail("vector: \(problem)") }
         return LoomVector(c, digest: fnv(r.bytes[start..<r.pos]))
     }
