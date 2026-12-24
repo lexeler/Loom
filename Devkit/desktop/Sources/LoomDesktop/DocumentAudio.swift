@@ -1,5 +1,8 @@
 #if os(Linux) || os(Windows)
 import CLoomHost
+#if os(Linux)
+import CoreFoundation
+#endif
 import Foundation
 import Loom2D
 import Loom3D
@@ -64,11 +67,28 @@ final class HostAudio: LoomAudioDevice {
 
 final class HostTimers: LoomAudioScheduling {
     static var signal: () -> Void = { loom_host_signal() }
-    static var passes = 8
+    static var budget = 0.004
+    private static let pause = 0.016
+    private static let resume = DispatchQueue(label: "loom.timers.resume")
 
     static func deliver() {
-        for _ in 0..<passes { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        let end = LoomTraceClock.uptime() + budget
+        while handled() {
+            guard LoomTraceClock.uptime() < end else {
+                resume.asyncAfter(deadline: .now() + pause) { signal() }
+                return
+            }
+        }
     }
+
+    #if os(Linux)
+    private static func handled() -> Bool { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) == .handledSource }
+    #else
+    private static func handled() -> Bool {
+        for _ in 0..<8 { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        return false
+    }
+    #endif
 
     private let queue = DispatchQueue(label: "loom.timers")
 

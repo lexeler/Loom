@@ -7,6 +7,7 @@ import XCTest
 final class WindowTimerTests: XCTestCase {
     private let wake = DispatchSemaphore(value: 0)
     private let signal = HostTimers.signal
+    private let budget = HostTimers.budget
 
     override func setUp() {
         super.setUp()
@@ -17,6 +18,7 @@ final class WindowTimerTests: XCTestCase {
     override func tearDown() {
         LoomStandardLibrary.hostTime = nil
         HostTimers.signal = signal
+        HostTimers.budget = budget
         super.tearDown()
     }
 
@@ -24,7 +26,7 @@ final class WindowTimerTests: XCTestCase {
     private func loop(for seconds: Double, until isDone: () -> Bool = { false }) -> Int {
         let end = DispatchTime.now() + seconds
         var turns = 0
-        while !isDone(), wake.wait(timeout: end) == .success {
+        while !isDone(), DispatchTime.now() < end, wake.wait(timeout: end) == .success {
             turns += 1
             HostTimers.deliver()
         }
@@ -76,8 +78,10 @@ final class WindowTimerTests: XCTestCase {
                 slept += 1
             }
             """)
-            loop(for: 3) { number("slept", in: screen) == 1 }
+            let turns = loop(for: 3) { number("slept", in: screen) == 1 }
             XCTAssertEqual(number("slept", in: screen), 1, sleeps)
+            XCTAssertEqual(turns, 2, sleeps)
+            XCTAssertEqual(loop(for: 0.2), 0, sleeps)
         }
     }
 
@@ -117,6 +121,97 @@ final class WindowTimerTests: XCTestCase {
         cancel()
         _ = RunLoop.main.run(mode: .default, before: .distantPast)
         XCTAssertFalse(ran)
+    }
+
+    func testASleepOfZeroInALoopLeavesTheWindowAlive() throws {
+        let screen = try open("""
+        import time
+        state spun = 0
+        state ticks = 0 from time.tick(50)
+        Text("\\(spun) \\(ticks)").onAppear {
+            for i in range(100000) {
+                await all(time.sleep(0), time.sleep(0))
+                spun += 1
+            }
+        }
+        """)
+        var longest = 0.0
+        var spun = 0.0
+        var turns = 0
+        let end = DispatchTime.now() + 20
+        HostTimers.deliver()
+        while number("ticks", in: screen) < 3, DispatchTime.now() < end {
+            XCTAssertEqual(wake.wait(timeout: .now() + 1), .success)
+            let start = LoomTraceClock.uptime()
+            HostTimers.deliver()
+            longest = max(longest, LoomTraceClock.uptime() - start)
+            XCTAssertGreaterThanOrEqual(number("spun", in: screen), spun)
+            spun = number("spun", in: screen)
+            turns += 1
+        }
+        XCTAssertGreaterThanOrEqual(number("ticks", in: screen), 3)
+        XCTAssertGreaterThan(spun, 0)
+        XCTAssertGreaterThan(turns, 3)
+        XCTAssertLessThan(longest, 2, "the longest turn")
+        XCTAssertEqual(wake.wait(timeout: .now() + 1), .success)
+    }
+
+    func testTimersFireWhileTheWindowIsHidden() throws {
+        let screen = try open("""
+        import time
+        state ticks = 0 from time.tick(50)
+        state slept = 0
+        Text("\\(ticks) \\(slept)").onAppear {
+            await time.sleep(80)
+            slept += 1
+        }
+        """)
+        XCTAssertFalse(screen.loomIsVisible)
+        loop(for: 20) { number("ticks", in: screen) >= 4 && number("slept", in: screen) == 1 }
+        XCTAssertGreaterThanOrEqual(number("ticks", in: screen), 4)
+        XCTAssertEqual(number("slept", in: screen), 1)
+    }
+
+    func testACancelledSleepWakesNobody() throws {
+        let screen = try open("""
+        import time
+        state first = 0
+        Text("\\(first)").onAppear {
+            let _ = await race(time.sleep(400), time.sleep(50))
+            first = 1
+        }
+        """)
+        loop(for: 20) { number("first", in: screen) == 1 }
+        XCTAssertEqual(number("first", in: screen), 1)
+        XCTAssertEqual(loop(for: 0.8), 0)
+    }
+
+    func testTheMainQueueRunsUntilItIsEmpty() {
+        HostTimers.budget = 60
+        var steps = 0
+        func queue() { DispatchQueue.main.async { steps += 1; if steps < 40 { queue() } } }
+        queue()
+        HostTimers.deliver()
+        XCTAssertEqual(steps, 40)
+        XCTAssertEqual(wake.wait(timeout: .now()), .timedOut)
+    }
+
+    func testAQueueThatNeverEndsIsGivenBackAndAsksForAnotherTurn() {
+        HostTimers.budget = 0.002
+        var steps = 0
+        var stop = false
+        func queue() { DispatchQueue.main.async { steps += 1; if !stop, steps < 100_000_000 { queue() } } }
+        queue()
+        var seen = 0
+        for _ in 0..<5 {
+            HostTimers.deliver()
+            XCTAssertGreaterThan(steps, seen)
+            seen = steps
+            XCTAssertEqual(wake.wait(timeout: .now() + 1), .success)
+        }
+        stop = true
+        HostTimers.deliver()
+        XCTAssertEqual(wake.wait(timeout: .now()), .timedOut)
     }
 }
 #endif
