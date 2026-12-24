@@ -8,8 +8,8 @@ public enum LoomLinearGray {
         return (start, encode(start))
     }
     private static let firstEncoding = Int((0.0031308 as Float).bitPattern >> 17)
-    /// Between two levels a gray this close to the middle is computed exactly. `nearLevel` is off by less than half of it.
-    static let nearMargin: Float = 1 / 64
+    /// Between two levels a gray this close to the middle is computed exactly. `nearLevel` is off by less than a third of it.
+    static let nearMargin: Float = 1 / 32
 
     static func decode(_ v: Float) -> Float { v <= 0.04045 ? v / 12.92 : powf((v + 0.055) / 1.055, 2.4) }
     static func encode(_ v: Float) -> Float { v <= 0.0031308 ? v * 12.92 : 1.055 * powf(v, 1 / 2.4) - 0.055 }

@@ -62,7 +62,7 @@ final class LinearGrayPixelTests: XCTestCase {
                     }
                 }
             }
-            XCTAssertLessThan(error, LoomLinearGray.nearMargin / 2, "\(alpha)")
+            XCTAssertLessThan(error, LoomLinearGray.nearMargin / 3, "\(alpha)")
             XCTAssertTrue(LoomLinearGray.convert(&pixels, width: levels.count, height: levels.count * levels.count, row: levels.count * 4))
             XCTAssertTrue(pixels == expected, "\(alpha)")
         }
