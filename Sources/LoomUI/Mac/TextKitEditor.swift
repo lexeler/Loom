@@ -547,7 +547,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         case .leftMouseDragged:
             if let pending = pendingDrag {
                 let start = view.convert(pending.event.locationInWindow, from: nil)
-                if hypot(point.x - start.x, point.y - start.y) >= 3 {
+                if hypot(point.x - start.x, point.y - start.y) >= LoomTextDrop.threshold {
                     pendingDrag = nil
                     beginTextDrag(range: pending.range, event: pending.event)
                 }

@@ -81,6 +81,49 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(edit.text, "e\u{301}x")
     }
 
+    func testDroppedTextIsOneUndoStep() {
+        for (offset, copied, text, selection) in [(8, false, "two one three", 4..<8), (13, false, "two threeone ", 9..<13), (4, false, "one two three", 0..<4),
+                                                  (8, true, "one two one three", 8..<12), (0, true, "one one two three", 0..<4)] {
+            var edit = LoomTextEdit("one two three")
+            edit.select(0..<4)
+            XCTAssertTrue(edit.drop("one ", at: offset, moving: copied ? nil : 0..<4))
+            XCTAssertEqual(edit.text, text)
+            XCTAssertEqual(edit.selection, selection, text)
+            guard text != "one two three" else {
+                XCTAssertEqual(edit.undoDepth, 0)
+                continue
+            }
+            XCTAssertEqual(edit.undoDepth, 1)
+            edit.revert()
+            XCTAssertEqual(edit.text, "one two three")
+            XCTAssertEqual(edit.selection, 0..<4)
+        }
+    }
+
+    func testDroppedTextNeverSplitsALetterAndIsNeverLost() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", text = "ab\(family)שלום", length = text.utf16.count
+        for offset in 0...length {
+            var edit = LoomTextEdit(text)
+            XCTAssertTrue(edit.drop("x", at: offset))
+            XCTAssertTrue(edit.text.contains(family), "\(offset)")
+            XCTAssertEqual(edit.length, length + 1)
+            var full = LoomTextEdit(text, limit: text.count)
+            XCTAssertTrue(full.drop("ab", at: offset, moving: 0..<2))
+            XCTAssertEqual(full.length, length)
+            XCTAssertFalse(full.drop("x", at: offset))
+            XCTAssertEqual(full.length, length)
+        }
+        var digits = LoomTextEdit("12")
+        digits.allow = "[0-9]"
+        XCTAssertFalse(digits.drop("x", at: 1))
+        XCTAssertEqual(digits, { var edit = LoomTextEdit("12"); edit.allow = "[0-9]"; return edit }())
+        var line = LoomTextEdit("ab")
+        XCTAssertTrue(line.drop("x\ny", at: 1))
+        XCTAssertEqual(line.text, "ax yb")
+        line.mark(with: "に")
+        XCTAssertFalse(line.drop("x", at: 0))
+    }
+
     func testPreeditThenCommitIsOneUndoStep() {
         var edit = LoomTextEdit("ab")
         edit.place(1)
