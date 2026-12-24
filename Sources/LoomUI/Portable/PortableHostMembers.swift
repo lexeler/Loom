@@ -76,7 +76,7 @@ extension LoomView: LoomFrameHost {
 }
 
 public extension SimpleLayer {
-    func contentsAreFlipped() -> Bool { true }
+    func contentsAreFlipped() -> Bool { !hasFlippedSublayers }
 }
 
 extension LoomView {

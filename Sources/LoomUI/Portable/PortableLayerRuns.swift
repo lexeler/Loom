@@ -39,7 +39,7 @@ enum LoomRunTarget {
     case position, size, width, height, transform, opacity, cornerRadius, background, fill, strokeEnd, endPoint, locations, contents, path, transition, expiry
 }
 
-struct LoomLayerSnapshot {
+struct LoomLayerStill {
     let image: LoomPixelImage
     let frame: CGRect
 }
@@ -112,6 +112,7 @@ enum LoomRunCurves {
         let timing = LoomCurve(kind: curve.kind, duration: duration, delay: 0)
         timeline.commit(at: 0) { $0.set(layer, .positionX, to: 1, timing: timing) }
         return { part in
+            guard part > 0 else { return (0, 1, 0) }
             timeline.advance(to: part * duration)
             return (0, 1, part < 1 ? layer.presentation.positionX : 1)
         }
@@ -132,7 +133,7 @@ struct LoomLayerRun {
     var fillsBefore = false
     var fillsAfter = false
     var removes = true
-    var snapshot: LoomLayerSnapshot?
+    var snapshot: LoomLayerStill?
     var completion: (() -> Void)?
 
     func hasEnded(at now: Double) -> Bool { !repeats && now - begin + offset >= duration }
@@ -165,7 +166,14 @@ final class LoomLayerRuns: LoomHostMotionPlayer {
         return runs
     }
 
-    var keys: [String] { runs.map(\.key) }
+    var keys: [String] { runs.filter { $0.target != .expiry }.map(\.key) }
+
+    func removeAll() {
+        let gone = take { _ in true }
+        refresh()
+        discardIfIdle()
+        gone.forEach { $0() }
+    }
 
     func add(_ run: LoomLayerRun) {
         let replaced = take { $0.key == run.key }

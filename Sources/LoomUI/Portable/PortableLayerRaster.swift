@@ -153,12 +153,12 @@ enum LoomLayerRaster {
         return canvas.image().map { ($0, CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
     }
 
-    static func snapshot(_ layer: SimpleLayer) -> LoomLayerSnapshot? {
+    static func snapshot(_ layer: SimpleLayer) -> LoomLayerStill? {
         let scale = max(1, SimpleLayer.screenScale), device = LoomTransform(scaleX: scale, y: scale)
         guard var canvas = LoomLayerCanvas(covering: box(extent(layer), device)) else { return nil }
         content(layer, into: &canvas, device, depth: 0)
         let frame = canvas.frame
-        return canvas.image().map { LoomLayerSnapshot(image: $0, frame: CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
+        return canvas.image().map { LoomLayerStill(image: $0, frame: CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
     }
 
     private static func render(_ layer: SimpleLayer, into canvas: inout LoomLayerCanvas, _ transform: LoomTransform, opacity: Float, depth: Int) {
