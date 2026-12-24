@@ -239,16 +239,21 @@ fn plain(picture: &Pixmap, [width, height]: [u32; 2], place: Transform, path: &P
     Some(map)
 }
 
-pub(super) fn draw(picture: &Pixmap, [width, height]: [u32; 2], turn: Transform, view: Transform, clips: Option<&Mask>) -> Option<Pixmap> {
-    let place = turn.post_concat(view);
-    let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., picture.width() as f32, picture.height() as f32)?).transform(turn)?.transform(view)?;
-    let from = place.invert().filter(|from| {
-        let steps = [from.sx, from.kx, from.ky, from.sy];
-        !from.is_translate() && !from.is_identity() && steps.iter().all(|step| step.abs() < MOST_STEP) && [from.tx, from.ty].iter().all(|start| start.abs() < MOST_START)
-    });
+fn inverse(place: Transform, path: &Path, size: [u32; 2]) -> Option<Transform> {
     let bounds = path.bounds();
     let is_near = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].iter().all(|side| side.abs() < MOST_START);
-    let Some(from) = from.filter(|_| is_near && width.max(height) <= MOST_SIDE) else {
+    place.invert().filter(|from| {
+        let steps = [from.sx, from.kx, from.ky, from.sy];
+        let is_even = steps.iter().all(|step| step.abs() < MOST_STEP) && [from.tx, from.ty].iter().all(|start| start.abs() < MOST_START);
+        is_near && is_even && !from.is_translate() && !from.is_identity() && size[0].max(size[1]) <= MOST_SIDE
+    })
+}
+
+pub(super) fn draw(picture: &Pixmap, [width, height]: [u32; 2], turn: Transform, view: Transform, clips: Option<&Mask>) -> Option<Pixmap> {
+    let place = turn.post_concat(view);
+    let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., picture.width() as f32, picture.height() as f32)?).transform(turn)?;
+    let Some(path) = path.transform(view) else { return Pixmap::new(width, height) };
+    let Some(from) = inverse(place, &path, [width, height]) else {
         return plain(picture, [width, height], place, &path, clips);
     };
     let covers = covers(&path, [width, height])?;
@@ -296,17 +301,28 @@ mod tests {
     use super::*;
     use super::super::stretch::tests::Random;
 
+    fn slow(picture: &Pixmap, [width, height]: [u32; 2], turn: Transform, view: Transform, clips: Option<&Mask>) -> Option<Pixmap> {
+        let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., picture.width() as f32, picture.height() as f32)?).transform(turn)?;
+        let mut map = Pixmap::new(width, height)?;
+        let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., turn);
+        map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, clips);
+        Some(map)
+    }
+
     fn both(picture: &Pixmap, size: [u32; 2], turn: Transform, view: Transform, clips: Option<&Mask>) -> [Option<Vec<u8>>; 2] {
+        [slow(picture, size, turn, view, clips), draw(picture, size, turn, view, clips)].map(|map| map.map(Pixmap::take))
+    }
+
+    fn is_fast(picture: &Pixmap, size: [u32; 2], turn: Transform, view: Transform) -> bool {
         let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., picture.width() as f32, picture.height() as f32).unwrap());
         let path = path.transform(turn).and_then(|path| path.transform(view));
-        let slow = path.and_then(|path| plain(picture, size, turn.post_concat(view), &path, clips));
-        [slow, draw(picture, size, turn, view, clips)].map(|map| map.map(Pixmap::take))
+        path.is_some_and(|path| inverse(turn.post_concat(view), &path, size).is_some())
     }
 
     #[test]
     fn random_pictures_are_turned_to_the_same_bytes() {
         let mut random = Random(5);
-        let mut painted = 0;
+        let (mut painted, mut fast_rounds) = (0, 0);
         for round in 0..4000 {
             let most = random.pick(&[1, 4, 40, 200]);
             let sides = [(); 2].map(|()| 1 + random.below(most));
@@ -333,10 +349,42 @@ mod tests {
                 clips
             });
             let [slow, fast] = both(&picture, size, turn, view, clips.as_ref());
-            painted += usize::from(slow.as_ref().is_some_and(|map| map.iter().any(|byte| *byte > 0)));
+            let is_painted = slow.as_ref().is_some_and(|map| map.iter().any(|byte| *byte > 0));
+            painted += usize::from(is_painted);
+            fast_rounds += usize::from(is_painted && is_fast(&picture, size, turn, view));
             assert!(slow == fast, "round {round}: {sides:?} to {size:?}, {turn:?}, {view:?}");
         }
-        assert!(painted > 1000);
+        assert!(painted > 1000 && fast_rounds > 1000, "{painted} painted, {fast_rounds} of them in the fast loop");
+    }
+
+    #[test]
+    fn plain_turns_mirrors_and_cut_pictures_take_the_fast_loop() {
+        let mut random = Random(21);
+        let picture = random.picture(30, 20);
+        let mut cover = Mask::new(60, 50).unwrap();
+        cover.fill_path(&PathBuilder::from_circle(30., 25., 14.5).unwrap(), FillRule::Winding, true, Transform::identity());
+        assert!([0, 255].iter().all(|level| cover.data().contains(level)) && cover.data().iter().any(|level| (1..255).contains(level)));
+        let sides = [(0., -1., 1., 0.), (-1., 0., 0., -1.), (0., 1., -1., 0.), (-1., 0., 0., 1.), (1., 0., 0., -1.), (1.5, 0., 0., 1.5), (0.8, 0.6, -0.6, 0.8)];
+        let middles = [(30., 25.), (30.5, 25.25), (2., 25.), (58., 25.), (30., 2.), (30., 48.), (1., 1.), (59., 49.), (300., 25.), (30., -300.)];
+        for (sx, ky, kx, sy) in sides {
+            for (x, y) in middles {
+                let turn = Transform::from_row(sx, ky, kx, sy, x, y).pre_translate(-15., -10.);
+                assert!(is_fast(&picture, [60, 50], turn, Transform::identity()));
+                for clips in [None, Some(&cover)] {
+                    let [slow, fast] = both(&picture, [60, 50], turn, Transform::identity(), clips);
+                    assert!(slow.is_some() && slow == fast, "{turn:?}");
+                    let is_shown = fast.unwrap().iter().any(|byte| *byte > 0);
+                    assert!(is_shown == (x.abs() < 100. && y.abs() < 100.) || clips.is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_that_cannot_be_placed_leaves_an_empty_picture() {
+        let picture = Random(4).picture(9, 9);
+        let [slow, fast] = both(&picture, [20, 20], Transform::from_scale(1e30, 1e30), Transform::from_scale(1e30, 1e30), None);
+        assert_eq!((slow.as_ref().map(Vec::len), &slow), (Some(1600), &fast));
     }
 
     #[test]
