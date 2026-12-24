@@ -38,10 +38,14 @@ final class MediaPlayers {
         let key = ObjectIdentifier(e), timeline = timeline(id, revision: revision)
         var player = players.removeValue(forKey: key).flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
+        var time = timeline.time(showing: shown.frame), moves = shown.moves
         if timeline.isAnimated { PictureCopy.show(shown.phase, of: id, revision: revision, in: &player.copy) } else { player.copy = nil }
+        if let copy = player.copy {
+            if copy.phase == shown.phase { (copy.time, copy.moves) = (time, moves) } else { (time, moves) = (copy.time, copy.moves) }
+        }
         players[key] = player
         if own != nil, !isGone, e.style.onChange != nil { events += shown.events.map { (e, $0) } }
-        return (player.copy?.id ?? id, timeline.time(showing: shown.frame), shown.moves)
+        return (player.copy?.id ?? id, time, moves)
     }
 
     func settle() {

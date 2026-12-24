@@ -13,7 +13,9 @@ final class PictureCopy {
     let id: UInt32
     private let revision: Int?
     private let session: UInt64
-    private var phase: LoomMediaClock.Phase
+    private(set) var phase: LoomMediaClock.Phase
+    var time = 0.0
+    var moves = false
 
     private init(_ id: UInt32, of picture: UInt32, revision: Int?, session: UInt64, phase: LoomMediaClock.Phase) {
         (self.id, self.picture, self.revision, self.session, self.phase) = (id, picture, revision, session, phase)

@@ -4,6 +4,8 @@ import LoomCore
 import XCTest
 
 final class MediaPlayerTests: XCTestCase {
+    private var onFrame: ((Screen) -> Void)?
+
     private func shot(_ body: String, steps: [String] = [], emitted: (([Value]) -> Void)? = nil, isActive: ((Double) -> Bool)? = nil, withManifest: Bool = true) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -191,7 +193,7 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertEqual(tinted, try picture("", ""))
     }
 
-    private func pictures(_ body: String, _ steps: [String], _ look: (Screen) -> Void = { _ in }) throws -> Data {
+    private func pictures(_ body: String, _ steps: [String], size: String = "200x60", _ look: (Screen) -> Void = { _ in }) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -206,8 +208,9 @@ final class MediaPlayerTests: XCTestCase {
         try JSONEncoder().encode(names).write(to: folder.appendingPathComponent("media.json"))
         try Data(body.utf8).write(to: folder.appendingPathComponent("page.loom"))
         let picture = folder.appendingPathComponent("out.png")
-        let options = try Options([folder.appendingPathComponent("page.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "200x60"] + steps + ["--shot", picture.path])
+        let options = try Options([folder.appendingPathComponent("page.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", size] + steps + ["--shot", picture.path])
         let screen = try Screen(options)
+        if let onFrame { screen.painter.glass.keyWindow = { [unowned screen] in onFrame(screen); return true } }
         XCTAssertTrue(try Desktop.run(screen, options))
         look(screen)
         return try Data(contentsOf: picture)
@@ -272,6 +275,34 @@ final class MediaPlayerTests: XCTestCase {
         }
         let steps = ["--wait", "0.3", "--tap", "box", "--wait", "0.2"]
         XCTAssertEqual(try pictures(page("gif:a"), steps), try pictures(page("still:a:paused"), steps))
+    }
+
+    func testCopiesBeyondTheLimitShareTheClockOfTheFirstPicture() throws {
+        let body = """
+        state n = 0
+        HStack(spacing: 1) {
+            for i in range(40) { if n > i { Media("gif:a").frame(width: 10, height: 10) } }
+        }.id("box").onTap { n += 1 }
+        """
+        var steps = ["--wait", "0.1"]
+        for _ in 0..<40 { steps += ["--tap", "box", "--wait", "0.037"] }
+        steps += ["--wait", "0.2"]
+        var shown: [UInt32] = [], times: Set<Double> = [], copies = 0
+        onFrame = { screen in
+            let painter = screen.painter, players = painter.mediaPlayers.players.values
+            copies = Set(players.compactMap(\.copy?.id)).count
+            let base = players.compactMap(\.copy).first { $0.id == $0.picture }
+            (shown, times) = ([], [])
+            for e in players.filter({ $0.copy === base }).compactMap(\.element) {
+                if let played = painter.mediaPlayers.show(e, "gif:a", base?.picture ?? 0, at: painter.time) { shown.append(played.id); times.insert(played.time) }
+            }
+        }
+        defer { onFrame = nil }
+        _ = try pictures(body, steps, size: "460x40")
+        XCTAssertEqual(copies, 32)
+        XCTAssertEqual(shown.count, 9)
+        XCTAssertEqual(Set(shown).count, 1)
+        XCTAssertEqual(times.count, 1)
     }
 
     func testCopiesThatRunTogetherShareTheirPicture() throws {
