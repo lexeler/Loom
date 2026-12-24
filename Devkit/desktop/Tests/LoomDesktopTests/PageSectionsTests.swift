@@ -23,6 +23,7 @@ final class PageSectionsTests: XCTestCase {
         state clicks = 0
         state calls = []
         on appear() { calls = calls + ["appear"] }
+        on reappear() { calls = calls + ["reappear"] }
         on disappear() { calls = calls + ["disappear"] }
         ScrollView {
             List(spacing: 0) { for i in range(0, 60) key i { Rect().frame(height: 40).fillWidth().onTap { clicks = clicks + 1 }.id("row-" + i) } }
@@ -148,6 +149,8 @@ final class PageSectionsTests: XCTestCase {
         click(CGPoint(x: 240, y: 400))
         XCTAssertEqual(sections.screens[1]?.runtime.value(of: "clicks"), .int(1))
         XCTAssertEqual(sections.screens[0]?.runtime.value(of: "clicks"), .int(0))
+        try pick(0, in: page)
+        XCTAssertEqual(calls(sections.screens[0]).last, .string("reappear"))
     }
 
     func testEachSectionKeepsItsStateAndScrollPosition() throws {
@@ -352,6 +355,103 @@ final class PageSectionsTests: XCTestCase {
         try press("tab")
         XCTAssertTrue(labels().contains("Words of b"))
         XCTAssertFalse(labels().contains("Words of a"))
+    }
+
+    func testAPageSetsItsTitlesWhenItAppears() throws {
+        try write("tabs", """
+        title "Statistics"
+        meta sections = "tabs"
+        meta sectionScreens = visible()
+        state extra = true
+        state calls = []
+        state tabs = ["titles": ["One"], "selected": 0, "label": "Kinds"]
+        func visible() = filter([
+            ["screen": "list", "title": "One", "name": "a", "shown": true],
+            ["screen": "list", "title": "Two", "name": "b", "shown": extra],
+            ["screen": "list", "title": "Three", "name": "c", "shown": !extra]
+        ], section => section.shown)
+        on appear() { tabs.titles = map(visible(), "title"); calls = calls + ["appear"] }
+        on disappear() { calls = calls + ["disappear"] }
+        Spacer()
+        """)
+        Desktop.screen = try Desktop.start(with: Screen(Options([folder.appendingPathComponent("page.loom").path])))
+        draw()
+        try tap("open")
+        rest()
+        let page = try XCTUnwrap(Desktop.layers.last?.page)
+        XCTAssertEqual(try sections(page).titles, ["One", "Two"])
+        XCTAssertEqual(try sections(page).screens.count, 2)
+        XCTAssertEqual(calls(page.content), [.string("appear")])
+        try pick(1, in: page)
+        XCTAssertTrue(isDrawn(try sections(page).screens[1], on: page))
+        try tap("navigation.back")
+        rest()
+        XCTAssertEqual(calls(page.content), [.string("appear"), .string("disappear")])
+    }
+
+    func testAFrameLaysOutNoHiddenSection() throws {
+        let page = try open(), sections = try sections(page)
+        for screen in sections.screens { screen?.runtime.set("name", .string("changed")) }
+        rest()
+        XCTAssertEqual(sections.screens.map { $0?.runtime.hasPendingChanges }, [false, true, true])
+        pan(-50)
+        pan(-50)
+        draw()
+        XCTAssertEqual(sections.screens.map { $0?.runtime.hasPendingChanges }, [false, false, true])
+        lift()
+        for screen in sections.screens { screen?.runtime.set("name", .string("again")) }
+        rest()
+        XCTAssertEqual(sections.screens.map { $0?.runtime.hasPendingChanges }, [true, false, true])
+    }
+
+    func testAFieldLosesTheKeyboardWithItsSection() throws {
+        let page = try open(selected: 2), form = try XCTUnwrap(try sections(page).screens[2])
+        try tap("field")
+        XCTAssertTrue(form.editing && form.hasKeyboard())
+        try press("tab")
+        XCTAssertEqual(slot(page), 0)
+        XCTAssertFalse(form.editing || form.hasKeyboard())
+        XCTAssertTrue(try XCTUnwrap(sections(page).screens[0]).hasKeyboard())
+        page.content.runtime.set("tabs", .record(["titles": .list(["One", "Two", "Three"].map(Value.string)), "selected": .int(2)]))
+        rest()
+        XCTAssertFalse(form.editing)
+        try tap("field")
+        XCTAssertTrue(form.editing && form.hasKeyboard())
+    }
+
+    func testTabStaysWithTextThatIsBeingComposed() throws {
+        let page = try open(selected: 2), form = try XCTUnwrap(try sections(page).screens[2])
+        try tap("field")
+        form.painter.field?.edit.mark(nil, with: "ni", selected: 2..<2)
+        XCTAssertTrue(page.window.keepsShortcuts)
+        try press("tab")
+        XCTAssertEqual(slot(page), 2)
+        form.painter.field?.edit.unmark()
+        try press("tab")
+        XCTAssertEqual(slot(page), 0)
+    }
+
+    func testTurningInTheMiddleOfASwipe() throws {
+        for turnsByKey in [true, false] {
+            let page = try open(more: "on go(index) { tabs.selected = index }"), sections = try sections(page)
+            for _ in 0..<5 { pan(-50) }
+            if turnsByKey { try press("tab") } else { page.content.send("go", [.int(2)]) }
+            rest()
+            lift()
+            let selected = turnsByKey ? 1 : 2
+            XCTAssertEqual(slot(page), selected)
+            XCTAssertEqual(calls(page.content), turnsByKey ? [.int(1)] : [])
+            XCTAssertEqual(page.window.runtime.value(of: "section")?.asInt, selected)
+            XCTAssertEqual(page.window.runtime.value(of: "place")?.asDouble, Double(selected))
+            XCTAssertEqual(sections.screens.map { isDrawn($0, on: page) }, [0, 1, 2].map { $0 == selected }, "\(turnsByKey) \(selected)")
+        }
+    }
+
+    func testADocumentWithoutSectionScreensHasNoBarOfItsOwn() throws {
+        try write("page", "title \"Alone\"\nmeta sections = \"tabs\"\nstate tabs = [\"titles\": [\"One\"], \"selected\": 0]\nRect().frame(width: 60, height: 30)")
+        Desktop.screen = try Desktop.start(with: Screen(Options([folder.appendingPathComponent("page.loom").path])))
+        draw()
+        XCTAssertNil(Desktop.layers.last?.page)
     }
 
     func testSectionsWithoutDocumentsKeepTheTitle() throws {

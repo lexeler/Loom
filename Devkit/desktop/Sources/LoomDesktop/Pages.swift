@@ -186,7 +186,7 @@ final class Page {
             ["below": CardMotion.Pose(x: Double(shown.lowerX * forward)), "backdrop": CardMotion.Pose(opacity: shown.backdrop),
              "page": CardMotion.Pose(x: Double((shown.upperX - away) * forward), opacity: shown.opacity)]
         } ?? [:]
-        let shownSections = sections?.look(in: size, scale: scale, time: time)
+        let shownSections = sections?.look(in: size, scale: scale, time: time, drawn: window.nestedScreens)
         var look = bar.content(of: content, sections: sections?.spec == nil ? nil : sections?.titles, back: goesBack, in: size.width) { [type = window.type] title, size, weight in
             type.block(Typesetter.Key(spans: [Span(text: title, face: type.palette.face(FontSpec(size: size, weight: weight)), ink: Ink(0, 0, 0))], width: .infinity, limit: 1)).size.width.rounded(.up)
         }
@@ -202,7 +202,10 @@ final class Page {
             self.look = look
             window.show(["page": .record(look)])
         }
-        if let selected = sections?.selected, selected != window.runtime.value(of: "section")?.asInt { window.show(["section": .int(selected), "place": .int(selected)]) }
+        if let selected = sections?.selected, selected != window.runtime.value(of: "section")?.asInt {
+            window.cancelScroll()
+            window.show(["section": .int(selected), "place": .int(selected)])
+        }
         return !isMoving
     }
 }

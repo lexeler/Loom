@@ -320,7 +320,7 @@ extension Desktop {
     }
 
     private static func push(_ layer: Layer) {
-        for document in layer.documents { document.hasKeyboard = { [weak document] in document.map(reads) == true } }
+        for document in layer.documents { document.hasKeyboard = { [weak document, weak sections = layer.page?.sections] in document.map { reads($0) && sections?.takesKeys($0) != false } == true } }
         if layer.card == nil { for covered in layers { covered.screen.departures = [] } }
         layers.append(layer)
         screen = layer.screen
