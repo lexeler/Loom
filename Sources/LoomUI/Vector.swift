@@ -235,6 +235,7 @@ enum LoomVectorRender {
             bgra.reserveCapacity(width * height * 4)
             for row in 0..<height { bgra += data[(data.startIndex + row * plain.bytesPerRow)..<(data.startIndex + row * plain.bytesPerRow + width * 4)] }
             guard var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return false }
+            bgra = []
             pixels.apply(effect, at: CGAffineTransform(a: place.a, b: -place.b, c: place.c, d: -place.d, tx: 0, ty: 0))
             guard let provider = CGDataProvider(data: Data(pixels.bgra) as CFData),
                   let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,

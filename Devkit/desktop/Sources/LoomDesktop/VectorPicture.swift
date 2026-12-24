@@ -240,9 +240,9 @@ private struct VectorPicture {
         let area = LoomDrawingArea(x: UInt32(shown.minX), y: UInt32(shown.minY), width: UInt32(width), height: UInt32(height))
         var bgra = [UInt8](repeating: 0, count: width * height * 4)
         guard loom_drawing_group_copy(area, &bgra, bgra.count), var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return }
+        bgra = []
         pixels.apply(effect, at: t.linear)
-        bgra = pixels.bgra
-        _ = loom_drawing_group_put(area, &bgra, bgra.count)
+        _ = loom_drawing_group_put(area, &pixels.bgra, pixels.bgra.count)
     }
 
     private func traceClip(_ clip: VectorClip, at placement: Affine) {

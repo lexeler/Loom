@@ -81,10 +81,11 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertEqual(PictureFrame.margin(130.2, around: CGSize(width: 192, height: 177)), 131)
         XCTAssertEqual(PictureFrame.margin(0, around: CGSize(width: 40, height: 40)), 0)
         XCTAssertEqual(PictureFrame.margin(9, around: CGSize(width: 2900, height: 2900)), 0)
-        for (width, height) in [(1500, 1500), (2000, 2000), (4000, 900), (4096, 10), (2048, 2047)] {
+        for (width, height) in [(1500, 1500), (1700, 1700), (2000, 2000), (4000, 900), (4096, 10), (2048, 2047)] {
             let margin = PictureFrame.margin(1024, around: CGSize(width: width, height: height))
             XCTAssertGreaterThanOrEqual(margin, 0)
-            XCTAssertLessThanOrEqual((width + 2 * margin) * (height + 2 * margin), VectorEffectBudget.largestGroup)
+            XCTAssertLessThanOrEqual((width + 2 * margin) * (height + 2 * margin), max(VectorEffectBudget.largestGroup, width * height))
+            if width * height > VectorEffectBudget.largestGroup { XCTAssertEqual(margin, 0) }
             XCTAssertLessThanOrEqual(max(width, height) + 2 * margin, 4096)
         }
     }
