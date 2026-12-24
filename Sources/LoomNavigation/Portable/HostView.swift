@@ -184,8 +184,6 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func viewDidMoveToWindow() {}
     open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
     open func viewDidChangeBackingProperties() {}
-    public private(set) var isAccessibilityMarked = false
-    public func setAccessibilityElement(_ element: Bool) { isAccessibilityMarked = element }
 
     func backingChanged() {
         viewDidChangeBackingProperties()

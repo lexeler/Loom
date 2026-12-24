@@ -367,8 +367,6 @@ final class PortableHostedLayerTests: XCTestCase {
         window.backingScaleFactor = 1
         XCTAssertEqual(probe.sizes, [CGSize(width: 10, height: 10), CGSize(width: 20, height: 10)])
         XCTAssertEqual(probe.scales, [2, 1])
-        probe.setAccessibilityElement(true)
-        XCTAssertTrue(probe.isAccessibilityMarked)
     }
 
     func testAFadeOfAVeryTallLayerStartsFromItsOldPicture() throws {

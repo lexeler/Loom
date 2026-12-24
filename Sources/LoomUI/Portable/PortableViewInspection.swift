@@ -123,10 +123,6 @@ public extension LoomHostView {
     }
 }
 
-public extension LoomViewWindow {
-    func convertToScreen(_ rect: CGRect) -> CGRect { LoomMenuScreen.flipped(CGRect(origin: convertPoint(toScreen: rect.origin), size: rect.size)) }
-}
-
 public extension LoomView {
     func update(theme context: LoomUIContext) { theme = context.theme }
 
