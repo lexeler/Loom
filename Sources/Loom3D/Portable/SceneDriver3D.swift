@@ -57,6 +57,7 @@ public final class SceneDriver3D {
     private(set) var looked: (eye: F3, target: F3)?
     private var ticking = true
     private var tickFps: Double = 0
+    private var idleFps: Double = 0
     private var size = CGSize.zero
     private var looksAt: F3?
     private var settled = true
@@ -133,6 +134,13 @@ public final class SceneDriver3D {
 
     public var wantsClock: Bool {
         scene.hasTerrainWork || !paused && (ticks && ticking || isLively || wantsPhysics || view.linear && scene.picturesSlide)
+    }
+
+    public static let quietAfter = ScenePluginPolicy.ambientAfter
+
+    public func frameRate(isUsed: Bool) -> Double {
+        let fullRate = ScenePluginPolicy.wantsFullRate(input: isUsed, pending: scene.hasTerrainWork, idleFps: idleFps, motion: true)
+        return fullRate ? ScenePluginPolicy.ambientFps : ScenePluginPolicy.targetFps(fullRate: false, idleFps: idleFps, ambientFps: ScenePluginPolicy.ambientFps)
     }
 
     private var isLively: Bool {
@@ -228,6 +236,7 @@ public final class SceneDriver3D {
         let ticked = ticking
         ticking = fields?["ticks"]?.isTruthy ?? true
         tickFps = ScenePluginPolicy.tickFps(fields?["tickFps"])
+        idleFps = ScenePluginPolicy.idleFps(fields?["idleFps"])
         if ticking, !ticked { lastTick = scene.time }
         hoverPaused = fields?["hoverPaused"]?.isTruthy ?? false
         needsDraw = true

@@ -55,6 +55,24 @@ final class SceneTests: XCTestCase {
         for (x, y) in [(20, 20), (180, 20), (20, 180), (180, 180)] { XCTAssertEqual(pixel(x, y), [168, 220, 255, 255]) }
     }
 
+    func testAQuietSceneRunsAtItsIdleFrameRateUntilTheMouseMovesOverIt() throws {
+        let screen = try open(scene("Mesh(.box).spin([0, 40, 0])", ", idleFps: 5") + whole)
+        var now = 0.0
+        screen.clock.uptime = { now }
+        screen.frame(size, scale: 1, time: 0)
+        let scenes = try XCTUnwrap(screen.scenes), driver = try XCTUnwrap(scenes.first)
+        XCTAssertEqual(scenes.rates, [min(5, Scenes.frameRate(drawMs: driver.drawMs))])
+        _ = scenes.hover(CGPoint(x: 100, y: 100))
+        XCTAssertEqual(scenes.rates, [Scenes.frameRate(drawMs: driver.drawMs)])
+        now = 1
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(scenes.rates, [Scenes.frameRate(drawMs: driver.drawMs)])
+        now = 2
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(scenes.rates, [min(5, Scenes.frameRate(drawMs: driver.drawMs))])
+        XCTAssertEqual(driver.frameRate(isUsed: true), 60)
+    }
+
     func testALitBoxIsInTheShotAtItsPlaceAndInItsColor() throws {
         let box = "Light(.ambient, intensity: 0.5); Light(.directional, intensity: 0.5, direction: [0, 0, -1]); Mesh(.box).size(2).color(\"#e5484d\")"
         XCTAssertEqual(try shot(scene(box, ", background: \"#a8dcff\"") + whole), try shot(rect("#a8dcff", 200) + "; " + rect("#ce4145", 100)))

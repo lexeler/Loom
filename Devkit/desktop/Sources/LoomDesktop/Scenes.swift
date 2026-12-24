@@ -98,6 +98,8 @@ final class Scenes {
     var pendingLayout = false
     private var press: (scene: Shown, point: CGPoint)?
     private var isHeld = false
+    private var usedAt = -Double.infinity
+    private let uptime: () -> Double
     private var pointer: CGPoint?
     private var hoveredID = ""
     let gameKeys: LoomGameKeys
@@ -108,6 +110,7 @@ final class Scenes {
 
     init(_ screen: Screen) {
         self.screen = screen
+        uptime = { [clock = screen.clock] in clock.uptime() }
         materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
         gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
@@ -119,6 +122,7 @@ final class Scenes {
     var images: Int { shown.count { $0.image != nil } }
     var first: SceneDriver3D? { shown.first?.driver }
     var isRunning: Bool { shown.contains { $0.cancelFrames != nil } }
+    var rates: [Double] { shown.map(\.rate) }
 
     func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
         shown.indices.contains(index) ? (shown[index].driver.width, shown[index].driver.height, shown[index].driver.pixels) : nil
@@ -182,17 +186,24 @@ final class Scenes {
                 scene.release()
                 continue
             }
-            guard scene.driver.wantsClock else {
-                scene.rest()
-                continue
-            }
-            let rate = Self.frameRate(drawMs: scene.driver.drawMs)
-            guard rate != scene.rate else { continue }
-            scene.rest()
-            scene.rate = rate
-            scene.cancelFrames = screen.loomFrames(maxFps: rate) { [weak scene] in scene?.driver.advance($0) }
+            pace(scene)
         }
         updateHover()
+    }
+
+    private func pace(_ scene: Shown) {
+        guard scene.driver.wantsClock else { return scene.rest() }
+        let isUsed = isHeld || !gameKeys.pressed.isEmpty || uptime() - usedAt < SceneDriver3D.quietAfter
+        let rate = min(Self.frameRate(drawMs: scene.driver.drawMs), scene.driver.frameRate(isUsed: isUsed))
+        guard rate != scene.rate else { return }
+        scene.rest()
+        scene.rate = rate
+        scene.cancelFrames = screen.loomFrames(maxFps: rate) { [weak scene] in scene?.driver.advance($0) }
+    }
+
+    private func noteInput() {
+        usedAt = uptime()
+        for scene in shown where scene.cancelFrames != nil { pace(scene) }
     }
 
     static func frameRate(drawMs: Double) -> Double {
@@ -208,6 +219,7 @@ final class Scenes {
 
     func press(at point: CGPoint) -> Bool {
         isHeld = true
+        noteInput()
         press = handlers.contains("tap3d") ? target(at: point).map { ($0.scene, point) } : nil
         return press != nil
     }
@@ -218,6 +230,7 @@ final class Scenes {
 
     func release(at point: CGPoint) {
         isHeld = false
+        noteInput()
         drag(to: point)
         guard let press else { return }
         self.press = nil
@@ -226,7 +239,8 @@ final class Scenes {
     }
 
     func pressKey(_ name: String, isRepeat: Bool) -> Bool {
-        images > 0 && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
+        if images > 0 { noteInput() }
+        return images > 0 && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
     }
 
     func releaseKey(_ name: String) {
@@ -236,6 +250,7 @@ final class Scenes {
     func cancelPress() { (press, isHeld) = (nil, false) }
 
     func hover(_ point: CGPoint?) -> Bool {
+        if let point, point != pointer, target(at: point) != nil { noteInput() }
         pointer = point
         return updateHover()
     }
