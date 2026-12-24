@@ -222,7 +222,7 @@ enum LoomVectorRender {
             let content = painted(from, to, at: place).insetBy(dx: reach, dy: reach).intersection(shown)
             guard !content.isEmpty else { return true }
             let area = content.integral
-            guard area.width > 0, area.height > 0, area.width <= 1 << 14, area.height <= 1 << 14 else { return false }
+            guard area.width > 0, area.height > 0, area.width <= 16_384, area.height <= 16_384 else { return false }
             let width = Int(area.width), height = Int(area.height)
             guard effects.spend(effect, width: width, height: height), let layer = LoomBitmap(width: width, height: height, space: LoomRasterSpace.sRGB) else { return false }
             layer.context.translateBy(x: -area.minX, y: -area.minY)
