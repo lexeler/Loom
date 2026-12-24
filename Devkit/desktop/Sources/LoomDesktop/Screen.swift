@@ -860,7 +860,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let frame = e.frame, side = painter.cubes.rest(e), local: CGPoint
         if let side, !side.shows(side.pose(frame)) { return nil }
         if side != nil || painter.swipes.swipe(e) != nil || painter.rowPins?.shift(of: e) != nil || look.moves(e) {
-            guard let back = painter.pose(e).inverse else { return nil }
+            guard let back = painter.pose(e).inverse, back.reaches(p) else { return nil }
             local = back.apply(p)
         } else {
             local = CGPoint(x: p.x.native - frame.origin.x.native, y: p.y.native - frame.origin.y.native)

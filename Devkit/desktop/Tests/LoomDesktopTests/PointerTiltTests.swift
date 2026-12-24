@@ -135,7 +135,7 @@ final class PointerTiltTests: XCTestCase {
             stage.aim(x, y)
             stage.settle()
             let matrix = try XCTUnwrap(try stage.tilt().matrix)
-            XCTAssertTrue(matrix.isStraight)
+            XCTAssertFalse(matrix.isPlain)
             let rect = matrix.bounds(CGRect(x: 0, y: 0, width: 100, height: 100))
             XCTAssertGreaterThanOrEqual(rect.minX, -1e-6)
             XCTAssertLessThanOrEqual(rect.maxX, 100 + 1e-6)

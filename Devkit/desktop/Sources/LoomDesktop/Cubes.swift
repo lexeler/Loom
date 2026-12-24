@@ -23,7 +23,7 @@ final class Cubes {
         func pose(_ frame: CGRect) -> Affine {
             let frame = frame.offsetBy(dx: offset.x, dy: offset.y)
             let turned = LoomCubeGeometry.transform(state: cube, face: index, at: CGFloat(turn), around: cube.box ?? frame, in: cube.box ?? CGRect(origin: .zero, size: container))
-            return Affine.translation(Double(frame.minX), Double(frame.minY)).then(Affine(flat: turned.flattened(around: CGPoint(x: frame.midX, y: frame.midY))))
+            return Affine.translation(Double(frame.minX), Double(frame.minY)).then(Affine(leaning: turned, over: frame.size) ?? Affine(flat: turned.flattened(around: CGPoint(x: frame.midX, y: frame.midY))))
         }
 
         func shows(_ pose: Affine) -> Bool { opacity > 0 && !pose.isMirrored && pose.inverse != nil }

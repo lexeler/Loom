@@ -304,6 +304,7 @@ void loom_snapshot_begin(void);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
+void loom_turn_depth(float u, float v, float w);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { const float *_Nonnull data; size_t length; } LoomBendValues;
 void loom_reveal_begin(void);

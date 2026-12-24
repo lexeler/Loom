@@ -1,7 +1,8 @@
-use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, rounded, seen};
+use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, depth, edges, rounded, seen};
 use crate::desktop::{
     media,
     stage::{Shape, Stage, layer::{is_on_grid, touches, whole_pixels}, rect},
+    turn::Place,
 };
 use gpui::{Bounds, Pixels, RenderImage, px};
 use std::sync::Arc;
@@ -27,12 +28,12 @@ fn output_size(place: &Bounds<Pixels>, resolution: f32) -> [u32; 2] {
     [place.size.width, place.size.height].map(|side| (f32::from(side) * resolution).round().max(1.) as u32)
 }
 
-fn sign_turn(key: &mut Vec<u32>, [width, height]: [u32; 2], t: Transform) {
+fn sign_turn(key: &mut Vec<u32>, [width, height]: [u32; 2], t: Place) {
     key.extend([u32::MAX - 2, width, height]);
-    key.extend([t.sx, t.kx, t.ky, t.sy, t.tx, t.ty].map(f32::to_bits));
+    t.sign(key);
 }
 
-fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Transform>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
+fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Place>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
     let (scale, [left, top, ..]) = (s.scale, edges(&place));
     let [width, height] = output_size(&place, scale);
     let size = if turn.is_some() { group.size(scale) } else { [width, height] };
@@ -95,11 +96,15 @@ fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Tra
             return bitmap(map.width(), map.height(), map.take());
         };
         let [x, y, ..] = edges(&group.bounds);
-        let t = t.pre_translate(x, y).pre_scale(1. / scale, 1. / scale);
+        let t = t.pre_translate(x, y).pre_scale(1. / scale);
         let mut turned = Pixmap::new(width, height)?;
-        let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t), anti_alias: true, ..Paint::default() };
-        let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t)?;
-        turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
+        if t.is_flat() {
+            let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t.flat), anti_alias: true, ..Paint::default() };
+            let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t.flat)?;
+            turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
+        } else {
+            depth::project(&mut turned, map.as_ref(), t.post_translate(-left, -top).post_scale(resolution, resolution), 1., mask.as_ref());
+        }
         let canvas = Canvas { map, resolution: scale, sigma: 0., pictures: group.pictures(), used: true };
         s.layers.canvases.insert(key[..content].to_vec(), canvas);
         bitmap(width, height, turned.take())
@@ -116,14 +121,13 @@ fn is_drawable(area: &Bounds<Pixels>, scale: f32) -> bool {
     w.max(h) <= MAX_TURNED_SIDE && w * h <= STILL_AREA
 }
 
-pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Option<Transform>, clips: &[RoundedArea], opacity: f32) -> bool {
+pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Option<Place>, clips: &[RoundedArea], opacity: f32) -> bool {
     let Some(mut group) = s.frame.items.get(start..).and_then(|items| Group::gather(items, start, &s.frame.stops, &s.layers.drawn)) else { return false };
     let (scale, Some(&clip)) = (s.scale, s.clips.last()) else { return false };
     let whole = match turn {
         Some(t) => {
-            let [l, t0, r, b] = edges(&group.bounds);
-            let Some(area) = Rect::from_ltrb(l, t0, r, b).and_then(|area| area.transform(t)) else { return false };
-            rect(area.left(), area.top(), area.width(), area.height())
+            let Some([l, t, r, b]) = t.area(edges(&group.bounds)) else { return false };
+            rect(l, t, r - l, b - t)
         }
         None => group.bounds,
     };
@@ -202,7 +206,7 @@ mod tests {
         media::tests::exclusive,
         stage::{
             STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_end},
+            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_depth, loom_turn_end},
         },
     };
 
@@ -346,6 +350,24 @@ mod tests {
         let [draw] = &pictures()[..] else { panic!() };
         assert_eq!((count(), draw.opacity), (1, 0.5));
         assert_eq!([color(draw, 95., 60.), color(draw, 95., 80.)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+    }
+
+    #[test]
+    fn a_leaning_view_becomes_a_picture_of_a_trapezoid() {
+        let _guard = exclusive();
+        for scale in [1., 2.] {
+            start(scale);
+            assert!(loom_turn_begin());
+            quad(0., 0., 100., 100., RED);
+            quad(50., 0., 50., 100., BLUE);
+            loom_turn_depth(0.01, 0., 1.);
+            assert!(loom_turn_end(1., 0., 0., 1., 10., 0., 0.5));
+            let [draw] = &pictures()[..] else { panic!() };
+            assert_eq!((count(), draw.opacity), (1, 0.5));
+            let at = |x: f32, y: f32| color(draw, (x + 10.) / (1. + 0.01 * x), y / (1. + 0.01 * x));
+            assert_eq!([at(5., 95.), at(45., 5.), at(55., 5.), at(95., 95.)], [[255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255]]);
+            assert_eq!([at(95., 108.), at(5., 104.)], [[0; 4]; 2]);
+        }
     }
 
     #[test]

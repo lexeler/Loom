@@ -133,21 +133,10 @@ final class PointerTilts {
     }
 
     static func flat(_ m: LoomTransform3D, size: CGSize, anchor: CGPoint, turns: Bool) -> Affine {
-        let w = Double(size.width), h = Double(size.height), ax = w * Double(anchor.x), ay = h * Double(anchor.y)
-        func project(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
-            let k = max(0.01, x * Double(m.m14) + y * Double(m.m24) + Double(m.m44))
-            return ((x * Double(m.m11) + y * Double(m.m21) + Double(m.m41)) / k, (x * Double(m.m12) + y * Double(m.m22) + Double(m.m42)) / k)
-        }
-        guard w > 0, h > 0 else { return .translation(Double(m.m41), Double(m.m42)) }
-        let a = project(-ax, -ay), b = project(w - ax, -ay), c = project(-ax, h - ay), d = project(w - ax, h - ay)
-        var out = Affine(a: (b.x + d.x - a.x - c.x) / (2 * w), b: (b.y + d.y - a.y - c.y) / (2 * w), c: (c.x + d.x - a.x - b.x) / (2 * h), d: (c.y + d.y - a.y - b.y) / (2 * h))
-        if !turns {
-            out.b = 0
-            out.c = 0
-        }
-        let x = w / 2, y = h / 2
-        out.tx = (a.x + b.x + c.x + d.x) / 4 + ax - out.a * x - out.c * y
-        out.ty = (a.y + b.y + c.y + d.y) / 4 + ay - out.b * x - out.d * y
-        return out
+        let x = Double(size.width * anchor.x), y = Double(size.height * anchor.y)
+        if let leaning = Affine(leaning: m, over: size) { return Affine.translation(-x, -y).then(leaning).then(.translation(x, y)) }
+        var flat = Affine(flat: m.flattened(around: .zero))
+        if !turns { (flat.b, flat.c) = (0, 0) }
+        return Affine.translation(-x, -y).then(flat).then(.translation(x, y))
     }
 }

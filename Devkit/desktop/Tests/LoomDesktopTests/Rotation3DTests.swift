@@ -28,7 +28,7 @@ final class Rotation3DTests: XCTestCase {
     }
 
     private func assertEqual(_ a: Affine?, _ b: Affine, accuracy: Double = 1e-9, _ message: String = "", line: UInt = #line) {
-        guard let a else { return XCTFail("nothing drawn \(message)", line: line) }
+        guard let accuracy = a.map({ $0.isPlain ? accuracy : 1e-5 }), let a = a?.tangent(at: 50, 20) else { return XCTFail("nothing drawn \(message)", line: line) }
         for (x, y) in [(a.a, b.a), (a.b, b.b), (a.c, b.c), (a.d, b.d), (a.tx, b.tx), (a.ty, b.ty)] { XCTAssertEqual(x, y, accuracy: accuracy, message, line: line) }
     }
 
@@ -51,7 +51,7 @@ final class Rotation3DTests: XCTestCase {
         XCTAssertNotEqual(near.a, far.a, accuracy: 0.01)
         let turned = try XCTUnwrap(LoomRotation3D(.record(["value": .double(60), "perspective": .double(100)]))).transform
         let center = near.apply(50, 20), w = 1 + 50 * Double(turned.m14)
-        XCTAssertEqual(center.x, 50 + 25 / w, accuracy: 1e-9)
+        XCTAssertEqual(center.x, 50 + 25 / w, accuracy: 1e-5)
         XCTAssertEqual(center.y, 100, accuracy: 1e-9)
     }
 

@@ -1,6 +1,7 @@
 @testable import LoomDesktop
 import CLoomHost
 import LoomCompiler
+import LoomGeometry
 import XCTest
 
 final class TurnedTests: XCTestCase {
@@ -208,5 +209,42 @@ final class TurnedTests: XCTestCase {
         }
         XCTAssertEqual(seen.count, 3)
         XCTAssertFalse(Canvas().turned(Area(left: 0, top: 0, right: 1, bottom: 1)) { _, _ in XCTFail() })
+    }
+
+    private func leaned(_ body: String) throws -> [UInt8] {
+        let document = try LoomCompiler.compile("ZStack { Rect().fill(\"#ffffff\").fillWidth().fillHeight() \(body) }.fillWidth().fillHeight()")
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 320, height: 240), state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["lean.loom", "--size", "320x240", "--scale", "2", "--shot", file.path])))
+        return try pixels(of: Data(contentsOf: file), count: 640 * 480)
+    }
+
+    func testThePixelsOfARotationAreTheTrapezoidOfTheFormula() throws {
+        let card = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 130) Rect().fill(\"#0000ff\").frame(width: 100, height: 130).offset(x: 50) }.frame(width: 200, height: 130)"
+        let round = card + ".cornerRadius(40).clip()"
+        var lens = LoomTransform3D.identity
+        lens.m34 = -1 / 300
+        let turn = LoomTransform3D(rotationAngle: 0.9, x: 0, y: 1, z: 0).concatenating(lens)
+        for (view, radius, opacity) in [(card, 0.0, 1.0), (round, 40, 1), (round + ".opacity(0.5)", 40, 0.5)] {
+            let seen = try leaned("\(view).rotation3D(\(0.9 * 180 / Double.pi), perspective: 300)")
+            let leaning = try XCTUnwrap(Affine(leaning: turn, over: CGSize(width: 200, height: 130)))
+            let place = Affine.translation(-100, -65).then(leaning).then(.translation(160, 120)), back = try XCTUnwrap(place.inverse)
+            var counts = [0, 0, 0]
+            for y in stride(from: 1, to: 480, by: 3) {
+                for x in stride(from: 1, to: 640, by: 3) {
+                    let p = back.apply((Double(x) + 0.5) / 2, (Double(y) + 0.5) / 2)
+                    let u = abs(p.x - 100), v = abs(p.y - 65), corner = hypot(max(0, u - 100 + radius), max(0, v - 65 + radius)) - radius
+                    let edge = radius > 0 && u > 100 - radius && v > 65 - radius ? corner : max(u - 100, v - 65)
+                    guard abs(edge) > 4, abs(p.x - 100) > 4 else { continue }
+                    let kind = edge > 0 ? 0 : p.x < 100 ? 1 : 2, faded = UInt8((255 * (1 - opacity)).rounded())
+                    let right: [UInt8] = [[255, 255, 255], [faded, faded, 255], [255, faded, faded]][kind]
+                    let at = (y * 640 + x) * 4
+                    counts[kind] += 1
+                    for i in 0..<3 where abs(Int(seen[at + i]) - Int(right[i])) > 3 { return XCTFail("\(view) \(x) \(y): \(seen[at..<at + 3]) is not \(right)") }
+                }
+            }
+            XCTAssertGreaterThan(counts.min() ?? 0, 500)
+        }
     }
 }

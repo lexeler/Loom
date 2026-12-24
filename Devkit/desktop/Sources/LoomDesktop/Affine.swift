@@ -36,30 +36,37 @@ struct Area {
 
 struct Affine: Equatable {
     var a = 1.0, b = 0.0, c = 0.0, d = 1.0, tx = 0.0, ty = 0.0
+    var depth = Depth()
 
     static func translation(_ x: Double, _ y: Double) -> Affine { Affine(tx: x, ty: y) }
     static func scale(_ x: Double, _ y: Double) -> Affine { Affine(a: x, d: y) }
     static func rotation(_ angle: Double) -> Affine { Affine(a: cos(angle), b: sin(angle), c: -sin(angle), d: cos(angle)) }
 
+    @inline(__always)
     func then(_ t: Affine) -> Affine {
-        Affine(a: a * t.a + b * t.c, b: a * t.b + b * t.d, c: c * t.a + d * t.c, d: c * t.b + d * t.d,
+        guard isPlain, t.isPlain else { return projected(then: t) }
+        return Affine(a: a * t.a + b * t.c, b: a * t.b + b * t.d, c: c * t.a + d * t.c, d: c * t.b + d * t.d,
                tx: tx * t.a + ty * t.c + t.tx, ty: tx * t.b + ty * t.d + t.ty)
     }
 
-    func apply(_ x: Double, _ y: Double) -> (x: Double, y: Double) { (a * x + c * y + tx, b * x + d * y + ty) }
+    func apply(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
+        let p = (x: a * x + c * y + tx, y: b * x + d * y + ty)
+        return isPlain ? p : depth.divided(p.x, p.y, by: depth.at(x, y))
+    }
 
     func apply(_ p: CGPoint) -> CGPoint {
         let q = apply(Double(p.x), Double(p.y))
         return CGPoint(x: q.x, y: q.y)
     }
 
-    var isStraight: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && d > 0 }
-    var isEven: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && abs(a - d) <= a * 1e-4 }
-    var isMirrored: Bool { a * d < b * c }
+    @inline(__always) var isPlain: Bool { depth.u.bitPattern | depth.v.bitPattern == 0 }
+    var isStraight: Bool { isPlain && abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && d > 0 }
+    @inline(__always) var isEven: Bool { isPlain && abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && abs(a - d) <= a * 1e-4 }
+    var isMirrored: Bool { isPlain ? a * d < b * c : determinant < 0 }
     var magnitude: Double { abs(a * d - b * c).squareRoot() }
 
     var zoom: Double? {
-        guard a > 1e-3, abs(a - d) < 1e-6, abs(b) < 1e-6, abs(c) < 1e-6 else { return nil }
+        guard isPlain, a > 1e-3, abs(a - d) < 1e-6, abs(b) < 1e-6, abs(c) < 1e-6 else { return nil }
         return abs(a - 1) < 1e-6 ? 1 : a
     }
 
@@ -76,19 +83,23 @@ struct Affine: Equatable {
     }
 
     var inverse: Affine? {
+        guard isPlain else { return projectedInverse }
         let k = a * d - b * c
         guard abs(k) > 1e-12 else { return nil }
         return Affine(a: d / k, b: -b / k, c: -c / k, d: a / k, tx: (c * ty - d * tx) / k, ty: (b * tx - a * ty) / k)
     }
 
+    @inline(__always)
     func moved(_ x: Double, _ y: Double) -> Affine {
         var t = self
         (t.tx, t.ty) = (x * a + y * c + tx, x * b + y * d + ty)
+        if !isPlain { t.depth.w = Float(depth.at(x, y)) }
         return t
     }
 
     func area(_ r: CGRect) -> Area {
         let r = Area(r)
+        guard isPlain else { return projectedArea(r) }
         if b == 0, c == 0, a >= 0, d >= 0 { return Area(left: a * r.left + tx, top: d * r.top + ty, right: a * r.right + tx, bottom: d * r.bottom + ty) }
         let p = apply(r.left, r.top), q = apply(r.right, r.top), u = apply(r.left, r.bottom), v = apply(r.right, r.bottom)
         return Area(left: min(p.x, q.x, u.x, v.x), top: min(p.y, q.y, u.y, v.y), right: max(p.x, q.x, u.x, v.x), bottom: max(p.y, q.y, u.y, v.y))
