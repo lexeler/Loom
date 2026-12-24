@@ -579,10 +579,6 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func keep(_ layout: TextLayout) { layout.stamp = frame }
 
-    func warm(_ span: Span) {
-        _ = shaper.width(of: span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern))
-    }
-
     func layOut(_ key: Key) -> TextLayout {
         let titles = key.quotes.map { $0.title.map { block(Key(spans: [$0], width: .infinity, limit: 1)) } }
         let made = layout(key.unpainted, titles.map { $0?.size.width })
