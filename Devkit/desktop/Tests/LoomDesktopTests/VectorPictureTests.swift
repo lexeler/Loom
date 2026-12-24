@@ -69,11 +69,11 @@ final class VectorPictureTests: XCTestCase {
     }
 
     func testSmallEffectsInALargePicturePayForTheirGroups() throws {
-        let shapes = (0..<64).map { "<rect x='\($0 * 30 + 10)' y='10' width='4' height='4' fill='red' filter='blur(2px)'/>" }.joined()
+        let shapes = (0..<80).map { "<rect x='\($0 * 24 + 10)' y='10' width='4' height='4' fill='red' filter='blur(2px)'/>" }.joined()
         let vector = try LoomSVG.compile("<svg viewBox='0 0 2000 2000'>\(shapes)</svg>").vector
         let bgra = try XCTUnwrap(vector.pixels(width: 2000, height: 2000, current: Ink(0, 0, 0, 1)))
-        let soft = (0..<64).filter { bgra[(12 * 2000 + $0 * 30 + 12) * 4 + 3] < 255 }
-        XCTAssertEqual(soft, Array(0..<33))
+        let soft = (0..<80).filter { bgra[(12 * 2000 + $0 * 24 + 12) * 4 + 3] < 255 }
+        XCTAssertEqual(soft, Array(0..<67))
     }
 
     func testTheMarginLeavesRoomForTheEffect() {
@@ -103,6 +103,22 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertEqual(try filled("xMidYMid"), [false, true, false])
         XCTAssertEqual(try filled("xMinYMid"), [true, false, false])
         XCTAssertEqual(try filled("none"), [true, true, true])
+    }
+
+    func testAShadowOfAStretchedShapeIsNotCut() throws {
+        let vector = try LoomSVG.compile("<svg viewBox='0 0 100 100'><g transform='scale(4 .25)'><rect x='2' y='40' width='5' height='40' fill='red' filter='drop-shadow(10px 0 0 blue)'/></g></svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 100, height: 100, current: Ink(0, 0, 0, 1)))
+        let shades = [18, 38, 49, 66, 70].map { Array(bgra[(15 * 100 + $0) * 4..<(15 * 100 + $0) * 4 + 4]) }
+        XCTAssertEqual(shades, [[0, 0, 255, 255], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]])
+    }
+
+    func testExtremeTransformsAroundAnEffectAreDrawn() throws {
+        for transform in ["scale(1e30)", "scale(1e-30)", "scale(0)", "matrix(1e30 -1e30 1e30 1e30 1e30 -1e30)"] {
+            let nested = String(repeating: "<g transform='\(transform)'>", count: 14)
+            let shape = "<rect width='9' height='9' filter='drop-shadow(1e5px -1e5px 1e4px red) blur(9px)'/>"
+            let vector = try LoomSVG.compile("<svg viewBox='0 0 20 20'>\(nested)\(shape)\(String(repeating: "</g>", count: 14))</svg>").vector
+            XCTAssertEqual(vector.pixels(width: 20, height: 20, current: Ink(0, 0, 0, 1))?.count, 1600, transform)
+        }
     }
 
     func testAViewBlursWhatLiesOutsideOfItsFrame() throws {

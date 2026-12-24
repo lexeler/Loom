@@ -11,6 +11,11 @@ public struct VectorShadow: Hashable {
     public var isCutOut = false
 
     public init() {}
+
+    func offset(at place: CGAffineTransform) -> SIMD2<Float> {
+        let across = SIMD2(Float(place.a), Float(place.b)) * dx
+        return across + SIMD2(Float(place.c), Float(place.d)) * dy
+    }
 }
 
 public struct VectorEffect: Hashable {
@@ -31,11 +36,12 @@ public struct VectorEffect: Hashable {
         return scale.isFinite ? scale : 0
     }
 
-    public func reach(at scale: Float) -> Float {
+    public func reach(at place: CGAffineTransform) -> Float {
+        let scale = Self.scale(of: place)
         func spread(_ blur: Float) -> Float { 3 * min(blur * scale, Self.maxDeviation) }
         let far = shadows.map { shadow -> Float in
-            let moved = (shadow.dx * shadow.dx + shadow.dy * shadow.dy).squareRoot()
-            return moved * scale + spread(shadow.blur)
+            let offset = shadow.offset(at: place)
+            return max(abs(offset.x), abs(offset.y)) + spread(shadow.blur)
         }
         return (far.max() ?? 0) + spread(blur)
     }
@@ -122,7 +128,7 @@ public struct VectorEffectBudget {
     public init(left: Int = whole) { self.left = left }
 
     public mutating func spend(_ effect: VectorEffect, width: Int, height: Int, picture: Int = 0) -> Bool {
-        let share = max(0, picture) / 8
+        let share = max(0, picture) / 16
         let (area, isTooLarge) = width.multipliedReportingOverflow(by: height)
         let layers = effect.shadows.count + 1
         guard width > 0, height > 0, !isTooLarge, area <= Self.largestGroup, share <= left, area <= (left - share) / layers else { return false }
@@ -132,7 +138,6 @@ public struct VectorEffectBudget {
 }
 
 public struct VectorEffectPixels {
-
     public var bgra: [UInt8]
     public let width: Int
     public let height: Int
@@ -146,7 +151,9 @@ public struct VectorEffectPixels {
         let scale = VectorEffect.scale(of: place)
         guard scale > 0 else { return }
         let source = (0..<width * height).map { i -> SIMD4<Float> in
-            SIMD4(Float(bgra[i * 4]), Float(bgra[i * 4 + 1]), Float(bgra[i * 4 + 2]), Float(bgra[i * 4 + 3])) / 255
+            let at = i * 4
+            let bytes = SIMD4<UInt8>(bgra[at], bgra[at + 1], bgra[at + 2], bgra[at + 3])
+            return SIMD4<Float>(bytes) / 255
         }
         var out = [SIMD4<Float>](repeating: .zero, count: source.count)
         for shadow in effect.shadows where !shadow.isInner {
@@ -164,7 +171,7 @@ public struct VectorEffectPixels {
             let base = coverage(source, shadow), ink = Self.ink(shadow.color)
             let moved = blurred(shifted(base, shadow, place), shadow.blur * scale)
             for i in out.indices {
-                let shown = pointwiseMax(base[i] - moved[i], .zero)
+                let shown = pointwiseMax(base[i] - moved[i], SIMD4<Float>.zero)
                 out[i] = shown * ink + out[i] * (1 - shown * ink.w)
             }
         }
@@ -175,7 +182,8 @@ public struct VectorEffectPixels {
         }
         for i in out.indices {
             let top = min(1, max(0, out[i].w))
-            let bytes = (out[i].clamped(lowerBound: .zero, upperBound: SIMD4(repeating: top)) * 255).rounded(.toNearestOrAwayFromZero)
+            let color = out[i].clamped(lowerBound: SIMD4<Float>.zero, upperBound: SIMD4<Float>(repeating: top)) * 255
+            let bytes = color.rounded(.toNearestOrAwayFromZero)
             for channel in 0..<4 { bgra[i * 4 + channel] = UInt8(bytes[channel]) }
         }
     }
@@ -198,7 +206,7 @@ public struct VectorEffectPixels {
     }
 
     private func shifted(_ plane: [SIMD4<Float>], _ shadow: VectorShadow, _ place: CGAffineTransform) -> [SIMD4<Float>] {
-        let dx = Float(place.a) * shadow.dx + Float(place.c) * shadow.dy, dy = Float(place.b) * shadow.dx + Float(place.d) * shadow.dy
+        let offset = shadow.offset(at: place), dx = offset.x, dy = offset.y
         guard dx != 0 || dy != 0 else { return plane }
         var out = [SIMD4<Float>](repeating: .zero, count: plane.count)
         guard abs(dx) < Float(width), abs(dy) < Float(height) else { return out }
@@ -256,7 +264,7 @@ public struct VectorEffectPixels {
             for i in 0..<min(after, width) { sum += plane[line + i] }
             for i in 0..<width {
                 if i + after < width { sum += plane[line + i + after] }
-                across[line + i] = pointwiseMax(sum, .zero) * share
+                across[line + i] = pointwiseMax(sum, SIMD4<Float>.zero) * share
                 if i >= before { sum -= plane[line + i - before] }
             }
         }
@@ -269,7 +277,7 @@ public struct VectorEffectPixels {
             if row + after < height {
                 for i in 0..<width { sums[i] += across[line + after * width + i] }
             }
-            for i in 0..<width { out[line + i] = pointwiseMax(sums[i], .zero) * share }
+            for i in 0..<width { out[line + i] = pointwiseMax(sums[i], SIMD4<Float>.zero) * share }
             if row >= before {
                 for i in 0..<width { sums[i] -= across[line - before * width + i] }
             }
