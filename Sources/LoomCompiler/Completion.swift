@@ -65,7 +65,7 @@ private final class LoomDocumentSymbolCache {
         lock.lock()
         let cached = memberEntry
         lock.unlock()
-        guard let cached, cached.offset == offset, LoomCompiler.identicalSource(cached.probe, probe) else { return nil }
+        guard let cached, cached.offset == offset, LoomCompletion.identical(cached.probe, probe) else { return nil }
         return cached.result
     }
 
@@ -79,9 +79,9 @@ private final class LoomDocumentSymbolCache {
         lock.lock()
         defer { lock.unlock() }
 
-        if let entry, LoomCompiler.identicalSource(entry.symbols.source, source) { return entry.symbols }
+        if let entry, LoomCompletion.identical(entry.symbols.source, source) { return entry.symbols }
         if localCallablesOnly {
-            if let withoutCallables, LoomCompiler.identicalSource(withoutCallables, source) { return nil }
+            if let withoutCallables, LoomCompletion.identical(withoutCallables, source) { return nil }
             let text = source as NSString
             if text.range(of: "func", options: .literal).location == NSNotFound,
                text.range(of: "component", options: .literal).location == NSNotFound,
@@ -196,7 +196,7 @@ public enum LoomCompletion {
     public static func complete(_ source: String, cursor: Int, data: LoomCompletionData) -> (range: NSRange, items: [LoomCompletionItem]) {
         let ns = source as NSString
         let cursor = max(0, min(cursor, ns.length))
-        let context = cursorContext(ns, cursor)
+        let context = cursorContext(source, cursor)
         let inString = context == .string
         var start = cursor
         while start > 0, let scalar = Unicode.Scalar(ns.character(at: start - 1)),
@@ -838,13 +838,22 @@ public enum LoomCompletion {
         case comment
     }
 
-    private static func cursorContext(_ ns: NSString, _ cursor: Int) -> CursorContext {
-        let limit = max(0, min(cursor, ns.length))
+    private static func cursorContext(_ source: String, _ cursor: Int) -> CursorContext {
+        var source = source
+        source.makeContiguousUTF8()
+        let limit = source.utf8.distance(from: source.startIndex, to: String.Index(utf16Offset: cursor, in: source))
+        let bytes = Array(source.utf8.prefix(limit))
         var stack: [ScanRegion] = [.code]
         var i = 0
         while i < limit {
-            let c = ns.character(at: i)
-            let next: unichar = i + 1 < limit ? ns.character(at: i + 1) : 0
+            let c = bytes[i]
+            switch c {
+            case 10, 34, 40, 41, 42, 47, 92: break
+            default:
+                i += 1
+                continue
+            }
+            let next = i + 1 < limit ? bytes[i + 1] : 0
             if c == 10, stack[stack.count - 1].endsAtLineBreak {
                 stack = [.code]
                 i += 1
@@ -863,7 +872,7 @@ public enum LoomCompletion {
                     continue
                 }
                 if c == 34 {
-                    if i + 2 < limit && next == 34 && ns.character(at: i + 2) == 34 {
+                    if i + 2 < limit && next == 34 && bytes[i + 2] == 34 {
                         stack.append(.rawString)
                         i += 3
                         continue
@@ -882,7 +891,7 @@ public enum LoomCompletion {
                     continue
                 }
                 if c == 34 {
-                    if i + 2 < limit && next == 34 && ns.character(at: i + 2) == 34 {
+                    if i + 2 < limit && next == 34 && bytes[i + 2] == 34 {
                         stack.append(.rawString)
                         i += 3
                         continue
@@ -908,7 +917,7 @@ public enum LoomCompletion {
                     stack.removeLast()
                 }
             case .rawString:
-                if c == 34 && i + 2 < limit && next == 34 && ns.character(at: i + 2) == 34 {
+                if c == 34 && i + 2 < limit && next == 34 && bytes[i + 2] == 34 {
                     stack.removeLast()
                     i += 3
                     continue
@@ -929,14 +938,6 @@ public enum LoomCompletion {
         case .lineComment, .blockComment: return .comment
         case .code, .interpolation: return .code
         }
-    }
-
-    static func isInsideString(_ ns: NSString, _ cursor: Int) -> Bool {
-        cursorContext(ns, cursor) == .string
-    }
-
-    static func isInsideComment(_ ns: NSString, _ cursor: Int) -> Bool {
-        cursorContext(ns, cursor) == .comment
     }
 
     static func stringStartBefore(_ ns: NSString, _ cursor: Int) -> Int {
@@ -1030,8 +1031,9 @@ extension LoomCompletion {
     public static func signature(_ source: String, cursor: Int, data: LoomCompletionData) -> String? {
         let ns = source as NSString
         let cursor = max(0, min(cursor, ns.length))
-        guard !isInsideComment(ns, cursor) else { return nil }
-        let start = isInsideString(ns, cursor) ? stringStartBefore(ns, cursor) : cursor
+        let context = cursorContext(source, cursor)
+        guard context != .comment else { return nil }
+        let start = context == .string ? stringStartBefore(ns, cursor) : cursor
         guard let ctx = enclosingCallInfo(ns, start) else { return nil }
         let components = LoomSyntax.components(source) + (data.prelude.map { LoomSyntax.components($0) } ?? [])
         if let c = components.first(where: { $0.name == ctx.callee }) {
@@ -1044,8 +1046,9 @@ extension LoomCompletion {
     public static func signatureHelp(_ source: String, cursor: Int, data: LoomCompletionData) -> LoomSignatureHelp? {
         let ns = source as NSString
         let cursor = max(0, min(cursor, ns.length))
-        guard !isInsideComment(ns, cursor) else { return nil }
-        let probe = isInsideString(ns, cursor) ? stringStartBefore(ns, cursor) : cursor
+        let context = cursorContext(source, cursor)
+        guard context != .comment else { return nil }
+        let probe = context == .string ? stringStartBefore(ns, cursor) : cursor
         guard let ctx = enclosingCallInfo(ns, probe) else { return nil }
 
         let index = LoomCompletionIndex.shared(for: data)
@@ -1111,9 +1114,10 @@ extension LoomCompletion {
         let length = ns.length
         guard length > 0 else { return nil }
         let pos = max(0, min(cursor, length - 1))
-        if isInsideComment(ns, pos) { return nil }
+        let context = cursorContext(source, pos)
+        if context == .comment { return nil }
 
-        if isInsideString(ns, pos) {
+        if context == .string {
             let strStart = stringStartBefore(ns, pos)
             var strEnd = pos
             while strEnd < length && ns.character(at: strEnd) != 34 && ns.character(at: strEnd) != 10 { strEnd += 1 }
@@ -1388,7 +1392,14 @@ extension LoomCompletionData {
 
 extension LoomCompletion {
     public static func isInString(_ source: String, at cursor: Int) -> Bool {
-        let ns = source as NSString
-        return isInsideString(ns, max(0, min(cursor, ns.length)))
+        cursorContext(source, max(0, min(cursor, source.utf16.count))) == .string
+    }
+
+    static func identical(_ a: String, _ b: String) -> Bool {
+        #if canImport(ObjectiveC)
+        return LoomCompiler.identicalSource(a, b)
+        #else
+        return LoomText.identical(a, b)
+        #endif
     }
 }

@@ -397,9 +397,9 @@ public enum LoomDocCatalog {
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            LoomCompiler.identicalSource(lhs.source, rhs.source)
-                && LoomCompiler.identicalSource(lhs.host, rhs.host)
-                && LoomCompiler.identicalSource(lhs.docs, rhs.docs)
+            LoomCompletion.identical(lhs.source, rhs.source)
+                && LoomCompletion.identical(lhs.host, rhs.host)
+                && LoomCompletion.identical(lhs.docs, rhs.docs)
         }
     }
 
