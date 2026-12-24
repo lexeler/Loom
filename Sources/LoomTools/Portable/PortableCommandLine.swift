@@ -48,6 +48,7 @@ public struct LoomPortableCommandLine {
           \(command) find <visible text> [--repo <dir>] [--profile <dir>] [--json]
           \(command) ast <screen> '<JSON edit array>' [--output path] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
           \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling] [--out dir] [--repo <dir>]
+          \(command) shaders \(MetalShaderCommand.usage)
           \(command) new <screen|component|plugin> [path]
           \(command) export-profile <dir> \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
           \(command) docs [topic|Name|search text|grep text|id] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
@@ -236,6 +237,8 @@ public struct LoomPortableCommandLine {
             return runDiff(Array(arguments.dropFirst(2)), command: command, currentDirectory: currentDirectory)
         case "find":
             return runFind(Array(arguments.dropFirst(2)), host: host, command: command, currentDirectory: currentDirectory)
+        case "shaders":
+            return MetalShaderCommand.run(Array(arguments.dropFirst(2)), command: command, currentDirectory: currentDirectory)
         case "ast":
             return runAST(Array(arguments.dropFirst(2)), host: host, command: command, currentDirectory: currentDirectory)
         case "new":
