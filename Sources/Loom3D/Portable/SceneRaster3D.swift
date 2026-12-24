@@ -63,7 +63,7 @@ final class SceneRaster3D {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
         return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
             + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0)
-            + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride
+            + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride + frame.partSlots.capacity * MemoryLayout<UInt32>.stride
             + frame.emissions.capacity * MemoryLayout<RasterEmission3D>.stride
             + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
     }
@@ -458,8 +458,7 @@ extension RasterFrame3D {
         let cardScale = simd_length(F3(m0.x, m0.y, m0.z)) / 1024
         let axes = submesh.hasCards && surface.casts && view.shadow != nil ? RasterShadow3D.cardAxes(view.lighting.direction) : nil
         var casters: [F3] = []
-        if axes != nil { casters.reserveCapacity(submesh.vertices.count) }
-        for v in submesh.vertices {
+        func appendVertex(_ v: ModelVertex3D) {
             var place = F4(v.px, v.py, v.pz, 1), normal = F3(v.nx, v.ny, v.nz)
             if skins {
                 var x = F4.zero, y = F4.zero, z = F4.zero, w = F4.zero
@@ -494,7 +493,28 @@ extension RasterFrame3D {
             }
             vertices.append(vertex)
         }
-        add(submesh.indices[range], base: base, surface, casters: casters)
+        let indices = submesh.indices[range]
+        if range.count <= submesh.indices.count / 2, range.count <= 2 * submesh.vertices.count {
+            if partSlots.count < submesh.vertices.count {
+                partSlots = [UInt32](repeating: .max, count: submesh.vertices.count)
+            }
+            var local: [UInt32] = []
+            local.reserveCapacity(indices.count)
+            for index in indices {
+                let i = Int(index)
+                if partSlots[i] == .max {
+                    partSlots[i] = UInt32(vertices.count - base)
+                    appendVertex(submesh.vertices[i])
+                }
+                local.append(partSlots[i])
+            }
+            for index in indices { partSlots[Int(index)] = .max }
+            add(local[...], base: base, surface, casters: casters)
+        } else {
+            if axes != nil { casters.reserveCapacity(submesh.vertices.count) }
+            for vertex in submesh.vertices { appendVertex(vertex) }
+            add(indices, base: base, surface, casters: casters)
+        }
     }
 
     mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {

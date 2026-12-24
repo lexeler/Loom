@@ -30,6 +30,17 @@ final class AttributeValueTests: XCTestCase {
         }
     }
 
+    func testValuesWithoutAnySetBitAreCompared() {
+        for color in [LoomColor.black, .white, .clear, LoomColor(red: 0.5, green: 0, blue: 0)] {
+            let text = NSMutableAttributedString(string: "aabb")
+            text.addAttribute(.foregroundColor, value: LoomColor.clear, range: NSRange(location: 0, length: 2))
+            text.addAttribute(.foregroundColor, value: color, range: NSRange(location: 2, length: 2))
+            var colors: [LoomColor] = []
+            text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: 4)) { value, _, _ in (value as? LoomColor).map { colors.append($0) } }
+            XCTAssertEqual(colors, color == .clear ? [.clear] : [.clear, color])
+        }
+    }
+
     func testTouchingRunsWithEqualValuesJoin() {
         let text = NSMutableAttributedString(string: "aabb")
         for start in [0, 2] {

@@ -35,6 +35,8 @@ enum GlassHost {
     static var size = CGSize.zero
     static var scale = 2.0
     static var capturing = false
+
+    static func canvas(at zoom: Double) -> CGSize { CGSize(width: size.width / zoom, height: size.height / zoom) }
 }
 
 typealias GlassLook = MetalGlassLook

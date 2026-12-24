@@ -8,7 +8,7 @@ struct ToggleDrag {
 }
 
 extension Screen {
-    private static func unit(_ e: Element) -> CGFloat { max(0, min(e.frame.width / 44, e.frame.height / 24)) }
+    private static func unit(_ e: Element) -> CGFloat { LoomToggleDrag.unit(Painter.inner(e.frame, e.style.padding).size) }
 
     private static func lift(_ lens: LensGlass, _ lifted: Bool, _ k: CGFloat) {
         lens.lift(lifted, rest: CGSize(width: 26 * k, height: 16 * k), lifted: CGSize(width: 40 * k, height: 24 * k))

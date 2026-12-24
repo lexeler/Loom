@@ -373,7 +373,7 @@ final class TextMorph {
         guard !ended else { return }
         ended = true
         host = nil
-        container.removeFromSuperlayer()
+        container.retireFromSuperlayer()
     }
 }
 

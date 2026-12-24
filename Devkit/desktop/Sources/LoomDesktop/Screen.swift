@@ -34,6 +34,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let libraries: LoomLibraries
     let rightToLeft: Bool
     let trust: LoomTrust
+    var maximumElements = LoomRuntimeLimits.elements
     let clock: Clock
     private let mock: Mock
     let environment: Environment
@@ -425,7 +426,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let scenes { installed = scenes.install(in: installed) }
         #endif
         func makeSession() -> LoomLayoutSession {
-            LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: trust, visibleRowsOnly: true,
+            LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: trust, maximumElements: maximumElements, visibleRowsOnly: true,
                               imageSizes: { images.size($0) })
         }
         let made = fixture?.diagnostics.map { $0.withRecording(makeSession) } ?? makeSession()

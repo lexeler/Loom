@@ -172,6 +172,26 @@ final class WallpaperTests: XCTestCase {
         XCTAssertNotEqual(two, try shot(rect("gradient(colors: [\"#ff0000\", \"#0000ff\"], type: \"wallpaper\", rotation: 90)")))
     }
 
+    func testATurnedTwoColorGradientIsMeasuredInTheUnitSpaceOfItsView() throws {
+        for (width, height) in [(60, 60), (90, 30), (30, 90)] {
+            for rotation in [45, 120] {
+                let rect = "Rect().gradient(colors: [\"#ff0000\", \"#0000ff\"], type: \"wallpaper\", rotation: \(rotation)).frame(width: \(width), height: \(height))"
+                let picture = try XCTUnwrap(TestPNG.decode(shot(rect))), scale = Double(picture.width) / 100
+                let (from, to) = LoomWallpaperLayout.points(size: CGSize(width: width, height: height), rotation: CGFloat(rotation))
+                let way = CGPoint(x: to.x - from.x, y: to.y - from.y)
+                let length: CGFloat = way.x * way.x + way.y * way.y
+                let places: [(x: CGFloat, y: CGFloat)] = [(0.1, 0.1), (0.9, 0.1), (0.5, 0.5), (0.1, 0.9), (0.9, 0.9), (0.3, 0.7)]
+                for (x, y) in places {
+                    let left: Double = 50 + Double(x - 0.5) * Double(width), top: Double = 50 + Double(y - 0.5) * Double(height)
+                    let column = Int(left * scale), row = Int(top * scale)
+                    let across: CGFloat = (x - from.x) * way.x, down: CGFloat = (y - from.y) * way.y
+                    let part = Double((across + down) / length), red: Double = 255 * min(1, max(0, part))
+                    XCTAssertEqual(Double(picture.rgb(column, row).r), red, accuracy: 8, "\(width)x\(height) turned \(rotation) at \(x), \(y)")
+                }
+            }
+        }
+    }
+
     func testASmallerCanvasPaintsOnlyItsOwnPixels() throws {
         func render(_ colors: String, width: Int, height: Int, canvas: String) throws -> Data {
             try PaintStage("""

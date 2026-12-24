@@ -74,3 +74,6 @@ windows = { version = "0.62", features = ["Media_Control", "Media_Editing", "Med
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 png = "0.18"
+
+[profile.release.package.gpui_renderer_cpu]
+codegen-units = 1

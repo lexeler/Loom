@@ -40,6 +40,7 @@ extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
+        maximumElements = request.context.maximumElements
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
@@ -337,7 +338,7 @@ final class DesktopStage {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
-        if let view = view as? LoomLayerView { collect(view.layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
     }
 

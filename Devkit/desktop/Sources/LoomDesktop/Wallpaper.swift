@@ -152,7 +152,8 @@ extension Painter {
         case 2:
             let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: CGFloat(wallpaper.rotation))
             func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * frame.width, y: p.y * frame.height) }
-            c.fill(visible, radii, nil, gradient: Self.linear(point(from), point(to), [(0, inks[1]), (1, inks[0])], visible.size))
+            let end = Self.stretched(point(from), point(to), frame.size)
+            c.fill(visible, radii, nil, gradient: Self.linear(point(from), end, [(0, inks[1]), (1, inks[0])], visible.size))
         default:
             let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
             wallpapers[ObjectIdentifier(e)] = motion

@@ -65,6 +65,40 @@ final class GlassContentTests: XCTestCase {
         XCTAssertEqual(rgb(lensed, 200, 30), rgb(plain, 200, 30))
     }
 
+    func testAScaledGlassRefractsItsChildrenAtItsSizeAndARoundedParentCutsThem() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        func bar(_ zoom: Double, _ lensing: Bool) throws -> Double {
+            let picture = try shot("""
+            ZStack {
+                Rect().fill("#808080").frame(width: 400, height: 300)
+                ZStack(alignment: .topLeading) {
+                    Rect().fill("#FF0000").frame(width: 200, height: 2).offset(y: 6)
+                }.frame(width: 200, height: 150).glass(radius: 12, contentLensing: \(lensing)).scale(\(zoom))
+            }.frame(width: 400, height: 300)
+            """)
+            let top = 150 - 75 * zoom
+            return try XCTUnwrap(stride(from: 0, through: 12 * zoom, by: 0.5).first { rgb(picture, 200, top + $0)[1] < 60 }) / zoom
+        }
+        let plain = try bar(1, false), rest = try bar(1, true)
+        XCTAssertLessThan(rest, plain - 1)
+        for zoom in [0.6, 1.5] { XCTAssertEqual(try bar(zoom, true), rest, accuracy: 0.6 / zoom, "\(zoom)") }
+
+        for zoom in [0.6, 1.5] {
+            let card = try shot("""
+            ZStack {
+                Rect().fill("#808080").frame(width: 400, height: 300)
+                ZStack {
+                    ZStack { Rect().fill("#FF0000").frame(width: 200, height: 150) }.frame(width: 200, height: 150).glass(radius: 0, contentLensing: true)
+                }.frame(width: 200, height: 150).cornerRadius(40).clip().scale(\(zoom))
+            }.frame(width: 400, height: 300)
+            """)
+            for (x, y) in [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)] {
+                XCTAssertEqual(rgb(card, 200 + x * 96 * zoom, 150 + y * 71 * zoom), [128, 128, 128], "\(zoom) \(x) \(y)")
+            }
+            XCTAssertEqual(rgb(card, 200, 150), [255, 0, 0])
+        }
+    }
+
     func testForegroundClipsToTheGlassWithItsOwnAlphaAndBelowTheNextSibling() throws {
         try XCTSkipUnless(loom_glass_supported())
         func render(_ content: Bool, _ lensing: Bool) throws -> [UInt8] {
@@ -91,30 +125,31 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testFadingGlassFadesItsTintAndAppliesOpacityToItsChildrenOnce() throws {
-        func render(_ lensing: Bool, opacity: Double, tint: Bool) throws -> [UInt8] {
-            try shot("""
-            ZStack(alignment: .topLeading) {
-                Rect().fill("#808080").frame(width: 400, height: 300)
-                ZStack(alignment: .topLeading) {
-                    Rect().fill("#FF0000").frame(width: 200, height: 20).offset(x: 0, y: 20)
-                    Rect().fill("#0000FF").frame(width: 200, height: 6).offset(x: 0, y: 3)
-                }.frame(width: 200, height: 150).glass(radius: 12, contentLensing: \(lensing)\(tint ? ", tint: \"#00FF00\"" : "")).offset(x: 100, y: 75).opacity(\(opacity))
-            }.frame(width: 400, height: 300)
-            """)
-        }
-        let faded = try render(true, opacity: 0.01, tint: true)
-        for channel in rgb(faded, 200, 150) {
-            XCTAssertLessThanOrEqual(abs(Int(channel) - 128), 4)
-        }
-        let tinted = try render(true, opacity: 0.5, tint: true)
-        let opaque = try render(true, opacity: 1, tint: true)
-        for (a, b) in zip(rgb(tinted, 200, 150), rgb(opaque, 200, 150)) {
-            XCTAssertLessThanOrEqual(abs(Int(a) - (128 + Int(b)) / 2), 2)
-        }
-        let half = try render(true, opacity: 0.5, tint: false)
-        let plain = try render(false, opacity: 0.5, tint: false)
-        for (a, b) in zip(rgb(half, 200, 105), rgb(plain, 200, 105)) {
-            XCTAssertLessThanOrEqual(abs(Int(a) - Int(b)), 2)
+        try XCTSkipUnless(loom_glass_supported())
+        for lensing in [false, true] {
+            for look in ["", ", tint: \"#00FF00\"", ", interactive: true", ", tint: \"#00FF00\", interactive: true"] {
+                func render(_ children: Bool, _ opacity: Double) throws -> [UInt8] {
+                    try shot("""
+                    ZStack(alignment: .topLeading) {
+                        Rect().fill("#808080").frame(width: 400, height: 300)
+                        ZStack(alignment: .topLeading) {
+                            if \(children) { Rect().fill("#FF0000").frame(width: 200, height: 20).offset(x: 0, y: 20) }
+                        }.frame(width: 200, height: 150).glass(radius: 12, contentLensing: \(lensing)\(look)).offset(x: 100, y: 75).opacity(\(opacity))
+                    }.frame(width: 400, height: 300)
+                    """)
+                }
+                func check(_ picture: [UInt8], _ below: [UInt8], _ above: [UInt8], _ opacity: Double, _ what: String) {
+                    for (a, (b, c)) in zip(picture, zip(below, above)) {
+                        XCTAssertEqual(Double(a), Double(b) * (1 - opacity) + Double(c) * opacity, accuracy: 3, "\(what), lensing \(lensing)\(look), opacity \(opacity)")
+                    }
+                }
+                let opaque = try rgb(render(false, 1), 200, 105)
+                for opacity in [0.01, 0.5] {
+                    let glass = try rgb(render(false, opacity), 200, 105)
+                    check(glass, [128, 128, 128], opaque, opacity, "glass")
+                    check(try rgb(render(true, opacity), 200, 105), glass, [255, 0, 0], opacity, "child")
+                }
+            }
         }
     }
 

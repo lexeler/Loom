@@ -6,7 +6,7 @@ public typealias LoomColor = CGColor
 public typealias LoomPixelImage = CGImage
 public typealias LoomColorSpace = CGColorSpace
 #else
-public final class LoomColor: NSObject {
+public final class LoomColor: LoomAttributeValue {
     public let red: CGFloat
     public let green: CGFloat
     public let blue: CGFloat
@@ -47,7 +47,9 @@ public final class LoomColorSpace: Hashable {
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
-public final class LoomPixelImage {
+public final class LoomPixelImage: Equatable {
+    public static func == (a: LoomPixelImage, b: LoomPixelImage) -> Bool { a === b }
+
     public let width: Int
     public let height: Int
     public let bytesPerRow: Int

@@ -449,6 +449,12 @@ public final class GlassProgramBuilder {
         }
         guard scene.renderOptions.drawGlass, !scene.elements.isEmpty else { return extra() }
         guard let area = cropped(plan) else { return extra() }
+        if let opacity = g.opacity, opacity < 1, g.content == nil, scene.tint != nil || scene.contentFill != nil {
+            var whole = g, drawn = false
+            whole.opacity = nil
+            mixed(area, opacity: opacity) { drawn = glass(whole, beforeRim: beforeRim) }
+            return drawn
+        }
         var analytic = false
         if case .analytic = g.shape { analytic = true }
         if let o = g.opacity, o < 1, g.content == nil, analytic, g.parts == .whole {

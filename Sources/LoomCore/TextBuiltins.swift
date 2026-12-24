@@ -440,17 +440,51 @@ public enum LoomText {
         let bytes = text.utf8
         guard let first = bytes.first, let last = bytes.last else { return value }
         if first > 32, first < 0x7F, last > 32, last < 0x7F { return same(value, text) }
-        guard isASCII(text) else { return VM.string(whitespaceTrimmed(text)) }
-        var lo = bytes.startIndex
-        var hi = bytes.endIndex
-        while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
-        while hi != lo {
-            let before = bytes.index(before: hi)
-            guard space(bytes[before]) else { break }
-            hi = before
+        if isASCII(text) {
+            var lo = bytes.startIndex
+            var hi = bytes.endIndex
+            while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
+            while hi != lo {
+                let before = bytes.index(before: hi)
+                guard space(bytes[before]) else { break }
+                hi = before
+            }
+            if lo == bytes.startIndex, hi == bytes.endIndex { return same(value, text) }
+            return VM.string(String(text[lo..<hi]))
         }
-        if lo == bytes.startIndex, hi == bytes.endIndex { return same(value, text) }
+        let scalars = text.unicodeScalars
+        var lo = scalars.startIndex
+        var hi = scalars.endIndex
+        guard let start = scalars.first else { return same(value, text) }
+        if whitespaceScalar(start.value) {
+            while lo < hi, whitespaceScalar(scalars[lo].value) {
+                var end = scalars.index(after: lo)
+                while end < hi, joins(scalars[scalars.index(before: end)], scalars[end]) { end = scalars.index(after: end) }
+                lo = end
+            }
+        }
+        while hi > lo {
+            var begin = scalars.index(before: hi)
+            while begin > lo, joins(scalars[scalars.index(before: begin)], scalars[begin]) { begin = scalars.index(before: begin) }
+            guard whitespaceScalar(scalars[begin].value) else { break }
+            hi = begin
+        }
+        if lo == scalars.startIndex, hi == scalars.endIndex { return same(value, text) }
+        if hi < lo { hi = lo }
         return VM.string(String(text[lo..<hi]))
+    }
+
+    private static func whitespaceScalar(_ value: UInt32) -> Bool {
+        (value >= 9 && value <= 13) || value == 32 || value == 0x85 || value == 0xA0 || value == 0x1680 || (value >= 0x2000 && value <= 0x200A) || value == 0x2028 || value == 0x2029 || value == 0x202F || value == 0x205F || value == 0x3000
+    }
+
+    @inline(__always)
+    private static func joins(_ first: Unicode.Scalar, _ second: Unicode.Scalar) -> Bool {
+        if first.value < 0x80, second.value < 0x80 { return first.value == 13 && second.value == 10 }
+        var text = ""
+        text.unicodeScalars.append(first)
+        text.unicodeScalars.append(second)
+        return text.count == 1
     }
 }
 

@@ -96,6 +96,17 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "keys"), .int(2))
     }
 
+    func testAnUntrustedDocumentStopsAtTheElementLimitOfItsContext() throws {
+        LoomView.makeSurface = nil
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.maximumElements = 64
+        context.virtualizesLists = false
+        let document = try LoomCompiler.compile("VStack { for i in range(500) key i { Rect() } }")
+        let runtime = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .untrusted).runtime
+        XCTAssertNotNil(runtime.exceeded)
+        XCTAssertLessThanOrEqual(runtime.liveElements, 64)
+    }
+
     func testPresentationChangesUpdateOnce() {
         var updates = 0
         view.onUpdate = { XCTAssertGreaterThanOrEqual($0.lastLayout, 0); updates += 1 }

@@ -2114,7 +2114,7 @@ final class TextLayer: LoomLayer {
         CATransaction.setDisableActions(true)
         let moving = revealing?.layoutKey?.box == box.serial && revealing?.layoutKey?.color == color
         if let revealing, let key { updateReveal(revealing, box: box, key: key) }
-        while dust.count > rects.count { dust.removeLast().removeFromSuperlayer() }
+        while dust.count > rects.count { dust.removeLast().retireFromSuperlayer() }
         if revealing == nil, dust.isEmpty, let r = renderer {
             r.spoilerLayers.add(self)
             dustFrozen = r.dustFrozen
@@ -2290,7 +2290,7 @@ final class TextLayer: LoomLayer {
             if slot.playable { media.setPlayable(false) }
             media.hosted(in: nil)
         }
-        slot.layer.removeFromSuperlayer()
+        slot.layer.retireFromSuperlayer()
     }
 
     private func removeEmoji() {
@@ -2299,7 +2299,7 @@ final class TextLayer: LoomLayer {
     }
 
     private func removeDust() {
-        for d in dust { d.removeFromSuperlayer() }
+        for d in dust { d.retireFromSuperlayer() }
         dust = []
     }
 
@@ -3156,7 +3156,7 @@ final class ToggleLayer: LoomLayer {
         slider.addSublayer(knob)
     }
 
-    var unit: CGFloat { max(0, min(bounds.width / 44, bounds.height / 24)) }
+    var unit: CGFloat { LoomToggleDrag.unit(bounds.size) }
     var travel: CGFloat { 14 * unit }
 
     private var trackFrame: CGRect {

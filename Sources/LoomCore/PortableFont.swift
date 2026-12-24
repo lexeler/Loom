@@ -66,7 +66,7 @@ public protocol LoomFontSource: AnyObject {
     func register(_ file: URL)
 }
 
-public final class LoomFont: NSObject {
+public final class LoomFont: LoomAttributeValue {
     public let face: LoomFontFace
     public let pointSize: CGFloat
     public let metrics: LoomFontMetrics

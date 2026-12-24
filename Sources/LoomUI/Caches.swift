@@ -33,12 +33,21 @@ public enum LoomCaches {
     }
 
     private static let relief = LoomAllocatorRelief(
+        now: { LoomHostClock.now },
         schedule: { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) },
         release: { DispatchQueue.global(qos: .utility).async { _ = malloc_zone_pressure_relief(nil, 0) } }
     )
 
     public static func relieveAllocatorSoon(after delay: Double = 2) {
         relief.request(after: delay)
+    }
+
+    static func relievesAllocator(closedLayers: Int) -> Bool {
+        #if (DEBUG || LOOM_BENCH) && os(macOS)
+        return LoomAllocatorRelief.paysOff(closedLayers: closedLayers, drawsWithGPUI: LoomGPUIHost.enabled)
+        #else
+        return LoomAllocatorRelief.paysOff(closedLayers: closedLayers, drawsWithGPUI: false)
+        #endif
     }
 
     static func watchMemoryPressure() {

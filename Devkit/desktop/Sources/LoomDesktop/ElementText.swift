@@ -34,7 +34,8 @@ final class ElementText {
 
 extension Typesetter.Key {
     init(_ s: ElementStyle, _ content: Typesetter.Content, width: Double = .infinity) {
-        self.init(spans: content.spans, quotes: content.quotes, width: width, limit: s.lineLimit, truncation: Typesetter.Truncation(s.truncation), indent: Double(s.firstLineIndent),
+        let isCounter = !s.counter.isEmpty
+        self.init(spans: content.spans, quotes: content.quotes, width: isCounter ? .infinity : width, limit: isCounter ? 1 : s.lineLimit, truncation: Typesetter.Truncation(s.truncation), indent: Double(s.firstLineIndent),
                   lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, smooth: s.smoothFonts, secret: content.secret)
     }
 }

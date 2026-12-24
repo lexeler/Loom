@@ -1023,10 +1023,25 @@ public final class Element {
         return k
     }
 
-    package var isInRow: Bool {
+    public var isInRow: Bool {
         switch layoutParent?.kind {
         case .hstack, .button, .hlist, .hscroll: return true
         default: return false
+        }
+    }
+
+    public var insetsLayer: Bool {
+        switch kind {
+        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
+        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
+        default: return false
+        }
+    }
+
+    public var roundsLayer: Bool {
+        switch kind {
+        case .divider, .toggle, .colorPicker, .progress, .slider, .stepSlider, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .fireTimer, .chart, .chartPreview, .chartLegend, .glassWave: return false
+        default: return true
         }
     }
 

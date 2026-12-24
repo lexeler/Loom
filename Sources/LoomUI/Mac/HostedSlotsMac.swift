@@ -83,7 +83,7 @@ extension Renderer {
             stopHosted(l)
             if let old = l.hosted?.layer, old.superlayer === l {
                 if l.surface?.sampling.isEmpty == false { LoomSurfaceValues.applySampling("", to: old) }
-                old.removeFromSuperlayer()
+                old.retireFromSuperlayer()
             }
             l.hosted = offersHostedLayer(e) ? hostedLayers?(e) : nil
             l.hostedKey = key
@@ -166,7 +166,7 @@ extension Renderer {
         stopHosted(l)
         if let old = l.hosted?.layer, old.superlayer === l {
             if l.surface?.sampling.isEmpty == false { LoomSurfaceValues.applySampling("", to: old) }
-            old.removeFromSuperlayer()
+            old.retireFromSuperlayer()
         }
         l.hosted = nil
         l.hostedKey = nil

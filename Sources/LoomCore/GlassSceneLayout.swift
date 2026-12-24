@@ -51,7 +51,7 @@ public struct GlassSceneLayout {
         frames.reduce(CGRect.null) { $0.union(CGRect(glassBox: $1.frame)) }
     }
 
-    public func plan(size: CGSize, scale: Double, gamma: Double, pressScale: Double, members: Int, clipPath: Bool = false, groupLimit: Double = 4096) -> (core: MetalGlassPlan, group: MetalGlassGroupLayout?)? {
+    public func plan(size: CGSize, scale: Double, gamma: Double, zoom: Double = 1, pressScale: Double, members: Int, clipPath: Bool = false, groupLimit: Double = 4096) -> (core: MetalGlassPlan, group: MetalGlassGroupLayout?)? {
         guard !frames.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
         var elements = frames
         var innerMin: Double?
@@ -65,6 +65,7 @@ public struct GlassSceneLayout {
         }
         var scene = look.recipe(smoothness: smoothness).scene(canvas: [Double(size.width), Double(size.height)], scale: scale,
                                                               elements: elements, layerScale: single ? pressScale : 1)
+        scene.scale *= zoom
         scene.renderOptions.targetGamma = gamma
         if let innerMin { scene.tuneGroup(innerMinimum: innerMin) }
         if single && look.contentLensing { scene.foreground = .contentLensing }
@@ -74,7 +75,7 @@ public struct GlassSceneLayout {
         guard let core = MetalGlassPlan(scene: scene, pad: 8) else { return nil }
         guard grouped else { return (core, nil) }
         let group = MetalGlassGroupLayout(boxes: frames.map(\.frame), spacing: smoothness, dark: look.dark)
-        guard group.rect[2] * scale <= groupLimit, group.rect[3] * scale <= groupLimit else { return (core, nil) }
+        guard group.rect[2] * scene.scale <= groupLimit, group.rect[3] * scene.scale <= groupLimit else { return (core, nil) }
         return (core, group)
     }
 

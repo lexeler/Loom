@@ -369,6 +369,7 @@ final class LoomFrameClock {
                 if !fast, !joined {
                     joined = true
                     LoomLayerTransaction.joinRunLoopCommit()
+                    LoomFrameCommit.releaseRetired()
                 }
                 guard traced else { return run() }
                 let start = LoomHostClock.now

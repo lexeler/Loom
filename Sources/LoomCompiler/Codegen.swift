@@ -284,13 +284,15 @@ final class Scope {
     let depth: Int
     let module: Int
     let inComponent: Bool
+    let reads: ParameterReads?
 
-    init(parent: Scope?, module: Int = 0, inComponent: Bool = false) {
+    init(parent: Scope?, module: Int = 0, inComponent: Bool = false, reads: ParameterReads? = nil) {
         self.parent = parent
         self.module = parent?.module ?? module
         self.inComponent = parent?.inComponent ?? inComponent
         self.localCount = parent?.localCount ?? 0
-        self.depth = (parent?.depth ?? 0) + 1
+        self.depth = (parent?.depth ?? 0) + (reads == nil ? 1 : 0)
+        self.reads = reads
     }
 
     func lookupType(_ name: String) -> LoomType? {
@@ -308,6 +310,11 @@ final class Scope {
     func lookupReference(_ name: String) -> Reference? {
         if let local = locals[name] { return .local(local) }
         if let (expression, scope) = params[name] { return .parameter(expression, scope, owner: self) }
+        if let reads {
+            let found = parent?.lookupReference(name)
+            if case .parameter = found { reads.names.insert(name) }
+            return found
+        }
         if let parent { return parent.lookupReference(name) }
         return caller?.lookupLocal(name).map(Reference.local)
     }
@@ -331,6 +338,11 @@ final class Scope {
     func lookupParam(_ name: String) -> (ExprAST, Scope)? {
         if locals[name] != nil { return nil }
         if let p = params[name] { return p }
+        if let reads {
+            let found = parent?.lookupParam(name)
+            if found != nil { reads.names.insert(name) }
+            return found
+        }
         return parent?.lookupParam(name)
     }
 
@@ -401,6 +413,8 @@ struct Codegen {
     var focusSlot: Int32?
     var expansionDepth = 0
     var expansions = 0
+    var branchParameters: [ViewBranch: Set<String>] = [:]
+    var checkedNames: Set<SourcePlace> = []
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -1081,9 +1095,12 @@ struct Codegen {
         case let .slot(name, arguments, fallback, loc):
             return try expandSlot(name, arguments: arguments, fallback: fallback, scope: scope, loc: loc)
         case let .conditional(cond, then, otherwise):
+            let folded = foldedCondition(cond, scope)
+            if case let .value(value) = folded, let shown = try shownViews(value, cond, then, otherwise, scope) { return shown }
             var children = [add(Node(kind: .group, children: try views(then, scope)))]
             if let o = otherwise { children.append(add(Node(kind: .group, children: try views(o, scope)))) }
-            let condition = try foldedProperty(cond, scope) ?? propValue(cond, scope)
+            let condition: PropValue
+            if case let .code(code) = folded { condition = .expr(internExpr(code)) } else { condition = try foldedProperty(cond, scope) ?? propValue(cond, scope) }
             if case let .constant(c) = condition {
                 let pick = c.isTruthy ? children.first : children.dropFirst().first
                 return pick.map { nodes[Int($0)].children.array } ?? []
@@ -2752,6 +2769,24 @@ struct Codegen {
 
     mutating func propValue(_ e: ExprAST, _ scope: Scope) throws -> PropValue {
         try foldedProperty(e, scope) ?? .expr(exprRef(e, scope))
+    }
+
+    private enum FoldedCondition {
+        case value(Value)
+        case code([Instr])
+    }
+
+    private mutating func foldedCondition(_ e: ExprAST, _ scope: Scope) -> FoldedCondition? {
+        guard !e.containsLambda else { return nil }
+        let expressionCount = exprs.count
+        var code: [Instr] = []
+        code.reserveCapacity(8)
+        do {
+            if let value = try constant(e, scope, &code) { return .value(value) }
+        } catch {
+            return nil
+        }
+        return !foldExceeded && exprs.count == expressionCount && code.count <= 4096 ? .code(code) : nil
     }
 
     private mutating func foldedProperty(_ e: ExprAST, _ scope: Scope) throws -> PropValue? {

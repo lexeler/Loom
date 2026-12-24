@@ -10,6 +10,7 @@ final class ComponentSlots {
     let scope: Scope
     let bindings: [String: Binding]
     var unused: Set<String>
+    private var unexpanded: Set<String>
     var losesContent = false
 
     init(_ children: [ViewAST], scope: Scope, loc: Location) throws {
@@ -42,6 +43,17 @@ final class ComponentSlots {
             losesContent = content.contains { if case .content = $0 { false } else { true } }
         }
         self.bindings = bindings
+        unexpanded = Set(bindings.keys)
+    }
+
+    func markExpanded(_ name: String) {
+        unused.remove(name)
+        unexpanded.remove(name)
+        if name == "content" { losesContent = false }
+    }
+
+    func hasUnexpandedSlot(in views: [ViewAST]) -> Bool {
+        unexpanded.contains { Codegen.declaresSlot($0, in: views) }
     }
 }
 
@@ -60,8 +72,7 @@ extension Codegen {
         do { try countExpansion("slot \(name)", binding.loc) } catch let error as CompileError {
             throw Self.located(error, in: slots.scope.module, of: modules)
         }
-        slots.unused.remove(name)
-        if name == "content" { slots.losesContent = false }
+        slots.markExpanded(name)
         guard binding.parameters.count == arguments.count else {
             throw Self.located(error("slot \(name) takes \(arguments.count) parameters", binding.loc), in: slots.scope.module, of: modules)
         }

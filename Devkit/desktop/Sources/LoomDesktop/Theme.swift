@@ -184,7 +184,7 @@ struct Palette {
 
     static let system = ".SystemUIFont"
 
-    #if os(macOS) || os(Linux)
+    #if os(macOS)
     private static let medium = 501.0
     #else
     private static let medium = 500.0

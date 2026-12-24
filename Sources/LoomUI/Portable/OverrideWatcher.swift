@@ -38,8 +38,7 @@ public final class LoomOverrideWatcher {
     private let lock = NSLock()
     private var subscriptions: [ObjectIdentifier: (id: String, handler: () -> Void)] = [:]
     private var started = false
-    private var source: DispatchSourceFileSystemObject?
-    private var fileSources: [String: (inode: UInt64, source: DispatchSourceFileSystemObject)] = [:]
+    private var changes: LoomDirectoryChanges?
     private var pending: DispatchWorkItem?
     private var snapshot = LoomOverrideSnapshotTracker()
     private var warm: ((String) -> Void)?
@@ -67,13 +66,8 @@ public final class LoomOverrideWatcher {
         queue.async { [self] in
             self.warm = warm
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let fd = open(directory.path, O_EVTONLY)
-            guard fd >= 0 else { return }
-            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .extend, .attrib], queue: queue)
-            source.setEventHandler { [weak self] in self?.schedule() }
-            source.setCancelHandler { close(fd) }
-            self.source = source
-            source.resume()
+            guard let changes = LoomDirectoryChanges(directory, on: queue, { [weak self] in self?.schedule() }) else { return }
+            self.changes = changes
             let changed = scan()
             for id in LoomOverrideSnapshotTracker.warmIDs(changed) { warm(id) }
             deliver(changed)
@@ -87,10 +81,8 @@ public final class LoomOverrideWatcher {
         queue.sync {
             pending?.cancel()
             pending = nil
-            source?.cancel()
-            source = nil
-            for (_, file) in fileSources { file.source.cancel() }
-            fileSources = [:]
+            changes?.cancel()
+            changes = nil
         }
     }
 
@@ -191,33 +183,8 @@ public final class LoomOverrideWatcher {
             }
         }
         let changed = snapshot.changed(next: next)
-        if source != nil { watchFiles(Set(next.keys)) }
+        changes?.follow(Set(next.keys))
         return changed
-    }
-
-    private func watchFiles(_ names: Set<String>) {
-        for (name, file) in fileSources where !names.contains(name) {
-            file.source.cancel()
-            fileSources[name] = nil
-        }
-        for name in names {
-            let path = directory.appendingPathComponent(name).path
-            var info = stat()
-            guard stat(path, &info) == 0 else { continue }
-            let inode = UInt64(info.st_ino)
-            if let file = fileSources[name] {
-                if file.inode == inode { continue }
-                file.source.cancel()
-                fileSources[name] = nil
-            }
-            let fd = open(path, O_EVTONLY)
-            guard fd >= 0 else { continue }
-            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .attrib], queue: queue)
-            source.setEventHandler { [weak self] in self?.schedule() }
-            source.setCancelHandler { close(fd) }
-            fileSources[name] = (inode, source)
-            source.resume()
-        }
     }
 
     private func deliver(_ changed: Set<String>) {

@@ -74,7 +74,7 @@ extension LoomView {
     }
 
     private func place(_ mounted: LoomMountedLayer) {
-        let element = mounted.element, frame = rect(of: element), layer = mounted.view.layer
+        let element = mounted.element, frame = rect(of: element), layer = mounted.view.hosted
         mounted.view.frame = frame
         mounted.view.alphaValue = CGFloat(element.style.opacity)
         let motion = mounted.hosted as? LoomHostedMotionLayer

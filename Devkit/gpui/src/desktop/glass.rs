@@ -1,7 +1,8 @@
 use super::{stage, text};
 use gpui::{
-    BackdropEffect, Font, FontWeight, Hsla, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SharedString,
-    TextRun, WindowTextSystem, black, font, point, px, white,
+    BackdropEffect, Bounds, EffectStep, EffectTarget, Font, FontWeight, Hsla, Pixels,
+    RenderGlyphParams, SUBPIXEL_VARIANTS_X, SharedString, TextRun, WindowTextSystem, black, font,
+    point, px, white,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -30,6 +31,20 @@ impl Glass {
     pub(super) fn with_content(program: &[u8]) -> Option<Self> {
         let effect = Rc::new(crate::glass::decode_transient(program)?);
         Some(Self { program: Rc::from(program), effect })
+    }
+
+    pub fn painted(&self, scale: f32) -> Option<Bounds<Pixels>> {
+        let areas = self.effect.steps.iter().filter_map(|step| match step {
+            EffectStep::Draw {
+                target: EffectTarget::Frame,
+                area,
+                ..
+            } => *area,
+            _ => None,
+        });
+        areas
+            .reduce(|whole, area| whole.union(&area))
+            .map(|area| area.map(|side| px(side.as_f32() / scale)))
     }
 }
 

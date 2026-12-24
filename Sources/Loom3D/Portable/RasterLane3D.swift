@@ -96,6 +96,7 @@ struct RasterFrame3D {
     var gloss: RasterGlossScene3D?
     var asciiSets: AsciiNodeSets?
     var vertices: [RasterVertex3D] = []
+    var partSlots: [UInt32] = []
     var triangles: [RasterTriangle3D] = []
     var surfaces: [RasterSurface3D] = []
     var textures: [RasterTexture3D] = []

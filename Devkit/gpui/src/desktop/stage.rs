@@ -408,12 +408,13 @@ pub fn corners(a: f32, b: f32, c: f32, d: f32) -> Corners<Pixels> {
 }
 
 impl Stage {
-    fn visible_clip(&self, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
-        let &clip = self.clips.last()?;
-        if self.frame.items.len() >= MAX_ITEMS || clip.is_empty() || bounds.is_some_and(|b| !b.intersects(&clip)) {
-            return None;
+    fn visible_clip(&mut self, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+        let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
+        let visible = clip.filter(|clip| !clip.is_empty() && bounds.is_none_or(|b| b.intersects(clip)));
+        if visible.is_none() {
+            self.replay.cull(clip);
         }
-        Some(clip)
+        visible.copied()
     }
 
     fn draws_in_software(&self) -> bool {
@@ -431,10 +432,7 @@ impl Stage {
 
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
         let curve = take(&mut self.curve);
-        let Some(clip) = self.visible_clip(bounds) else {
-            let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
-            return self.replay.cull(clip);
-        };
+        let Some(clip) = self.visible_clip(bounds) else { return };
         self.frame.items.push(Item { clip, shape, curve });
     }
 
@@ -899,6 +897,7 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| s.groups.len() < group::MAX_DEPTH) else { return false };
+        s.replay.cut(&bounds, &clip);
         let bounds = bounds.intersect(&clip);
         s.clips.push(bounds);
         s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len() });
@@ -947,9 +946,12 @@ pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
     stage(|s| {
         let Some(clip) = s.visible_clip(None) else { return };
         let held: usize = s.frame.items.iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).sum();
-        let specks: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
-        if !specks.is_empty() {
-            s.push(None, Shape::Specks(specks));
+        let drawn: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
+        if drawn.len() < specks.len() {
+            s.replay.cull(Some(&clip));
+        }
+        if !drawn.is_empty() {
+            s.push(None, Shape::Specks(drawn));
         }
     });
 }
