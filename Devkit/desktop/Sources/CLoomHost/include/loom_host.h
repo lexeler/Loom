@@ -283,7 +283,7 @@ bool loom_image_visible(uint32_t id);
 static inline bool loom_image_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_image_read(id, (LoomMaskBuffer){data, length});
 }
-bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity);
+bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity, float grows);
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPixels;
 typedef struct { uint32_t id; uint64_t ticket; } LoomDerivedImage;

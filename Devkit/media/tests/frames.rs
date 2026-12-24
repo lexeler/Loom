@@ -278,7 +278,7 @@ fn rgb_stills_keep_every_channel_and_add_opaque_alpha() {
             let id = loom_media_open_bytes(bytes.as_slice().into());
             assert_ne!(id, 0);
             assert_eq!(frame(id, 0.0), expected);
-            let (w, h, pixels) = loom_media_take_still(id).unwrap();
+            let (w, h, pixels) = loom_media_take_still(id, u32::MAX).unwrap();
             assert_eq!((w, h), (width, height));
             assert_eq!(pixels, expected);
         }
@@ -311,13 +311,13 @@ fn a_still_hands_its_pixels_over_once() {
     for name in ["sample.png", "sample.jpg", "sample.webp"] {
         let (kept, taken) = (opened(name), opened(name));
         let expected = (loom_media_width(kept), loom_media_height(kept), frame(kept, 0.0));
-        assert_eq!(loom_media_take_still(taken), Some(expected), "{name}");
-        assert_eq!(loom_media_take_still(taken), None, "{name}");
+        assert_eq!(loom_media_take_still(taken, u32::MAX), Some(expected), "{name}");
+        assert_eq!(loom_media_take_still(taken, u32::MAX), None, "{name}");
         assert_eq!(loom_media_width(taken), 0, "{name}");
         loom_media_close(taken);
         loom_media_close(kept);
     }
-    assert_eq!(loom_media_take_still(0), None);
+    assert_eq!(loom_media_take_still(0, u32::MAX), None);
 }
 
 #[test]
@@ -325,7 +325,7 @@ fn an_animation_keeps_its_frames() {
     for name in ["sample.gif", "plane.tgs"] {
         let id = opened(name);
         let first = frame(id, 0.0);
-        assert_eq!(loom_media_take_still(id), None, "{name}");
+        assert_eq!(loom_media_take_still(id, u32::MAX), None, "{name}");
         assert_eq!(frame(id, 0.0), first, "{name}");
         assert_ne!(frame(id, 0.4), first, "{name}");
         loom_media_close(id);
@@ -345,7 +345,7 @@ fn a_still_taken_while_others_read_it_stays_whole() {
                 .map(|_| {
                     scope.spawn(move || {
                         start.wait();
-                        let taken = loom_media_take_still(id);
+                        let taken = loom_media_take_still(id, u32::MAX);
                         taken.is_some_and(|(_, _, pixels)| {
                             assert!(pixels == *expected);
                             true

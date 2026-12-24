@@ -588,7 +588,7 @@ struct Canvas {
         let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         if c.isSmooth { loom_smooth_corners(true) }
         let drawn = loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha))
+                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha), Float(max(1, 1 / t.magnitude)))
         if c.isSmooth { loom_smooth_corners(false) }
         return drawn || unseen
     }
