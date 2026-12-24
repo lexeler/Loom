@@ -164,13 +164,49 @@ final class TextMorphTests: XCTestCase {
         let l = try layer(v)
         v.runtime.set("t", .string("Alpha gamma"))
         v.updateNow()
-        XCTAssertNotNil(l.morph)
+        XCTAssertNil(try XCTUnwrap(l.morph?.container.animation(forKey: "morph.clock")).delegate)
         let deadline = Date().addingTimeInterval(5)
         while l.morph != nil && Date() < deadline {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
         XCTAssertNil(l.morph)
         XCTAssertTrue(l.hasGlyphs)
+    }
+
+    func testAMorphNeedsNoCommitOfItsOwn() throws {
+        TextLayer.reducesMotion = { false }
+        let v = try view("Alpha beta")
+        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        defer { window.close() }
+        var morphs = 0
+        XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: v, frames: 160) { frame in
+            if frame % 80 == 0 { v.runtime.set("t", .string(frame == 0 ? "Alpha gamma" : "Alpha beta")) }
+            if frame % 80 == 1, (try? self.layer(v))?.morph != nil { morphs += 1 }
+        }, 0)
+        XCTAssertGreaterThan(morphs, 0)
+        XCTAssertNil(try layer(v).morph)
+    }
+
+    func testAMorphEndsInsideTheNextFrameWhileFramesRun() throws {
+        TextLayer.reducesMotion = { false }
+        let v = try view("Alpha beta")
+        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        defer { window.close() }
+        window.orderFrontRegardless()
+        let l = try layer(v)
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        v.runtime.set("t", .string("Alpha gamma"))
+        v.updateNow()
+        CATransaction.flush()
+        RunLoop.current.run(until: Date().addingTimeInterval(try XCTUnwrap(l.morph).total + 0.2))
+        XCTAssertNotNil(l.morph, "the morph ended outside a frame")
+        LoomFrameCommit.frame(bracket: true) {}
+        XCTAssertNil(l.morph)
     }
 
     func testAReplayedMorphEndsOnTheSceneClock() throws {

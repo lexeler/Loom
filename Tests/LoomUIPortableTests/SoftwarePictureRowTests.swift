@@ -77,6 +77,42 @@ final class SoftwarePictureRowTests: XCTestCase {
         XCTAssertEqual(rows, [[0.375, 0.5, 0.375], [0.75, 1, 0.75], [0.375, 0.5, 0.375]])
     }
 
+    func testTranslatedPictureReadsPaddedRowsAndLimitsColorToAlpha() throws {
+        let pixels: [UInt8] = [
+            80, 35, 80, 80, 10, 20, 30, 40, 255, 255, 255, 0,
+            0, 0, 0, 0, 245, 50, 201, 255, 255, 255, 255, 0
+        ]
+        var overAlpha = pixels
+        overAlpha[0] = 140
+        overAlpha[2] = 91
+        overAlpha[13] = 45
+        let rect = CGRect(x: 0, y: 0, width: 2, height: 2)
+        let visible = rect.offsetBy(dx: 4, dy: 3)
+        let place = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -4, ty: 5)
+        let expected: [SIMD4<UInt8>] = [SIMD4(80, 35, 80, 80), SIMD4(10, 20, 30, 40), .zero, SIMD4(245, 50, 201, 255)]
+        for bytes in [pixels, overAlpha] {
+            let grid = LoomPixelGrid(width: 2, height: 2, bytesPerRow: 12, pixels: bytes)
+            XCTAssertEqual(grid.colorsFitAlpha, bytes == pixels)
+            let sampler = try XCTUnwrap(LoomPixelSampler(grid, in: rect, quality: .high, place: place, visible: visible))
+            for (index, pixel) in expected.enumerated() {
+                let x = 4 + index % 2, y = 3 + index / 2
+                XCTAssertEqual(sampler.bytes(x: x, y: y), pixel)
+                XCTAssertEqual(sampler.color(x: x, y: y), SIMD4<Float>(pixel) / 255)
+            }
+        }
+    }
+
+    func testSameSizePictureStillFiltersAndReflects() throws {
+        let grid = LoomPixelGrid(width: 2, height: 1, bytesPerRow: 8, pixels: [20, 60, 80, 100, 100, 120, 140, 200])
+        let rect = CGRect(x: 0, y: 0, width: 2, height: 1)
+        for (a, tx, first, second) in [(1.0, 0.5, 60, 100), (-1.0, 2.0, 100, 20)] {
+            let place = CGAffineTransform(a: a, b: 0, c: 0, d: -1, tx: tx, ty: 1)
+            let sampler = try XCTUnwrap(LoomPixelSampler(grid, in: rect, quality: .high, place: place, visible: rect))
+            XCTAssertEqual(sampler.bytes(x: 0, y: 0).x, UInt8(first))
+            XCTAssertEqual(sampler.bytes(x: 1, y: 0).x, UInt8(second))
+        }
+    }
+
     func testAPictureAtItsOwnSizeKeepsItsPixels() {
         let pixels: [UInt8] = [10, 20, 30, 40, 200, 100, 50, 80, 0, 0, 0, 0, 255, 254, 253, 255]
         let grid = LoomPixelGrid(width: 2, height: 2, bytesPerRow: 8, pixels: pixels)

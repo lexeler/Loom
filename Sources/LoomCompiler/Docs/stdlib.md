@@ -65,8 +65,16 @@ Functions can also use method syntax, for example `names.unique().join(", ")`.
 To trim what is not a letter, mark or number from both ends: `regexExtract(text, "[\\p{L}\\p{M}\\p{N}]((.|\\n|\\r)*[\\p{L}\\p{M}\\p{N}])?") ?? ""`.
 A regex searches for a substring unless anchored. Extraction includes empty matches.
 For example, `regexFindAll("receipt", "$")` returns `[""]` with one match at the end.
-It supports literals, dot,
-character classes and ranges, grouping, alternation, `^$`, `?*+`, and escapes such as `\\d`.
+
+| In a pattern | |
+|---|---|
+| Supported | Literals; `.` for all but `\\n` and `\\r`; classes and ranges, as in `[a-z_]` and `[^0-9]`; groups `(…)`; alternatives with a vertical bar; `^` and `$` for the very start and end; `?`, `*`, `+`, `{2}`, `{2,}`, `{2,5}` |
+| Escapes | `\\d`, `\\D`, `\\w`, `\\W`, `\\s`, `\\S`; `\\b`, `\\B`; `\\p{L}`, `\\p{M}`, `\\p{N}` and the same with `\\P`; `\\n`, `\\r`, `\\t`; a backslash before a sign of this list and before `-`. |
+| Not supported | Groups without a capture `(?:…)` or with a name, flags such as `(?i)`, lookaround, back references, lazy `a+?` and possessive `a++`, `\\D`, `\\W`, `\\S` and `\\P` in a class, and any other backslash, such as `\\/`. For any character write a group of `.`, `\\n` and `\\r`, as in the example above. |
+| Plain characters | `[a-d&&b-c]` and `[:digit:]`, which other engines read as an intersection and as a name. |
+
+The compiler warns about a constant pattern that is not supported and names the reason. A pattern that is put together at run time gives `nil`.
+
 `\\b` matches a position between a word and a non-word scalar; `\\B` matches
 any other position. Word scalars are the same ASCII letters, digits and underscore
 as `\\w`. Outside the input counts as non-word, so `\\B` matches an empty input.
@@ -82,7 +90,7 @@ input limit is 4,096 UTF-8 bytes. The product of their lengths plus one per
 operand is limited to 65,536. Counted patterns also pay for expansion under both
 limits: charge each repetition at least its written size, counting each optional
 copy with a `?` and an open tail with `*` or `+`. Groups can nest up to 16 levels.
-Backreferences and lookaround are not supported. Collection functions share the normal expression
+Collection functions share the normal expression
 budget, and string results are limited to 1 MiB.
 
 ## Locale and localization

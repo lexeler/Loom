@@ -354,16 +354,38 @@ public final class LoomShaders {
         DispatchQueue.main.async {
             captureScheduled = false
             guard let s = instance else { return }
-            autoreleasepool {
-                let states = s.states.all
-                for state in states { state.prepareCapture() }
-                CATransaction.flush()
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                for state in states { state.captureIfNeeded() }
-                CATransaction.commit()
-            }
+            capture(s.states.all)
         }
+    }
+
+    private static func capture(_ states: [LoomShaderState]) {
+        autoreleasepool {
+            for state in states { state.prepareCapture() }
+            CATransaction.flush()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for state in states { state.captureIfNeeded() }
+            CATransaction.commit()
+        }
+    }
+
+    /// Finishes the captures that wait for the next run loop turn and covers every running shader under `roots` with its
+    /// current frame, because `CALayer.render(in:)` leaves a `CAMetalLayer` out. The caller removes the returned layers.
+    static func snapshotFrames(under roots: [CALayer]) -> [CALayer] {
+        guard let s = instance else { return [] }
+        let states = s.states.all.filter { state in
+            var layer: CALayer? = state.owner
+            while let current = layer, !roots.contains(where: { $0 === current }) {
+                layer = (current as? LoomShaderSource)?.owner ?? current.superlayer
+            }
+            return layer != nil
+        }
+        guard !states.isEmpty else { return [] }
+        if states.contains(where: \.waitsForCapture) { capture(states) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        return states.compactMap { $0.snapshotFrame() }
     }
 
     static func contentsChanged() {
@@ -657,6 +679,7 @@ final class LoomShaderState {
     private var needsDraw = true
     private var dynamic = false
     private var needsCapture = false
+    var waitsForCapture: Bool { needsCapture }
     var inputs: LoomShaderTextures?
     var holdsTexture: Bool { texture != nil }
     private(set) var passes: [LoomShaderPass] = []
@@ -1167,7 +1190,21 @@ final class LoomShaderState {
         }
     }
 
-    func draw() {
+    func snapshotFrame() -> CALayer? {
+        guard let owner, let metalLayer, !metalLayer.isHidden, metalLayer.superlayer === owner else { return nil }
+        let layer = LoomShaderStillLayer()
+        layer.anchorPoint = .zero
+        layer.contentsGravity = .resize
+        layer.frame = owner.bounds
+        layer.contentsScale = owner.contentsScale
+        LoomShaderState.shape(layer, like: frameLayer)
+        draw(snapshot: layer)
+        guard layer.contents != nil else { return nil }
+        owner.insertSublayer(layer, above: metalLayer)
+        return layer
+    }
+
+    func draw(snapshot: LoomShaderStillLayer? = nil) {
         guard let owner = owner else { return }
         if software {
             drawSoftware(owner)
@@ -1188,10 +1225,11 @@ final class LoomShaderState {
             return
         }
         #if DEBUG || LOOM_TEST_CLOCK
-        let continuous = (animated || stopMotionFrames != nil) && manualClock == nil
+        let moving = (animated || stopMotionFrames != nil) && manualClock == nil
         #else
-        let continuous = animated || stopMotionFrames != nil
+        let moving = animated || stopMotionFrames != nil
         #endif
+        let continuous = moving && snapshot == nil
         if continuous {
             let metal = self.metal
             if metal.superlayer !== owner { owner.insertSublayer(metal, at: 0) }
@@ -1213,7 +1251,7 @@ final class LoomShaderState {
             steps = resolved
             builtins = b
         }
-        let uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: still && !continuous ? 0 : Float(shaderTime.truncatingRemainder(dividingBy: 3600)), args: argCurve == nil ? args : shownArgs)
+        let uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: still && !moving ? 0 : Float(shaderTime.truncatingRemainder(dividingBy: 3600)), args: argCurve == nil ? args : shownArgs)
         let fragmentTexture = fill ? s.placeholder : (texture ?? s.placeholder)
         let ownContent = fill ? nil : texture
         let time = uniforms[2]
@@ -1253,6 +1291,13 @@ final class LoomShaderState {
         let encode: (MTLTexture) -> MTLCommandBuffer? = { target in
             if plain { return LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: fragmentTexture, inputs: bindings, viewport: (pw, ph), grid: grid) }
             return LoomShaderChain.encode(queue: queue, builtins: builtins, target: target, size: size, scale: scale, time: time, source: ownContent, inputs: bindings, steps: steps, cachedSource: cachedSource, first: first)
+        }
+        if let snapshot {
+            guard let (surface, target) = LoomShaders.shared.makeStillTarget(width: pw, height: ph, space: drawSpace.copyPropertyList()), let buffer = encode(target) else { return }
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            if buffer.error == nil { snapshot.contents = surface }
+            return
         }
         if still && !continuous {
             guard drawStill(width: pw, height: ph, scale: scale, encode: encode) else { return }

@@ -335,6 +335,8 @@ final class Renderer {
     let inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
     private var retiringHosts: [ObjectIdentifier: [LoomLayer]] = [:]
+    private var retiringLayers: [ObjectIdentifier: (layer: LoomLayer, masks: RetiringMasks, group: ExitGroup)] = [:]
+    private var exitGroups: [ExitGroup: [ObjectIdentifier]] = [:]
     let dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
     let activeHosts = NSHashTable<LoomLayer>.weakObjects()
     var activeSlack: HostedPlaybackSlack?
@@ -692,7 +694,6 @@ final class Renderer {
     }
 
     private func recycle(_ l: LoomLayer) {
-        l.retirements += 1
         l.themeBits = []
         if pausedLayers.count > 0 { unpause(within: l) }
         if !viewportImages.isEmpty, takeViewportImage(ObjectIdentifier(l)) != nil { Renderer.resetViewport(l) }
@@ -700,6 +701,10 @@ final class Renderer {
         let kind = l.owner?.kind
         if let gap = reorderGap, gap.superlayer === l { gap.removeFromSuperlayer() }
         l.removeFromSuperlayer()
+        if !retiringLayers.isEmpty {
+            retiringLayers[ObjectIdentifier(l)] = nil
+            for child in l.contentHost.sublayers ?? [] where retiringLayers[ObjectIdentifier(child)] != nil { child.removeFromSuperlayer() }
+        }
         let sliced = l.slicedImageMask
         if sliced != nil || (l.modelHasMask && l.mask is LoomCaptureMask.Placeholder) {
             LoomCaptureMask.setRequest(nil, on: l)
@@ -1018,13 +1023,58 @@ final class Renderer {
 
     private typealias RetiringMasks = [(owner: LoomLayer, mask: LoomSlicedImageMask)]
 
-    private func finishRetirementInFrame(_ layer: LoomLayer, masks: RetiringMasks) -> () -> Void {
-        let retirement = layer.retirements
-        let finish = {
-            guard layer.retirements == retirement else { return }
-            self.finishRetirement(layer, masks: masks)
+    private struct ExitGroup: Hashable {
+        let render: Int
+        let duration: Double
+    }
+
+    func finishRetirements(where lost: (LoomLayer) -> Bool = { _ in true }) {
+        for retiring in retiringLayers.values where lost(retiring.layer) { finishRetirement(of: retiring.layer) }
+    }
+
+    private func finishRetirement(of layer: LoomLayer) {
+        guard let retiring = retiringLayers.removeValue(forKey: ObjectIdentifier(layer)) else { return }
+        finishRetirement(layer, masks: retiring.masks)
+    }
+
+    private func finishRetirement(_ layer: LoomLayer, masks: RetiringMasks, after exit: CAAnimation?) {
+        let id = ObjectIdentifier(layer), group = ExitGroup(render: renders &+ scopedRenders, duration: exit.map { $0.duration / Double($0.speed) } ?? 0)
+        retiringLayers[id] = (layer, masks, group)
+        if exitGroups[group]?.append(id) == nil {
+            exitGroups[group] = [id]
+            let shown = LoomLayerWindow.of(root)?.isVisible == true
+            finishExits(of: group, after: shown ? LoomFrameCommit.timeLeft(on: layer, keys: ["retire"]) ?? group.duration : 0, again: !shown)
         }
-        return { if !LoomFrameCommit.inNextFrame(finish) { finish() } }
+    }
+
+    private func finishExits(of group: ExitGroup, after delay: Double, again: Bool) {
+        guard !holdsExits else { return }
+        LoomFrameCommit.after(delay) { [weak self] in self?.finishExits(of: group, again: again) }
+    }
+
+    private func finishExits(of group: ExitGroup, again: Bool) {
+        let ids = exitGroups.removeValue(forKey: group) ?? []
+        for (index, id) in ids.enumerated() {
+            guard let retiring = retiringLayers[id], retiring.group == group else { continue }
+            if let left = timeLeft(of: retiring.layer, in: group, again: again) {
+                exitGroups[group] = Array(ids[index...])
+                return finishExits(of: group, after: left, again: true)
+            }
+            finishRetirement(of: retiring.layer)
+        }
+        LoomFrameCommit.shaderContentsChanged?()
+    }
+
+    private func timeLeft(of layer: LoomLayer, in group: ExitGroup, again: Bool) -> Double? {
+        if let begin = layer.animation(forKey: "retire")?.beginTime, begin > 0, begin + group.duration <= layer.convertTime(LoomHostClock.now, from: nil) { return nil }
+        return LoomFrameCommit.timeLeft(on: layer, keys: ["retire"], again: again)
+    }
+
+    private var holdsExits: Bool {
+        #if DEBUG || LOOM_TEST_CLOCK
+        if let clock = (hostView as? LoomView)?.frameClock { return clock.manual && !clock.driven }
+        #endif
+        return false
     }
 
     private func finishRetirement(_ layer: LoomLayer, masks: RetiringMasks) {
@@ -1083,22 +1133,22 @@ final class Renderer {
             let move = LoomSlide.position(from: .zero, to: offset, spring: spring, duration: duration, timing: timing)
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
-            CATransaction.begin()
-            CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
-            l.add(move, forKey: slide.fade ? "retireSlide" : "retire")
-            if slide.fade {
-                l.add(Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)), forKey: "retire")
+            let fade = slide.fade ? Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)) : nil
+            l.add(move, forKey: fade == nil ? "retire" : "retireSlide")
+            if let fade {
+                l.add(fade, forKey: "retire")
                 l.opacity = 0
             }
             l.animating = false
-            CATransaction.commit()
+            finishRetirement(l, masks: masks, after: fade ?? move)
             return
         }
         let shown = l.presentation() ?? l
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
+        var fade: CAAnimation?
         for track in LoomEntranceTrack.leaving(side, duration: duration, opacity: CGFloat(shown.opacity), scale: Renderer.scale(of: shown), own: Renderer.scale(of: l)) {
-            l.add(Renderer.entrance(track, timing: timing), forKey: track.property == .scale ? "retireScale" : "retire")
+            let exit = Renderer.entrance(track, timing: timing)
+            l.add(exit, forKey: track.property == .scale ? "retireScale" : "retire")
+            if track.property == .opacity { fade = exit }
         }
         if let shift = side.offset, shift != .zero {
             let drift = CABasicAnimation(keyPath: "position")
@@ -1114,7 +1164,7 @@ final class Renderer {
         exitBlur(l, side: side, duration: duration, timing: timing)
         l.animating = false
         l.opacity = 0
-        CATransaction.commit()
+        finishRetirement(l, masks: masks, after: fade)
     }
 
     private static let listMoveEntrance = "loom.listMove.enter"
@@ -1181,7 +1231,7 @@ final class Renderer {
         guard !clips.isEmpty else { return }
         for l in clips { l.masksToBounds = true }
         let held = clips.map { GhostClip(layer: $0) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+        LoomFrameCommit.after(duration) {
             for clip in held { clip.layer?.masksToBounds = false }
         }
     }
@@ -1251,12 +1301,15 @@ final class Renderer {
         ghost.bounds = CGRect(origin: .zero, size: size)
         ghost.position = center
         addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
         ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, during: morph.leaves, duration: animation), forKey: "ghostRetire")
         ghost.opacity = 0
         l.add(Renderer.ghostFade(from: 0, to: l.opacity, during: morph.arrives, duration: animation), forKey: "ghostAppear")
-        CATransaction.commit()
+        if !holdsExits {
+            LoomFrameCommit.afterAnimations(on: ghost, keys: ["ghostRetire"]) { [weak ghost, weak l] in
+                if ghost?.timingTracks(for: ["ghostRetire"]).first?.speed == 0 { l?.removeAnimation(forKey: "ghostAppear") }
+                ghost?.retireFromSuperlayer()
+            }
+        }
         CATransaction.commit()
     }
 
@@ -1361,11 +1414,11 @@ final class Renderer {
                 if quietAppears { l.zPosition = -1 }
                 fade = linear
             }
-            CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
             l.add(fade, forKey: "retire")
             l.animating = false
             l.opacity = 0
             CATransaction.commit()
+            finishRetirement(l, masks: masks, after: fade)
         }
     }
 

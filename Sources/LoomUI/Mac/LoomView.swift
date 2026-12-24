@@ -5457,7 +5457,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let start = CACurrentMediaTime()
         let deadline = prefetch ? start + prefetchSlice : nil
         var speculative = 0
-        for round in 0..<6 {
+        for round in 0..<32 {
             if let deadline, round > 0, CACurrentMediaTime() > deadline {
                 prefetchPending = true
                 break
@@ -6162,6 +6162,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         for plugin in plugins { plugin.windowChanged(self) }
         if window == nil { cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil }
         if window == nil { finishAllReveals() }
+        if window == nil { DispatchQueue.main.async { [weak self] in if let self, window == nil { renderer.finishRetirements() } } }
         if window == nil { endPaging() }
         if window == nil { cancelToggleDrag(); removeToggleEscape() }
         if window == nil { plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false) }

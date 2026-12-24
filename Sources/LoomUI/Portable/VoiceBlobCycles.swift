@@ -15,7 +15,7 @@ struct VoiceBlobCycles {
     static let segments = 4
 
     private(set) var morph: LoomVoiceBlobMorph
-    private var id = 0
+    private(set) var id = 0
 
     init(_ config: LoomVoiceBlobConfig) { morph = LoomVoiceBlobMorph(config) }
 

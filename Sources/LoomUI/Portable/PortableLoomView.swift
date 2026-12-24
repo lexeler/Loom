@@ -281,6 +281,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
     var interactionViews: [String: LoomHostView] = [:]
     var concealed: Set<String> = []
+    var backingHides = LoomBackingHides()
     let scrolling = LoomViewScrolling()
     var keyframeMirrors: [LoomKeyframeMirror] = []
     var plugins: [LoomViewPlugin] = []

@@ -2218,7 +2218,9 @@ struct Codegen {
         var fields: [(String, ExprAST)] = []
         for a in m.args {
             guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
-            fields.append((a.label ?? "value", e))
+            let label = a.label ?? "value"
+            lintConstant(Codegen.curveUse(key, label), e, of: "." + m.name, scope: scope, loc: a.loc ?? m.loc)
+            fields.append((label, e))
         }
         props.append(Prop(key, try propValue(.record(fields), scope)))
     }
@@ -3528,7 +3530,12 @@ struct Codegen {
         }
         if let message = Codegen.builtinArityProblem(fn, name: name, count: args.count) { throw Self.compileError(message, l) }
         for a in args { try emitExpression(a, scope, &code) }
+        if collectsWarnings { lintConstants(fn, args, of: name, scope: scope, loc: l) }
         code.append(.call(fn, UInt8(clamping: args.count)))
+    }
+
+    private mutating func lintConstants(_ fn: Builtin, _ args: [ExprAST], of name: String, scope: Scope, loc l: Location) {
+        for (index, argument) in args.enumerated() { lintConstant(Codegen.patternUse(fn, index), argument, of: name, scope: scope, loc: l) }
     }
 
     static func builtinArityProblem(_ fn: Builtin, name: String, count: Int) -> String? {

@@ -1138,7 +1138,7 @@ final class GPUIMirror {
     private func draw(_ drawing: GPUILayerDrawing, in node: GPUIMirrorNode) {
         let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: node.bounds))
         if let text = drawing.value as? GPUIText {
-            emit(text, in: target, node.space.clip)
+            emit(text, in: target, of: node)
         } else if let scene = drawing.value as? GPUIFlatScene {
             let clip = node.space.clip.intersection(target)
             guard !clip.isEmpty else { return include(target) }
@@ -1152,11 +1152,37 @@ final class GPUIMirror {
         }
     }
 
-    private func emit(_ text: GPUIText, in target: CGRect, _ clip: CGRect) {
-        guard !text.spots.isEmpty, target.width > 0, target.height > 0 else { return }
+    private func emit(_ text: GPUIText, in target: CGRect, of node: GPUIMirrorNode) {
+        guard !text.spots.isEmpty || text.hasFigures, target.width > 0, target.height > 0 else { return }
         include(target)
-        guard target.intersects(clip) else { return }
+        guard target.intersects(node.space.clip) else { return }
+        var figures: GPUIText.Figures?
+        if text.hasFigures {
+            figures = isWhole(target, of: text, in: node.space) ? text.flat : text.whole
+            isSnapped = isSnapped || text.hasQuotes || figures?.quads.isEmpty == false
+            if figures == nil {
+                if let picture = text.picture {
+                    if let shown = resources.picture(picture, in: node.layer) { return items.append(.image(GPUIImage(resource: shown.resource, rect: target))) }
+                    volatile += 1
+                }
+                figures = text.flat
+            }
+        }
+        for var quad in figures?.quads ?? [] {
+            quad.rect = CGRect(x: target.minX + quad.rect.minX / scale, y: target.minY + quad.rect.minY / scale, width: quad.rect.width / scale, height: quad.rect.height / scale)
+            if quad.rect.intersects(node.space.clip) { items.append(.quad(quad)) }
+        }
+        for layer in figures?.layers ?? [] { append(layer, in: target) }
+        if !text.spots.isEmpty { append(text, in: target) }
+    }
+
+    private func append(_ text: GPUIText, in target: CGRect) {
         items.append(.text(GPUITextRun(resource: resources.text(text), rect: target, size: CGSize(width: text.width, height: text.height), layered: text.layered)))
+    }
+
+    private func isWhole(_ target: CGRect, of text: GPUIText, in space: GPUIMirrorSpace) -> Bool {
+        space.surface.isIdentity && LoomGPUIFlatScenePlan.isWhole(minX: target.minX, minY: target.minY, width: target.width, height: target.height, scale: scale)
+            && (target.width * scale).rounded() == CGFloat(text.width) && (target.height * scale).rounded() == CGFloat(text.height)
     }
 
     private func emit(_ part: GPUIFlatScene.Part, of node: GPUIMirrorNode, at origin: CGPoint) {
@@ -1182,7 +1208,7 @@ final class GPUIMirror {
             }
             items.append(.image(GPUIImage(resource: shown.resource, rect: target, radii: GPUIRadii(all: radius * Float(ratio)), source: source, opacity: opacity)))
         case let .text(text, rect):
-            emit(text, in: placed(rect), clip)
+            emit(text, in: placed(rect), of: node)
         case let .group(opacity, parts):
             grouped(opacity) { for part in parts { emit(part, of: node, at: origin) } }
         }

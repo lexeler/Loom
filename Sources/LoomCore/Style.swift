@@ -356,12 +356,16 @@ public enum Align: UInt8 {
     case start, center, end, stretch
 
     init(_ v: Value, default d: Align) {
-        switch v.text {
-        case "leading", "top", "start": self = .start
-        case "center", "middle": self = .center
-        case "trailing", "bottom", "end": self = .end
-        case "stretch", "fill": self = .stretch
-        default: self = d
+        self = Align.named(v.text) ?? d
+    }
+
+    package static func named(_ name: String) -> Align? {
+        switch name {
+        case "leading", "top", "start": return .start
+        case "center", "middle": return .center
+        case "trailing", "bottom", "end": return .end
+        case "stretch", "fill": return .stretch
+        default: return nil
         }
     }
 }

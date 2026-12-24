@@ -124,43 +124,59 @@ public extension LoomView {
     func removeLayerAnimations(id: String) { element(id: id).map { surface.finishMotion(of: $0) } }
 }
 
-public final class LoomElementBacking {
-    private weak var view: LoomView?
-    private weak var element: Element?
-    private var isHidden = false
-
-    public init(_ element: Element, in view: LoomView, withHosted: Bool = false) { (self.view, self.element) = (view, element) }
-    deinit { show() }
-
-    public var isAttached: Bool {
-        guard let view, let element, !element.style.hidden else { return false }
-        return sequence(first: element, next: \.parent).contains { $0 === view.runtime.root }
+struct LoomBackingHides {
+    private struct Entry {
+        weak var surface: LoomViewSurface?
+        weak var element: Element?
+        var count: Int
     }
 
-    public func picture(scale: CGFloat? = nil) -> LoomPixelImage? {
-        guard let view, let element else { return nil }
-        let scale = scale ?? max(1, view.window?.backingScaleFactor ?? 1)
-        return LoomElementPicturePlan.fits(element.frame.size, scale: scale) ? view.surface.picture(of: element, scale: scale) : nil
+    private var entries: [Entry] = []
+
+    mutating func change(_ element: Element, on surface: LoomViewSurface, hidden: Bool) -> Bool {
+        entries.removeAll { $0.element == nil || $0.surface == nil }
+        if let index = entries.firstIndex(where: { $0.element === element && $0.surface === surface }) {
+            entries[index].count += hidden ? 1 : -1
+            guard entries[index].count == 0 else { return false }
+            entries.remove(at: index)
+        } else {
+            guard hidden else { return false }
+            entries.append(Entry(surface: surface, element: element, count: 1))
+        }
+        return true
+    }
+}
+
+struct LoomBackingTarget {
+    private weak var surface: LoomViewSurface?
+
+    init(_ element: Element, in view: LoomView, withHosted: Bool) { surface = view.surface }
+
+    func isAttached(_ element: Element, in view: LoomView) -> Bool {
+        surface === view.surface && !element.style.hidden && LoomLazyAnchor.isAttached(element, in: view.runtime)
     }
 
-    public func displayed(in frame: CGRect) -> (frame: CGRect, image: LoomPixelImage)? {
-        guard let view, let element, view.window != nil else { return nil }
-        let shown = view.surface.shownFrame(of: element).frame, area = frame.offsetBy(dx: shown.minX - view.rect(of: element).minX, dy: shown.minY - view.rect(of: element).minY).intersection(view.visibleRect)
+    var contentsScale: CGFloat { 1 }
+
+    func frame(of element: Element, in view: LoomView) -> CGRect { element.frame }
+
+    func picture(of element: Element, in view: LoomView, frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        guard surface === view.surface else { return nil }
+        return view.surface.picture(of: element, scale: scale)
+    }
+
+    func displayed(in frame: CGRect, element: Element?, view: LoomView) -> (frame: CGRect, image: LoomPixelImage)? {
+        guard let element, let surface, surface === view.surface, view.window != nil else { return nil }
+        let shown = surface.shownFrame(of: element).frame
+        let area = LoomElementPicturePlan.displayedArea(frame, model: view.rect(of: element), shown: shown, visible: view.visibleRect)
         guard !area.isEmpty, let image = view.snapshotPicture(in: area) else { return nil }
         return (area, image)
     }
 
-    public func hide(for seconds: TimeInterval? = nil) {
-        conceal(true)
-        if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.show() } }
-    }
-
-    public func show() { conceal(false) }
-
-    private func conceal(_ hidden: Bool) {
-        guard isHidden != hidden, let view, let element else { return }
-        isHidden = hidden
-        view.surface.conceal(element, hidden)
+    func conceal(_ hidden: Bool, element: Element?, in view: LoomView?, for seconds: TimeInterval?) {
+        guard let element, let view, let surface, !hidden || surface === view.surface,
+              view.backingHides.change(element, on: surface, hidden: hidden) else { return }
+        surface.conceal(element, hidden)
         LoomHostMotion.requestFrame()
     }
 }

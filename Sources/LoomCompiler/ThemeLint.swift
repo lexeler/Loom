@@ -39,13 +39,13 @@ extension Codegen {
         }
     }
 
-    mutating func reportLostInput(_ message: String, at loc: Location, scope: Scope) {
+    mutating func reportLostInput(_ message: String, at loc: Location, scope: Scope, strict: Bool = true) {
         guard collectsWarnings else { return }
         let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
         guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
         var warning = error(message, loc)
         warning.file = importedFile
-        warning.strict = true
+        warning.strict = strict
         guard lintedInput.insert(ThemeLintSite(module: scope.module, offset: loc.offset, name: message)).inserted else { return }
         warnings.append(warning)
     }
