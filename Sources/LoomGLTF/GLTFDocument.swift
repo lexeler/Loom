@@ -61,7 +61,10 @@ struct GLTFDocument {
     private var metalRoughAverages: [Int: (Float, Float)] = [:]
     private var unreadableMetalRough: Set<Int> = []
     private var coordinateSets: [Int: Set<String>]?
-    private var glowUV: Set<Int> = []
+    private var looseUV: Set<Int> = []
+    var glossyTextures: [GLTFGlossyMaterial.Key: (texture: Int32, metalness: Float)] = [:]
+    var glossySizes: [Int: Int] = [:]
+    var glossyAverages: [Int: (color: GF3, alpha: Float)?] = [:]
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
@@ -89,6 +92,7 @@ struct GLTFDocument {
             materials.append(try material(m, index: i))
         }
         let paintings = textures.count
+        for (i, m) in materialsJSON.enumerated() { addGloss(m, index: i, to: &materials[i]) }
         for (i, m) in materialsJSON.enumerated() { addEmission(m, index: i, to: &materials[i]) }
         var defaultMaterial: Int32 = -1
         var meshes: [ModelPreviewPayload.Mesh] = []
@@ -389,7 +393,7 @@ struct GLTFDocument {
         let material = try J.optionalIndex(p, "material", below: materialsJSON.count, what: what)
         let mapping = material.flatMap { baseColorUV[$0] }
         let uvs: [Float]
-        if let material, glowUV.contains(material) {
+        if let material, looseUV.contains(material) {
             uvs = (try? GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)) ?? []
         } else {
             uvs = try GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)
@@ -607,7 +611,7 @@ struct GLTFDocument {
         }
     }
 
-    private func wrap(_ texture: JObject?) -> ModelPreviewPayload.Wrap {
+    func wrap(_ texture: JObject?) -> ModelPreviewPayload.Wrap {
         guard let ti = J.index(texture?["index"]), ti < texturesJSON.count, let si = J.index(texturesJSON[ti]["sampler"]),
               let samplers = J.array(json["samplers"]), si < samplers.count, let sampler = J.object(samplers[si]) else { return .init() }
         func mode(_ key: String) -> ModelPreviewPayload.Wrap.Mode {
@@ -630,13 +634,17 @@ struct GLTFDocument {
         guard material.texture < 0 ? provides(mapping.attribute, material: index) : mapping == baseColorUV[index] ?? .plain,
               let texture = try? loadTexture(ti, keepsAlpha: false), texture >= 0 else { return }
         if material.texture < 0 {
-            baseColorUV[index] = mapping
-            glowUV.insert(index)
+            useCoordinates(mapping, material: index)
         }
         material.emission = .init(color: color, texture: texture, wrap: wrap(info))
     }
 
-    private mutating func provides(_ attribute: String, material: Int) -> Bool {
+    mutating func useCoordinates(_ mapping: GLTFTextureCoordinates, material: Int) {
+        baseColorUV[material] = mapping
+        looseUV.insert(material)
+    }
+
+    mutating func provides(_ attribute: String, material: Int) -> Bool {
         if coordinateSets == nil {
             var sets: [Int: Set<String>] = [:]
             for mesh in meshesJSON {
@@ -651,14 +659,14 @@ struct GLTFDocument {
         return coordinateSets?[material]?.contains(attribute) == true
     }
 
-    private func imageIndex(forTexture ti: Int) -> Int? {
+    func imageIndex(forTexture ti: Int) -> Int? {
         let t = texturesJSON[ti]
         if let s = J.index(t["source"]), s < imagesJSON.count { return s }
         let extensions = J.object(t["extensions"])
         return ["EXT_texture_webp", "KHR_texture_basisu"].lazy.compactMap { J.index(J.object(extensions?[$0])?["source"]) }.first { $0 < imagesJSON.count }
     }
 
-    private func imageData(_ ii: Int) throws -> Data? {
+    func imageData(_ ii: Int) throws -> Data? {
         let image = imagesJSON[ii]
         if let vi = try J.optionalIndex(image, "bufferView", below: store.views.count, what: "image \(ii)") {
             let length = store.views[vi].length
@@ -675,7 +683,7 @@ struct GLTFDocument {
         }
     }
 
-    private mutating func loadTexture(_ ti: Int, keepsAlpha: Bool) throws -> Int32 {
+    mutating func loadTexture(_ ti: Int, keepsAlpha: Bool) throws -> Int32 {
         guard let ii = imageIndex(forTexture: ti) else { return -1 }
         let key = TextureKey(image: ii, keepsAlpha: keepsAlpha)
         if let found = textureForImage[key] { return found }
@@ -725,7 +733,10 @@ struct GLTFDocument {
 private extension ModelPreviewPayload {
     mutating func leaveOutColorsAndGlow(after count: Int) {
         for i in meshes.indices { meshes[i].colors = [] }
-        for i in materials.indices where Int(materials[i].emission.texture) >= count { materials[i].emission = Emission() }
+        for i in materials.indices {
+            if Int(materials[i].emission.texture) >= count { materials[i].emission = Emission() }
+            if Int(materials[i].texture) >= count { (materials[i].texture, materials[i].wrap) = (-1, Wrap()) }
+        }
         textures.removeLast(textures.count - count)
     }
 }
