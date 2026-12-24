@@ -14,6 +14,9 @@ final class Scene3DGame {
     var rig = LoomCameraRig()
     var rigged = false
     var lastTarget: F3?
+    var followTarget: F3?
+    var followSettled = true
+    var cameraOverride: (eye: F3, target: F3, up: F3, fov: Float?)?
     var nav: LoomNavMesh?
     var navSignature = 0
     var navPolygons: [[F3]] = []

@@ -221,6 +221,7 @@ final class DesktopStage {
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
+    private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
 
@@ -261,15 +262,29 @@ final class DesktopStage {
         return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
     }
 
+    private func follow(_ size: CGSize) {
+        guard window.root.frame.size != size else { return }
+        if arranged {
+            window.inLiveResize = true
+            resizeEnd?.cancel()
+            let end = DispatchWorkItem { [weak self] in self?.window.inLiveResize = false }
+            resizeEnd = end
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizePause, execute: end)
+        }
+        window.root.frame.size = size
+    }
+
     func arrange(in size: CGSize, scale: Double, time: Double) {
+        defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
         SimpleLayer.screenScale = CGFloat(scale)
-        if window.root.frame.size != size { window.root.frame.size = size }
+        follow(size)
         let input = LoomPortableInput.shared
         (input.isActive, input.reducesMotion) = (Screen.isWindowActive(), LoomStandardLibrary.reduceMotion)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order { view.advanceScrolling() }
         LoomView.updateWaiting()
+        follow(active: Screen.isWindowActive())
         var placed: [Placed] = []
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
         place(placed.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
@@ -328,6 +343,19 @@ final class DesktopStage {
         for (pane, frame, clip) in next { pane.place(pixels(frame), clip: pixels(clip), in: Desktop.window.id) }
     }
 
+    func follow(active: Bool) {
+        defer { isActive = active }
+        if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
+    }
+
+    private func entersPane(back: Bool) -> Bool {
+        guard keyScreen?.focused == nil, let pane = window.focusTarget as? PlacedPane ?? order(of: window.root).first(where: { panes[ObjectIdentifier($0)] != nil }) else { return false }
+        pane.takeFocus(step: back ? -1 : 1)
+        return true
+    }
+
+    private func order(of view: LoomHostView) -> [PlacedPane] { (view as? PlacedPane).map { [$0] } ?? view.subviews.flatMap(order) }
+
     private func collect(_ view: LoomHostView, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         let frame = view.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
         guard !view.isHidden, opacity > 0 else { return }
@@ -339,10 +367,13 @@ final class DesktopStage {
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
         if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
+        for child in view.paintedSubviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
     }
 
     private static let keptTurns = 120
+    private static let resizePause = 0.25
+    private var arranged = false
+    private var resizeEnd: DispatchWorkItem?
 
     func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
         guard let source = view.images, source.handles(name) else { return nil }
@@ -385,10 +416,11 @@ final class DesktopStage {
         let inner = layer.masksToBounds ? own : clip
         guard !inner.isNull else { return }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        for child in layer.paintedSublayers { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        if name == "tab", modifiers & 14 == 0, entersPane(back: modifiers & 1 != 0) { return true }
         guard let code = LoomKeyNames.code(of: name) else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
@@ -405,6 +437,7 @@ final class DesktopStage {
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
         guard kind < 3 else { return false }
+        if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
         return window.send(Input(kinds[Int(kind)], in: window, at: p))
     }

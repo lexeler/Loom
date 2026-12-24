@@ -4315,6 +4315,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if t.renderObject === l, l.isOn == before { l.move(to: !before, animated: true) }
     }
 
+    public func shownOpacity(of element: Element) -> Double? { (element.renderObject as? CALayer).map { Double($0.presentation()?.opacity ?? $0.opacity) } }
+
     public func rect(of e: Element) -> CGRect {
         let rect = renderer.contentFrameInRoot(e) ?? renderer.layerFrameInRoot(e) ?? drawnFrameInRoot(e)
         return viewRect(fromProjection: rect)

@@ -3,7 +3,16 @@ import LoomCompiler
 import LoomCore
 
 struct Prelude {
-    let text: String
+    final class Source {
+        static let none = Source("")
+        let text: String
+        private(set) lazy var prepared = Result { try LoomCompiler.PreparedPrelude(text) }
+
+        init(_ text: String) { self.text = text }
+    }
+
+    let source: Source
+    var text: String { source.text }
     let libraries: LoomLibraries
     let nativeControls: Set<NodeKind>
 
@@ -22,7 +31,7 @@ struct Prelude {
 
     init(_ file: URL?, previous: Prelude? = nil) throws {
         guard let file else {
-            text = ""
+            source = .none
             libraries = .standard
             nativeControls = []
             return
@@ -53,7 +62,7 @@ struct Prelude {
         inputs = keys
         let whole = families.isEmpty || LoomPreludeBundle(core) != nil ? core
             : LoomPreludeBundle(core: core + "\n" + (try Self.forwarding(contracts)), families: families).text
-        text = Self.expand(whole)
+        source = Source(Self.expand(whole))
         libraries = try Self.registry(declarations)
         nativeControls = declarations != nil ? [.textField] : []
     }

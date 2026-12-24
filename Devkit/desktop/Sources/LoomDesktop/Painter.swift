@@ -226,6 +226,7 @@ final class Painter {
         fades.update(pressed: pressLook, at: time)
         ripples.removeSettled(at: time)
         shakes.removeSettled(at: time)
+        animations.match(in: root, leaving: !transitions.isEmpty)
         animations.begin(at: time, mediaOffset: mediaOffset, size: size, tracking: followsPointer)
         followsPointer = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
@@ -436,6 +437,11 @@ final class Painter {
         }
     }
 
+    func arrive(_ e: Element, in place: @autoclosure () -> Affine) {
+        guard animations.matchesViews, !drawsGone, !isBetweenFrames, !isFixture, !reducesMotion else { return }
+        if animations.arrive(e, in: place(), model(e)) { transitions.drop(e) }
+    }
+
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
         let canvas = viewed(e, canvas)
         chains(in: e, canvas)
@@ -512,6 +518,7 @@ final class Painter {
 
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
+        if drawsGone, animations.isTaken(e) { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
         guard takesRows, isRow(e), canvas.t.isEven else { return drawAfresh(e, look, canvas, visible, raised: raised) }
@@ -544,6 +551,7 @@ final class Painter {
         if !raised, let tabs, tabs.pickup === e { return }
         if let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
         let leaf = !e.hasChildren
+        arrive(e, in: canvas.place)
         let (shown, wakesUnlessCulled) = animated(e, deferringWake: leaf)
         var culled = false
         defer { if wakesUnlessCulled, !culled { again(1.0 / 60) } }
@@ -571,7 +579,7 @@ final class Painter {
             c.alpha *= cardPose.opacity
             again(1.0 / 60)
         }
-        guard c.alpha > 0.001 || cardPose != nil else { return }
+        guard c.alpha > 0.001 || cardPose != nil || moving != nil && !drawsGone && animations.matchesViews else { return }
         if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
             let own = turned ?? pose(e, shown?.turn, frame)
             c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
@@ -596,6 +604,10 @@ final class Painter {
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds)
+        if !drawsGone, !isBetweenFrames, animations.matches(e) {
+            spoil()
+            animations.note(e, c.place.bounds(bounds), e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size))
+        }
         let blur = shown?.blur ?? look.blur
         if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) {
             culled = true
@@ -1417,7 +1429,7 @@ final class Painter {
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
         } else if let morph = shown.morph {
             for step in morph.letters.steps(at: time) {
-                draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, c)
+                draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, e, c, visible)
             }
         } else if let stream = shown.stream {
             draw(stream, placed, e, shown.frame, c)
@@ -1445,15 +1457,20 @@ final class Painter {
         drawText(block, c, x: left, y: Double(placed.origin.y) + baseline - (block.baselines.first ?? baseline), width: glyph.advance, align: .start, tint: placed.content.tint)
     }
 
-    private func draw(_ step: LoomTextMorph.Step, of text: LoomTextMorph.Text, in placed: Typesetter.Placed, _ c: Canvas) {
+    private func draw(_ step: LoomTextMorph.Step, of text: LoomTextMorph.Text, in placed: Typesetter.Placed, _ e: Element, _ c: Canvas, _ visible: Area) {
         let center = text.center(of: step.letter), x = Double(center.x), y = Double(center.y)
         var c = c.moved(step.pose.x, step.pose.y, opacity: step.pose.opacity)
+        guard placed.drawsLetters else {
+            let band = c.points(c.pixels(c.t.area(text.frame(of: step.letter))))
+            if band.touches(visible) { c.clipped(to: band) { draw(placed, e, $0, lines: placed.block.lines(around: text.letters[step.letter].bytes)) } }
+            return
+        }
         c.t = Affine.translation(-x, -y).then(.scale(step.pose.scale, step.pose.scale)).then(.translation(x, y)).then(c.t)
         c.textPiece(type.piece(text.letters[step.letter], of: placed.block), of: placed)
     }
 
-    func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?) {
-        c.text(block, x: x, y: y, width: width, align: align, tint: tint)
+    func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?, lines: Range<Int>? = nil) {
+        c.text(block, x: x, y: y, width: width, align: align, tint: tint, lines: lines)
         for strike in block.strikes {
             let left = x + block.lead(strike.line, width: width, align: align)
             c.fill(strike.rect.offsetBy(dx: left, dy: y), tint ?? strike.ink)
@@ -1462,7 +1479,7 @@ final class Painter {
 
     private static let capHeight = 0.7
 
-    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, roll: (digits: TextRoll, progress: Double)? = nil) {
+    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil) {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         quotes(placed, c)
         c.backgrounds(of: placed)
@@ -1472,7 +1489,7 @@ final class Painter {
         } else if !e.style.glyphRange.isNull, let piece = type.piece(e.style.glyphRange, of: placed) {
             c.textPiece(piece, of: placed)
         } else {
-            drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
+            drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint, lines: lines)
         }
         dust(e, c, placed)
         drawAttachments(placed, on: c) { name, c, rect in

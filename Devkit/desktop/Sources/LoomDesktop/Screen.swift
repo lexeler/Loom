@@ -241,7 +241,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         var modules: [(String, String?, LoomModuleSource)] = []
         var resources: [(String, String?)] = []
-        let document = try LoomCompiler.compile(source, prelude: prelude.text.isEmpty ? nil : prelude.text, libraries: libraries,
+        let document = try LoomCompiler.compile(source, prelude: prelude.source.prepared.get(), libraries: libraries,
                                                  resources: { name in
             let value = svg(name)
             resources.append((name, value))

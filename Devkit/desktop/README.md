@@ -135,7 +135,7 @@ For `Model("hero.glb")`, pass `--models models.json` with `{"hero.glb":"hero.tgm
 
 `Scene3D(linear: true)` lights `.gloss(...)` and every other surface in linear light. For `Emitter3D` and the pictures of `.gloss` in an app document, supply the image through the host or map its name to a local file in the `--media` file. A paused scene redraws when the host supplies a new image. Reusing the same image leaves the scene idle. [Image and draw limits](../../docs/loom3d.md) apply per scene.
 
-`Scene3D` runs rigid bodies, joints and motors on the same fixed steps as on macOS. In [Pebble Mill](../../Tests/Fixtures/demos/games/pebblemill.loom), press Space to throw the ball and R to reset the bodies. See [Loom3D](../../docs/loom3d.md#loomdesktop) for the available events and `g3d` operations.
+`Scene3D` runs rigid bodies, joints and motors on the same fixed steps as on macOS. In [Pebble Mill](../../Tests/Fixtures/demos/games/pebblemill.loom), press Space to throw the ball and R to reset the bodies. The options of the follow camera, `g3d.setCamera`, `g3d.cameraShake` and navigation with `on arrive3d` work as well. See [Loom3D](../../docs/loom3d.md#loomdesktop) for the available events and `g3d` operations.
 
 ## Mouse look
 
@@ -181,7 +181,7 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 `.transition(...)` plays `fade`, `grow` and `shrink` with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place until its exit ends, without taking input or space in the layout.
 
-Not played: the spring, bounce, soft, pop and slide kinds, the `spring` curve, offsets, `blur`, `below`, views with `matchedGeometry` and views in lazy lists. They appear and go at once. An animated update doesn't fade views without a transition.
+Not played: the spring, bounce, soft, pop and slide kinds, the `spring` curve, offsets, `blur`, `below`, and views in lazy lists. They appear and go at once. An animated update doesn't fade views without a transition.
 
 ## Telegram screens
 
@@ -245,6 +245,10 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 - A view in the air keeps its own `transform(matrix:)` and those of the views and documents around it, so it looks the same when it lands. In LoomUI it keeps only its own while it flies.
 - Each window has its own flights. A view never flies into another window, and a window that closes ends its flights.
 - A flight ends with a frame. In a window that draws none, such as a minimized one, it stays until the next frame. There is no notification that a flight has changed.
+
+## Shared elements
+
+A view with `.matchedGeometry("id")` moves out of the view with the same id that the update removed: its place, size and corners start from what was on the screen and follow the view's `.animation(...)`, or the curve of the update. A move that is interrupted goes on from where it is. A view that moves this way plays no enter transition, and the old one no exit. Clicks and screen readers use the new place at once, and Reduce Motion shows it there. For a view that goes to another document, see [flights](#flights-between-documents).
 
 ## Blending
 
@@ -556,6 +560,8 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 `Platform.current.webViews` opens web pages on Windows with the WebView2 runtime, which is part of Windows 11. It is `nil` when the runtime is missing. The rules are in `PlatformWindows`; here is the control behind them: `windows_shell/src/web.rs` holds it, `HostWebViews.swift` passes its events on, and `WebPane.swift` is the view that gives it a place in the window.
 
 A page keeps its data in the `Web` folder of the app. A private one uses InPrivate mode. Pages with an own scheme have a folder of their own, because WebView2 fixes the schemes for each folder. Saved passwords, autofill, downloads, sign-in dialogs of servers and links into other programs are off. A page asks again for the camera and the microphone each time.
+
+A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active.
 
 The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. A page in a frame inside another frame can't send messages.
 

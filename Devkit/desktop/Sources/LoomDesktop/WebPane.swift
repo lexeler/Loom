@@ -1,10 +1,13 @@
 #if os(Linux) || os(Windows)
 import Foundation
+import LoomCore
+import LoomNavigation
 import LoomUI
 
 protocol PlacedPane: LoomHostView {
     func place(_ frame: CGRect, clip: CGRect, in window: UInt32)
     func unplace()
+    func takeFocus(step: Int32)
 }
 #endif
 
@@ -12,11 +15,23 @@ protocol PlacedPane: LoomHostView {
 import PlatformServices
 import WindowsClipboard
 
-final class WebPane: LoomHostView, HostWebPane, PlacedPane {
+final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     weak var page: HostWebPage?
 
     func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { page?.show(in: window, area: frame, clip: clip) }
     func unplace() { page?.hide() }
+    func takeFocus(step: Int32) {
+        window?.makeFirstResponder(self)
+        page?.focus(step: step)
+    }
+
+    func focusChanged(_ focused: Bool) { if focused { page?.focus() } else { page?.unfocus() } }
+    func pageTookFocus() { window?.makeFirstResponder(self) }
+    func pageGaveFocus(back: Bool) {
+        guard window?.focusTarget === self else { return }
+        window?.makeFirstResponder(nil)
+        Desktop.screen?.key("tab", modifiers: back ? 1 : 0)
+    }
 
     override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)

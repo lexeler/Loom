@@ -15,10 +15,10 @@ final class ScrollBar {
 
         init?(_ e: Element) {
             guard ScrollBar.scrolls(e), e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
-            let insets = e.styleScrollerInsets
+            let insets = e.shownScrollerInsets
             element = e
-            top = max(0, insets?.top ?? 0)
-            length = e.frame.height - top - max(0, insets?.bottom ?? 0)
+            top = max(0, insets.top)
+            length = e.frame.height - top - max(0, insets.bottom)
             guard length > Self.margin * 2 else { return nil }
             knobHeight = min(length - Self.margin * 2, max(Self.shortest, length * e.frame.height / e.contentSize.height))
         }

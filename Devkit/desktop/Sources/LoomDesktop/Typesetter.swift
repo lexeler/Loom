@@ -288,13 +288,21 @@ final class TextBlock {
         }
     }
 
-    private func rows(_ from: Int, _ to: Int) -> Range<Int> {
+    func line(of byte: Int) -> Int {
         var low = 0, high = lines
         while low < high {
             let middle = (low + high) / 2
-            if bounds[middle].upperBound <= from { low = middle + 1 } else { high = middle }
+            if bounds[middle].upperBound <= byte { low = middle + 1 } else { high = middle }
         }
-        return bounds[low...].prefix { $0.lowerBound < to }.indices
+        return low
+    }
+
+    func lines(around bytes: Range<Int>) -> Range<Int> {
+        max(0, line(of: bytes.lowerBound) - 1)..<min(lines, line(of: max(bytes.lowerBound, bytes.upperBound - 1)) + 2)
+    }
+
+    private func rows(_ from: Int, _ to: Int) -> Range<Int> {
+        bounds[line(of: from)...].prefix { $0.lowerBound < to }.indices
     }
 
     private func reach(_ line: Int, _ region: Region) -> (above: CGFloat, below: CGFloat) {
@@ -305,7 +313,7 @@ final class TextBlock {
         }
     }
 
-    private func extents(_ line: Int, _ from: Int, _ to: Int) -> [ClosedRange<Double>] {
+    func extents(_ line: Int, _ from: Int, _ to: Int) -> [ClosedRange<Double>] {
         let last = end(line)
         let a = max(from, start(line)), b = min(to, last)
         guard a < b else { return [] }
@@ -587,10 +595,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return piece
     }
 
-    func letters(_ placed: Placed, styles: inout [Span]) -> LoomTextMorph.Text? {
+    func letters(_ placed: Placed, in part: (units: Range<Int>, bytes: Range<Int>)? = nil, styles: inout [Span]) -> LoomTextMorph.Text? {
         let block = placed.block, string = placed.string
-        guard placed.content.splits, !placed.content.secret, !block.truncated, block.strikes.isEmpty, string.utf8.count <= LoomTextMorph.maxLetters * 8 else { return nil }
-        let letters = LoomTextMorph.letters(of: string)
+        guard placed.drawsLetters, part?.bytes.count ?? string.utf8.count <= LoomTextMorph.maxLetters * 8 else { return nil }
+        let letters = part.map { LoomTextMorph.letters(of: string, in: $0.units, from: $0.bytes.lowerBound) } ?? LoomTextMorph.letters(of: string)
         guard letters.count <= LoomTextMorph.maxLetters else { return nil }
         var ends = 0
         let spans = placed.content.spans.map { span in

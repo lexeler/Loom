@@ -33,6 +33,36 @@ final class DesktopStageTests: XCTestCase {
         var places: [String] = []
         func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
         func unplace() { places.append("gone") }
+        var steps: [Int32] = []
+        func takeFocus(step: Int32) {
+            window?.makeFirstResponder(self)
+            steps.append(step)
+        }
+    }
+
+    func testAPaneGetsTheKeysAndAPressBesideItEndsThat() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), pane = Pane(frame: CGRect(x: 10, y: 10, width: 50, height: 50))
+        let stage = try DesktopStage(window, title: "Panes")
+        XCTAssertFalse(stage.takesKey("tab", modifiers: 0))
+        window.root.addSubview(pane)
+        stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+        XCTAssertFalse(stage.takesKey("tab", modifiers: 2))
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 0))
+        XCTAssertTrue(window.focusTarget === pane)
+        _ = stage.takesMouse(0, CGPoint(x: 150, y: 50), button: 0)
+        XCTAssertTrue(window.focusTarget === pane)
+        _ = stage.takesMouse(1, CGPoint(x: 150, y: 50), button: 0)
+        XCTAssertNil(window.focusTarget)
+        stage.follow(active: true)
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 1))
+        stage.follow(active: true)
+        stage.follow(active: false)
+        stage.follow(active: true)
+        XCTAssertEqual(pane.steps, [1, -1, 0])
+        pane.isHidden = true
+        window.makeFirstResponder(nil)
+        stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+        XCTAssertFalse(stage.takesKey("tab", modifiers: 0))
     }
 
     func testAnUntrustedViewStopsAtTheElementLimitOfItsContext() throws {

@@ -258,6 +258,8 @@ final class SymbolRecorder {
     var function: String?
     var call: Int32 = -1
     var callSites: [Int] = []
+    var nodeCalls: [Int32] = []
+    var nodeSites: [(node: Int32, site: LoomSourceSite)] = []
 
     func enter(_ name: String, site: LoomSourceSite) -> Int32 {
         let outer = call
@@ -631,7 +633,7 @@ struct Codegen {
             throw CompileError(message: "no views", line: 0, column: 0, isViewlessModule: sourceIsModule)
         }
         let rootViews = try views(file.roots, global)
-        let root: Int32
+        var root: Int32
         if rootViews.count == 1 {
             root = rootViews[0]
         } else {
@@ -672,6 +674,8 @@ struct Codegen {
         }
         if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
+        let snapsPixels = nodes.contains { $0.props.contains { $0.key == .pixelSnap } }
+        root = removeUnreachableNodes(from: root)
         if dynamicTextureSource || !textureSourceIDs.isEmpty {
             let indices = nodes.indices.filter { index in
                 nodes[index].props.contains { prop in
@@ -683,7 +687,7 @@ struct Codegen {
             }
             meta["shaderTextureLayers"] = .list(indices.map(Value.int))
         }
-        if nodes.contains(where: { $0.props.contains { $0.key == .pixelSnap } }) { meta["pixelSnap"] = .bool(true) }
+        if snapsPixels { meta["pixelSnap"] = .bool(true) }
         if focusSlot != nil { state.append(StateSlot(name: Codegen.focusedFieldSlotName, initial: Codegen.noFocusedField)) }
         return Document(title: file.title, state: state, exprs: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
@@ -897,7 +901,7 @@ struct Codegen {
 
     mutating func add(_ n: Node) -> Int32 {
         nodes.append(n)
-        if recorder.call >= 0 { recorder.symbols.nodeCalls[Int32(nodes.count - 1)] = recorder.call }
+        recorder.nodeCalls.append(recorder.call)
         return Int32(nodes.count - 1)
     }
 
@@ -1390,7 +1394,7 @@ struct Codegen {
             }
             let checked = try Codegen.checkedProps(props, for: kind, at: loc)
             var index = add(Node(kind: kind, props: checked, children: childIdx))
-            recorder.symbols.nodeSites[index] = self.site(loc, module: scope.module)
+            recorder.nodeSites.append((index, self.site(loc, module: scope.module)))
             if let site = site { sourceMap?[index] = site }
             if lintsUnscrolledLists, kind == .list {
                 let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]

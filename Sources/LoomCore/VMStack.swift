@@ -189,6 +189,11 @@ struct VMValues {
         }
     }
 
+    mutating func extend(_ i: Int, by added: Value, _ nodes: inout Int, _ steps: inout Int) {
+        guard storage.indices.contains(i) else { return }
+        VM.extend(&storage[i], by: added, &nodes, &steps)
+    }
+
     mutating func appendNulls(_ n: Int) {
         guard n > 0 else { return }
         flush()

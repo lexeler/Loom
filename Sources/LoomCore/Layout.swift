@@ -150,6 +150,12 @@ public final class LayoutEngine {
 
     private var resizeAnchors: [ResizeAnchor] = []
 
+    var measuresPerView = 64
+    var leastPassLimit = 16_384
+    private var passStart = 0
+    private var passLimit: Int?
+    private var isApproximate = false
+
     static func contentTop(_ e: Element) -> (scroll: Element, y: CGFloat, depth: Int)? {
         var y: CGFloat = 0
         var depth = 0
@@ -220,6 +226,7 @@ public final class LayoutEngine {
     public init(measurer: TextMeasurer) { self.measurer = measurer }
 
     public func layout(_ root: Element, in size: CGSize) {
+        startPass()
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
         holdHiddenPages(root)
         if holdsHiddenPages { revealPendingPagerPages(in: root) }
@@ -243,6 +250,8 @@ public final class LayoutEngine {
     }
 
     private func relayoutBoundaries(_ root: Element) {
+        startPass()
+        if isApproximate { root.invalidateLayout() }
         var list: [LayoutBoundary] = []
         root.takeBoundaries(&list)
         var queued = Set<ObjectIdentifier>()
@@ -340,7 +349,25 @@ public final class LayoutEngine {
                 if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p) { return e.measured }
             }
         }
+        if e.bit(Element.measuredBit), hasMeasuredEnough(e) { return e.measured }
         return measure(e, p)
+    }
+
+    private func hasMeasuredEnough(_ e: Element) -> Bool {
+        let measures = measureCount - passStart
+        guard measures > leastPassLimit else { return false }
+        let limit = passLimit ?? max(leastPassLimit, measuresPerView * LayoutEngine.viewCount(e.topmostParent))
+        passLimit = limit
+        if measures > limit { isApproximate = true }
+        return measures > limit
+    }
+
+    private static func viewCount(_ e: Element) -> Int {
+        e.children.reduce(1) { $0 + viewCount($1) }
+    }
+
+    private func startPass() {
+        (passStart, passLimit) = (measureCount, nil)
     }
 
     private func size(_ e: Element, height: CGFloat) -> CGSize {
@@ -351,6 +378,13 @@ public final class LayoutEngine {
 
     @inline(never)
     private func measure(_ e: Element, _ p: CGSize) -> CGSize {
+        if e.parent == nil {
+            startPass()
+            if isApproximate {
+                isApproximate = false
+                e.children.forEach { $0.invalidateSubtreeLayout() }
+            }
+        }
         measureCount += 1
         var range = MeasureWidthRange.exact
         let r: CGSize

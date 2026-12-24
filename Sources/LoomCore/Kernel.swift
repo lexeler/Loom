@@ -102,7 +102,7 @@ enum KOp: UInt8 {
     case binV, binVS, callV, hostV, applyV, concat, mkList, mkRecord
     case jmp, jmpF, jmpFV, jmpT, jmpTV
     case listLoad, listCount, rangeInit, loopTest, loopNext, rangeItem
-    case listReserve, listAppend, listAppendItem, listFinish, sinc, minmax, sumV, sortList
+    case listReserve, listAppend, listAppendItem, listFinish, sinc, minmax, sumV, extendV, sortList
     case sumSlotFieldS, sumSlotFieldV, sortSlotFieldV, filterSlotFieldDistanceS, scanFieldV, scanFieldS
     case slotIndexV, slotElemFieldV, slotElemFieldS, stIndex, stField, astep, lhead, listIndexV, listIndexS
     case elemColS, cltF, cleF, cgtF, cgeF
@@ -461,6 +461,7 @@ final class Kernel {
             case .sortList: ok = V(i.d) && L(i.a) && L(i.b) && i.a != i.b
             case .minmax: ok = V(i.d) && O(i.a) && V(i.b) && O(i.e)
             case .sumV: ok = V(i.d) && O(i.a)
+            case .extendV: ok = V(i.d) && O(i.a) && S(i.b)
             case .sumSlotFieldS: ok = S(i.d) && i.a >= 0 && K(i.c) && N(i.e)
             case .sumSlotFieldV, .sortSlotFieldV: ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e)
             case .filterSlotFieldDistanceS:
@@ -1347,6 +1348,13 @@ final class Kernel {
                 v[d] = r
                 v[Int(i.b)] = KArr.operand(i.e, s, v)
             }
+        case .extendV:
+            let added = KArr.operand(i.a, s, v)
+            var nodes = s[Int(i.b)].int ?? 0
+            f.args.removeAll(keepingCapacity: true)
+            VM.extend(&v[d], by: added, &nodes, &st)
+            s[Int(i.b)] = .int(nodes)
+            if st > VM.stepLimit { return false }
         case .sumV:
             let x = KArr.operand(i.a, s, v)
             v[d] = VM.binary(.add, v[d], x)

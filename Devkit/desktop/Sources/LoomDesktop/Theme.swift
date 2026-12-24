@@ -185,12 +185,6 @@ struct Palette {
     static let system = ".SystemUIFont"
 
     #if os(macOS)
-    private static let medium = 501.0
-    #else
-    private static let medium = 500.0
-    #endif
-
-    #if os(macOS)
     static let monospaced = ".AppleSystemUIFontMonospaced"
     static let serif = ".AppleSystemUIFontSerif"
     static let rounded = ".AppleSystemUIFontRounded"
@@ -209,7 +203,7 @@ struct Palette {
         case "ultraLight": return 100
         case "thin": return 200
         case "light": return 300
-        case "medium": return medium
+        case "medium": return 500
         case "semibold": return 600
         case "bold": return 700
         case "heavy": return 800

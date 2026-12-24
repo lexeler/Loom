@@ -9,9 +9,10 @@ use windows::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, RECT},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
+            Input::KeyboardAndMouse::SetFocus,
             Shell::SHCreateMemStream,
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, HWND_MESSAGE, HWND_TOP, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent,
+                CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent,
                 SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WS_CHILD, WS_CLIPCHILDREN,
             },
         },
@@ -76,6 +77,8 @@ pub enum Event {
     Resource { url: String, reply: Reply<Option<Response>> },
     Closed,
     Crashed { ended: bool },
+    Focused(bool),
+    Left { back: bool },
 }
 
 pub trait Client {
@@ -92,6 +95,7 @@ pub struct Page {
     controller: RefCell<Option<ICoreWebView2Controller>>,
     waiting: RefCell<VecDeque<Work>>,
     scripts: Cell<usize>,
+    focused: Cell<bool>,
     opened: Cell<bool>,
     ended: Cell<bool>,
     closed: Cell<bool>,
@@ -154,6 +158,7 @@ impl Page {
                 controller: RefCell::default(),
                 waiting: RefCell::default(),
                 scripts: Cell::default(),
+                focused: Cell::default(),
                 opened: Cell::default(),
                 ended: Cell::default(),
                 closed: Cell::default(),
@@ -229,9 +234,37 @@ impl Page {
             }
             self.settle(&web)?;
             self.watch(&web)?;
+            self.follow(&controller)?;
             self.answer(environment, &web)?;
             self.flush();
             Ok(())
+        }
+    }
+
+    unsafe fn follow(self: &Rc<Self>, controller: &ICoreWebView2Controller) -> Result<()> {
+        unsafe {
+            let mut token = 0;
+            for focused in [true, false] {
+                let page = Rc::downgrade(self);
+                let changed = FocusChangedEventHandler::create(Box::new(move |_, _| {
+                    if let Some(page) = live(&page) {
+                        page.focused.set(focused);
+                        page.client.receive(Event::Focused(focused));
+                    }
+                    Ok(())
+                }));
+                if focused { controller.add_GotFocus(&changed, &mut token)? } else { controller.add_LostFocus(&changed, &mut token)? }
+            }
+            let page = Rc::downgrade(self);
+            let leaving = MoveFocusRequestedEventHandler::create(Box::new(move |_, args| {
+                let args = args.ok_or(E_INVALIDARG)?;
+                let mut reason = COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+                args.Reason(&mut reason)?;
+                args.SetHandled(true)?;
+                tell(&page, Event::Left { back: reason == COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS });
+                Ok(())
+            }));
+            controller.add_MoveFocusRequested(&leaving, &mut token)
         }
     }
 
@@ -574,8 +607,28 @@ impl Page {
         self.show(true, Some(RECT { left, top, right: left + area.width, bottom: top + area.height }));
     }
 
+    pub fn focus(&self, step: i32) {
+        self.enqueue(move |page, _| {
+            if let Some(controller) = &*page.controller.borrow() {
+                let reason = match step {
+                    1 => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
+                    -1 => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
+                    _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+                };
+                let _ = unsafe { controller.MoveFocus(reason) };
+            }
+        });
+    }
+
+    pub fn unfocus(&self) {
+        if self.focused.replace(false) {
+            let _ = unsafe { GetParent(self.pane).and_then(|window| SetFocus(Some(window))) };
+        }
+    }
+
     pub fn hide(&self) {
         if !self.closed.get() {
+            self.unfocus();
             unsafe {
                 let _ = ShowWindow(self.pane, SW_HIDE);
                 let _ = SetParent(self.pane, Some(HWND_MESSAGE));
@@ -617,6 +670,7 @@ impl Page {
         if self.closed.replace(true) {
             return;
         }
+        self.unfocus();
         self.waiting.borrow_mut().clear();
         let controller = self.controller.borrow_mut().take();
         unsafe {

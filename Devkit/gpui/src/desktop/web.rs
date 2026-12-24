@@ -20,6 +20,8 @@ const RESOURCE: u32 = 10;
 const ANSWER: u32 = 11;
 const CLOSED: u32 = 12;
 const CRASHED: u32 = 13;
+const FOCUSED: u32 = 14;
+const LEFT: u32 = 15;
 const USER: u32 = 1;
 const REDIRECT: u32 = 2;
 const BODY: u32 = 4;
@@ -91,6 +93,8 @@ impl Client for Bridge {
             Event::Resource { url, reply } => self.ask(RESOURCE, 0, url, Waiting::Resource(reply)),
             Event::Closed => send(self.0, CLOSED, 0, 0, none.clone(), none),
             Event::Crashed { ended } => send(self.0, CRASHED, 0, ended.into(), none.clone(), none),
+            Event::Focused(focused) => send(self.0, FOCUSED, 0, focused.into(), none.clone(), none),
+            Event::Left { back } => send(self.0, LEFT, 0, back.into(), none.clone(), none),
         }
     }
 }
@@ -200,6 +204,20 @@ pub fn loom_web_set_background(id: u32, red: u8, green: u8, blue: u8) {
 pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea) {
     if let Some(page) = page(id) {
         page.place(window, area.into(), clip.into());
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_focus(id: u32, step: i32) {
+    if let Some(page) = page(id) {
+        page.focus(step);
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_unfocus(id: u32) {
+    if let Some(page) = page(id) {
+        page.unfocus();
     }
 }
 

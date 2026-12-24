@@ -163,6 +163,8 @@ public extension LoomView {
         LoomElementReach(element, in: bounds) { self.renderedFrame($0) }.isVisible
     }
 
+    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? { interactionView(id: id) }
+
     func interactionView(id: String) -> LoomHostView? {
         updateIfPending()
         interactionViews = interactionViews.filter { $0.value.superview === self }

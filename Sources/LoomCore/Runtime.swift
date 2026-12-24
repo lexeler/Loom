@@ -100,6 +100,7 @@ final class ScrollState {
     var contentLead: CGFloat = 0
     var elastic = false
     var resizeDeferred = false
+    var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? = nil
 
     func invalidateCreatedRange() {
         createdRange = 0..<0
@@ -166,6 +167,7 @@ final class ScrollState {
         contentLead = 0
         elastic = false
         resizeDeferred = false
+        hostScrollerInsets = nil
     }
 }
 
@@ -235,6 +237,11 @@ public final class Element {
         guard case let .record(r) = storedStyle.scrollerInsets else { return nil }
         return (r["top"].flatMap(Style.finite) ?? 0, r["bottom"].flatMap(Style.finite) ?? 0)
     }
+    public var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? {
+        get { scroll?.hostScrollerInsets }
+        set { if newValue != nil || scroll != nil { scrollState.hostScrollerInsets = newValue } }
+    }
+    public var shownScrollerInsets: (top: CGFloat, bottom: CGFloat) { styleScrollerInsets ?? hostScrollerInsets ?? (0, 0) }
     public var anchorsBottom: Bool { kind == .scroll && style.anchor.asString == "bottom" }
     public var sticksToBottom: Bool {
         get { anchorsBottom && (scroll?.sticksToBottom ?? true) }

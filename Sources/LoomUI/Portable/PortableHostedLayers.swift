@@ -69,7 +69,7 @@ extension LoomView {
 
     func syncHostedPlayback() {
         for mounted in mountedLayers where mounted.hosted.playsMedia {
-            mounted.hosted.setPlayable(playsHostedLayers && playbackActive && (isShown || documentLayer != nil))
+            mounted.hosted.setPlayable(playsHostedLayers && playbackActive && (isShown || documentLayer != nil) && !isInactiveForPause(mounted.element))
         }
     }
 

@@ -257,7 +257,7 @@ final class VMSafetyTests: XCTestCase {
                           .fieldV, .fieldS, .localFieldV, .localFieldS, .slotFieldV, .slotFieldS, .elemV, .elemFieldV, .elemFieldS,
                           .indexV, .indexKV, .indexKS, .localIndexKS, .localIndexKV, .vconst, .binV, .binVS, .callV, .hostV, .applyV,
                           .concat, .mkList, .mkRecord, .jmp, .jmpF, .jmpFV, .jmpT, .jmpTV, .listLoad, .listCount, .rangeInit,
-                          .loopTest, .loopNext, .rangeItem, .listReserve, .listAppend, .listAppendItem, .listFinish, .sinc, .minmax, .sumV, .sortList,
+                          .loopTest, .loopNext, .rangeItem, .listReserve, .listAppend, .listAppendItem, .listFinish, .sinc, .minmax, .sumV, .extendV, .sortList,
                           .sumSlotFieldS, .sumSlotFieldV, .sortSlotFieldV, .filterSlotFieldDistanceS, .scanFieldV, .scanFieldS,
                           .slotIndexV, .slotElemFieldV, .slotElemFieldS, .stIndex, .stField, .astep, .lhead, .listIndexV, .listIndexS,
                           .elemColS, .cltF, .cleF, .cgtF, .cgeF, .mulAddL, .mulAddR, .mulSubL, .mulSubR, .subMulL, .subMulR,

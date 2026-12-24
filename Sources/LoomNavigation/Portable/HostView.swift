@@ -103,7 +103,9 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open var shownColor: LoomColor { backgroundColor }
     public var childHosts: [LoomHost] { subviews }
-    package var frameWindow: LoomHostWindow? { window }
+    public var frameWindow: LoomHostWindow? { window }
+    public weak var chosenResponder: LoomHostView?
+    public var nextResponder: LoomHostView? { get { chosenResponder ?? superview } set { chosenResponder = newValue === superview ? nil : newValue } }
 
     public var isHiddenOrHasHiddenAncestor: Bool {
         sequence(first: self) { $0.superview }.contains { $0.isHidden }
@@ -152,6 +154,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public func setFrameSize(_ size: CGSize) { frame.size = size }
     open func viewWillMove(toWindow window: LoomViewWindow?) {}
     open func viewDidMoveToWindow() {}
+    open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
 
     open func hitTest(_ point: CGPoint) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
@@ -291,7 +294,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var origin = CGPoint.zero
     public var backingScaleFactor: CGFloat = 1
     public var isVisible = true
-    public var inLiveResize = false
+    public var inLiveResize = false { didSet { if inLiveResize != oldValue { root.liveResizeChanged(inLiveResize) } } }
     public private(set) var focusTarget: LoomFocusTarget?
     public var onFocusChange: ((LoomFocusTarget?) -> Void)?
     public var isKeyWindow = true {

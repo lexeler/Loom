@@ -554,6 +554,8 @@ void loom_web_call(uint32_t id, uint64_t ticket, const char *_Nonnull method, co
 void loom_web_set_background(uint32_t id, uint8_t red, uint8_t green, uint8_t blue);
 void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip);
 void loom_web_hide(uint32_t id);
+void loom_web_focus(uint32_t id, int32_t step);
+void loom_web_unfocus(uint32_t id);
 void loom_web_answer(uint32_t id, uint64_t ticket, int32_t answer);
 void loom_web_respond(uint32_t id, uint64_t ticket, int32_t status, const char *_Nonnull headers, LoomClipboardBytes body);
 static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t status, const char *_Nonnull headers, const uint8_t *_Nonnull data, size_t length) {

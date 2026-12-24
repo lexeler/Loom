@@ -9,7 +9,11 @@ public final class LoomViewLayer: SimpleLayer {
     fileprivate init(_ view: LoomHostView) {
         self.view = view
         super.init()
-        view.pose = { [weak self] in self?.keyframes.map { ($0.pose.opacity, $0.pose.offset, CGSize(width: 1, height: 1)) } }
+        view.pose = { [weak self] in
+            guard let self, self.keyframes != nil || !self.placedTransform.isIdentity else { return nil }
+            let own = self.frame, moved = self.transformedFrame(around: .zero), played = self.keyframes?.pose
+            return (played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), CGSize(width: 1, height: 1))
+        }
     }
 
     public override var opacity: Float { get { Float(view.alphaValue) } set { view.alphaValue = CGFloat(newValue) } }
@@ -35,6 +39,8 @@ public extension LoomHostView {
         backing = layer
         return layer
     }
+
+    var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { ($0.backing as? LoomViewLayer)?.zPosition ?? 0 } }
 
     var isAnimatingKeyframes: Bool { (backing as? LoomViewLayer)?.keyframes != nil }
 }

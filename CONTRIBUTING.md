@@ -9,6 +9,8 @@ Open pull requests against `main`. Only finished work, no drafts. The [house rul
 
 Run the tests with `swift test`.
 
+**One open pull request per person in this repository**, also while it waits for our review (since 24 December 2026). Open the next one when it is merged or closed. Requests that were already open that day stay. Put small fixes that belong together into one request.
+
 ## Perf arena
 
 Speed work is a game with rounds. Every bench in [`Benchmarks/LoomLayoutBench`](Benchmarks/LoomLayoutBench/README.md) has a record per platform for time, energy, instructions, memory, GPU time and commits per frame.

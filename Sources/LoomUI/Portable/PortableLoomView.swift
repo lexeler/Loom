@@ -138,6 +138,16 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var needsLayout = false { didSet { if needsLayout { enqueue() } } }
     public private(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
+    public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
+    public var accessibility = LoomHostAccessibility()
+    public var hostAccessibilityIsElement: (() -> Bool)?
+    public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?
+    public var hostedAccessibilityList: LoomHostedAccessibilityList?
+    public var scrollerInsets = NSEdgeInsets() { didSet { if !NSEdgeInsetsEqual(scrollerInsets, oldValue) { insetScrollers() } } }
+    public var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { followsKeyWindow(); syncHostedPlayback() } } }
+    public var inactivePauseRootId: String? { didSet { if inactivePauseRootId != oldValue { syncHostedPlayback() } } }
+    let windowObservations = LoomHostObservations()
+    var insetsScrollers = false
     public var routesKeys = true
     public var routesShortcutKeys = true
     public var isAccessibilityHidden = false
@@ -283,6 +293,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         applyScrollInsets()
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
         _ = surface.session.layout(in: frame.size)
+        insetScrollers()
         var metrics = LoomMetrics()
         metrics.lastLayout = (LoomHostClock.now - started) * 1000
         metrics.measures = layoutEngine.measureCount - measured
@@ -496,10 +507,16 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         onWindowWillChange?(window)
     }
 
+    public override func liveResizeChanged(_ resizing: Bool) {
+        onLiveResize?(resizing ? .began : .ended)
+        super.liveResizeChanged(resizing)
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { updateIfPending() }
         syncHostedLayers()
+        followsKeyWindow()
         plugins.forEach { $0.windowChanged(self) }
         onWindowChange?(.attachment(window))
     }

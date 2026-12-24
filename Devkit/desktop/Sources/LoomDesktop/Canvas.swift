@@ -555,9 +555,9 @@ struct Canvas {
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
     }
 
-    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
+    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil, lines: Range<Int>? = nil) {
         let ink = (tint ?? .clear).packed, rise = (block.ascent - block.descent) / 2
-        for line in 0..<block.lines {
+        for line in lines ?? 0..<block.lines {
             let p = t.line(x + block.lead(line, width: width, align: align), y + block.baselines[line], width: block.widths[line], rise: rise)
             guard p.scale > 0 else { continue }
             loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), Float(p.scale), Float(alpha), tint != nil, ink)

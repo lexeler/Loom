@@ -55,6 +55,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 | State | 16 MiB of logical values below app trust, including repeated references, keys and strings |
 | Sources | 32 live `source` subscriptions below app trust |
 | Elements | 100,000 live elements; eager `for` rows past it are not built, lazy rows are not realised |
+| Layout | One pass measures at most 64 times per view, or 16,384 times if that is more, at every trust level; past that a measured view keeps its last size, so the layout is approximate until a later pass stays below the limit |
 | Time | 2 s of continuous evaluation in one burst; after that every expression is `nil` |
 | Native views | 256 text fields and native controls per view |
 | Bitmaps | 8,192 px per side and 16,777,216 px in total for text, symbols and flattened rows |
@@ -63,7 +64,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 | Source files | 1 MiB of UTF-8 |
 | Compiled views | 200,000 per document at every trust, checked as each component, slot and `inline for` row expands; past it the document does not compile |
 
-Element, layer and time limits apply below app trust. Bundled screens are bounded by the VM and value limits only. A budget error stops the current turn (`LoomRuntime.lastActionError`); changes made before it stay applied.
+Element, layer and time limits apply below app trust. Bundled screens are bounded by the VM, value and layout limits only. A budget error stops the current turn (`LoomRuntime.lastActionError`); changes made before it stay applied.
 
 Async calls and timers have their own limits per trust level ([async.md](async.md#limits)): pending calls, a rate bucket, and a maximum timeout. A group charges each branch. Timeout, cancellation and runtime retirement fire the host's cancellation hooks, and a reply after cancellation cannot resume the action.
 

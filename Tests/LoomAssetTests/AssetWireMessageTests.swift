@@ -288,6 +288,28 @@ final class AssetWireMessageTests: XCTestCase {
         XCTAssertNil(LoomAssetProcessor.answer(Data()))
     }
 
+    func testTheClientReadsEveryValueReplyUpToTheLimits() throws {
+        let strings = try PropertyListSerialization.data(fromPropertyList: ["Save": "Speichern", "é": "🐈"], format: .xml, options: 0)
+        var requests: [(Data, Operation)] = [(Data("LST1\u{1}\u{1}a\u{6}\u{1}\u{0}".utf8), .storeBlob), (Data([6, 2, 0, 5, 1, 97]), .storeRegistry), (strings, .localization)]
+        for operation in [Operation.json, .widgetState, .pluginMetadata, .widgetCallback] {
+            let limits = try XCTUnwrap(operation.valueLimits)
+            let deep = String(repeating: "[", count: limits.depth - 1) + "1" + String(repeating: "]", count: limits.depth - 1)
+            let wide = [String](repeating: "0", count: limits.nodes - 2).joined(separator: ",")
+            requests += [(Data("{\"é\":\(deep),\"n\":[null,true,0.5,\"🐈\",{}]}".utf8), operation), (Data("{\"n\":[\(wide)]}".utf8), operation)]
+        }
+        for (input, operation) in requests {
+            let limits = try XCTUnwrap(operation.valueLimits)
+            let frame = try XCTUnwrap(LoomAssetWireMessage.encodeRequest(input, operation: operation, requestId: 7, generation: 3))
+            let answer = try XCTUnwrap(LoomAssetProcessor.answer(frame))
+            guard case let .success(.value(value))? = LoomAssetWireMessage.decodeReply(answer, expectedOperation: operation, requestId: 7, generation: 3) else {
+                XCTFail("The client refused the reply to \(operation)")
+                continue
+            }
+            let payload = try LoomAssetValuePayload.encode(value, limits: limits)
+            XCTAssertEqual(answer, LoomAssetWireMessage.encodeValueReply(payload, operation: operation, requestId: 7, generation: 3))
+        }
+    }
+
     func testATransportThatRecoversItselfServesTheNextRequestAtOnce() {
         for recovers in [true, false] {
             var requests = 0

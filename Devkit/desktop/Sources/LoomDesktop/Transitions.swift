@@ -93,6 +93,8 @@ final class Transitions {
         return Pose(opacity: max(0, min(1, motion.opacity.value(at: time))), scale: max(0, motion.scale.value(at: time)))
     }
 
+    func drop(_ e: Element) { moving[ObjectIdentifier(e)] = nil }
+
     func leaving(before e: Element) -> [Element] { before.isEmpty ? [] : before[ObjectIdentifier(e)] ?? [] }
 
     func leaving(lastIn host: Element) -> [Element] { last.isEmpty ? [] : last[ObjectIdentifier(host)] ?? [] }
@@ -152,7 +154,7 @@ final class Transitions {
 
     private func enter(_ e: Element) {
         let side = LoomTransition(e.style.transition).enter
-        guard Self.plays(side), e.style.matchedGeometry.isEmpty else { return }
+        guard Self.plays(side) else { return }
         let sideMotion = LoomSideMotion(side, animation: e.style.animation, curve: e.style.animationCurve)
         var motion = Moving(link: e.link)
         for track in LoomEntranceTrack.tracks(side, duration: sideMotion.duration, curve: e.style.animationCurve, animation: animation, outside: 0) {
@@ -180,7 +182,7 @@ final class Transitions {
         func visit(_ e: Element) {
             if e.kind.isTransparent { return e.children.forEach(visit) }
             let id = ObjectIdentifier(e)
-            guard e.style.matchedGeometry.isEmpty, let place = places[id], place.link === e.link, let host = place.host.element, !swaps.contains(host.node),
+            guard let place = places[id], place.link === e.link, let host = place.host.element, !swaps.contains(host.node),
                   let exit = departure(e, root: root, animation: animation) else { return }
             var motion = moving[id].flatMap { $0.link === e.link ? $0 : nil } ?? Moving(link: e.link)
             _ = motion.opacity.aim(0, exit.curve, at: time)

@@ -75,7 +75,7 @@ public final class LoomAssetProcessor {
         case let .files(files)? where status == .success:
             encoded = LoomAssetWireMessage.encodeFilesReply(files, operation: operation, requestId: requestId, generation: generation)
         case let .value(payload)? where status == .success:
-            encoded = LoomAssetWireMessage.encodeValueReply(payload, operation: operation, requestId: requestId, generation: generation)
+            encoded = LoomAssetEnvelope(kind: .reply, operation: operation, requestId: requestId, generation: generation, body: payload)?.encode()
         default:
             encoded = nil
         }

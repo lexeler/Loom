@@ -159,6 +159,24 @@ final class GameCore3DTests: XCTestCase {
         XCTAssertTrue(p.followSettled)
     }
 
+    func testTheFollowCameraCatchesUpAfterAStateChange() throws {
+        for (options, camera) in [("", 4), ("deadZone: [1, 1, 1],", 3.5), ("lookAhead: 0.3,", 4), ("bounds: [[-3, 0, -3], [3, 0, 3]],", 3)] as [(String, Float)] {
+            let (v, p) = try make("""
+            state x = 0
+            Scene3D(camera: .follow("hero", \(options) offset: [0, 5, 5])) { Mesh(.box).position([x, 0, 0]).id("hero") }.frame(height: 300)
+            """)
+            XCTAssertFalse(p.wantsClock, options)
+            v.runtime.set("x", .int(4))
+            v.updateNow()
+            XCTAssertTrue(p.wantsClock, options)
+            XCTAssertTrue(p.stats.running, options)
+            for _ in 0..<600 where p.stats.running { p.tick(1 / 60) }
+            XCTAssertEqual(p.eye.x, camera, accuracy: 0.002, options)
+            XCTAssertFalse(p.wantsClock, options)
+            XCTAssertFalse(p.stats.running, options)
+        }
+    }
+
     func testShakeWorksOnAFixedCamera() throws {
         let source = """
         import g3d

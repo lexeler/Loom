@@ -3,7 +3,6 @@ import Foundation
 import LoomCore
 
 public final class LoomVideoLayer: SimpleLayer {
-    public private(set) var affineTransform = CGAffineTransform.identity
     public var onTransformChange: (() -> Void)?
 
     public var quarterTurns: Int {
@@ -11,9 +10,11 @@ public final class LoomVideoLayer: SimpleLayer {
         return (turns % 4 + 4) % 4
     }
 
-    public func setAffineTransform(_ transform: CGAffineTransform) {
+    override var placedTransform: LoomTransform { .identity }
+
+    public override func setAffineTransform(_ transform: LoomTransform) {
         guard transform != affineTransform else { return }
-        affineTransform = transform
+        super.setAffineTransform(transform)
         onTransformChange?()
     }
 }
