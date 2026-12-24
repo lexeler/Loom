@@ -86,6 +86,7 @@ struct GLTFDocument {
         for (i, m) in materialsJSON.enumerated() {
             materials.append(try material(m, index: i))
         }
+        for (i, m) in materialsJSON.enumerated() { try addEmission(m, index: i, to: &materials[i]) }
         var defaultMaterial: Int32 = -1
         var meshes: [ModelPreviewPayload.Mesh] = []
         for n in order where inScene[n] && !nodes[n].isHidden {
@@ -382,6 +383,11 @@ struct GLTFDocument {
             guard store.count(ci) == vc else { throw GLTFError.malformed("\(what) _CARD count differs from POSITION") }
             cards = try store.floats(ci, [.vec2], what: "\(what) _CARD")
         }
+        var colors: [UInt8] = []
+        if let ci = try J.optionalIndex(attributes, "COLOR_0", below: accessorCount, what: what) {
+            guard store.count(ci) == vc else { throw GLTFError.malformed("\(what) COLOR_0 count differs from POSITION") }
+            colors = Self.colors(try store.floats(ci, [.vec3, .vec4], what: "\(what) COLOR_0"), count: vc)
+        }
         try applyMorphs(p, node: node, meshIndex: meshIndex, vertexCount: vc, positions: &positions, normals: &normals, what: what)
 
         var indices: [UInt32]
@@ -425,11 +431,24 @@ struct GLTFDocument {
             }
         }
         let materialIndex = Int32(material ?? -1)
-        var mesh = ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards)
+        var mesh = ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards, colors: colors)
         if nodes[node].instances == nil {
             try bake(&mesh, transform: transform, what: what)
         }
         return mesh
+    }
+
+    private static func colors(_ values: [Float], count: Int) -> [UInt8] {
+        let parts = values.count / max(1, count)
+        guard values.contains(where: { $0 < 1 }) else { return [] }
+        var bytes = [UInt8](repeating: 255, count: count * 4)
+        for i in 0 ..< count {
+            for part in 0 ..< parts {
+                let value = values[i * parts + part]
+                bytes[i * 4 + part] = UInt8((part < 3 ? GLTFMath.srgb(value) : min(1, max(0, value))) * 255 + 0.5)
+            }
+        }
+        return bytes
     }
 
     private static func cardScale(_ m: GM4) -> Double {
@@ -559,7 +578,47 @@ struct GLTFDocument {
         metal = min(1, max(0, metal))
         rough = min(1, max(0, rough))
         let name = GLTFNames.sanitize(J.string(m["name"]), fallback: "", maxBytes: limits.maxNameBytes)
-        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name)
+        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name,
+                                            coverage: coverage(m), wrap: texture >= 0 ? wrap(J.object(pbr["baseColorTexture"])) : .init())
+    }
+
+    private func coverage(_ m: JObject) -> ModelPreviewPayload.Coverage {
+        switch J.string(m["alphaMode"]) {
+        case "MASK": return .mask(cutoff: Float(min(1, max(0, J.number(m["alphaCutoff"]) ?? 0.5))))
+        case "BLEND": return .blend
+        default: return .opaque
+        }
+    }
+
+    private func wrap(_ texture: JObject?) -> ModelPreviewPayload.Wrap {
+        guard let ti = J.index(texture?["index"]), ti < texturesJSON.count, let si = J.index(texturesJSON[ti]["sampler"]),
+              let samplers = J.array(json["samplers"]), si < samplers.count, let sampler = J.object(samplers[si]) else { return .init() }
+        func mode(_ key: String) -> ModelPreviewPayload.Wrap.Mode {
+            switch J.index(sampler[key]) {
+            case 33071: return .clamp
+            case 33648: return .mirror
+            default: return .repeat
+            }
+        }
+        return .init(u: mode("wrapS"), v: mode("wrapT"))
+    }
+
+    private mutating func addEmission(_ m: JObject, index: Int, to material: inout ModelPreviewPayload.Material) throws {
+        guard material.lighting != .constant, let factor = J.floats(m["emissiveFactor"], count: 3), factor.contains(where: { $0 > 0 }) else { return }
+        let strength = Float(min(1e6, max(0, J.number(J.object(J.object(m["extensions"])?["KHR_materials_emissive_strength"])?["emissiveStrength"]) ?? 1)))
+        let color = GF3(GLTFMath.srgb(factor[0] * strength), GLTFMath.srgb(factor[1] * strength), GLTFMath.srgb(factor[2] * strength))
+        guard let info = J.object(m["emissiveTexture"]) else { return material.emission = .init(color: color) }
+        let what = "material \(index) emissiveTexture"
+        let ti = try J.requiredIndex(info, "index", below: texturesJSON.count, what: what)
+        let mapping = try GLTFTextureCoordinates(info: info, material: index, texture: "emissiveTexture")
+        if material.texture < 0 {
+            baseColorUV[index] = mapping
+        } else if (mapping ?? .plain) != (baseColorUV[index] ?? .plain) {
+            return
+        }
+        let texture = try loadTexture(ti, keepsAlpha: false)
+        guard texture >= 0 else { return }
+        material.emission = .init(color: color, texture: texture, wrap: wrap(info))
     }
 
     private static func metallicRoughness(_ glossy: JObject?) -> JObject {

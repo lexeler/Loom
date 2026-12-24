@@ -212,6 +212,8 @@ extension RasterFrame3D {
         (self.width, self.height) = (width, height)
         half = SIMD2(Float(width), Float(height)) / 2
         drawnTriangles = 0
+        firstBlend = .max
+        blended.removeAll(keepingCapacity: true)
         grass = nil
         asciiSets = view.ascii ? AsciiNodeSets() : nil
         vertices.removeAll(keepingCapacity: true)
@@ -291,6 +293,7 @@ extension RasterFrame3D {
         }
         for node in fringe where drawnTriangles < view.triangles { submit(node) }
         for (node, range) in models { style(node, range) }
+        addBlended()
         if let mask, !fields.isEmpty {
             let pass = cached ?? RasterGrass3D()
             pass.prepare(fields, scene, view, &self, mask: mask)
@@ -360,6 +363,11 @@ extension RasterFrame3D {
 
     private static func unpacked(_ color: UInt32) -> F4 {
         F4(Float(color & 255), Float((color >> 8) & 255), Float((color >> 16) & 255), Float(color >> 24)) / 255
+    }
+
+    private static func painted(_ tint: F4, _ color: UInt32, readsAlpha: Bool) -> F4 {
+        let own = unpacked(color)
+        return F4(tint.x * own.x, tint.y * own.y, tint.z * own.z, readsAlpha ? tint.w * own.w : tint.w)
     }
 
     private static func normals(_ m: M4) -> (F3, F3, F3) {
@@ -448,10 +456,27 @@ extension RasterFrame3D {
         if own.flags & MaterialTint3D.dropsTexture == 0, asset.textures.indices.contains(material.textureIndex), let texture = RasterTexture3D.of(asset.textures[material.textureIndex]) {
             surface.texture = textures.count
             textures.append(texture)
+            surface.wrap = material.wrap
         }
         let override = node.hasColorOverride ? node.color : nil
         let color = own.flags & MaterialTint3D.overrides != 0 ? own.packed(material: material.packedColor, node: override) : override.map { SceneColor3D.multiplied(material.packedColor, $0) } ?? material.packedColor
-        let paint = Self.unpacked(color), tint = F4(paint.x, paint.y, paint.z, 1)
+        if !view.ascii {
+            let glow = material.emission
+            if glow.texture < 0 {
+                surface.emission = F4(glow.color, 0)
+            } else if asset.textures.indices.contains(Int(glow.texture)), let texture = RasterTexture3D.of(asset.textures[Int(glow.texture)]) {
+                (surface.emission, surface.emissionTexture, surface.emissionWrap) = (F4(glow.color, 0), textures.count, glow.wrap)
+                textures.append(texture)
+            }
+            switch material.coverage {
+            case .opaque: break
+            case let .mask(cutoff): surface.cutoff = cutoff
+            case .blend:
+                surface.blends = true
+                surface.casts = false
+            }
+        }
+        let paint = Self.unpacked(color), tint = F4(paint.x, paint.y, paint.z, surface.readsAlpha ? paint.w : 1)
         let base = vertices.count, instance = node.instance, turn = Self.normals(instance), skins = submesh.isSkinned && !bones.isEmpty
         let (m0, m1, m2, m3) = instance.columns, (v0, v1, v2, v3) = view.viewProj.columns
         let cardScale = simd_length(F3(m0.x, m0.y, m0.z)) / 1024
@@ -482,7 +507,7 @@ extension RasterFrame3D {
             }
             let clip = v0 * world.x + v1 * world.y + v2 * world.z + v3
             var vertex = RasterVertex3D(clip: clip, world: world, normal: turn.0 * normal.x + turn.1 * normal.y + turn.2 * normal.z,
-                                        color: tint, uv: SIMD2(v.u, 1 - v.v), half: half)
+                                        color: v.pad1 == 0 ? tint : Self.painted(tint, ~v.pad1, readsAlpha: surface.readsAlpha), uv: SIMD2(v.u, 1 - v.v), half: half)
             if let scale, let glyphs {
                 var local = RasterGlyphs3D.Vertex(point: F3(v.px, v.py, v.pz) * scale, normal: F3(v.nx, v.ny, v.nz))
                 if v.pad0 != 0 {
@@ -493,10 +518,15 @@ extension RasterFrame3D {
             }
             vertices.append(vertex)
         }
-        add(submesh.indices[range], base: base, surface, casters: casters)
+        if surface.blends {
+            let middle = instance * F4((submesh.lo + submesh.hi) / 2, 1), offset = F3(middle.x, middle.y, middle.z) - view.eye
+            blended.append(RasterBlend3D(indices: submesh.indices[range], base: base, surface: surface, distance: (offset * offset).sum()))
+        } else {
+            add(submesh.indices[range], base: base, surface, casters: casters)
+        }
     }
 
-    private mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
+    mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
         let count = vertices.count, index = surfaces.count, uniform = asciiSets == nil && light.isUniform(surface)
         surfaces.append(surface)
         let shadow = surface.casts ? light.shadow : nil
@@ -508,7 +538,7 @@ extension RasterFrame3D {
             if let shadow {
                 let cutout = surface.cutout ? glyphTriangle(a, b, c, surface) : nil
                 if casters.isEmpty {
-                    shadow.cast(vertices[a].world, vertices[b].world, vertices[c].world, culls: surface.culls, cutout: cutout)
+                    shadow.cast(vertices[a].world, vertices[b].world, vertices[c].world, culls: surface.culls, cutout: cutout, opacity: surface.cutoff >= 0 ? RasterOpacity3D(self, a, b, c, surface) : nil)
                 } else {
                     shadow.cast(casters[a - base], casters[b - base], casters[c - base], culls: surface.culls, cutout: cutout)
                 }
@@ -641,7 +671,7 @@ extension RasterFrame3D {
         var q = corner(last), r = corner(other)
         var area = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
         let front = area < 0
-        guard area.isFinite, area != 0, front || !surface.culls else { return }
+        guard area.isFinite, area != 0, front || !surface.culls, surface.side == .both || front == (surface.side == .front) else { return }
         if front {
             swap(&last, &other)
             swap(&q, &r)

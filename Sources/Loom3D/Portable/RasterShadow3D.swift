@@ -38,7 +38,7 @@ final class RasterShadow3D {
         return (right, simd_cross(direction, right))
     }
 
-    func cast(_ a: F3, _ b: F3, _ c: F3, culls: Bool, cutout: RasterGlyphTriangle3D? = nil) {
+    func cast(_ a: F3, _ b: F3, _ c: F3, culls: Bool, cutout: RasterGlyphTriangle3D? = nil, opacity: RasterOpacity3D? = nil) {
         guard remaining >= 0 else { return }
         let first = project(a), second = project(b), third = project(c)
         let p = SIMD2(Double(first.x), Double(first.y))
@@ -60,7 +60,7 @@ final class RasterShadow3D {
         let slopeBias = min(0.02, 2.5 * max(abs(across), abs(down)) + Double(Float.ulpOfOne) * 2)
         let edges = (RasterEdge3D(p, q), RasterEdge3D(q, r), RasterEdge3D(r, p))
         var dx = F3.zero, dy = F3.zero
-        if cutout != nil {
+        if cutout != nil || opacity != nil {
             dx = F3(SIMD3(q.y - r.y, r.y - p.y, p.y - q.y) / area)
             dy = F3(SIMD3(r.x - q.x, p.x - r.x, q.x - p.x) / area)
             if flipped { dx = F3(dx.x, dx.z, dx.y); dy = F3(dy.x, dy.z, dy.y) }
@@ -77,13 +77,13 @@ final class RasterShadow3D {
             remaining -= end - start
             guard remaining >= 0 else { return }
             let initial = Double(first.z) + down * (line - p.y) + across * (Double(start) + 0.5 - p.x)
-            if let cutout {
+            if cutout != nil || opacity != nil {
                 let origin = F3(1, 0, 0) + dy * Float(line - p.y)
                 for x in start..<end {
                     let z = initial + Double(x - start) * across, i = row * Self.side + x
                     guard z >= 0, Float(z + slopeBias) < depth[i] else { continue }
                     let share = origin + dx * Float(Double(x) + 0.5 - p.x)
-                    if cutout.sample(share, dx, dy).ink >= cutout.g.extra.x { depth[i] = Float(z + slopeBias) }
+                    if cutout.map({ $0.sample(share, dx, dy).ink >= $0.g.extra.x }) ?? true, opacity?.covers(share) ?? true { depth[i] = Float(z + slopeBias) }
                 }
             } else {
                 Self.write(&depth, row * Self.side + start, end - start, initial, across, slopeBias)

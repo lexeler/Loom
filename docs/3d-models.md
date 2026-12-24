@@ -40,7 +40,7 @@ Scene3D(camera: .perspective(fov: 45, position: [0, 2.2, 5], target: [0, 1, 0]))
 untrusted .glb / .gltf / .usdz / .obj
        │
        ▼  host's sandboxed import process (LoomGLTF for glTF; the host's own extractor for USD/OBJ)
-LoomModelPayload bytes (v1 static, v2 skinned and animated), validated before they leave the process
+LoomModelPayload bytes (v1 static, v2 skinned and animated, v3 with cut-outs, blending, glow, texture wrapping or vertex colours), validated before they leave the process
        │
        ▼  decoded and validated again under the view's trust limits
 Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per node) ──▶ Metal GPU skinning
@@ -120,7 +120,12 @@ Every decode rejects:
 | Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_n`, sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring); missing normals are generated. |
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` (required or optional) | A compressed buffer view is decompressed when the file is read: attributes, triangles and index sequences, with the octahedral, quaternion, exponential and color filters. If the extension is optional and the file has an uncompressed copy, the copy is read instead. |
 | `KHR_draco_mesh_compression` (required or optional) | The indices and the listed attributes of a primitive are decompressed when it is read. If the extension is optional and the file has uncompressed data, that data is read instead. |
-| Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` is averaged into the two factors. |
+| Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` is averaged into the two factors. A material that only has `KHR_materials_pbrSpecularGlossiness` keeps its diffuse colour and texture and gets a roughness from the glossiness. |
+| `alphaMode` and `alphaCutoff` | `MASK` drops the pixels below the cutoff, also in shadows. `BLEND` mixes with what is behind, see [Cut-outs and blending](#cut-outs-and-blending). |
+| `emissiveFactor`, `emissiveTexture`, `KHR_materials_emissive_strength` | Added after the light and before the fog, at most white. Emissive textures are loaded after all base colour textures, so they never push one out of the limits. One that uses other UVs than the base colour is dropped with its factor. |
+| `COLOR_0` | Multiplied with the base colour, eight bits per channel. Its alpha counts when the material’s `alphaMode` is `MASK` or `BLEND`. |
+| Sampler `wrapS` and `wrapT` of the base colour and emissive textures | Repeat, clamp or mirror. Filters are ignored: textures are filtered linearly. |
+| `KHR_node_visibility` | A node with `visible: false` and everything below it is left out. |
 | `baseColorTexture` (PNG, JPEG, still WebP via `EXT_texture_webp`, or KTX2 via `KHR_texture_basisu`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. Its alpha counts only when the material's `alphaMode` is `MASK` or `BLEND`. |
 | Base colour UVs: `baseColorTexture.texCoord` and `KHR_texture_transform` (required or optional) | Each primitive keeps one UV set. The extension’s `texCoord` overrides the texture’s set (default `0`). Scale, rotation in radians about the origin and offset are applied in that order, **before** converting V to `1 − V`. UVs are not clamped. |
 | Node hierarchy: TRS or `matrix`, default scene or all roots | Skeleton joints: every skin joint and every animated node with a mesh below it, plus their ancestors, so joint names are node names (`.attach("head")`). Meshes on non-skinned nodes under an animated node are bound rigidly to it (a spinning propeller). |
@@ -129,7 +134,7 @@ Every decode rejects:
 | `EXT_mesh_gpu_instancing` (required or optional) | Each instance of a triangle primitive becomes a payload mesh. Its local translation, quaternion rotation and scale are applied before the node’s world transform. Children are not duplicated; animated nodes retain rigid binding. |
 | Morph targets | Baked at the default weights; `weights` channels are ignored. |
 
-Not supported: cameras, lights, vertex colours, normal, occlusion and emissive maps, texture samplers (textures repeat), alpha blending, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
+Not supported: cameras, lights, normal and occlusion maps, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
 
 `KHR_draco_mesh_compression` is read by a Swift decoder for bitstream 2.2 triangle meshes: sequential and Edgebreaker connectivity (standard and valence), attribute seams, and quantized, integer, float and normal attributes. The indices and the listed attributes come from the compressed view, in the order of the reference decoder, so other attributes and morph targets still match. Accessor counts and types must agree with the compressed mesh. If the extension is optional and the file also has uncompressed data, that data is used. Point clouds, triangle strips and older bitstreams are rejected as unsupported.
 
@@ -146,11 +151,19 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 - File size (`maxFileSize`), JSON size (at most 16 MiB) and JSON nesting (48, checked by a byte scan before parsing); GLB magic, version 2, total length equal to the file, chunk lengths inside the file, the JSON chunk first.
 - Counts of nodes, accessors, buffer views, buffers (64), images, animations, channels and morph targets; node depth (256); total buffer bytes with the decompressed ones (twice the file size), checked before a view is decompressed; a read budget on accessor components so an accessor without a buffer view cannot expand into gigabytes. The Draco meshes of a file unpack to at most as many numbers as the payload limit holds (`maxPayloadBytes / 4`).
 - Every index is range-checked; each node has at most one parent and the hierarchy may not cycle; accessor ranges must fit their views with overflow-checked arithmetic; `byteStride` is 4…252 and a multiple of 4; sparse indices strictly increase; vertex and joint indices are in range; key times are non-negative and non-decreasing; every float is finite.
-- External URIs go only through the caller's resolver, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). Images are sniffed (PNG/JPEG/WebP magic), refused above 16384 px a side or 64 Mpx before decoding, and downscaled. An image that cannot be decoded (animated WebP, CMYK JPEG) is dropped and the material keeps its colour.
+- External URIs go only through the caller's resolver, first as written and then without percent-encoding, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). Images are sniffed (PNG/JPEG/WebP magic), refused above 16384 px a side or 64 Mpx before decoding, and downscaled. An image that cannot be decoded (animated WebP, CMYK JPEG) is dropped and the material keeps its colour.
 - Names are sanitised (`/`, `\` and control characters replaced, length capped, duplicate clip names suffixed).
 - Errors are `GLTFError.notGLTF`, `.malformed`, `.limitExceeded` and `.unsupported`.
 
 ## Runtime
+
+### Cut-outs and blending
+
+LoomDesktop draws cut-outs, blending, glow, wrap modes and vertex colours. The Metal renderer reads the same payloads, but draws these models as before: solid, without glow and vertex colours, and with repeating textures.
+
+- Blended surfaces are drawn after the solid ones, back to front by the distance of the camera to the middle of each mesh. They test the depth and don't write it. A double-sided one draws its back faces first. Surfaces that cut through each other can mix in the wrong order.
+- The nearest surfaces are blended up to 16 times the area of the picture. What is farther away is left out.
+- Blended surfaces cast no shadow. In an `.ascii` scene cut-outs and blended surfaces are solid.
 
 ### Shared assets and GPU skinning
 

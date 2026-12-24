@@ -15,7 +15,12 @@ extension LoomFuzz {
         tri.meshes = [["primitives": [["attributes": ["POSITION": pos, "TEXCOORD_0": uv], "indices": idx, "material": 0]]]]
         tri.nodes = [["children": [1], "rotation": [0, 0.7071, 0, 0.7071]], ["mesh": 0, "scale": [2, 2, 2]]]
         tri.sceneNodes = [0]
-        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad, draco()]
+        var painted = tri
+        let colors = painted.uint8([255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 255, 255, 255, 255], type: "VEC4", normalized: true)
+        painted.materials = [["alphaMode": "MASK", "alphaCutoff": 0.25, "emissiveFactor": [1, 0.5, 0], "extensions": ["KHR_materials_emissive_strength": ["emissiveStrength": 2]]]]
+        painted.meshes = [["primitives": [["attributes": ["POSITION": pos, "TEXCOORD_0": uv, "COLOR_0": colors], "indices": idx, "material": 0]]]]
+        painted.nodes = [["children": [1]], ["mesh": 0], ["mesh": 0, "extensions": ["KHR_node_visibility": ["visible": false]]]]
+        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad, draco(), painted.glb()]
     }()
 
     private static let compressedQuad: Data = {

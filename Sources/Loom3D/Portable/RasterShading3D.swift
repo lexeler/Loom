@@ -1,4 +1,5 @@
 import Foundation
+import LoomModelPayload
 import LoomSIMD
 
 struct RasterSurface3D {
@@ -22,6 +23,15 @@ struct RasterSurface3D {
     var casts = true
     var receives = true
     var custom = false
+    enum Side { case both, front, back }
+    var side = Side.both
+    var cutoff: Float = -1
+    var blends = false
+    var wrap = ModelPreviewPayload.Wrap()
+    var emission = F4.zero
+    var emissionTexture = -1
+    var emissionWrap = ModelPreviewPayload.Wrap()
+    var readsAlpha: Bool { blends || cutoff >= 0 }
 
     init(material: UInt8, roughness: UInt8, metalness: UInt8, ascii: Bool = false) {
         kind = material == SceneMaterialShader.kind && !ascii ? 1 : material & 3
@@ -79,7 +89,7 @@ struct RasterLight3D {
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {
-        guard surface.texture < 0 else { return false }
+        guard surface.texture < 0, !surface.readsAlpha, surface.emission == .zero else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
         return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
@@ -209,7 +219,37 @@ final class RasterTexture3D {
 
     private func texel(_ x: Int, _ y: Int) -> F4 {
         let texel = texels[y * width + x]
-        return F4(Float(texel.x), Float(texel.y), Float(texel.z), 0)
+        return F4(Float(texel.x), Float(texel.y), Float(texel.z), Float(texel.w))
+    }
+
+    func color(_ uv: SIMD2<Float>, _ wrap: ModelPreviewPayload.Wrap) -> F4 {
+        let texel = sample(uv, wrap)
+        guard texel.w > 0 else { return .zero }
+        return F4(texel.x / texel.w, texel.y / texel.w, texel.z / texel.w, texel.w)
+    }
+
+    func sample(_ uv: SIMD2<Float>, _ wrap: ModelPreviewPayload.Wrap) -> F4 {
+        guard wrap != .init() else { return sample(uv) }
+        guard uv.x.isFinite, uv.y.isFinite else { return F4(repeating: 1) }
+        let x = Self.place(uv.x, width, wrap.u), y = Self.place(uv.y, height, wrap.v)
+        let upper = texel(x.first, y.first) * (1 - x.share) + texel(x.second, y.first) * x.share
+        let lower = texel(x.first, y.second) * (1 - x.share) + texel(x.second, y.second) * x.share
+        return (upper * (1 - y.share) + lower * y.share) / 255
+    }
+
+    private static func place(_ part: Float, _ size: Int, _ mode: ModelPreviewPayload.Wrap.Mode) -> (first: Int, second: Int, share: Float) {
+        var folded = part
+        switch mode {
+        case .repeat: folded -= part.rounded(.down)
+        case .clamp: folded = min(max(part, 0), 1)
+        case .mirror:
+            folded -= 2 * (part / 2).rounded(.down)
+            if folded > 1 { folded = 2 - folded }
+        }
+        let at = folded * Float(size) - 0.5, left = at.rounded(.down), first = Int(left)
+        guard mode == .repeat else { return (max(first, 0), min(first + 1, size - 1), at - left) }
+        let start = (first + size) % size
+        return (start, (start + 1) % size, at - left)
     }
 
     func sample(_ uv: SIMD2<Float>) -> F4 {
