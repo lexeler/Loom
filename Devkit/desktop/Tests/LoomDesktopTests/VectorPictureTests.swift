@@ -68,6 +68,13 @@ final class VectorPictureTests: XCTestCase {
         }
     }
 
+    func testAViewBlursWhatLiesOutsideOfItsFrame() throws {
+        let wide = "<rect x='-60' y='-60' width='220' height='220' fill='red'"
+        XCTAssertEqual(try shot("\(wide) filter='blur(8px)'/>"), try shot("\(wide)/>"))
+        let near = "<rect x='20' y='20' width='60' height='60' fill='red'"
+        XCTAssertNotEqual(try shot("\(near) filter='blur(8px)'/>"), try shot("\(near)/>"))
+    }
+
     func testTheViewBoxOfAPictureCanStartAnywhere() throws {
         let vector = try LoomSVG.compile("<svg viewBox='30 20 10 10'><rect x='30' y='20' width='5' height='5' fill='red'/></svg>").vector
         let bgra = try XCTUnwrap(vector.pixels(width: 20, height: 20, current: Ink(0, 0, 0, 1)))

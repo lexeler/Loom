@@ -170,8 +170,8 @@ public struct VectorEffectPixels {
 
     private static func ink(_ color: UInt32) -> SIMD4<Float> {
         let strength = Float(color & 0xff) / 255
-        let shades = SIMD3(Float(color >> 8 & 0xff), Float(color >> 16 & 0xff), Float(color >> 24)) / 255 * strength
-        return SIMD4(shades, strength)
+        let blue = Float((color >> 8) & 0xff), green = Float((color >> 16) & 0xff), red = Float(color >> 24)
+        return SIMD4(SIMD3(blue, green, red) / 255 * strength, strength)
     }
 
     private func coverage(_ source: [SIMD4<Float>], _ shadow: VectorShadow) -> [SIMD4<Float>] {
