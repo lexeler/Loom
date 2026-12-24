@@ -11,6 +11,10 @@ final class RasterGlyphs3D {
         var point: F3
         let normal: F3
         var card: UInt32 = 0
+
+        func mixed(_ other: Vertex, _ t: Float) -> Vertex {
+            Vertex(point: point + (other.point - point) * t, normal: normal + (other.normal - normal) * t, card: card)
+        }
     }
 
     private weak var scene: Scene3DModel?
@@ -113,8 +117,7 @@ final class RasterGlyphs3D {
     }
 
     func mixed(_ a: Int, _ b: Int, _ t: Float) -> Int {
-        let x = vertices[a], y = vertices[b]
-        return append(Vertex(point: x.point + (y.point - x.point) * t, normal: x.normal + (y.normal - x.normal) * t, card: x.card))
+        append(vertices[a].mixed(vertices[b], t))
     }
 
     func usesLocalSpace(_ index: Int) -> Bool { table.indices.contains(index) && !table[index].isWater }
