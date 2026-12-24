@@ -108,11 +108,13 @@ pub fn loom_sound_audible() -> bool {
 }
 
 #[ffi_export]
-pub fn loom_sound_play(bytes: c_slice::Ref<'_, u8>, volume: f32) -> u32 {
+pub fn loom_sound_open(volume: f32) -> u32 {
     let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
-    if !lock(&MIXER).add(id, volume) {
-        return 0;
-    }
+    if lock(&MIXER).add(id, volume) { id } else { 0 }
+}
+
+#[ffi_export]
+pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>) {
     let bytes = bytes.to_vec();
     let started = thread::Builder::new().name("loom-sound".into()).spawn(move || {
         let samples = decode_sound(&bytes);
@@ -123,9 +125,7 @@ pub fn loom_sound_play(bytes: c_slice::Ref<'_, u8>, volume: f32) -> u32 {
     });
     if started.is_err() {
         lock(&MIXER).stop(id);
-        return 0;
     }
-    id
 }
 
 #[ffi_export]
@@ -205,12 +205,17 @@ mod tests {
     fn sounds_reach_the_device_and_end() {
         assert!(loom_sound_audible());
         let files = ["tone.ogg", "tone.mp3", "tone.caf"].map(|name| std::fs::read(format!("../media/fixtures/{name}")).unwrap());
+        let play = |file: &[u8]| {
+            let id = loom_sound_open(0.2);
+            assert_ne!(id, 0);
+            loom_sound_start(id, file.into());
+            id
+        };
         for file in &files {
-            assert_ne!(loom_sound_play(file.as_slice().into(), 0.2), 0);
+            play(file);
         }
-        let stopped = loom_sound_play(files[0].as_slice().into(), 0.2);
-        loom_sound_stop(stopped);
-        assert_ne!(loom_sound_play(b"not a sound"[..].into(), 1.), 0);
+        loom_sound_stop(play(&files[0]));
+        play(b"not a sound");
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !lock(&MIXER).voices.is_empty() || lock(&MIXER).playing {
             assert!(std::time::Instant::now() < end);
