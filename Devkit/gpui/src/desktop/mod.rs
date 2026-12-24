@@ -93,6 +93,7 @@ mod shade;
 mod shader;
 mod shader_code;
 mod shader_fill;
+mod shader_texture;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;

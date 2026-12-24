@@ -259,7 +259,7 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn >= oldest }
         }
         if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn >= oldest } }
-        portableFills.finish(turn: oldest)
+        if portableFills.finish(turn: oldest) { again(1.0 / 60) }
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
@@ -645,7 +645,7 @@ final class Painter {
             rewind(seen, scrolled)
         }
         let fadesView = c.alpha < canvas.alpha * 0.999
-        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
+        if let blend = look.blend, !leaf || look.draws || ShaderFill.hasPasses(e.style.shader) || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
             let mixed = c.mixed(e, blend) { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
