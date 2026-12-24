@@ -9,14 +9,11 @@ struct PressScales {
         let start: Double
 
         func scale(at time: Double) -> Double {
-            isMoving(at: time) ? to + (from - to) * PressScales.spring.remaining(at: max(0, time - start)) : to
+            isMoving(at: time) ? to + (from - to) * LoomPressFeedback.springCurve.remaining(at: max(0, time - start)) : to
         }
 
-        func isMoving(at time: Double) -> Bool { from != to && time - start < PressScales.duration }
+        func isMoving(at time: Double) -> Bool { from != to && time - start < LoomPressFeedback.springDuration }
     }
-
-    static let duration = 0.3
-    static let spring = LoomSpringCurve(mass: 5, stiffness: 900, damping: 88, settlingIn: duration)
 
     private(set) weak var target: Element?
     private var isDown = false
@@ -26,14 +23,12 @@ struct PressScales {
     var isEmpty: Bool { motions.isEmpty }
 
     static func dims(_ e: Element) -> Bool {
-        let s = e.style
-        guard s.pressOpacity < 1, s.pressScale == 1 || LoomGlassTouchPlan.target(e) != nil, s.pressColor == nil, s.hoverColor == nil, s.ripple == nil, !Field.takes(e) else { return false }
-        return ![.toggle, .slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend].contains(e.kind)
+        guard LoomPressFeedback.applies(to: e), !Field.takes(e), !LoomPressFeedback.scales(e) else { return false }
+        return LoomPressFeedback.dims(e, recolored: LoomPressFeedback.recolors(e, byDefault: false), hasDefaultFeedback: false)
     }
 
     private static func scales(_ e: Element) -> Bool {
-        guard ![.toggle, .segments, .chart, .chartLegend].contains(e.kind) else { return false }
-        return !e.style.disabled && e.style.pressScale != 1 && LoomGlassTouchPlan.target(e) == nil
+        LoomPressFeedback.applies(to: e) && !e.style.disabled && LoomPressFeedback.scales(e)
     }
 
     mutating func begin(_ e: Element, at time: Double, reducesMotion: Bool) {
@@ -45,12 +40,13 @@ struct PressScales {
     }
 
     mutating func track(inside: Bool, at time: Double) {
-        guard let e = target, inside != isDown else { return }
+        guard let e = target else { return }
+        let index = motions.firstIndex { $0.element === e }, old = index.map { motions[$0] }
+        let scale = inside ? e.style.pressScale : CGFloat(old?.to ?? 1), current = old.map { CGFloat($0.scale(at: time)) }
+        guard let change = LoomPressScale(scale, pressed: inside, isDown: isDown, current: current, still: reducesMotion) else { return }
         isDown = inside
-        let old = motions.firstIndex { $0.element === e }.map { motions.remove(at: $0) }
-        let to = inside ? Double(e.style.pressScale) : 1
-        let from = reducesMotion ? to : inside ? old?.scale(at: time) ?? 1 : old?.to ?? 1
-        motions.append(Motion(element: e, from: from, to: to, start: time))
+        if let index { motions.remove(at: index) }
+        motions.append(Motion(element: e, from: Double(change.from), to: Double(change.to), start: time))
     }
 
     mutating func end(at time: Double) {
