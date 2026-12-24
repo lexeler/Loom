@@ -80,12 +80,12 @@ struct RasterWater3D {
 
 extension RasterGlyphTriangle3D {
     @inline(never)
-    func water(_ base: RasterQuad3D, _ t: RasterTriangle3D, _ sum: F4, world: RasterQuad3D, light: RasterLight3D,
+    func water(_ base: RasterQuad3D, _ weightX: F3, _ weightY: F3, _ sum: F4, world: RasterQuad3D, light: RasterLight3D,
                seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
         var colors = RasterQuad3D(F4.zero)
         for i in 0..<4 where seen[i] {
             let inverse: Float = sum[i] > 0 ? 1 / sum[i] : 0
-            let color = water(F4(base[i], 0), F4(world[i], 0), t.weightX * inverse, t.weightY * inverse, light)
+            let color = water(F4(base[i], 0), F4(world[i], 0), weightX * inverse, weightY * inverse, light)
             (colors.x[i], colors.y[i], colors.z[i]) = (color.x, color.y, color.z)
         }
         return colors

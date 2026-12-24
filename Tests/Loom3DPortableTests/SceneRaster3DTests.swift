@@ -415,6 +415,50 @@ final class SceneRaster3DTests: XCTestCase {
         }
     }
 
+    func testEverySampleOnAnEdgeBelongsToTheTriangleOnItsRight() {
+        let side = 64, view = view(ortho: Float(side)), offsets = [SIMD2(3, 1), SIMD2(7, 3), SIMD2(1, 5), SIMD2(5, 7)]
+        var random = Random(state: 23), onEdges = 0, widths = Set<Int>()
+        func below(_ count: Int) -> Int { min(count - 1, Int(random.next() * Float(count))) }
+        for _ in 0..<240 {
+            let layers = (0..<3).map { _ -> (corners: [SIMD2<Int>], color: UInt32) in
+                let wide = [1, 3, 8, 20, 90, 400][below(6)] + below(8), high = [wide, wide * 2, wide * 4][below(3)]
+                let at = SIMD2(below(side * 8), below(side * 8)), turn = SIMD2(below(2) * 2 - 1, below(2) * 2 - 1)
+                let corners = [at, at &+ SIMD2(wide * turn.x, 0), at &+ SIMD2(0, high * turn.y)]
+                return (turn.x == turn.y ? corners : [corners[0], corners[2], corners[1]], 0xFF00_0000 | UInt32(random.next() * 16_777_215))
+            }
+            let raster = draw(view, width: side, height: side) { raster in
+                for (depth, layer) in layers.enumerated() {
+                    let c = layer.corners.map { F3(Float($0.x) / 8 - 32, 32 - Float($0.y) / 8, Float(depth)) }
+                    raster.add(self.triangle(c[0], c[2], c[1]), M3D.identity, color: layer.color, self.surface(), view)
+                }
+            }
+            func covers(_ corners: [SIMD2<Int>], _ p: SIMD2<Int>) -> Bool {
+                (0..<3).allSatisfy { i in
+                    let a = corners[i], b = corners[(i + 1) % 3], across = a.y - b.y, down = b.x - a.x
+                    let value = across * (p.x - a.x) + down * (p.y - a.y)
+                    if value == 0 { onEdges += 1 }
+                    return value > 0 || value == 0 && (across > 0 || across == 0 && down > 0)
+                }
+            }
+            for y in 0..<side {
+                var width = 0
+                for x in 0..<side {
+                    var sum = SIMD4<Int>(repeating: 2), full = true
+                    for offset in offsets {
+                        let color = layers.last { covers($0.corners, SIMD2(x, y) &* 8 &+ offset) }?.color ?? 0
+                        full = full && color == layers[2].color
+                        sum &+= SIMD4(Int(color & 255), Int(color >> 8 & 255), Int(color >> 16 & 255), Int(color >> 24))
+                    }
+                    width = full ? width + 1 : 0
+                    widths.insert(width)
+                    guard SIMD4<Int>(truncatingIfNeeded: pixel(raster, x, y)) == sum &>> 2 else { return XCTFail("\(x), \(y): \(pixel(raster, x, y)) instead of \(sum &>> 2) of \(layers)") }
+                }
+            }
+        }
+        XCTAssertGreaterThan(onEdges, 1_000)
+        XCTAssertGreaterThan(widths.count, 40)
+    }
+
     private func cast(_ origin: SIMD3<Double>, _ direction: SIMD3<Double>, _ a: F3, _ b: F3, _ c: F3) -> Double? {
         let p = SIMD3<Double>(a), e = SIMD3<Double>(b) - p, f = SIMD3<Double>(c) - p, side = simd_cross(direction, f), scale = simd_dot(e, side)
         guard scale > 1e-12 else { return nil }
