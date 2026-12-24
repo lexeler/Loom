@@ -5,7 +5,9 @@ import LoomSIMD
 
 extension LoomPhysicsSimulation {
     func body(named id: String) -> Int? {
-        bodies.firstIndex { $0.element.style.id == id }
+        let all = bodies
+        for i in all.indices where all[i].element.style.id == id { return i }
+        return nil
     }
 
     static let everyWorld: Set<String> = ["p2d.gravity", "p2d.shake", "p2d.wake", "p2d.reset"]
