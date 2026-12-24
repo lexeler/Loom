@@ -348,7 +348,7 @@ python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --deskto
 
 ## Spelling
 
-On Linux and Windows a `TextField` with several lines puts red dots under misspelled words, by the rules of LoomUI's text editor. The word that you type gets its dots when the caret leaves it. The menu of a marked word offers up to eight corrections, Ignore Spelling and Learn Spelling. The corrections are found in the background, and the menu appears when they are ready. A correction is one undo step. Learned words are kept in `LoomDesktop/spelling.txt` in the data folder of the user, ignored ones until the program ends. Only the words around an edit are checked again, and a long pasted text is checked over several frames.
+On Linux and Windows a `TextField` with several lines puts red dots under misspelled words, by the rules of LoomUI's text editor. The word that you type gets its dots when the caret leaves it. The menu of a marked word offers up to eight corrections, Ignore Spelling and Learn Spelling. The corrections are found in the background, and the menu appears when they are ready. A correction is one undo step. Learned words are kept in `LoomDesktop/spelling.txt` in the data folder of the user, ignored ones until the program ends. Only the words around an edit are checked again, and only the lines that can be seen: the others wait until they are scrolled into view.
 
 `--spell` checks a text without a window and prints every misspelled word with its corrections. The exit status is 1 if it found one, and 2 without a dictionary that it can read:
 
