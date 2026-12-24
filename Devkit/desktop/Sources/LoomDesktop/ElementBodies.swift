@@ -5,13 +5,18 @@ import LoomCore
 struct BodyPlacement {
     let shift: CGPoint
     let turn: Affine
+    private let whole: Affine?
+
+    init(pose: Affine) { (shift, turn, whole) = (.zero, Affine(), pose) }
 
     init(shift: CGPoint, cos: Double, sin: Double) {
         self.shift = shift
         turn = Affine(a: cos, b: sin, c: -sin, d: cos)
+        whole = nil
     }
 
     func pose(_ look: Turn, _ frame: CGRect) -> Affine {
+        if let whole { return whole }
         var own = look
         (own.x, own.y, own.angle) = (0, 0, 0)
         let x = Double(frame.midX), y = Double(frame.midY)

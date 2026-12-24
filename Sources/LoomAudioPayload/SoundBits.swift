@@ -1,61 +1,62 @@
 struct SoundBits {
     private let bytes: [UInt8]
-    private var next: Int
     private let end: Int
-    private var cache: UInt64 = 0
-    private var held = 0
-    private(set) var left: Int
+    private var position: Int
+
+    var left: Int { end &- position }
 
     init(_ bytes: [UInt8], _ range: Range<Int>) {
         self.bytes = bytes
-        next = range.lowerBound
-        end = range.upperBound
-        left = range.count * 8
+        end = range.upperBound * 8
+        position = range.lowerBound * 8
     }
 
-    mutating func peek(_ count: Int) -> Int {
-        if held < count { fill() }
-        return Int(truncatingIfNeeded: cache >> UInt64(64 - count))
+    @inline(__always)
+    var window: UInt64 {
+        let start = position &>> 3
+        guard left >= 64, start >= 0, start < bytes.count - 7 else { return lastWindow() }
+        let word = UInt64(bytes[start]) << 56
+            | UInt64(bytes[start &+ 1]) << 48
+            | UInt64(bytes[start &+ 2]) << 40
+            | UInt64(bytes[start &+ 3]) << 32
+            | UInt64(bytes[start &+ 4]) << 24
+            | UInt64(bytes[start &+ 5]) << 16
+            | UInt64(bytes[start &+ 6]) << 8
+            | UInt64(bytes[start &+ 7])
+        return word &<< UInt64(truncatingIfNeeded: position & 7)
     }
 
-    mutating func skip(_ count: Int) {
-        left -= count
-        if count <= held {
-            cache <<= UInt64(count)
-            held -= count
-            return
-        }
-        let missing = count - held, whole = missing / 8
-        (cache, held) = (0, 0)
-        next = whole < end - next ? next + whole : end
-        fill()
-        cache <<= UInt64(missing % 8)
-        held -= missing % 8
+    @inline(never)
+    private func lastWindow() -> UInt64 {
+        guard left > 0 else { return 0 }
+        let rest = bytes[(position / 8)..<min(position / 8 + 8, end / 8)]
+        return rest.reduce(0) { $0 << 8 | UInt64($1) } << UInt64(64 - rest.count * 8 + position % 8)
     }
 
+    @inline(__always)
+    func peek(_ count: Int) -> Int { Self.top(window, count) }
+
+    @inline(__always)
+    static func top(_ window: UInt64, _ count: Int) -> Int { Int(truncatingIfNeeded: (window &>> 1) &>> UInt64(truncatingIfNeeded: 63 &- count)) }
+
+    @inline(__always)
+    mutating func skip(_ count: Int) { position += count }
+
+    @inline(__always)
     mutating func read(_ count: Int) -> Int {
-        guard count > 0 else { return 0 }
         let value = peek(count)
         skip(count)
         return value
     }
 
+    @inline(__always)
     mutating func readSigned(_ count: Int) -> Int {
         let shift = Int.bitWidth - count
         return (read(count) << shift) >> shift
     }
 
+    @inline(__always)
     mutating func flag() -> Bool { read(1) == 1 }
 
     mutating func align() { skip(left & 7) }
-
-    private mutating func fill() {
-        while held <= 56 {
-            if next < end {
-                cache |= UInt64(bytes[next]) << UInt64(56 - held)
-                next += 1
-            }
-            held += 8
-        }
-    }
 }

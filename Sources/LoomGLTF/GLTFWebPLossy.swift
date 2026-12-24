@@ -63,6 +63,7 @@ private struct BoolReader {
 
 private struct Plane {
     var pixels: [UInt8]
+    private var lines = [Line](repeating: .zero, count: 8)
     let stride: Int
     let origin: Int
 
@@ -85,16 +86,19 @@ private struct Plane {
             let count = hasTop && hasLeft ? size * 2 : size
             level = UInt8((sum + count / 2) / count)
         }
-        for row in 0..<size {
-            let line = start + row * stride
-            let left = pixels[line - 1]
-            for index in 0..<size {
+        for column in Swift.stride(from: 0, to: size, by: 8) {
+            let top: SIMD8<UInt8> = self.row(start - stride + column)
+            let change = SIMD8<Int16>(truncatingIfNeeded: top) &- Int16(corner)
+            var line = start
+            for _ in 0..<size {
+                let left = pixels[line - 1]
                 switch mode {
-                case 0: pixels[line + index] = level
-                case 1: pixels[line + index] = UInt8(clamping: Int(left) + Int(pixels[start - stride + index]) - corner)
-                case 2: pixels[line + index] = pixels[start - stride + index]
-                default: pixels[line + index] = left
+                case 0: put(SIMD8(repeating: level), line + column)
+                case 1: put(Self.byte(change &+ Int16(left)), line + column)
+                case 2: put(top, line + column)
+                default: put(SIMD8(repeating: left), line + column)
                 }
+                line += stride
             }
         }
     }
@@ -173,22 +177,29 @@ private struct Plane {
     }
 
     mutating func filter(_ start: Int, across step: Int, along next: Int, count: Int, limit: Int, inner: Int, sharp: Int, isEdge: Bool) {
-        for first in Swift.stride(from: 0, to: count, by: 8) {
+        var first = 0
+        while first < count {
             let corner = start + first * next - 4 * step
-            let across = Block(row(corner), row(corner + stride), row(corner + 2 * stride), row(corner + 3 * stride),
-                               row(corner + 4 * stride), row(corner + 5 * stride), row(corner + 6 * stride), row(corner + 7 * stride))
-            var lines = step == 1 ? Self.turned(across) : across
-            guard Self.soften(&lines, limit: Int16(limit), inner: Int16(inner), sharp: Int16(sharp), isEdge: isEdge) else { continue }
-            if step == 1 { lines = Self.turned(lines) }
-            put(lines.0, corner)
-            put(lines.1, corner + stride)
-            put(lines.2, corner + 2 * stride)
-            put(lines.3, corner + 3 * stride)
-            put(lines.4, corner + 4 * stride)
-            put(lines.5, corner + 5 * stride)
-            put(lines.6, corner + 6 * stride)
-            put(lines.7, corner + 7 * stride)
+            load(corner)
+            let across = (lines[0], lines[1], lines[2], lines[3], lines[4], lines[5], lines[6], lines[7])
+            var changed = step == 1 ? Self.turned(across) : across
+            if Self.soften(&changed, limit: Int16(limit), inner: Int16(inner), sharp: Int16(sharp), isEdge: isEdge) {
+                if step == 1 { changed = Self.turned(changed) }
+                (lines[0], lines[1], lines[2], lines[3], lines[4], lines[5], lines[6], lines[7]) = changed
+                store(corner, step == 1 ? 0..<8 : isEdge ? 1..<7 : 2..<6)
+            }
+            first += 8
         }
+    }
+
+    @inline(never)
+    private mutating func load(_ corner: Int) {
+        for index in 0..<8 { lines[index] = row(corner &+ index &* stride) }
+    }
+
+    @inline(never)
+    private mutating func store(_ corner: Int, _ range: Range<Int>) {
+        for index in range { put(lines[index], corner &+ index &* stride) }
     }
 
     private typealias Line = SIMD8<Int16>
@@ -228,17 +239,28 @@ private struct Plane {
     }
 
     @inline(__always)
-    func row<Scalar: FixedWidthInteger & SIMDScalar>(_ start: Int) -> SIMD8<Scalar> {
+    private func row<Scalar: FixedWidthInteger & SIMDScalar>(_ start: Int) -> SIMD8<Scalar> {
         precondition(start >= 0 && start < pixels.count - 7)
+        let last = Scalar(truncatingIfNeeded: pixels[start &+ 7])
         @inline(__always)
         func value(_ index: Int) -> Scalar { Scalar(truncatingIfNeeded: pixels[start &+ index]) }
-        return SIMD8(value(0), value(1), value(2), value(3), value(4), value(5), value(6), value(7))
+        return SIMD8(value(0), value(1), value(2), value(3), value(4), value(5), value(6), last)
     }
 
     @inline(__always)
-    private mutating func put(_ line: Line, _ start: Int) {
+    private mutating func put<Scalar: FixedWidthInteger & SIMDScalar>(_ line: SIMD8<Scalar>, _ start: Int) {
         precondition(start >= 0 && start < pixels.count - 7)
-        for index in 0..<8 { pixels[start &+ index] = UInt8(truncatingIfNeeded: line[index]) }
+        let start = start & Int.max, bytes = SIMD8<UInt8>(truncatingIfNeeded: line)
+        @inline(__always)
+        func set(_ index: Int) { pixels[start &+ index] = bytes[index] }
+        set(7)
+        set(6)
+        set(5)
+        set(4)
+        set(3)
+        set(2)
+        set(1)
+        set(0)
     }
 
     @inline(__always)
@@ -583,77 +605,163 @@ struct GLTFWebPLossy {
 
     func image(opacity: [UInt8], maxDimension: Int) -> GLTFPNG.Image {
         let lastRow = (height - 1) / 2
-        var blues = [Int32](repeating: 0, count: columns * 16), reds = blues, sums = [Int32](repeating: 0, count: columns * 8 + 10)
+        var line = GLTFWebPLine(width: width, isOpaque: opacity.isEmpty)
         return GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { row, pixels, start in
             let near = blue.origin + row / 2 * blue.stride
             let far = blue.origin + min(lastRow, max(0, row / 2 + (row % 2 == 0 ? -1 : 1))) * blue.stride
-            Self.spread(blue, near, far, width: width, sums: &sums, to: &blues)
-            Self.spread(red, near, far, width: width, sums: &sums, to: &reds)
-            let line = luma.origin + row * luma.stride
-            for column in Swift.stride(from: 0, to: width, by: 8) {
-                let light = (luma.row(line + column) as Colors &* 19077) &>> 8
-                let blueness = Self.colors(blues, column), redness = Self.colors(reds, column)
-                let red = Self.channel(light &+ (redness &* 26149) &>> 8 &- 14234)
-                let green = Self.channel(light &- (blueness &* 6419) &>> 8 &- (redness &* 13320) &>> 8 &+ 8708)
-                let blue = Self.channel(light &+ (blueness &* 33050) &>> 8 &- 17685)
-                let packed = red | green &<< 8 | blue &<< 16
-                if width - column >= 8 {
-                    Self.put(packed, count: 8, to: &pixels, at: start + column * 4)
-                } else {
-                    Self.put(packed, count: width - column, to: &pixels, at: start + column * 4)
-                }
+            line.read(luma: luma.pixels, luma.origin + row * luma.stride)
+            line.read(blue: blue.pixels, red: red.pixels, near, far)
+            if !opacity.isEmpty { line.read(alpha: opacity, row * width) }
+            line.mix()
+            line.store(to: &pixels, at: start)
+        }
+    }
+}
+
+private struct GLTFWebPLine {
+    private typealias Lanes = SIMD8<UInt16>
+
+    private struct Chroma {
+        var level: [Lanes]
+        var base: [Lanes]
+        var sums: [Lanes]
+        var line: [Lanes]
+
+        init(blocks: Int) {
+            level = [Lanes](repeating: .zero, count: blocks)
+            (base, sums, line) = (level, level + [.zero], level + level)
+        }
+
+        @inline(never)
+        mutating func read(_ bytes: [UInt8], _ near: Int, _ far: Int) {
+            for block in level.indices {
+                let close: Lanes = GLTFWebPLine.row(bytes, near &+ block &* 8), distant: Lanes = GLTFWebPLine.row(bytes, far &+ block &* 8)
+                level[block] = close
+                base[block] = close &+ distant &* 3 &+ 8
+                sums[block] = close &* 3 &+ distant
             }
-            guard !opacity.isEmpty else { return }
-            for column in 0..<width {
-                let target = start + column * 4
-                GLTFWebP.store(UInt32(pixels[target]), UInt32(pixels[target + 1]), UInt32(pixels[target + 2]), UInt32(opacity[row * width + column]), &pixels, target)
+        }
+
+        @inline(never)
+        mutating func spread(last: Int) {
+            sums[(last + 1) / 8][(last + 1) % 8] = sums[last / 8][last % 8]
+            var before = sums[0][0]
+            for block in level.indices {
+                let sum = sums[block], after = sums[block + 1][0]
+                let left = Lanes(before, sum[0], sum[1], sum[2], sum[3], sum[4], sum[5], sum[6])
+                let right = Lanes(sum[1], sum[2], sum[3], sum[4], sum[5], sum[6], sum[7], after)
+                let even = (base[block] &+ left) &>> 3 &+ level[block], odd = (base[block] &+ right) &>> 3 &+ level[block]
+                line[block &* 2] = Lanes(even[0], odd[0], even[1], odd[1], even[2], odd[2], even[3], odd[3]) &>> 1
+                line[block &* 2 &+ 1] = Lanes(even[4], odd[4], even[5], odd[5], even[6], odd[6], even[7], odd[7]) &>> 1
+                before = sum[7]
             }
         }
     }
 
-    private typealias Colors = SIMD8<Int32>
+    private let width: Int
+    private var luma: [Lanes]
+    private var alpha: [Lanes]
+    private var blue: Chroma
+    private var red: Chroma
+    private var pairs: [Lanes]
 
-    @inline(__always)
-    private static func colors(_ line: [Int32], _ start: Int) -> Colors {
-        precondition(start >= 0 && start < line.count - 7)
-        return Colors(line[start], line[start &+ 1], line[start &+ 2], line[start &+ 3], line[start &+ 4], line[start &+ 5], line[start &+ 6], line[start &+ 7])
+    init(width: Int, isOpaque: Bool) {
+        self.width = width
+        luma = [Lanes](repeating: .zero, count: (width + 7) / 8)
+        alpha = isOpaque ? [] : luma
+        blue = Chroma(blocks: (width + 15) / 16)
+        red = blue
+        pairs = luma + luma
     }
 
-    @inline(__always)
-    private static func put(_ colors: Colors, count: Int, to pixels: inout [UInt8], at start: Int) {
-        precondition(start >= 0 && start <= pixels.count - count * 4)
-        for index in 0..<count {
-            let color = colors[index], target = start &+ index &* 4
-            pixels[target] = UInt8(truncatingIfNeeded: color)
-            pixels[target &+ 1] = UInt8(truncatingIfNeeded: color >> 8)
-            pixels[target &+ 2] = UInt8(truncatingIfNeeded: color >> 16)
-            pixels[target &+ 3] = 255
+    @inline(never)
+    mutating func read(luma bytes: [UInt8], _ start: Int) {
+        for block in luma.indices { luma[block] = Self.share(Self.row(bytes, start &+ block &* 8), 74, 133) }
+    }
+
+    @inline(never)
+    mutating func read(alpha bytes: [UInt8], _ start: Int) {
+        for block in 0..<(width / 8) { alpha[block] = Self.row(bytes, start &+ block &* 8) }
+        for column in (width / 8 * 8)..<width { alpha[column / 8][column % 8] = UInt16(bytes[start + column]) }
+    }
+
+    mutating func read(blue blueBytes: [UInt8], red redBytes: [UInt8], _ near: Int, _ far: Int) {
+        blue.read(blueBytes, near, far)
+        red.read(redBytes, near, far)
+        blue.spread(last: (width - 1) / 2)
+        red.spread(last: (width - 1) / 2)
+    }
+
+    @inline(never)
+    mutating func mix() {
+        let isOpaque = alpha.isEmpty
+        for block in luma.indices {
+            let light = luma[block], blues = blue.line[block], reds = red.line[block]
+            var red = Self.channel(light &+ Self.share(reds, 102, 37) &- 14234)
+            var green = Self.channel(light &- Self.share(blues, 25, 19) &- Self.share(reds, 52, 8) &+ 8708)
+            var blue = Self.channel(light &+ Self.share(blues, 129, 26) &- 17685)
+            var opacity = Lanes(repeating: 127)
+            if !isOpaque {
+                let cover = alpha[block]
+                (red, green, blue, opacity) = (Self.covered(red, cover), Self.covered(green, cover), Self.covered(blue, cover), cover &+ 128)
+            }
+            let warm = red & 255 | green &<< 8, cold = blue & 255 | opacity &<< 8
+            pairs[block &* 2] = Lanes(warm[0], cold[0], warm[1], cold[1], warm[2], cold[2], warm[3], cold[3]) ^ 0x8080
+            pairs[block &* 2 &+ 1] = Lanes(warm[4], cold[4], warm[5], cold[5], warm[6], cold[6], warm[7], cold[7]) ^ 0x8080
         }
     }
 
-    private static func spread(_ plane: Plane, _ near: Int, _ far: Int, width: Int, sums: inout [Int32], to line: inout [Int32]) {
-        let last = (width - 1) / 2
-        for first in stride(from: 0, through: last, by: 8) {
-            put((plane.row(near + first) as Colors) &* 3 &+ plane.row(far + first), to: &sums, at: first + 1, step: 1)
-        }
-        sums[0] = sums[1]
-        sums[last + 2] = sums[last + 1]
-        for first in stride(from: 0, through: last, by: 8) {
-            let level: Colors = plane.row(near + first), base = level &+ (plane.row(far + first) as Colors) &* 3 &+ 8
-            put(((base &+ colors(sums, first)) &>> 3 &+ level) &>> 1, to: &line, at: first * 2, step: 2)
-            put(((base &+ colors(sums, first + 2)) &>> 3 &+ level) &>> 1, to: &line, at: first * 2 + 1, step: 2)
+    @inline(never)
+    func store(to pixels: inout [UInt8], at start: Int) {
+        for index in 0..<(width / 4) { Self.put(pairs[index], to: &pixels, at: start &+ index &* 16) }
+        for index in (width / 4 * 8)..<(width * 2) {
+            let pair = pairs[index / 8][index % 8]
+            pixels[start + index * 2] = UInt8(truncatingIfNeeded: pair)
+            pixels[start + index * 2 + 1] = UInt8(truncatingIfNeeded: pair >> 8)
         }
     }
 
     @inline(__always)
-    private static func put(_ colors: Colors, to line: inout [Int32], at start: Int, step: Int) {
-        precondition(start >= 0 && start < line.count - 7 * step)
-        for index in 0..<8 { line[start &+ index &* step] = colors[index] }
+    private static func share(_ value: Lanes, _ whole: UInt16, _ rest: UInt16) -> Lanes { value &* whole &+ (value &* rest) &>> 8 }
+
+    @inline(__always)
+    private static func channel(_ value: Lanes) -> Lanes {
+        let level = SIMD8<Int16>(truncatingIfNeeded: value &- 8192) &>> 6
+        let over = 127 &- level, low = level &+ (over & (over &>> 15)), under = low &+ 128
+        return Lanes(truncatingIfNeeded: low &- (under & (under &>> 15)))
     }
 
     @inline(__always)
-    private static func channel(_ value: Colors) -> Colors {
-        let level = value &>> 6, over = 255 &- level, low = level &+ (over & (over &>> 31))
-        return low & ~(low &>> 31)
+    private static func covered(_ color: Lanes, _ cover: Lanes) -> Lanes {
+        let whole = (color &+ 128) &* cover &+ 127
+        return (whole &+ 1 &+ whole &>> 8) &>> 8 &+ 128
+    }
+
+    @inline(__always)
+    private static func row(_ bytes: [UInt8], _ start: Int) -> Lanes {
+        precondition(start >= 0 && start < bytes.count - 7)
+        let last = UInt16(bytes[start &+ 7])
+        @inline(__always)
+        func value(_ index: Int) -> UInt16 { UInt16(bytes[start &+ index]) }
+        return Lanes(value(0), value(1), value(2), value(3), value(4), value(5), value(6), last)
+    }
+
+    @inline(__always)
+    private static func put(_ pairs: Lanes, to bytes: inout [UInt8], at start: Int) {
+        precondition(start >= 0 && start < bytes.count - 15)
+        let start = start & Int.max
+        @inline(__always)
+        func set(_ index: Int) {
+            bytes[start &+ index &* 2 &+ 1] = UInt8(truncatingIfNeeded: pairs[index] &>> 8)
+            bytes[start &+ index &* 2] = UInt8(truncatingIfNeeded: pairs[index])
+        }
+        set(7)
+        set(6)
+        set(5)
+        set(4)
+        set(3)
+        set(2)
+        set(1)
+        set(0)
     }
 }

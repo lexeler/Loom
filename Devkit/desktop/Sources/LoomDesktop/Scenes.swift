@@ -94,6 +94,7 @@ final class Scenes {
     private static let terrainPatience = 20.0
 
     private unowned let screen: Screen
+    let panels: ScenePanels?
     private var shown: [Shown] = []
     var pendingLayout = false
     private var press: (scene: Shown, point: CGPoint)?
@@ -108,6 +109,7 @@ final class Scenes {
 
     init(_ screen: Screen) {
         self.screen = screen
+        panels = SceneDriver3D.holdsPanels(screen.document) ? ScenePanels(screen) : nil
         materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
         gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
@@ -158,6 +160,7 @@ final class Scenes {
         for (index, element) in found.enumerated() {
             shown[index].driver.sync(element, primary: index == 0 && drivesClock)
         }
+        panels?.hold(shown.first?.driver, of: found.first)
     }
 
     func paint(_ element: Element, _ canvas: Canvas, _ bounds: CGRect, _ radii: Radii, turn: Int, visible: Area) {
@@ -166,6 +169,7 @@ final class Scenes {
         let magnitude = canvas.t.magnitude * canvas.scale, width = Double(bounds.width) * magnitude, height = Double(bounds.height) * magnitude
         guard width >= 1, height >= 1, width.isFinite, height.isFinite else { return }
         let fit = min(1, Self.longestSide / max(width, height))
+        panels?.paint(in: scene.driver, backing: canvas.scale)
         if GlassHost.capturing { scene.driver.finishTerrain(within: Self.terrainPatience) }
         if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size) {
             let image = scene.image ?? loom_image_create()
@@ -180,6 +184,7 @@ final class Scenes {
         for scene in shown {
             guard scene.turn == turn else {
                 scene.release()
+                panels?.release(from: scene.driver)
                 continue
             }
             guard scene.driver.wantsClock else {
@@ -201,7 +206,7 @@ final class Scenes {
     }
 
     private func target(at point: CGPoint) -> (scene: Shown, local: CGPoint)? {
-        guard let (element, local) = screen.hit(point, { $0.kind == .scene3D || Screen.interactive($0) || $0.style.physics != .null }),
+        guard let (element, local) = screen.hit(point, { $0.kind == .scene3D || (Screen.interactive($0) || $0.style.physics != .null) && panels?.letsPointerThrough($0) != true }),
               let scene = shown.first(where: { $0.element === element }) else { return nil }
         return (scene, local)
     }

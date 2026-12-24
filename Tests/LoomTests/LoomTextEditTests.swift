@@ -37,6 +37,38 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(words.word(from: 3, forward: true), 7)
     }
 
+    private let letters = ["a", "👨‍👩‍👧", "🇩🇪", "🇫🇷", "\r\n", "\u{1100}\u{1161}\u{11A8}", "e\u{301}", "ש", "😀"]
+
+    func testEveryOffsetInALetterCountsTheLettersBeforeIt() {
+        let edit = LoomTextEdit(letters.joined())
+        var start = 0
+        for (index, letter) in letters.enumerated() {
+            let end = start + letter.utf16.count
+            for offset in start..<end {
+                XCTAssertEqual(edit.characters(before: offset), index, "\(letter) \(offset)")
+                XCTAssertEqual(edit.character(at: offset), start, "\(letter) \(offset)")
+            }
+            start = end
+        }
+        XCTAssertEqual([start, start + 5].map(edit.characters(before:)), [letters.count, letters.count])
+        XCTAssertEqual([start, start + 5].map(edit.character(at:)), [start, start])
+    }
+
+    func testStepsFromEveryOffsetEndBetweenLetters() {
+        let edit = LoomTextEdit(letters.joined())
+        var start = 0, previous = 0
+        for letter in letters {
+            let end = start + letter.utf16.count
+            for offset in start..<end {
+                XCTAssertEqual(edit.after(offset), end, "\(letter) \(offset)")
+                XCTAssertEqual(edit.before(offset), edit.snapped(offset) == start ? previous : start, "\(letter) \(offset)")
+            }
+            (previous, start) = (start, end)
+        }
+        XCTAssertEqual([start, start + 5].map(edit.after), [start, start])
+        XCTAssertEqual([start, start + 5].map(edit.before), [previous, previous])
+    }
+
     func testWordMovementFromInsideACombiningCharacter() {
         var shortWord = LoomTextEdit("one \u{301}")
         shortWord.place(4)

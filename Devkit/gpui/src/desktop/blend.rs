@@ -19,6 +19,11 @@ pub const MIX: EffectShader = EffectShader {
     source: concat!(include_str!("blend.wgsl"), include_str!("mix.wgsl")),
     half_source: None,
 };
+
+pub fn prepare(window: &Window) {
+    window.prepare_effect_shader(SHADER, gpui::EffectEntryPoints::Draw { vertex: "blend_vert", fragment: "blend_frag" });
+}
+
 const MODES: u32 = 19;
 pub const MAX_STOPS: usize = 16;
 

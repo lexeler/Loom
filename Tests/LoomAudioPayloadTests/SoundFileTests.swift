@@ -79,37 +79,51 @@ final class SoundFileTests: XCTestCase {
     }
 
     func testRareLosslessPacketsAreRead() throws {
-        func file(_ depth: Int, _ packets: [[UInt8]], frames: Int, channels: Int = 1) -> Data {
-            let settings = [depth, 40, 10, 14, channels].flatMap { SoundBuilder.number($0, 1) }
-            let cookie = [SoundBuilder.number(4), [0], settings, SoundBuilder.number(255, 2), SoundBuilder.number(0, 8), SoundBuilder.number(44100)].flatMap { $0 }
-            return SoundBuilder.coreAudio("alac", cookie: cookie, packets: packets, frames: frames, channels: channels)
-        }
-        func packet(_ residuals: [[Int]], width: Int, mix: (shift: Int, weight: Int) = (0, 0), mode: Int, weights: [Int]) -> [UInt8] {
-            SoundBuilder.packet { bits in
-                let isPartial = residuals[0].count < 4
-                for (value, size) in [(residuals.count - 1, 3), (0, 16), (isPartial ? 1 : 0, 1), (0, 3)] { bits.write(value, size) }
-                if isPartial { bits.write(residuals[0].count, 32) }
-                bits.write(mix.shift, 8)
-                bits.write(mix.weight, 8)
-                for _ in residuals {
-                    for (value, size) in [(mode, 4), (4, 4), (4, 3), (weights.count, 5)] { bits.write(value, size) }
-                    for weight in weights { bits.write(weight, 16) }
+        func values(_ data: Data) throws -> [Float] { try decode(data).samples.map { $0 * 32768 } }
+        XCTAssertEqual(try values(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[50, -30, 20, -45]], width: 16, mode: 15, weights: [])], frames: 4)), [50, 20, 40, -5])
+        XCTAssertEqual(try values(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[50, -30, 20, -45]], width: 16, mode: 0, weights: [Int](repeating: 0, count: 31))], frames: 4)), [50, 20, 40, -5])
+        XCTAssertEqual(try values(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[50, 30, 20, 45]], width: 16, mode: 0, weights: [16, 0])], frames: 4)), [50, 80, 100, 145])
+        XCTAssertEqual(try values(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[90, -60, 40]], width: 16, mode: 0, weights: [])], frames: 3)), [90, -60, 40])
+        XCTAssertEqual(try values(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[100, 200, -300, 400], [40, -80, 60, 20]], width: 17, mix: (2, 1), mode: 0, weights: [])], frames: 4, channels: 2)),
+                       [130, 140, -255, 415, 90, 220, -315, 395])
+        XCTAssertEqual(try values(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[100, 200, -300, 400], [40, -80, 60, 20]], width: 17, mix: (1, -1), mode: 0, weights: [])], frames: 4, channels: 2)).prefix(4), [160, 80, -210, 430])
+        XCTAssertThrowsError(try decode(SoundBuilder.lossless(16, [SoundBuilder.losslessPacket([[90, -60, 40]], width: 16, mode: 0, weights: [])], frames: 3, channels: 2)))
+    }
+
+    func testLosslessPredictionFollowsThePlainFormula() throws {
+        func restored(_ residuals: [Int], _ start: [Int], shift: Int, width: Int) -> [Int] {
+            var weights = start, values: [Int] = []
+            for (frame, residual) in residuals.enumerated() {
+                let recent = Array(values.suffix(weights.count + 1).reversed()), sign = residual.signum()
+                var error = residual, sum = residual + (values.last ?? 0)
+                if frame > weights.count {
+                    let base = recent[weights.count]
+                    sum = residual + base + Int(Int32(truncatingIfNeeded: weights.indices.reduce(1 << (shift - 1)) { $0 + weights[$1] * (recent[$1] - base) })) >> shift
+                    for index in weights.indices.reversed() where error * sign > 0 {
+                        let difference = base - recent[index], step = difference.signum() * sign
+                        weights[index] -= step
+                        error -= (weights.count - index) * ((step * difference) >> shift)
+                    }
                 }
-                for value in residuals.flatMap({ $0 }) {
-                    bits.write(511, 9)
-                    bits.write(value < 0 ? -2 * value - 1 : 2 * value, width)
+                values.append((sum << (64 - width)) >> (64 - width))
+            }
+            return values
+        }
+        var state: UInt32 = 77
+        func random(_ size: Int) -> Int {
+            state = state &* 1_664_525 &+ 1_013_904_223
+            return Int(state >> 8) % (2 * size + 1) - size
+        }
+        for (depth, size) in [(16, 900), (24, 20_000), (32, 20_000)] {
+            for count in [1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 30] {
+                for shift in [5, 9] {
+                    let weights = (0..<count).map { _ in random(30) }, residuals = (0..<400).map { $0 % 4 == 3 ? random(6) : random(size) }
+                    let packet = SoundBuilder.losslessPacket([residuals], width: depth, mode: 0, shift: shift, weights: weights)
+                    let expected = restored(residuals, weights, shift: shift, width: depth).map { Float($0) / Float(1 << (depth - 1)) }
+                    XCTAssertEqual(try decode(SoundBuilder.lossless(depth, [packet], frames: 400, length: 400)).samples, expected, "\(depth) \(count) \(shift)")
                 }
             }
         }
-        func values(_ data: Data) throws -> [Float] { try decode(data).samples.map { $0 * 32768 } }
-        XCTAssertEqual(try values(file(16, [packet([[50, -30, 20, -45]], width: 16, mode: 15, weights: [])], frames: 4)), [50, 20, 40, -5])
-        XCTAssertEqual(try values(file(16, [packet([[50, -30, 20, -45]], width: 16, mode: 0, weights: [Int](repeating: 0, count: 31))], frames: 4)), [50, 20, 40, -5])
-        XCTAssertEqual(try values(file(16, [packet([[50, 30, 20, 45]], width: 16, mode: 0, weights: [16, 0])], frames: 4)), [50, 80, 100, 145])
-        XCTAssertEqual(try values(file(16, [packet([[90, -60, 40]], width: 16, mode: 0, weights: [])], frames: 3)), [90, -60, 40])
-        XCTAssertEqual(try values(file(16, [packet([[100, 200, -300, 400], [40, -80, 60, 20]], width: 17, mix: (2, 1), mode: 0, weights: [])], frames: 4, channels: 2)),
-                       [130, 140, -255, 415, 90, 220, -315, 395])
-        XCTAssertEqual(try values(file(16, [packet([[100, 200, -300, 400], [40, -80, 60, 20]], width: 17, mix: (1, -1), mode: 0, weights: [])], frames: 4, channels: 2)).prefix(4), [160, 80, -210, 430])
-        XCTAssertThrowsError(try decode(file(16, [packet([[90, -60, 40]], width: 16, mode: 0, weights: [])], frames: 3, channels: 2)))
     }
 
     func testEncodedSoundsMatchTheReferenceDecoder() throws {
@@ -128,6 +142,77 @@ final class SoundFileTests: XCTestCase {
         assertClose(try sound(1, [quiet, quiet]).samples, tone([36: 0.25], frames: 2))
         let pulsed = mono { $0.channel(gain: 188, lines: [8: 1], pulses: [(0, 3), (5, 2)]) }
         assertClose(try sound(1, [pulsed, pulsed]).samples, tone([8: pow(4, 4.0 / 3) / 8, 13: -pow(2, 4.0 / 3) / 8], frames: 2))
+        let halves = try [[(0, 3)], [(0, 3), (5, 2)]].map { pulses in
+            let half = mono { bits in
+                bits.channel(gain: 188, lines: [8: 1], pulses: pulses, sections: [(1, 3), (0, 7)]) { $0.write(0, 3) }
+            }
+            return try sound(1, [half, half]).samples
+        }
+        XCTAssertEqual(halves[0], halves[1])
+    }
+
+    func testEveryCodebookGivesTheLinesOfTheStandard() throws {
+        let cases: [(book: Int, codes: [(Int, Int)], lines: [Int: Double])] = [
+            (1, [(16, 5)], [8: 1]), (2, [(2, 4)], [8: 1]), (2, [(6, 5)], [8: -1]), (3, [(24, 5), (1, 2)], [8: 1, 9: -1]), (4, [(1, 4), (5, 3)], [9: -1, 10: 1, 11: -1]),
+            (5, [(8, 4), (10, 4)], [8: -1, 11: 1]), (6, [(5, 4), (2, 4)], [8: 1, 9: 1, 11: -1]), (7, [(12, 4), (2, 2), (5, 3), (1, 1)], [8: -1, 9: 1, 11: -1]),
+            (8, [(2, 4), (1, 2), (3, 4), (0, 1)], [8: 2, 9: -1, 10: 1]), (9, [(52, 6), (3, 2), (0, 1)], [8: -2, 9: -1]), (10, [(1, 4), (2, 2), (8, 5), (1, 1)], [8: -1, 9: 2, 11: -1]),
+            (11, [(4, 5), (1, 2), (0, 1), (5, 4), (6, 3), (36, 6), (5, 5), (1, 1)], [8: 21, 9: -100, 10: -1]), (11, [(4, 5), (2, 2), (510, 9), (4095, 12), (0, 1), (0, 4), (0, 4)], [8: -8191, 9: 16])
+        ]
+        for (book, codes, lines) in cases {
+            let gain = book == 11 ? 132 : 192, scale = pow(2, Double(gain - 200) / 4)
+            let packet = mono { bits in
+                bits.channel(gain: gain, sections: [(0, 2), (book, 1), (0, 7)], codes: codes) { $0.write(0, 1) }
+            }
+            assertClose(try sound(1, [packet, packet]).samples, tone(lines.mapValues { ($0 < 0 ? -1 : 1) * pow(abs($0), 4 / 3) * scale }, frames: 2), 6e-6)
+        }
+    }
+
+    func testNoiseShapingFiltersTheLinesInBothDirections() throws {
+        let first = sin(Double.pi / 2 / 3.5), second = sin(-Double.pi / 4.5), weights = [first + second * first, second]
+        for isReversed in [false, true] {
+            let filter = [(1, 2), (0, 1), (47, 6), (2, 5), (isReversed ? 1 : 0, 1), (0, 1), (1, 3), (6, 3)]
+            let packet = mono { $0.channel(gain: 188, lines: [8: 1, 20: -1, 28: 1], filters: filter) }
+            var lines = [8: 0.125, 20: -0.125, 28: 0.125]
+            for line in isReversed ? Array((8..<40).reversed()) : Array(8..<40) {
+                for (index, weight) in weights.enumerated() {
+                    let last = isReversed ? line + index + 1 : line - index - 1
+                    if (8..<40).contains(last) { lines[line, default: 0] -= weight * (lines[last] ?? 0) }
+                }
+            }
+            assertClose(try sound(1, [packet, packet]).samples, tone(lines, frames: 2))
+        }
+    }
+
+    func testWindowsOfAllLengthsJoinWithoutGaps() throws {
+        func sine(_ size: Int, _ index: Int) -> Double { index < 0 ? 0 : index < size ? sin(Double.pi / Double(2 * size) * (Double(index) + 0.5)) : 1 }
+        func wave(_ size: Int, _ index: Int, _ line: Double) -> Double { cos(Double.pi / Double(size) * (Double(index) + Double(size + 1) / 2) * (line + 0.5)) }
+        let sequences = [0, 1, 2, 3, 0]
+        var expected = [Double](repeating: 0, count: 6 * 1024)
+        for (frame, sequence) in sequences.enumerated() {
+            for index in 0..<2048 where sequence != 2 {
+                let rise = sequence == 3 ? sine(128, index - 448) : sine(1024, index), fall = sequence == 1 ? sine(128, 1599 - index) : sine(1024, 2047 - index)
+                expected[frame * 1024 + index] += 0.25 * (index < 1024 ? rise : fall) * wave(1024, index, 8)
+            }
+            for index in 0..<2048 where sequence == 2 {
+                expected[frame * 1024 + 448 + index / 256 * 128 + index % 256] += 2 * sine(128, min(index % 256, 255 - index % 256)) * wave(128, index % 256, 4)
+            }
+        }
+        let packets = sequences.map { sequence in
+            mono { bits in
+                for (value, width) in [(192, 8), (0, 1), (sequence, 2), (0, 1), sequence == 2 ? (2, 4) : (3, 6), sequence == 2 ? (127, 7) : (0, 1), (1, 4), sequence == 2 ? (2, 3) : (3, 5)] { bits.write(value, width) }
+                bits.write(0, sequence == 2 ? 2 : 3)
+                bits.write(0, 3)
+                for index in 0..<(sequence == 2 ? 16 : 3) { (sequence == 2 ? index > 7 : index == 2) ? bits.write(16, 5) : bits.write(0, 1) }
+            }
+        }
+        assertClose(try sound(1, packets).samples, expected.prefix(5120).map { Float($0) })
+    }
+
+    func testLoudSamplesAreCutAtFour() throws {
+        let packet = mono { $0.channel(gain: 212, lines: [8: 1, 20: -1]) }, samples = try sound(1, [packet, packet]).samples
+        XCTAssertEqual(samples.max(), 4)
+        XCTAssertEqual(samples.min(), -4)
+        assertClose(samples, tone([8: 8, 20: -8], frames: 2).map { min(max($0, -4), 4) }, 1e-5)
     }
 
     func testShortWindowsFollowTheFormulaOfTheStandard() throws {

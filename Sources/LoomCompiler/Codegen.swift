@@ -675,7 +675,8 @@ struct Codegen {
         if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
         let snapsPixels = nodes.contains { $0.props.contains { $0.key == .pixelSnap } }
-        root = removeUnreachableNodes(from: root)
+        let reachable = removeUnreachableNodes(from: root)
+        root = reachable.root
         if dynamicTextureSource || !textureSourceIDs.isEmpty {
             let indices = nodes.indices.filter { index in
                 nodes[index].props.contains { prop in
@@ -689,6 +690,7 @@ struct Codegen {
         }
         if snapsPixels { meta["pixelSnap"] = .bool(true) }
         if focusSlot != nil { state.append(StateSlot(name: Codegen.focusedFieldSlotName, initial: Codegen.noFocusedField)) }
+        nodes += reachable.names
         return Document(title: file.title, state: state, exprs: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 

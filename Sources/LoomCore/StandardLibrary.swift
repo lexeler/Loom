@@ -258,7 +258,7 @@ extension VM {
             let fieldLimit = 256
             if args.count == 2, case let .record(base) = first, case let .record(patch) = second,
                base.count <= fieldLimit {
-                if base.shape === patch.shape { return admitted(second) }
+                if base.shape.hasSameKeys(as: patch.shape) { return admitted(second) }
                 if patch.count == 1, let index = base.shape.index(of: patch.shape.keys[0]) {
                     var values = base.values
                     values[index] = patch.values[0]
@@ -278,19 +278,23 @@ extension VM {
                     }
                 }
             }
-            var merged: [String: Value] = [:]
+            var keys: [String] = []
+            var values: [Value] = []
+            var room = 0
+            for case let .record(r) in args { room += r.count }
+            keys.reserveCapacity(min(room, fieldLimit))
+            values.reserveCapacity(min(room, fieldLimit))
             for arg in args {
                 switch arg {
                 case .null: continue
                 case let .record(r):
-                    for (k, v) in r {
-                        guard merged[k] != nil || merged.count < fieldLimit else { return .null }
-                        merged[k] = v
-                    }
+                    guard r.count <= fieldLimit else { return .null }
+                    r.merge(into: &keys, &values)
+                    guard keys.count <= fieldLimit else { return .null }
                 default: return .null
                 }
             }
-            return admitted(.record(merged))
+            return admitted(.record(LoomRecord(shape: LoomShape.of(sorted: keys), values: values)))
         case .sha256, .uuid:
             guard let text = first.asString, text.utf8.count <= stringLimit else { return .null }
             var digest = sha256(text)

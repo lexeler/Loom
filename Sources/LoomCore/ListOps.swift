@@ -905,7 +905,7 @@ public enum LoomListMerge {
     private static func sameElementShape(_ a: Value, _ b: Value) -> Bool {
         switch (a, b) {
         case let (.record(ra), .record(rb)):
-            return ra.shape === rb.shape
+            return ra.shape.hasSameKeys(as: rb.shape)
         case (.record, _), (_, .record):
             return false
         default:
@@ -1248,7 +1248,7 @@ enum LoomOffMainListDiffer {
             return LazyEdit.same(old, new) ? .unchanged : .full(new)
         }
         if oldRec.sameStorage(as: newRec) { return .unchanged }
-        guard oldRec.shape === newRec.shape else { return .full(new) }
+        guard oldRec.shape.hasSameKeys(as: newRec.shape) else { return .full(new) }
 
         var fieldPatches: [(field: String, value: Value)] = []
         var listOps: [(field: String?, ops: [LoomListOp])] = []

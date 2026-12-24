@@ -53,6 +53,10 @@ struct SoundTrack {
         let longest = min(limits.maxFrames(sampleRate: rate), max(0, limits.maxPayloadBytes - LoomAudioPayload.headerSize) / 4 / channels)
         guard skipped <= longest else { throw LoomAudioPayloadError.limitExceeded }
         var planes = [[Float]](repeating: [], count: channels), unheard = skipped
+        func reserve(_ frameLength: Int) {
+            let room = min(packets.count * frameLength, min(longest, end - skipped) + frameLength)
+            for index in planes.indices { planes[index].reserveCapacity(index == 0 ? room * channels : room) }
+        }
         func collect(_ packet: (inout [[Float]]) throws -> Void) throws -> Bool {
             try packet(&planes)
             let silent = min(unheard, planes[0].count)
@@ -64,23 +68,29 @@ struct SoundTrack {
         }
         switch codec {
         case .aac(let configuration):
+            reserve(AACDecoder.frameLength)
             var decoder = AACDecoder(configuration)
             for packet in packets {
                 var bits = SoundBits(bytes, packet)
                 if try collect({ try decoder.decode(&bits, into: &$0) }) { break }
             }
         case .alac(var decoder):
+            reserve(decoder.frameLength)
             for packet in packets where try collect({ try decoder.decode(bytes, packet, into: &$0) }) { break }
         }
         let frames = min(planes[0].count, end - skipped)
         guard frames > 0 else { throw LoomAudioPayloadError.badFormat }
-        var samples: [Float] = []
-        samples.reserveCapacity(frames * channels)
-        for index in planes.indices {
-            guard planes[index][..<frames].allSatisfy(\.isFinite) else { throw LoomAudioPayloadError.badSamples }
-            samples += planes[index][..<frames].lazy.map { min(max($0, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude) }
-            planes[index] = []
+        var samples = planes[0]
+        planes[0] = []
+        samples.removeLast(samples.count - frames)
+        for plane in planes.dropFirst() { samples += plane[..<frames] }
+        var peakBits: UInt32 = 0
+        for index in 0..<samples.count {
+            let sample = samples[index]
+            peakBits = max(peakBits, sample.bitPattern & 0x7fff_ffff)
+            samples[index] = min(max(sample, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude)
         }
+        guard peakBits < Float.infinity.bitPattern else { throw LoomAudioPayloadError.badSamples }
         return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
     }
 }

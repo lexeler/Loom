@@ -57,19 +57,28 @@ final class PressFeedbackTests: XCTestCase {
         return fades
     }
 
-    func testTogglesAndSlidersDoNotAnswerAPress() throws {
+    func testControlsThatShowAPressThemselvesDoNotAnswerIt() throws {
         let views = try views("""
         state on = false
         state level = 0.5
+        state tab = 0
+        state days = [1704067200.0, 1704153600.0]
+        state series = [["id": "a", "name": "A", "values": [1.0, 5.0]]]
+        state range = [0.0, 1.0]
+        state visible = ["a"]
         VStack {
             Toggle(on).id("toggle")
             Slider(level).id("slider")
             StepSlider(value: level, steps: ["a", "b"]).id("step slider")
+            Segments(titles: ["A", "B"], binding: $tab).id("segments")
+            Chart(type: .line, series: series, x: days, range: $range, visible: $visible).id("chart")
+            ChartPreview(type: .line, series: series, x: days, range: $range, visible: $visible).id("preview")
+            ChartLegend(series: series, visible: $visible).id("legend")
             Button("Send") {}.id("button")
             Rect().onTap {}.id("rect")
         }
         """)
-        XCTAssertEqual(views.filter { LoomPressFeedback.applies(to: $0.value) }.keys.sorted(), ["button", "rect", "step slider"])
+        XCTAssertEqual(views.filter { LoomPressFeedback.applies(to: $0.value) }.keys.sorted(), ["button", "rect"])
     }
 
     func testAPressOrHoverColourRedrawsTheBackground() throws {
@@ -165,6 +174,25 @@ final class PressFeedbackTests: XCTestCase {
         XCTAssertEqual([release.from, release.to], [0.9, 1])
         XCTAssertNil(LoomPressScale(0.9, pressed: true, isDown: true))
         XCTAssertNil(LoomPressScale(0.9, pressed: false, isDown: false))
+    }
+
+    func testAPressCanGoOnFromTheScaleItFindsAndCanBeStill() throws {
+        func ends(_ pressed: Bool, current: CGFloat?, still: Bool) throws -> [CGFloat] {
+            let change = try XCTUnwrap(LoomPressScale(0.9, pressed: pressed, isDown: !pressed, current: current, still: still))
+            return [change.from, change.to]
+        }
+        XCTAssertEqual(try ends(true, current: 0.95, still: false), [0.95, 0.9])
+        XCTAssertEqual(try ends(true, current: nil, still: false), [1, 0.9])
+        XCTAssertEqual(try ends(false, current: 0.95, still: false), [0.9, 1])
+        XCTAssertEqual(try ends(true, current: 0.95, still: true), [0.9, 0.9])
+        XCTAssertEqual(try ends(false, current: 0.95, still: true), [1, 1])
+    }
+
+    func testTheGlassPressUsesTheSameSpring() {
+        let spring = GlassPressDispatchPolicy.spring
+        XCTAssertEqual([spring.mass, spring.stiffness, spring.damping], [5, 900, 88])
+        XCTAssertEqual(GlassPressDispatchPolicy.duration, LoomPressFeedback.springDuration)
+        XCTAssertEqual([true, false].map { LoomPressFeedback.fadeDuration(pressed: $0) }, [0.05, 0.2])
     }
 
     func testTheHostScalesAroundTheWholePixelNearItsCentre() throws {

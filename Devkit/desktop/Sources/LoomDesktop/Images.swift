@@ -65,6 +65,7 @@ final class Images {
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
     private var registryObserver: NSObjectProtocol?
     typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
+    private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
@@ -148,6 +149,11 @@ final class Images {
         return lookup(name) != nil || themePicture(name) != nil || packed(name) != nil || icon(name) != nil
     }
 
+    func isMissing(_ name: String) -> Bool {
+        if case .some(.none) = arts[name] { return true }
+        return false
+    }
+
     private func packed(_ name: String) -> LoomVector? {
         lookup(name) == nil ? iconSet?.vector(named: name) : nil
     }
@@ -157,6 +163,7 @@ final class Images {
     func wear(icons: LoomIconCatalog?, pictures: ((String) -> ThemePicture?)?) {
         for case let known? in themePictures.values { samples.discard(known.picture.id) }
         (iconSet, themed, themePictures, arts, grays) = (icons, pictures, [:], [:], GrayImages())
+        generation += 1
     }
 
     private func themePicture(_ name: String) -> Art? {

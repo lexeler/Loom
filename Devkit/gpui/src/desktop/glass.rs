@@ -307,6 +307,17 @@ pub fn is_allowed() -> bool {
     true
 }
 
+const PREPARED: [(u32, u32); 11] = [(1, 1), (4, 12), (2, 3), (3, 9), (2, 2), (3, 5), (4, 10), (4, 11), (4, 13), (7, 21), (7, 22)];
+
+pub fn prepare(window: &gpui::Window) {
+    for (shader, entry) in PREPARED {
+        if let Some((shader, points)) = crate::glass::program(shader, entry) {
+            window.prepare_effect_shader(shader, points);
+        }
+    }
+    super::blend::prepare(window);
+}
+
 pub fn set_window_effects(supported: bool) {
     WINDOW_EFFECTS.set(Some(supported));
 }
@@ -315,7 +326,7 @@ pub fn set_window_effects(supported: bool) {
 pub fn loom_glass_supported() -> bool {
     WINDOW_EFFECTS
         .get()
-        .unwrap_or(cfg!(not(target_os = "windows")) && is_allowed())
+        .unwrap_or(is_allowed())
 }
 
 #[derive_ReprC]
@@ -581,7 +592,7 @@ mod tests {
     fn a_window_without_effects_answers_that_glass_is_unsupported() {
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
-        assert_eq!(loom_glass_supported(), cfg!(not(target_os = "windows")));
+        assert!(loom_glass_supported());
         set_window_effects(false);
         assert!(!loom_glass_supported());
         set_window_effects(true);
@@ -699,7 +710,7 @@ mod tests {
     fn surface_recycle_clears_decoded_programs_image_cache_label_scratch_and_window_effects() {
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
-        set_window_effects(!cfg!(not(target_os = "windows")));
+        set_window_effects(false);
         assert!(loom_glass(sample_program(42, 9, 64).as_slice().into()));
         SCRATCH.with_borrow_mut(|scratch| {
             let _ = scratch.shared_family("IBM Plex Sans");
@@ -715,7 +726,7 @@ mod tests {
 
         assert_eq!(crate::glass::cached_totals(), (0, 0));
         assert_eq!(cached_program_totals(), (0, 0));
-        assert_eq!(loom_glass_supported(), cfg!(not(target_os = "windows")));
+        assert!(loom_glass_supported());
         SCRATCH.with_borrow(|scratch| {
             assert!(scratch.family.is_none());
             assert!(scratch.glyph_cache.is_empty());

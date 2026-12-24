@@ -91,6 +91,94 @@ final class RowReplayTests: XCTestCase {
         }
     }
 
+    private let shelf = """
+    state count = 0
+    state late = false
+    VStack(spacing: 4) {
+        Rect().fill("accent").frame(width: 10 + count, height: 12)
+        ScrollView {
+            VStack(spacing: 6) {
+                for i in range(20) key i {
+                    HStack(spacing: 6) {
+                        PICTURE
+                        Rect().fill("red").frame(width: 60, height: 20)
+                    }
+                    .padding(4).background("surface").cornerRadius(8)
+                }
+            }
+        }
+        .fillWidth().grow()
+    }
+    .fillWidth().fillHeight()
+    """
+
+    private func shelf(_ picture: String, steps: Int, scrolls: Bool = false, reuses: Bool = true, each: @escaping (Screen, Int) -> Void = { _, _ in }) throws -> (picture: Data, replayed: Int) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let leaf = """
+        <svg width="24" height="24" viewBox="0 0 24 24"><linearGradient id="g"><stop stop-color="#00aa44"/><stop offset="1" stop-color="#0044aa"/></linearGradient>\
+        <path d="M12 2C18 6 22 10 20 20C10 22 4 16 2 6L7 9Z" fill="url(#g)"/><path d="M3 21L21 3" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>
+        """
+        try Data(leaf.utf8).write(to: folder.appendingPathComponent("leaf.svg"))
+        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/sample.png"), to: folder.appendingPathComponent("late.png"))
+        try Data(#"{"late": {"file": "late.png"}}"#.utf8).write(to: folder.appendingPathComponent("icons.json"))
+        let page = folder.appendingPathComponent("page.loom"), size = CGSize(width: 160, height: 240)
+        try Data(shelf.replacingOccurrences(of: "PICTURE", with: picture).utf8).write(to: page)
+        let screen = try Screen(Options([page.path, "--icons", folder.path, "--size", "160,240"]))
+        var time = 0.0, earlier = 0
+        screen.painter.reusesRows = reuses
+        screen.clock.uptime = { time }
+        let picture = try self.picture(Film(size: size, scale: 2, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+            guard step < steps else { return false }
+            if step == 0 { earlier = screen.painter.replayed }
+            time = Double(step + 1) / 60
+            screen.change(0) { $0.set("count", .int(step)) }
+            if scrolls { screen.scroll(CGPoint(x: 80, y: 120), dx: 0, dy: step == 5 ? 4 : -7, precise: true) }
+            each(screen, step)
+            return true
+        }))
+        return (picture, screen.painter.replayed - earlier)
+    }
+
+    func testRowsWithAnIconAreCopiedLikeRowsWithoutOne() throws {
+        let plain = "Rect().frame(width: 24, height: 24)", still = try shelf(plain, steps: 6).replayed, scrolled = try shelf(plain, steps: 6, scrolls: true).replayed
+        XCTAssertGreaterThan(still, 0)
+        XCTAssertGreaterThan(scrolled, 0)
+        for (icon, copiesWhileScrolling) in [("leaf", false), ("nothing", true), ("avatar:Ann Lee", true)] {
+            let picture = "Image(\"\(icon)\").color(\"accent\").frame(width: 24, height: 24)"
+            for scrolls in [false, true] {
+                let painted = try shelf(picture, steps: 6, scrolls: scrolls, reuses: false), copied = try shelf(picture, steps: 6, scrolls: scrolls)
+                XCTAssertEqual(painted.replayed, 0)
+                XCTAssertEqual(copied.replayed, !scrolls ? still : copiesWhileScrolling ? scrolled : 0, "\(icon), scrolls: \(scrolls)")
+                XCTAssertEqual(copied.picture, painted.picture, "\(icon), scrolls: \(scrolls)")
+            }
+        }
+    }
+
+    func testAnIconGivesWayToAPictureThatArrivesLate() throws {
+        func shown(reuses: Bool, arrives: Bool) throws -> Data {
+            var isLoading = true
+            return try shelf("Image(late ? \"late\" : \"leaf\").frame(width: 24, height: 24).crossfade(0.1)", steps: 20, reuses: reuses) { screen, step in
+                switch step {
+                case 0:
+                    let state = screen.images.probe
+                    screen.images.probe = { isLoading ? (0, .zero) : state($0) }
+                case 3: screen.change(0) { $0.set("late", .bool(true)) }
+                case 8 where arrives:
+                    let limit = Date(timeIntervalSinceNow: 10)
+                    while screen.images.handles.values.contains(where: { loom_image_state($0) == 0 }), limit.timeIntervalSinceNow > 0 { Thread.sleep(forTimeInterval: 0.005) }
+                    isLoading = false
+                default: break
+                }
+            }.picture
+        }
+        let painted = try shown(reuses: false, arrives: true)
+        XCTAssertNotEqual(painted, try shown(reuses: false, arrives: false))
+        XCTAssertEqual(try shown(reuses: true, arrives: true), painted)
+    }
+
     func testARowWithAMatrixIsPaintedInEveryFrame() throws {
         for matrix in ["[1.1, 0, 0, 1.1, 8, 0]", "[1, 0.1, 0, 0.9, 0, 0]"] {
             let change = ".transform(matrix: \(matrix))"

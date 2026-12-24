@@ -434,6 +434,7 @@ public final class Scene3DModel {
     public internal(set) var animatingModels = false
     var modelEvents: [(name: String, id: String, clip: String, player: AnimationPlayer3D)] = []
     var hasCrossAttachments = false
+    var settlesPanels = false
     var hasPendingModels = false
     var hasRigs = false
     var wind = F3.zero
@@ -1014,7 +1015,13 @@ public final class Scene3DModel {
                         structural = true
                     }
                 }
-                if panel { continue }
+                if panel {
+                    if settlesPanels {
+                        c.dirty = []
+                        if c.style.hidden { c.touched = false }
+                    }
+                    continue
+                }
                 walk(c)
                 c.touched = false
                 c.dirty = []

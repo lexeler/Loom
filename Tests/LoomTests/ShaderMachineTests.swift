@@ -49,6 +49,218 @@ final class ShaderMachineTests: XCTestCase {
         XCTAssertEqual(out[3], 2)
     }
 
+    private func four(_ m: LoomShaderMachine, _ p: [SIMD2<Float>], _ points: SIMDMask<SIMD4<Int32>> = SIMDMask(repeating: true)) -> [SIMD4<Float>] {
+        m.set(.position, lanes: SIMD4(p[0].x, p[1].x, p[2].x, p[3].x), SIMD4(p[0].y, p[1].y, p[2].y, p[3].y))
+        let c = m.run(points)
+        return (0 ..< 4).map { SIMD4(c.x[$0], c.y[$0], c.z[$0], c.w[$0]) }
+    }
+
+    private func assertSame(_ a: Float, _ b: Float, _ message: String) {
+        XCTAssertTrue(a.bitPattern == b.bitPattern || a.isNaN && b.isNaN, "\(message): \(a) is not \(b)")
+    }
+
+    func testFourPointsThatTakeDifferentWaysMatchThePlainAlgorithm() throws {
+        let m = try machine("""
+        static float climb(float x) {
+            if (x > 5) { return 100; }
+            for (int i = 0; i < 8; i++) { if (i == int(x)) { return float(i) * 10; } }
+            return -1;
+        }
+        LOOM_FILL(s) {
+            float sum = 0;
+            int last = -1;
+            for (int i = 0; i < 40; i++) {
+                if (i % 3 == int(position.x) % 3) { continue; }
+                if (float(i) > position.y) { break; }
+                for (int k = 0; k < 4; k++) { if (k > i || sum > 60) { break; } sum += 1; }
+                last = i;
+            }
+            float list[4] = {1, 2, 3, 4};
+            list[int(position.x) - 1] = sum;
+            float2 turned = position;
+            turned.yx = turned;
+            float4 v = float4(list[0], list[1], list[2], list[3]);
+            if (position.y > 20 && position.x < 3) { v.zyx = v.xyz; } else if (last < 0) { return half4(-5); }
+            return half4(sum, climb(position.x) + turned.x * 0.5, v[int(position.y) - 2], sum > 30 ? float(last) : v.x);
+        }
+        """)
+        func plain(_ p: SIMD2<Float>) -> SIMD4<Float> {
+            var sum: Float = 0, last = -1
+            for i in 0 ..< 40 where i % 3 != Int(p.x) % 3 {
+                if Float(i) > p.y { break }
+                for k in 0 ..< 4 where k <= i && sum <= 60 { sum += 1 }
+                last = i
+            }
+            var list: [Float] = [1, 2, 3, 4]
+            list[max(0, min(Int(p.x) - 1, 3))] = sum
+            var v = SIMD4<Float>(list[0], list[1], list[2], list[3])
+            if p.y > 20, p.x < 3 { v = SIMD4(v.z, v.y, v.x, v.w) } else if last < 0 { return SIMD4(repeating: -5) }
+            let climbed: Float = p.x > 5 ? 100 : Float(Int(p.x)) * 10, end: Float = sum > 30 ? Float(last) : v.x
+            return SIMD4(sum, climbed + p.y * 0.5, v[max(0, min(Int(p.y) - 2, 3))], end)
+        }
+        var points: [SIMD2<Float>] = []
+        for i in 0 ..< 400 { points.append(SIMD2(Float(i * 7 % 13) * 0.5, Float(i * 11 % 83) * 0.5)) }
+        for at in stride(from: 0, to: points.count, by: 4) {
+            let p = Array(points[at ..< at + 4]), used = at % 16 == 0 ? SIMD4(1, 2, 4, 8) & Int32(at / 16 % 16) .!= 0 : SIMDMask(repeating: true)
+            let colors = four(m, p, used)
+            for i in 0 ..< 4 where used[i] { XCTAssertEqual(colors[i], plain(p[i]), "\(p[i])") }
+            m.set(.position, SIMD4(p[1].x, p[1].y, 0, 0))
+            XCTAssertEqual(m.run(), plain(p[1]))
+        }
+    }
+
+    func testPointsReturnFromNestedLoopsAtDifferentTimes() throws {
+        let m = try machine("""
+        LOOM_FILL(s) {
+            for (int i = 0; i < 6; i++) {
+                for (int k = 0; k < 5; k++) {
+                    if (k > int(position.x)) { return half4(float(i), float(k), 0, 1); }
+                    if (i * 5 + k > int(position.y)) { return half4(float(i), float(k), 1, 1); }
+                }
+            }
+            return half4(-1);
+        }
+        """)
+        let colors = four(m, [SIMD2(1, 90), SIMD2(9, 13), SIMD2(9, 90), SIMD2(3, 2)])
+        XCTAssertEqual(colors, [SIMD4(0, 2, 0, 1), SIMD4(2, 4, 1, 1), SIMD4(repeating: -1), SIMD4(0, 3, 1, 1)])
+    }
+
+    func testCallsInConditionsRunForThePointsThatNeedThem() throws {
+        let m = try machine("""
+        static float half_of(float x) { if (x < 0) { return -1; } for (int i = 0; i < 9; i++) { if (float(i) * 2 >= x) { return float(i); } } return 9; }
+        LOOM_FILL(s) {
+            float x = position.x;
+            bool both = x > 2 && half_of(x) > 2;
+            bool one = x > 6 || half_of(x) == 1;
+            return half4(both ? half_of(x) : half_of(-x), one ? 1.0 : 0.0, half_of(both ? 4.0 : x), 1);
+        }
+        """)
+        let colors = four(m, [SIMD2(1, 0), SIMD2(3, 0), SIMD2(5, 0), SIMD2(30, 0)])
+        XCTAssertEqual(colors, [SIMD4(-1, 1, 1, 1), SIMD4(-1, 0, 2, 1), SIMD4(3, 0, 2, 1), SIMD4(9, 1, 2, 1)])
+    }
+
+    func testAPointThatLeavesALoopKeepsItsCounter() throws {
+        let x = LoomShaderExpr.convert(.int, .swizzle(.input(.position), [0]))
+        let entry = LoomShaderFunction(parameters: 0, locals: [.int], returns: .float4, body: [
+            .loop(0, start: 0, count: 10, step: 1, [.branch(.binary(.greaterEqual, .local(0), x), [.exit], [])]),
+            .result(.construct(.float4, [.convert(.float, .local(0))])),
+        ])
+        let m = try LoomShaderMachine(LoomShaderProgram(kind: .fill, globals: [], globalValues: [], functions: [entry]))
+        XCTAssertEqual(four(m, [SIMD2(3, 0), SIMD2(0, 0), SIMD2(40, 0), SIMD2(7, 0)]).map(\.x), [3, 0, 9, 7])
+    }
+
+    func testAPlacedSpriteCoversExactlyItsPixels() throws {
+        let fragment = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_INSTANCE(dot) { return half4(instance.uv.x, instance.uv.y, position.x * 0.1, 1); }", name: "dot"))
+        let placer = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_PLACE(spot) { return float4x4(float4(u.args[0].xy, u.args[0].z, 0), float4(0), float4(0), float4(1, 0, 0, 0)); }", name: "spot"))
+        for (x, y, side) in [(8.3, 3, 7), (0.2, 5.6, 5), (5, 3, 1.2), (5, 3, 40)] as [(Float, Float, Float)] {
+            var color = [SIMD4<Float>](repeating: .zero, count: 60)
+            LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: 1, size: SIMD2(10, 6), width: 10, height: 6, time: 0, arguments: [SIMD4(x, y, side, 0)], into: &color)
+            for row in 0 ..< 6 {
+                for column in 0 ..< 10 {
+                    let px = Float(column) + 0.5, u = (px - x) / side + 0.5, v = (Float(row) + 0.5 - y) / side + 0.5
+                    let isInside = u >= 0 && u <= 1 && v >= 0 && v <= 1
+                    XCTAssertEqual(color[row * 10 + column], isInside ? SIMD4(u, v, px * 0.1, 1) : .zero, "\(column), \(row), side \(side)")
+                }
+            }
+        }
+    }
+
+    private func whole(_ v: Float) -> Int32 { v.isNaN ? 0 : Int32(max(-2_147_483_648, min(2_147_483_520, v))) }
+    private func positive(_ v: Float) -> UInt32 { v.isNaN ? 0 : UInt32(max(0, min(4_294_967_040, v))) }
+
+    private func check(_ text: String, _ expected: (Float, Float) -> Float) throws {
+        let values: [Float] = [.nan, .infinity, -.infinity, 0, -0.0, 0.5, -0.5, 1.5, -2.5, 3e9, -3e9, 1e-40, 4_294_967_296, 7, -7, 33]
+        let m = try machine("LOOM_FILL(s) { float a = position.x, b = position.y; return half4(\(text), 0, 0, 1); }")
+        for b in values {
+            for at in stride(from: 0, to: values.count, by: 4) {
+                let p = [SIMD2(values[at], b), SIMD2(values[at + 1], values[(at + 1) % 5]), SIMD2(values[at + 2], b), SIMD2(values[at + 3], values[(at + 3) % 5])]
+                let colors = four(m, p)
+                for i in 0 ..< 4 { assertSame(colors[i].x, expected(p[i].x, p[i].y), "\(text) for \(p[i])") }
+                m.set(.position, SIMD4(p[2].x, p[2].y, 0, 0))
+                assertSame(m.run().x, expected(p[2].x, p[2].y), "\(text) alone for \(p[2])")
+            }
+        }
+    }
+
+    func testEveryPointKeepsSpecialValues() throws {
+        try check("-a") { a, _ in -a }
+        try check("a - b") { $0 - $1 }
+        try check("a / b") { $0 / $1 }
+        try check("abs(a)") { a, _ in abs(a) }
+        try check("min(a, b)") { Swift.min($0, $1) }
+        try check("max(a, b)") { Swift.max($0, $1) }
+        try check("clamp(a, b, 2.0)") { Swift.min(Swift.max($0, $1), 2) }
+        try check("saturate(a)") { a, _ in Swift.min(Swift.max(a, 0), 1) }
+        try check("sign(a)") { a, _ in a > 0 ? 1 : a < 0 ? -1 : 0 }
+        try check("floor(a)") { a, _ in a.rounded(.down) }
+        try check("ceil(a)") { a, _ in a.rounded(.up) }
+        try check("trunc(a)") { a, _ in a.rounded(.towardZero) }
+        try check("round(a)") { a, _ in a.rounded(.toNearestOrAwayFromZero) }
+        try check("fract(a)") { a, _ in a - a.rounded(.down) }
+        try check("sqrt(a)") { a, _ in a.squareRoot() }
+        try check("step(a, b)") { $1 < $0 ? 0 : 1 }
+        try check("mix(a, b, 0.25)") { $0 + ($1 - $0) * 0.25 }
+        try check("fmod(a, b)") { $0 - $1 * ($0 / $1).rounded(.towardZero) }
+        try check("sin(a)") { a, _ in sin(a) }
+        try check("pow(a, b)") { pow($0, $1) }
+        try check("atan2(a, b)") { atan2($0, $1) }
+        try check("smoothstep(a, b, 1.0)") { a, b in
+            let t = Swift.min(Swift.max((1 - a) / (b - a), 0), 1)
+            return t * t * (3 - 2 * t)
+        }
+        try check("a < b ? a : b") { $0 < $1 ? $0 : $1 }
+        try check("a >= b ? 1.0 : 0.0") { $0 >= $1 ? 1 : 0 }
+        try check("a != b ? 1.0 : 0.0") { $0 != $1 ? 1 : 0 }
+        try check("a > 0 && b > 0 ? 1.0 : 0.0") { $0 > 0 && $1 > 0 ? 1 : 0 }
+        try check("a > 0 || b > 0 ? 1.0 : 0.0") { $0 > 0 || $1 > 0 ? 1 : 0 }
+    }
+
+    func testEveryPointKeepsSpecialIntegers() throws {
+        try check("float(int(a))") { a, _ in Float(self.whole(a)) }
+        try check("float(uint(a))") { a, _ in Float(self.positive(a)) }
+        try check("float(int(a) / int(b))") { a, b in
+            let x = self.whole(a), y = self.whole(b)
+            return Float(y == 0 || y == -1 && x == .min ? x : x / y)
+        }
+        try check("float(int(a) % int(b))") { a, b in
+            let x = self.whole(a), y = self.whole(b)
+            return Float(y == 0 || y == -1 ? 0 : x % y)
+        }
+        try check("float(uint(a) / uint(b))") { a, b in
+            let x = self.positive(a), y = self.positive(b)
+            return Float(y == 0 ? x : x / y)
+        }
+        try check("float(int(a) * int(b))") { a, b in Float(self.whole(a) &* self.whole(b)) }
+        try check("float(int(a) + int(b))") { a, b in Float(self.whole(a) &+ self.whole(b)) }
+        try check("float(int(a) >> int(b))") { a, b in Float(self.whole(a) >> (self.whole(b) & 31)) }
+        try check("float(uint(a) << uint(b))") { a, b in Float(self.positive(a) << (self.positive(b) & 31)) }
+        try check("float(abs(int(a)))") { a, _ in
+            let x = self.whole(a)
+            return Float(x == .min ? x : abs(x))
+        }
+        try check("float(max(uint(a), uint(b)))") { a, b in Float(max(self.positive(a), self.positive(b))) }
+    }
+
+    func testPicturesAreReadOnlyForPointsThatNeedThem() throws {
+        let m = try machine("""
+        LOOM_FILL(s) {
+            half4 c = half4(0);
+            if (position.x > 1) { c = inputs.sample0(position); }
+            return c;
+        }
+        """)
+        var read: [SIMD2<Float>] = []
+        m.sampler = { _, uv, _ in
+            read.append(uv)
+            return SIMD4(uv.x, uv.y, 3, 4)
+        }
+        let p: [SIMD2<Float>] = [SIMD2(0, 9), SIMD2(5, 1), SIMD2(6, 2), SIMD2(7, 3)]
+        let colors = four(m, p, SIMD4<Int32>(1, 1, 0, 1) .== 1)
+        XCTAssertEqual(read, [p[1], p[3]])
+        XCTAssertEqual(colors[0], .zero)
+        XCTAssertEqual([colors[1], colors[3]], [SIMD4(5, 1, 3, 4), SIMD4(7, 3, 3, 4)])
+    }
+
     private func chain(_ branches: [Int]) -> LoomShaderProgram {
         let functions = branches.enumerated().map { i, count in
             let one = LoomShaderExpr.construct(.float4, [.float(1)])

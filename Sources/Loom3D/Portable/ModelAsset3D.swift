@@ -234,8 +234,10 @@ public final class ModelSubmesh3D {
         }
         for i in 0 ..< count {
             let p = F3(mesh.positions[i * 3], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2])
-            lo = simd_min(lo, p)
-            hi = simd_max(hi, p)
+            if !(p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y && p.z > lo.z && p.z < hi.z) {
+                lo = simd_min(lo, p)
+                hi = simd_max(hi, p)
+            }
             let n: F3
             if hasNormals {
                 let raw = F3(mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2])
@@ -287,13 +289,15 @@ public final class ModelSubmesh3D {
                 counts[Int(r) + 1] += 1
             }
             var offsets = [Int32](repeating: 0, count: ranks.count + 1)
-            for r in 0 ..< ranks.count { offsets[r + 1] = offsets[r] + counts[r + 1] }
-            var cursor = offsets
+            for r in 0 ..< ranks.count {
+                offsets[r + 1] = offsets[r] + counts[r + 1]
+                counts[r] = offsets[r]
+            }
             var sorted = [UInt32](repeating: 0, count: triangleCount * 3)
             for t in 0 ..< triangleCount {
                 let r = Int(triangleRank[t])
-                let at = Int(cursor[r]) * 3
-                cursor[r] += 1
+                let at = Int(counts[r]) * 3
+                counts[r] += 1
                 sorted[at] = mesh.indices[t * 3]
                 sorted[at + 1] = mesh.indices[t * 3 + 1]
                 sorted[at + 2] = mesh.indices[t * 3 + 2]
@@ -302,13 +306,20 @@ public final class ModelSubmesh3D {
             self.rankOffsets = offsets
             var bounds = [F3](repeating: F3(repeating: .greatestFiniteMagnitude), count: ranks.count * 2)
             for r in 0 ..< ranks.count {
-                bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
+                guard offsets[r + 1] > offsets[r] else {
+                    bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
+                    continue
+                }
+                var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
                 for k in Int(offsets[r]) * 3 ..< Int(offsets[r + 1]) * 3 {
                     let v = verts[min(Int(sorted[k]), count - 1)]
+                    if v.px > lo.x, v.px < hi.x, v.py > lo.y, v.py < hi.y, v.pz > lo.z, v.pz < hi.z { continue }
                     let p = F3(v.px, v.py, v.pz)
-                    bounds[r * 2] = simd_min(bounds[r * 2], p)
-                    bounds[r * 2 + 1] = simd_max(bounds[r * 2 + 1], p)
+                    lo = simd_min(lo, p)
+                    hi = simd_max(hi, p)
                 }
+                bounds[r * 2] = lo
+                bounds[r * 2 + 1] = hi
             }
             self.rankBounds = bounds
         } else {
@@ -542,8 +553,10 @@ public final class Model3DAsset {
     }
 
     private init(id: String, validatedPayload payload: ModelPreviewPayload) throws {
-        guard payload.meshes.allSatisfy({ mesh in mesh.positions.allSatisfy { abs($0) <= ModelPreviewPayload.maxPositionMagnitude } }) else {
-            throw ModelPreviewPayloadError.limitExceeded
+        for mesh in payload.meshes {
+            var furthest: Int32 = 0
+            for position in mesh.positions { furthest = max(furthest, Int32(bitPattern: position.bitPattern & 0x7FFF_FFFF)) }
+            guard furthest <= Int32(bitPattern: ModelPreviewPayload.maxPositionMagnitude.bitPattern) else { throw ModelPreviewPayloadError.limitExceeded }
         }
         self.id = id
         let mats = payload.materials.map { ModelMaterial3D($0) }
@@ -629,7 +642,7 @@ public final class Model3DAsset {
         var animHi = bHi
         if let skel, !clipList.isEmpty {
             let jointCount = skel.joints.count
-            var jointRadii = [Float](repeating: -1, count: jointCount)
+            var squares = [Float](repeating: -1, count: jointCount)
             var minWeightSum: Float = 1, maxWeightSum: Float = 1
             var cardReach: Float = 0
             var bindPos = [F3](repeating: .zero, count: jointCount)
@@ -637,11 +650,14 @@ public final class Model3DAsset {
                 let c = skel.bindGlobal[j].columns.3
                 bindPos[j] = F3(c.x, c.y, c.z)
             }
+            @inline(__always) func widen(_ joint: Int, _ weight: Float, _ p: F3) {
+                guard weight > 0, joint < jointCount else { return }
+                let squared = simd_length_squared(p - bindPos[joint])
+                if squared > squares[joint] { squares[joint] = squared }
+            }
             for s in subs where s.isSkinned {
                 for v in s.vertices {
                     let p = F3(v.px, v.py, v.pz)
-                    let js = [Int(v.j0), Int(v.j1), Int(v.j2), Int(v.j3)]
-                    let ws = [v.w0, v.w1, v.w2, v.w3]
                     let sum = v.w0 + v.w1 + v.w2 + v.w3
                     minWeightSum = min(minWeightSum, sum)
                     maxWeightSum = max(maxWeightSum, sum)
@@ -650,12 +666,14 @@ public final class Model3DAsset {
                         let y = Float(Int16(truncatingIfNeeded: v.pad0 >> 16)) / 1024
                         cardReach = max(cardReach, (x * x + y * y).squareRoot())
                     }
-                    for k in 0 ..< 4 where ws[k] > 0 && js[k] < jointCount {
-                        let d = simd_length(p - bindPos[js[k]])
-                        if d > jointRadii[js[k]] { jointRadii[js[k]] = d }
-                    }
+                    widen(Int(v.j0), v.w0, p)
+                    widen(Int(v.j1), v.w1, p)
+                    widen(Int(v.j2), v.w2, p)
+                    widen(Int(v.j3), v.w3, p)
                 }
             }
+            for j in squares.indices where squares[j] > 0 { squares[j] = squares[j].squareRoot() }
+            let jointRadii = squares
             var cardLo = bLo, cardHi = bHi
             var gPose = [M4](repeating: M3D.identity, count: jointCount)
             for clip in clipList {

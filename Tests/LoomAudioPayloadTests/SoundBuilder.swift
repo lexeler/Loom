@@ -26,7 +26,7 @@ struct SoundBuilder {
     }
 
     mutating func channel(gain: Int = 200, lines: [Int: Int] = [:], pulses: [(offset: Int, amount: Int)] = [], isShared: Bool = false, sections: [(book: Int, bands: Int)] = [(1, 10)],
-                          factors: (inout SoundBuilder) -> Void = { $0.write(0, 10) }) {
+                          filters: [(value: Int, width: Int)] = [], codes: [(value: Int, width: Int)] = [], factors: (inout SoundBuilder) -> Void = { $0.write(0, 10) }) {
         write(gain, 8)
         if !isShared { window() }
         for section in sections {
@@ -43,10 +43,13 @@ struct SoundBuilder {
                 write(pulse.amount, 4)
             }
         }
-        write(0, 2)
+        write(filters.isEmpty ? 0 : 1, 1)
+        for field in filters { write(field.value, field.width) }
+        write(0, 1)
+        for code in codes { write(code.value, code.width) }
         var band = 0
         for section in sections {
-            for line in stride(from: band * 4, to: (band + section.bands) * 4, by: 4) where section.book == 1 {
+            for line in stride(from: band * 4, to: (band + section.bands) * 4, by: 4) where section.book == 1 && codes.isEmpty {
                 switch lines[line] {
                 case 1: write(16, 5)
                 case -1: write(17, 5)
@@ -55,6 +58,30 @@ struct SoundBuilder {
             }
             band += section.bands
         }
+    }
+
+    static func losslessPacket(_ residuals: [[Int]], width: Int, mix: (shift: Int, weight: Int) = (0, 0), mode: Int, shift: Int = 4, weights: [Int]) -> [UInt8] {
+        packet { bits in
+            let isPartial = residuals[0].count < 4
+            for (value, size) in [(residuals.count - 1, 3), (0, 16), (isPartial ? 1 : 0, 1), (0, 3)] { bits.write(value, size) }
+            if isPartial { bits.write(residuals[0].count, 32) }
+            bits.write(mix.shift, 8)
+            bits.write(mix.weight, 8)
+            for _ in residuals {
+                for (value, size) in [(mode, 4), (shift, 4), (4, 3), (weights.count, 5)] { bits.write(value, size) }
+                for weight in weights { bits.write(weight, 16) }
+            }
+            for value in residuals.flatMap({ $0 }) {
+                bits.write(511, 9)
+                bits.write(value < 0 ? -2 * value - 1 : 2 * value, width)
+            }
+        }
+    }
+
+    static func lossless(_ depth: Int, _ packets: [[UInt8]], frames: Int, length: Int = 4, channels: Int = 1) -> Data {
+        let settings = [depth, 40, 10, 14, channels].flatMap { number($0, 1) }
+        let cookie = [number(length), [0], settings, number(255, 2), number(0, 8), number(44100)].flatMap { $0 }
+        return coreAudio("alac", cookie: cookie, packets: packets, frames: frames, channels: channels)
     }
 
     static func setup(kind: Int = 2, rate: Int = 4, channels: Int, body: (inout SoundBuilder) -> Void = { $0.write(0, 3) }) -> [UInt8] {

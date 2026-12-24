@@ -186,6 +186,26 @@ extension Element {
             body(element)
         }
     }
+
+    @inline(__always)
+    static func firstIs(_ elements: [Element], _ target: Element) -> Bool {
+        if #available(macOS 10.14.4, *) {
+            let slice = elements[...]
+            let span = slice.span
+            return !span.isEmpty && span[0] === target
+        }
+        return elements.first === target
+    }
+
+    @inline(__always)
+    static func atIs(_ elements: [Element], _ index: Int, _ target: Element) -> Bool {
+        if #available(macOS 10.14.4, *) {
+            let slice = elements[...]
+            let span = slice.span
+            return index >= 0 && index < span.count && span[index] === target
+        }
+        return index >= 0 && index < elements.count && elements[index] === target
+    }
 }
 
 struct LayoutBoundary {
@@ -927,6 +947,18 @@ public final class Element {
             x.cullPlain = 0
             p = x.parent
         }
+    }
+
+    @inline(__always)
+    func isFirstLayoutChild(_ child: Element) -> Bool {
+        if let c = cachedLayoutChildren { return Element.firstIs(c, child) }
+        return Element.firstIs(layoutChildren, child)
+    }
+
+    @inline(__always)
+    func isFitsChoiceChild(_ child: Element) -> Bool {
+        if let c = cachedLayoutChildren { return Element.atIs(c, fitsChoice, child) }
+        return Element.atIs(layoutChildren, fitsChoice, child)
     }
 
     public var layoutChildren: [Element] {
@@ -3670,7 +3702,7 @@ public final class LoomRuntime {
     static func changedKeys(_ old: LoomRecord, _ new: LoomRecord) -> [String] {
         if old.sameStorage(as: new) { return [] }
         var keys: [String] = []
-        if old.shape === new.shape {
+        if old.shape.hasSameKeys(as: new.shape) {
             let a = old.values, b = new.values
             for i in 0..<a.count where !LazyEdit.same(a[i], b[i]) { keys.append(old.shape.keys[i]) }
             return keys
@@ -4974,14 +5006,13 @@ public final class LoomRuntime {
             case .vstack, .zstack, .group, .list:
                 break
             case .fits:
-                let c = q.layoutChildren
-                guard q.fitsChoice < c.count, c[q.fitsChoice] === x else { return false }
+                guard q.isFitsChoiceChild(x) else { return false }
                 x = q
                 continue
             default:
                 return false
             }
-            guard q.layoutChildren.first === x else { return false }
+            guard q.isFirstLayoutChild(x) else { return false }
             x = q
         }
         return false

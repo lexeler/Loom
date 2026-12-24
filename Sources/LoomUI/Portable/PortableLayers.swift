@@ -35,6 +35,7 @@ open class SimpleLayer: LoomHostLayer {
 
     public static var screenScale: CGFloat = 2
     public private(set) weak var superlayer: SimpleLayer?
+    weak var hostedMount: LoomMountedLayer?
     public private(set) var sublayers: [SimpleLayer]?
     public internal(set) weak var hostView: LoomHostView? { didSet { if (hostView == nil) != (oldValue == nil) { hierarchyChanged() } } }
     public var didEnterHierarchy: (() -> Void)?
@@ -300,6 +301,7 @@ public final class LoomLayerHost {
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         view.passesThroughUnpainted = true
+        view.playsHostedLayers = false
         view.hostedLayers = layers
         layer.host = self
         view.documentLayer = layer

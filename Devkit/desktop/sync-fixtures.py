@@ -16,7 +16,7 @@ ICONS = "packages/TelegramTheme/Sources/TelegramTheme/Icons"
 INSTALL = "Telegram-Mac/packages-integration/hooks/LoomUIInstall.swift"
 ROWS = "packages/ChatListUI/Sources/ChatListUI/ChatListLoomRowsImages.swift"
 PALETTES = "packages/ColorPalette/Sources/ColorPalette/Palettes"
-CONTEXT = "Telegram-Mac/packages-integration/hooks/LoomUIContextExtensions.swift"
+COLORS = {"packages/ColorPalette/Sources/ColorPalette/DocumentColors.swift": "var documentColors", "Telegram-Mac/packages-integration/hooks/LoomUIContextExtensions.swift": "static func telegramColors"}
 THEMES = {"Current": "day", "Day": "day", "Night": "nightAccent"}
 STRINGS = "Telegram-Mac/en.lproj/Localizable.strings"
 THEME = "tools/loom/theme/themes.json"
@@ -176,8 +176,9 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
 
 def themes(root):
     base = json.loads((root / THEME).read_text(encoding="utf-8"))
-    source = (root / CONTEXT).read_text(encoding="utf-8")
-    source = source[source.index("static func telegramColors"):]
+    file, start = next((root / file, start) for file, start in COLORS.items() if (root / file).exists())
+    source = file.read_text(encoding="utf-8")
+    source = source[source.index(start):]
     source = source[:source.index("\n    }\n")]
     for name, file in THEMES.items():
         palette = json.loads((root / PALETTES / f"{file}.json").read_text(encoding="utf-8"))["colors"]
