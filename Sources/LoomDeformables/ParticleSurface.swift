@@ -88,3 +88,24 @@ public struct ParticleSurface {
         return point + delta
     }
 }
+
+package struct ParticleSurfaces {
+    private let bounds: [(lower: SIMD4<Float>, upper: SIMD4<Float>)]
+    private let surfaces: [ParticleSurface]
+    private let radius: Float
+
+    package init(_ surfaces: [ParticleSurface], radius: Float) {
+        self.surfaces = surfaces
+        self.radius = radius
+        bounds = surfaces.map { (SIMD4($0.lower - radius, 0), SIMD4($0.upper + radius, 0)) }
+    }
+
+    package func project(_ point: SIMD3<Float>) -> SIMD3<Float> {
+        var result = point, now = SIMD4(point, 0)
+        for i in bounds.indices where !any((bounds[i].lower .> now) .| (bounds[i].upper .< now)) {
+            result = surfaces[i].project(result, radius: radius)
+            now = SIMD4(result, 0)
+        }
+        return result
+    }
+}

@@ -13,13 +13,15 @@ final class FirstPicture {
         let name: String
         let shade: Shade?
 
-        func picture(_ next: UInt32?, turn: Int) -> UInt32? { first.picture(next, name, shade, turn) }
+        var hasPicture: Bool { first.held.contains { $0.name == name } }
+
+        func picture(_ next: HostPicture?, turn: Int) -> HostPicture? { first.picture(next, name, shade, turn) }
     }
 
     private struct Held {
         let name: String
         let shade: Shade
-        let id: UInt32
+        let picture: HostPicture
         var turn: Int
     }
 
@@ -32,7 +34,7 @@ final class FirstPicture {
 
     deinit { held.forEach(close) }
 
-    private func picture(_ next: UInt32?, _ name: String, _ shade: Shade?, _ turn: Int) -> UInt32? {
+    private func picture(_ next: HostPicture?, _ name: String, _ shade: Shade?, _ turn: Int) -> HostPicture? {
         if shade != nil, name != entered {
             entered = name
             drop { $0.name == name }
@@ -40,12 +42,13 @@ final class FirstPicture {
         let known = held.firstIndex { $0.name == name }
         if let known, shade == nil || held[known].shade == shade || next.map(Self.isDelivered) != true {
             held[known].turn = turn
-            return held[known].id
+            return held[known].picture
         }
-        guard let shade, let next, let id = Self.copy(next) else { return nil }
+        guard let shade, let next, let id = Self.copy(next.id) else { return nil }
         drop { $0.name == name || $0.turn != turn }
-        held.append(Held(name: name, shade: shade, id: id, turn: turn))
-        return id
+        let picture = HostPicture(id: id, scale: next.scale)
+        held.append(Held(name: name, shade: shade, picture: picture, turn: turn))
+        return picture
     }
 
     private func drop(_ isDropped: (Held) -> Bool) {
@@ -53,11 +56,11 @@ final class FirstPicture {
         held.removeAll(where: isDropped)
     }
 
-    private func close(_ picture: Held) {
-        if session == loom_image_session() { loom_image_close(picture.id) }
+    private func close(_ held: Held) {
+        if session == loom_image_session() { loom_image_close(held.picture.id) }
     }
 
-    private static func isDelivered(_ id: UInt32) -> Bool { loom_image_width(id) > 0 }
+    private static func isDelivered(_ picture: HostPicture) -> Bool { loom_image_width(picture.id) > 0 }
 
     private static func copy(_ id: UInt32) -> UInt32? {
         let width = loom_image_width(id), height = loom_image_height(id), count = Int(width) * Int(height) * 4

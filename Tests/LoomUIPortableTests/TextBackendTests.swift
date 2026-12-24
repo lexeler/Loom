@@ -1,0 +1,79 @@
+import XCTest
+@testable import LoomCore
+@testable import LoomUI
+
+final class TextBackendTests: XCTestCase {
+    private final class RecordedShaper: LoomTextShaper {
+        private let estimated = LoomEstimatedTextShaper()
+
+        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+            guard let sample = TextBackendSample.all.first(where: { $0.text.contains(text) }), let found = sample.text.range(of: text) else {
+                return estimated.clusters(of: text, style: style)
+            }
+            let first = sample.text.distance(from: sample.text.startIndex, to: found.lowerBound)
+            return zip(estimated.clusters(of: text, style: style), sample.advances.dropFirst(first)).map { cluster, advance in
+                LoomGlyphCluster(range: cluster.range, advance: advance, rightToLeft: cluster.rightToLeft)
+            }
+        }
+    }
+
+    override func setUp() { LoomTextShapers.current = RecordedShaper() }
+    override func tearDown() { LoomTextShapers.reset() }
+
+    private func box(_ sample: TextBackendSample, width: CGFloat, lineLimit: Int = 0) throws -> TextBox {
+        let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: lineLimit, align: .start, strike: false, underline: false, spans: .list(sample.spans))
+        return try XCTUnwrap(TextSystem(theme: .light).box(for: key, width: width))
+    }
+
+    func testBothBackendsBreakAndMeasureTheSameLines() throws {
+        for sample in TextBackendSample.all {
+            for layout in sample.layouts {
+                let box = try box(sample, width: layout.width), note = "\(sample.name) at \(layout.width)"
+                XCTAssertEqual(box.lines.count, layout.lines, note)
+                XCTAssertEqual(box.lines.map(TextSystem.attributedLineWidth).max() ?? 0, layout.widest, accuracy: 1.5, note)
+                XCTAssertEqual(box.lineRanges.reduce(0) { $0 + $1.length }, sample.text.utf16.count, note)
+            }
+        }
+    }
+
+    func testLineLimitKeepsTheLineInsideTheWidth() throws {
+        for sample in TextBackendSample.all where sample.name != "quote" {
+            let box = try box(sample, width: 90, lineLimit: 1)
+            XCTAssertEqual(box.lines.count, 1, sample.name)
+            XCTAssertTrue(box.truncated, sample.name)
+            XCTAssertLessThanOrEqual(box.size.width, 90, sample.name)
+        }
+    }
+
+    func testLinksCoverTheirGlyphs() throws {
+        let sample = try XCTUnwrap(TextBackendSample.all.first { $0.name == "link" })
+        let box = try box(sample, width: 110)
+        let link = try XCTUnwrap(box.links.first)
+        XCTAssertEqual(link.target, "https://telegram.org")
+        XCTAssertEqual((sample.text as NSString).substring(with: link.range), "Telegram for macOS")
+        let rects = box.glyphRects(for: link.range)
+        XCTAssertEqual(rects.count, 2)
+        for rect in rects { XCTAssertEqual(box.link(at: CGPoint(x: rect.midX, y: rect.midY)), link.target) }
+        XCTAssertNil(box.link(at: CGPoint(x: 1, y: rects[0].midY)))
+    }
+
+    func testQuotesFrameTheirLines() throws {
+        let sample = try XCTUnwrap(TextBackendSample.all.first { $0.name == "quote" })
+        let box = try box(sample, width: 140)
+        let frame = try XCTUnwrap(box.quoteFrames.first)
+        XCTAssertEqual(box.quoteFrames.count, 1)
+        let range = (sample.text as NSString).range(of: sample.runs[1].text)
+        let rects = box.glyphRects(for: range)
+        XCTAssertGreaterThan(rects.count, 1)
+        for rect in rects { XCTAssertTrue(frame.contains(CGPoint(x: rect.midX, y: rect.midY))) }
+        XCTAssertFalse(frame.contains(CGPoint(x: 1, y: box.origins[0].y)))
+    }
+
+    func testParagraphsWrapThroughTheSameBackend() {
+        let label = LoomCoreTextBackend.Label("one two three four five six", font: .systemFont(ofSize: 14), color: .black)
+        let shape = TextSystem.shapeAttributedParagraph(label, width: 80, lineLimit: 2)
+        XCTAssertEqual(shape.lines.count, 2)
+        XCTAssertTrue(shape.truncated)
+        XCTAssertLessThanOrEqual(shape.size.width, 80)
+    }
+}

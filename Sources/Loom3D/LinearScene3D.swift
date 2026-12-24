@@ -359,15 +359,9 @@ extension SceneRenderer {
             let sub = asset.submeshes[piece.submesh]
             guard !n.hiddenSubmeshes.contains(ObjectIdentifier(sub)), let g = metal.gpu(sub) else { continue }
             let material = asset.material(at: sub.materialIndex)
-            var gloss = n.gloss ?? .plain(n)
-            if n.gloss == nil, !n.hasMaterialOverride {
-                gloss.lit = material.materialKind != 0
-                gloss.metalness = Float(material.metalness) / 255
-                gloss.roughness = Float(material.roughness) / 255
-            }
             let own = asset.textures.indices.contains(material.textureIndex) ? metal.gpu(asset.textures[material.textureIndex]) : nil
             enc.setCullMode(material.isDoubleSided ? .none : .back)
-            draw(g.vertices, g.indices, count: piece.indexCount < 0 ? g.indexCount : piece.indexCount, start: piece.indexStart, type: .uint32, color: SceneColor3D.multiplied(material.packedColor, n.color), gloss: gloss, own: own)
+            draw(g.vertices, g.indices, count: piece.indexCount < 0 ? g.indexCount : piece.indexCount, start: piece.indexStart, type: .uint32, color: SceneColor3D.multiplied(material.packedColor, n.color), gloss: .surface(n, material), own: own)
         }
     }
 

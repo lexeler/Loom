@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE && !canImport(CoreText)
+#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -20,16 +20,28 @@ public enum LoomLabelLineBreak: Int {
     case byWordWrapping, byCharWrapping, byClipping, byTruncatingHead, byTruncatingTail, byTruncatingMiddle
 }
 
-public enum TextSystem {
-    public typealias AttributedTextAlignment = LoomTextAlignment
-}
-
 public final class LoomCoreTextBackend {
     static let alignmentKey = NSAttributedString.Key("LoomAlignment")
-    static let spacerKey = NSAttributedString.Key("CTRunDelegate")
+    static let inkKey = NSAttributedString.Key("LoomInk")
+    static let underlineKey = NSAttributedString.Key("LoomUnderline")
+    static let legacyStrikeKey = NSAttributedString.Key("LoomLegacyStrike")
+    static let truncationTokenKey = NSAttributedString.Key("LoomTruncationToken")
+    #if canImport(CoreText)
+    static let colorKey = NSAttributedString.Key("CTForegroundColor")
+    #else
+    static let colorKey = NSAttributedString.Key.foregroundColor
+    #endif
 
-    public struct Label: Equatable {
-        private let storage: NSAttributedString
+    struct Shaped {
+        let lines: [LoomShapedLine]
+        let origins: [CGPoint]
+        let size: CGSize
+        let lineHeight: CGFloat
+        let truncated: Bool
+    }
+
+    public struct Label: Hashable {
+        let storage: NSAttributedString
 
         public static let empty = Label(input: NSAttributedString(string: ""))
 
@@ -40,7 +52,9 @@ public final class LoomCoreTextBackend {
             self.init(spans: [span], color: nil)
         }
 
-        public init(input: NSAttributedString) { storage = NSAttributedString(attributedString: input) }
+        init(storage: NSAttributedString) { self.storage = storage }
+
+        public init(input: NSAttributedString) { storage = LoomCoreTextBackend.shaped(input) }
 
         public init(spans: [Span]) { self.init(spans: spans, color: .black) }
 
@@ -58,11 +72,11 @@ public final class LoomCoreTextBackend {
 
         public static func markdown(_ text: String, font: LoomFont, boldFont: LoomFont, color: LoomColor, linkColor: LoomColor) -> Self {
             let parsed = LoomMarkdown.parse(text)
-            let result = NSMutableAttributedString(string: parsed.string, attributes: [.font: font, .foregroundColor: color])
+            let result = NSMutableAttributedString(string: parsed.string, attributes: [.font: font, LoomCoreTextBackend.colorKey: color])
             for range in parsed.bold where NSMaxRange(range) <= result.length { result.addAttribute(.font, value: boldFont, range: range) }
             for link in parsed.links where NSMaxRange(link.range) <= result.length {
                 result.addAttribute(.link, value: link.target, range: link.range)
-                result.addAttribute(.foregroundColor, value: linkColor, range: link.range)
+                result.addAttribute(LoomCoreTextBackend.colorKey, value: linkColor, range: link.range)
             }
             return Self(input: result)
         }
@@ -73,16 +87,16 @@ public final class LoomCoreTextBackend {
         public var firstFont: LoomFont? { length == 0 ? nil : LoomFont.attribute(storage.attribute(.font, at: 0, effectiveRange: nil)) }
         public var firstColor: LoomColor? { foreground(at: 0) }
         public var size: CGSize { stacked(width: .greatestFiniteMagnitude)?.size ?? .zero }
-        public var typesetter: LoomClusterBreaker { cluster.breaker() }
-        public var line: LoomShapedLine { typesetter.rest(at: 0) }
+        public var typesetter: LoomTypesetter.Breaker { LoomTypesetter.breaker(storage) }
+        public var line: LoomShapedLine { LoomTypesetter.line(storage) }
 
         public func foreground(at index: Int) -> LoomColor? {
-            index >= 0 && index < length ? storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? LoomColor : nil
+            index >= 0 && index < length ? LoomCoreTextBackend.color(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
         }
 
         public func replacingForeground(_ color: LoomColor) -> Self {
             let result = NSMutableAttributedString(attributedString: storage)
-            result.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: result.length))
+            result.addAttribute(LoomCoreTextBackend.colorKey, value: color, range: NSRange(location: 0, length: result.length))
             return Self(input: result)
         }
 
@@ -105,37 +119,13 @@ public final class LoomCoreTextBackend {
                                spoilerColor: spoilerColor, emojis: emojis, lineFills: lineFills, onSpoilerReveal: onSpoilerReveal)
         }
 
-        var cluster: LoomClusterText {
-            var runs: [LoomClusterText.Run] = []
-            let source = string as NSString
-            var font = firstFont ?? .systemFont(ofSize: 12)
-            storage.enumerateAttributes(in: NSRange(location: 0, length: length)) { fields, range, _ in
-                font = LoomFont.attribute(fields[.font]) ?? font
-                var style = LoomClusterStyle(font: font, color: fields[.foregroundColor] as? LoomColor, kern: Self.number(fields[.kern]),
-                                             strikethrough: Self.number(fields[.strikethroughStyle]) != 0, underline: Self.number(fields[.underlineStyle]) != 0)
-                style.attachment = (fields[LoomCoreTextBackend.spacerKey] as? Spacer)?.width
-                runs.append(.init(source.substring(with: range), style: style))
-            }
-            return LoomClusterText(runs, shaper: LoomTextShapers.current)
+        func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end, mode: LoomTextLineMode = .standard) -> Shaped? {
+            LoomCoreTextBackend.stacked(storage, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode)
         }
 
-        func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end, mode: LoomTextLineMode = .standard) -> LoomStackedLines? {
-            LoomStackedLines(cluster, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode)
-        }
-
-        private func host(_ stacked: LoomStackedLines?) -> LoomHostTextLayout? {
+        private func host(_ stacked: Shaped?) -> LoomHostTextLayout? {
             stacked.flatMap {
                 LoomHostTextLayout(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, string: string, paletteIdentity: 0, supported: true)
-            }
-        }
-
-        private static func number(_ value: Any?) -> CGFloat {
-            switch value {
-            case let value as CGFloat: return value
-            case let value as Double: return CGFloat(value)
-            case let value as Int: return CGFloat(value)
-            case let value as NSNumber: return CGFloat(value.doubleValue)
-            default: return 0
             }
         }
     }
@@ -194,17 +184,7 @@ public final class LoomCoreTextBackend {
 }
 
 extension LoomCoreTextBackend.Label {
-    public struct Spacer: Hashable {
-        public let width: CGFloat
-        public let ascent: CGFloat
-        public let descent: CGFloat
-
-        public init(width: CGFloat, ascent: CGFloat, descent: CGFloat) {
-            self.width = width
-            self.ascent = ascent
-            self.descent = descent
-        }
-    }
+    public typealias Spacer = LoomTextSpacer
 
     public struct Span {
         public var text: String
@@ -241,7 +221,7 @@ extension LoomCoreTextBackend.Label {
         fileprivate func fields(fallback: LoomColor?) -> [NSAttributedString.Key: Any] {
             var fields: [NSAttributedString.Key: Any] = [:]
             fields[.font] = font
-            fields[.foregroundColor] = inkFromContext ? nil : color ?? fallback
+            fields[LoomCoreTextBackend.colorKey] = inkFromContext ? nil : color ?? fallback
             fields[.init("LoomSpanIdentity")] = identity
             fields[LoomCoreTextBackend.alignmentKey] = alignment
             fields[.underlineStyle] = underline ? 1 : underlineStyle
@@ -249,7 +229,7 @@ extension LoomCoreTextBackend.Label {
             fields[.backgroundColor] = background
             fields[.baselineOffset] = baseline
             fields[.link] = linkValue ?? link
-            fields[LoomCoreTextBackend.spacerKey] = spacer
+            fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
             fields[.kern] = kern
             return fields
         }
@@ -257,32 +237,8 @@ extension LoomCoreTextBackend.Label {
 }
 
 extension LoomCoreTextBackend.Label {
-    var paragraphText: LoomClusterText { cluster }
-
     public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
         TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
-    }
-
-    func hidingGlyphs(in ranges: [NSRange]) -> Self {
-        guard !ranges.isEmpty else { return self }
-        let text = NSMutableAttributedString(attributedString: bridged)
-        for range in ranges { text.addAttribute(.foregroundColor, value: LoomColor.clear, range: range) }
-        return Self(input: text)
-    }
-
-    func removingStrikethrough() -> Self {
-        let text = NSMutableAttributedString(attributedString: bridged)
-        text.removeAttribute(.strikethroughStyle, range: NSRange(location: 0, length: length))
-        return Self(input: text)
-    }
-
-    var decorationFlags: (strikethrough: Bool, underline: Bool) {
-        var flags = (strikethrough: false, underline: false)
-        bridged.enumerateAttributes(in: NSRange(location: 0, length: length)) { fields, _, _ in
-            flags.strikethrough = flags.strikethrough || fields[.strikethroughStyle] != nil
-            flags.underline = flags.underline || fields[.underlineStyle] != nil
-        }
-        return flags
     }
 }
 #endif

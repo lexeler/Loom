@@ -5,20 +5,40 @@ public enum LoomAssetMetadataDecoder {
     public static func decode<T: Decodable>(
         _ type: T.Type, from value: LoomAssetValue, userInfo: [CodingUserInfoKey: Any] = [:]
     ) throws -> T {
-        try Input(value: value, codingPath: [], userInfo: userInfo).decode(type)
+        try Input(value: value, step: nil, userInfo: userInfo).decode(type)
+    }
+
+    private final class Step {
+        let previous: Step?
+        let key: CodingKey
+
+        init(after previous: Step?, key: CodingKey) {
+            self.previous = previous
+            self.key = key
+        }
     }
 
     private struct Input: Decoder, SingleValueDecodingContainer {
         let value: LoomAssetValue
-        let codingPath: [CodingKey]
+        let step: Step?
         let userInfo: [CodingUserInfoKey: Any]
+
+        var codingPath: [CodingKey] {
+            var path: [CodingKey] = []
+            var next = step
+            while let step = next {
+                path.append(step.key)
+                next = step.previous
+            }
+            return path.reversed()
+        }
 
         var failure: DecodingError {
             .dataCorrupted(.init(codingPath: codingPath, debugDescription: "Invalid metadata value"))
         }
 
         func child(_ value: LoomAssetValue, key: CodingKey) -> Input {
-            Input(value: value, codingPath: codingPath + [key], userInfo: userInfo)
+            Input(value: value, step: Step(after: step, key: key), userInfo: userInfo)
         }
 
         func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
@@ -33,7 +53,7 @@ public enum LoomAssetMetadataDecoder {
 
         func singleValueContainer() throws -> SingleValueDecodingContainer { self }
 
-        func decodeNil() -> Bool { value == .null }
+        func decodeNil() -> Bool { value.isNull }
 
         func decode(_ type: Bool.Type) throws -> Bool {
             guard case let .bool(result) = value else { throw failure }
@@ -103,15 +123,21 @@ public enum LoomAssetMetadataDecoder {
 
         func contains(_ key: Key) -> Bool { values[key.stringValue] != nil }
 
-        private func field(_ key: CodingKey) throws -> Input {
+        private func value(_ key: CodingKey) throws -> LoomAssetValue {
             guard let value = values[key.stringValue] else {
                 throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Missing metadata field"))
             }
-            return input.child(value, key: key)
+            return value
         }
 
-        func decodeNil(forKey key: Key) throws -> Bool { try field(key).decodeNil() }
-        func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T { try field(key).decode(type) }
+        private func field(_ key: CodingKey) throws -> Input { input.child(try value(key), key: key) }
+
+        func decodeNil(forKey key: Key) throws -> Bool { try value(key).isNull }
+        func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
+            let value = try value(key)
+            if value.isPlain(type) { return try value.plain(type) }
+            return try input.child(value, key: key).decode(type)
+        }
         func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> {
             try field(key).container(keyedBy: type)
         }
@@ -139,12 +165,17 @@ public enum LoomAssetMetadataDecoder {
 
         mutating func decodeNil() throws -> Bool {
             guard !isAtEnd else { throw input.failure }
-            guard values[currentIndex] == .null else { return false }
+            guard values[currentIndex].isNull else { return false }
             currentIndex += 1
             return true
         }
 
-        mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { try next { try $0.decode(type) } }
+        mutating func decode<T: Decodable>(_ type: T.Type) throws -> T {
+            guard !isAtEnd, values[currentIndex].isPlain(type) else { return try next { try $0.decode(type) } }
+            let result = try values[currentIndex].plain(type)
+            currentIndex += 1
+            return result
+        }
         mutating func nestedContainer<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
             try next { try $0.container(keyedBy: type) }
         }
@@ -152,18 +183,54 @@ public enum LoomAssetMetadataDecoder {
         mutating func superDecoder() throws -> Decoder { try next { $0 } }
     }
 
-    private struct EntryKey: CodingKey {
-        let stringValue: String
-        let intValue: Int?
+    private enum EntryKey: CodingKey {
+        case name(String)
+        case index(Int)
 
-        init(stringValue: String) {
-            self.stringValue = stringValue
-            self.intValue = nil
+        init(stringValue: String) { self = .name(stringValue) }
+        init(intValue: Int) { self = .index(intValue) }
+
+        var stringValue: String {
+            switch self {
+            case let .name(name): return name
+            case let .index(index): return String(index)
+            }
         }
 
-        init(intValue: Int) {
-            self.stringValue = String(intValue)
-            self.intValue = intValue
+        var intValue: Int? {
+            guard case let .index(index) = self else { return nil }
+            return index
         }
+    }
+}
+
+private extension LoomAssetValue {
+    func isPlain<T>(_ type: T.Type) -> Bool {
+        switch self {
+        case .string: return type == String.self
+        case .int: return type == Int.self
+        case .double: return type == Double.self
+        case .bool: return type == Bool.self
+        default: return false
+        }
+    }
+
+    @inline(never)
+    func plain<T>(_ type: T.Type) throws -> T {
+        let result: T?
+        switch self {
+        case let .string(value): result = value as? T
+        case let .int(value): result = value as? T
+        case let .double(value): result = value as? T
+        case let .bool(value): result = value as? T
+        default: result = nil
+        }
+        guard let result else { throw LoomAssetValuePayload.Failure.malformed }
+        return result
+    }
+
+    var isNull: Bool {
+        guard case .null = self else { return false }
+        return true
     }
 }

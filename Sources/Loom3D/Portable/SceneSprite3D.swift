@@ -1,33 +1,32 @@
 import Foundation
 
 public final class SceneSprite3D {
-    private struct Level {
+    struct Level {
         let width, height: Int
-        let bgra: [UInt8]
+        let texels: [SIMD4<UInt8>]
 
         func reduced() -> Level {
             let w = max(1, width / 2), h = max(1, height / 2)
-            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            var made: [SIMD4<UInt8>] = []
+            made.reserveCapacity(w * h)
             for y in 0..<h {
                 let rows = (y * height / h)..<((y + 1) * height / h)
                 for x in 0..<w {
                     let columns = (x * width / w)..<((x + 1) * width / w)
-                    let count = rows.count * columns.count
-                    for channel in 0..<4 {
-                        var sum = 0
-                        for row in rows {
-                            for column in columns { sum += Int(bgra[(row * width + column) * 4 + channel]) }
-                        }
-                        bytes[(y * w + x) * 4 + channel] = UInt8((sum + count / 2) / count)
+                    let count = Int32(rows.count * columns.count)
+                    var sum = SIMD4<Int32>(repeating: count / 2)
+                    for row in rows {
+                        for column in columns { sum &+= SIMD4(truncatingIfNeeded: texels[row * width + column]) }
                     }
+                    made.append(SIMD4(truncatingIfNeeded: sum / count))
                 }
             }
-            return Level(width: w, height: h, bgra: bytes)
+            return Level(width: w, height: h, texels: made)
         }
 
         private func texel(_ x: Int, _ y: Int) -> F4 {
-            let i = (y * width + x) * 4
-            return F4(Float(bgra[i + 2]), Float(bgra[i + 1]), Float(bgra[i]), Float(bgra[i + 3]))
+            let texel = texels[y * width + x]
+            return F4(Float(texel.x), Float(texel.y), Float(texel.z), Float(texel.w))
         }
 
         func sample(_ uv: SIMD2<Float>) -> F4 {
@@ -41,7 +40,7 @@ public final class SceneSprite3D {
         }
     }
 
-    private let levels: [Level]
+    let levels: [Level]
 
     public static func accepts(width: Int, height: Int) -> Bool {
         (1...2048).contains(width) && (1...2048).contains(height) && width * height <= 1_048_576
@@ -49,7 +48,9 @@ public final class SceneSprite3D {
 
     public init?(width: Int, height: Int, bgra: [UInt8]) {
         guard Self.accepts(width: width, height: height), bgra.count == width * height * 4 else { return nil }
-        var image = Level(width: width, height: height, bgra: bgra)
+        var image = Level(width: width, height: height, texels: (0..<width * height).map {
+            SIMD4(bgra[$0 * 4 + 2], bgra[$0 * 4 + 1], bgra[$0 * 4], bgra[$0 * 4 + 3])
+        })
         var levels = [image]
         while image.width > 1 || image.height > 1 {
             image = image.reduced()

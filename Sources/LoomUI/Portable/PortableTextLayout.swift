@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE && !canImport(CoreText)
+#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -66,7 +66,7 @@ extension LoomCoreTextBackend: LoomTextBackend {
             var options = TextSystem.AttributedParagraphOptions()
             options.rules = .textView
             options.lineLimit = lineLimit
-            options.truncation = request.truncation
+            options.truncation = Self.truncation(request.truncation)
             options.penFlush = request.alignment == .center ? 0.5 : request.alignment == .trailing ? 1 : 0
             options.embeddedPixelScale = request.pixelScale
             let blocks = request.text.rich.quotes.enumerated().map { index, item in
@@ -79,7 +79,7 @@ extension LoomCoreTextBackend: LoomTextBackend {
             emojis = shape.embeddedItems.compactMap { attributed.emojis.indices.contains($0.index) ? ($0.range, attributed.emojis[$0.index].id, $0.rect) : nil }
             paragraph = shape
         } else {
-            guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: request.truncation, mode: request.lineMode) else { return nil }
+            guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: Self.truncation(request.truncation), mode: request.lineMode) else { return nil }
             (lines, origins, size, lineHeight, truncated) = (stacked.lines, stacked.origins, stacked.size, stacked.lineHeight, stacked.truncated)
             let placed = attributed.emojis.filter { $0.range.location >= 0 && $0.range.length > 0 && NSMaxRange($0.range) <= label.length }
             let rects = placed.isEmpty ? [] : LoomEmbeddedText.rects(placed.map(\.range), lines: lines, origins: origins)

@@ -11,7 +11,7 @@ use pw::{
     spa::{
         self,
         buffer::{
-            ChunkFlags, Data,
+            ChunkFlags, Data, DataType,
             meta::{MetaVideoTransform, MetaVideoTransformValue},
         },
         param::{
@@ -66,6 +66,18 @@ fn parameters() -> Option<Vec<u8>> {
         ),
     );
     PodSerializer::serialize(Cursor::new(Vec::new()), &spa::pod::Value::Object(format))
+        .ok()
+        .map(|(writer, _)| writer.into_inner())
+}
+
+fn buffer_types() -> Option<Vec<u8>> {
+    let types = (1 << DataType::MemFd.as_raw()) | (1 << DataType::MemPtr.as_raw());
+    let buffers = spa::pod::object!(
+        SpaTypes::ObjectParamBuffers,
+        ParamType::Buffers,
+        spa::pod::Property::new(spa::sys::SPA_PARAM_BUFFERS_dataType, spa::pod::Value::Int(types)),
+    );
+    PodSerializer::serialize(Cursor::new(Vec::new()), &spa::pod::Value::Object(buffers))
         .ok()
         .map(|(writer, _)| writer.into_inner())
 }
@@ -219,11 +231,16 @@ pub(super) fn stream(camera: Camera, fd: OwnedFd) -> Option<u32> {
                 broken.set(Some(REMOVED));
             }
         })
-        .param_changed(|_, format, id, parameter| {
+        .param_changed(|stream, format, id, parameter| {
             if id == ParamType::Format.as_raw() {
                 *format = parameter.and_then(|value| {
                     let mut raw = VideoInfoRaw::default();
                     raw.parse(value).ok()?;
+                    if let Some(buffers) = buffer_types()
+                        && let Some(buffers) = Pod::from_bytes(&buffers)
+                    {
+                        let _ = stream.update_params(&mut [buffers]);
+                    }
                     Some(raw)
                 });
             }

@@ -60,9 +60,7 @@ open class ContextMenuItem: NSObject {
     public var hover: (() -> Void)?
     public var contextObject: Any?
 
-    #if !LOOM_PORTABLE
     public var customImage: LoomViewSlot?
-    #endif
     public var itemImage: String? { didSet { redraw() } }
     public var templateImage: LoomImage? { didSet { redraw() } }
 

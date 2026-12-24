@@ -440,17 +440,51 @@ public enum LoomText {
         let bytes = text.utf8
         guard let first = bytes.first, let last = bytes.last else { return value }
         if first > 32, first < 0x7F, last > 32, last < 0x7F { return same(value, text) }
-        guard isASCII(text) else { return VM.string(whitespaceTrimmed(text)) }
-        var lo = bytes.startIndex
-        var hi = bytes.endIndex
-        while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
-        while hi != lo {
-            let before = bytes.index(before: hi)
-            guard space(bytes[before]) else { break }
-            hi = before
+        if isASCII(text) {
+            var lo = bytes.startIndex
+            var hi = bytes.endIndex
+            while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
+            while hi != lo {
+                let before = bytes.index(before: hi)
+                guard space(bytes[before]) else { break }
+                hi = before
+            }
+            if lo == bytes.startIndex, hi == bytes.endIndex { return same(value, text) }
+            return VM.string(String(text[lo..<hi]))
         }
-        if lo == bytes.startIndex, hi == bytes.endIndex { return same(value, text) }
+        let scalars = text.unicodeScalars
+        var lo = scalars.startIndex
+        var hi = scalars.endIndex
+        guard let start = scalars.first else { return same(value, text) }
+        if whitespaceScalar(start.value) {
+            while lo < hi, whitespaceScalar(scalars[lo].value) {
+                var end = scalars.index(after: lo)
+                while end < hi, joins(scalars[scalars.index(before: end)], scalars[end]) { end = scalars.index(after: end) }
+                lo = end
+            }
+        }
+        while hi > lo {
+            var begin = scalars.index(before: hi)
+            while begin > lo, joins(scalars[scalars.index(before: begin)], scalars[begin]) { begin = scalars.index(before: begin) }
+            guard whitespaceScalar(scalars[begin].value) else { break }
+            hi = begin
+        }
+        if lo == scalars.startIndex, hi == scalars.endIndex { return same(value, text) }
+        if hi < lo { hi = lo }
         return VM.string(String(text[lo..<hi]))
+    }
+
+    private static func whitespaceScalar(_ value: UInt32) -> Bool {
+        (value >= 9 && value <= 13) || value == 32 || value == 0x85 || value == 0xA0 || value == 0x1680 || (value >= 0x2000 && value <= 0x200A) || value == 0x2028 || value == 0x2029 || value == 0x202F || value == 0x205F || value == 0x3000
+    }
+
+    @inline(__always)
+    private static func joins(_ first: Unicode.Scalar, _ second: Unicode.Scalar) -> Bool {
+        if first.value < 0x80, second.value < 0x80 { return first.value == 13 && second.value == 10 }
+        var text = ""
+        text.unicodeScalars.append(first)
+        text.unicodeScalars.append(second)
+        return text.count == 1
     }
 }
 
@@ -468,6 +502,14 @@ enum LoomLinkDetector {
         case .nonspacingMark, .spacingMark, .enclosingMark: return true
         default: return false
         }
+    }
+
+    static func mayHoldTonDomain(_ units: [UInt16]) -> Bool {
+        units.indices.dropLast(3).contains { units[$0] == 46 && units[$0 + 1] | 32 == 116 && units[$0 + 2] | 32 == 111 && units[$0 + 3] | 32 == 110 }
+    }
+
+    static func mayHoldTonConnectLink(_ units: [UInt16]) -> Bool {
+        units.indices.dropLast(3).contains { units[$0] == 58 && units[$0 + 1] == 47 && units[$0 + 2] == 47 && units[$0 + 3] == 63 }
     }
 
     static func rawRanges(in text: String, mentions: Bool, hashtags: Bool, commands: Bool, dotInMention: Bool) -> [NSRange] {
@@ -518,7 +560,7 @@ enum LoomLinkDetector {
         #else
         results.append(contentsOf: LoomLinkScanner.ranges(in: utf16))
         #endif
-        let connectRanges = tonConnectRegex?.matches(in: text, options: [], range: full).map(\.range) ?? []
+        let connectRanges = mayHoldTonConnectLink(utf16) ? tonConnectRegex?.matches(in: text, options: [], range: full).map(\.range) ?? [] : []
         var connectCoverage = IndexSet()
         if !connectRanges.isEmpty {
             let detectedCoverage = results.reduce(into: IndexSet()) { coverage, range in
@@ -531,9 +573,11 @@ enum LoomLinkDetector {
                 }
             }
         }
-        tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
-            if let range = match?.range(at: 1), !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
-                results.append(range)
+        if mayHoldTonDomain(utf16) {
+            tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
+                if let range = match?.range(at: 1), !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
+                    results.append(range)
+                }
             }
         }
         results.append(contentsOf: connectRanges)

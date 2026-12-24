@@ -90,13 +90,37 @@ struct GLTFKTX2 {
                 isIntact = isIntact && source.next(&strip)
             }
             guard isIntact else { return }
-            let row = y % 4 * stride
-            for x in 0..<level.width {
-                var color = strip[row + x]
-                if swapsAlpha { color = color & 255 | color >> 16 & 0xFF00 | 0xFF00_0000 }
-                GLTFWebP.store(color & 255, color >> 8 & 255, color >> 16 & 255, keepsAlpha ? color >> 24 : 255, &pixels, start + x * 4)
+            let row = y % 4 * stride, line = strip[row..<row + level.width]
+            if swapsAlpha {
+                Self.write(line, to: &pixels, at: start) { $0 & 255 | $0 &>> 16 & 0xFF00 | 0xFF00_0000 }
+            } else if keepsAlpha {
+                Self.write(line, to: &pixels, at: start, Self.premultiplied)
+            } else {
+                Self.write(line, to: &pixels, at: start) { $0 | 0xFF00_0000 }
             }
         }
         return isIntact ? image : nil
+    }
+
+    @inline(__always)
+    private static func premultiplied(_ color: UInt32) -> UInt32 {
+        let alpha = color &>> 24
+        let redBlue = (color & 0xFF_00FF) &* alpha &+ 0x7F_007F, green = (color &>> 8 & 255) &* alpha &+ 127
+        let mixed = (redBlue &+ 0x1_0001 &+ (redBlue &>> 8 & 0xFF_00FF)) &>> 8 & 0xFF_00FF
+        return mixed | (green &+ 1 &+ green &>> 8) & 0xFF00 | alpha &<< 24
+    }
+
+    @inline(__always)
+    private static func write(_ line: ArraySlice<UInt32>, to pixels: inout [UInt8], at start: Int, _ change: (UInt32) -> UInt32) {
+        precondition(start >= 0 && start <= pixels.count - line.count * 4)
+        var target = start
+        for source in line {
+            let color = change(source)
+            pixels[target] = UInt8(truncatingIfNeeded: color)
+            pixels[target &+ 1] = UInt8(truncatingIfNeeded: color &>> 8)
+            pixels[target &+ 2] = UInt8(truncatingIfNeeded: color &>> 16)
+            pixels[target &+ 3] = UInt8(truncatingIfNeeded: color &>> 24)
+            target &+= 4
+        }
     }
 }

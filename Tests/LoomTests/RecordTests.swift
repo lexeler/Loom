@@ -53,6 +53,17 @@ final class RecordTests: XCTestCase {
         }
     }
 
+    func testShapeBuilderReadsAnArrayLiteralAsTheFields() {
+        let pair = LoomShape.builder(["a", "b"]), triple = LoomShape.builder(["a", "b", "c"])
+        let first: Value = .string("first"), second: Value = .list([1, 2])
+        XCTAssertEqual(pair.make([first, second]), ["a": first, "b": second])
+        XCTAssertEqual(pair.make([first, 2]), ["a": first, "b": 2])
+        XCTAssertEqual(triple.make([first, .bool(true), .null]), ["a": first, "b": true, "c": .null])
+        XCTAssertEqual(triple.make(["x", 1, false]), ["a": "x", "b": 1, "c": false])
+        XCTAssertEqual(pair.make(first, second), ["a": first, "b": second])
+        XCTAssertEqual(LoomShape.builder(["a"]).make(second), ["a": second])
+    }
+
     func testDuplicateLiteralKeysKeepTheLastValue() {
         let v: Value = ["a": 1, "a": 2]
         XCTAssertEqual(v, .record(["a": 2]))

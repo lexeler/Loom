@@ -6,6 +6,7 @@ final class ElementText {
     private let stamp: UInt32
     private let generation: Int
     let content: Typesetter.Content
+    private let key: Typesetter.Key
     private var blocks: [(width: CGFloat, block: TextBlock)] = []
     var measured: TextBlock?
 
@@ -13,7 +14,9 @@ final class ElementText {
         stamp = e.styleStamp
         self.generation = generation
         self.content = content
+        key = Typesetter.Key(e.style, content)
         measured = Self.measured(e)
+        if let known = e.textLayout as? ElementText, known.key == key { blocks = known.blocks }
     }
 
     static func measured(_ e: Element) -> TextBlock? { (e.textLayout as? ElementText)?.measured ?? e.textLayout as? TextBlock }
@@ -21,10 +24,18 @@ final class ElementText {
     func serves(_ e: Element, generation: Int) -> Bool { stamp == e.styleStamp && self.generation == generation }
 
     func block(width: CGFloat, make: () -> TextBlock) -> TextBlock {
-        if let known = blocks.first(where: { $0.width == width }) { return known.block }
+        if let known = blocks.first(where: { $0.width == width || $0.block.layout.serves(width) }) { return known.block }
         let made = make()
         if blocks.count == Self.widthsKept { blocks.removeFirst() }
         blocks.append((width, made))
         return made
+    }
+}
+
+extension Typesetter.Key {
+    init(_ s: ElementStyle, _ content: Typesetter.Content, width: Double = .infinity) {
+        let isCounter = !s.counter.isEmpty
+        self.init(spans: content.spans, quotes: content.quotes, width: isCounter ? .infinity : width, limit: isCounter ? 1 : s.lineLimit, truncation: Typesetter.Truncation(s.truncation), indent: Double(s.firstLineIndent),
+                  lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, smooth: s.smoothFonts, secret: content.secret)
     }
 }

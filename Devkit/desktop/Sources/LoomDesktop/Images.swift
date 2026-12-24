@@ -6,6 +6,7 @@ import LoomCore
 struct HostPicture {
     let id: UInt32
     var next: Double?
+    var scale = 1.0
 }
 
 final class Images {
@@ -132,6 +133,7 @@ final class Images {
     }
 
     func art(_ name: String) -> Art? {
+        if hostHandles(name) { return nil }
         if let known = arts[name] { return known }
         if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return nil }
         let made = themePicture(name) ?? packed(name).map { .vector($0, Icon(file: name)) } ?? load(name)
@@ -141,6 +143,7 @@ final class Images {
     }
 
     func holds(_ name: String) -> Bool {
+        if hostHandles(name) { return true }
         if let known = arts[name] { return known != nil }
         return lookup(name) != nil || themePicture(name) != nil || packed(name) != nil || icon(name) != nil
     }
@@ -149,7 +152,7 @@ final class Images {
         lookup(name) == nil ? iconSet?.vector(named: name) : nil
     }
 
-    func takesInk(_ name: String) -> Bool { iconSet != nil && themePicture(name) == nil && packed(name) != nil }
+    func takesInk(_ name: String) -> Bool { iconSet != nil && !hostHandles(name) && themePicture(name) == nil && packed(name) != nil }
 
     func wear(icons: LoomIconCatalog?, pictures: ((String) -> ThemePicture?)?) {
         for case let known? in themePictures.values { samples.discard(known.picture.id) }
@@ -226,6 +229,8 @@ final class Images {
     }
 
     var host: ((String, CGSize) -> HostPicture?)?
+    var hostHandles: (String) -> Bool = { _ in false }
+    var hostSize: ((String) -> CGSize?)?
 
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
 
@@ -234,6 +239,7 @@ final class Images {
     }
 
     func size(_ name: String) -> CGSize? {
+        if hostHandles(name) { return hostSize?(name) }
         switch art(name) {
         case let .vector(vector, icon)?:
             if let base = icon.base { return CGSize(width: base.side, height: base.side) }

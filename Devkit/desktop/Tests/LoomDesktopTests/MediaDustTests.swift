@@ -34,6 +34,7 @@ final class MediaDustTests: XCTestCase {
                 .particles(birthRate: 60, lifetime: 1, velocity: 40, emissionRange: 180, color: "#ffcc00", size: 6)
             """)
             let screen = try Screen(document: document, title: "", size: size, state: [:])
+            screen.painter.isActive = { true }
             screen.frame(size, scale: 1, time: 0)
             let particles = try XCTUnwrap(screen.painter.particleOverlays.values.first?.particles)
             XCTAssertEqual(particles.names, [""])
@@ -42,6 +43,14 @@ final class MediaDustTests: XCTestCase {
             XCTAssertEqual(particles.sparks.first?.y, 40)
             screen.frame(size, scale: 1, time: 0.5)
             XCTAssertEqual(particles.sparks.count, 31)
+            let before = particles.sparks
+            screen.painter.glass.keyWindow = { false }
+            screen.painter.isActive = { false }
+            screen.frame(size, scale: 1, time: 1)
+            XCTAssertEqual(particles.sparks, before)
+            screen.painter.isActive = { true }
+            screen.frame(size, scale: 1, time: 5)
+            XCTAssertEqual(particles.sparks, before)
         }
     }
 
@@ -56,6 +65,21 @@ final class MediaDustTests: XCTestCase {
         XCTAssertFalse(dust.fading)
         XCTAssertEqual(dust.update(revealed: false, at: 2), 0)
         XCTAssertEqual(dust.update(revealed: false, at: 2.41), 1)
+    }
+
+    func testDustGoesOnFromTheSamePictureWhenTheWindowIsActiveAgain() throws {
+        let views = ["true", "false"].map { "Rect().frame(width: 120, height: 80).particles(style: \"spoiler\", stationary: \($0), revealed: false)" }
+        for view in views + ["Text { Span(\"Hidden words\").spoiler() }.font(24)"] {
+            let stage = try PaintStage(view)
+            let before = try stage.shot(1)
+            stage.painter.isActive = { false }
+            XCTAssertNil(stage.frame(2), view)
+            XCTAssertEqual(try stage.shot(4), before, view)
+            stage.painter.isActive = { true }
+            XCTAssertEqual(try stage.shot(10), before, view)
+            XCTAssertNotNil(stage.frame(10), view)
+            XCTAssertNotEqual(try stage.shot(10.25), before, view)
+        }
     }
 
     func testMovingDustUsesTheMarginAndSkipsRoundedHoles() {

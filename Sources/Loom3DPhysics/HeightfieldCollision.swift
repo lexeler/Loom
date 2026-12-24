@@ -63,51 +63,33 @@ extension P3World {
         }
     }
 
-    func heightfieldManifold(_ s: Int32, _ patch: P3HeightfieldPatch, _ xf: P3Transform, _ inverse: P3Transform, _ rows: P3GeometryRows, _ scratch: inout P3Scratch) -> P3LocalManifold {
-        let shape = shapes[s]
-        let hull = shape.kind == .poly ? polys[shape.poly] : nil
-        let countVertices = hull.map { Int($0.vCount) } ?? (shape.kind == .capsule ? 2 : 1)
-        @inline(__always) func vertex(_ i: Int) -> V3 {
-            if let hull { return rows.verts[Int(hull.vStart) + i] }
-            return V3(0, i == 0 ? shape.halfHeight : -shape.halfHeight, 0)
-        }
+    func heightfieldManifold(_ shape: P3ShapeData, _ hull: P3PolyData?, _ patch: P3HeightfieldPatch, _ xf: P3Transform, _ inverse: P3Transform, _ rows: P3GeometryRows, _ scratch: inout P3Scratch) -> P3LocalManifold {
         let diagonal = V3(1 / patch.cell.x, 0, 1 / patch.cell.z)
-        var lo = inverse.apply(vertex(0)), hi = lo
-        var near = dot3(lo, diagonal), far = near
-        for i in 1..<countVertices {
-            let vertex = inverse.apply(vertex(i))
-            lo = vmin3(lo, vertex)
-            hi = vmax3(hi, vertex)
-            let projection = dot3(vertex, diagonal)
-            near = min(near, projection)
-            far = max(far, projection)
+        var lo: V3, hi: V3, near: Float, far: Float
+        if let hull {
+            scratch.load(hull, rows)
+            (lo, hi, near, far) = scratch.lanesA.bounds(inverse, along: diagonal)
+        } else {
+            let half = shape.kind == .capsule ? rotate(inverse.q, V3(0, shape.halfHeight, 0)) : .zero
+            let a = inverse.p + half, b = inverse.p - half
+            lo = vmin3(a, b)
+            hi = vmax3(a, b)
+            near = min(dot3(a, diagonal), dot3(b, diagonal))
+            far = max(dot3(a, diagonal), dot3(b, diagonal))
         }
         let margin = (shape.radius + p3SpeculativeDistance) * len3(diagonal) + 1e-4 * (1 + max(abs(near), abs(far)))
         near -= margin
         far += margin
         let box = P3AABB(lower: lo, upper: hi).inflated(shape.radius).inflated(p3SpeculativeDistance)
-        var best = P3LocalManifold()
-        var deepest = Float.infinity
-        var points: ContiguousArray<P3ClipVertex> = []
-        swap(&points, &scratch.terrainPoints)
-        defer { swap(&points, &scratch.terrainPoints) }
-        var count = 0
-        func reduce() {
-            var m = P3LocalManifold()
-            P3Collide.reduce(points, count, best.normal, &m)
-            count = m.count
-            for i in 0..<count {
-                let p = m.point(i)
-                points[i] = P3ClipVertex(p: p.p, key: p.id, sep: p.separation)
-            }
-        }
+        let faceStart = triangleFaceStart, eStart = triangleEdgeStart
+        var terrain = P3TerrainManifold()
         patch.visit(box) { a, b, c, key in
             let boundary = dot3(b, diagonal)
             if key & 1 == 0 ? near > boundary : far < boundary { return }
             if shape.kind == .sphere {
                 let center = inverse.p
                 let nearest = simd_clamp(center, vmin3(a, vmin3(b, c)), vmax3(a, vmax3(b, c)))
-                let reach = shape.radius + min(deepest, p3SpeculativeDistance)
+                let reach = shape.radius + min(terrain.deepest, p3SpeculativeDistance)
                 if lenSq3(nearest - center) > reach * reach { return }
             }
             let n = norm3(cross3(b - a, c - a))
@@ -117,7 +99,7 @@ extension P3World {
                 m = P3Collide.spherePoly(shape.radius, P3Proxy(triangle: a, b, c), xf, 2) { $0 == 0 ? front : -front }
             } else {
                 scratch.transformTriangle(a, b, c, front, xf)
-                let tri = P3PolyData(vStart: 0, vCount: 3, planeStart: 0, fCount: 2, faceStart: triangleFaceStart, eStart: triangleEdgeStart,
+                let tri = P3PolyData(vStart: 0, vCount: 3, planeStart: 0, fCount: 2, faceStart: faceStart, eStart: eStart,
                                      eCount: 3, flat: true, centerAndRadius: SIMD4((a + b + c) / 3, 0))
                 switch shape.kind {
                 case .capsule:
@@ -130,29 +112,49 @@ extension P3World {
                 default: return
                 }
             }
-            for i in 0..<m.count {
-                let p = m.point(i)
-                let id = (key << 21) | ((p.id ^ (p.id >> 11)) & 0x1F_FFFF)
-                let aligned = dot3(best.normal, m.normal) > 0.95
-                if p.separation < deepest {
-                    deepest = p.separation
-                    best.normal = m.normal
-                    if !aligned { count = 0 }
-                    if shape.kind == .sphere {
-                        best.count = 0
-                        best.add(p.p, p.separation, id)
-                    }
-                } else if !aligned { continue }
-                if shape.kind != .sphere {
-                    if count >= 32 { reduce() }
-                    guard count < 32 else { continue }
-                    points[count] = P3ClipVertex(p: p.p, key: id, sep: p.separation)
-                    count += 1
+            terrain.add(m, key, round: shape.kind == .sphere, &scratch.terrainPoints)
+        }
+        if terrain.count > 0 { P3Collide.reduce(scratch.terrainPoints, terrain.count, terrain.best.normal, &terrain.best) }
+        return terrain.best
+    }
+}
+
+struct P3TerrainManifold {
+    var best = P3LocalManifold()
+    var deepest = Float.infinity
+    var count = 0
+
+    mutating func add(_ m: P3LocalManifold, _ key: UInt32, round: Bool, _ points: inout ContiguousArray<P3ClipVertex>) {
+        for i in 0..<m.count {
+            let p = m.point(i)
+            let id = (key << 21) | ((p.id ^ (p.id >> 11)) & 0x1F_FFFF)
+            let aligned = dot3(best.normal, m.normal) > 0.95
+            if p.separation < deepest {
+                deepest = p.separation
+                best.normal = m.normal
+                if !aligned { count = 0 }
+                if round {
+                    best.count = 0
+                    best.add(p.p, p.separation, id)
                 }
+            } else if !aligned { continue }
+            if !round {
+                if count >= 32 { reduce(&points) }
+                guard count < 32 else { continue }
+                points[count] = P3ClipVertex(p: p.p, key: id, sep: p.separation)
+                count += 1
             }
         }
-        if count > 0 { P3Collide.reduce(points, count, best.normal, &best) }
-        return best
+    }
+
+    private mutating func reduce(_ points: inout ContiguousArray<P3ClipVertex>) {
+        var m = P3LocalManifold()
+        P3Collide.reduce(points, count, best.normal, &m)
+        count = m.count
+        for i in 0..<count {
+            let p = m.point(i)
+            points[i] = P3ClipVertex(p: p.p, key: p.id, sep: p.separation)
+        }
     }
 }
 
@@ -163,6 +165,7 @@ extension P3Scratch {
         verts[2] = xf.apply(c)
         planes[0] = P3Collide.transformPlane(front, xf)
         planes[1] = P3Collide.transformPlane(-front, xf)
+        triangle = P3TriangleLanes(verts[0], verts[1], verts[2])
     }
 }
 
@@ -186,46 +189,36 @@ extension P3Collide {
         return inside(a, b) && inside(b, c) && inside(c, a)
     }
 
-    static func triangleEdges(_ rows: P3GeometryRows, _ p: V3, _ q: V3, _ r: V3, _ center: V3, _ geometry: P3PolyData, _ faceSep: Float) -> (sep: Float, axis: V3, i: Int, j: Int) {
-        let d0 = q - p, d1 = r - q, d2 = p - r
-        let lengths = V3(len3(d0), len3(d1), len3(d2))
-        let verts = P3Rows(rows.verts, from: geometry.vStart)
-        let edges = P3Rows(rows.edges, from: geometry.eStart)
+    @inline(never) static func triangleEdges(_ p: V3, _ q: V3, _ r: V3, _ center: V3, _ geometry: P3PolyData, _ faceSep: Float, _ triangle: P3TriangleLanes, _ hull: P3HullSweep) -> (sep: Float, axis: V3, i: Int, j: Int) {
         let delta = center - geometry.centroid
         var best = -Float.infinity, normal = V3.zero, edge = -1, side = -1
         let threshold = min(p3SpeculativeDistance, max(faceSep, 1.05 * faceSep) + 0.1 * p3LinearSlop)
         let radius = geometry.interiorRadius - 1e-4 * (1 + len3(center) + len3(p) + len3(q) + len3(r) + geometry.interiorRadius)
-        for step in 0..<(geometry.isBox ? 3 : Int(geometry.eCount)) {
-            let i = geometry.isBox ? P3HullBuilder.boxEdgeDirections[step] : step
-            let e = edges[i]
-            let d = verts[Int(e.v2)] - verts[Int(e.v1)]
-            let a = cross3(d, d0), b = cross3(d, d1), c = cross3(d, d2)
-            let l = V3(len3(a), len3(b), len3(c))
-            let valid = l .>= lengths * (1e-5 * len3(d)) + 1e-9
-            let divisor = l.replacing(with: V3(repeating: 1), where: .!valid)
-            let x = V3(a.x, b.x, c.x) / divisor
-            let y = V3(a.y, b.y, c.y) / divisor
-            let z = V3(a.z, b.z, c.z) / divisor
-            func project(_ v: V3) -> V3 { x * v.x + y * v.y + z * v.z }
-            let p0 = project(p), p1 = project(q), p2 = project(r)
-            let loB = vmin3(p0, vmin3(p1, p2)), hiB = vmax3(p0, vmax3(p1, p2))
-            let origin = project(geometry.centroid)
-            let bound = vmax3(loB - origin, origin - hiB) - radius
-            if !any(bound .> V3(repeating: max(best, threshold))) { continue }
-            var lo = project(verts[0]), hi = lo
-            for k in 1..<Int(geometry.vCount) {
-                let v = project(verts[k])
-                lo = vmin3(lo, v)
-                hi = vmax3(hi, v)
+        for step in 0..<hull.edgeCount {
+            let along = hull.edges[step]
+            let across = along.along.cross(triangle.sides), l = across.dot(across).squareRoot()
+            let valid = l .>= triangle.lengths * along.slack + 1e-9
+            let divisor = l.replacing(with: 1, where: .!valid)
+            let axis = P3V3W(x: across.x / divisor, y: across.y / divisor, z: across.z / divisor)
+            let p0 = axis.dot(triangle.p), p1 = axis.dot(triangle.q), p2 = axis.dot(triangle.r)
+            let loB = laneMin(p0, laneMin(p1, p2)), hiB = laneMax(p0, laneMax(p1, p2))
+            let origin = axis.dot(hull.center)
+            let bound = laneMax(loB - origin, origin - hiB) - radius
+            if !any(bound .> max(best, threshold)) { continue }
+            var lo = axis.dot(hull.points[0]), hi = lo
+            for k in 1..<hull.pointCount {
+                let v = axis.dot(hull.points[k])
+                lo = laneMin(lo, v)
+                hi = laneMax(hi, v)
             }
             let positive = loB - hi, negative = lo - hiB
-            let separation = vmax3(positive, negative).replacing(with: V3(repeating: -.infinity), where: .!valid)
-            if any(separation .> V3(repeating: best)) {
+            let separation = laneMax(positive, negative).replacing(with: -.infinity, where: .!valid)
+            if any(separation .> best) {
                 for j in 0..<3 where separation[j] > best {
                     best = separation[j]
-                    edge = i
+                    edge = along.index
                     side = j
-                    normal = V3(x[j], y[j], z[j])
+                    normal = axis[j]
                     if negative[j] > positive[j] || (negative[j] == positive[j] && dot3(normal, delta) < 0) { normal = -normal }
                     if best > p3SpeculativeDistance { return (best, normal, edge, side) }
                 }

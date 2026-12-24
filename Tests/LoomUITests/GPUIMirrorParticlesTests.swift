@@ -1,5 +1,6 @@
 #if DEBUG && os(macOS)
 import AppKit
+import LoomCore
 import XCTest
 @testable import LoomUI
 

@@ -6,19 +6,19 @@ extension Canvas {
 
     var unturned: Canvas {
         var canvas = self
-        (canvas.t, canvas.frame) = (place, nil)
+        (canvas.t, canvas.frame, canvas.isFlat) = (place, nil, false)
         (canvas.alpha, canvas.fade) = (alpha * fade, 1)
         return canvas
     }
 
-    func turned(_ visible: Area, _ body: (Canvas, Area) -> Void) -> Bool {
+    func turned(_ visible: Area, scale raster: Double? = nil, _ body: (Canvas, Area) -> Void) -> Bool {
         let even = t.isUniform
         guard !even || !t.isStraight, let back = t.inverse else { return false }
-        let size = even ? max(1 / 4096, (t.magnitude * 4096).rounded() / 4096) : max(1 / 16, (t.detail * 16).rounded() / 16)
+        let size = even || raster != nil ? max(1 / 4096, ((raster ?? t.magnitude) * 4096).rounded() / 4096) : max(1 / 16, (t.detail * 16).rounded() / 16)
         guard let shown = back.then(.scale(size, size)).finite, let turn = Affine.scale(1 / size, 1 / size).then(t).finite else { return false }
         guard loom_turn_begin() else { return false }
         var canvas = self
-        (canvas.alpha, canvas.fade) = (1, fade * alpha)
+        (canvas.alpha, canvas.fade, canvas.isFlat) = (1, fade * alpha, isFlat || !t.isStraight)
         (canvas.t, canvas.frame, canvas.clips) = (.scale(size, size), frame.map { turn.then($0) } ?? turn, [])
         body(canvas, shown.area(visible.rect))
         for clip in clips {

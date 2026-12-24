@@ -47,6 +47,8 @@ public struct LoomPortableCommandLine {
           \(command) diff <before.json> <after.json> [--points n] [--color n] [--json]
           \(command) find <visible text> [--repo <dir>] [--profile <dir>] [--json]
           \(command) ast <screen> '<JSON edit array>' [--output path] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
+          \(command) tools [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
+          \(command) tool <name> ['<json args>'] [--repo <dir>] [--overrides <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
           \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling] [--out dir] [--repo <dir>]
           \(command) new <screen|component|plugin> [path]
           \(command) export-profile <dir> \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
@@ -238,6 +240,8 @@ public struct LoomPortableCommandLine {
             return runFind(Array(arguments.dropFirst(2)), host: host, command: command, currentDirectory: currentDirectory)
         case "ast":
             return runAST(Array(arguments.dropFirst(2)), host: host, command: command, currentDirectory: currentDirectory)
+        case "tools", "tool":
+            return runTool(arguments[1], Array(arguments.dropFirst(2)), host: host, command: command, preludeFlags: preludeFlags, currentDirectory: currentDirectory)
         case "new":
             guard (3...4).contains(arguments.count) else {
                 return Result(exitCode: 2, stderr: "Usage: \(command) new <screen|component|plugin> [path]\n")
@@ -548,6 +552,36 @@ public struct LoomPortableCommandLine {
             return Result(exitCode: 0, stdout: formatted)
         } catch {
             return failureResult(error, wantsJSON: wantsJSON)
+        }
+    }
+
+    private static func runTool(_ subcommand: String, _ arguments: [String], host: LoomHostProfile, command: String, preludeFlags: [String], currentDirectory: URL) -> Result {
+        do {
+            let parsed = try parseSubcommand(
+                subcommand,
+                arguments: arguments,
+                allowed: ["--repo", "--overrides", "--profile", "--prelude", "--library"],
+                command: command
+            )
+            guard (subcommand == "tools" ? 0...0 : 1...2).contains(parsed.positionals.count) else {
+                return Result(exitCode: 2, stderr: usage(command: command, preludeFlags: preludeFlags))
+            }
+            let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
+            let previous = (LoomHostProfile.current, LoomCompilation.compile, LoomCompilation.compileWithModules)
+            defer { (LoomHostProfile.current, LoomCompilation.compile, LoomCompilation.compileWithModules) = previous }
+            LoomHostProfile.current = try applyProfileOptions(args: arguments, base: host, preludeFlags: preludeFlags, currentDirectory: currentDirectory).profile
+            LoomHostProfile.current.contractNames = env.profile.contractNames
+            guard let name = parsed.positionals.first else {
+                return Result(exitCode: 0, stdout: LoomReadingTools.schemas + "\n")
+            }
+            LoomCompilation.useCompiler { _ in nil }
+            let overrides = parsed.values["--overrides"].map { resolvePath($0, relativeTo: currentDirectory) }
+                ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Loom Screens")
+            let reader = LoomReadingDirectoryHost(overrides: overrides, root: env.root, profile: env.profile, libraries: env.libraries)
+            let output = LoomReadingTools(reading: reader).callJSON(name, parsed.positionals.dropFirst().first ?? "{}")
+            return Result(exitCode: output.contains("\"ok\" : true") ? 0 : 1, stdout: output + "\n")
+        } catch {
+            return failureResult(error, wantsJSON: false)
         }
     }
 

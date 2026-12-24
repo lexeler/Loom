@@ -20,6 +20,64 @@ final class TurnedTests: XCTestCase {
         }
     }
 
+    func testAnUnevenScaleStretchesTheWholeView() throws {
+        let views = [
+            "Rect().fill(\"red\").cornerRadius(16).frame(width: 50, height: 32)",
+            "Circle().fill(\"red\").frame(width: 40, height: 40)",
+            "Rect().fill(\"red\").border(\"blue\", 6).cornerRadius(12).frame(width: 50, height: 32)",
+            "Rect().border(\"blue\", width: 3, dash: [6, 4]).cornerRadius(12).frame(width: 50, height: 32)",
+            "Rect().gradient(type: \"conic\", colors: [\"red\", \"blue\"]).cornerRadius(12).frame(width: 50, height: 32)",
+            "Text(\"Wide\").font(20)",
+            "Text(\"Hi 👋\").font(20)",
+            "Text(\"Wide\").font(20).padding(6).background(\"yellow\").cornerRadius(14)",
+            "ZStack { Rect().fill(\"red\") Circle().fill(\"blue\") }.frame(width: 50, height: 32).cornerRadius(16).clip()",
+            "ZStack { Text(\"Wide\").font(30) }.frame(width: 50, height: 32).background(\"yellow\").cornerRadius(16).clip()",
+            "Rect().fill(\"red\").frame(width: 50, height: 32).mask(path: \"M0 32 L25 0 L50 32\", stroke: 6)",
+        ]
+        for view in views {
+            for (across, down) in [(2.0, 1.0), (0.5, 1.5)] {
+                let stretched = try shot(view + ".transform(matrix: [\(across), 0, 0, \(down), 0, 0])")
+                XCTAssertNotEqual(stretched, try shot(view), view)
+                XCTAssertEqual(try shot(view + ".scale(x: \(across), y: \(down))"), stretched, view)
+                XCTAssertEqual(try shot("ZStack { \(view) }.scale(x: \(across), y: \(down))"), stretched, view)
+                XCTAssertEqual(try shot(view + ".keyframes(scaleX: [\(across), \(across)], scaleY: [\(down), \(down)], duration: 9)"), stretched, view)
+            }
+            XCTAssertEqual(try shot(view + ".rotation3D(60, axis: \"x\", perspective: 0)"), try shot(view + ".transform(matrix: [1, 0, 0, 0.5, 0, 0])"), view)
+        }
+    }
+
+    func testCornersAndLettersAreStretchedWithTheirView() throws {
+        func halfTurned(_ view: String) -> String { "ZStack { \(view).scale(x: -2, y: -1) }.frame(width: 120, height: 60).rotation(180)" }
+        for view in ["Circle().fill(\"red\").frame(width: 40, height: 40)", "Rect().fill(\"red\").border(\"blue\", 6).cornerRadius(12).frame(width: 50, height: 32)", "Text(\"Wide\").font(20).frame(width: 60, height: 40)"] {
+            let (stretched, turned) = (try pixels(of: shot(view + ".scale(x: 2, y: 1)"), count: 320 * 240), try pixels(of: shot(halfTurned(view)), count: 320 * 240))
+            XCTAssertTrue(stretched.contains { $0 < 100 })
+            XCTAssertLessThanOrEqual(zip(stretched, turned).map { abs(Int($0) - Int($1)) }.max() ?? 255, 32, view)
+        }
+    }
+
+    func testAChildOfAViewThatCannotBeStretchedIsStretchedOnItsOwn() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        let circle = "Circle().fill(\"red\").frame(width: 40, height: 40)", clear = "Rect().fill(\"white\").frame(width: 10, height: 10).blend(\"multiply\")", scale = ".scale(x: 2, y: 1)"
+        XCTAssertEqual(try shot("ZStack { \(circle) \(clear) }\(scale)"), try shot("ZStack { \(circle).transform(matrix: [2, 0, 0, 1, 0, 0]) \(clear)\(scale) }"))
+    }
+
+    func testAStretchedViewKeepsTheBlendsAndBackdropsInIt() throws {
+        guard loom_glass_supported() else { return }
+        let sheet = "Rect().fill(\"yellow\").cornerRadius(12).frame(width: 60, height: 60)", dot = "Circle().fill(\"blue\").frame(width: 30, height: 30)"
+        let multiply = ".blend(\"multiply\")", scale = ".scale(x: 2, y: 1)"
+        XCTAssertEqual(try shot("ZStack { \(sheet) \(dot)\(multiply) }\(scale)"), try shot("ZStack { \(sheet)\(scale) \(dot)\(multiply)\(scale) }"))
+        let mixed = try shot("ZStack { \(sheet)\(scale) ZStack { \(dot)\(scale) }\(multiply) }")
+        XCTAssertNotEqual(mixed, try shot("ZStack { \(sheet)\(scale) ZStack { \(dot)\(scale) } }"))
+        XCTAssertEqual(try shot("ZStack { \(sheet)\(scale) ZStack { \(dot) }\(multiply)\(scale) }"), mixed)
+        XCTAssertEqual(try shot("ZStack { \(sheet) ZStack { \(dot) }\(multiply) }\(scale)"), mixed)
+        func panel(_ modifier: String) -> String {
+            "ZStack { Rect().fill(\"red\").frame(width: 140, height: 80) Rect().fill(\"blue\").frame(width: 40, height: 80) ZStack { Rect().backdrop(\"popover\").cornerRadius(10).frame(width: 50, height: 40) }\(modifier) }"
+        }
+        let live = try shot(panel(scale)), flat = try shot(panel(".scale(x: -2, y: 1)"))
+        XCTAssertEqual(try shot(panel(".transform(matrix: [2, 0, 0, 1, 0, 0])")), live)
+        XCTAssertGreaterThan(try zip(pixels(of: live, count: 320 * 240), pixels(of: flat, count: 320 * 240)).map { abs(Int($0) - Int($1)) }.max() ?? 0, 100)
+    }
+
     func testAGradientTurnsWithItsView() throws {
         let box = "Rect().gradient(colors: [\"#ff0000\", \"#ff0000\", \"#0000ff\", \"#0000ff\"], stops: [0, 0.5, 0.5, 1], angle: 0).frame(width: 80, height: 40)"
         func halves(_ stack: String, _ colors: [String], _ size: String) throws -> Data {
@@ -72,13 +130,15 @@ final class TurnedTests: XCTestCase {
         }
     }
 
-    private func pixels(_ drawing: @escaping () -> Void) throws -> [UInt8] {
+    private func pixels(_ drawing: @escaping () -> Void) throws -> [UInt8] { try pixels(of: capture(drawing), count: 100 * 100) }
+
+    private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
-        try capture(drawing).write(to: file)
+        try picture.write(to: file)
         let id = loom_image_open(file.path)
         defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: 100 * 100 * 4), read = false
+        var bytes = [UInt8](repeating: 0, count: count * 4), read = false
         _ = try capture { if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
         XCTAssertTrue(read)
         return bytes

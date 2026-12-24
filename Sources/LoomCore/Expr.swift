@@ -218,6 +218,7 @@ public struct Expr: Hashable {
     public private(set) var compiles = false
     var iterates = false
     private(set) var refinable = false
+    private(set) var extendsLocal = false
     public var code: [Instr]
     var exec: [Instr] = []
     private var depSet: SlotSet
@@ -400,6 +401,49 @@ public struct Expr: Hashable {
     public static func link(_ exprs: inout [Expr]) {
         guard let first = exprs.indices.first(where: { exprs[$0].calls }) else { return }
         linkCallers(&exprs, from: first)
+        var bodies = Set<Int32>()
+        for i in first..<exprs.count where exprs[i].iterates {
+            for case let .each(.reduce, f, _) in exprs[i].code where exprs.indices.contains(Int(f)) && bodies.insert(f).inserted {
+                exprs[Int(f)].extendsLocal = extendsLocal(exprs[Int(f)].code)
+            }
+        }
+    }
+
+    static func extendsLocal(_ code: [Instr]) -> Bool {
+        let end = code.count - 1
+        guard end >= 2, case .local = code[0], case .binary(.add) = code[end] else { return false }
+        var heights = [Int?](repeating: nil, count: code.count)
+        heights[1] = 0
+        for pc in 1..<end {
+            guard let height = heights[pc] else { return false }
+            func reaches(_ target: Int, _ height: Int) -> Bool {
+                guard height >= 0, height < VM.stackLimit, target > pc, target <= end, (heights[target] ?? height) == height else { return false }
+                heights[target] = height
+                return true
+            }
+            let taken: Int
+            switch code[pc] {
+            case .push, .slot, .local, .localField, .localIndex: taken = 0
+            case .field, .unary: taken = 1
+            case .index, .binary: taken = 2
+            case let .call(_, n), let .host(_, n), let .apply(_, n): taken = Int(n)
+            case let .concat(n), let .makeList(n): taken = Int(n)
+            case let .makeRecord(literal): taken = literal.keys.count
+            case let .each(op, _, _): taken = op == .reduce ? 2 : 1
+            case let .jump(target):
+                guard reaches(Int(target), height) else { return false }
+                continue
+            case let .jumpIfFalse(target):
+                guard reaches(Int(target), height - 1), reaches(pc + 1, height - 1) else { return false }
+                continue
+            case let .shortCircuit(_, target):
+                guard height > 0, reaches(Int(target), height), reaches(pc + 1, height - 1) else { return false }
+                continue
+            case .frame, .store: return false
+            }
+            guard height >= taken, reaches(pc + 1, height - taken + 1) else { return false }
+        }
+        return heights[end] == 1
     }
 
     private static func linkCallers(_ exprs: inout [Expr], from first: Int) {
@@ -783,14 +827,15 @@ public enum VM {
         return interpret(expr, from: 0, slots, VMLocals(locals), env, program, depth, &steps, &stack)
     }
 
-    static func interpret(_ expr: Expr, from start: Int, _ slots: [Value], _ entryLocals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value {
+    static func interpret(_ expr: Expr, from start: Int, to limit: Int = .max, _ slots: [Value], _ entryLocals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value {
         let entry = stack.count
         var bottom = entry
         defer { stack.trim(to: entry) }
         var locals = entryLocals
         var pc = start
         let code = expr.exec.isEmpty ? expr.code : expr.exec
-        while pc >= 0 && pc < code.count {
+        let end = Swift.min(limit, code.count)
+        while pc >= 0 && pc < end {
             steps += 1
             if steps > stepLimit || stack.count - bottom > stackLimit {
                 stack.probe?.fault(steps > stepLimit ? .instructionLimit : .stackLimit, stack)
@@ -1000,6 +1045,7 @@ public enum VM {
             }
             pc += 1
         }
+        steps += code.count - end
         return stack.count > bottom ? stack[stack.count - 1] : .null
     }
 
@@ -1079,6 +1125,9 @@ public enum VM {
         stack.append(.null)
         stack.append(.null)
         let view = VMLocals(frame: frame, size: stack.count - frame)
+        if op == .reduce, body.extendsLocal, stack.probe == nil, case .local(Int32(base))? = body.code.first {
+            return extended(items, x, body, slots, view, env, program, depth, &steps, &stack)
+        }
         var out: [Value] = []
         var acc: Value = op == .sum ? .int(0) : .null
         var best: Value = .null
@@ -1160,6 +1209,51 @@ public enum VM {
         case .reduce: return stack.at(x - 1) ?? .null
         case .groupBy: return admitted(.record(grouped.mapValues(Value.list)))
         }
+    }
+
+    private static func extended(_ items: EachItems, _ item: Int, _ body: Expr, _ slots: [Value], _ locals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value? {
+        let end = (body.exec.isEmpty ? body.code : body.exec).count - 1
+        var nodes = 0
+        for i in 0..<items.count {
+            stack.set(item, items[i])
+            stack.set(item + 1, .int(i))
+            steps += 1
+            let added: Value
+            if case let .binary(_, right, _) = body.fast {
+                added = operand(right, slots, locals, stack, &steps)
+            } else {
+                added = steps > stepLimit ? .null : interpret(body, from: 1, to: end, slots, locals, env, program, depth + 1, &steps, &stack)
+                if steps > stepLimit {
+                    steps += 1
+                    return nil
+                }
+            }
+            steps += 1
+            stack.extend(item - 1, by: added, &nodes, &steps)
+            if steps > stepLimit { return nil }
+        }
+        return stack.at(item - 1) ?? .null
+    }
+
+    static func extend(_ value: inout Value, by added: Value, _ nodes: inout Int, _ steps: inout Int) {
+        steps += binaryCost(.add, value, added)
+        if !appends(added, to: &value, &nodes) {
+            value = binary(.add, value, added)
+            nodes = 0
+        }
+        steps += cost(value)
+    }
+
+    private static func appends(_ added: Value, to value: inout Value, _ nodes: inout Int) -> Bool {
+        guard case let .list(more) = added, case var .list(items) = value, items.count + more.count <= collectionLimit else { return false }
+        if !(1...LoomRuntimeLimits.valueNodes).contains(nodes) { nodes = LoomRuntimeLimits.consumed(value) }
+        let total = nodes + LoomRuntimeLimits.consumed(added) - 1
+        guard total <= LoomRuntimeLimits.valueNodes else { return false }
+        value = .null
+        items.append(contentsOf: more)
+        value = .list(items)
+        nodes = total
+        return true
     }
 
     static func toInt(_ d: Double) -> Value {

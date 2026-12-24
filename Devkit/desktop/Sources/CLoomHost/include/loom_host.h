@@ -22,6 +22,10 @@ typedef struct {
     uint32_t role, flags;
     double value, low, high;
 } LoomAccessNode;
+typedef struct {
+    float x, y, w, h;
+    uint32_t flags;
+} LoomAccessRun;
 
 typedef struct {
     uint32_t start, length;
@@ -115,11 +119,11 @@ void loom_path_move(float x, float y);
 void loom_path_line(float x, float y);
 void loom_path_cubic(float ax, float ay, float bx, float by, float x, float y);
 void loom_path_close(void);
-typedef struct { double a, b, c, d, tx, ty; } LoomPlace;
+typedef struct { double a, b, c, d, tx, ty; } LoomPathPlace;
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomVerbs;
 typedef struct { const float *_Nonnull data; size_t length; } LoomPoints;
-void loom_path_trace(LoomVerbs verbs, LoomPoints points, LoomPlace place);
-static inline void loom_path_trace_part(const uint8_t *_Nonnull verbs, size_t verb, size_t verb_count, const float *_Nonnull points, size_t point, size_t point_count, LoomPlace place) {
+void loom_path_trace(LoomVerbs verbs, LoomPoints points, LoomPathPlace place);
+static inline void loom_path_trace_part(const uint8_t *_Nonnull verbs, size_t verb, size_t verb_count, const float *_Nonnull points, size_t point, size_t point_count, LoomPathPlace place) {
     loom_path_trace((LoomVerbs){verbs + verb, verb_count}, (LoomPoints){points + point, point_count}, place);
 }
 void loom_path_dash(float length);
@@ -358,8 +362,12 @@ bool loom_host_send_key(const char *_Nonnull text, bool typed, bool held);
 bool loom_host_send_key_up(const char *_Nonnull text);
 void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
 bool loom_access_active(void);
+uint32_t loom_access_frame(void);
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
 void loom_access_action(const char *_Nonnull name);
+void loom_access_run(LoomAccessRun run);
+void loom_access_character(uint8_t bytes, bool starts_word, float x, float width);
+void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
 bool loom_host_active(void);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
@@ -673,6 +681,10 @@ int64_t loom_idle_mutter(void);
 int64_t loom_idle_screen_saver(void);
 void loom_power_observe(uint64_t id, void (*_Nonnull changed)(uint64_t id, bool known, bool present, double percentage));
 void loom_power_stop(void);
+void loom_session_observe(void (*_Nonnull event)(uint32_t kind, uint64_t id, int32_t first, int32_t second));
+bool loom_session_read(uint64_t id, uint32_t service);
+bool loom_session_delay_sleep(uint64_t id);
+void loom_session_allow_sleep(uint64_t id);
 bool loom_programs_connect(void);
 int32_t loom_programs_frontmost(void);
 uint32_t loom_programs_window(int32_t process);

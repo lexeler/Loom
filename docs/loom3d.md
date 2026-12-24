@@ -141,7 +141,9 @@ LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same sce
 - `.water` uses the same masks on a drifting grid in world XZ. The sun and point lights reflect in the cells. The surface follows up to four named ripple sources and reads the rain ring density from visible `Particles3D` nodes. Linear and `.ascii` scenes skip the effect.
 - `cloudShadows` follow the wind or the specified speed. They dim direct sunlight, the water surface and the reflection of the sun independently of the shadow map. `mist` blends surfaces near the ground towards `fogColor` after distance fog. Water and the minimum brightness of glyph strokes use distance fog alone.
 - The renderer skips `Particles3D`, tilt-shift and `Panel3D`.
-- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
+- Linear scenes (`RasterGloss3D.swift`) follow the shader of `LinearScene3D.swift`: the same lights, clear coat and `fill`, models in their bind pose, no fog, shadows or terrain. The four samples of a pixel are averaged in linear light. In an ordinary scene `.gloss` is `pbr`, as with Metal.
+- The pictures of `.gloss` are read like sprite images and count towards the same limits. Wrap, filter, offset, scale and `slide` apply, and `trilinear` blends between reduced copies. A surface is drawn when its pictures are there. A scene with a `slide` keeps asking for frames, as on macOS, and draws only those in which a picture moved.
+- Shader materials draw as `lambert`. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests

@@ -115,4 +115,24 @@ final class ParticleReachTests: XCTestCase {
         }
         XCTAssertEqual(events, ["near true", "far true", "near false"])
     }
+
+    func testASensorHoldsTheBodiesWithAParticleInside() {
+        var random = Generator(state: 2), inside = 0, outside = 0
+        for index in 0..<2000 {
+            let flat = index % 2 == 0
+            let body = ParticleBody(kind: .rope, center: random.vector(4, flat: flat), size: SIMD3(random.between(0.2, 6), 0.1, 0), count: 8, is3D: !flat)
+            let sensors = (0..<6).map { ParticleSensor(key: Int32($0 / 2), name: "\($0)", shape: randomCollider(&random, flat: flat, oneWay: $0 == 5)) }
+            var tracker = ParticleSensorTracker(), entered: [String] = [], expected: [Int32: String] = [:]
+            tracker.track(body, sensors: sensors) { name, _ in entered.append(name) }
+            for sensor in sensors where expected[sensor.key] == nil {
+                let isInside = body.positions.contains { sensor.shape.project($0, previous: $0, radius: body.radius) != $0 }
+                if isInside { expected[sensor.key] = sensor.name }
+            }
+            XCTAssertEqual(entered, expected.sorted { $0.key < $1.key }.map(\.value))
+            inside += expected.count
+            outside += 3 - expected.count
+        }
+        XCTAssertGreaterThan(inside, 500)
+        XCTAssertGreaterThan(outside, 500)
+    }
 }

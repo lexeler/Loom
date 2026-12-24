@@ -17,7 +17,7 @@ final class FlightPicture {
         let picture = FlightPicture(loom_image_create()), painter = screen.painter
         guard picture.id > 0, let back = (painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.pose(e)).inverse else { return nil }
         var canvas = Canvas(t: back)
-        (canvas.scale, canvas.frame) = (screen.scale, Affine())
+        (canvas.scale, canvas.frame, canvas.isFlat) = (screen.scale, Affine(), true)
         let bounds = CGRect(origin: .zero, size: e.frame.size)
         loom_snapshot_begin()
         screen.betweenFrames { _ = painter.glass.capture { painter.draw(e, painter.look(e), canvas, Area(bounds), raised: true) } }

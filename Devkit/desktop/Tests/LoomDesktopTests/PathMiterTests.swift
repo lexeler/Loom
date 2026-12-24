@@ -40,10 +40,11 @@ final class PathMiterTests: XCTestCase {
         }
     }
 
-    func testAMaskThatIsScaledOnOneAxisKeepsItsPoint() throws {
+    func testAMaskThatIsScaledOnOneAxisIsStretchedWithItsCutPoint() throws {
         let line = "M97 180 L100 80 L103 180"
-        let masked = "Rect().fill(\"#000000\").frame(width: \(Self.size), height: \(Self.size)).mask(path: \"\(line)\", stroke: 8).scale(x: 4, y: 1)"
-        XCTAssertTrue((60...68).contains(try height(shot(masked))))
+        let masked = "Rect().fill(\"#000000\").frame(width: \(Self.size), height: \(Self.size)).mask(path: \"\(line)\", stroke: 8)", scale = ".scale(x: 4, y: 1)"
+        XCTAssertEqual(try height(shot(masked + scale)), try height(shot(masked)))
+        XCTAssertTrue((60...68).contains(try height(shot(masked + ".blend(\"multiply\")" + scale))))
     }
 
     func testADrawingKeepsItsOwnMiterLimit() throws {

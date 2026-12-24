@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE && !canImport(CoreText)
+#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -27,7 +27,7 @@ final class LoomLabelMeasurer: TextMeasurer {
 
     func textBrokeLines(_ element: Element) -> Bool? { shaped(element, maxWidth: element.frame.width).map { $0.lines.count > 1 } }
 
-    private func shaped(_ element: Element, maxWidth: CGFloat) -> LoomStackedLines? {
+    private func shaped(_ element: Element, maxWidth: CGFloat) -> LoomCoreTextBackend.Shaped? {
         let style = element.style
         let font = theme.font(element.effectiveFont)
         let text: String

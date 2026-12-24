@@ -87,6 +87,8 @@ mod scroll;
 mod search;
 #[cfg(target_os = "linux")]
 mod secrets;
+#[cfg(target_os = "linux")]
+mod session;
 mod shade;
 mod shader;
 mod shader_code;

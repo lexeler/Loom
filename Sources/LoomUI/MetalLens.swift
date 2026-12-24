@@ -249,10 +249,11 @@ final class LoomMetalLens {
     private func innerShadow(_ lens: CGRect, corner: CGSize, progress: CGFloat) -> CALayer {
         let clip = LoomLensLayers.plain(), window = CAShapeLayer(), ring = CAShapeLayer(), path = CGMutablePath()
         clip.frame = lens
-        window.path = CGPath(roundedRect: clip.bounds, cornerWidth: min(corner.width, clip.bounds.width / 2), cornerHeight: min(corner.height, clip.bounds.height / 2), transform: nil)
+        let shape = CGPath(roundedRect: clip.bounds, cornerWidth: min(corner.width, clip.bounds.width / 2), cornerHeight: min(corner.height, clip.bounds.height / 2), transform: nil)
+        window.path = shape
         clip.mask = window
         path.addRect(clip.bounds.insetBy(dx: -32, dy: -32))
-        path.addRoundedRect(in: clip.bounds.insetBy(dx: -1, dy: -1), cornerWidth: corner.width + 1, cornerHeight: corner.height + 1)
+        path.addPath(shape)
         ring.frame = clip.bounds
         ring.path = path
         ring.fillRule = .evenOdd

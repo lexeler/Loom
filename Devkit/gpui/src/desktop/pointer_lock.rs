@@ -46,6 +46,13 @@ thread_local! {
     static LOCK: RefCell<Option<Lock>> = RefCell::default();
 }
 
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+use x11 as desk;
+#[cfg(target_os = "linux")]
+pub use x11::pressed;
+
 #[cfg(target_os = "windows")]
 mod desk {
     use super::{Area, Spot};
@@ -80,7 +87,7 @@ mod desk {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod desk {
     use super::{Area, Spot};
 

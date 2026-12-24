@@ -66,8 +66,14 @@ naga = { version = "31.0.1", features = ["wgsl-in"] }
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 windows = { version = "0.62", features = ["Media_Control", "Media_Editing", "Media_SpeechSynthesis"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 png = "0.18"
+
+[profile.release.package.gpui_renderer_cpu]
+codegen-units = 1

@@ -6,7 +6,7 @@ public typealias LoomColor = CGColor
 public typealias LoomPixelImage = CGImage
 public typealias LoomColorSpace = CGColorSpace
 #else
-public final class LoomColor: Hashable {
+public final class LoomColor: LoomAttributeValue {
     public let red: CGFloat
     public let green: CGFloat
     public let blue: CGFloat
@@ -17,6 +17,7 @@ public final class LoomColor: Hashable {
         self.green = green
         self.blue = blue
         self.alpha = alpha
+        super.init()
     }
 
     public static let black = LoomColor(red: 0, green: 0, blue: 0)
@@ -27,16 +28,12 @@ public final class LoomColor: Hashable {
     public var components: [CGFloat]? { [red, green, blue, alpha] }
     public func copy(alpha: CGFloat) -> LoomColor? { LoomColor(red: red, green: green, blue: blue, alpha: alpha) }
 
-    public static func == (lhs: LoomColor, rhs: LoomColor) -> Bool {
-        lhs.red == rhs.red && lhs.green == rhs.green && lhs.blue == rhs.blue && lhs.alpha == rhs.alpha
+    public override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? LoomColor else { return false }
+        return red == other.red && green == other.green && blue == other.blue && alpha == other.alpha
     }
 
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(red)
-        hasher.combine(green)
-        hasher.combine(blue)
-        hasher.combine(alpha)
-    }
+    public override var hash: Int { [red, green, blue, alpha].hashValue }
 }
 
 public final class LoomColorSpace: Hashable {
@@ -50,7 +47,9 @@ public final class LoomColorSpace: Hashable {
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
-public final class LoomPixelImage {
+public final class LoomPixelImage: Equatable {
+    public static func == (a: LoomPixelImage, b: LoomPixelImage) -> Bool { a === b }
+
     public let width: Int
     public let height: Int
     public let bytesPerRow: Int

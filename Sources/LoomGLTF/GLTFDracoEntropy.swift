@@ -12,8 +12,13 @@ struct GLTFDracoReader {
         end = range.upperBound
     }
 
-    mutating func byte() throws -> Int { Int(try number(1)) }
+    mutating func byte() throws -> Int {
+        guard position < end else { throw GLTFDraco.damaged }
+        defer { position += 1 }
+        return Int(bytes[position])
+    }
 
+    @inline(__always)
     mutating func number(_ size: Int) throws -> UInt32 {
         guard end - position >= size else { throw GLTFDraco.damaged }
         var value: UInt32 = 0
@@ -49,16 +54,11 @@ struct GLTFDracoReader {
 
     mutating func bits(_ count: Int) throws -> UInt32 {
         guard count <= (end - position) * 8 - bit else { throw GLTFDraco.damaged }
-        var value: UInt32 = 0
-        var done = 0
-        while done < count {
-            let taken = min(8 - bit, count - done)
-            let part = UInt32(bytes[position]) >> UInt32(bit) & (1 << UInt32(taken) - 1)
-            value |= part << UInt32(done)
-            done += taken
-            bit += taken
-            if bit == 8 { (bit, position) = (0, position + 1) }
-        }
+        let last = bit + count
+        var window: UInt64 = 0
+        for index in 0..<(last + 7) / 8 { window |= UInt64(bytes[position + index]) &<< UInt64(8 * index) }
+        let value = UInt32(truncatingIfNeeded: window &>> UInt64(bit) & (1 &<< UInt64(count) - 1))
+        (bit, position) = (last % 8, position + last / 8)
         return value
     }
 
@@ -185,16 +185,15 @@ struct GLTFDracoSymbolTable {
 extension GLTFDracoReader {
     mutating func symbols(_ count: Int, components: Int) throws -> [UInt32] {
         guard count > 0 else { return [] }
-        var values: [UInt32] = []
-        values.reserveCapacity(count)
+        var values = Array(repeating: UInt32(0), count: count)
         switch try byte() {
         case 0:
             let table = try GLTFDracoSymbolTable(&self, bits: 12, reads: count / components)
             var coder = try coder(base: 1 << 14)
-            while values.count < count {
+            for start in stride(from: 0, to: count, by: components) {
                 let size = Int(coder.symbol(table))
                 guard size <= 32 else { throw GLTFDraco.damaged }
-                for _ in 0..<components { values.append(try bits(size)) }
+                for index in start..<start + components { values[index] = try bits(size) }
             }
             align()
         case 1:
@@ -203,7 +202,7 @@ extension GLTFDracoReader {
             let precision = UInt32(min(max(3 * length / 2, 12), 20))
             let table = try GLTFDracoSymbolTable(&self, bits: precision, reads: count)
             var coder = try coder(base: 4 << precision)
-            for _ in 0..<count { values.append(coder.symbol(table)) }
+            for index in values.indices { values[index] = coder.symbol(table) }
         default:
             throw GLTFDraco.damaged
         }

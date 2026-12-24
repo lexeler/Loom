@@ -1511,6 +1511,12 @@ fragment float4 gc_mix_frag(GCOut in [[stage_in]], float4 cur [[color(0)]], text
     float4 b = before.read(uint2(in.position.xy));
     return mix(b, cur, X[0]);
 }
+fragment float4 gc_lift_frag(GCOut in [[stage_in]], float4 cur [[color(0)]], texture2d<float> shown [[texture(0)]],
+                             texture2d<float> under [[texture(1)]]) {
+    uint2 at = uint2(in.position.xy);
+    if (cur.a <= 0.0) return float4(0.0);
+    return float4(max(shown.read(at).rgb - (1.0 - cur.a) * under.read(at).rgb, 0.0), cur.a);
+}
 fragment float4 gc_displace_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[texture(6)]], constant float* D [[buffer(2)]],
                                  texture2d<float> snap [[texture(0)]], texture2d<float> clip [[texture(1)]]) {
     float4 dst = fbIn.read(uint2(in.position.xy));
@@ -1564,6 +1570,13 @@ fragment float4 gc_mix_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[t
     float4 cur = fbIn.read(uint2(in.position.xy));
     float4 b = before.read(uint2(in.position.xy));
     return mix(b, cur, X[0]);
+}
+fragment float4 gc_lift_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[texture(6)]], texture2d<float> shown [[texture(0)]],
+                             texture2d<float> under [[texture(1)]]) {
+    uint2 at = uint2(in.position.xy);
+    float4 cur = fbIn.read(at);
+    if (cur.a <= 0.0) return float4(0.0);
+    return float4(max(shown.read(at).rgb - (1.0 - cur.a) * under.read(at).rgb, 0.0), cur.a);
 }
 #include <metal_stdlib>
 using namespace metal;

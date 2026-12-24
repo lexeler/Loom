@@ -149,6 +149,7 @@ public struct LoomShapeBuilder {
         .record(record(values))
     }
 
+    @_disfavoredOverload
     public func make(_ values: Value...) -> Value { .record(record(values)) }
 
     public func record(_ values: [Value]) -> LoomRecord {

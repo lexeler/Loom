@@ -4,32 +4,6 @@ import LoomCore
 extension TextBox {
     var supportsPieces: Bool { key.host == nil && spoilers.isEmpty && emojis.isEmpty && images.isEmpty && backgrounds.isEmpty && quotes.isEmpty }
 
-    func piece(_ range: TextPieceRange) -> TextBox {
-        let copy = TextBox(key: key, width: width, lines: lines, origins: origins, size: size, usesNativeFont: usesNativeFont)
-        copy.piece = range
-        copy.pieceSource = serial
-        copy.links = links
-        copy.string = string
-        copy.lineHeight = lineHeight
-        copy.imageScale = imageScale
-        copy.inks = inks
-        copy.inkColors = inkColors
-        copy.inkVersion = inkVersion
-        copy.usedInks = usedInks
-        copy.drawnColors = drawnColors
-        copy.truncationInk = truncationInk
-        copy.paletteIdentity = paletteIdentity
-        copy.hasStrike = hasStrike
-        copy.wrapped = wrapped
-        copy.truncated = truncated
-        copy.truncationSource = truncationSource
-        return copy
-    }
-
-    func isPiece(of source: TextBox, _ range: TextPieceRange) -> Bool {
-        pieceSource == source.serial && piece == range && inkVersion == source.inkVersion
-    }
-
     func pieceDevice(_ position: CGFloat, x: CGFloat, in ctx: CGContext) -> CGFloat {
         guard abs(x) < TextPieceSlab.edge else { return position }
         let d = ctx.convertToDeviceSpace(CGPoint(x: position, y: 0))

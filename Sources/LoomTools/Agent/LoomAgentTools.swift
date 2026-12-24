@@ -3,17 +3,10 @@ import LoomCompiler
 @_spi(LoomTools) import LoomUI
 import LoomCore
 
-public protocol LoomAgentHost: AnyObject {
-    var context: LoomUIContext { get }
-    var prelude: String? { get }
-    var vocabulary: LoomDocs.HostVocabulary { get }
+public protocol LoomAgentHost: LoomReadingHost {
     var themes: [(name: String, theme: LoomTheme)] { get }
     var renderDirectory: URL { get }
-    func screens() -> [(id: String, origin: String)]
     func bundledSource(of id: String) -> String?
-    func source(of id: String) -> String?
-    func bundledDocument(of id: String) -> Document?
-    func moduleContext(for id: String?, useCurrentSource: Bool) -> (resolver: LoomModuleResolver?, sourceID: String?)
     func writeScreen(id: String, source: String) throws
     func writeScreen(id: String, source: String, request: String) throws
     func revertScreen(id: String) throws
@@ -21,33 +14,18 @@ public protocol LoomAgentHost: AnyObject {
     func pendingChanges() -> [[String: Any]]
     func markChangeFailed(id: String, reason: String) throws
     func retryChange(id: String) throws
-    func components() -> String
     func writeComponents(_ source: String) throws
     func revertComponents() throws
-    func strings(matching query: String, limit: Int) -> [(key: String, value: String)]
     func demo(source: String, title: String, id: String?)
-    var libraries: LoomLibraries { get }
-    var overrideLibraries: LoomLibraries { get }
-    var overrideTrust: LoomTrust { get }
-    func changeRefusal(id: String) -> String?
-    func draft(of id: String) -> String?
     func writeDraft(id: String, source: String) -> Bool
     func writeComponents(_ source: String, request: String) throws
     func history(id: String) throws -> LoomOverrideHistory
     func moveHistory(id: String, _ move: LoomOverrideHistory.Move) throws -> (history: LoomOverrideHistory, diff: String)
-    func moduleImporters(of id: String) -> [String]?
-    func checkModule(id: String, source: String) -> [String: Any]
 }
 
 extension LoomAgentHost {
-    public var libraries: LoomLibraries { context.libraries }
-    public var overrideLibraries: LoomLibraries { libraries.refusingSensitive() }
-    public var overrideTrust: LoomTrust { .user }
     public func bundledSource(of id: String) -> String? { nil }
-    public func changeRefusal(id: String) -> String? { nil }
-    public func draft(of id: String) -> String? { nil }
     public func writeDraft(id: String, source: String) -> Bool { false }
-    public func moduleContext(for id: String?, useCurrentSource: Bool) -> (resolver: LoomModuleResolver?, sourceID: String?) { (nil, nil) }
     public func writeScreen(id: String, source: String, request: String) throws { try writeScreen(id: id, source: source) }
     public func versionReport() -> [String: Any]? { nil }
     public func pendingChanges() -> [[String: Any]] { [] }
@@ -57,39 +35,22 @@ extension LoomAgentHost {
     public func writeComponents(_ source: String, request: String) throws { try writeComponents(source) }
     public func history(id: String) throws -> LoomOverrideHistory { throw LoomToolError("this host keeps no change history") }
     public func moveHistory(id: String, _ move: LoomOverrideHistory.Move) throws -> (history: LoomOverrideHistory, diff: String) { throw LoomToolError("this host keeps no change history") }
-    public func moduleImporters(of id: String) -> [String]? { nil }
-    public func checkModule(id: String, source: String) -> [String: Any] { ["errors": [["line": 0, "column": 0, "message": "this host can't change modules"]]] }
 }
 
-public struct LoomToolSpec {
-    public let name: String
-    public let description: String
-    public let parameters: [(name: String, type: String, description: String)]
-    public let required: [String]
-}
-
-public final class LoomAgentTools {
+public final class LoomAgentTools: LoomReadingTools {
     public let host: LoomAgentHost
 
     public var previewSkins: (() -> [String: () throws -> LoomPreviewSkin])?
     public var previewContracts = LoomHostProfile.current.previewContracts
     public var recordingView: ((String) throws -> LoomView?)?
     var recordings: [String: LoomRecording] = [:]
-    let contracts: Set<String>
 
     public init(host: LoomAgentHost, contracts: Set<String> = LoomHostProfile.current.contractNames) {
-        self.contracts = contracts
         self.host = host
+        super.init(reading: host, contracts: contracts)
     }
 
-    public static var specs: [LoomToolSpec] { specs(exampleScreen: LoomHostProfile.current.tooling.exampleScreenID) }
-
-    static func specs(exampleScreen: String) -> [LoomToolSpec] { [
-        LoomToolSpec(name: "loom_docs", description: "Loom documentation embedded in the engine. Start with start, then state, then the topic for the task (layout, lists, overlays, input, controls, animation, testing, …); recipes shows three complex screens built from the primitives. Generated: reference (every view, property, function, component, colour token, font and image), libraries (every host library function), prelude (host components). A view, modifier or function name prints its entry (a SwiftUI name Loom lacks, such as onScroll, prints what to do instead); \"<topic> <heading>\" prints one section; \"search <words>\" ranks sections of every docs source by relevance (write the words in English, translating the user's request) and returns ids, titles, excerpts and the best section; a section id prints that section (at most 8 KB; add a part number for the rest); \"grep <words>\" finds lines that contain every word. A topic longer than 12 KB prints its contents and part 1; add the part number for more (\"metrics 2\"). Without a topic, lists topics." + hostTopicsDescription, parameters: [("topic", "string", "a topic such as start or lists, a name such as Toggle, \"lists sticky\", \"search morph a list row\", or a section id from a search")], required: []),
-        LoomToolSpec(name: "loom_strings", description: "Searches localisation keys and English text, for l10n(\"Key\").", parameters: [("query", "string", "words or key fragment"), ("limit", "integer", "maximum results, default 20")], required: ["query"]),
-        LoomToolSpec(name: "loom_list_screens", description: "Lists the screens the host has, with origin bundled or override.", parameters: [], required: []),
-        LoomToolSpec(name: "loom_read_screen", description: "Returns a screen's current source and its state contract.", parameters: [("id", "string", "screen id, e.g. \(exampleScreen)")], required: ["id"]),
-        LoomToolSpec(name: "loom_check", description: "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id to check the contract against"), ("edits", "array", editsDescription)], required: []),
+    public override class var specs: [LoomToolSpec] { screenSpecs + [
         LoomToolSpec(name: "loom_diff", description: "Compare screen history versions.", parameters: [("id", "string", "screen id"), ("version", "number", "baseline"), ("to", "number", "target"), ("points", "number", "geometry tolerance"), ("color", "number", "channel tolerance")], required: ["id", "version"]),
         LoomToolSpec(name: "loom_record_start", description: "Start a bounded, local recording.", parameters: [("screen", "string", "screen id"), ("seconds", "number", "1 through 60")], required: ["screen"]),
         LoomToolSpec(name: "loom_record_stop", description: "Stop local capture.", parameters: [("screen", "string", "screen id")], required: ["screen"]),
@@ -99,7 +60,7 @@ public final class LoomAgentTools {
         LoomToolSpec(name: "loom_ast", description: "Apply compiler edits after preview checks.", parameters: [("id", "string", "screen id"), ("edits", "array", "structural operations")], required: ["id", "edits"]),
         LoomToolSpec(name: "loom_contract_test", description: "Render a contract sample and inspect its invariants.", parameters: [("component", "string", "contract name"), ("skin", "string", "skin id")], required: ["component"]),
         LoomToolSpec(name: "loom_previews", description: "Compare screen or component variants in a labeled sheet.", parameters: [("screen", "string", "screen id"), ("component", "string", "contract name"), ("variants", "array", "sizes, skins, themes and edits")], required: ["variants"]),
-        LoomToolSpec(name: "loom_graph", description: "Compiler dependencies or reverse users.", parameters: [("query", "string", "screen, component or library function"), ("offset", "number", "resume cursor")], required: ["query"]),
+    ] + LoomReadingTools.graphSpecs + [
         LoomToolSpec(name: "loom_budget", description: "Measure mock interactions against the screen budget.", parameters: [("screen", "string", "screen id")], required: ["screen"]),
         LoomToolSpec(name: "loom_query", description: "Find matching elements in a screen.", parameters: [("screen", "string", "screen id"), ("selector", "string", "kind=text and truncated")], required: ["screen", "selector"]),
         LoomToolSpec(name: "loom_tree", description: "Inspect a screen subtree.", parameters: [("screen", "string", "screen id"), ("element", "string", "id or @ path"), ("tokens", "number", "reply budget")], required: ["screen"]),
@@ -120,78 +81,10 @@ public final class LoomAgentTools {
         LoomToolSpec(name: "loom_demo", description: "Opens the Loom editor with a live preview so the user can see and try the source.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source, or to save into)"), ("title", "string", "window title")], required: []),
     ] }
 
-    static let editsDescription = "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
-
-    public func callJSON(_ name: String, _ arguments: String) -> String {
-        let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any]
-        let result = args.map { call(name, $0) } ?? ["ok": false, "error": "arguments must be a JSON object"]
-        let data = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    public func call(_ name: String, _ args: [String: Any]) -> [String: Any] {
-        do {
-            var result = try dispatch(name, args)
-            result["ok"] = true
-            return result
-        } catch {
-            return ["ok": false, "error": "\(error)"]
-        }
-    }
-
-    var fullPrelude: String {
-        [host.prelude, host.components()].compactMap { $0 }.joined(separator: "\n")
-    }
-
-    private func dispatch(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
+    override func dispatch(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
         switch name {
-        case "loom_docs":
-            guard let topic = args["topic"] as? String, !topic.isEmpty else { return ["topics": LoomDocs.topics] }
-            let whole = Self.docsText(topic, host: host)
-            let result = whole.map { LoomDocs.bounded(topic, $0) } ?? LoomDocs.lookup(topic) { Self.topicText($0, host: host) }
-            guard let text = result else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
-            return ["text": text]
-        case "loom_strings":
-            let query = try string(args, "query")
-            let found = host.strings(matching: query, limit: (args["limit"] as? Int) ?? 20)
-            return ["strings": found.map { ["key": $0.key, "text": $0.value] }]
-        case "loom_list_screens":
-            return ["screens": host.screens().map { screen -> [String: Any] in
-                var entry: [String: Any] = ["id": screen.id, "origin": screen.origin]
-                if let importers = host.moduleImporters(of: screen.id) {
-                    entry["kind"] = "module"
-                    entry["importers"] = importers
-                }
-                return entry
-            }]
-        case "loom_read_screen":
-            let id = try screenId(args)
-            let draft = host.draft(of: id)
-            guard let source = draft ?? host.source(of: id) else { throw LoomToolError("no screen \(id)") }
-            let contract = host.bundledDocument(of: id)?.state.map { ["name": $0.name, "initial": $0.initial.json] } ?? []
-            var out: [String: Any] = ["id": id, "source": source, "contract": contract]
-            if draft != nil { out["draft"] = true }
-            if let importers = host.moduleImporters(of: id) {
-                out["kind"] = "module"
-                out["importers"] = importers
-            }
-            return out
-        case "loom_check":
-            if args["edits"] != nil {
-                let id = try screenId(args)
-                return try check(try patched(id: id, args["edits"]), id: id)
-            }
-            return try check(try string(args, "source"), id: args["id"] as? String)
         case "loom_contract_test": return try contractTest(args)
         case "loom_previews": return try previews(args)
-        case "loom_graph":
-            let query = try string(args, "query")
-            let screens = host.screens().map(\.id).filter { host.moduleImporters(of: $0) == nil }
-            return try LoomProjectGraph.slice(query, screens: screens, contracts: contracts, offset: count(args, "offset") ?? 0,
-                                              limit: min(40, count(args, "limit") ?? 40), batch: 32) { id in
-                guard let source = host.source(of: id) else { throw LoomToolError("Missing " + id) }
-                return try compile(source, id: id, useCurrentSource: true)
-            }
         case "loom_record_start", "loom_record_stop", "loom_replay", "loom_step":
             return try trace(name, id: screenId(["id": string(args, "screen")]), args: args)
         case "loom_budget":
@@ -323,7 +216,7 @@ public final class LoomAgentTools {
             host.demo(source: source, title: (args["title"] as? String) ?? id ?? "Loom demo", id: id)
             return ["shown": true]
         default:
-            throw LoomToolError("unknown tool \(name); tools: \(LoomAgentTools.specs.map { $0.name }.joined(separator: ", "))")
+            return try super.dispatch(name, args)
         }
     }
 
@@ -357,13 +250,6 @@ public final class LoomAgentTools {
         return screen
     }
 
-    private func count(_ args: [String: Any], _ key: String) throws -> Int? {
-        guard let value = args[key] else { return nil }
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded(),
-              number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a whole number") }
-        return number.intValue
-    }
-
     private func tolerance(_ args: [String: Any], _ key: String) throws -> Double? {
         guard let value = args[key] else { return nil }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
@@ -381,41 +267,6 @@ public final class LoomAgentTools {
         } catch {
             return "components do not compile: \(error)"
         }
-    }
-
-    private func screenId(_ args: [String: Any]) throws -> String {
-        let id = try string(args, "id")
-        guard LoomAgentTools.isValidScreenId(id), host.screens().contains(where: { $0.id == id }) else { throw LoomToolError("unknown screen \(id); see loom_list_screens") }
-        return id
-    }
-
-    static var hostTopicsDescription: String {
-        var topics: [String] = []
-        for topic in LoomDocs.hostTopics {
-            let lines = (LoomDocs.hostPage(topic) ?? "").split(separator: "\n")
-            if let title = lines.first(where: { $0.hasPrefix("# ") }) {
-                topics.append("\(topic) (\(title.dropFirst(2)))")
-            } else {
-                topics.append(topic)
-            }
-        }
-        guard !topics.isEmpty else { return "" }
-        return " Host topics: " + topics.joined(separator: ", ") + "."
-    }
-
-    public static let noPreludeText = "No host profile is loaded, so there are no prelude components. The built-in views are listed in `loomc docs reference`. A host's prelude comes with its profile: pass `--profile <dir>`, a folder written by `loomc export-profile`, or use the host's own loomc.\n"
-
-    public static func docsText(_ topic: String, host: LoomAgentHost) -> String? {
-        topicText(topic, host: host) ?? (topic == "prelude" ? noPreludeText : nil)
-    }
-
-    private static func topicText(_ topic: String, host: LoomAgentHost) -> String? {
-        LoomDocs.text(topic, prelude: host.prelude, components: topic == "reference" ? host.components() : nil,
-                      host: host.vocabulary, libraries: host.libraries)
-    }
-
-    public static func isValidScreenId(_ id: String) -> Bool {
-        LoomScreenResolver.isValidScreenId(id)
     }
 
     public static func constants(in source: String?) -> [(name: String, value: String)] {
@@ -440,93 +291,10 @@ public final class LoomAgentTools {
         }
     }
 
-    private func string(_ args: [String: Any], _ key: String) throws -> String {
-        guard let v = args[key] as? String, !v.isEmpty else { throw LoomToolError("missing \(key)") }
-        return v
-    }
-
-    func check(_ source: String, id: String?) throws -> [String: Any] {
-        if let id, let problem = host.changeRefusal(id: id) { throw LoomToolError(problem) }
-        let t0 = ProcessInfo.processInfo.systemUptime
-        var out: [String: Any] = [:]
-        if let id, let current = host.source(of: id) {
-            let diff = LoomAgentTools.shortDiff(from: current, to: source, name: id)
-            if !diff.isEmpty { out["diff"] = diff }
-        }
-        if let id, host.moduleImporters(of: id) != nil {
-            out.merge(host.checkModule(id: id, source: source)) { _, new in new }
-            out["compileMs"] = round((ProcessInfo.processInfo.systemUptime - t0) * 10000) / 10
-            return out
-        }
-        do {
-            let doc = try compile(source, id: id, useCurrentSource: false)
-            out["compileMs"] = round((ProcessInfo.processInfo.systemUptime - t0) * 10000) / 10
-            out["nodes"] = doc.nodes.count
-            out["bytes"] = doc.encoded().count
-            out["state"] = doc.state.map { $0.name }
-            if let id = id {
-                guard LoomAgentTools.isValidScreenId(id), let bundled = host.bundledDocument(of: id) else { throw LoomToolError("no screen \(id)") }
-                if let problem = LoomScreenResolver.contractViolation(doc, against: bundled) { out["contract"] = problem }
-            }
-            return out
-        } catch let e as LoomCompilation.Failure {
-            return out.merging(compileErrors(e, source: source)) { _, new in new }
-        }
-    }
-
-    func compile(_ source: String, id: String?, useCurrentSource: Bool, prelude: String? = nil) throws -> Document {
-        let modules = host.moduleContext(for: id, useCurrentSource: useCurrentSource)
-        let libraries = host.overrideLibraries
-        let trust = host.overrideTrust
-        let result = try LoomCompilation.sourceMap(source, prelude: prelude ?? fullPrelude, libraries: libraries, trust: trust,
-                                                   modules: modules.resolver, sourceID: modules.sourceID)
-        var document = result.document
-        if document.symbols == nil, !result.sourceMap.isEmpty {
-            let symbols = LoomDebugSymbols()
-            let locations = result.sourceMap.sorted { $0.value.lowerBound < $1.value.lowerBound }
-            var line = 1, column = 1, offset = 0
-            var units = source.utf16.makeIterator()
-            for (node, range) in locations {
-                while offset < range.lowerBound, let unit = units.next() {
-                    if unit == 10 { line += 1; column = 1 } else { column += 1 }
-                    offset += 1
-                }
-                symbols.nodeSites[node] = LoomSourceSite(file: nil, line: line, column: column)
-            }
-            document.symbols = symbols
-        }
-        if let problem = libraries.violation(document, trust: trust) {
-            throw LoomCompilation.Failure(message: problem, line: LoomAgentTools.firstLine(mentioning: problem, in: source), column: 1)
-        }
-        return document
-    }
-
-    private func compileErrors(_ failure: LoomCompilation.Failure, source: String? = nil) -> [String: Any] {
-        var error: [String: Any] = ["line": failure.line, "column": failure.column, "message": failure.message]
-        if let source, failure.line > 0 {
-            let lines = source.components(separatedBy: "\n")
-            if failure.line <= lines.count { error["text"] = String(lines[failure.line - 1].prefix(200)) }
-        }
-        return ["errors": [error]]
-    }
-
-    static func firstLine(mentioning problem: String, in source: String) -> Int {
-        guard let name = problem.split(separator: " ").first.map(String.init), name.contains(".") else { return 0 }
-        let lines = source.components(separatedBy: "\n")
-        guard let index = lines.firstIndex(where: { $0.contains(name) }) else { return 0 }
-        return index + 1
-    }
-
     static let maxDiffLines = LoomPortableAST.maxDiffLines
 
     static func shortDiff(from old: String, to new: String, name: String) -> String {
         LoomPortableAST.shortDiff(from: old, to: new, name: name)
-    }
-
-    func patched(id: String, _ value: Any?) throws -> String {
-        guard let base = host.draft(of: id) ?? host.source(of: id) else { throw LoomToolError("no screen \(id)") }
-        guard let edits = value as? [[String: Any]], !edits.isEmpty else { throw LoomToolError("edits is a list of {\"old\": text, \"new\": text}") }
-        return try LoomAgentTools.apply(edits, to: base)
     }
 
     static let maxEdits = LoomPortableAST.maxEdits

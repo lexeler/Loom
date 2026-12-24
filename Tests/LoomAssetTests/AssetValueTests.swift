@@ -44,6 +44,33 @@ final class AssetValueTests: XCTestCase {
         ]))
     }
 
+    func testReplyLayoutAndEveryDamagedWord() throws {
+        let value: LoomAssetValue = .record(["b": .list([.int(-2), .string("é")]), "a": .double(1.5), "c": .null])
+        let header: [UInt32] = [0x3156_414c, 6, 5, 5]
+        let nodes: [UInt32] = [4, 0, 0, 0, 0x3ff8_0000, 3, 0, 0, 0xffff_fffe, 0xffff_ffff, 5, 0, 2, 0, 0, 6, 0, 2, 0, 0, 0, 0, 0, 0, 0, 7, 2, 3, 0, 0]
+        let edges: [UInt32] = [1, 0, 0, 2, 0, 0, 0, 2, 1, 3, 3, 1, 4, 4, 1]
+        let words = header + nodes + edges
+        func reply(_ words: [UInt32], _ text: [UInt8]) -> Data {
+            Data([7]) + words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } } + text
+        }
+        let text = Array("éabc".utf8)
+        XCTAssertEqual(try LoomAssetValuePayload.encode(value, limits: .json), reply(words, text).dropFirst())
+        XCTAssertEqual(try LoomAssetValuePayload.decode(reply(words, text).dropFirst(), limits: .json), value)
+        let free = [7, 8, 12, 13, 24]
+        for index in words.indices where !free.contains(index) {
+            var damaged = words
+            damaged[index] ^= 1
+            XCTAssertThrowsError(try LoomAssetValuePayload.decode(reply(damaged, text).dropFirst(), limits: .json), "word \(index)")
+        }
+        for index in 0..<2 {
+            var damaged = text
+            damaged[index] = 0xff
+            XCTAssertThrowsError(try LoomAssetValuePayload.decode(reply(words, damaged).dropFirst(), limits: .json), "byte \(index)")
+        }
+        let unused = reply([0x3156_414c, 2, 0, 0] + [UInt32](repeating: 0, count: 10), [])
+        XCTAssertThrowsError(try LoomAssetValuePayload.decode(unused.dropFirst(), limits: .json))
+    }
+
     func testReaderRejectsAliasExpansionAndTrailingBytes() throws {
         let reply = try LoomAssetValuePayload.encode(.list([.int(1), .int(2)]), limits: .json)
         var alias = reply

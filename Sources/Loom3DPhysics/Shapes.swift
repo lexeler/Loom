@@ -75,7 +75,7 @@ enum P3HullBuilder {
         return finish(verts, faces)
     }
 
-    static let boxEdgeDirections = SIMD3(0, 1, 8)
+    @inline(__always) static var boxEdgeDirections: SIMD3<Int> { SIMD3(0, 1, 8) }
 
     static func triangleTemplate() -> (faces: [[Int32]], edges: [P3Edge]) {
         let faces: [[Int32]] = [[0, 1, 2], [0, 2, 1]]
@@ -95,6 +95,8 @@ enum P3HullBuilder {
         let scale = max(len3(hi - lo), 1e-3)
         let eps = 1e-4 * scale
         let n = pts.count
+        var lanes = P3HullLanes()
+        lanes.load(P3Rows(ContiguousArray(pts)), n)
         var planes: [(V3, Float, [Int])] = []
         for i in 0..<n {
             for j in (i + 1)..<n {
@@ -104,13 +106,9 @@ enum P3HullBuilder {
                     if l < 1e-6 * scale * scale { continue }
                     normal /= l
                     var d = dot3(normal, pts[i])
-                    var above = 0, below = 0
-                    for m in 0..<n {
-                        let s = dot3(normal, pts[m]) - d
-                        if s > eps { above += 1 } else if s < -eps { below += 1 }
-                    }
-                    if above > 0 && below > 0 { continue }
-                    if above > 0 { normal = -normal; d = -d }
+                    let sides = lanes.sides(of: normal, d, eps)
+                    if sides.above && sides.below { continue }
+                    if sides.above { normal = -normal; d = -d }
                     if planes.contains(where: { dot3($0.0, normal) > 1 - 1e-5 && abs($0.1 - d) < eps }) { continue }
                     var on: [Int] = []
                     for m in 0..<n where abs(dot3(normal, pts[m]) - d) <= eps { on.append(m) }

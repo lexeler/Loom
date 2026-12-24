@@ -1,6 +1,3 @@
-#if canImport(Darwin)
-import Darwin
-#endif
 import Foundation
 import LoomCore
 

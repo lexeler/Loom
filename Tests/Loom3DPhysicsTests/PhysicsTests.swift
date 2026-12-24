@@ -221,6 +221,7 @@ final class Loom3DPhysicsTests: XCTestCase {
                         let xf = P3Transform(p: vector(0.5) - rotate(rotation, offset), q: rotation)
                         var first = P3SatCache(), second = P3SatCache()
                         let reference = P3Collide.polys(hull, triangle, w.geometryRows, xf, &scratch, &first)
+                        scratch.load(hull, w.geometryRows)
                         scratch.transformTriangle(a, b, c, w.polyPlanes[Int(triangle.planeStart)], xf)
                         let result = P3Collide.polys(hull, triangle, w.geometryRows, xf, &scratch, &second, terrain: true)
                         guard reference.count == result.count else { return XCTFail("contact count at width \(width)") }

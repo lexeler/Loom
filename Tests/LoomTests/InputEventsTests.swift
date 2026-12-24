@@ -36,6 +36,20 @@ final class InputEventsTests: XCTestCase {
         XCTAssertEqual(samples.last, CGPoint(x: 110, y: 5))
     }
 
+    func testAWeakMapForgetsTheValueWithItsKey() {
+        var map = LoomWeakMap<Member, Int>(), first: Member? = Member()
+        let second = Member()
+        map[first!] = 1
+        map[second] = 2
+        XCTAssertEqual(map[first!], 1)
+        XCTAssertEqual(map.values.sorted(), [1, 2])
+        first = nil
+        XCTAssertEqual(map.values, [2])
+        map[second] = nil
+        XCTAssertNil(map[second])
+        XCTAssertEqual(map.values, [])
+    }
+
     func testAWeakSetDropsReleasedMembers() {
         var set = LoomWeakSet<Member>()
         let kept = Member()

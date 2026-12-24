@@ -41,4 +41,36 @@ final class ImageSamplingTests: XCTestCase {
         XCTAssertEqual(made.pixels, [15, 15, 15, 255, 64, 64, 64, 255])
         XCTAssertEqual(LoomImageSampling.apply(.halve(3), to: pixels, width: 5, height: 2)?.width, 2)
     }
+
+    func testSamplesMatchAPlainReadingOfEveryPixel() throws {
+        for (width, height) in [(1, 1), (2, 2), (3, 2), (2, 3), (5, 7), (16, 9), (17, 12)] {
+            let pixels = (0..<(width * height * 4)).map { UInt8(truncatingIfNeeded: $0 * $0 * 31 + 250) }
+            for (across, down) in [(1, 1), (width * 3, height * 3), (width + 2, height + 5), (max(1, width / 2), 2)] {
+                let made = try XCTUnwrap(LoomImageSampling.nearest(pixels: pixels, width: width, height: height, to: across, height: down))
+                var expected: [UInt8] = []
+                for y in 0..<down {
+                    for x in 0..<across {
+                        let row = min(height - 1, (2 * y + 1) * height / (2 * down)), column = min(width - 1, (2 * x + 1) * width / (2 * across))
+                        for channel in 0..<4 { expected.append(pixels[(row * width + column) * 4 + channel]) }
+                    }
+                }
+                XCTAssertEqual(made.pixels, expected, "\(width) x \(height) to \(across) x \(down)")
+            }
+            guard width > 1, height > 1 else { continue }
+            let made = try XCTUnwrap(LoomImageSampling.apply(.halve(1), to: pixels, width: width, height: height))
+            var expected: [UInt8] = []
+            for y in 0..<(height / 2) {
+                for x in 0..<(width / 2) {
+                    let rows = y * 2..<(y == height / 2 - 1 ? height : y * 2 + 2), columns = x * 2..<(x == width / 2 - 1 ? width : x * 2 + 2)
+                    let count = rows.count * columns.count
+                    for channel in 0..<4 {
+                        var sum = count / 2
+                        for row in rows { for column in columns { sum += Int(pixels[(row * width + column) * 4 + channel]) } }
+                        expected.append(UInt8(sum / count))
+                    }
+                }
+            }
+            XCTAssertEqual(made.pixels, expected, "\(width) x \(height)")
+        }
+    }
 }

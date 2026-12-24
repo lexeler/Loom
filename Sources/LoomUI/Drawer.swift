@@ -1,48 +1,23 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimation
+import LoomCoreAnimationCA
 import LoomLayoutPlans
+import LoomNavigation
 
 public enum LoomEasing {
-    public static var easeOutCirc: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0, 0.55, 0.45, 1) }
-    public static var easeInCirc: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.55, 0, 1, 0.45) }
-}
-
-private extension LoomDrawerCurvePlan {
-    var timingFunction: CAMediaTimingFunction {
-        switch self {
-        case .linear: return CAMediaTimingFunction(name: .linear)
-        case .easeIn: return CAMediaTimingFunction(name: .easeIn)
-        case .easeOut: return CAMediaTimingFunction(name: .easeOut)
-        case .easeInOut: return CAMediaTimingFunction(name: .easeInEaseOut)
-        case let .cubic(c1x, c1y, c2x, c2y): return CAMediaTimingFunction(controlPoints: c1x, c1y, c2x, c2y)
-        }
-    }
+    public static var easeOutCirc: LoomStageTiming { LoomDrawerCurvePlan.easeOutCirc.timing.function }
+    public static var easeInCirc: LoomStageTiming { LoomDrawerCurvePlan.easeInCirc.timing.function }
 }
 
 public struct LoomDrawerMotion: Equatable {
-    public var duration: TimeInterval
-    public var enter: CAMediaTimingFunction
-    public var exit: CAMediaTimingFunction
-    public var scrimEnter: CAMediaTimingFunction
-    public var scrimExit: CAMediaTimingFunction
+    let plan: LoomDrawerMotionPlan
 
-    public init(duration: TimeInterval, enter: CAMediaTimingFunction, exit: CAMediaTimingFunction, scrimEnter: CAMediaTimingFunction? = nil, scrimExit: CAMediaTimingFunction? = nil) {
-        self.duration = duration.isFinite ? max(0, duration) : 0
-        self.enter = enter
-        self.exit = exit
-        self.scrimEnter = scrimEnter ?? enter
-        self.scrimExit = scrimExit ?? exit
-    }
+    public var duration: TimeInterval { plan.duration }
+    public var enter: LoomStageTiming { plan.enter.timing.function }
 
     public static func named(_ curve: String?, milliseconds: Double? = nil) -> LoomDrawerMotion {
-        let plan = LoomDrawerMotionPlan.named(curve, milliseconds: milliseconds)
-        return LoomDrawerMotion(
-            duration: plan.duration,
-            enter: plan.enter.timingFunction,
-            exit: plan.exit.timingFunction,
-            scrimEnter: plan.scrimEnter.timingFunction,
-            scrimExit: plan.scrimExit.timingFunction
-        )
+        LoomDrawerMotion(plan: .named(curve, milliseconds: milliseconds))
     }
 }
 
@@ -51,9 +26,9 @@ extension LoomView {
 }
 
 private final class LoomDrawerSlot: LoomHostFramedControl {
-    let view: NSView
+    let view: LoomPlatformView
 
-    init(_ view: NSView) {
+    init(_ view: LoomPlatformView) {
         self.view = view
     }
 
@@ -74,10 +49,10 @@ public final class LoomDrawer: LoomDrawerHost {
     public var scrimOpacity: CGFloat = 0.32
     public var rightToLeft: Bool = LoomView.interfaceRightToLeft
     public var onDismiss: (() -> Void)?
-    public static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    public static var reducesMotion: () -> Bool = { LoomMotionPreferences.reduceMotion }
     public var isClosing: Bool { state.isClosing }
     var state = LoomDrawerState()
-    private var keyMonitor: Any?
+    private var keyMonitor: LoomEventMonitor?
     private let source = LoomDrawerSource()
 
     public init(content: LoomView, motion: LoomDrawerMotion = .named(nil)) {
@@ -102,14 +77,14 @@ public final class LoomDrawer: LoomDrawerHost {
     }
 
     deinit {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor?.cancel()
     }
 
-    public static func hosting(_ view: NSView) -> LoomDrawer? {
+    public static func hosting(_ view: LoomPlatformView) -> LoomDrawer? {
         LoomView.liveDrawers.allObjects.first { $0.view === view }
     }
 
-    public var bounds: NSRect { view.bounds }
+    public var bounds: CGRect { view.bounds }
 
     var geometry: DrawerGeometry {
         DrawerGeometry(size: bounds.size, maximumPanelWidth: maximumPanelWidth, minimumGap: minimumGap, rightToLeft: rightToLeft)
@@ -127,7 +102,7 @@ public final class LoomDrawer: LoomDrawerHost {
         if content.frame != panelFrame { content.frame = panelFrame }
     }
 
-    public func present(in parent: NSView) {
+    public func present(in parent: LoomPlatformView) {
         LoomView.liveDrawers.allObjects.filter { $0 !== self && $0.view.superview === parent }.forEach { $0.removeImmediately() }
         source.presented = self
         open {
@@ -152,12 +127,12 @@ public final class LoomDrawer: LoomDrawerHost {
 
     public func removeImmediately() { discard() }
 
-    private func pointer(_ event: NSEvent, at point: CGPoint) -> Bool {
+    private func pointer(_ event: LoomPlatformEvent, at point: CGPoint) -> Bool {
         let pointer: LoomDrawerPointer
-        switch event.type {
-        case .leftMouseDown: pointer = .down
-        case .leftMouseDragged: pointer = .dragged
-        case .leftMouseUp: pointer = .up
+        switch event.eventKind {
+        case .primaryDown: pointer = .down
+        case .primaryDragged: pointer = .dragged
+        case .primaryUp: pointer = .up
         default: return false
         }
         guard passesPointer(pointer, at: point) else { return true }
@@ -165,17 +140,14 @@ public final class LoomDrawer: LoomDrawerHost {
         return true
     }
 
-    func handleKeyDown(_ event: NSEvent) -> NSEvent? {
-        passesKey(event.keyCode, hasCommand: event.modifierFlags.contains(.command), sameWindow: view.window != nil && event.window === view.window) ? event : nil
+    func consumesKey(_ event: LoomInputEvent) -> Bool {
+        !passesKey(event.keyCode, hasCommand: event.eventModifiers.contains(.command), sameWindow: view.window != nil && event.eventWindow === view.window)
     }
 
     func watchKeys(_ watches: Bool) {
         guard watches != (keyMonitor != nil) else { return }
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = watches ? NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard let self else { return event }
-            return self.handleKeyDown(event)
-        } : nil
+        keyMonitor?.cancel()
+        keyMonitor = watches ? LoomView.input.monitor([.keyDown]) { [weak self] in self?.consumesKey($0) ?? false } : nil
     }
 
     func leave() {
@@ -193,24 +165,19 @@ public final class LoomDrawer: LoomDrawerHost {
 
     func play(_ transition: LoomDrawerTransition, completion: (() -> Void)?) {
         content.wantsLayer = true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let completion { CATransaction.setCompletionBlock(completion) }
-        func change(_ layer: CALayer?, _ keyPath: String, key: String, _ track: LoomDrawerTransition.Track, timing: CAMediaTimingFunction, value: (CGFloat) -> Any) {
+        LoomLayerTransaction.begin(animated: false)
+        if let completion { LoomLayerTransaction.onCompletion(completion) }
+        func change(_ layer: LoomPluginLayer?, _ keyPath: String, key: String, _ track: LoomDrawerTransition.Track, curve: LoomDrawerCurvePlan, value: (CGFloat) -> Any) {
             guard let layer else { return }
             let presented = transition.entering ? nil : layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
             let end = value(track.target)
             layer.setValue(end, forKeyPath: keyPath)
             guard transition.duration > 0 else { return }
-            let animation = CABasicAnimation(keyPath: keyPath)
-            animation.duration = transition.duration
-            animation.fromValue = presented ?? value(track.start)
-            animation.toValue = end
-            animation.timingFunction = timing
-            layer.add(animation, forKey: key)
+            layer.add(LoomCurve.timed(curve.timing, duration: transition.duration, delay: 0).animation(keyPath: keyPath, from: presented ?? value(track.start), to: end), forKey: key)
         }
-        change(content.layer, "transform.translation.x", key: LoomDrawer.slideKey, transition.slide, timing: transition.entering ? motion.enter : motion.exit) { $0 }
-        change(view.layer, "backgroundColor", key: LoomDrawer.scrimKey, transition.scrim, timing: transition.entering ? motion.scrimEnter : motion.scrimExit) { CGColor(gray: 0, alpha: $0) }
-        CATransaction.commit()
+        let plan = motion.plan
+        change(content.layer, "transform.translation.x", key: LoomDrawer.slideKey, transition.slide, curve: transition.entering ? plan.enter : plan.exit) { $0 }
+        change(view.layer, "backgroundColor", key: LoomDrawer.scrimKey, transition.scrim, curve: transition.entering ? plan.scrimEnter : plan.scrimExit) { CGColor(gray: 0, alpha: $0) }
+        LoomLayerTransaction.commit()
     }
 }

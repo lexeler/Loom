@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-struct LoomShaderTextureSpec: Equatable {
+package struct LoomShaderTextureSpec: Equatable {
     enum Source: Equatable {
         case asset(String)
         case noise(UInt32, Int, Int)
@@ -10,22 +10,26 @@ struct LoomShaderTextureSpec: Equatable {
         case values([Float], Int, Int)
     }
 
-    enum Wrap: String {
+    package enum Wrap: String {
         case clamp, `repeat`, mirror, zero
     }
 
-    enum Filter: String {
+    package enum Filter: String {
         case linear, nearest, trilinear
     }
 
     let source: Source
-    let wrap: Wrap
-    let filter: Filter
-    var mipmapped: Bool { filter == .trilinear }
+    package let wrap: Wrap
+    package let filter: Filter
+    package var mipmapped: Bool { filter == .trilinear }
+    package var asset: String? {
+        guard case let .asset(name) = source else { return nil }
+        return name
+    }
     var columns = 1
     var rows = 1
 
-    init?(_ value: Value) {
+    package init?(_ value: Value) {
         guard case let .record(fields) = value else { return nil }
         if let grid = fields["grid"] {
             guard let list = grid.asList, list.count == 2,

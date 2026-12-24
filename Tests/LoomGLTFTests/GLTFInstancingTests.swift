@@ -146,6 +146,22 @@ final class GLTFInstancingTests: XCTestCase {
         }
     }
 
+    func testCopiesInARowMatchCopiesImportedAlone() throws {
+        let scales: [[Float]] = [[2, 1, 1], [2, 1, 1], [-3, 1, 1], [-3, 1, 1], [2, 1, 1], [2, 1, 0], [2, 1, 0]]
+        func copies(_ range: Range<Int>) throws -> [ModelPreviewPayload.Mesh] {
+            var w = triangle()
+            let cards = w.floats([0, 0, 1, 0, 0, 1], type: "VEC2")
+            w.meshes = [["primitives": [["attributes": ["POSITION": 0, "NORMAL": 1, "_CARD": cards]]]]]
+            let t = w.floats(range.flatMap { [Float($0), 1, Float(-$0)] }, type: "VEC3"), s = w.floats(range.flatMap { scales[$0] }, type: "VEC3")
+            setInstances(&w, ["TRANSLATION": t, "SCALE": s])
+            return try GLTFImporter.payload(from: w.glb()).meshes
+        }
+        let together = try copies(0..<scales.count)
+        XCTAssertEqual(together, try scales.indices.flatMap { try copies($0..<$0 + 1) })
+        XCTAssertEqual(together.map { $0.indices[1] }, [1, 1, 2, 2, 1, 1, 1])
+        XCTAssertNotEqual(together[1].cards, together[2].cards)
+    }
+
     func testHugeImplicitAccessorAndPositionMagnitudeAreBounded() throws {
         var w = triangle()
         let large = w.floats([ModelPreviewPayload.maxPositionMagnitude * 2, 0, 0], type: "VEC3")

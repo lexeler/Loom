@@ -66,7 +66,7 @@ public protocol LoomFontSource: AnyObject {
     func register(_ file: URL)
 }
 
-public final class LoomFont: Hashable {
+public final class LoomFont: LoomAttributeValue {
     public let face: LoomFontFace
     public let pointSize: CGFloat
     public let metrics: LoomFontMetrics
@@ -83,6 +83,7 @@ public final class LoomFont: Hashable {
         self.face = face
         pointSize = size
         self.metrics = metrics ?? Self.source?.metrics(of: face, size: size) ?? .system(size: size)
+        super.init()
     }
 
     public convenience init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat) {
@@ -100,13 +101,16 @@ public final class LoomFont: Hashable {
         self.init(face: face, size: size, metrics: metrics)
     }
 
-    public static func == (lhs: LoomFont, rhs: LoomFont) -> Bool {
-        lhs.face == rhs.face && lhs.pointSize == rhs.pointSize && lhs.metrics == rhs.metrics
+    public override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? LoomFont else { return false }
+        return face == other.face && pointSize == other.pointSize && metrics == other.metrics
     }
 
-    public func hash(into hasher: inout Hasher) {
+    public override var hash: Int {
+        var hasher = Hasher()
         hasher.combine(face)
         hasher.combine(pointSize)
+        return hasher.finalize()
     }
 }
 

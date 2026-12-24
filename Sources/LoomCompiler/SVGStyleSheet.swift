@@ -20,7 +20,7 @@ struct SVGStyleSheet {
             if let type, type != node.element.name { return false }
             if self.isRoot, !isRoot { return false }
             let attrs = node.element.attrs
-            return ids.allSatisfy { attrs["id"] == $0 } && classes.allSatisfy(node.classes.contains)
+            return ids.allSatisfy { attrs[.id] == $0 } && classes.allSatisfy(node.classes.contains)
                 && attributes.allSatisfy { name, value in attrs[name].map { value == nil || $0 == value } ?? false }
         }
     }
@@ -74,7 +74,7 @@ struct SVGStyleSheet {
     init(maximumSteps: Int) { self.maximumSteps = maximumSteps }
 
     mutating func add(_ element: XMLElement) {
-        let type = (element.attrs["type"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let type = (element.attrs["type"] ?? "").trimmed(newlines: true).lowercased()
         guard type.isEmpty || type == "text/css" else {
             warnings.append("style sheets of type \(type.prefix(32)) are ignored")
             return
@@ -98,7 +98,7 @@ struct SVGStyleSheet {
         defer { path.removeLast() }
         var candidates = Set(universal)
         candidates.formUnion(byType[element.name] ?? [])
-        if let id = element.attrs["id"] { candidates.formUnion(byID[id] ?? []) }
+        if let id = element.attrs[.id] { candidates.formUnion(byID[id] ?? []) }
         for name in node.classes { candidates.formUnion(byClass[name] ?? []) }
         var matched: [Int] = []
         for index in candidates {
@@ -135,17 +135,17 @@ struct SVGStyleSheet {
 
     static func stripImportant(_ value: String) -> (value: String, isImportant: Bool) {
         guard let mark = value.lastIndex(of: "!"),
-              value[value.index(after: mark)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "important" else {
+              String(value[value.index(after: mark)...]).trimmed(newlines: true).lowercased() == "important" else {
             return (value, false)
         }
-        return (value[..<mark].trimmingCharacters(in: .whitespacesAndNewlines), true)
+        return (String(value[..<mark]).trimmed(newlines: true), true)
     }
 
     private static func write(_ winners: [String: Declaration], to element: XMLElement) {
-        let inline = withoutComments(Array((element.attrs["style"] ?? "").utf8))
+        let inline = withoutComments(Array((element.attrs[.style] ?? "").utf8))
         let fixed = Set(inlineDeclarations(inline).compactMap { part -> String? in
             guard let colon = part.firstIndex(of: ":"), Self.stripImportant(String(part[part.index(after: colon)...])).isImportant else { return nil }
-            return part[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return String(part[..<colon]).trimmed(newlines: true).lowercased()
         })
         var important = ""
         for (name, declaration) in winners {
@@ -155,11 +155,11 @@ struct SVGStyleSheet {
                 important += "\(name):\(declaration.value)!important;"
             }
         }
-        if !important.isEmpty { element.attrs["style"] = important + String(decoding: inline, as: UTF8.self) }
+        if !important.isEmpty { element.attrs[.style] = important + String(decoding: inline, as: UTF8.self) }
     }
 
     private mutating func applies(media: String) -> Bool {
-        let queries = media.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let queries = media.lowercased().split(separator: ",").map { String($0).trimmed(newlines: true) }
         if queries.isEmpty || queries.contains(where: { $0.isEmpty || $0 == "all" || $0 == "screen" }) { return true }
         if queries.contains(where: { $0 != "print" }) { warnings.append("media conditions in style sheets are ignored with their rules") }
         return false
@@ -238,8 +238,8 @@ struct SVGStyleSheet {
             let text = Self.string(css, start..<end)
             start = end + 1
             guard let colon = text.firstIndex(of: ":"), !text.contains("{"), !text.contains(";") else { continue }
-            let name = text[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let (value, isImportant) = Self.stripImportant(text[text.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines))
+            let name = String(text[..<colon]).trimmed(newlines: true).lowercased()
+            let (value, isImportant) = Self.stripImportant(String(text[text.index(after: colon)...]).trimmed(newlines: true))
             if name == "transform" { warnings.append("transform in style sheets is ignored; use the transform attribute") }
             guard Self.properties.contains(name), !value.isEmpty else { continue }
             guard !Self.paints.contains(name) || Self.isPaint(value) else {
@@ -326,8 +326,8 @@ struct SVGStyleSheet {
         let text = string(source, i + 1..<close)
         i = close + 1
         guard let equals = text.firstIndex(of: "=") else { return isName(text) ? (text, nil) : nil }
-        let name = text[..<equals].trimmingCharacters(in: .whitespacesAndNewlines)
-        var value = text[text.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = String(text[..<equals]).trimmed(newlines: true)
+        var value = String(text[text.index(after: equals)...]).trimmed(newlines: true)
         if let quote = value.first, quote == "\"" || quote == "'" {
             guard value.count >= 2, value.last == quote else { return nil }
             value = String(value.dropFirst().dropLast())
@@ -362,7 +362,7 @@ struct SVGStyleSheet {
     private static func isSpace(_ byte: UInt8) -> Bool { XMLReader.isSpace(byte) || byte == 0x0c }
 
     private static func string<Bytes: RandomAccessCollection>(_ bytes: Bytes, _ range: Range<Int>) -> String where Bytes.Element == UInt8, Bytes.Index == Int {
-        String(decoding: bytes[range], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        String(decoding: bytes[range], as: UTF8.self).trimmed(newlines: true)
     }
 
     private static func pastString(_ css: [UInt8], _ i: Int, _ limit: Int) -> Int {

@@ -21,4 +21,27 @@ final class ParticleSurfaceTests: XCTestCase {
         XCTAssertEqual(simd_length(surface.project(.zero, radius: radius)), 3 * radius, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(ParticleSurface(body)).project(near, radius: radius), near)
     }
+
+    func testSurfacesTogetherMoveAPointAsOneAfterTheOther() {
+        var state: UInt64 = 3
+        func unit() -> Float {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Float(state >> 40) / Float(1 << 24) * 2 - 1
+        }
+        var moved = 0
+        for index in 0..<200 {
+            let is3D = index % 2 == 1
+            func place() -> SIMD3<Float> { SIMD3(unit() * 3, unit() * 3, is3D ? unit() * 3 : 0) }
+            let surfaces = (0..<4).compactMap { _ in
+                ParticleSurface(ParticleBody(kind: .soft, center: place(), size: SIMD3(3, 2, 2), count: 24, is3D: is3D))
+            }
+            let together = ParticleSurfaces(surfaces, radius: 0.2)
+            for _ in 0..<50 {
+                let point = place(), expected = surfaces.reduce(point) { $1.project($0, radius: 0.2) }
+                XCTAssertEqual(together.project(point), expected)
+                if expected != point { moved += 1 }
+            }
+        }
+        XCTAssertGreaterThan(moved, 1000)
+    }
 }

@@ -1,4 +1,3 @@
-#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 
@@ -49,4 +48,3 @@ extension TextSystem {
         return AttributedParagraph(unmodified: text, blocks: blocks).shape(width: width, options: options)
     }
 }
-#endif

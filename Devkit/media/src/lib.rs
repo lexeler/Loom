@@ -5,6 +5,7 @@ mod gif;
 mod process;
 mod sound;
 mod stickers;
+mod still;
 mod video;
 
 pub use sound::{SOUND_RATE, decode_sound};
@@ -74,19 +75,6 @@ enum Source {
     Clip(video::Clip),
 }
 
-fn decode_opaque_rgb(decoder: impl ImageDecoder, size: Size) -> Option<Vec<u8>> {
-    let mut pixels = vec![[0; 4]; size.bytes / 4];
-    let rgb_bytes = pixels.len() * 3;
-    decoder
-        .read_image(&mut pixels.as_flattened_mut()[..rgb_bytes])
-        .ok()?;
-    for index in (0..pixels.len()).rev() {
-        let [red, green, blue] = pixels.as_flattened().as_chunks::<3>().0[index];
-        pixels[index] = [red, green, blue, 255];
-    }
-    Some(pixels.into_flattened())
-}
-
 fn premultiply(pixels: &mut [u8]) {
     let opaque = |pixels: &[[u8; 4]]| {
         let all = |all, &pixel| all & u32::from_ne_bytes(pixel);
@@ -138,19 +126,14 @@ impl Media {
                 reader.limits(limits);
                 let mut decoder = reader.into_decoder().ok()?;
                 let (width, height) = decoder.dimensions();
-                let mut size = Size::new(width, height)?;
+                let size = Size::new(width, height)?;
                 let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-                if decoder.color_type() == ColorType::Rgb8
-                    && orientation == Orientation::NoTransforms
-                {
-                    return Self::still(size, decode_opaque_rgb(decoder, size)?);
-                }
-                let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
-                image.apply_orientation(orientation);
-                let pixels = image.into_rgba8();
-                (size.width, size.height) = pixels.dimensions();
-                let mut pixels = pixels.into_raw();
-                premultiply(&mut pixels);
+                let opaque = match decoder.color_type() {
+                    ColorType::Rgb8 => still::opaque::<3>,
+                    ColorType::L8 => still::opaque::<1>,
+                    _ => return Self::blended(decoder, orientation),
+                };
+                let (size, pixels) = opaque(decoder, size, orientation)?;
                 Self::still(size, pixels)
             }
             _ => None,
@@ -167,6 +150,16 @@ impl Media {
             duration: 0,
             source: Source::Pixels(premultiplied),
         })
+    }
+
+    fn blended(decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+        let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+        image.apply_orientation(orientation);
+        let pixels = image.into_rgba8();
+        let size = Size::new(pixels.width(), pixels.height())?;
+        let mut pixels = pixels.into_raw();
+        premultiply(&mut pixels);
+        Self::still(size, pixels)
     }
 
     fn animation(starts: Vec<u64>, duration: u64, frames: Frames) -> Option<Self> {

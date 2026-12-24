@@ -47,12 +47,12 @@ struct Access {
         var holdsState: Bool { self == .checkBox || self == .radioButton || self == .toggle }
     }
 
-    enum Action: UInt32 { case press, menu, increment, decrement, focus, edit, reveal, named }
+    enum Action: UInt32 { case press, menu, increment, decrement, focus, edit, reveal, named, select }
 
     struct Allowed: OptionSet {
         let rawValue: UInt32
         static let press = Allowed(rawValue: 1 << 5), menu = Allowed(rawValue: 1 << 6), adjust = Allowed(rawValue: 1 << 7)
-        static let focus = Allowed(rawValue: 1 << 9), edit = Allowed(rawValue: 1 << 11), reveal = Allowed(rawValue: 1 << 12)
+        static let focus = Allowed(rawValue: 1 << 9), edit = Allowed(rawValue: 1 << 11), reveal = Allowed(rawValue: 1 << 12), select = Allowed(rawValue: 1 << 13)
     }
 
     struct Node {
@@ -69,6 +69,8 @@ struct Access {
         var on: Bool?
         var selected: Bool?
         var range: (value: Double, low: Double, high: Double)?
+        var text: FieldSpeech?
+        var speaks = false
         var allowed: Allowed = []
         var names: [String] = []
         var link: String?
@@ -93,9 +95,11 @@ struct Access {
             if let selected { flags |= selected ? 24 : 8 }
             if range != nil { flags |= 1 << 8 }
             if focused { flags |= 1 << 10 }
+            if speaks { flags |= 1 << 14 }
             loom_access_node(id, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
                                                       value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0), Self.clean(label), Self.clean(value), Self.clean(help))
             for name in names { loom_access_action(Self.clean(name)) }
+            text?.send()
         }
 
         private static func clean(_ text: String) -> String {
@@ -148,6 +152,8 @@ struct Access {
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
+            node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
+            if node.text != nil, !s.disabled { node.allowed.insert(.select) }
             node.names = screen.rowMoves(e).map(\.name) + Self.names(e).map(\.name) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
             node.link = e.singleLink(in: text)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
@@ -331,16 +337,17 @@ extension Access: LoomAccessibilityReader {
 }
 
 extension Screen {
-    func describe() {
-        guard loom_access_active() else { return }
-        let nodes = accessNodes()
+    func describe(at time: Double) -> Double? {
+        guard loom_access_active() else { return nil }
+        let busy = busyNodes(at: time), nodes = accessNodes() + busy.nodes
         described = Dictionary(nodes.map { (Described(id: $0.id, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
         for node in nodes { node.send() }
+        return busy.next.map { max(0, $0 - time) }
     }
 
     func perform(_ id: UInt64, part: UInt32, action: UInt32, value: Double, text: String) {
         guard let action = Access.Action(rawValue: action), let node = described[Described(id: id, part: part)], let owner = node.screen else { return }
-        if node.panel == nil, action == .focus || action == .edit || action == .press && Field.takes(node.element) {
+        if node.panel == nil, action == .focus || action == .edit || action == .select || action == .press && Field.takes(node.element) {
             guard owner.hasKeyboard() else { return }
             release(except: owner)
         }

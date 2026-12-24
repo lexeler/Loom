@@ -132,7 +132,7 @@ public final class SceneDriver3D {
     }
 
     public var wantsClock: Bool {
-        scene.hasTerrainWork || !paused && (ticks && ticking || isLively || wantsPhysics)
+        scene.hasTerrainWork || !paused && (ticks && ticking || isLively || wantsPhysics || view.linear && scene.picturesSlide)
     }
 
     private var isLively: Bool {
@@ -206,7 +206,8 @@ public final class SceneDriver3D {
         if let fog = fields?["fog"]?.asList, fog.count == 2 { view.fog = (Scene3DModel.float(fog[0], 10), Scene3DModel.float(fog[1], 40)) }
         view.triangles = scene.limits.triangles
         view.shadows = SceneShadows3D(fields)
-        view.linear = fields?["linear"]?.isTruthy ?? false
+        scene.linear = fields?["linear"]?.isTruthy ?? false
+        view.linear = scene.linear
         view.atmosphere = view.linear ? SceneAtmosphere3D() : SceneAtmosphere3D(fields)
         gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
         contactShadows = !view.linear && (fields?["contactShadows"]?.isTruthy ?? true)
@@ -334,6 +335,7 @@ public final class SceneDriver3D {
         guard !paused else { return }
         let step = min(max(elapsed.isFinite ? elapsed : 0, 0), Self.longestStep)
         needsDraw = needsDraw || isLively
+        if view.linear, scene.picturesMove(from: scene.time, to: scene.time + step) { needsDraw = true }
         scene.time += step
         unseen += step
         if step > 0 { stirred = false }
@@ -376,15 +378,24 @@ public final class SceneDriver3D {
     }
 
     private func updateSprites(_ sprite: (String) -> SceneSprite3D?) {
-        guard scene.trust == .app, !scene.emitterNodes.isEmpty || !sprites.isEmpty else { return }
+        let isGlossy = view.linear && scene.usesMaterialShaders
+        guard scene.trust == .app, isGlossy || !scene.emitterNodes.isEmpty || !sprites.isEmpty else { return }
         var active: [String: SceneSprite3D] = [:]
         var seen: Set<String> = []
-        for node in scene.emitterNodes where node.shown {
-            guard let emitter = node.emitter, emitter.isActive || !emitter.particles.isEmpty else { continue }
-            let name = emitter.spec.image
-            guard !name.isEmpty, seen.insert(name).inserted, let image = sprite(name) else { continue }
+        func use(_ name: String) {
+            guard !name.isEmpty, seen.insert(name).inserted, let image = sprite(name) else { return }
             active[name] = image
             if sprites[name] !== image { needsDraw = true }
+        }
+        for node in scene.emitterNodes where node.shown {
+            guard let emitter = node.emitter, emitter.isActive || !emitter.particles.isEmpty else { continue }
+            use(emitter.spec.image)
+        }
+        if isGlossy {
+            for node in scene.nodes where node.shown {
+                guard let gloss = node.gloss else { continue }
+                for map in [gloss.texture, gloss.emissive] { use(map.picture?.asset ?? "") }
+            }
         }
         if sprites.count != active.count { needsDraw = true }
         sprites = active

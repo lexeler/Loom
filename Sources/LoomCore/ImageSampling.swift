@@ -47,34 +47,68 @@ public enum LoomImageSampling: String {
     public static func nearest(pixels: [UInt8], width: Int, height: Int, to targetWidth: Int, height targetHeight: Int) -> (pixels: [UInt8], width: Int)? {
         guard width > 0, height > 0, targetWidth > 0, targetHeight > 0, pixels.count == width * height * 4,
               targetWidth <= Self.pixelLimit / 4 / targetHeight else { return nil }
-        var made = [UInt8](repeating: 0, count: targetWidth * targetHeight * 4)
-        let columns = (0..<targetWidth).map { min(width - 1, (2 * $0 + 1) * width / (2 * targetWidth)) }
+        var made: [UInt8] = []
+        made.reserveCapacity(targetWidth * targetHeight * 4)
+        let columns = (0..<targetWidth).map { min(width - 1, (2 * $0 + 1) * width / (2 * targetWidth)) * 4 }
+        var line = [UInt8](repeating: 0, count: targetWidth * 4), drawn = -1
         for y in 0..<targetHeight {
-            let sourceRow = min(height - 1, (2 * y + 1) * height / (2 * targetHeight)) * width
-            let destinationRow = y * targetWidth
-            for x in 0..<targetWidth {
-                let source = (sourceRow + columns[x]) * 4
-                let destination = (destinationRow + x) * 4
-                made[destination] = pixels[source]
-                made[destination + 1] = pixels[source + 1]
-                made[destination + 2] = pixels[source + 2]
-                made[destination + 3] = pixels[source + 3]
+            let source = min(height - 1, (2 * y + 1) * height / (2 * targetHeight))
+            if source != drawn {
+                pick(columns, from: pixels, at: source * width * 4, into: &line)
+                drawn = source
             }
+            made.append(contentsOf: line)
         }
         return (made, targetWidth)
+    }
+
+    private static func pick(_ columns: [Int], from pixels: [UInt8], at start: Int, into line: inout [UInt8]) {
+        for x in 0..<min(columns.count, line.count / 4) {
+            let color = pixel(pixels, start &+ columns[x])
+            line[x &* 4] = UInt8(truncatingIfNeeded: color)
+            line[x &* 4 &+ 1] = UInt8(truncatingIfNeeded: color >> 8)
+            line[x &* 4 &+ 2] = UInt8(truncatingIfNeeded: color >> 16)
+            line[x &* 4 &+ 3] = UInt8(truncatingIfNeeded: color >> 24)
+        }
+    }
+
+    @inline(__always)
+    private static func pixel(_ pixels: [UInt8], _ start: Int) -> UInt32 {
+        precondition(start >= 0 && start < pixels.count - 3)
+        let red = UInt32(pixels[start]), green = UInt32(pixels[start &+ 1])
+        let blue = UInt32(pixels[start &+ 2]), alpha = UInt32(pixels[start &+ 3])
+        return red | green << 8 | blue << 16 | alpha << 24
+    }
+
+    @inline(__always)
+    private static func pair(_ pixels: [UInt8], _ start: Int) -> UInt64 {
+        precondition(start >= 0 && start < pixels.count - 7)
+        return UInt64(pixel(pixels, start)) | UInt64(pixel(pixels, start &+ 4)) << 32
+    }
+
+    @inline(__always)
+    private static func put(_ pixel: UInt32, _ made: inout [UInt8], _ start: Int) {
+        precondition(start >= 0 && start < made.count - 3)
+        made[start] = UInt8(truncatingIfNeeded: pixel)
+        made[start &+ 1] = UInt8(truncatingIfNeeded: pixel >> 8)
+        made[start &+ 2] = UInt8(truncatingIfNeeded: pixel >> 16)
+        made[start &+ 3] = UInt8(truncatingIfNeeded: pixel >> 24)
     }
 
     private static func enlarged(_ pixels: [UInt8], _ width: Int, _ height: Int, _ factor: Int) -> [UInt8] {
         var made: [UInt8] = []
         made.reserveCapacity(pixels.count * factor * factor)
+        var row = [UInt8](repeating: 0, count: width * factor * 4)
         for y in 0..<height {
-            let start = made.count
+            var place = 0
             for x in 0..<width {
-                let i = (y * width + x) * 4
-                for _ in 0..<factor { made.append(contentsOf: pixels[i..<i + 4]) }
+                let color = pixel(pixels, (y * width + x) * 4)
+                for _ in 0..<factor {
+                    put(color, &row, place)
+                    place += 4
+                }
             }
-            let row = Array(made[start...])
-            for _ in 1..<factor { made.append(contentsOf: row) }
+            for _ in 0..<factor { made.append(contentsOf: row) }
         }
         return made
     }
@@ -83,23 +117,42 @@ public enum LoomImageSampling: String {
         let across = width / 2, down = height / 2
         var made = [UInt8](repeating: 0, count: across * down * 4)
         for y in 0..<down {
-            let rows = y * 2..<(y == down - 1 ? height : y * 2 + 2)
-            for x in 0..<across {
-                let columns = x * 2..<(x == across - 1 ? width : x * 2 + 2)
-                var sum = (0, 0, 0, 0)
-                for row in rows {
-                    for column in columns {
-                        let i = (row * width + column) * 4
-                        sum = (sum.0 + Int(pixels[i]), sum.1 + Int(pixels[i + 1]), sum.2 + Int(pixels[i + 2]), sum.3 + Int(pixels[i + 3]))
-                    }
-                }
-                let count = rows.count * columns.count, i = (y * across + x) * 4
-                made[i] = UInt8((sum.0 + count / 2) / count)
-                made[i + 1] = UInt8((sum.1 + count / 2) / count)
-                made[i + 2] = UInt8((sum.2 + count / 2) / count)
-                made[i + 3] = UInt8((sum.3 + count / 2) / count)
-            }
+            let even = y == down - 1 && height % 2 == 1 ? 0 : across - width % 2, target = y * across * 4
+            average(even, of: pixels, at: y * 2 * width * 4, stride: width * 4, into: &made, at: target)
+            for x in even..<across { edge(pixels, width, height, x, y, &made, target + x * 4) }
         }
         return (made, across, down)
+    }
+
+    private static func average(_ count: Int, of pixels: [UInt8], at start: Int, stride: Int, into made: inout [UInt8], at target: Int) {
+        let mask: UInt64 = 0x00FF_00FF_00FF_00FF
+        for x in 0..<count {
+            let above = pair(pixels, start &+ x &* 8), below = pair(pixels, start &+ stride &+ x &* 8)
+            let even = (above & mask) &+ (below & mask), odd = (above >> 8 & mask) &+ (below >> 8 & mask)
+            let first = (even &+ even >> 32 &+ 0x0002_0002) >> 2, second = (odd &+ odd >> 32 &+ 0x0002_0002) >> 2
+            let place = target &+ x &* 4
+            made[place] = UInt8(truncatingIfNeeded: first)
+            made[place &+ 1] = UInt8(truncatingIfNeeded: second)
+            made[place &+ 2] = UInt8(truncatingIfNeeded: first >> 16)
+            made[place &+ 3] = UInt8(truncatingIfNeeded: second >> 16)
+        }
+    }
+
+    private static func edge(_ pixels: [UInt8], _ width: Int, _ height: Int, _ x: Int, _ y: Int, _ made: inout [UInt8], _ target: Int) {
+        let rows = y * 2..<(y == height / 2 - 1 ? height : y * 2 + 2), columns = x * 2..<(x == width / 2 - 1 ? width : x * 2 + 2)
+        let count = UInt32(rows.count * columns.count), mask: UInt32 = 0x00FF_00FF
+        var even = count / 2 * 0x0001_0001, odd = even
+        for row in rows {
+            var start = (row * width + columns.lowerBound) * 4
+            for _ in columns {
+                let color = pixel(pixels, start)
+                even &+= color & mask
+                odd &+= color >> 8 & mask
+                start += 4
+            }
+        }
+        let red = (even & 0xFFFF) / count, green = (odd & 0xFFFF) / count
+        let blue = (even >> 16) / count, alpha = (odd >> 16) / count
+        put(red | green << 8 | blue << 16 | alpha << 24, &made, target)
     }
 }

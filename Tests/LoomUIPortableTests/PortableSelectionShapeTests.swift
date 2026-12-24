@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE
+#if LOOM_PORTABLE && !canImport(CoreGraphics)
 import Foundation
 import LoomCore
 @testable import LoomUI

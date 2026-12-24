@@ -2,7 +2,7 @@ use super::*;
 use frame::*;
 use gpui::{
     AtlasTextureKind, AtlasTile, Background, Bounds, ContentMask, CornerCurve, Corners, Edges,
-    MonochromeSprite, PolychromeSprite, Quad, ScaledPixels as Px, Shadow, SpriteAnimationId,
+    Hsla, MonochromeSprite, PolychromeSprite, Quad, ScaledPixels as Px, Shadow, SpriteAnimationId,
     linear_color_stop, linear_gradient, point, rgba,
 };
 use std::ops::Range;
@@ -158,7 +158,7 @@ impl State {
         let m = self.matrix;
         let [x, y, w, h, wide, tall, opacity] = floats(p, 16);
         let alpha = opacity.clamp(0., 1.) * self.alpha;
-        if w <= 0. || h <= 0. || wide <= 0. || tall <= 0. || alpha <= 0. {
+        if w <= 0. || h <= 0. || wide <= 0. || tall <= 0. || alpha <= 0. || self.clip.is_empty() {
             return;
         }
         let (left, top) = (m.sx * x + m.tx, m.sy * y + m.ty);
@@ -174,20 +174,22 @@ impl State {
         let mut color_left = f32::INFINITY;
         let mut separate_colors = false;
         let limit = self.clip.bottom_right();
-        text.for_each(|glyph, color| {
+        let mut emit = |glyph: &Glyph, color: Hsla, check_clip: bool| {
             let x = left + glyph.x * sx;
             let y = top + glyph.y * sy;
-            if Px(x) >= limit.x || Px(y) >= limit.y {
+            if check_clip && (Px(x) >= limit.x || Px(y) >= limit.y) {
                 return;
             }
-            let tile = glyph.mask.tile;
+            let tile = glyph.tile;
             let bounds = rect(
                 x,
                 y,
                 tile.bounds.size.width.0 as f32 * sx,
                 tile.bounds.size.height.0 as f32 * sy,
             );
-            if bounds.right() <= self.clip.left() || bounds.bottom() <= self.clip.top() {
+            if check_clip
+                && (bounds.right() <= self.clip.left() || bounds.bottom() <= self.clip.top())
+            {
                 return;
             }
             if !opened {
@@ -198,7 +200,8 @@ impl State {
                 let page = tile.texture_id.index;
                 let start = bounds.origin.x.0;
                 let end = start + bounds.size.width.0;
-                separate_colors |= page < highest_color_page && start < color_right && end > color_left;
+                separate_colors |=
+                    page < highest_color_page && start < color_right && end > color_left;
                 highest_color_page = highest_color_page.max(page);
                 color_left = color_left.min(start);
                 color_right = color_right.max(end);
@@ -225,7 +228,43 @@ impl State {
                     transformation: Default::default(),
                 });
             }
-        });
+        };
+        if text.has_chunks() {
+            let inv_sx = 1. / sx;
+            let inv_sy = 1. / sy;
+            let clip_l = self.clip.origin.x.0;
+            let clip_t = self.clip.origin.y.0;
+            let clip_r = clip_l + self.clip.size.width.0;
+            let clip_b = clip_t + self.clip.size.height.0;
+            let out_l = (clip_l - left - 1.0) * inv_sx;
+            let out_t = (clip_t - top - 1.0) * inv_sy;
+            let out_r = (clip_r - left + 1.0) * inv_sx;
+            let out_b = (clip_b - top + 1.0) * inv_sy;
+            let in_l = (clip_l - left + 1.0) * inv_sx;
+            let in_t = (clip_t - top + 1.0) * inv_sy;
+            let in_r = (clip_r - left - 1.0) * inv_sx;
+            let in_b = (clip_b - top - 1.0) * inv_sy;
+            text.for_each_chunk(
+                |chunk| {
+                    if chunk.max_x < out_l
+                        || chunk.min_x > out_r
+                        || chunk.max_y < out_t
+                        || chunk.min_y > out_b
+                    {
+                        return None;
+                    }
+                    Some(
+                        chunk.min_x >= in_l
+                            && chunk.max_x <= in_r
+                            && chunk.min_y >= in_t
+                            && chunk.max_y <= in_b,
+                    )
+                },
+                emit,
+            );
+        } else {
+            text.for_each(|glyph, color| emit(glyph, color, true));
+        }
         if opened {
             scene.pop_layer();
             retained.push(text.clone());

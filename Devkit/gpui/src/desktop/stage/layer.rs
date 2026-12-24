@@ -114,13 +114,15 @@ impl Corner {
     }
 }
 
-fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, edge: f32) -> bool {
-    match &item.shape {
-        Shape::Quad(..) | Shape::Specks(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
+fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, scale: f32) -> bool {
+    let ink = match &item.shape {
+        Shape::Quad(..) | Shape::Specks(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
         Shape::Turned(turned) if !turned.clips.is_empty() => return false,
-        _ => {}
-    }
-    let Some(Reach { ink, .. }) = reach(item) else { return false };
+        Shape::Glass(glass) => glass.painted(scale).map(|painted| painted.intersect(&item.clip)),
+        _ => reach(item).map(|reach| reach.ink),
+    };
+    let Some(ink) = ink else { return false };
+    let edge = EDGE_PIXELS / scale;
     Corner::all(clip, radii).any(|corner| {
         corner.square.intersects(&ink)
             && !(curve == CornerCurve::Circular && corner.holds(&ink, edge))
@@ -269,8 +271,8 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
         let Some(start) = s.layering.rounds.pop() else { return };
         let (clip, radii) = (rect(x, y, w, h), corners(a, b, c, d));
         let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
-        let edge = EDGE_PIXELS / s.scale.max(1.);
-        if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii, curve, edge)) {
+        let scale = s.scale.max(1.);
+        if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii, curve, scale)) {
             return;
         }
         if !loom_glass_supported() {
@@ -292,6 +294,8 @@ mod tests {
     use super::*;
     use super::super::{STAGE, begin, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_specks, reset};
     use super::super::soft::{loom_blur_begin, loom_blur_end};
+    #[cfg(feature = "capture")]
+    use crate::desktop::glass::loom_glass;
     use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
 
     fn start() {
@@ -547,6 +551,22 @@ mod tests {
         reset();
     }
 
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_round_clip_cuts_glass_only_at_the_corners_it_paints() {
+        let _guard = exclusive();
+        for (radii, cuts) in [([20., 0., 0., 0.], true), ([0., 0., 20., 0.], false)] {
+            reset();
+            begin(rect(0., 0., 400., 400.), 2.);
+            loom_clip_push(0., 0., 100., 80.);
+            loom_round_begin();
+            assert!(loom_glass(crate::glass::tests::shift_program(120, 0.).as_slice().into()));
+            loom_round_end(0., 0., 100., 80., radii[0], radii[1], radii[2], radii[3], false);
+            assert_eq!(groups().len(), if cuts { 3 } else { 0 });
+        }
+        reset();
+    }
+
     #[test]
     fn a_part_inside_the_curve_of_a_corner_needs_no_cut() {
         let _guard = exclusive();
@@ -682,7 +702,7 @@ mod shots {
     use super::*;
     use super::super::{STAGE, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_smooth_corners, loom_text_paint};
     use super::super::soft::{loom_turn_begin, loom_turn_end};
-    use crate::desktop::{blend::capture::{near, quad, shot, shot_at}, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
+    use crate::desktop::{blend::capture::{near, quad, shot, shot_at}, glass::loom_glass, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
     use std::cell::Cell;
 
     fn card(badge: Option<f32>) {
@@ -894,6 +914,22 @@ mod shots {
             near(&faded, 10., 10., 0x808080, 1).unwrap();
             near(&faded, 20., 20., 0x804080, 1).unwrap();
             near(&faded, 40., 40., 0x4000bf, 1).unwrap();
+        }
+    }
+
+    #[test]
+    fn glass_ends_at_the_curve_of_a_round_clip() {
+        let shot = shot("round-glass", 60., || {
+            loom_quad(0., 0., 30., 60., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+            loom_quad(30., 0., 30., 60., 0., 0., 0., 0., 0x0000ffff, 0., 0);
+            loom_clip_push(4., 4., 50., 50.);
+            loom_round_begin();
+            assert!(loom_glass(crate::glass::tests::shift_program(120, 60.).as_slice().into()));
+            loom_round_end(4., 4., 50., 50., 20., 0., 0., 0., false);
+            loom_clip_pop();
+        });
+        for (x, y, color) in [(2., 30., 0xff0000), (5., 5., 0xff0000), (8., 8., 0xff0000), (12., 12., 0x0000ff), (5., 30., 0x0000ff), (5., 53., 0x0000ff), (5., 56., 0xff0000)] {
+            near(&shot, x, y, color, 1).unwrap();
         }
     }
 

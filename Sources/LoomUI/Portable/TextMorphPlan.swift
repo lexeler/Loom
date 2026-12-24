@@ -9,22 +9,6 @@ struct TextMorphCounts: Equatable {
     var lines = 0
 }
 
-struct TextMorphBandTiming: Equatable {
-    static let fadeOut = 0.14
-    static let fadeIn = 0.22
-    static let lead = 0.1
-
-    let count: Int
-    let step: Double
-
-    init(count: Int) {
-        self.count = count
-        step = count > 1 ? min(0.03, 0.3 / Double(count - 1)) : 0
-    }
-
-    var end: Double { count > 0 ? Self.lead + Double(count - 1) * step + Self.fadeIn : 0 }
-}
-
 enum TextMorphFills {
     static func leaving(_ glyphs: [TextMorphGlyph], shift: CGPoint) -> [CGRect] {
         var lines: [Int: CGRect] = [:]
@@ -86,7 +70,7 @@ struct TextMorphSlice: Equatable {
 }
 
 struct TextMorphText<Line: LoomLineGeometry> {
-    static var maxBands: Int { 160 }
+    static var maxBands: Int { LoomTextMorph.maxBands }
 
     let lines: [Line]
     let origins: [CGPoint]

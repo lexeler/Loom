@@ -140,6 +140,10 @@ impl Layers {
         self.open.last().map(|capture| capture.start)
     }
 
+    fn made(&self, picture: &Arc<RenderImage>) -> bool {
+        self.held.values().any(|held| Arc::ptr_eq(&held.image, picture))
+    }
+
     pub(super) fn is_open(&self) -> bool {
         !self.open.is_empty()
     }
@@ -399,15 +403,16 @@ impl Group {
         pictures
     }
 
-    fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, drawn: &[Drawn]) -> bool {
+    fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, layers: &Layers) -> bool {
         let (across, down) = (t.sx.hypot(t.ky), t.kx.hypot(t.sy));
         let even = (across - down).abs() <= across * 1e-4 && (t.sx * t.kx + t.ky * t.sy).abs() <= across * down * 1e-4;
+        let upright = t.sx > 0. && t.sy > 0. && t.kx.abs() < 1e-6 && t.ky.abs() < 1e-6;
         self.parts.iter().all(|(clip, part)| {
             *clip == boundless()
                 && match part {
                     Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
-                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(drawn[*index].style, PathStyleKey::Fill(_)),
-                    Part::Picture(.., data) => conics.holds(data),
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].style, PathStyleKey::Fill(_)),
+                    Part::Picture(_, _, radii, _, data) => (upright && !layers.made(data) || conics.holds(data)) && sides(radii) == [0.; 4] || even && conics.holds(data),
                     _ => false,
                 }
         })
@@ -1302,7 +1307,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
 
 fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.draws_exactly(t, &s.conics, &s.layers.drawn) {
+    if group.draws_exactly(t, &s.conics, &s.layers) {
         return false;
     }
     if !loom_glass_supported() {
@@ -2248,6 +2253,22 @@ mod tests {
             assert!([&stroked as &dyn Fn(), &rounded, &bordered].iter().all(|shape| given(turn, shape) == exact), "{turn:?}");
             assert!(!given(turn, &shaded) && !given(turn, &shaded_path), "{turn:?}");
         }
+        let green = painted(10, 5, [0, 128, 0, 255]);
+        let photo = |radius: f32| {
+            let bounds = rect(0., 0., 40., 20.);
+            let radii = Corners::all(px(radius));
+            super::super::image(media::Draw { bounds, image: bounds, radii, opacity: 1., data: green.clone() });
+        };
+        for (turn, exact) in [([2., 0., 0., 1.], true), ([0.5, 0., 0., 3.], true), ([-2., 0., 0., 1.], false), ([0., 2., -1., 0.], false), ([2., 0., 0.5, 1.], false)] {
+            assert_eq!(given(turn, &|| photo(0.)), exact, "{turn:?}");
+            assert!(!given(turn, &|| photo(6.)), "{turn:?}");
+        }
+        let blurred = || {
+            loom_blur_begin();
+            square(0., 0.);
+            assert!(loom_blur_end(2.));
+        };
+        assert!(!given([2., 0., 0., 1.], &blurred));
         reset();
     }
 

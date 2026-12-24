@@ -738,13 +738,6 @@ extension LoomTheme {
         return LoomThemeArtifact.exported(colors: colors, fontSizes: fontSizes, isDark: isDark)
     }
 
-    public init?(exported: [String: Any]) {
-        guard let decoded = LoomThemeArtifact.decode(exported) else { return nil }
-        var cg = decoded.colors.mapValues { LoomTheme.rgb($0.0, $0.1) }
-        for (name, color) in LoomTheme.systemColors(dark: decoded.isDark) where cg[name] == nil { cg[name] = color }
-        self.init(colors: cg, fontSizes: decoded.fonts, isDark: decoded.isDark)
-    }
-
     public static func exportThemes(_ themes: [(name: String, theme: LoomTheme)], to directory: URL, imageNames: [String]) {
         let lookup = themes.first?.theme.images
         let png: ((String) -> Data?)? = lookup.map { lookup in
@@ -757,7 +750,6 @@ extension LoomTheme {
     }
 
     public static func importThemes(from directory: URL) -> [(name: String, theme: LoomTheme)] {
-        guard let json = (try? LoomToolJSON.read(directory.appendingPathComponent("themes.json")))?.json as? [String: Any] else { return [] }
         let images = directory.appendingPathComponent("images")
         var cache: [String: CGImage?] = [:]
         let lookup: (String) -> CGImage? = { name in
@@ -770,8 +762,8 @@ extension LoomTheme {
             return image
         }
         let systemSymbols = ProcessInfo.processInfo.environment["LOOM_SHOT_SYMBOLS"] == "1"
-        return LoomThemeArtifact.orderedPayloads(json).compactMap { name, payload in
-            guard var theme = LoomTheme(exported: payload) else { return nil }
+        return LoomThemeArtifact.themes(in: directory).map { name, exported in
+            var theme = exported
             let colors = theme.colors
             var symbols = [String: CGImage]()
             theme.images = { key in

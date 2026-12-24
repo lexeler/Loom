@@ -1,4 +1,3 @@
-#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -6,7 +5,7 @@ import LoomGeometry
 enum LoomTextInk {
     static let singleLine = 1
 
-    #if canImport(AppKit)
+    #if !LOOM_PORTABLE
     static func value(_ color: LoomColor) -> Any { LoomNativeTextInk.value(color) }
     #else
     static func value(_ color: LoomColor) -> Any { color }
@@ -118,4 +117,3 @@ enum LoomSpanShaper {
         return Attributed(text: out, links: links, emojis: emojis)
     }
 }
-#endif

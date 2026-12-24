@@ -56,7 +56,7 @@ extension Canvas {
         if dash == nil, stroke.map({ $0.start == 0 && $0.end == 1 }) ?? true {
             let verb = Int(n.verbStart), point = Int(n.pointStart), count = min(Int(n.verbCount), c.verbs.count - verb)
             guard count > 0, point <= c.points.count else { return true }
-            loom_path_trace_part(c.verbs, verb, count, c.points, point, c.points.count - point, LoomPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
+            loom_path_trace_part(c.verbs, verb, count, c.points, point, c.points.count - point, LoomPathPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
             return true
         }
         #endif

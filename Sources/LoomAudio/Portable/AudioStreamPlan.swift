@@ -49,4 +49,8 @@ struct LoomAudioReadHead {
         cursor += min(room, frames - start)
         return start..<cursor
     }
+
+    mutating func pass(_ count: Int) {
+        cursor = (cursor + count - 1) % frames + 1
+    }
 }

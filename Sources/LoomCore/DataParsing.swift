@@ -19,20 +19,21 @@ public enum LoomJSON {
     }
 
     package static func encode(_ value: Value) -> String? {
-        if case let .list(items) = value, (32..<nodeLimit).contains(items.count), let size = flatScalarArraySize(items) {
-            guard size <= byteLimit else { return nil }
-            return encodeFlatScalars(items, size: size)
-        }
-        var remaining = byteLimit
-        var nodes = nodeLimit
-        var doubles = false
-        guard let object = object(value, depth: depthLimit, nodes: &nodes, remaining: &remaining, doubles: &doubles),
-              let data = try? JSONSerialization.data(withJSONObject: [object], options: [.sortedKeys]),
-              data.count <= byteLimit + 2 else { return nil }
+        var budget = LoomJSONBudget(bytes: byteLimit, nodes: nodeLimit)
+        guard budget.admits(value, depth: depthLimit) else { return nil }
+        guard budget.slack <= byteLimit, let orders = LoomJSONKeyOrder.of(budget.shapes) else { return encodeWithFoundation(value) }
+        var writer = LoomJSONWriter(limit: byteLimit, orders: orders)
+        if writer.write(value), writer.bytes.count + budget.slack <= byteLimit { return String(decoding: writer.bytes, as: UTF8.self) }
+        return writer.needsFoundation || budget.slack > 0 ? encodeWithFoundation(value) : nil
+    }
+
+    package static func encodeWithFoundation(_ value: Value) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: [object(value)], options: [.sortedKeys]), data.count <= byteLimit + 2 else { return nil }
         #if canImport(Darwin)
-        if doubles { return shortestDoubles(data.dropFirst().dropLast()) }
-        #endif
+        return shortestDoubles(data.dropFirst().dropLast())
+        #else
         return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+        #endif
     }
 
     #if canImport(Darwin)
@@ -77,109 +78,23 @@ public enum LoomJSON {
     }
     #endif
 
-    private static func flatScalarArraySize(_ items: [Value]) -> Int? {
-        var size = items.count + 1
-        for item in items {
-            switch item {
-            case let .int(number): size += decimalSize(number)
-            case let .bool(flag): size += flag ? 4 : 5
-            case .null: size += 4
-            case let .string(text):
-                let bytes = text.utf8
-                guard bytes.count <= byteLimit - size - 2 else { return byteLimit + 1 }
-                guard bytes.allSatisfy({ byte in
-                    (32...126).contains(byte) && byte != UInt8(ascii: "\"") && byte != UInt8(ascii: "/") && byte != UInt8(ascii: "\\")
-                }) else { return nil }
-                size += bytes.count + 2
-            default: return nil
-            }
-        }
-        return size
-    }
-
-    private static func decimalSize(_ number: Int) -> Int {
-        var size = number < 0 ? 2 : 1
-        var magnitude = number.magnitude
-        while magnitude >= 10_000 {
-            magnitude /= 10_000
-            size += 4
-        }
-        if magnitude >= 1_000 { return size + 3 }
-        if magnitude >= 100 { return size + 2 }
-        if magnitude >= 10 { return size + 1 }
-        return size
-    }
-
-    private static func encodeFlatScalars(_ items: [Value], size: Int) -> String? {
-        var result = "["
-        result.reserveCapacity(size)
-        for (index, item) in items.enumerated() {
-            if index > 0 { result.append(",") }
-            switch item {
-            case let .int(number): result.append(String(number))
-            case let .bool(flag): result.append(flag ? "true" : "false")
-            case .null: result.append("null")
-            case let .string(text):
-                result.append("\"")
-                result.append(text)
-                result.append("\"")
-            default: return nil
-            }
-        }
-        result.append("]")
-        return result
-    }
-
     public static func boundedObject(_ value: Value) -> Any? {
-        var remaining = 256 * 1024
-        var nodes = 32768
-        var doubles = false
-        return object(value, depth: depthLimit, nodes: &nodes, remaining: &remaining, doubles: &doubles)
+        var budget = LoomJSONBudget(bytes: 256 * 1024, nodes: 32768)
+        return budget.admits(value, depth: depthLimit) ? object(value) : nil
     }
 
-    private static func object(_ value: Value, depth: Int, nodes: inout Int, remaining: inout Int, doubles: inout Bool) -> Any? {
-        guard depth >= 0, nodes > 0, remaining > 0 else { return nil }
-        nodes -= 1
-        remaining -= 1
+    private static func object(_ value: Value) -> Any {
         switch value {
-        case .null: return NSNull()
+        case .null, .spans: return NSNull()
         case let .bool(value): return value
         case let .int(value): return value
-        case let .double(value):
-            doubles = true
-            return value.isFinite ? value : nil
-        case let .string(value):
-            remaining -= value.utf8.count
-            return remaining >= 0 ? value : nil
-        case let .list(items):
-            guard depth > 0, items.count <= nodes else { return nil }
-            if depth == depthLimit, items.count >= 32, items.allSatisfy({ $0.asString != nil }) {
-                var strings: [String] = []
-                strings.reserveCapacity(items.count)
-                for case let .string(text) in items {
-                    remaining -= text.utf8.count + 1
-                    guard remaining >= 0 else { return nil }
-                    strings.append(text)
-                }
-                nodes -= items.count
-                return strings
-            }
-            var result: [Any] = []
-            for item in items {
-                guard let entry = object(item, depth: depth - 1, nodes: &nodes, remaining: &remaining, doubles: &doubles) else { return nil }
-                result.append(entry)
-            }
-            return result
+        case let .double(value): return value
+        case let .string(value): return value
+        case let .list(items): return items.map(object)
         case let .record(fields):
-            guard depth > 0, fields.count <= nodes else { return nil }
             var result: [String: Any] = [:]
-            for (key, item) in fields {
-                remaining -= key.utf8.count
-                guard let entry = object(item, depth: depth - 1, nodes: &nodes, remaining: &remaining, doubles: &doubles) else { return nil }
-                result[key] = entry
-            }
+            for (key, item) in fields { result[key] = object(item) }
             return result
-        case .spans: return nil
         }
     }
 

@@ -32,6 +32,22 @@ package struct TextMorphTiming: Equatable {
     }
 }
 
+package struct TextMorphBandTiming: Equatable {
+    package static let fadeOut = 0.14
+    package static let fadeIn = 0.22
+    package static let lead = 0.1
+
+    package let count: Int
+    package let step: Double
+
+    package init(count: Int) {
+        self.count = count
+        step = count > 1 ? min(0.03, 0.3 / Double(count - 1)) : 0
+    }
+
+    package var end: Double { count > 0 ? Self.lead + Double(count - 1) * step + Self.fadeIn : 0 }
+}
+
 package struct TextMorphGlyph: Equatable {
     package let location: Int
     package let line: Int

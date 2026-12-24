@@ -78,7 +78,12 @@ public enum LoomAudioSynth {
 
     static func sine(_ f: Double, _ t: Double) -> Double { sin(2 * .pi * f * t) }
 
-    static func square(_ f: Double, _ t: Double) -> Double { (t * f).truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : -1 }
+    @inline(__always)
+    static func fraction(_ x: Double) -> Double {
+        abs(x) < 0x1p62 ? x - Double(Int64(x)) : x.truncatingRemainder(dividingBy: 1)
+    }
+
+    static func square(_ f: Double, _ t: Double) -> Double { fraction(t * f) < 0.5 ? 1 : -1 }
 
     private static func octaveSawPair(_ frequency: Double, _ time: Double) -> (Double, Double) {
         let phase = 2 * Double.pi * frequency * time
@@ -100,7 +105,7 @@ public enum LoomAudioSynth {
         return (gain * low, gain * high)
     }
 
-    static func triangle(_ f: Double, _ t: Double) -> Double { 1 - 4 * abs((t * f).truncatingRemainder(dividingBy: 1) - 0.5) }
+    static func triangle(_ f: Double, _ t: Double) -> Double { 1 - 4 * abs(fraction(t * f) - 0.5) }
 
     static func whiteSample(_ t: Double) -> Double {
         var x = UInt64(t * rate) &* 0x2545_F491_4F6C_DD1D
@@ -111,7 +116,7 @@ public enum LoomAudioSynth {
     static func sweepSquare(from a: Double, to b: Double, _ t: Double, _ length: Double) -> Double {
         let k = log(b / a) / length
         let phase = a * (exp(k * t) - 1) / k
-        return phase.truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : -1
+        return fraction(phase) < 0.5 ? 1 : -1
     }
 
     static func env(_ t: Double, _ attack: Double, _ length: Double) -> Double {

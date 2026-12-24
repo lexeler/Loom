@@ -135,31 +135,42 @@ enum GLTFMath {
         return (x, y, z, determinant < 0)
     }
 
-    static func bake(_ m: GM4, positions: inout [Float], normals: inout [Float], indices: inout [UInt32]) {
+    static func sameLinearPart(_ a: GM4, _ b: GM4) -> Bool {
+        for i in 0 ..< 3 {
+            let x = a[i], y = b[i]
+            if x.x.bitPattern != y.x.bitPattern || x.y.bitPattern != y.y.bitPattern || x.z.bitPattern != y.z.bitPattern { return false }
+        }
+        return true
+    }
+
+    static func bake(_ m: GM4, positions: inout [Float], normals: inout [Float], indices: inout [UInt32], reuseSurface: Bool = false) {
+        var i = 0
+        while i + 2 < positions.count {
+            let p = m * GF4(positions[i], positions[i + 1], positions[i + 2], 1)
+            positions[i] = p.x; positions[i + 1] = p.y; positions[i + 2] = p.z
+            i += 3
+        }
+        if reuseSurface { return }
         let linear = linearPart(m)
         let invertible = isInvertible(linear)
         let normalMatrix = invertible ? linear.inverse.transpose : cofactor(linear)
         let precise = invertible ? nil : preciseInvertibleCofactor(linear)
         let mirrored = precise?.mirrored ?? (invertible && simd_determinant(linear) < 0)
-        var i = 0
-        while i + 2 < positions.count {
-            let p = m * GF4(positions[i], positions[i + 1], positions[i + 2], 1)
-            positions[i] = p.x; positions[i + 1] = p.y; positions[i + 2] = p.z
-            if i + 2 < normals.count {
-                let n = GF3(normals[i], normals[i + 1], normals[i + 2])
-                let u: GF3
-                if let precise {
-                    let normal = SIMD3<Double>(n)
-                    let area = precise.x * normal.x + precise.y * normal.y + precise.z * normal.z
-                    let length = simd_length(area)
-                    u = length > 0 && length.isFinite ? GF3(area / (mirrored ? -length : length)) : GF3(0, 1, 0)
-                } else {
-                    let transformed = normalMatrix * n
-                    let length = simd_length(transformed)
-                    u = length > 1e-8 && length.isFinite ? transformed / length : GF3(0, 1, 0)
-                }
-                normals[i] = u.x; normals[i + 1] = u.y; normals[i + 2] = u.z
+        i = 0
+        while i + 2 < normals.count {
+            let n = GF3(normals[i], normals[i + 1], normals[i + 2])
+            let u: GF3
+            if let precise {
+                let normal = SIMD3<Double>(n)
+                let area = precise.x * normal.x + precise.y * normal.y + precise.z * normal.z
+                let length = simd_length(area)
+                u = length > 0 && length.isFinite ? GF3(area / (mirrored ? -length : length)) : GF3(0, 1, 0)
+            } else {
+                let transformed = normalMatrix * n
+                let length = simd_length(transformed)
+                u = length > 1e-8 && length.isFinite ? transformed / length : GF3(0, 1, 0)
             }
+            normals[i] = u.x; normals[i + 1] = u.y; normals[i + 2] = u.z
             i += 3
         }
         if mirrored {

@@ -40,9 +40,16 @@ extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
+        maximumElements = request.context.maximumElements
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
+        images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        images.hostSize = { [weak self] name in
+            guard let view = self?.hostingView else { return nil }
+            let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
+            return view.images?.imageSize(name, scale: scale)
+        }
     }
 
     var measuresText: Bool { Desktop.drawsFrames }
@@ -331,7 +338,7 @@ final class DesktopStage {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
-        if let view = view as? LoomLayerView { collect(view.layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
     }
 
@@ -343,7 +350,7 @@ final class DesktopStage {
         let asked = Asked(source: ObjectIdentifier(source), name: source.contentIdentity(name), width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()))
         if let known = loaded[asked] {
             known.turn = turn
-            return known.picture.map { HostPicture(id: $0.id) }
+            return known.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
         }
         let entry = Loaded(source)
         entry.turn = turn
@@ -360,7 +367,7 @@ final class DesktopStage {
             }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
         }
-        return entry.picture.map { HostPicture(id: $0.id) }
+        return entry.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
     }
 
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }

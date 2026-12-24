@@ -106,10 +106,14 @@ struct GLTFDocument {
                 }
                 if let instances {
                     if transforms.isEmpty { transforms = try instances.transforms(store: store, world: bindTransform(for: n)) }
+                    var previous: GM4?
+                    var copy = mesh
                     for transform in transforms {
-                        var copy = mesh
-                        try bake(&copy, transform: transform, what: what)
+                        let reuse = previous.map { GLTFMath.sameLinearPart($0, transform) } ?? false
+                        if reuse { copy.positions = mesh.positions } else { copy = mesh }
+                        try bake(&copy, transform: transform, what: what, reuseSurface: reuse)
                         meshes.append(copy)
+                        previous = transform
                     }
                 } else {
                     meshes.append(mesh)
@@ -437,11 +441,11 @@ struct GLTFDocument {
         return pow(abs(det), 1.0 / 3.0)
     }
 
-    private func bake(_ mesh: inout ModelPreviewPayload.Mesh, transform: GM4?, what: String) throws {
+    private func bake(_ mesh: inout ModelPreviewPayload.Mesh, transform: GM4?, what: String, reuseSurface: Bool = false) throws {
         if let m = transform {
-            GLTFMath.bake(m, positions: &mesh.positions, normals: &mesh.normals, indices: &mesh.indices)
+            GLTFMath.bake(m, positions: &mesh.positions, normals: &mesh.normals, indices: &mesh.indices, reuseSurface: reuseSurface)
         }
-        if !mesh.cards.isEmpty {
+        if !reuseSurface, !mesh.cards.isEmpty {
             let scale = transform.map(Self.cardScale) ?? 1.0
             let limit = Double(ModelPreviewPayload.maxCardOffset)
             mesh.cards = mesh.cards.map { Float(min(max(Double($0) * scale, -limit), limit)) }

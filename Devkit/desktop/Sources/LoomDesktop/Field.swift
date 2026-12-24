@@ -162,6 +162,8 @@ final class Field {
         token = nil
     }
 
+    func whole(_ spot: FieldSpot) -> FieldSpot { FieldSpot(offset: edit.character(at: spot.offset), line: spot.line) }
+
     var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
 
     func sync() -> Bool {
@@ -214,7 +216,7 @@ struct FieldLayout {
     let overflow: Double
     let search: SearchLayout?
     private let spot: FieldSpot?
-    private let edit: LoomTextEdit
+    let edit: LoomTextEdit
     private let secure: Bool
     private let wraps: Bool
     private let mirrored: Bool
@@ -242,7 +244,7 @@ struct FieldLayout {
 
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : edit.bytes(before: offset) }
 
-    private func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
+    func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
 
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }

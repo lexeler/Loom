@@ -225,7 +225,7 @@ extension Renderer {
 
     private func applyEmitter(_ l: LoomLayer, _ e: Element) {
         let v = e.style.particles
-        let spriteKit = effectBudget == nil && e.kind == .particles && (e.style.image.hasSuffix(".sks") || LoomSurfaceValues.field(v, "engine")?.text == "spritekit")
+        let spriteKit = effectBudget == nil && LoomParticles.usesSpriteKit(e)
         guard (v != .null || e.kind == .particles) && !spriteKit else {
             if let em = l.surface?.emitter {
                 em.removeFromSuperlayer()
@@ -256,19 +256,17 @@ extension Renderer {
             if dustFrozen { SpoilerDust.freeze(emitter, true) }
         }
         emitter.frame = l.bounds
-        let b = l.bounds
-        emitter.emitterPosition = CGPoint(x: b.width * LoomSurfaceValues.number(v, "x", default: 0.5), y: b.height * LoomSurfaceValues.number(v, "y", default: 0.5))
-        emitter.emitterSize = CGSize(width: b.width * LoomSurfaceValues.number(v, "width", default: 1), height: b.height * LoomSurfaceValues.number(v, "height", default: 1))
+        let area = LoomParticles.area(v, in: l.bounds.size)
+        emitter.emitterPosition = area.center
+        emitter.emitterSize = area.size
         emitter.emitterShape = CAEmitterLayerEmitterShape(rawValue: LoomSurfaceValues.field(v, "shape")?.text ?? "point")
         emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: LoomSurfaceValues.field(v, "mode")?.text ?? "volume")
         emitter.renderMode = CAEmitterLayerRenderMode(rawValue: LoomSurfaceValues.field(v, "renderMode")?.text ?? "unordered")
-        let playing = LoomSurfaceValues.field(v, "playing")?.isTruthy ?? true
-        var specs: [Value] = [v]
-        if case let .list(list)? = LoomSurfaceValues.field(v, "cells"), !list.isEmpty { specs = list }
-        let colors = specs.map { cellColor($0, defaults: v, e) }
+        let playing = LoomParticles.isPlaying(v), specs = LoomParticles.cells(v)
+        let colors = specs.map { theme.color(LoomParticleCell.color($0, defaults: v) ?? e.style.foreground, default: "white") }
         let keyframes = LoomParticleColors.keyframes(v, theme: theme)
         let resolved = String(describing: (colors.map { $0.components ?? [] }, keyframes))
-        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .string(resolved)])
+        let signature: Value = .list([LoomParticles.unplaced(v), .string(e.style.image), .string(resolved)])
         guard emitter.signature != signature else {
             if emitter.playing != playing {
                 emitter.playing = playing
@@ -277,22 +275,17 @@ extension Renderer {
             return
         }
         emitter.signature = signature
-        let cells = zip(specs, colors).map { cell($0, defaults: v, color: $1, e) }
-        if let budget = effectBudget {
-            let longest = Float(budget.emitterLifetime)
-            for c in cells {
-                c.lifetime = min(max(c.lifetime, 0), longest)
-                c.lifetimeRange = min(max(c.lifetimeRange, 0), longest - c.lifetime)
-            }
+        var described = specs.map { LoomParticleCell($0, defaults: v, image: e.kind == .particles ? e.style.image : "") }
+        for i in described.indices {
+            described[i].lifetime = min(described[i].lifetime, limits.duration)
+            if let budget = effectBudget { described[i].boundLife(to: budget.emitterLifetime) }
         }
-        let asked = LoomSurfaceValues.field(v, "duration")?.asDouble.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let asked = LoomParticles.duration(v)
         let seconds = effectBudget.map { min(asked ?? $0.emitterSeconds, $0.emitterSeconds) } ?? asked.map { min($0, limits.duration) }
-        let live = cells.reduce(Float(0)) { $0 + $1.birthRate * max(seconds.map { Float($0) } ?? $1.lifetime, 0.01) }
         let cap = effectBudget.map { min(limits.particles, $0.emitterParticles) } ?? limits.particles
-        if live > cap {
-            let k = cap / live
-            for c in cells { c.birthRate *= k }
-        }
+        let rate = LoomParticles.rateScale(described, limit: cap) { seconds ?? $0.lifetime }
+        let cells = zip(described, colors).map { cell($0, color: $1) }
+        if rate < 1 { for cell in cells { cell.birthRate *= rate } }
         if LoomParticleColors.apply(keyframes, to: emitter) {
             LoomParticleColors.start(keyframes, on: cells)
         } else {
@@ -366,39 +359,30 @@ extension Renderer {
         dust.cut(rects)
     }
 
-    private func cellColor(_ v: Value, defaults: Value, _ e: Element) -> CGColor {
-        let value = LoomSurfaceValues.field(v, "color") ?? LoomSurfaceValues.field(defaults, "color")
-        return theme.color(value.flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
-    }
-
-    private func cell(_ v: Value, defaults: Value, color: CGColor, _ e: Element) -> CAEmitterCell {
-        func n(_ name: String, _ d: CGFloat) -> CGFloat {
-            LoomSurfaceValues.number(v, name, default: LoomSurfaceValues.number(defaults, name, default: d))
-        }
+    private func cell(_ spec: LoomParticleCell, color: CGColor) -> CAEmitterCell {
         let c = CAEmitterCell()
-        c.birthRate = Float(n("birthRate", 10))
-        c.lifetime = Float(min(n("lifetime", 2), CGFloat(limits.duration)))
-        c.lifetimeRange = Float(n("lifetimeRange", 0))
-        c.velocity = n("velocity", 40)
-        c.velocityRange = n("velocityRange", 0)
-        c.emissionLongitude = n("direction", -90) * .pi / 180
-        c.emissionRange = n("emissionRange", 0) * .pi / 180
-        c.spin = n("spin", 0) * .pi / 180
-        c.spinRange = n("spinRange", 0) * .pi / 180
-        c.scale = n("scale", 1)
-        c.scaleRange = n("scaleRange", 0)
-        c.scaleSpeed = n("scaleSpeed", 0)
-        c.alphaSpeed = Float(n("alphaSpeed", 0))
-        c.alphaRange = Float(n("alphaRange", 0))
-        c.xAcceleration = n("xAcceleration", 0)
-        c.yAcceleration = n("yAcceleration", 0)
+        c.birthRate = Float(spec.birthRate)
+        c.lifetime = Float(spec.lifetime)
+        c.lifetimeRange = Float(spec.lifetimeRange)
+        c.velocity = CGFloat(spec.velocity)
+        c.velocityRange = CGFloat(spec.velocityRange)
+        c.emissionLongitude = CGFloat(spec.direction)
+        c.emissionRange = CGFloat(spec.emissionRange)
+        c.spin = CGFloat(spec.spin)
+        c.spinRange = CGFloat(spec.spinRange)
+        c.scale = CGFloat(spec.scale)
+        c.scaleRange = CGFloat(spec.scaleRange)
+        c.scaleSpeed = CGFloat(spec.scaleSpeed)
+        c.alphaSpeed = Float(spec.alphaSpeed)
+        c.alphaRange = Float(spec.alphaRange)
+        c.xAcceleration = CGFloat(spec.xAcceleration)
+        c.yAcceleration = CGFloat(spec.yAcceleration)
         c.color = color
-        let range = Float(n("colorRange", 0))
+        let range = Float(spec.colorRange)
         c.redRange = range
         c.greenRange = range
         c.blueRange = range
-        let size = n("size", 8)
-        let name = (LoomSurfaceValues.field(v, "image") ?? LoomSurfaceValues.field(defaults, "image"))?.text ?? (e.kind == .particles ? e.style.image : "")
+        let size = CGFloat(spec.size), name = spec.image
         c.contents = name.isEmpty ? Renderer.dot(size: size, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: CGSize(width: size, height: size), color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
         c.contentsScale = scale
         return c
@@ -453,43 +437,18 @@ extension Renderer {
     }
 }
 
-struct LoomParticleColorKeyframe: Equatable {
-    var time: CGFloat
-    var red: CGFloat
-    var green: CGFloat
-    var blue: CGFloat
-    var alpha: CGFloat
-}
-
 enum LoomParticleColors {
     static let behaviorsKey = "emitterBehaviors"
-    static let channels: [(keyPath: String, value: (LoomParticleColorKeyframe) -> CGFloat)] = [
+    static let channels: [(keyPath: String, value: (LoomParticleColorKeyframe) -> Double)] = [
         ("color.red", { $0.red }), ("color.green", { $0.green }), ("color.blue", { $0.blue }), ("color.alpha", { $0.alpha })
     ]
 
     static func keyframes(_ v: Value, theme: LoomTheme) -> [LoomParticleColorKeyframe] {
-        guard case let .list(items)? = LoomSurfaceValues.field(v, "colors"), !items.isEmpty, items.count <= 64 else { return [] }
-        var times: [CGFloat] = []
-        if case let .list(given)? = LoomSurfaceValues.field(v, "times"), given.count == items.count {
-            times = given.map { CGFloat(min(max($0.asDouble ?? 0, 0), 1)) }
-            for i in times.indices.dropFirst() where times[i] < times[i - 1] { times[i] = times[i - 1] }
-        } else {
-            times = items.indices.map { items.count == 1 ? 0 : CGFloat($0) / CGFloat(items.count - 1) }
+        LoomParticles.keyframes(v) { ref in
+            let color = theme.color(ref, default: "white")
+            guard let c = color.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, c.count >= 4 else { return (1, 1, 1, Double(color.alpha)) }
+            return (Double(c[0]), Double(c[1]), Double(c[2]), Double(c[3]))
         }
-        var frames: [LoomParticleColorKeyframe] = zip(items, times).map { item, time in
-            let color = theme.color(ColorRef(item), default: "white")
-            let rgb = color.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components ?? [1, 1, 1, color.alpha]
-            let c = rgb.count >= 4 ? rgb : [1, 1, 1, color.alpha]
-            return LoomParticleColorKeyframe(time: time, red: c[0], green: c[1], blue: c[2], alpha: c[3])
-        }
-        for i in frames.indices where frames[i].alpha == 0 {
-            let neighbours = frames.indices.filter { frames[$0].alpha > 0 }.sorted { abs($0 - i) < abs($1 - i) }
-            guard let near = neighbours.first else { continue }
-            frames[i].red = frames[near].red
-            frames[i].green = frames[near].green
-            frames[i].blue = frames[near].blue
-        }
-        return frames
     }
 
     static func behavior() -> NSObject? { SpoilerDust.behavior("valueOverLife") }
@@ -499,7 +458,7 @@ enum LoomParticleColors {
             if emitter.value(forKey: behaviorsKey) != nil { emitter.setValue(nil, forKey: behaviorsKey) }
             return true
         }
-        let locations = frames.map { Double($0.time) }
+        let locations = frames.map(\.time)
         var behaviors: [NSObject] = []
         for channel in channels {
             guard let b = behavior() else {
@@ -507,7 +466,7 @@ enum LoomParticleColors {
                 return false
             }
             b.setValue(channel.keyPath, forKey: "keyPath")
-            b.setValue(frames.map { Double(channel.value($0)) }, forKey: "values")
+            b.setValue(frames.map { channel.value($0) }, forKey: "values")
             b.setValue(locations, forKey: "locations")
             behaviors.append(b)
         }
@@ -521,7 +480,7 @@ enum LoomParticleColors {
     }
 
     private static func reset(_ c: CAEmitterCell, to frame: LoomParticleColorKeyframe) {
-        c.color = CGColor(colorSpace: LoomRasterSpace.sRGB, components: [frame.red, frame.green, frame.blue, frame.alpha])
+        c.color = CGColor(colorSpace: LoomRasterSpace.sRGB, components: [frame.red, frame.green, frame.blue, frame.alpha].map { CGFloat($0) })
         c.redRange = 0
         c.greenRange = 0
         c.blueRange = 0
@@ -533,16 +492,14 @@ enum LoomParticleColors {
     }
 
     static func approximate(_ frames: [LoomParticleColorKeyframe], on cells: [CAEmitterCell]) {
-        guard let last = frames.last, let peak = frames.indices.max(by: { frames[$0].alpha < frames[$1].alpha }) else { return }
-        let first = peak < frames.count - 1 ? frames[peak] : frames[0]
         for c in cells {
-            reset(c, to: first)
-            let span = Float(max(last.time - first.time, 0)) * max(c.lifetime, 0.01)
-            guard span > 0 else { continue }
-            c.redSpeed = Float(last.red - first.red) / span
-            c.greenSpeed = Float(last.green - first.green) / span
-            c.blueSpeed = Float(last.blue - first.blue) / span
-            c.alphaSpeed = Float(last.alpha - first.alpha) / span
+            guard let fade = LoomParticles.fade(frames, lifetime: Double(c.lifetime)) else { return }
+            reset(c, to: fade.start)
+            guard let speed = fade.speed else { continue }
+            c.redSpeed = Float(speed.red)
+            c.greenSpeed = Float(speed.green)
+            c.blueSpeed = Float(speed.blue)
+            c.alphaSpeed = Float(speed.alpha)
         }
     }
 }

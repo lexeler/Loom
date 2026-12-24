@@ -8,12 +8,6 @@ enum LoomSurfaceValues {
         return nil
     }
 
-    static func unplaced(_ v: Value) -> Value {
-        guard case var .record(r) = v else { return v }
-        for placement in ["playing", "x", "y", "width", "height"] { r[placement] = nil }
-        return .record(r)
-    }
-
     static func number(_ v: Value, _ names: String..., default d: CGFloat) -> CGFloat {
         guard case let .record(r) = v else { return d }
         for n in names { if let x = r[n]?.asCoordinate { return x } }

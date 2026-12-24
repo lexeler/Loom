@@ -183,10 +183,73 @@ final class GlassTests: XCTestCase {
         _ = try screen(page(box(100, 80)))
         XCTAssertTrue(programs.isEmpty)
         GlassSetting.requested = .gpui
-        _ = try screen(page(box(100, 80, 60, 40, ".glass().rotation(20)")))
+        for turned in ["rotation(20)", "scale(x: 1.5, y: 1)", "scale(x: -1, y: 1)"] {
+            XCTAssertEqual(try screen(page(box(100, 80, 60, 40, ".glass().\(turned)"))).painter.flatPanels, 1, turned)
+        }
         XCTAssertTrue(programs.isEmpty)
         _ = try screen(page(box(900, 900)))
         XCTAssertTrue(programs.isEmpty)
+    }
+
+    private func centered(_ glass: String, _ modifiers: String = "") -> String {
+        "ZStack { ZStack { \(glass) }.frame(width: 200, height: 160)\(modifiers) }.frame(width: 400, height: 300)"
+    }
+
+    private func assertGrown(_ area: CGRect, _ rest: CGRect, by zoom: CGFloat, _ message: String, line: UInt = #line) {
+        XCTAssertEqual(area.width, rest.width * zoom, accuracy: 6, message, line: line)
+        XCTAssertEqual(area.height, rest.height * zoom, accuracy: 6, message, line: line)
+        XCTAssertEqual(area.midX, 200, accuracy: 3, message, line: line)
+        XCTAssertEqual(area.midY, 150, accuracy: 3, message, line: line)
+    }
+
+    func testGlassGrowsWithEveryScaleAboveIt() throws {
+        let glass = "ZStack {}.frame(width: 80, height: 40).glass(radius: 10)", star = "Rect(\"M30 0 L60 60 L0 60 Z\").frame(width: 60, height: 60).glass()"
+        for content in [glass, star, "ZStack { \(glass) }.frame(width: 100, height: 60).glassGroup(spacing: 4)", "ZStack { \(glass) }.frame(width: 100, height: 60).glassGroup()"] {
+            _ = try screen(centered(content))
+            let rest = bounds(programs.last!)
+            for (inner, outer) in [(1, 0.5), (1, 1.4), (1.5, 0.8)] as [(CGFloat, CGFloat)] {
+                programs = []
+                let screen = try screen(centered("ZStack { \(content) }.frame(width: 120, height: 80).scale(\(inner))", ".scale(\(outer))"))
+                XCTAssertEqual([programs.count, screen.painter.flatPanels], [1, 0], "\(content) \(inner) \(outer)")
+                assertGrown(bounds(programs[0]), rest, by: inner * outer, "\(content) \(inner) \(outer)")
+            }
+        }
+    }
+
+    func testGlassIsDrawnFromTheFirstToTheLastFrameOfAScale() throws {
+        let glass = "ZStack {}.frame(width: 80, height: 40).glass(radius: 10)"
+        _ = try screen(centered(glass))
+        let still = try XCTUnwrap(programs.last), rest = bounds(still)
+        let screen = try screen("state run = 0\n" + centered(glass, ".keyframes(scale: [0.5, 1.4, 1], times: [0, 0.5, 1], duration: 1, curve: \"linear\", restart: run)"))
+        _ = paint(screen, at: 1)
+        screen.runtime.set("run", .int(1))
+        _ = paint(screen, at: 2)
+        for (moment, zoom) in [(2, 0.5), (2.25, 0.95), (2.5, 1.4), (2.75, 1.2)] as [(Double, CGFloat)] {
+            let areas = paint(screen, at: moment)
+            XCTAssertEqual([areas.count, screen.painter.flatPanels], [1, 0], "\(moment)")
+            assertGrown(try XCTUnwrap(areas.first), rest, by: zoom, "\(moment)")
+        }
+        _ = paint(screen, at: 4)
+        XCTAssertEqual(programs, [still])
+        XCTAssertNil(screen.painter.wake)
+    }
+
+    func testGlassControlsKeepTheirLookInAScaledView() throws {
+        let segments = #"Segments(titles: ["One", "Two"], selected: 0, glassSize: "xl").frame(width: 160, height: 40)"#
+        _ = try screen(centered(segments))
+        let rest = bounds(programs.last!)
+        programs = []
+        let scaled = try screen(centered(segments, ".scale(1.5)"))
+        XCTAssertEqual([programs.count, scaled.painter.segmented.count], [1, 1])
+        assertGrown(bounds(programs[0]), rest, by: 1.5, segments)
+
+        let toggle = "state on = false\n" + centered("Toggle(isOn: $on).frame(width: 44, height: 24)", ".scale(1.5)")
+        programs = []
+        let held = try screen(toggle)
+        XCTAssertTrue(programs.isEmpty)
+        held.down(CGPoint(x: 185, y: 150), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(paint(held, at: 0.5).count, 1)
+        XCTAssertGreaterThan(bounds(programs[0]).height, 24 * 1.5)
     }
 
     func testARendererWithoutEffectsOrARefusedProgramDrawsTheFlatPanel() throws {

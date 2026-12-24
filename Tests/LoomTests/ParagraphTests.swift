@@ -233,6 +233,44 @@ final class ParagraphTests: XCTestCase {
         }
     }
 
+    func testALineIsAsWideAsItsGlyphs() {
+        func check(_ line: LoomClusterLine, _ note: String) {
+            let fonts = line.glyphs.map(\.style.font), end = line.glyphs.last.map { $0.x + $0.advance } ?? 0
+            let trailing = line.clusters.reversed().prefix { $0.isWhitespace }.reduce(0) { $0 + $1.advance }
+            XCTAssertEqual(line.metrics, LoomLineMetrics(width: end - (line.glyphs.first?.x ?? 0), trailingWhitespace: trailing, ascent: fonts.map(\.ascender).max() ?? 0,
+                                                         descent: fonts.map { -$0.descender }.max() ?? 0, leading: fonts.map(\.leading).max() ?? 0), note)
+            XCTAssertEqual(line.containsRightToLeft, line.glyphs.contains(where: \.isRightToLeft), note)
+        }
+        let texts = ["", "plain words, 12 apples ", "\u{05D0}\u{05D1} \u{05D2}.  ", "\u{05D0}\u{05D1} plain words here", "\u{05D0} 12 \u{05D1}, 3.5 ", "abc \u{05D0}\u{05D1} 12 \u{05D2} xyz",
+                     "\tone\ttwo \t ", "\u{05D0}\t\u{05D1} \t", "one\n\u{05D0}\u{05D1}\n12"]
+        let styles = [LoomClusterStyle(font: small, kern: 0.1), LoomClusterStyle(font: font, kern: 1.0 / 3), LoomClusterStyle(font: small)]
+        for text in texts {
+            let content = LoomClusterText(styles.map { .init(text, style: $0) }, shaper: shaper), breaker = content.breaker()
+            for width in [5, 35, 72, 1000] as [CGFloat] {
+                var start = 0
+                while start < content.length {
+                    let count = breaker.count(at: start, width: width)
+                    check(breaker.line(at: start, count: count), "\(text) \(start) \(width)")
+                    for truncation in [.end, .middle, .start] as [LoomTextTruncation] {
+                        let line = breaker.lastLine(at: start, count: count, width: width, truncation: truncation) { self.content("\u{2026}").breaker().rest(at: 0) }
+                        check(line.line, "\(text) \(start) \(width) \(truncation)")
+                    }
+                    start += count
+                }
+            }
+        }
+    }
+
+    func testOnlyALineOfMixedDirectionsIsOrderedToMeasureIt() {
+        for (text, ordered) in [("plain words, 12 ", false), ("\u{05D0}\u{05D1} \u{05D2}. ", false), ("one \u{05D0}", true), ("\u{05D0} 12", true), ("\u{05D0} one", true)] {
+            let line = content(text).breaker().rest(at: 0), isRightToLeft = LoomClusterLine.isRightToLeft(line.clusters)
+            let measure = LoomClusterLine.Measure(line.clusters[...], styles: [LoomClusterStyle(font: font)], isRightToLeft: isRightToLeft)
+            XCTAssertEqual(measure.levels.count, ordered ? text.utf16.count : 0, text)
+            XCTAssertEqual(measure.order.count, ordered ? text.utf16.count : 0, text)
+            XCTAssertEqual(measure.metrics, line.metrics, text)
+        }
+    }
+
     func testRunsAreShapedWithTheirOwnText() {
         var struck = LoomClusterStyle(font: font), picture = LoomClusterStyle(font: font), bold = LoomClusterStyle(font: small)
         struck.strikethrough = true

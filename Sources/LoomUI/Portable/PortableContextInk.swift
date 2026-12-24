@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE && !canImport(CoreText)
+#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomGeometry

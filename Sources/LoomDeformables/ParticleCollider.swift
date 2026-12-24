@@ -213,8 +213,12 @@ public struct ParticleSensorTracker {
     public mutating func track(_ body: ParticleBody, sensors: [ParticleSensor], report: (String, Bool) -> Void) {
         guard !sensors.isEmpty || !touched.isEmpty else { return }
         var next: [Int32: String] = [:]
-        for sensor in sensors where next[sensor.key] == nil {
-            guard body.category & sensor.shape.mask != 0 && body.mask & sensor.shape.category != 0 else { continue }
+        let bounds = body.bounds
+        let lower = SIMD4(bounds.lower, 0), upper = SIMD4(bounds.upper, 0)
+        for sensor in sensors {
+            guard body.category & sensor.shape.mask != 0 && body.mask & sensor.shape.category != 0,
+                  !ParticleReach(sensor.shape, radius: body.radius).isPassed(lower, from: upper, moveSquared: 0),
+                  next[sensor.key] == nil else { continue }
             let area = ParticleObstacles([sensor.shape], radius: body.radius)
             let overlap = body.positions.contains { area.project($0, previous: $0) != $0 }
             if overlap {

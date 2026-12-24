@@ -243,6 +243,17 @@ public final class P2World {
         var stack = [Int32](repeating: 0, count: 256)
     }
 
+    struct Buffers {
+        let states: P2Buffer<P2BodyState>
+        let sims: P2Buffer<P2BodySim>
+        let shapes: P2Buffer<P2ShapeData>
+        let polygons: [P2Poly]
+        let staticTree: P2Tree
+        let dynamicTree: P2Tree
+    }
+
+    var buffers: Buffers { Buffers(states: states, sims: sims, shapes: shapes, polygons: polygons, staticTree: staticTree, dynamicTree: dynamicTree) }
+
     private let broadPhase = (0..<p2Workers.maxWorkers).map { _ in BroadPhaseScratch() }
     var joints = P2Buffer<P2Joint>(capacity: 16)
     var freeJoints = P2Buffer<Int32>(capacity: 4)
@@ -821,16 +832,18 @@ public final class P2World {
         }
     }
 
-    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32) -> Bool {
-        let sa = shapes[a], sb = shapes[b]
+    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32) -> Bool { shouldCollide(a, b, shapes, sims) }
+
+    @inline(__always) private func shouldCollide(_ a: Int32, _ b: Int32, _ sh: P2Buffer<P2ShapeData>, _ sm: P2Buffer<P2BodySim>) -> Bool {
+        let sa = sh[a], sb = sh[b]
         if sa.body == sb.body { return false }
         if sa.category & sb.mask == 0 || sb.category & sa.mask == 0 { return false }
-        let ta = sims[sa.body].type, tb = sims[sb.body].type
+        let ta = sm[sa.body].type, tb = sm[sb.body].type
         if sa.flags & ShapeFlags.sensor != 0 && sb.flags & ShapeFlags.sensor != 0 { return false }
         if ta != .dynamic && tb != .dynamic {
             guard (sa.flags | sb.flags) & ShapeFlags.sensor != 0, ta == .kinematic || tb == .kinematic else { return false }
         }
-        var j = sims[sa.body].firstJoint
+        var j = sm[sa.body].firstJoint
         while j != -1 {
             let jt = joints[j]
             if !jt.collideConnected && ((jt.bodyA == sa.body && jt.bodyB == sb.body) || (jt.bodyB == sa.body && jt.bodyA == sb.body)) { return false }
@@ -1205,28 +1218,32 @@ public final class P2World {
         } else {
             run(0, count)
         }
+        var fast = self.fast
         fast.removeAll()
+        let world = buffers
         for k in 0..<count {
             let result = results[k]
             if result == 2 {
                 fast.append(awakeList[k])
             } else if result == 1 {
-                updateBodyAABBs(awakeList[k], dt: dt)
+                updateBodyAABBs(awakeList[k], world, dt: dt)
             }
         }
+        self.fast = fast
     }
 
-    @inline(__always) func updateBodyAABBs(_ body: Int32, dt: Float = 0) {
-        let xf = sims[body].transform
-        let d = 2 * dt * states[body].v
-        var s = sims[body].firstShape
+    @inline(__always) func updateBodyAABBs(_ body: Int32, _ world: Buffers, dt: Float = 0) {
+        let xf = world.sims[body].transform
+        let d = 2 * dt * world.states[Int(body)].v
+        let shapes = world.shapes
+        var s = world.sims[body].firstShape
         while s != -1 {
-            let box = shapeAABB(s, xf)
+            let box = Self.shapeAABB(shapes[s], xf, world.polygons, Int(s))
             if !shapes[s].fat.contains(box) {
                 var fat = box.inflated(p2AABBMargin)
                 fat.lower += vmin(d, .zero)
                 fat.upper += vmax(d, .zero)
-                shapes[s].fat = fat
+                shapes[Int(s)].fat = fat
                 dynamicTree.enlarge(shapes[s].proxy, fat)
                 markMoved(s)
             }
@@ -1234,43 +1251,44 @@ public final class P2World {
         }
     }
 
-    func sweep(_ body: Int32, stack: inout [Int32]) -> Float {
-        let isBullet = states[body].flags & BodyFlags.bullet != 0
-        let s0 = sims[body]
+    func sweep(_ body: Int32, _ world: Buffers, stack: inout [Int32]) -> Float {
+        let st = world.states, sm = world.sims, sh = world.shapes, polygons = world.polygons
+        let isBullet = st[Int(body)].flags & BodyFlags.bullet != 0
+        let s0 = sm[body]
         let xf1 = P2Transform(p: s0.c0 - rotate(s0.q0, s0.localCenter), q: s0.q0)
         let xf2 = s0.transform
         var box: P2AABB?
         var s = s0.firstShape
         while s != -1 {
-            if shapes[s].flags & ShapeFlags.sensor == 0 {
-                let b = shapeAABB(s, xf1).union(shapeAABB(s, xf2))
+            if sh[s].flags & ShapeFlags.sensor == 0 {
+                let b = Self.shapeAABB(sh[s], xf1, polygons, Int(s)).union(Self.shapeAABB(sh[s], xf2, polygons, Int(s)))
                 box = box.map { $0.union(b) } ?? b
             }
-            s = shapes[s].next
+            s = sh[s].next
         }
         guard let sweepBox = box else { return 1 }
         var tMin: Float = 1
         @inline(__always) func visit(_ other: Int32) {
-            let ob = shapes[other].body
-            if ob == body || shapes[other].flags & ShapeFlags.sensor != 0 { return }
-            if sims[ob].type == .dynamic && (states[ob].flags & BodyFlags.bullet != 0) { return }
-            let oxf = sims[ob].transform
+            let ob = sh[other].body
+            if ob == body || sh[other].flags & ShapeFlags.sensor != 0 { return }
+            if sm[ob].type == .dynamic && (st[Int(ob)].flags & BodyFlags.bullet != 0) { return }
+            let oxf = sm[ob].transform
             var s = s0.firstShape
             while s != -1 {
-                if shapes[s].flags & ShapeFlags.sensor == 0 && shouldCollide(s, other) {
-                    if shapes[other].flags & ShapeFlags.oneWay != 0,
-                       xf2.p.y < xf1.p.y || shapeAABB(s, xf1).upper.y > shapeAABB(other, oxf).lower.y + 2 * p2LinearSlop {
-                        s = shapes[s].next
+                if sh[s].flags & ShapeFlags.sensor == 0 && shouldCollide(s, other, sh, sm) {
+                    if sh[other].flags & ShapeFlags.oneWay != 0,
+                       xf2.p.y < xf1.p.y || Self.shapeAABB(sh[s], xf1, polygons, Int(s)).upper.y > Self.shapeAABB(sh[other], oxf, polygons, Int(other)).lower.y + 2 * p2LinearSlop {
+                        s = sh[s].next
                         continue
                     }
-                    let t = timeOfImpact(s, s0, other, oxf, tMax: tMin)
+                    let t = Self.timeOfImpact(sh[s], polygons[Int(s)].v, s0, sh[other], polygons[Int(other)].v.transformed(oxf), tMax: tMin)
                     if t < tMin { tMin = t }
                 }
-                s = shapes[s].next
+                s = sh[s].next
             }
         }
-        staticTree.visit(sweepBox, stack: &stack) { visit($0) }
-        if isBullet { dynamicTree.visit(sweepBox, stack: &stack) { visit($0) } }
+        world.staticTree.visit(sweepBox, stack: &stack) { visit($0) }
+        if isBullet { world.dynamicTree.visit(sweepBox, stack: &stack) { visit($0) } }
         return tMin
     }
 
@@ -1279,38 +1297,39 @@ public final class P2World {
         sweepResults.resize(count, 0)
         let results = sweepResults
         let list = fast
+        let world = buffers
         let workers = count >= 64 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
         if workers > 1 {
             p2Workers.run(workers: workers) { worker, sync in
                 let r = StageRunner(sync: sync, worker: worker, workers: workers)
                 r.distribute(count, block: 16) { lo, hi in
-                    for k in lo..<hi { results[k] = self.sweep(list[k], stack: &self.broadPhase[worker].stack) }
+                    for k in lo..<hi { results[k] = self.sweep(list[k], world, stack: &self.broadPhase[worker].stack) }
                 }
             }
         } else {
-            for k in 0..<count { results[k] = sweep(list[k], stack: &broadPhase[0].stack) }
+            let scratch = broadPhase[0]
+            for k in 0..<count { results[k] = sweep(list[k], world, stack: &scratch.stack) }
         }
         for k in 0..<count {
             let body = list[k]
             let tMin = results[k]
             if tMin < 1 {
-                let s0 = sims[body]
-                sims[body].q = nlerpRotation(s0.q0, s0.q, tMin)
-                sims[body].c = s0.c0 + (s0.c - s0.c0) * tMin
+                let s0 = world.sims[body]
+                world.sims[Int(body)].q = nlerpRotation(s0.q0, s0.q, tMin)
+                world.sims[Int(body)].c = s0.c0 + (s0.c - s0.c0) * tMin
             }
-            updateBodyAABBs(body)
+            updateBodyAABBs(body, world)
         }
     }
 
-    func timeOfImpact(_ s: Int32, _ sim: P2BodySim, _ other: Int32, _ oxf: P2Transform, tMax: Float) -> Float {
-        let rA = shapes[s].radius, rB = shapes[other].radius
+    private static func timeOfImpact(_ shape: P2ShapeData, _ v: P2Vertices, _ sim: P2BodySim, _ other: P2ShapeData, _ obstacle: P2Vertices, tMax: Float) -> Float {
+        let rA = shape.radius, rB = other.radius
         let target = max(p2LinearSlop, 0)
         let tolerance = 0.25 * p2LinearSlop
         let dAngle = abs(relativeAngle(sim.q, sim.q0))
         let dCenter = length(sim.c - sim.c0)
         var extent: Float = 0
-        let v = polygons[Int(s)].v
-        for i in 0..<Int(shapes[s].count) { extent = max(extent, length(v[i] - sim.localCenter)) }
+        for i in 0..<Int(shape.count) { extent = max(extent, length(v[i] - sim.localCenter)) }
         let bound = dCenter + dAngle * (extent + rA)
         guard bound > 1e-9 else { return 1 }
         var t: Float = 0
@@ -1318,7 +1337,7 @@ public final class P2World {
             let q = nlerpRotation(sim.q0, sim.q, t)
             let c = sim.c0 + (sim.c - sim.c0) * t
             let xf = P2Transform(p: c - rotate(q, sim.localCenter), q: q)
-            let d = shapeDistance(s, xf, other, oxf).distance - rA - rB
+            let d = P2Distance.distance(v.transformed(xf), Int(shape.count), obstacle, Int(other.count)).distance - rA - rB
             if d <= target + tolerance {
                 if iter == 0 { return 1 }
                 return t
@@ -1441,9 +1460,11 @@ public final class P2World {
     public func rayCastClosest(from p1: V2, to p2: V2, mask: UInt32 = 0xFFFF_FFFF) -> P2RayHit? {
         guard p2Valid(p1), p2Valid(p2) else { return nil }
         var best: P2RayHit?
-        let visit: (Int32, Float) -> Float = { s, maxF in
-            guard self.shapes[s].flags & ShapeFlags.sensor == 0, self.shapes[s].category & mask != 0 else { return -1 }
-            guard let hit = self.rayCastShape(s, p1, p2, maxF) else { return -1 }
+        let shapes = self.shapes, sims = self.sims, polygons = self.polygons
+        @inline(__always) func visit(_ s: Int32, _ maxF: Float) -> Float {
+            let shape = shapes[s]
+            guard shape.flags & ShapeFlags.sensor == 0, shape.category & mask != 0 else { return -1 }
+            guard let hit = Self.rayCastShape(s, shape, sims[shape.body].transform, polygons[Int(s)], p1, p2, maxF) else { return -1 }
             best = hit
             return hit.fraction
         }
@@ -1454,12 +1475,10 @@ public final class P2World {
         return best
     }
 
-    func rayCastShape(_ s: Int32, _ p1: V2, _ p2: V2, _ maxF: Float) -> P2RayHit? {
-        let sh = shapes[s]
-        let xf = sims[sh.body].transform
+    private static func rayCastShape(_ s: Int32, _ sh: P2ShapeData, _ xf: P2Transform, _ poly: P2Poly, _ p1: V2, _ p2: V2, _ maxF: Float) -> P2RayHit? {
         let a = xf.invApply(p1), b = xf.invApply(p2)
         let d = b - a
-        let v = polygons[Int(s)].v, nrm = polygons[Int(s)].n
+        let v = poly.v, nrm = poly.n
         let r = sh.radius
         if sh.count > 1 && r > 0 {
             let c = Int(sh.count)

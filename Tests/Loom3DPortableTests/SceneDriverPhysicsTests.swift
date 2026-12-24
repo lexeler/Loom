@@ -56,6 +56,21 @@ final class SceneDriverPhysicsTests: XCTestCase {
         withExtendedLifetime(runtime) {}
     }
 
+    func testABodyFallsInALinearScene() throws {
+        let driver = SceneDriver3D(trust: .app)
+        let runtime = try attach(drop.replacingOccurrences(of: "shadows: false", with: "shadows: false, linear: true"), to: driver)
+        let ball = try XCTUnwrap(driver.scene.node("ball"))
+        XCTAssertTrue(driver.draw(width: 96, height: 96))
+        let first = driver.pixels
+        for _ in 0..<30 { driver.advance(1.0 / 60) }
+        XCTAssertLessThan(ball.worldPosition.y, 3.5)
+        XCTAssertTrue(driver.draw(width: 96, height: 96))
+        XCTAssertNotEqual(driver.pixels, first)
+        for _ in 0..<270 { driver.advance(1.0 / 60) }
+        XCTAssertFalse(driver.wantsClock)
+        withExtendedLifetime(runtime) {}
+    }
+
     func testInvalidCommandsDoNotWakeASleepingBody() throws {
         let driver = SceneDriver3D(trust: .app)
         let runtime = try attach(drop, to: driver)

@@ -1192,7 +1192,7 @@ public final class P3World {
         switch (sa.kind, sb.kind) {
         case (_, .heightfield):
             guard let patch = heightfieldPatch(sb.poly) else { return P3LocalManifold() }
-            return heightfieldManifold(a, patch, xf, xfB.invMul(xfA), rows, &scratch)
+            return heightfieldManifold(sa, sa.kind == .poly ? polys[sa.poly] : nil, patch, xf, xfB.invMul(xfA), rows, &scratch)
         case (.sphere, .sphere):
             return P3Collide.spheres(sa.radius, xf.p, sb.radius)
         case (.sphere, .capsule):

@@ -5,7 +5,7 @@ import LoomCoreAnimation
 enum LoomFrameCommit {
     static var transaction = LoomAnimationTransaction()
     private static var scheduler = LoomFrameCommitScheduler()
-    private static var retiredLayers: [AnyObject] = []
+    private static var retired = LoomRetirement<AnyObject>()
     static var shaderContentsChanged: (() -> Void)?
 
     static var defers: Bool { scheduler.defers }
@@ -27,6 +27,8 @@ enum LoomFrameCommit {
         let result = scheduler.endFrames()
         if result.releaseRetired {
             LoomRetiredContents.releaseLater()
+            let held = retired.takeAll()
+            if !held.isEmpty { DispatchQueue.main.async { withExtendedLifetime(held) {} } }
             let now = LoomHostClock.now
             if hasPending || result.timedWork.contains(where: { $0.due <= now }), LoomFrameClock.requestFrame() {
                 scheduler.restore(result.timedWork)
@@ -57,13 +59,13 @@ enum LoomFrameCommit {
 
     static func retire(_ layer: AnyObject) {
         guard defers else { return }
-        if retiredLayers.isEmpty {
-            _ = scheduler.deferWork {
-                var releasing: [AnyObject] = []
-                swap(&releasing, &retiredLayers)
-            }
-        }
-        retiredLayers.append(layer)
+        retired.retire(layer)
+    }
+
+    static func releaseRetired() {
+        let now = LoomHostClock.now
+        let outlived = transaction.targetTime.map { retired.turn(to: $0, now: now) } ?? retired.turnIfStalled(now: now)
+        withExtendedLifetime(outlived) {}
     }
 
     static func deferWork(requestsFrame: Bool = true, _ work: @escaping () -> Void) -> Bool {
@@ -99,6 +101,7 @@ enum LoomFrameCommit {
         case let .topLevel(shouldBracket):
             LoomRetiredContents.release()
             LoomLayerTransaction.joinRunLoopCommit()
+            releaseRetired()
             guard shouldBracket else {
                 step()
                 return

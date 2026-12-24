@@ -24,9 +24,29 @@ final class CornerTests: XCTestCase {
             "Text(\"🙂\").font(50).offset(x: -24)", "Text(\"M\").font(40).weight(.bold).offset(x: -28)",
             "Circle().fill(\"#2060c0\").frame(width: 20, height: 20).shadow(color: \"#000000\", radius: 14, x: 30, y: 10, opacity: 1)",
         ]
-        for content in contents {
+        for content in contents + [Self.glass] {
             XCTAssertNotEqual(try shot(clipped(content, 20)), try shot(clipped(content, 0)), content)
         }
+    }
+
+    private static let glass = "ZStack {}.frame(width: 80, height: 40).glass(radius: 0, tint: \"#c03020\")"
+
+    func testAGlassGroupIsCutByItsOwnRoundedClip() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        let below = "Rect().fill(\"#ffffff\").frame(width: 120, height: 80)"
+        func group(_ radius: Int) -> String { "\(below) ZStack { \(Self.glass) }.frame(width: 80, height: 40).cornerRadius(\(radius)).clip().glassGroup(spacing: 4)" }
+        XCTAssertNotEqual(try shot(group(20)), try shot(group(0)))
+        XCTAssertEqual(try shot(group(20)), try shot("\(below) \(clipped(Self.glass, 20))"))
+    }
+
+    func testAScaledViewCutsItsGlassWhereItsCornersAreDrawn() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        func scaled(_ radius: Int, _ cover: String = "") -> String {
+            "Rect().fill(\"#ffffff\").frame(width: 120, height: 80) ZStack { \(Self.glass) }.frame(width: 80, height: 40).cornerRadius(\(radius)).clip().scale(0.75) \(cover)"
+        }
+        let corner = "Rect().fill(\"#ffffff\").frame(width: 4, height: 4).offset(x: -28, y: -13)"
+        XCTAssertEqual(try shot(scaled(20)), try shot(scaled(20, corner)))
+        XCTAssertNotEqual(try shot(scaled(0)), try shot(scaled(0, corner)))
     }
 
     func testContentAwayFromTheCornersIsDrawnAsBefore() throws {

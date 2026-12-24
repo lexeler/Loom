@@ -161,6 +161,15 @@ extension LoomTypesetter {
             self.offset = offset
         }
 
+        public init(_ text: NSAttributedString, offset: Double = 0) {
+            self.init(CTTypesetterCreateWithAttributedString(text), length: text.length, offset: offset)
+        }
+
+        public func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType,
+                                     token: () -> CTLine) -> CTLine? {
+            LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: token)
+        }
+
         public func suggestedCount(at start: Int, width: CGFloat) -> Int {
             CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
         }
@@ -254,6 +263,28 @@ extension LoomTypesetter {
 
     public static func line(_ text: NSAttributedString) -> CTLine { CTLineCreateWithAttributedString(text) }
 
+    private static let spacerLock = NSLock()
+    private static var spacers: [LoomTextSpacer] = []
+    private static var spacerIndices: [LoomTextSpacer: Int] = [:]
+
+    private static func spacer(at index: Int) -> LoomTextSpacer { spacerLock.withLock { spacers[index - 1] } }
+
+    package static let spacerKey = NSAttributedString.Key(kCTRunDelegateAttributeName as String)
+
+    package static func field(_ spacer: LoomTextSpacer) -> Any? {
+        let index = spacerLock.withLock { () -> Int in
+            if let index = spacerIndices[spacer] { return index }
+            spacers.append(spacer)
+            spacerIndices[spacer] = spacers.count
+            return spacers.count
+        }
+        var callbacks = CTRunDelegateCallbacks(version: kCTRunDelegateVersion1, dealloc: { _ in },
+                                               getAscent: { LoomTypesetter.spacer(at: Int(bitPattern: $0)).ascent },
+                                               getDescent: { LoomTypesetter.spacer(at: Int(bitPattern: $0)).descent },
+                                               getWidth: { LoomTypesetter.spacer(at: Int(bitPattern: $0)).width })
+        return CTRunDelegateCreate(&callbacks, .init(bitPattern: index))
+    }
+
     public static func containerSize(_ text: NSAttributedString, width: CGFloat) -> CGSize {
         containerSize(text, in: NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude)))
     }
@@ -281,6 +312,10 @@ extension LoomTypesetter {
         guard lineWidth(original) >= maxWidth else { return (original, false) }
         let ellipsis = token()
         return (CTLineCreateTruncatedLine(original, Double(maxWidth - reserve), truncation, ellipsis) ?? unfitted?(ellipsis) ?? ellipsis, true)
+    }
+
+    package static func truncated(_ line: CTLine, width: CGFloat, truncation: CTLineTruncationType, token: CTLine) -> CTLine? {
+        CTLineCreateTruncatedLine(line, Double(width), truncation, token)
     }
 
     public static func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType,

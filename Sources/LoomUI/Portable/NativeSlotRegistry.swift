@@ -78,6 +78,8 @@ public final class LoomNativeSlotRegistry {
         return slots[id] === slot && slot.host === control.mountHost
     }
 
+    public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
+
     public func unmount(_ element: Element) {
         if let slot = slots.removeValue(forKey: ObjectIdentifier(element)) { detach(slot) }
     }

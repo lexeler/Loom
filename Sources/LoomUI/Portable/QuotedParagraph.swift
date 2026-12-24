@@ -1,4 +1,3 @@
-#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 
@@ -64,4 +63,3 @@ extension LoomCoreTextBackend {
         return QuotedParagraph(label: Label(input: text), quotes: quotes, emojis: attributed.emojis, links: attributed.links)
     }
 }
-#endif

@@ -117,13 +117,13 @@ extension SVGBuilder {
         useDepth += 1
         defer { expanding.remove(id); useDepth -= 1; viewport = outer }
         let size = CGSize(width: width, height: height)
-        let box = Self.numbers(p["viewBox"] ?? "")
+        let box = Self.numbers(p[.viewBox] ?? "")
         var fit = CGAffineTransform.identity
         viewport = size
         if box.count == 4 {
             guard box[2] > 0, box[3] > 0 else { return nil }
             let bounds = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
-            let (align, slice) = Self.aspect(p["preserveAspectRatio"])
+            let (align, slice) = Self.aspect(p[.preserveAspectRatio])
             fit = Self.fit(viewBox: bounds, into: size, align: align, slice: slice)
             guard [fit.a, fit.d, fit.tx, fit.ty].allSatisfy({ abs($0) < 1e7 }) else { throw SVGError(message: "bad marker viewBox") }
             viewport = bounds.size
@@ -139,7 +139,7 @@ extension SVGBuilder {
         for child in target.children { try element(child, style: style, pending: fit) }
         closeGroup(index)
         guard index < c.nodes.count else { return nil }
-        if p["overflow"] != "visible" {
+        if p[.overflow] != "visible" {
             let key = PaintKey(element: id, width: size.width, height: size.height)
             if clipIndex[key] == nil { clipIndex[key] = try rectangleClip(CGRect(origin: .zero, size: size)) }
             c.nodes[index].clip = clipIndex[key] ?? -1

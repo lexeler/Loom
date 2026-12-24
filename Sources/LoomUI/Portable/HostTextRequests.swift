@@ -1,4 +1,3 @@
-#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 
@@ -71,4 +70,3 @@ extension TextSystem {
                    lineLimit: lineLimit, truncation: truncation)
     }
 }
-#endif

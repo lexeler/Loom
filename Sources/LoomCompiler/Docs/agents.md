@@ -2,6 +2,8 @@
 
 You can read, write, test and show Loom screens and components with the Loom tools. A host can expose them to an in-app agent; the same tools run on the command line as `loomc tool <name> '<json>'`, and `loomc tools` prints their JSON schemas.
 
+On Linux and Windows the command line has only `loom_docs`, `loom_strings`, `loom_list_screens`, `loom_read_screen`, `loom_check` and `loom_graph`, and `--out` is macOS only.
+
 ## Tools
 
 | Tool | What it does |

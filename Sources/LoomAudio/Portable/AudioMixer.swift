@@ -23,6 +23,7 @@ public final class LoomAudioMixer: LoomAudioDriver {
     private var device: LoomAudioDevice?
     private let lock = NSLock()
     private var graphs: [LoomAudioMixerGraph] = []
+    private var mixed = LoomAudioBlock()
 
     init(offline: Bool) {
         self.offline = offline
@@ -69,8 +70,14 @@ public final class LoomAudioMixer: LoomAudioDriver {
         lock.lock()
         defer { lock.unlock() }
         for index in output.indices { output[index] = 0 }
-        for graph in graphs { graph.mix(into: &output) }
-        for index in output.indices { output[index] = min(1, max(-1, output[index])) }
+        let frames = output.count / 2
+        for start in stride(from: 0, to: frames, by: Self.blockFrames) {
+            let count = min(Self.blockFrames, frames - start)
+            mixed.clear(count)
+            var isSilent = true
+            for graph in graphs where graph.mix(into: &mixed, count) { isSilent = false }
+            if !isSilent { mixed.write(count, to: &output, at: start * 2) }
+        }
     }
 
     func add(_ graph: LoomAudioMixerGraph) {
@@ -85,6 +92,63 @@ public final class LoomAudioMixer: LoomAudioDriver {
         lock.lock()
         defer { lock.unlock() }
         return body()
+    }
+}
+
+struct LoomAudioBlock {
+    var left = [Float](repeating: 0, count: LoomAudioMixer.blockFrames)
+    var right = [Float](repeating: 0, count: LoomAudioMixer.blockFrames)
+
+    mutating func clear(_ count: Int) {
+        for index in 0..<count { left[index] = 0 }
+        for index in 0..<count { right[index] = 0 }
+    }
+
+    mutating func add(_ voice: LoomAudioBlock, _ count: Int, left leftGain: inout LoomAudioRamp, right rightGain: inout LoomAudioRamp) {
+        Self.add(voice.left, count, &leftGain, to: &left)
+        Self.add(voice.right, count, &rightGain, to: &right)
+    }
+
+    mutating func blend(_ count: Int, _ effects: LoomAudioBlock, _ effect: inout LoomAudioRamp, _ music: LoomAudioBlock, _ song: inout LoomAudioRamp,
+                        _ master: inout LoomAudioRamp) {
+        let ramping = min(count, max(master.framesLeft, effect.framesLeft, song.framesLeft))
+        var (effectNow, songNow, masterNow) = (effect, song, master)
+        for index in 0..<ramping {
+            let (effect, song, master) = (effectNow.next(), songNow.next(), masterNow.next())
+            left[index] = (effects.left[index] * effect + music.left[index] * song) * master
+            right[index] = (effects.right[index] * effect + music.right[index] * song) * master
+        }
+        (effect, song, master) = (effectNow, songNow, masterNow)
+        Self.blend(ramping..<count, effects.left, effect.current, music.left, song.current, master.current, into: &left)
+        Self.blend(ramping..<count, effects.right, effect.current, music.right, song.current, master.current, into: &right)
+    }
+
+    mutating func add(_ block: LoomAudioBlock, _ count: Int) {
+        for index in 0..<count { left[index] += block.left[index] }
+        for index in 0..<count { right[index] += block.right[index] }
+    }
+
+    private static func blend(_ range: Range<Int>, _ effects: [Float], _ effect: Float, _ music: [Float], _ song: Float, _ master: Float,
+                              into block: inout [Float]) {
+        for index in range { block[index] = (effects[index] * effect + music[index] * song) * master }
+    }
+
+    func write(_ count: Int, to output: inout [Float], at start: Int) {
+        var place = start
+        for index in 0..<count {
+            output[place] = min(1, max(-1, left[index]))
+            output[place &+ 1] = min(1, max(-1, right[index]))
+            place &+= 2
+        }
+    }
+
+    private static func add(_ voice: [Float], _ count: Int, _ gain: inout LoomAudioRamp, to block: inout [Float]) {
+        let ramping = min(count, gain.framesLeft)
+        var now = gain
+        for index in 0..<ramping { block[index] += voice[index] * now.next() }
+        gain = now
+        let level = gain.current
+        for index in ramping..<count { block[index] += voice[index] * level }
     }
 }
 
@@ -116,6 +180,13 @@ struct LoomAudioRamp {
         current = left == 0 ? target : current + step
         return current
     }
+
+    var framesLeft: Int { left }
+    var isFinite: Bool { current.isFinite && target.isFinite && step.isFinite }
+
+    mutating func skip(_ frames: Int) {
+        for _ in 0..<min(frames, left) { _ = next() }
+    }
 }
 
 final class LoomAudioMixerGraph: LoomAudioGraph {
@@ -127,8 +198,9 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
     private var maximumDistance: Float = 60
     private var rolloff: Float = 1
     private var listener = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
-    private var effectsBlock = [SIMD2<Float>](repeating: .zero, count: LoomAudioMixer.blockFrames)
-    private var musicBlock = [SIMD2<Float>](repeating: .zero, count: LoomAudioMixer.blockFrames)
+    private var effectsBlock = LoomAudioBlock()
+    private var musicBlock = LoomAudioBlock()
+    private var voice = LoomAudioBlock()
 
     init(_ mixer: LoomAudioMixer) {
         self.mixer = mixer
@@ -168,33 +240,27 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
         return player
     }
 
-    func mix(into output: inout [Float]) {
-        var (master, effects, music) = (master, effects, music)
-        defer { (self.master, self.effects, self.music) = (master, effects, music) }
-        let frames = output.count / 2
-        var start = 0
-        while start < frames {
-            let count = min(LoomAudioMixer.blockFrames, frames - start)
-            Self.clear(&effectsBlock, count)
-            Self.clear(&musicBlock, count)
-            for player in players {
-                if player.kind == .music {
-                    player.mix(into: &musicBlock, count: count, gains: SIMD2(1, 1))
-                } else {
-                    player.mix(into: &effectsBlock, count: count, gains: gains(for: player))
-                }
-            }
-            for index in 0..<count {
-                let frame = (effectsBlock[index] * effects.next() + musicBlock[index] * music.next()) * master.next()
-                output[(start + index) * 2] += frame.x
-                output[(start + index) * 2 + 1] += frame.y
-            }
-            start += count
+    func mix(into block: inout LoomAudioBlock, _ count: Int) -> Bool {
+        let hasEffects = mix(music: false, into: &effectsBlock, count)
+        let hasMusic = mix(music: true, into: &musicBlock, count)
+        guard hasEffects || hasMusic || !(master.isFinite && effects.isFinite && music.isFinite) else {
+            master.skip(count)
+            effects.skip(count)
+            music.skip(count)
+            return false
         }
+        voice.blend(count, effectsBlock, &effects, musicBlock, &music, &master)
+        block.add(voice, count)
+        return true
     }
 
-    private static func clear(_ block: inout [SIMD2<Float>], _ count: Int) {
-        for index in 0..<count { block[index] = .zero }
+    private func mix(music: Bool, into block: inout LoomAudioBlock, _ count: Int) -> Bool {
+        block.clear(count)
+        var used = false
+        for player in players where player.isAudible && (player.kind == .music) == music {
+            if player.mix(into: &block, count, voice: &voice, gains: music ? SIMD2(1, 1) : gains(for: player)) { used = true }
+        }
+        return used
     }
 
     private func gains(for player: LoomAudioMixerPlayer) -> SIMD2<Float> {
@@ -281,8 +347,10 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
 
     func service() {}
 
-    func mix(into block: inout [SIMD2<Float>], count: Int, gains: SIMD2<Float>) {
-        guard playing, var reader = self.reader else { return }
+    fileprivate var isAudible: Bool { playing && reader != nil }
+
+    fileprivate func mix(into block: inout LoomAudioBlock, _ count: Int, voice: inout LoomAudioBlock, gains: SIMD2<Float>) -> Bool {
+        guard playing, var reader = self.reader else { return false }
         self.reader = nil
         defer { self.reader = reader }
         let target = gains * level
@@ -295,10 +363,9 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
             right.move(to: target.y)
         }
         let step = Double(kind == .spatial ? speed : 1)
-        for index in 0..<count {
-            guard let frame = reader.next(step) else { break }
-            block[index] += frame * SIMD2(left.next(), right.next())
-        }
+        let read = reader.read(count, rate: step, into: &voice)
+        block.add(voice, read, left: &left, right: &right)
+        return read > 0
     }
 }
 
@@ -309,63 +376,132 @@ struct LoomAudioReader {
     private let mono: Bool
     private let ratio: Double
     private var fraction = 0.0
-    private var frames: (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>) = (.zero, .zero, .zero, .zero)
     private var head: LoomAudioReadHead
-    private var tail = 0
     private var scratch: [[Float]]
-    private var filled = 0
-    private var used = 0
+    private var position = 1
+    private var filled = 1
+    private var end = Int.max
 
     init(_ clip: LoomAudioClip, loop: Bool, from offset: Double, mono: Bool) {
         self.clip = clip
-        self.mono = mono
+        self.mono = mono && clip.channels > 1
         ratio = Double(clip.sourceRate) / LoomAudioEngine.sampleRate
         head = LoomAudioReadHead(clip, loop: loop, from: offset)
         scratch = [[Float]](repeating: [Float](repeating: 0, count: Self.chunk), count: clip.channels)
-        frames.1 = pull()
-        frames.2 = pull()
-        frames.3 = pull()
-        if loop { frames.0 = frames.1 }
+        fill()
+        if loop {
+            for channel in scratch.indices { scratch[channel][0] = scratch[channel][1] }
+        }
     }
 
     var bufferBytes: Int { scratch.count * Self.chunk * 4 }
 
-    mutating func next(_ rate: Double) -> SIMD2<Float>? {
-        guard tail < 3 else { return nil }
-        let t = Float(fraction)
-        let (a, b, c, d) = frames
-        var value = b
-        if t != 0 {
-            let first = (c - a) * 0.5
-            let second = a - b * 2.5 + c * 2 - d * 0.5
-            let third = (d - a) * 0.5 + (b - c) * 1.5
-            value += ((third * t + second) * t + first) * t
+    mutating func read(_ count: Int, rate: Double, into voice: inout LoomAudioBlock) -> Int {
+        let step = ratio * rate
+        var done = 0
+        while done < count {
+            settle()
+            guard position < end else { break }
+            if step == 1, fraction == 0 {
+                let run = min(count - done, min(filled, end) - position)
+                copy(run, into: &voice, at: done)
+                position += run
+                done += run
+            } else {
+                done += resample(count - done, step: step, into: &voice, at: done)
+            }
         }
-        fraction += ratio * rate
-        while fraction >= 1, tail < 3 {
-            fraction -= 1
-            frames = (frames.1, frames.2, frames.3, pull())
-        }
-        return value
+        return done
     }
 
-    private mutating func pull() -> SIMD2<Float> {
-        if used == filled { refill() }
-        guard used < filled else {
-            tail += 1
-            return .zero
+    private func copy(_ count: Int, into voice: inout LoomAudioBlock, at start: Int) {
+        let source = position..<(position + count), target = start..<(start + count)
+        voice.left.replaceSubrange(target, with: scratch[0][source])
+        voice.right.replaceSubrange(target, with: scratch[scratch.count - 1][source])
+        guard mono else { return }
+        for index in target { voice.left[index] = (voice.left[index] + voice.right[index]) * 0.5 }
+        voice.right.replaceSubrange(target, with: voice.left[target])
+    }
+
+    private mutating func resample(_ count: Int, step: Double, into voice: inout LoomAudioBlock, at start: Int) -> Int {
+        let (first, second, mono) = (scratch[0], scratch[scratch.count - 1], mono)
+        func frame(_ index: Int) -> SIMD4<Float> {
+            let (left, right) = (first[index], second[index])
+            return mono ? SIMD4((left + right) * 0.5, (left + right) * 0.5, 0, 0) : SIMD4(left, right, 0, 0)
         }
-        defer { used += 1 }
-        let left = scratch[0][used]
-        guard clip.channels > 1 else { return SIMD2(left, left) }
-        let right = scratch[1][used]
-        return mono ? SIMD2(repeating: (left + right) * 0.5) : SIMD2(left, right)
+        var (position, fraction) = (position, fraction)
+        defer { (self.position, self.fraction) = (position, fraction) }
+        let last = min(filled - 2, end)
+        var (a, b, c, d) = (frame(position - 1), frame(position), frame(position + 1), frame(position + 2))
+        for index in 0..<count {
+            guard position < last else { return index }
+            let t = Float(fraction)
+            var value = b
+            if t != 0 {
+                let first = (c - a) * 0.5
+                let second = a - b * 2.5 + c * 2 - d * 0.5
+                let third = (d - a) * 0.5 + (b - c) * 1.5
+                value += ((third * t + second) * t + first) * t
+            }
+            voice.left[start &+ index] = value.x
+            voice.right[start &+ index] = value.y
+            fraction += step
+            while fraction >= 1, position < last {
+                fraction -= 1
+                position += 1
+                if position < last { (a, b, c, d) = (b, c, d, frame(position + 2)) }
+            }
+        }
+        return count
+    }
+
+    private mutating func settle() {
+        while position < end {
+            if position + 2 >= filled {
+                refill()
+            } else if fraction >= 1 {
+                fraction -= 1
+                position += 1
+            } else {
+                return
+            }
+        }
     }
 
     private mutating func refill() {
-        (used, filled) = (0, 0)
-        guard let part = head.take(Self.chunk) else { return }
-        for channel in 0..<clip.channels { clip.read(channel: channel, from: part.lowerBound, count: part.count, into: &scratch[channel], at: 0) }
-        filled = part.count
+        let dropped = position - 1
+        for channel in scratch.indices {
+            for index in dropped..<filled { scratch[channel][index - dropped] = scratch[channel][index] }
+        }
+        position = 1
+        filled -= dropped
+        if end != .max { end -= dropped }
+        fill()
+    }
+
+    private static func repeatLast(_ frames: Int, in samples: inout [Float], from start: Int) {
+        for index in start..<samples.count { samples[index] = samples[index - frames] }
+    }
+
+    private mutating func fill() {
+        while filled < Self.chunk {
+            guard let part = head.take(Self.chunk - filled) else {
+                end = min(end, filled)
+                for channel in scratch.indices {
+                    for index in filled..<Self.chunk { scratch[channel][index] = 0 }
+                }
+                filled = Self.chunk
+                return
+            }
+            for channel in scratch.indices {
+                clip.read(channel: channel, from: part.lowerBound, count: part.count, into: &scratch[channel], at: filled)
+            }
+            filled += part.count
+            let rest = Self.chunk - filled
+            guard rest > 0, part.count == head.frames, head.loops else { continue }
+            for channel in scratch.indices { Self.repeatLast(part.count, in: &scratch[channel], from: filled) }
+            head.pass(rest)
+            filled = Self.chunk
+        }
     }
 }

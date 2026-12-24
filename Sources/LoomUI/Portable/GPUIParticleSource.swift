@@ -1,5 +1,6 @@
 #if DEBUG || LOOM_BENCH || LOOM_PORTABLE
 import Foundation
+import LoomCore
 import LoomGeometry
 
 struct GPUIParticle: Equatable {
@@ -165,8 +166,8 @@ struct GPUIParticleSource {
             let rect = CGRect(x: position.x - size.width / 2, y: position.y - size.height / 2, width: size.width, height: size.height)
             return outline ? Self.edge(of: rect, &random) : CGPoint(x: rect.minX + rect.width * random.unit(), y: rect.minY + rect.height * random.unit())
         case .circle:
-            let radius = size.width / 2 * (outline ? 1 : random.unit().squareRoot()), turn = random.unit() * 2 * .pi
-            return CGPoint(x: position.x + cos(turn) * radius, y: position.y + sin(turn) * radius)
+            let fraction = outline ? 1 : random.unit().squareRoot(), turn = random.unit() * 2 * .pi
+            return LoomParticles.Area(center: position, size: size).circle(angle: turn, fraction: fraction)
         case .rectangles:
             guard !rects.isEmpty else { return position }
             let total = rects.reduce(CGFloat(0)) { $0 + $1.width * $1.height }

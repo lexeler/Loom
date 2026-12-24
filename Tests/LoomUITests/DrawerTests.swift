@@ -142,10 +142,10 @@ import XCTest
         func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: parent.window?.windowNumber ?? 0, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
         }
-        XCTAssertNil(drawer.handleKeyDown(key(0, "a")))
-        XCTAssertNotNil(drawer.handleKeyDown(key(12, "q", .command)))
+        XCTAssertTrue(drawer.consumesKey(key(0, "a")))
+        XCTAssertFalse(drawer.consumesKey(key(12, "q", .command)))
         XCTAssertNotNil(drawer.view.superview)
-        XCTAssertNil(drawer.handleKeyDown(key(53, "\u{1b}")))
+        XCTAssertTrue(drawer.consumesKey(key(53, "\u{1b}")))
         XCTAssertNil(drawer.view.superview)
     }
 

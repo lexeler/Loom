@@ -2,12 +2,13 @@ struct GLTFDracoCorners {
     var vertices: [Int32] = []
     var opposites: [Int32] = []
     var first: [Int32] = []
+    private(set) var isSplit = false
 
     @inline(__always)
-    static func next(_ corner: Int) -> Int { corner < 0 ? corner : corner % 3 == 2 ? corner - 2 : corner + 1 }
+    static func next(_ corner: Int) -> Int { corner < 0 ? corner : UInt32(truncatingIfNeeded: corner) % 3 == 2 ? corner - 2 : corner + 1 }
 
     @inline(__always)
-    static func previous(_ corner: Int) -> Int { corner < 0 ? corner : corner % 3 == 0 ? corner + 2 : corner - 1 }
+    static func previous(_ corner: Int) -> Int { corner < 0 ? corner : UInt32(truncatingIfNeeded: corner) % 3 == 0 ? corner + 2 : corner - 1 }
 
     @inline(__always)
     func opposite(_ corner: Int) -> Int { corner < 0 ? corner : Int(opposites[corner]) }
@@ -37,22 +38,25 @@ struct GLTFDracoCorners {
     }
 
     func split(along seams: [Bool]) -> GLTFDracoCorners {
-        var table = GLTFDracoCorners(vertices: vertices, opposites: opposites, first: [])
+        var table = GLTFDracoCorners(vertices: vertices, opposites: opposites, first: [], isSplit: true)
         for corner in seams.indices where seams[corner] { table.opposites[corner] = -1 }
         table.first.reserveCapacity(first.count)
         for start in first where start >= 0 {
-            var edge = Int(start), next = table.left(edge)
-            while next >= 0, next != Int(start) {
-                edge = next
-                next = table.left(edge)
-            }
-            if next >= 0 { edge = Int(start) }
-            var corner = edge
+            let vertex = table.first.count, start = Int(start)
+            table.first.append(Int32(start))
+            var corner = start
             repeat {
-                if corner == edge || seams[Self.next(corner)] { table.first.append(Int32(corner)) }
+                if corner != start, seams[Self.next(corner)] { table.first.append(Int32(corner)) }
                 table.vertices[corner] = Int32(table.first.count - 1)
                 corner = right(corner)
-            } while corner >= 0 && corner != edge
+            } while corner >= 0 && corner != start
+            guard corner >= 0, table.first.count > vertex + 1, !seams[Self.next(start)] else { continue }
+            table.first[vertex] = table.first.removeLast()
+            corner = Int(table.first[vertex])
+            while corner != start {
+                table.vertices[corner] = Int32(vertex)
+                corner = right(corner)
+            }
         }
         return table
     }
@@ -65,7 +69,7 @@ struct GLTFDracoCorners {
 
     mutating func place(_ corner: Int, _ vertex: Int) {
         vertices[corner] = Int32(vertex)
-        if left(corner) < 0 { first[vertex] = Int32(corner) }
+        if opposite(Self.next(corner)) < 0 { first[vertex] = Int32(corner) }
     }
 }
 
@@ -144,7 +148,7 @@ struct GLTFDracoEdgebreaker {
                 step = .end
             }
             let corner = index * 3
-            let merged = try add(step, corner: corner, parked: parked.removeValue(forKey: index))
+            let merged = try add(step, corner: corner, parked: parked.isEmpty ? nil : parked.removeValue(forKey: index))
             if kind == 2 {
                 let tip = corners.vertex(corner), next = corners.vertex(corner + 1), previous = corners.vertex(corner + 2)
                 if let merged { valences[tip] += valences[merged] }
@@ -168,28 +172,45 @@ struct GLTFDracoEdgebreaker {
         try corners.check()
     }
 
-    mutating func attributeTables() -> [GLTFDracoCorners] {
-        var edges = seams.map { _ in Array(repeating: false, count: corners.vertices.count) }
-        for corner in corners.vertices.indices {
-            let opposite = corners.opposite(corner)
-            for index in seams.indices where opposite > corner && seams[index].next() {
-                edges[index][corner] = true
-                edges[index][opposite] = true
+    func attributeTables() -> [GLTFDracoCorners] {
+        seams.map { seam in
+            var flags = seam, edges = Array(repeating: false, count: corners.vertices.count), isSplit = false
+            for corner in edges.indices {
+                let opposite = corners.opposite(corner)
+                guard opposite > corner, flags.next() else { continue }
+                edges[corner] = true
+                edges[opposite] = true
+                isSplit = true
             }
+            return isSplit ? corners.split(along: edges) : corners
         }
-        return edges.map(corners.split)
     }
 
     func points(_ tables: [GLTFDracoCorners]) -> (corners: [Int32], count: Int) {
-        guard !tables.isEmpty else { return (corners.vertices, corners.first.reduce(0) { $1 < 0 ? $0 : $0 + 1 }) }
-        var points = Array(repeating: Int32(0), count: corners.vertices.count), count = 0
+        var count = 0
+        guard !tables.isEmpty else {
+            let numbers = corners.first.map { start -> Int32 in
+                if start >= 0 { count += 1 }
+                return Int32(count - 1)
+            }
+            return (corners.vertices.map { numbers[Int($0)] }, count)
+        }
+        var points = Array(repeating: Int32(0), count: corners.vertices.count)
         for vertex in corners.first.indices where corners.first[vertex] >= 0 {
-            var start = Int(corners.first[vertex])
+            var start = Int(corners.first[vertex]), around = start, isWhole = true
+            repeat {
+                points[around] = Int32(count)
+                for table in tables where table.vertices[around] != table.vertices[start] { isWhole = false }
+                around = corners.right(around)
+            } while isWhole && around >= 0 && around != start
+            count += 1
+            guard !isWhole else { continue }
             if !isHole[vertex] {
                 search: for table in tables {
+                    let whole = table.vertices[start]
                     var corner = corners.right(start)
                     while corner >= 0, corner != start {
-                        if table.vertices[corner] != table.vertices[start] {
+                        if table.vertices[corner] != whole {
                             start = corner
                             break search
                         }
@@ -199,7 +220,10 @@ struct GLTFDracoEdgebreaker {
             }
             var corner = start, previous = start
             repeat {
-                if corner == start || tables.contains(where: { $0.vertices[corner] != $0.vertices[previous] }) { count += 1 }
+                for table in tables where table.vertices[corner] != table.vertices[previous] {
+                    count += 1
+                    break
+                }
                 points[corner] = Int32(count - 1)
                 previous = corner
                 corner = corners.right(corner)

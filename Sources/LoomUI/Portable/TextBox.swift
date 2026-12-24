@@ -23,21 +23,21 @@ final class TextBox {
     let size: CGSize
     var links: [(range: NSRange, target: String)] = []
     var actions: [LoomHostTextAction] = []
-    var backgrounds: [LoomSpanBackground<CGColor>] = []
+    var backgrounds: [LoomSpanBackground<LoomColor>] = []
     var string: NSString = ""
     var lineHeight: CGFloat = 0
     var spoilers: [NSRange] = []
     var emojis: [(range: NSRange, id: String)] = []
-    var images: [(range: NSRange, image: CGImage)] = []
+    var images: [(range: NSRange, image: LoomPixelImage)] = []
     var imageScale: CGFloat = 2
     var inks: [TextInk] = []
     var backgroundInks: [ColorRef] = []
     var imageNames: [String] = []
     var paletteIdentity = 0
-    var inkColors: [CGColor]?
+    var inkColors: [LoomColor]?
     var inkRanges: [(range: NSRange, ink: Int)] = []
     var inkBorders: [Int] { inkRanges.dropFirst().map(\.range.location) }
-    var colorRanges: [(range: NSRange, color: CGColor)] {
+    var colorRanges: [(range: NSRange, color: LoomColor)] {
         guard let inkColors else { return [] }
         return inkRanges.map { ($0.range, inkColors[$0.ink]) }
     }
@@ -47,17 +47,21 @@ final class TextBox {
     var hiddenBackground = false
     var hostSpans: LoomParsedSpans?
     var quotes: [TextQuote] = []
-    var backgroundFills: [(rect: CGRect, color: CGColor)] = []
-    var fills: [(rect: CGRect, color: CGColor)] = []
-    var hostLineFills: [[(rect: CGRect, color: CGColor)]] = []
+    var backgroundFills: [(rect: CGRect, color: LoomColor)] = []
+    var fills: [(rect: CGRect, color: LoomColor)] = []
+    var hostLineFills: [[(rect: CGRect, color: LoomColor)]] = []
     var hostContentFilter: LoomHostTextContentFilter?
     var hostSpoilerRects: [CGRect]?
     var hostSpoilerReveal: (() -> Void)?
-    var hostSpoilerColor: CGColor?
+    var hostSpoilerColor: LoomColor?
     var hostSpoilerMaskBounds: CGRect?
     var hostEmojiRects: [CGRect]?
-    var hostInlineMediaTint: CGColor?
+    var hostInlineMediaTint: LoomColor?
+    #if !LOOM_PORTABLE
     var nativeParagraph: LoomTextKitParagraph?
+    weak var liveLayer: TextLayer?
+    var pickerRun: PickerEmojiRaster.Run?
+    #endif
     var hostDecoration: LoomHostTextDecoration?
     var hostSelectionGeometry: LoomHostTextDecoration.SelectionGeometry?
     var selectionGeometry: LoomHostTextDecoration.SelectionGeometry? { hostDecoration?.selectionGeometry ?? hostSelectionGeometry }
@@ -69,12 +73,12 @@ final class TextBox {
     var recolorable: Bool { ((!hasStrike && !usesNativeFont) || inks.isEmpty) && !hiddenBackground && quotes.isEmpty }
 
     var usedInks: [Int] = []
-    var drawnColors: [CGColor?] = []
+    var drawnColors: [LoomColor?] = []
     var truncationInk: ColorRef?
 
     var ownsEveryColor: Bool { !inks.isEmpty && emojis.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty && key.host == nil }
 
-    private func colors(_ theme: LoomTheme) -> [CGColor?] {
+    private func colors(_ theme: LoomTheme) -> [LoomColor?] {
         usedInks.map { theme.color(inks[$0].ref, default: inks[$0].fallback) } + backgroundInks.map { theme.colorOrNil($0) }
     }
 
@@ -159,8 +163,7 @@ final class TextBox {
     var truncated = false
     var truncationSource: LoomShapedLine?
     var rasterized = false
-    weak var liveLayer: TextLayer?
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
+    #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
     var canReuseWrappedLines = false
     var gpuiText: GPUITextNote?
     var gpuiPlaced: GPUIText.Placed?
@@ -168,7 +171,7 @@ final class TextBox {
     var piece: TextPieceRange?
     var pieceSource: UInt64 = 0
 
-    var glyphInk: CGColor?? = .none
+    var glyphInk: LoomColor?? = .none
     var inkResolved = false
 
     static let inkPad = 3
@@ -176,10 +179,9 @@ final class TextBox {
     var hostGlyphInk: CGRect?
     static let inkLock = NSLock()
     var cachedInk: CGRect?
-    private var cachedOutset: CGSize?
+    var cachedOutset: CGSize?
     private var lineInk: [(top: CGFloat, bottom: CGFloat)]?
     private var servingLimit = CGFloat.nan
-    var pickerRun: PickerEmojiRaster.Run?
 
     let usesNativeFont: Bool
 
@@ -268,17 +270,6 @@ final class TextBox {
 
     var drawsInBands: Bool {
         drawsLineByLine && !backgrounds.contains { $0.shape == .pill || $0.shape == .block }
-    }
-
-    var outset: CGSize {
-        guard key.host == nil else { return TextLayer.outset }
-        if let cached = Self.inkLock.withLock({ cachedOutset }) { return cached }
-        let top = origins.first?.y ?? 0, below = size.height - (origins.last?.y ?? 0), room = TextLayer.outset.height
-        let reaches = backgrounds.contains { $0.shape != .plain || $0.ascent + 1 > top + room || $0.descent + 1 > below + room }
-        let figures = reaches ? backgroundFigures() : []
-        let outset = TextRasterOutset.fitting(height: size.height, lines: zip(lines, origins).lazy.map { ($0.metrics, $1.y) }, figures: figures.map(\.figure))
-        Self.inkLock.withLock { cachedOutset = outset }
-        return outset
     }
 
     func inkSpans(reusing known: ArraySlice<(top: CGFloat, bottom: CGFloat)> = []) -> [(top: CGFloat, bottom: CGFloat)] {
@@ -373,7 +364,7 @@ final class TextBox {
         spoilerRects().contains { $0.contains(p) }
     }
 
-    func backgroundFigures(within visible: ClosedRange<CGFloat>? = nil) -> [(figure: LoomBackgroundFigure, color: CGColor)] {
+    func backgroundFigures(within visible: ClosedRange<CGFloat>? = nil) -> [(figure: LoomBackgroundFigure, color: LoomColor)] {
         LoomSpanBackground.figures(backgrounds, lines: zip(lines, origins).map { ($0.characterRange, $1) }, lineHeight: lineHeight, within: visible, metrics: { lines[$0].metrics }) { line, range, isHighlight in
             let spans = isHighlight ? highlightSpans(range, in: lines[line]) : visualSpans(range, in: lines[line])
             return (spans[0].lowerBound, spans[spans.count - 1].upperBound, 0)

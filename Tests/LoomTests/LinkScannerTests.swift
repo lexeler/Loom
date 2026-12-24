@@ -401,6 +401,41 @@ final class LinkScannerTests: XCTestCase {
         #endif
     }
 
+    func testOnlyWordsWithADotAColonOrAnAtSignInsideAreScanned() {
+        let text = "Привет, see you at noon. The page is example.com/a, mail john@example.com or open tg:// and x: now (10:30)!"
+        var words: [String] = []
+        LoomLinkScanner.forEachWordWithLinkMark(in: Array(text.utf16)) { words.append((text as NSString).substring(with: NSRange($0))) }
+        XCTAssertEqual(words, ["example.com/a,", "john@example.com", "tg://", "(10:30)!"])
+    }
+
+    func testTheTONExpressionsRunOnlyForTextsThatTheyCanMatch() throws {
+        for text in ["see https://telegram.org/a?b=c", "one. Two, e.g. this", "@durov #tag", "100 tons", "a.to", "a. ton", "tg://resolve", "tg:/?a", "://", ".to", ""] {
+            XCTAssertFalse(LoomLinkDetector.mayHoldTonDomain(Array(text.utf16)), text)
+            XCTAssertFalse(LoomLinkDetector.mayHoldTonConnectLink(Array(text.utf16)), text)
+        }
+        let domain = try XCTUnwrap(LoomLinkDetector.tonRegex)
+        let connect = try XCTUnwrap(LoomLinkDetector.tonConnectRegex)
+        var domains = 0, connects = 0
+        for value in UInt32(0) ... 0x1FFFF {
+            guard let scalar = Unicode.Scalar(value), value < 0x80 || scalar.properties.isCased || scalar.properties.changesWhenCaseMapped else { continue }
+            let letter = String(scalar)
+            for text in ["a.\(letter)on", "a.t\(letter)n", "a.to\(letter)", "a\(letter)ton", "t\(letter)://?a", "tg\(letter)//?a", "tg://\(letter)a"] {
+                let units = Array(text.utf16)
+                let range = NSRange(location: 0, length: units.count)
+                if domain.firstMatch(in: text, range: range) != nil {
+                    XCTAssertTrue(LoomLinkDetector.mayHoldTonDomain(units), text)
+                    domains += 1
+                }
+                if connect.firstMatch(in: text, range: range) != nil {
+                    XCTAssertTrue(LoomLinkDetector.mayHoldTonConnectLink(units), text)
+                    connects += 1
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(domains, 7)
+        XCTAssertGreaterThanOrEqual(connects, 6)
+    }
+
     func testLongHostileTextScansInLinearTime() {
         for piece in ["a.", "(", "https://a(", "a@", "://", "https://a)", "a.com/", "@a.com", "mailto:", "a&", "a.com+", "a.com+@", "www.", "-"] {
             func seconds(_ count: Int) -> Double {

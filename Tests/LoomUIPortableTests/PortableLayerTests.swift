@@ -59,7 +59,7 @@ final class PortableLayerTests: XCTestCase {
         XCTAssertNil(layer.pictureFrame)
         layer.contentsScale = 2
         layer.contentsGravity = .center
-        layer.contents = LoomPixelImage(width: 4, height: 4, bytesPerRow: 16, pixels: [UInt8](repeating: 255, count: 64))
+        layer.contents = LoomBitmap.image([UInt8](repeating: 255, count: 64), width: 4, height: 4, bytesPerRow: 16, space: LoomRasterSpace.sRGB)
         XCTAssertEqual(layer.pictureFrame, CGRect(x: 19, y: 9, width: 2, height: 2))
     }
 

@@ -10,7 +10,7 @@ struct GLTFJPEG {
         var rows = 0
         var table: [Int] = []
         var coefficients: [Int16] = []
-        var samples: [UInt8] = []
+        var samples: [SIMD8<UInt8>] = []
         var precision = [Int](repeating: -1, count: 64)
         var prediction = 0
         var dcTable = 0
@@ -130,7 +130,7 @@ struct GLTFJPEG {
             if isProgressive {
                 found[index].coefficients = [Int16](repeating: 0, count: count)
             } else {
-                found[index].samples = [UInt8](repeating: 128, count: count)
+                found[index].samples = [SIMD8<UInt8>](repeating: SIMD8(repeating: 128), count: count / 8)
             }
         }
         planes = found
@@ -268,8 +268,7 @@ struct GLTFJPEG {
             work.put(Int(Int16(truncatingIfNeeded: reader.signed(size))) * plane.table[index], at: index)
             place += 1
         }
-        let stride = plane.columns * 8
-        work.draw(to: &plane.samples, at: line * 8 * stride + column * 8, stride: stride)
+        work.draw(to: &plane.samples, at: line * 8 * plane.columns + column, stride: plane.columns)
         return true
     }
 
@@ -369,7 +368,7 @@ struct GLTFJPEG {
             planes[index].samples = GLTFJPEGTransform.samples(planes[index].coefficients, planes[index].table, columns: planes[index].columns, rows: planes[index].rows)
             planes[index].coefficients = []
         }
-        var lines = planes.map { _ in [UInt8](repeating: 0, count: width + 8) }
+        var lines = planes.map { _ in [SIMD8<UInt8>](repeating: .zero, count: width / 8 + 2) }
         let isRGB = isRGB
         return GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { y, pixels, start in
             for index in planes.indices { expand(planes[index], row: y, to: &lines[index]) }
@@ -377,49 +376,79 @@ struct GLTFJPEG {
         }
     }
 
-    private static func write(_ lines: [[UInt8]], isRGB: Bool, width: Int, to pixels: inout [UInt8], at start: Int) {
+    private typealias Line = SIMD8<Int16>
+
+    private static func write(_ lines: [[SIMD8<UInt8>]], isRGB: Bool, width: Int, to pixels: inout [UInt8], at start: Int) {
         let first = lines[0], second = lines.count > 1 ? lines[1] : first, third = lines.count > 1 ? lines[2] : first
-        var target = start
-        for x in 0..<width {
-            if lines.count == 1 || isRGB {
-                pixels[target] = first[x]
-                pixels[target + 1] = second[x]
-                pixels[target + 2] = third[x]
-            } else {
-                let level = Int(first[x]), blue = Int(second[x]) - 128, red = Int(third[x]) - 128
-                pixels[target] = GLTFJPEGTransform.byte(level + (91881 * red + 32768) >> 16)
-                pixels[target + 1] = GLTFJPEGTransform.byte(level + (32768 - 22554 * blue - 46802 * red) >> 16)
-                pixels[target + 2] = GLTFJPEGTransform.byte(level + (116130 * blue + 32768) >> 16)
+        let isPlain = lines.count == 1 || isRGB
+        for x in stride(from: 0, to: width, by: 8) {
+            var reds = Line(truncatingIfNeeded: first[x / 8]), greens = Line(truncatingIfNeeded: second[x / 8]), blues = Line(truncatingIfNeeded: third[x / 8])
+            if !isPlain {
+                let level = reds, blue = greens &- 128, red = blues &- 128
+                let wideBlue = SIMD8<Int32>(truncatingIfNeeded: blue), wideRed = SIMD8<Int32>(truncatingIfNeeded: red)
+                reds = limited(level &+ red &+ rounded(wideRed &* 26345))
+                greens = limited(level &- red &+ rounded(wideRed &* 18734 &- wideBlue &* 22554))
+                blues = limited(level &+ blue &+ blue &- rounded(wideBlue &* 14942 &- 1))
             }
-            pixels[target + 3] = 255
-            target += 4
+            if width - x >= 8 {
+                put(reds | greens &<< 8, blues, count: 8, to: &pixels, at: start + x * 4)
+            } else {
+                put(reds | greens &<< 8, blues, count: width - x, to: &pixels, at: start + x * 4)
+            }
         }
     }
 
-    private func expand(_ plane: Plane, row: Int, to line: inout [UInt8]) {
-        let across = maxHorizontal / plane.horizontal, down = maxVertical / plane.vertical
-        let stride = plane.columns * 8
-        let near = row / down * stride, samples = plane.samples
-        let isSmoothAcross = across == 2 && down <= 2 && plane.width > 2
-        if isSmoothAcross || (across == 1 && down == 2) {
-            let isUpper = row % 2 == 0
-            let other = down == 1 ? near : min(plane.height - 1, max(0, row / 2 + (isUpper ? -1 : 1))) * stride
-            if across == 1 {
-                for x in 0..<width { line[x] = UInt8((Int(samples[near + x]) * 3 + Int(samples[other + x]) + (isUpper ? 1 : 2)) >> 2) }
-                return
-            }
-            func value(_ x: Int) -> Int { down == 1 ? Int(samples[near + x]) : Int(samples[near + x]) * 3 + Int(samples[other + x]) }
-            let shift = down == 1 ? 2 : 4, left = down == 1 ? 1 : 8, right = down == 1 ? 2 : 7
-            var before = value(0), middle = before
-            for x in 0..<plane.width {
-                let after = x == plane.width - 1 ? middle : value(x + 1)
-                line[x * 2] = UInt8(truncatingIfNeeded: (middle * 3 + before + left) >> shift)
-                line[x * 2 + 1] = UInt8(truncatingIfNeeded: (middle * 3 + after + right) >> shift)
-                (before, middle) = (middle, after)
-            }
-            return
+    @inline(__always)
+    private static func rounded(_ value: SIMD8<Int32>) -> Line { Line(truncatingIfNeeded: (value &+ 32768) &>> 16) }
+
+    @inline(__always)
+    private static func limited(_ value: Line) -> Line {
+        let over = 255 &- value, low = value &+ (over & (over &>> 15))
+        return low & ~(low &>> 15)
+    }
+
+    @inline(__always)
+    private static func put(_ low: Line, _ high: Line, count: Int, to pixels: inout [UInt8], at start: Int) {
+        precondition(start >= 0 && start <= pixels.count - count * 4)
+        for index in 0..<count {
+            let target = start &+ index &* 4, first = low[index], last = high[index]
+            pixels[target] = UInt8(truncatingIfNeeded: first)
+            pixels[target &+ 1] = UInt8(truncatingIfNeeded: first >> 8)
+            pixels[target &+ 2] = UInt8(truncatingIfNeeded: last)
+            pixels[target &+ 3] = 255
         }
-        for x in 0..<width { line[x] = samples[near + x / across] }
+    }
+
+    private func expand(_ plane: Plane, row: Int, to line: inout [SIMD8<UInt8>]) {
+        let across = maxHorizontal / plane.horizontal, down = maxVertical / plane.vertical
+        let near = row / down * plane.columns, samples = plane.samples
+        let isSmoothAcross = across == 2 && down <= 2 && plane.width > 2, isUpper = row % 2 == 0
+        let other = down == 2 ? min(plane.height - 1, max(0, row / 2 + (isUpper ? -1 : 1))) * plane.columns : near
+        @inline(__always)
+        func words(_ start: Int, _ index: Int) -> SIMD8<UInt16> { SIMD8(truncatingIfNeeded: samples[start + index]) }
+        if isSmoothAcross {
+            let shift: UInt16 = down == 1 ? 2 : 4, left: UInt16 = down == 1 ? 1 : 8, right: UInt16 = down == 1 ? 2 : 7
+            func value(_ index: Int) -> SIMD8<UInt16> { down == 1 ? words(near, index) : words(near, index) &* 3 &+ words(other, index) }
+            let last = (plane.width - 1) / 8
+            var middle = value(0), before = SIMD8(repeating: middle[0])
+            for index in 0...last {
+                let next = index < last ? value(index + 1) : middle
+                let earlier = SIMD8(before[7], middle[0], middle[1], middle[2], middle[3], middle[4], middle[5], middle[6])
+                var later = SIMD8(middle[1], middle[2], middle[3], middle[4], middle[5], middle[6], middle[7], next[0])
+                if index == last { later[(plane.width - 1) % 8] = middle[(plane.width - 1) % 8] }
+                let a = SIMD8<UInt8>(truncatingIfNeeded: (middle &* 3 &+ earlier &+ left) &>> shift)
+                let b = SIMD8<UInt8>(truncatingIfNeeded: (middle &* 3 &+ later &+ right) &>> shift)
+                line[index * 2] = SIMD8(a[0], b[0], a[1], b[1], a[2], b[2], a[3], b[3])
+                line[index * 2 + 1] = SIMD8(a[4], b[4], a[5], b[5], a[6], b[6], a[7], b[7])
+                (before, middle) = (middle, next)
+            }
+        } else if across == 1 {
+            for index in 0...(width - 1) / 8 {
+                line[index] = down == 2 ? SIMD8(truncatingIfNeeded: (words(near, index) &* 3 &+ words(other, index) &+ (isUpper ? 1 : 2)) &>> 2) : samples[near + index]
+            }
+        } else {
+            for x in 0..<width { line[x / 8][x % 8] = samples[near + x / across / 8][x / across % 8] }
+        }
     }
 }
 
@@ -518,15 +547,14 @@ struct GLTFJPEGReader {
 enum GLTFJPEGTransform {
     static func byte(_ value: Int) -> UInt8 { UInt8(min(255, max(0, value))) }
 
-    static func samples(_ coefficients: [Int16], _ table: [Int], columns: Int, rows: Int) -> [UInt8] {
-        let stride = columns * 8
-        var result = [UInt8](repeating: 0, count: stride * rows * 8)
+    static func samples(_ coefficients: [Int16], _ table: [Int], columns: Int, rows: Int) -> [SIMD8<UInt8>] {
+        var result = [SIMD8<UInt8>](repeating: .zero, count: columns * rows * 8)
         var work = GLTFJPEGBlock()
         for row in 0..<rows {
             for column in 0..<columns {
                 let block = (row * columns + column) * 64
                 for index in 0..<64 where coefficients[block + index] != 0 { work.put(Int(coefficients[block + index]) * table[index], at: index) }
-                work.draw(to: &result, at: row * 8 * stride + column * 8, stride: stride)
+                work.draw(to: &result, at: row * 8 * columns + column, stride: columns)
             }
         }
         return result
@@ -537,6 +565,7 @@ struct GLTFJPEGBlock {
     private typealias Lines<Scalar: SIMDScalar> = (SIMD8<Scalar>, SIMD8<Scalar>, SIMD8<Scalar>, SIMD8<Scalar>, SIMD8<Scalar>, SIMD8<Scalar>, SIMD8<Scalar>, SIMD8<Scalar>)
 
     private static let mostForShortNumbers = 1 << 15
+    private static let mostForHalfNumbers = 1 << 12
 
     private var lines = [SIMD8<Int32>](repeating: .zero, count: 8)
     private var reach = 0
@@ -548,16 +577,23 @@ struct GLTFJPEGBlock {
         if index > 0 { isFlat = false }
     }
 
-    mutating func draw(to samples: inout [UInt8], at corner: Int, stride: Int) {
+    mutating func draw(to samples: inout [SIMD8<UInt8>], at corner: Int, stride: Int) {
         if isFlat {
             let value = GLTFJPEGTransform.byte((Int(lines[0][0]) << 2 + 16) >> 5 + 128)
-            for y in 0..<8 {
-                let start = corner + y * stride
-                for x in start..<start + 8 { samples[x] = value }
-            }
+            for y in 0..<8 { samples[corner + y * stride] = SIMD8(repeating: value) }
             lines[0] = .zero
         } else {
-            if reach <= Self.mostForShortNumbers {
+            if reach <= Self.mostForHalfNumbers {
+                let rows = Self.halves(lines)
+                samples[corner] = Self.bytes(rows.0)
+                samples[corner + stride] = Self.bytes(rows.1)
+                samples[corner + 2 * stride] = Self.bytes(rows.2)
+                samples[corner + 3 * stride] = Self.bytes(rows.3)
+                samples[corner + 4 * stride] = Self.bytes(rows.4)
+                samples[corner + 5 * stride] = Self.bytes(rows.5)
+                samples[corner + 6 * stride] = Self.bytes(rows.6)
+                samples[corner + 7 * stride] = Self.bytes(rows.7)
+            } else if reach <= Self.mostForShortNumbers {
                 Self.write(Self.transformed(lines, Int32.self), &samples, corner, stride)
             } else {
                 Self.write(Self.transformed(lines, Int64.self), &samples, corner, stride)
@@ -568,13 +604,51 @@ struct GLTFJPEGBlock {
     }
 
     @inline(__always)
-    private static func write<Scalar: FixedWidthInteger & SIMDScalar>(_ v: Lines<Scalar>, _ samples: inout [UInt8], _ corner: Int, _ stride: Int) {
+    private static func write<Scalar: FixedWidthInteger & SIMDScalar>(_ v: Lines<Scalar>, _ samples: inout [SIMD8<UInt8>], _ corner: Int, _ stride: Int) {
         for y in 0..<8 {
-            let start = corner + y * stride
             let row = SIMD8(v.0[y], v.1[y], v.2[y], v.3[y], v.4[y], v.5[y], v.6[y], v.7[y]) &+ 128
-            let bytes = SIMD8<UInt8>(truncatingIfNeeded: pointwiseMin(pointwiseMax(row, .zero), SIMD8(repeating: 255)))
-            for x in 0..<8 { samples[start + x] = bytes[x] }
+            samples[corner + y * stride] = SIMD8(truncatingIfNeeded: pointwiseMin(pointwiseMax(row, .zero), SIMD8(repeating: 255)))
         }
+    }
+
+    @inline(__always)
+    private static func bytes(_ row: SIMD8<Int16>) -> SIMD8<UInt8> {
+        let level = row &+ 128, over = 255 &- level, low = level &+ (over & (over &>> 15))
+        return SIMD8(truncatingIfNeeded: low & ~(low &>> 15))
+    }
+
+    @inline(__always)
+    private static func halves(_ lines: [SIMD8<Int32>]) -> Lines<Int16> {
+        func line(_ index: Int) -> SIMD8<Int16> { SIMD8(truncatingIfNeeded: lines[index]) }
+        let columns = turn((line(0), line(1), line(2), line(3), line(4), line(5), line(6), line(7)), 11)
+        return turn(columns, 18)
+    }
+
+    @inline(__always)
+    private static func turn(_ v: Lines<Int16>, _ scale: Int32) -> Lines<Int16> {
+        let even0 = sum(v.0, 8192, v.4, 8192), even1 = sum(v.0, 8192, v.4, -8192)
+        let even2 = sum(v.2, 4433, v.6, -10704), even3 = sum(v.2, 10703, v.6, 4433)
+        let half: Int32 = 1 << (scale - 1)
+        let a0 = even0 &+ even3 &+ half, a3 = even0 &- even3 &+ half, a1 = even1 &+ even2 &+ half, a2 = even1 &- even2 &+ half
+        let near = v.7 &+ v.3, far = v.5 &+ v.1
+        let z3 = sum(near, -6436, far, 9633), z4 = sum(near, 9633, far, 6437)
+        let b0 = sum(v.7, -4927, v.1, -7373) &+ z3, b1 = sum(v.5, -4176, v.3, -20995) &+ z4
+        let b2 = sum(v.3, 4177, v.5, -20995) &+ z3, b3 = sum(v.1, 4926, v.7, -7373) &+ z4
+        func short(_ value: SIMD8<Int32>) -> SIMD8<Int16> { SIMD8(truncatingIfNeeded: value &>> scale) }
+        return swapped(swapped(swapped((short(a0 &+ b3), short(a1 &+ b2), short(a2 &+ b1), short(a3 &+ b0),
+                                        short(a3 &- b0), short(a2 &- b1), short(a1 &- b2), short(a0 &- b3)))))
+    }
+
+    @inline(__always)
+    private static func sum(_ a: SIMD8<Int16>, _ first: Int32, _ b: SIMD8<Int16>, _ second: Int32) -> SIMD8<Int32> {
+        SIMD8<Int32>(truncatingIfNeeded: a) &* first &+ SIMD8<Int32>(truncatingIfNeeded: b) &* second
+    }
+
+    @inline(__always)
+    private static func swapped(_ v: Lines<Int16>) -> Lines<Int16> {
+        func low(_ a: SIMD8<Int16>, _ b: SIMD8<Int16>) -> SIMD8<Int16> { SIMD8(a[0], b[0], a[1], b[1], a[2], b[2], a[3], b[3]) }
+        func high(_ a: SIMD8<Int16>, _ b: SIMD8<Int16>) -> SIMD8<Int16> { SIMD8(a[4], b[4], a[5], b[5], a[6], b[6], a[7], b[7]) }
+        return (low(v.0, v.4), high(v.0, v.4), low(v.1, v.5), high(v.1, v.5), low(v.2, v.6), high(v.2, v.6), low(v.3, v.7), high(v.3, v.7))
     }
 
     @inline(__always)

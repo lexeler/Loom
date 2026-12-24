@@ -1,4 +1,5 @@
 import Foundation
+import LoomUI
 
 enum LoomThemeArtifact {
     struct Decoded {
@@ -70,5 +71,19 @@ enum LoomThemeArtifact {
     static func exportedImageNames(in directory: URL) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("images").path)) ?? [])
             .filter { $0.hasSuffix(".png") }.map { String($0.dropLast(4)) }.sorted()
+    }
+
+    static func themes(in directory: URL) -> [(name: String, theme: LoomTheme)] {
+        guard let json = (try? LoomPortableJSON.read(directory.appendingPathComponent("themes.json")))?.json as? [String: Any] else { return [] }
+        return orderedPayloads(json).compactMap { name, payload in LoomTheme(exported: payload).map { (name, $0) } }
+    }
+}
+
+extension LoomTheme {
+    public init?(exported: [String: Any]) {
+        guard let decoded = LoomThemeArtifact.decode(exported) else { return nil }
+        var cg = decoded.colors.mapValues { LoomTheme.rgb($0.0, $0.1) }
+        for (name, color) in LoomTheme.systemColors(dark: decoded.isDark) where cg[name] == nil { cg[name] = color }
+        self.init(colors: cg, fontSizes: decoded.fonts, isDark: decoded.isDark)
     }
 }

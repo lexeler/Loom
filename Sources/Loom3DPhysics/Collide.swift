@@ -105,8 +105,16 @@ struct P3Scratch {
     var clipA = ContiguousArray<P3ClipVertex>(repeating: P3ClipVertex(p: .zero, key: 0), count: 4 * p3MaxPolyVertices)
     var clipB = ContiguousArray<P3ClipVertex>(repeating: P3ClipVertex(p: .zero, key: 0), count: 4 * p3MaxPolyVertices)
     var terrainPoints = ContiguousArray<P3ClipVertex>(repeating: P3ClipVertex(p: .zero, key: 0), count: 32)
-    var gaussCross = ContiguousArray<V3>(repeating: .zero, count: 4 * p3MaxPolyVertices)
-    var gaussProjection = ContiguousArray<Float>(repeating: 0, count: p3MaxPolyFaces)
+    var arcs = ContiguousArray<P3EdgeArcs>(repeating: P3EdgeArcs(), count: p3MaxPolyVertices)
+    var lanesA = P3HullLanes()
+    var lanesB = P3HullLanes()
+    var sweep = P3HullSweep()
+    var triangle = P3TriangleLanes()
+
+    mutating func load(_ hull: P3PolyData, _ rows: P3GeometryRows) {
+        lanesA.load(P3Rows(rows.verts, from: hull.vStart), Int(hull.vCount))
+        sweep.load(hull, rows)
+    }
 }
 
 struct P3LocalPoint {
@@ -228,13 +236,8 @@ enum P3Collide {
         return m
     }
 
-    @inline(__always) private static func transform(_ B: P3PolyView, _ xf: P3Transform, _ bv: inout ContiguousArray<V3>, _ bp: inout ContiguousArray<SIMD4<Float>>) {
-        for i in 0..<B.vCount { bv[i] = xf.apply(B.verts[i]) }
-        for f in 0..<B.fCount {
-            let p = B.planes[f]
-            let n = rotate(xf.q, V3(p.x, p.y, p.z))
-            bp[f] = SIMD4(n.x, n.y, n.z, p.w + dot3(n, xf.p))
-        }
+    @inline(__always) private static func transformPlanes(_ planes: P3Rows<SIMD4<Float>>, _ count: Int, _ xf: P3Transform, _ out: inout ContiguousArray<SIMD4<Float>>) {
+        for f in 0..<count { out[f] = transformPlane(planes[f], xf) }
     }
 
     @inline(__always) static func transformPlane(_ p: SIMD4<Float>, _ xf: P3Transform) -> SIMD4<Float> {
@@ -244,14 +247,17 @@ enum P3Collide {
 
     @inline(__always) static func segmentPoly(_ s0: V3, _ s1: V3, _ rA: Float, _ B: P3PolyView, _ xf: P3Transform, _ scratch: inout P3Scratch, terrain: Bool = false) -> P3LocalManifold {
         var m = P3LocalManifold()
-        if !terrain { transform(B, xf, &scratch.verts, &scratch.planes) }
-        let bv = P3Rows(scratch.verts), bp = P3Rows(scratch.planes)
+        if !terrain { scratch.lanesB.load(B.verts, B.vCount, xf, &scratch.verts) }
+        let bv = P3Rows(scratch.verts)
         let proxy = terrain ? P3Proxy(triangle: bv[0], bv[1], bv[2]) : P3Proxy(verts: bv, count: B.vCount, radius: 0)
         let out = p3Distance(P3Proxy(segment: s0, s1, radius: 0), proxy, P3Transform())
+        let separate = !out.overlap && out.distance > 1e-5
+        if separate && !(out.distance - rA <= p3SpeculativeDistance) { return m }
+        if !terrain { transformPlanes(B.planes, B.fCount, xf, &scratch.planes) }
+        let bp = P3Rows(scratch.planes)
         var useFace = -1
-        if !out.overlap && out.distance > 1e-5 {
+        if separate {
             let sep = out.distance - rA
-            guard sep <= p3SpeculativeDistance else { return m }
             let normal = out.normal
             var bestDot: Float = 0.98
             for f in 0..<B.fCount {
@@ -284,8 +290,7 @@ enum P3Collide {
                 if l < 1e-6 { continue }
                 axis /= l
                 if dot3(axis, a - (s0 + s1) * 0.5) < 0 { axis = -axis }
-                var minB = Float.infinity
-                for i in 0..<B.vCount { minB = min(minB, dot3(axis, bv[i])) }
+                let minB = terrain ? P3V3W(axis).dot(scratch.triangle.corners).lowest : scratch.lanesB.lowest(axis)
                 let s = minB - max(dot3(axis, s0), dot3(axis, s1))
                 if s > edgeSep { edgeSep = s; edgeAxis = axis; edgeIndex = e }
             }
@@ -351,11 +356,8 @@ enum P3Collide {
         return m
     }
 
-    @inline(__always) static func faceSeparation(_ plane: SIMD4<Float>, _ verts: P3Rows<V3>, _ count: Int) -> Float {
-        let n = V3(plane.x, plane.y, plane.z)
-        var mn = Float.infinity
-        for i in 0..<count { mn = min(mn, dot3(n, verts[i])) }
-        return mn - plane.w
+    @inline(__always) static func faceSeparation(_ plane: SIMD4<Float>, _ hull: P3HullLanes) -> Float {
+        hull.lowest(V3(plane.x, plane.y, plane.z)) - plane.w
     }
 
     static func supportingEdge(_ edges: P3Rows<P3Edge>, _ count: Int, _ verts: P3Rows<V3>, _ direction: V3) -> Int {
@@ -383,78 +385,93 @@ enum P3Collide {
         return gauss || edgesMeet
     }
 
-    @inline(__always) static func edgeSeparation(_ A: P3PolyView, _ bv: P3Rows<V3>, _ B: P3PolyView, _ i: Int, _ j: Int, _ cB: V3) -> (Float, V3) {
-        let ea = A.edges[i], eb = B.edges[j]
-        let pa = A.verts[Int(ea.v1)], pb = bv[Int(eb.v1)]
-        var axis = cross3(A.verts[Int(ea.v2)] - pa, bv[Int(eb.v2)] - pb)
+    static func edgeSeparation(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ i: Int, _ j: Int) -> (Float, V3) {
+        let av = P3Rows(rows.verts, from: a.vStart), bv = P3Rows(rows.verts, from: b.vStart)
+        let ea = rows.edges[Int(a.eStart) + i], eb = rows.edges[Int(b.eStart) + j]
+        let pa = av[Int(ea.v1)], pb = xf.apply(bv[Int(eb.v1)])
+        var axis = cross3(av[Int(ea.v2)] - pa, xf.apply(bv[Int(eb.v2)]) - pb)
         let l = len3(axis)
         if l < 1e-9 { return (-Float.infinity, V3(0, 1, 0)) }
         axis /= l
-        if !A.flat && !B.flat {
-            if dot3(axis, pa - A.centroid) < 0 { axis = -axis }
+        if !a.flat && !b.flat {
+            if dot3(axis, pa - a.centroid) < 0 { axis = -axis }
             return (dot3(axis, pb - pa), axis)
         }
         var maxA = -Float.infinity, minA = Float.infinity, maxB = -Float.infinity, minB = Float.infinity
-        for k in 0..<A.vCount { let x = dot3(axis, A.verts[k]); maxA = max(maxA, x); minA = min(minA, x) }
-        for k in 0..<B.vCount { let x = dot3(axis, bv[k]); maxB = max(maxB, x); minB = min(minB, x) }
+        for k in 0..<Int(a.vCount) { let x = dot3(axis, av[k]); maxA = max(maxA, x); minA = min(minA, x) }
+        for k in 0..<Int(b.vCount) { let x = dot3(axis, xf.apply(bv[k])); maxB = max(maxB, x); minB = min(minB, x) }
         let s = minB - maxA, sn = minA - maxB
-        if sn > s || (sn == s && dot3(axis, cB - A.centroid) < 0) { return (sn, -axis) }
+        if sn > s || (sn == s && dot3(axis, xf.apply(b.centroid) - a.centroid) < 0) { return (sn, -axis) }
         return (s, axis)
+    }
+
+    @inline(never) private static func apart(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ feature: UInt32) -> Bool {
+        let i = Int((feature >> 14) & 0x3FFF), j = Int(feature & 0x3FFF)
+        switch feature >> 28 {
+        case 1 where i < Int(a.fCount):
+            let plane = rows.planes[Int(a.planeStart) + i]
+            return P3HullLanes.lowest(P3Rows(rows.verts, from: b.vStart), Int(b.vCount), xf, V3(plane.x, plane.y, plane.z)) - plane.w > p3SpeculativeDistance
+        case 2 where i < Int(b.fCount):
+            let plane = transformPlane(rows.planes[Int(b.planeStart) + i], xf)
+            return P3HullLanes.lowest(P3Rows(rows.verts, from: a.vStart), Int(a.vCount), V3(plane.x, plane.y, plane.z)) - plane.w > p3SpeculativeDistance
+        case 3 where i < Int(a.eCount) && j < Int(b.eCount):
+            return edgeSeparation(a, b, rows, xf, i, j).0 > p3SpeculativeDistance
+        default:
+            return false
+        }
     }
 
     static func polys(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ scratch: inout P3Scratch, _ cache: inout P3SatCache, terrain: Bool = false) -> P3LocalManifold {
         var m = P3LocalManifold()
-        if !terrain { transform(rows.view(b), xf, &scratch.verts, &scratch.planes) }
-        let bv = P3Rows(scratch.verts), bp = P3Rows(scratch.planes)
+        if cache.feature != 0, apart(a, b, rows, xf, cache.feature) { return m }
         let av = P3Rows(rows.verts, from: a.vStart), ap = P3Rows(rows.planes, from: a.planeStart)
+        if !terrain {
+            let corners = P3Rows(rows.verts, from: b.vStart), count = Int(b.vCount)
+            if b.flat {
+                for k in 0..<count { scratch.verts[k] = xf.apply(corners[k]) }
+                scratch.lanesB.load(P3Rows(scratch.verts), count)
+            } else {
+                scratch.lanesB.load(corners, count, xf, &scratch.verts)
+            }
+            transformPlanes(P3Rows(rows.planes, from: b.planeStart), Int(b.fCount), xf, &scratch.planes)
+        }
+        let bv = P3Rows(scratch.verts), bp = P3Rows(scratch.planes)
         let cached = cache
-        if cached.feature != 0 {
+        if cached.feature != 0, abs(simd_dot(cached.q, xf.q.vector)) > 0.99996 && lenSq3(cached.p - xf.p) < 4e-4 {
             let kind = cached.feature >> 28, i = Int((cached.feature >> 14) & 0x3FFF), j = Int(cached.feature & 0x3FFF)
-            let still = abs(simd_dot(cached.q, xf.q.vector)) > 0.99996 && lenSq3(cached.p - xf.p) < 4e-4
             switch kind {
             case 1 where i < Int(a.fCount):
-                let sep = faceSeparation(ap[i], bv, Int(b.vCount))
-                if sep > p3SpeculativeDistance { return m }
-                if still {
-                    clipFaces(refVerts: av, refFaces: P3Rows(rows.faces, from: a.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: ap[i], refFace: i,
-                              incVerts: bv, incFaces: P3Rows(rows.faces, from: b.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: bp, incFCount: Int(b.fCount), flip: false, &scratch.clipA, &scratch.clipB, &m)
-                    m.normal = V3(ap[i].x, ap[i].y, ap[i].z)
-                    return m
-                }
+                clipFaces(refVerts: av, refFaces: P3Rows(rows.faces, from: a.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: ap[i], refFace: i,
+                          incVerts: bv, incFaces: P3Rows(rows.faces, from: b.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: bp, incFCount: Int(b.fCount), flip: false, &scratch.clipA, &scratch.clipB, &m)
+                m.normal = V3(ap[i].x, ap[i].y, ap[i].z)
+                return m
             case 2 where i < Int(b.fCount):
-                let sep = faceSeparation(bp[i], av, Int(a.vCount))
-                if sep > p3SpeculativeDistance { return m }
-                if still {
-                    clipFaces(refVerts: bv, refFaces: P3Rows(rows.faces, from: b.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: bp[i], refFace: i,
-                              incVerts: av, incFaces: P3Rows(rows.faces, from: a.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: ap, incFCount: Int(a.fCount), flip: true, &scratch.clipA, &scratch.clipB, &m)
-                    m.normal = -V3(bp[i].x, bp[i].y, bp[i].z)
-                    return m
-                }
+                clipFaces(refVerts: bv, refFaces: P3Rows(rows.faces, from: b.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: bp[i], refFace: i,
+                          incVerts: av, incFaces: P3Rows(rows.faces, from: a.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: ap, incFCount: Int(a.fCount), flip: true, &scratch.clipA, &scratch.clipB, &m)
+                m.normal = -V3(bp[i].x, bp[i].y, bp[i].z)
+                return m
             case 3 where i < Int(a.eCount) && j < Int(b.eCount):
-                let (sep, axis) = edgeSeparation(rows.view(a), bv, rows.view(b), i, j, xf.apply(b.centroid))
-                if sep > p3SpeculativeDistance { return m }
-                if still {
-                    var contact = P3LocalManifold()
-                    if edgeContact(rows.view(a), bv, rows.view(b), i, j, axis, sep, &contact) { return contact }
-                }
+                let (sep, axis) = edgeSeparation(a, b, rows, xf, i, j)
+                var contact = P3LocalManifold()
+                if edgeContact(rows.view(a), bv, rows.view(b), i, j, axis, sep, &contact) { return contact }
             default:
                 break
             }
         }
         cache.q = xf.q.vector
         cache.p = xf.p
+        if !terrain { scratch.lanesA.load(av, Int(a.vCount)) }
         var faceASep = -Float.infinity, faceA = 0
         if terrain {
-            let v0 = bv[0], v1 = bv[1], v2 = bv[2]
             for f in 0..<Int(a.fCount) {
                 let plane = ap[f], n = V3(plane.x, plane.y, plane.z)
-                let s = min(min(dot3(n, v0), dot3(n, v1)), dot3(n, v2)) - plane.w
+                let s = P3V3W(n).dot(scratch.triangle.corners).lowest - plane.w
                 if s > p3SpeculativeDistance { return m }
                 if s > faceASep { faceASep = s; faceA = f }
             }
         } else {
             for f in 0..<Int(a.fCount) {
-                let s = faceSeparation(ap[f], bv, Int(b.vCount))
+                let s = faceSeparation(ap[f], scratch.lanesB)
                 if s > faceASep { faceASep = s; faceA = f }
             }
             if faceASep > p3SpeculativeDistance {
@@ -464,22 +481,19 @@ enum P3Collide {
         }
         var faceBSep = -Float.infinity, faceB = 0
         var near = V3.zero, far = V3.zero
-        if terrain {
+        if b.flat {
             let plane = bp[0], n = V3(plane.x, plane.y, plane.z)
-            near = av[0]
-            far = near
-            var lo = dot3(n, near), hi = lo
-            for k in 1..<Int(a.vCount) {
-                let v = av[k], h = dot3(n, v)
-                if h < lo { lo = h; near = v }
-                if h > hi { hi = h; far = v }
-            }
+            let (lo, hi) = scratch.lanesA.interval(n)
             faceBSep = lo - plane.w
             let back = -hi - bp[1].w
-            if back > faceBSep { faceBSep = back; faceB = 1; swap(&near, &far) }
+            if back > faceBSep { faceBSep = back; faceB = 1 }
+            if faceBSep <= p3SpeculativeDistance {
+                near = scratch.lanesA.corner(n, at: faceB == 0 ? lo : hi)
+                far = scratch.lanesA.corner(n, at: faceB == 0 ? hi : lo)
+            }
         } else {
             for f in 0..<Int(b.fCount) {
-                let s = faceSeparation(bp[f], av, Int(a.vCount))
+                let s = faceSeparation(bp[f], scratch.lanesA)
                 if s > faceBSep { faceBSep = s; faceB = f }
             }
         }
@@ -487,88 +501,25 @@ enum P3Collide {
             cache.feature = 2 << 28 | UInt32(faceB) << 14
             return m
         }
-        var edgeSep = -Float.infinity
-        var edgeAxis = V3.zero
-        var edgeA = -1, edgeB = -1
-        let cA = a.centroid
-        let cB = xf.apply(b.centroid)
-        let gauss = !a.flat && !b.flat
-        if terrain {
-            if !triangleContainsContact(near, far, bv[0], bv[1], bv[2], bp[faceB], faceBSep) {
-                let result = triangleEdges(rows, bv[0], bv[1], bv[2], cB, a, max(faceASep, faceBSep))
-                edgeSep = result.sep
-                edgeAxis = result.axis
-                edgeA = result.i
-                edgeB = result.j
-                if edgeSep > p3SpeculativeDistance {
-                    cache.feature = 3 << 28 | UInt32(edgeA) << 14 | UInt32(edgeB)
-                    return m
-                }
+        var edge = (sep: -Float.infinity, axis: V3.zero, i: -1, j: -1)
+        if !b.flat {
+            edge = gaussEdges(a, b, rows, bv, bp, &scratch.arcs)
+        } else if !triangleContainsContact(near, far, bv[0], bv[1], bv[2], bp[faceB], faceBSep) {
+            if !terrain {
+                scratch.sweep.load(a, rows)
+                scratch.triangle = P3TriangleLanes(bv[0], bv[1], bv[2])
             }
-        } else {
-            if gauss {
-                for j in 0..<Int(b.eCount) {
-                    let edge = P3Rows(rows.edges, from: b.eStart)[j]
-                    let p1 = bp[Int(edge.f1)], p2 = bp[Int(edge.f2)]
-                    let c = -V3(p1.x, p1.y, p1.z), d = -V3(p2.x, p2.y, p2.z)
-                    scratch.gaussCross[j] = cross3(d, c)
-                }
-            }
-            for i in 0..<Int(a.eCount) {
-                let ea = P3Rows(rows.edges, from: a.eStart)[i]
-                let pa = av[Int(ea.v1)], qa = av[Int(ea.v2)]
-                let da = qa - pa
-                let na1 = ap[Int(ea.f1)], na2 = ap[Int(ea.f2)]
-                let normalA = V3(na1.x, na1.y, na1.z), normalB = V3(na2.x, na2.y, na2.z)
-                let bxa = cross3(normalB, normalA)
-                if gauss {
-                    for f in 0..<Int(b.fCount) {
-                        let plane = bp[f]
-                        scratch.gaussProjection[f] = dot3(-V3(plane.x, plane.y, plane.z), bxa)
-                    }
-                }
-                for j in 0..<Int(b.eCount) {
-                    let eb = P3Rows(rows.edges, from: b.eStart)[j]
-                    if gauss {
-                        let cba = scratch.gaussProjection[Int(eb.f1)], dba = scratch.gaussProjection[Int(eb.f2)]
-                        guard cba * dba < 0 else { continue }
-                        let normalCross = scratch.gaussCross[j]
-                        let adc = dot3(normalA, normalCross), bdc = dot3(normalB, normalCross)
-                        guard adc * bdc < 0 && cba * bdc > 0 else { continue }
-                    }
-                    let pb = bv[Int(eb.v1)], qb = bv[Int(eb.v2)]
-                    let db = qb - pb
-                    var axis = cross3(da, db)
-                    let l = len3(axis)
-                    if l < 1e-5 * len3(da) * len3(db) + 1e-9 { continue }
-                    axis /= l
-                    var s: Float
-                    if gauss {
-                        if dot3(axis, pa - cA) < 0 { axis = -axis }
-                        s = dot3(axis, pb - pa)
-                    } else {
-                        var maxA = -Float.infinity, minA = Float.infinity, maxB = -Float.infinity, minB = Float.infinity
-                        for k in 0..<Int(a.vCount) { let x = dot3(axis, av[k]); maxA = max(maxA, x); minA = min(minA, x) }
-                        for k in 0..<Int(b.vCount) { let x = dot3(axis, bv[k]); maxB = max(maxB, x); minB = min(minB, x) }
-                        s = minB - maxA
-                        let sn = minA - maxB
-                        if sn > s || (sn == s && dot3(axis, cB - cA) < 0) { s = sn; axis = -axis }
-                    }
-                    if s > edgeSep {
-                        edgeSep = s; edgeAxis = axis; edgeA = i; edgeB = j
-                        if s > p3SpeculativeDistance {
-                            cache.feature = 3 << 28 | UInt32(i) << 14 | UInt32(j)
-                            return m
-                        }
-                    }
-                }
-            }
+            edge = triangleEdges(bv[0], bv[1], bv[2], xf.apply(b.centroid), a, max(faceASep, faceBSep), scratch.triangle, scratch.sweep)
+        }
+        if edge.sep > p3SpeculativeDistance {
+            cache.feature = 3 << 28 | UInt32(edge.i) << 14 | UInt32(edge.j)
+            return m
         }
         let tol = 0.1 * p3LinearSlop
         let faceSep = max(faceASep, faceBSep)
-        if edgeA >= 0 && edgeSep > faceSep + tol && edgeSep > 1.05 * faceSep + tol {
-            cache.feature = 3 << 28 | UInt32(edgeA) << 14 | UInt32(edgeB)
-            _ = edgeContact(rows.view(a), bv, rows.view(b), edgeA, edgeB, edgeAxis, edgeSep, &m)
+        if edge.i >= 0 && edge.sep > faceSep + tol && edge.sep > 1.05 * faceSep + tol {
+            cache.feature = 3 << 28 | UInt32(edge.i) << 14 | UInt32(edge.j)
+            _ = edgeContact(rows.view(a), bv, rows.view(b), edge.i, edge.j, edge.axis, edge.sep, &m)
             return m
         }
         if faceBSep > faceASep + tol && faceBSep > 1.02 * faceASep + tol {
@@ -585,6 +536,46 @@ enum P3Collide {
             m.normal = V3(plane.x, plane.y, plane.z)
         }
         return m
+    }
+
+    @inline(never) private static func gaussEdges(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ bv: P3Rows<V3>, _ bp: P3Rows<SIMD4<Float>>, _ arcs: inout ContiguousArray<P3EdgeArcs>) -> (sep: Float, axis: V3, i: Int, j: Int) {
+        let av = P3Rows(rows.verts, from: a.vStart), ap = P3Rows(rows.planes, from: a.planeStart)
+        let ae = P3Rows(rows.edges, from: a.eStart), be = P3Rows(rows.edges, from: b.eStart)
+        let last = Int(b.eCount) - 1, groups = last / p3Lanes + 1, cA = a.centroid
+        for g in 0..<groups {
+            let first = g * p3Lanes
+            let e0 = be[first], e1 = be[min(first + 1, last)], e2 = be[min(first + 2, last)], e3 = be[min(first + 3, last)]
+            let (sx, sy, sz, _) = transpose(bp[Int(e0.f1)], bp[Int(e1.f1)], bp[Int(e2.f1)], bp[Int(e3.f1)])
+            let (tx, ty, tz, _) = transpose(bp[Int(e0.f2)], bp[Int(e1.f2)], bp[Int(e2.f2)], bp[Int(e3.f2)])
+            let start = P3V3W(x: -sx, y: -sy, z: -sz), end = P3V3W(x: -tx, y: -ty, z: -tz), cross = end.cross(start)
+            let unused = IW(0, 1, 2, 3) .> Int32(last - first)
+            arcs[g] = P3EdgeArcs(start: start, end: end, cross: P3V3W(x: cross.x.replacing(with: 0, where: unused), y: cross.y.replacing(with: 0, where: unused), z: cross.z.replacing(with: 0, where: unused)))
+        }
+        var best = -Float.infinity, normal = V3.zero, edgeA = -1, edgeB = -1
+        for i in 0..<Int(a.eCount) {
+            let ea = ae[i], n1 = ap[Int(ea.f1)], n2 = ap[Int(ea.f2)], first = V3(n1.x, n1.y, n1.z), second = V3(n2.x, n2.y, n2.z)
+            let arc = P3EdgeArcs(start: P3V3W(first), end: P3V3W(second), cross: P3V3W(cross3(second, first)))
+            for g in 0..<groups {
+                let apart = arc.apart(arcs[g])
+                if !any(apart .< 0) { continue }
+                for lane in 0..<p3Lanes where apart[lane] < 0 {
+                    let j = g * p3Lanes + lane, eb = be[j]
+                    let pa = av[Int(ea.v1)], pb = bv[Int(eb.v1)]
+                    let da = av[Int(ea.v2)] - pa, db = bv[Int(eb.v2)] - pb
+                    var axis = cross3(da, db)
+                    let l = len3(axis)
+                    if l < 1e-5 * len3(da) * len3(db) + 1e-9 { continue }
+                    axis /= l
+                    if dot3(axis, pa - cA) < 0 { axis = -axis }
+                    let s = dot3(axis, pb - pa)
+                    if s > best {
+                        best = s; normal = axis; edgeA = i; edgeB = j
+                        if s > p3SpeculativeDistance { return (best, normal, edgeA, edgeB) }
+                    }
+                }
+            }
+        }
+        return (best, normal, edgeA, edgeB)
     }
 
     @inline(never) static func clipFaces(refVerts: P3Rows<V3>, refFaces: P3Rows<P3Face>, refFaceVerts: P3Rows<Int32>, refPlane: SIMD4<Float>, refFace: Int,

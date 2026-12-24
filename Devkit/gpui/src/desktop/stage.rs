@@ -65,7 +65,7 @@ impl LoomSpeck {
 #[derive_ReprC]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct LoomPlace {
+pub struct LoomPathPlace {
     pub a: f64,
     pub b: f64,
     pub c: f64,
@@ -74,7 +74,7 @@ pub struct LoomPlace {
     pub ty: f64,
 }
 
-impl LoomPlace {
+impl LoomPathPlace {
     fn at(&self, [x, y]: [f64; 2]) -> [f32; 2] {
         [self.a * x + self.c * y + self.tx, self.b * x + self.d * y + self.ty].map(|v| finite(v as f32))
     }
@@ -408,12 +408,13 @@ pub fn corners(a: f32, b: f32, c: f32, d: f32) -> Corners<Pixels> {
 }
 
 impl Stage {
-    fn visible_clip(&self, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
-        let &clip = self.clips.last()?;
-        if self.frame.items.len() >= MAX_ITEMS || clip.is_empty() || bounds.is_some_and(|b| !b.intersects(&clip)) {
-            return None;
+    fn visible_clip(&mut self, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+        let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
+        let visible = clip.filter(|clip| !clip.is_empty() && bounds.is_none_or(|b| b.intersects(clip)));
+        if visible.is_none() {
+            self.replay.cull(clip);
         }
-        Some(clip)
+        visible.copied()
     }
 
     fn draws_in_software(&self) -> bool {
@@ -431,10 +432,7 @@ impl Stage {
 
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
         let curve = take(&mut self.curve);
-        let Some(clip) = self.visible_clip(bounds) else {
-            let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
-            return self.replay.cull(clip);
-        };
+        let Some(clip) = self.visible_clip(bounds) else { return };
         self.frame.items.push(Item { clip, shape, curve });
     }
 
@@ -899,6 +897,7 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| s.groups.len() < group::MAX_DEPTH) else { return false };
+        s.replay.cut(&bounds, &clip);
         let bounds = bounds.intersect(&clip);
         s.clips.push(bounds);
         s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len() });
@@ -947,9 +946,12 @@ pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
     stage(|s| {
         let Some(clip) = s.visible_clip(None) else { return };
         let held: usize = s.frame.items.iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).sum();
-        let specks: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
-        if !specks.is_empty() {
-            s.push(None, Shape::Specks(specks));
+        let drawn: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
+        if drawn.len() < specks.len() {
+            s.replay.cull(Some(&clip));
+        }
+        if !drawn.is_empty() {
+            s.push(None, Shape::Specks(drawn));
         }
     });
 }
@@ -1043,7 +1045,7 @@ pub fn loom_path_dash(length: f32) {
 }
 
 #[ffi_export]
-pub fn loom_path_trace(verbs: c_slice::Ref<'_, u8>, points: c_slice::Ref<'_, f32>, place: LoomPlace) {
+pub fn loom_path_trace(verbs: c_slice::Ref<'_, u8>, points: c_slice::Ref<'_, f32>, place: LoomPathPlace) {
     let mut points = points.chunks_exact(2).map(|p| [f64::from(p[0]), f64::from(p[1])]);
     let (mut start, mut last) = ([0.; 2], [0.; 2]);
     stage(|s| {
@@ -1464,7 +1466,7 @@ mod tests {
 
     #[test]
     fn a_drawing_sent_at_once_has_the_steps_of_its_calls() {
-        let place = LoomPlace { a: 0.3881, b: 1.2067, c: -1.2067, d: 0.3881, tx: 17.13, ty: -4.9 };
+        let place = LoomPathPlace { a: 0.3881, b: 1.2067, c: -1.2067, d: 0.3881, tx: 17.13, ty: -4.9 };
         let verbs = [0u8, 1, 2, 3, 4, 2, 0, 3, 4, 1];
         let points: Vec<f32> = (0..28).map(|i| (i * i % 37) as f32 * 1.7 - 20.3).collect();
         let traced = |verbs: &[u8], points: &[f32]| {

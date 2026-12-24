@@ -63,7 +63,7 @@ struct RasterSpriteBrush3D {
         return emission.sprite.sample(uv, extra: emission.extra, color: emission.color, level: level, linear: emission.linear)
     }
 
-    private static let decoded: [Float] = (0...255).map { SceneLight3D.linear(Float($0) / 255) }
+    static let decoded: [Float] = (0...255).map { SceneLight3D.linear(Float($0) / 255) }
 
     static func resolveLinear(_ a: SIMD4<UInt8>, _ b: SIMD4<UInt8>, _ c: SIMD4<UInt8>, _ d: SIMD4<UInt8>) -> SIMD4<UInt8> {
         if a == b && b == c && c == d { return a }

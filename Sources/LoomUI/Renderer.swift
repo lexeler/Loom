@@ -1068,7 +1068,7 @@ final class Renderer {
             reclaim(layer)
             return
         }
-        layer.removeFromSuperlayer()
+        layer.retireFromSuperlayer()
         for (owner, mask) in masks where owner.owner == nil && owner.slicedImageMask === mask {
             owner.mask = nil
         }
@@ -3055,10 +3055,6 @@ final class Renderer {
         case .divider:
             l.backgroundColor = theme.color(s.foreground ?? s.background, default: "separator")
             if !((s.foreground ?? s.background)?.isLiteral ?? false) { bits.insert(.base) }
-        case .progress, .slider, .stepSlider, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .fireTimer, .chart, .chartPreview, .chartLegend:
-            l.backgroundColor = nil
-        case .glassWave:
-            l.backgroundColor = nil
         case .colorPicker:
             break
         case .circle:
@@ -3092,6 +3088,8 @@ final class Renderer {
             return
         case .toggle:
             break
+        case _ where !e.roundsLayer:
+            l.backgroundColor = nil
         default:
             let bg = s.hoverColor != nil || s.pressColor != nil || e.defaultHoverFeedback ? stateBackground(e, pressed: pressTarget === e, hovered: hoverBackground === e) : theme.colorOrNil(s.background) ?? l.groupBackground
             if (l.shader.map { $0.background } ?? l.backgroundColor) != bg { l.backgroundColor = bg }

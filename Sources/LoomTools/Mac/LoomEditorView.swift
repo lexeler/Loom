@@ -3358,7 +3358,7 @@ extension LoomEditorView {
                 self.refreshDemoTool()
                 self.goldenLoad = decode(url, finish)
             } else {
-                let data = try? LoomToolJSON.readBytes(url, limit: 64 << 20)
+                let data = try? LoomPortableJSON.readBytes(url, limit: 64 << 20)
                 let image = data.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
                 finish(image, false)
             }

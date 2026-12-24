@@ -1,0 +1,9 @@
+meta background = "clear"
+meta structuralAnimation = 0
+
+state query = ""
+state placeholder = ""
+state color = "text"
+state size = 13
+
+TextField(placeholder, text: $query).font(size: size).foreground(color).fillWidth().fillHeight().accessibilityLabel(placeholder).id("query")

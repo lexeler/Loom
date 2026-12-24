@@ -3,11 +3,10 @@ import LoomCore
 import XCTest
 
 final class SurfaceValuesPolicyTests: XCTestCase {
-    func testGlassFieldsAndUnplaced() {
-        let v = Value.record(["radius": .null, "cornerRadius": .int(6), "x": .int(2), "playing": .bool(true)])
+    func testGlassFields() {
+        let v = Value.record(["radius": .null, "cornerRadius": .int(6)])
         XCTAssertEqual(LoomSurfaceValues.field(v, "radius", "cornerRadius"), .null)
         XCTAssertEqual(LoomSurfaceValues.number(v, "radius", "cornerRadius", default: 1), 6)
-        XCTAssertEqual(LoomSurfaceValues.unplaced(v), .record(["radius": .null, "cornerRadius": .int(6)]))
     }
 
     func testStrokeAndFilters() {

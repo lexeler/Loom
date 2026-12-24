@@ -1,4 +1,5 @@
 import AppKit
+import LoomCoreAnimation
 import XCTest
 @testable import LoomUI
 
@@ -50,17 +51,80 @@ final class FrameCommitTests: XCTestCase {
         return fewest
     }
 
-    func testOverflowLayerLivesUntilTheNextFrame() {
-        LoomFrameCommit.beginFrames()
-        defer { LoomFrameCommit.endFrames() }
+    private func retireOneLayer() -> () -> CALayer? {
         weak var held: CALayer?
         autoreleasepool {
             let layer = CALayer()
             held = layer
             LoomFrameCommit.frame { LoomFrameCommit.retire(layer) }
         }
-        XCTAssertNotNil(held)
-        LoomFrameCommit.frame { XCTAssertNil(held) }
+        return { held }
+    }
+
+    func testARemovedLayerOutlivesTheCommitOfItsFrame() {
+        let clock = LoomFrameClock(view: NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)))
+        clock.useManualTime(period: 1 / 120)
+        clock.drive(period: 1 / 120, from: 100)
+        let batching = clock.add(maxFps: 0, fast: true) { _ in }
+        let committing = clock.add(maxFps: 0) { _ in }
+        clock.refresh()
+        XCTAssertTrue(LoomFrameCommit.defers)
+        clock.deliver(100)
+        let held = retireOneLayer()
+        clock.deliver(100 + 1.0 / 120)
+        XCTAssertNotNil(held(), "the layer was removed after the last tick, so its removal is not committed yet")
+        clock.deliver(100 + 1.0 / 120)
+        XCTAssertNotNil(held(), "a second clock ticked in the same frame")
+        clock.deliver(100 + 2.0 / 120)
+        XCTAssertNil(held())
+        committing()
+        batching()
+        XCTAssertFalse(LoomFrameCommit.defers)
+    }
+
+    func testRemovedLayersWaitForAFrameThatCommitsAnyway() {
+        let clock = LoomFrameClock(view: NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)))
+        clock.useManualTime(period: 1 / 120)
+        clock.drive(period: 1 / 120, from: 100)
+        let cancel = clock.add(maxFps: 0, fast: true) { _ in }
+        clock.refresh()
+        clock.deliver(100)
+        let held = retireOneLayer()
+        CATransaction.flush()
+        for frame in 1 ... 5 {
+            clock.deliver(100 + Double(frame) / 120)
+            XCTAssertFalse(Self.hasOpenTransaction(), "frame \(frame)")
+        }
+        XCTAssertNotNil(held())
+        clock.deliver(101)
+        LoomFrameCommit.transaction = LoomAnimationTransaction(targetTime: 101.1)
+        LoomFrameCommit.frame {}
+        LoomFrameCommit.transaction = LoomAnimationTransaction(targetTime: 101.2)
+        LoomFrameCommit.frame {}
+        LoomFrameCommit.transaction = LoomAnimationTransaction()
+        XCTAssertNil(held())
+        cancel()
+    }
+
+    func testRemovedLayersLeaveWhenBatchingEnds() {
+        LoomFrameCommit.beginFrames()
+        let held = retireOneLayer()
+        XCTAssertNotNil(held())
+        LoomFrameCommit.endFrames()
+        XCTAssertFalse(LoomFrameCommit.hasPending)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(held())
+    }
+
+    func testRemovedLayersLeaveWithoutAClock() {
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        let held = retireOneLayer()
+        for _ in 0 ..< 3 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+            LoomFrameCommit.frame {}
+        }
+        XCTAssertNil(held())
     }
 
     func testDeliveriesApplyAtOnceWithoutFrames() {

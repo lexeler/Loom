@@ -93,8 +93,10 @@ struct RasterFrame3D {
     var height = 0
     var clear = SIMD4<UInt8>(0, 0, 0, 0)
     var light = RasterLight3D()
+    var gloss: RasterGlossScene3D?
     var asciiSets: AsciiNodeSets?
     var vertices: [RasterVertex3D] = []
+    var partSlots: [UInt32] = []
     var triangles: [RasterTriangle3D] = []
     var surfaces: [RasterSurface3D] = []
     var textures: [RasterTexture3D] = []
@@ -182,6 +184,8 @@ final class RasterLane3D {
             let columns = Int(left)..<max(Int(left), Int(right) + 1)
             if grass || first < ids.endIndex {
                 Self.blend(frame, ids[first...], columns, top: top, bottom: bottom, depth: &depth, owner: owner, samples: &samples, pixels: &pixels, start: start)
+            } else if let gloss = frame.gloss {
+                Self.shade(frame, gloss, columns, top: top, bottom: bottom, owner, &pixels, start)
             } else {
                 Self.shade(frame, columns, top: top, bottom: bottom, owner, &pixels, start)
             }
@@ -389,16 +393,20 @@ final class RasterLane3D {
         let count = (bottom - top) * frame.width
         if samples.count < count * 4 { samples = Array(repeating: .zero, count: count * 4) }
         for i in 0..<count * 4 { samples[i] = frame.clear }
-        var brushes = [Brush](repeating: Brush(), count: 8)
-        for y in top..<bottom {
-            let row = (y - top) * frame.width
-            for x in columns {
-                let i = row + x, ids = owner[i]
-                guard any(ids .!= 0) else { continue }
-                var last = SIMD4<UInt8>.zero
-                for s in 0..<4 {
-                    if s == 0 || ids[s] != ids[s - 1] { last = unpacked(brushes[Int(ids[s] & 7)].color(frame, ids[s], x: x, y: y, owner, row)) }
-                    samples[i * 4 + s] = last
+        if let gloss = frame.gloss {
+            fill(frame, gloss, columns, top: top, bottom: bottom, owner, &samples)
+        } else {
+            var brushes = [Brush](repeating: Brush(), count: 8)
+            for y in top..<bottom {
+                let row = (y - top) * frame.width
+                for x in columns {
+                    let i = row + x, ids = owner[i]
+                    guard any(ids .!= 0) else { continue }
+                    var last = SIMD4<UInt8>.zero
+                    for s in 0..<4 {
+                        if s == 0 || ids[s] != ids[s - 1] { last = unpacked(brushes[Int(ids[s] & 7)].color(frame, ids[s], x: x, y: y, owner, row)) }
+                        samples[i * 4 + s] = last
+                    }
                 }
             }
         }

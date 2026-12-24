@@ -2,6 +2,8 @@ import Foundation
 import LoomCore
 
 public final class TextSystem: TextMeasurer {
+    public typealias AttributedTextAlignment = LoomTextAlignment
+
     public var theme: LoomTheme {
         get {
             lock.lock()
@@ -257,9 +259,9 @@ public final class TextSystem: TextMeasurer {
                 return CGSize(width: min(maxWidth, style.slotWidths(segments.sizes).reduce(0, +)), height: style.height)
             }
         }
-        if element.kind == .tokenField { return LoomTokenFieldControl.measure(element, maxWidth: maxWidth, theme: current) }
-        if element.kind == .chartLegend { return ChartLegendLayer.measure(element, maxWidth: maxWidth) }
-        if element.kind == .chart { return ChartLegendLayer.measureChart(element, maxWidth: maxWidth) }
+        if element.kind == .tokenField || element.kind == .chartLegend || element.kind == .chart {
+            return Self.controlSize(element, maxWidth: maxWidth, theme: current)
+        }
         if let m = measureNativeControl?(element, maxWidth) { return m }
         if element.kind == .segments, !element.style.overlapping, element.style.width == nil, element.style.maxWidth != .infinity, element.style.widthPercent == nil {
             let segments = segmentsBox(element)
@@ -493,7 +495,9 @@ public final class TextSystem: TextMeasurer {
                     box.hostEmojiRects = layout.emojis.map { $0.rect }
                     box.hostInlineMediaTint = layout.inlineMediaTint
                 }
+                #if !LOOM_PORTABLE
                 box.nativeParagraph = layout.nativeParagraph
+                #endif
                 box.hostDecoration = layout.decoration
                 box.hostSelectionGeometry = layout.selectionGeometry
                 box.hostGlyphInk = layout.glyphInk?.bounds
@@ -1315,8 +1319,8 @@ public final class TextSystem: TextMeasurer {
         let parsedLinks: [(range: NSRange, target: String)]
         let parsedSpoilers: [NSRange]
         let parsedEmojis: [(range: NSRange, id: String)]
-        let parsedImages: [(range: NSRange, image: CGImage)]
-        let backgrounds: [LoomSpanBackground<CGColor>]
+        let parsedImages: [(range: NSRange, image: LoomPixelImage)]
+        let backgrounds: [LoomSpanBackground<LoomColor>]
         let inks: [TextInk]
         let backgroundInks: [ColorRef]
         let imageNames: [String]
@@ -1425,8 +1429,8 @@ public final class TextSystem: TextMeasurer {
         var parsedLinks: [(range: NSRange, target: String)] = []
         var parsedSpoilers: [NSRange] = []
         var parsedEmojis: [(range: NSRange, id: String)] = []
-        var parsedImages: [(range: NSRange, image: CGImage)] = []
-        var backgrounds: [LoomSpanBackground<CGColor>] = []
+        var parsedImages: [(range: NSRange, image: LoomPixelImage)] = []
+        var backgrounds: [LoomSpanBackground<LoomColor>] = []
         var inks: [TextInk] = []
         var backgroundInks: [ColorRef] = []
         var imageNames: [String] = []
@@ -1591,7 +1595,7 @@ public final class TextSystem: TextMeasurer {
                     }
                     return truncationToken(font: base.0, attributes: tokenAttributes)
                 }
-                let line = LoomTypesetter.paragraphEndLine(string.bridged, from: start, maxWidth: lineWidth, truncation: mode, token: token)
+                let line = breaker.paragraphEndLine(string.bridged, from: start, maxWidth: lineWidth, truncation: mode, token: token)
                     ?? LoomTypesetter.truncate(rest, maxWidth: lineWidth, truncation: mode, token: token, unfitted: { _ in breaker.line(at: start, count: count) }).line
                 return (line, rest)
             }
@@ -1624,7 +1628,7 @@ public final class TextSystem: TextMeasurer {
         box.truncationSource = truncationSource
         box.quotes = quoteBoxes
         if reusable {
-            #if (DEBUG || LOOM_BENCH) && os(macOS)
+            #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
             box.canReuseWrappedLines = true
             #endif
             lock.lock()
@@ -1769,7 +1773,7 @@ public final class TextSystem: TextMeasurer {
             } else if let size = TextSystem.themedImageSize(image: s.image, checkmark: s.checkmark, theme: theme, scale: scale) {
                 noteThemedImage(element, size: size)
                 return size
-            } else if let size = LoomSymbolStyle.naturalSize(element) {
+            } else if let size = Self.naturalSymbolSize(element) {
                 return size
             }
         }

@@ -1064,6 +1064,14 @@ struct KCompiler {
         return .v(d)
     }
 
+    private mutating func takeAddition(_ result: KV, to acc: Int32) -> Int32? {
+        guard case let .v(sum) = result, !strings.contains(sum), code.count >= 2 else { return nil }
+        let add = code[code.count - 2], charge = code[code.count - 1]
+        guard charge.op == .charge, charge.a == sum, add.op == .binV, add.d == sum, add.a == acc, add.c == Int32(BinaryOp.add.rawValue) else { return nil }
+        code.removeLast(2)
+        return add.b
+    }
+
     private mutating func charge(_ result: KV) throws {
         switch result {
         case let .c(v): cost += VM.cost(v)
@@ -1364,6 +1372,11 @@ struct KCompiler {
                 guard scalarResult || scalarish(r) else { throw KFail() }
                 try emit(KI(op: .smov, d: acc, a: try toScalar(r)))
                 result = .s(acc)
+            } else if let added = takeAddition(r, to: acc) {
+                let nodes = try newS()
+                setup.append(KI(op: .smov, d: nodes, a: try constS(.int(0))))
+                try emit(KI(op: .extendV, d: acc, a: added, b: nodes))
+                result = .v(acc)
             } else {
                 try emit(KI(op: .vmov, d: acc, a: try toBox(r)))
                 result = .v(acc)

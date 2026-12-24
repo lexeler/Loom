@@ -4,6 +4,9 @@ state name = "Ann"
 state taps = 0
 state tab = 0
 state link = "none"
+state note = "Zoë 👨‍👩‍👧 says\none two three four five six seven eight nine ten eleven twelve\nשלום world"
+state code = "hunter2"
+state loading = false
 
 ScrollView {
     VStack(spacing: 12) {
@@ -11,6 +14,12 @@ ScrollView {
         HStack { Text("Alerts"); Spacer(); Toggle(isOn: $alerts).accessibilityLabel("Alerts") }.frame(height: 32)
         Slider(value: $volume, min: 0, max: 100, step: 10).accessibilityLabel("Volume")
         TextField("Name", text: $name)
+        TextField("Note", text: $note).lineLimit(8).frame(width: 220, height: 130)
+        TextField("Password", text: $code).secure()
+        HStack {
+            Button { Text("Load") }.onTap { loading = true; after(1) { loading = false } }.busy(loading)
+            Button { Text("Blink") }.onTap { loading = true; after(0.05) { loading = false } }
+        }
         Segments(titles: ["Day", "Night"], binding: $tab)
         Button { Text("Save") }.onTap { taps = taps + 1; emit("saved", taps) }
         Text("Read the [rules](https://example.com/rules)").markdown().textAlign(.trailing).fillWidth().onLink { link = url }

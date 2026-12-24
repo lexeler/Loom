@@ -8,12 +8,12 @@ final class RowRecording {
         let stamp: UInt32
         let hosted: (name: String, size: CGSize)?
         var isHeld = false
+        var isPending = false
     }
 
     struct Setting: Equatable {
         let place: Affine
         let alpha: Double
-        let pressFactor: Double
         let fade: Double
         let scale: Double
         let palette: Int
@@ -90,7 +90,7 @@ extension Painter {
         guard c.clips.isEmpty, c.blend == nil, c.frame == nil, c.mixing == nil, lively.isEmpty || !lively.contains(ObjectIdentifier(e)) else { return nil }
         let ancestry = ancestry(of: e)
         guard !ancestry.isHovered else { return nil }
-        return RowRecording.Setting(place: Affine(a: c.t.a, d: c.t.d), alpha: c.alpha, pressFactor: c.pressFactor, fade: c.fade, scale: c.scale, palette: type.generation, foreground: ancestry.foreground, reducesMotion: reducesMotion)
+        return RowRecording.Setting(place: Affine(a: c.t.a, d: c.t.d), alpha: c.alpha, fade: c.fade, scale: c.scale, palette: type.generation, foreground: ancestry.foreground, reducesMotion: reducesMotion)
     }
 
     private func ancestry(of e: Element) -> (isHovered: Bool, foreground: ColorRef?) {
@@ -118,6 +118,7 @@ extension Painter {
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
+                if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { return false }
                 let shown = images.host?(hosted.name, hosted.size)
                 if let next = shown?.next { expect(next) }
                 guard picture.isHeld || shown?.id ?? 0 == picture.id else { return false }

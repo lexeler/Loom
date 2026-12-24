@@ -619,6 +619,8 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            #[cfg(target_os = "linux")]
+            super::pointer_lock::pressed(window);
             if e.button == MouseButton::Left {
                 drag_out::pressed(e.position);
             }
@@ -709,9 +711,10 @@ fn listen(window: &mut Window) {
 
 #[cfg(target_os = "linux")]
 pub fn load_fonts(cx: &mut App) {
-    let fonts: [&'static [u8]; 4] = [
+    let fonts: [&'static [u8]; 5] = [
         include_bytes!("../../fonts/IBMPlexSans-Regular.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Italic.ttf"),
+        include_bytes!("../../fonts/IBMPlexSans-Medium.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBold.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];

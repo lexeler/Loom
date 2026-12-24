@@ -108,13 +108,13 @@ extension Typesetter {
         }
     }
 
-    func placed(_ e: Element) -> Placed { placed(e, content: content(e)) }
+    func placed(_ e: Element) -> Placed { placed(e, text(e)) }
 
-    func placed(_ e: Element, content: Content) -> Placed {
+    func placed(_ e: Element, _ text: ElementText) -> Placed {
         let s = e.style
         let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
-        let block = block(e, content: content, width: width)
-        return Placed(content: content, block: block, align: s.textAlign, width: Double(width),
+        let block = block(e, text, width: width)
+        return Placed(content: text.content, block: block, align: s.textAlign, width: Double(width),
                       origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())))
     }
 }

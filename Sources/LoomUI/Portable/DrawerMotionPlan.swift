@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public enum LoomDrawerCurvePlan: Equatable, Sendable {
     case linear
@@ -9,6 +10,16 @@ public enum LoomDrawerCurvePlan: Equatable, Sendable {
 
     public static let easeOutCirc = LoomDrawerCurvePlan.cubic(0, 0.55, 0.45, 1)
     public static let easeInCirc = LoomDrawerCurvePlan.cubic(0.55, 0, 1, 0.45)
+
+    var timing: LoomTiming {
+        switch self {
+        case .linear: return .named("linear")
+        case .easeIn: return .named("easeIn")
+        case .easeOut: return .named("easeOut")
+        case .easeInOut: return .named("easeInOut")
+        case let .cubic(x1, y1, x2, y2): return .bezier(Double(x1), Double(y1), Double(x2), Double(y2))
+        }
+    }
 }
 
 public struct LoomDrawerMotionPlan: Equatable, Sendable {

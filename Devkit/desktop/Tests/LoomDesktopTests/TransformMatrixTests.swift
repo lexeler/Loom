@@ -342,9 +342,9 @@ final class TransformMatrixTests: XCTestCase {
 
     func testAPointerTiltIsTheSameUnderAnIdentityMatrix() throws {
         let tilt = ".pointerTransform(pitch: 10, yaw: 30, perspective: 200, raw: true)"
-        let pose = try pointed(tilt).pose, same = try pointed(tilt + ".transform(matrix: [1, 0, 0, 1, 0, 0])").pose
+        let pose = try pointed(tilt).pose, stretched = captured, same = try pointed(tilt + ".transform(matrix: [1, 0, 0, 1, 0, 0])").pose
         XCTAssertLessThan(pose.a, 0.99)
-        XCTAssertFalse(captured)
+        XCTAssertTrue(stretched && captured)
         for corner in [CGPoint.zero, CGPoint(x: 40, y: 20)] {
             let place = pose.apply(corner)
             point(same.apply(corner), Double(place.x), Double(place.y))

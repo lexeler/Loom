@@ -1,4 +1,3 @@
-#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 
@@ -295,4 +294,3 @@ extension LoomHostText {
         return LoomHostTextPublication(size: layout.size, spans: LoomHostText.spans(id: id, generation: generation, text: parsed.string))
     }
 }
-#endif

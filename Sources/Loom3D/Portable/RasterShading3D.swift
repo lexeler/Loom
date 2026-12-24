@@ -149,7 +149,13 @@ struct RasterLight3D {
             sunKeep = 1 - shadows.strength * (1 - visibility)
         }
         if let clouds = sunClouds {
-            for i in 0..<4 where seen[i] && facing[i] > 0 { sunKeep[i] *= clouds.sunlight(at: F4(world[i], 0)) }
+            func isLit(_ i: Int) -> Bool { seen[i] && facing[i] > 0 }
+            let lit = seen .& (facing .> 0)
+            if isLit(1), isLit(2), isLit(0) || isLit(3), let keep = clouds.sunlight(at: world, lit: lit) {
+                sunKeep.replace(with: sunKeep * keep, where: lit)
+            } else {
+                for i in 0..<4 where isLit(i) { sunKeep[i] *= clouds.sunlight(at: F4(world[i], 0)) }
+            }
         }
         var contact = F4(repeating: 1)
         if contacts.count > 0 {
@@ -188,9 +194,9 @@ struct RasterLight3D {
 }
 
 final class RasterTexture3D {
-    private let width: Int
-    private let height: Int
-    private let texels: [SIMD4<UInt8>]
+    let width: Int
+    let height: Int
+    let texels: [SIMD4<UInt8>]
 
     init?(_ texture: ModelTexture3D) {
         width = texture.width

@@ -151,6 +151,73 @@ final class ParticlesTests: XCTestCase {
         XCTAssertTrue(box.allSatisfy { $0.x == 0 || $0.x == 100 || $0.y == 0 || $0.y == 100 })
     }
 
+    func testACircularEmitterUsesItsWidthForBothAxes() throws {
+        let options = "birthRate: 50, lifetime: 1, velocity: 0, shape: \"circle\", width: 0.1, height: 0.05"
+        let rim = try step(try open(options + ", mode: \"outline\""), 0.9).sparks
+        XCTAssertGreaterThan(rim.count, 20)
+        for spark in rim { XCTAssertEqual(hypot(spark.x - 50, spark.y - 50), 5, accuracy: 1e-9) }
+        let disc = try step(try open(options + ", mode: \"surface\""), 0.9).sparks
+        XCTAssertEqual(disc, try step(try open(options.replacingOccurrences(of: "0.05", with: "0.1") + ", mode: \"surface\""), 0.9).sparks)
+    }
+
+    func testMovingThePlayheadOnlyMovesNewSparks() throws {
+        let screen = try open(source: """
+        state x = 0.1
+        on move(v) { x = v }
+        VStack {
+            Particles(x: x, y: x, direction: 0, velocity: 10, lifetime: 1,
+                      cells: [["birthRate": 4], ["birthRate": 2]]).frame(width: 100, height: 100)
+        }
+        """)
+        XCTAssertTrue(screen.send("move", [.double(0.5)]))
+        try step(screen, 0.375)
+        XCTAssertTrue(screen.send("move", [.double(0.75)]))
+        let sparks = try step(screen, 0.75).sparks
+        XCTAssertEqual(sparks.map(\.x), [17.5, 15, 52.5, 75, 17.5, 52.5])
+        XCTAssertEqual(sparks.map(\.y), [10, 10, 50, 75, 10, 50])
+        XCTAssertTrue(try step(screen, 2).sparks.allSatisfy { $0.y == 75 })
+    }
+
+    func testChangingTheSourceBetweenBurstsPreservesTheFirstBurst() throws {
+        let screen = try open(source: """
+        state on = true
+        state small = false
+        on stop() { on = false; small = true }
+        on start() { on = true }
+        VStack {
+            Particles(playing: on, birthRate: 4, duration: 0.5, lifetime: 3, velocity: 0,
+                      shape: "rectangle", width: small ? 0 : 1, height: small ? 0 : 1).frame(width: 100, height: 100)
+        }
+        """)
+        let first = try step(screen, 0.5).sparks
+        XCTAssertEqual(first.count, 2)
+        XCTAssertTrue(screen.send("stop"))
+        XCTAssertEqual(try step(screen, 1).sparks, first)
+        XCTAssertTrue(screen.send("start"))
+        try step(screen, 1.5)
+        let both = try step(screen, 2).sparks
+        XCTAssertEqual(Array(both.prefix(2)), first)
+        XCTAssertEqual(both.dropFirst(2).map(\.x), [50, 50])
+        XCTAssertEqual(both.dropFirst(2).map(\.y), [50, 50])
+    }
+
+    func testQuickRestartsAndMovesKeepAShortHistory() throws {
+        let screen = try open(source: """
+        state on = true
+        state x = 0
+        on toggle(v) { on = !on; x = v }
+        VStack { Particles(playing: on, x: x, birthRate: 4, duration: 0.5, lifetime: 600, lifetimeRange: 600, velocity: 0).frame(width: 100, height: 100) }
+        """)
+        for turn in 1...3300 {
+            XCTAssertTrue(screen.send("toggle", [.double(Double(turn) / 3300)]))
+            try step(screen, Double(turn) / 2)
+        }
+        let particles = try step(screen, 1650)
+        XCTAssertEqual(particles.remembered.runs, Particles.bursts)
+        XCTAssertLessThanOrEqual(particles.remembered.sources, Int(Particles.most))
+        XCTAssertFalse(particles.sparks.isEmpty)
+    }
+
     func testFramesAreRequestedOnlyWhileParticlesLiveOrAreBorn() throws {
         let screen = try open("birthRate: 10, lifetime: 1, velocity: 0, duration: 0.5")
         XCTAssertTrue(try more(screen, 0.4))
@@ -159,6 +226,23 @@ final class ParticlesTests: XCTestCase {
         XCTAssertTrue(try step(screen, 1.6).sparks.isEmpty)
         let steady = try open("birthRate: 0, lifetime: 1")
         XCTAssertFalse(try more(steady, 0))
+    }
+
+    func testABurstPausesInAnInactiveWindowAndResumesWithoutCatchingUp() throws {
+        let options = "birthRate: 8, duration: 0.5, lifetime: 1, velocity: 20, spin: 90, alphaSpeed: -1"
+        let screen = try open(options)
+        let before = try step(screen, 0.25).sparks
+        XCTAssertNotNil(screen.painter.wake)
+        screen.painter.glass.keyWindow = { false }
+        screen.painter.isActive = { false }
+        XCTAssertEqual(try step(screen, 2).sparks, before)
+        XCTAssertNil(screen.painter.wake)
+        screen.painter.isActive = { true }
+        XCTAssertEqual(try step(screen, 10).sparks, before)
+        XCTAssertNotNil(screen.painter.wake)
+        XCTAssertEqual(try step(screen, 10.25).sparks, try step(try open(options), 0.5).sparks)
+        XCTAssertTrue(try step(screen, 12).sparks.isEmpty)
+        XCTAssertNil(screen.painter.wake)
     }
 
     func testPausingStopsBirthsAndResumingContinues() throws {
@@ -178,6 +262,57 @@ final class ParticlesTests: XCTestCase {
         let sparks = try step(try open("birthRate: 100000, lifetime: 10"), 20).sparks
         XCTAssertGreaterThan(sparks.count, 0)
         XCTAssertLessThanOrEqual(Double(sparks.count), Particles.most)
+    }
+
+    func testFadedSparksLeaveRoomForTheNextBurst() throws {
+        let screen = try open(source: """
+        state on = true
+        on play(v) { on = v }
+        VStack { Particles(playing: on, birthRate: 3000, duration: 0.5, lifetime: 10, velocity: 0, alphaSpeed: -2).frame(width: 100, height: 100) }
+        """)
+        XCTAssertFalse(try step(screen, 0.4).sparks.isEmpty)
+        XCTAssertTrue(screen.send("play", [.bool(false)]))
+        XCTAssertTrue(try step(screen, 1.5).sparks.isEmpty)
+        XCTAssertNotNil(screen.painter.wake)
+        XCTAssertTrue(screen.send("play", [.bool(true)]))
+        try step(screen, 1.5)
+        XCTAssertGreaterThan(try step(screen, 2).sparks.count, 1000)
+    }
+
+    func testRecolouringAPausedEmitterKeepsTheLiveSparks() throws {
+        let screen = try open(source: """
+        state on = true
+        state blue = false
+        on pause() { on = false }
+        on recolour() { blue = true }
+        VStack {
+            Particles(playing: on, birthRate: 4, lifetime: 1, velocity: 10, direction: 0)
+                .foreground(blue ? "#0000ff" : "#ff0000").frame(width: 100, height: 100)
+        }
+        """)
+        try step(screen, 0.25)
+        XCTAssertTrue(screen.send("pause"))
+        let before = try step(screen, 0.375).sparks
+        XCTAssertEqual(before.map(\.ink), [Ink(1, 0, 0), Ink(1, 0, 0)])
+        XCTAssertTrue(screen.send("recolour"))
+        let after = try step(screen, 0.5).sparks
+        XCTAssertEqual(after.map(\.ink), [Ink(0, 0, 1), Ink(0, 0, 1)])
+        XCTAssertEqual(after.map(\.x), [55, 52.5])
+        XCTAssertTrue(try step(screen, 1.5).sparks.isEmpty)
+    }
+
+    func testTheModifierDrawsItsParticlesWhenItAsksForSpriteKit() throws {
+        let screen = try open(source: """
+        VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 100).particles(birthRate: 10, lifetime: 1, velocity: 0, engine: "spritekit")
+        }
+        """)
+        let view = try XCTUnwrap(screen.hit(CGPoint(x: 1, y: 1)) { $0.style.particles != .null }).element
+        let particles = Particles()
+        let palette = try Palette(file: nil, name: "Day")
+        _ = particles.update(view, palette, 0, in: size)
+        _ = particles.update(view, palette, 0.55, in: size)
+        XCTAssertEqual(particles.sparks.count, 6)
     }
 
     #if os(Linux) || os(Windows)

@@ -11,11 +11,18 @@ extension LoomGlyphInk {
     }
 }
 
-final class RegisteredHostTextIdentity: HostTextIdentity {
-    var raster: (key: TextRasterizer.Key, image: CGImage)?
-}
-
 extension TextBox {
+    var outset: CGSize {
+        guard key.host == nil else { return TextLayer.outset }
+        if let cached = Self.inkLock.withLock({ cachedOutset }) { return cached }
+        let top = origins.first?.y ?? 0, below = size.height - (origins.last?.y ?? 0), room = TextLayer.outset.height
+        let reaches = backgrounds.contains { $0.shape != .plain || $0.ascent + 1 > top + room || $0.descent + 1 > below + room }
+        let figures = reaches ? backgroundFigures() : []
+        let outset = TextRasterOutset.fitting(height: size.height, lines: zip(lines, origins).lazy.map { ($0.metrics, $1.y) }, figures: figures.map(\.figure))
+        Self.inkLock.withLock { cachedOutset = outset }
+        return outset
+    }
+
     func runInk(_ attributes: NSDictionary) -> CGColor? {
         if let colors = inkColors, let i = attributes[LoomCoreTextBackend.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
         return LoomCoreTextBackend.foregroundColor(attributes)

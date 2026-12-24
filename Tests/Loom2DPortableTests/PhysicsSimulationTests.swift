@@ -781,6 +781,46 @@ final class PhysicsSimulationTests: XCTestCase {
         XCTAssertNil(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: [nil]))
     }
 
+    func testALargePictureIsDrawnInTexelsAndThenEnlarged() throws {
+        var state: UInt64 = 11
+        func next(_ limit: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        for round in 0..<18 {
+            let (width, height) = [(2, 3), (3, 2), (4, 4)][round % 3]
+            let sets = [LoomTileset(firstGid: 1, image: "a", tileWidth: width, tileHeight: height, columns: 6, tileCount: 6),
+                        LoomTileset(firstGid: 7, image: "b", tileWidth: width + 2, tileHeight: height + 3, columns: 6, tileCount: 6)]
+            let atlases = sets.map { set in
+                LoomGamePixels(width: 6 * set.tileWidth, height: set.tileHeight, bytes: (0..<6 * set.tileWidth * set.tileHeight).flatMap { _ -> [UInt8] in
+                    let alpha = [0, 255, 255, 128 + next(128)][next(4)]
+                    return (0..<3).map { _ in UInt8(next(alpha + 1)) } + [UInt8(alpha)]
+                })
+            }
+            let layers = (0..<3).map { layer in
+                LoomTileLayer(name: "\(layer)", width: 20, height: 18, gids: (0..<360).map { _ in next(3) == 0 ? 0 : UInt32(next(12) + 1) | UInt32(next(8)) << 29 },
+                              opacity: [1, 0.5, 0.2, 0][next(4)])
+            }
+            let map = LoomTilemap(width: 20, height: 18, tileWidth: width, tileHeight: height, tilesets: sets, layers: layers)
+            var tiles = LoomGameRules2D.Tilemap(element: nil, mapValue: .null, map: map, origin: .zero, atlasKeys: ["a", "b"], drawing: nil)
+            tiles.changed()
+            let picture = LoomTilemapPicture(tiles, visible: CGRect(x: 0, y: 0, width: 200, height: 200), arts: [:]), chunk = picture.chunks[next(picture.chunks.count)]
+            let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight), x = next(whole.width), y = next(whole.height)
+            let native = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, atlases: atlases)?.bytes ?? [UInt8](repeating: 0, count: whole.width * whole.height * 4)
+            for part in [whole, LoomPixelRect(x: x, y: y, width: next(whole.width - x) + 1, height: next(whole.height - y) + 1)] {
+                for (width, height) in [(part.width, part.height), (2 * part.width, 3 * part.height), (next(90) + 1, next(90) + 1), (1, 2 * part.height + 1), (2 * part.width + 1, 1)] {
+                    let nearest = (0..<width * height).flatMap { pixel -> ArraySlice<UInt8> in
+                        let column = part.x + (2 * (pixel % width) + 1) * part.width / (2 * width), row = part.y + (2 * (pixel / width) + 1) * part.height / (2 * height)
+                        return native[(row * whole.width + column) * 4..<(row * whole.width + column + 1) * 4]
+                    }
+                    let shown = nearest.contains { $0 != 0 }, drawn = picture.drawn(chunk, part, width: width, height: height, atlases: atlases)
+                    XCTAssertEqual(picture.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, shown ? nearest : nil, "\(round) \(part) \(width) \(height)")
+                    XCTAssertLessThan((drawn?.bytes.count ?? 0) / 4, 2 * part.width * part.height, "\(round) \(part) \(width) \(height)")
+                }
+            }
+        }
+    }
+
     func testAPictureIsEnlargedByWholePixels() throws {
         let pixels = try XCTUnwrap(LoomGamePixels(width: 3, height: 1, bytes: [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]))
         func columns(_ part: LoomPixelRect, _ width: Int, flipped: Bool = false) -> [UInt8]? {

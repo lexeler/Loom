@@ -267,77 +267,168 @@ impl Texture {
     }
 }
 
+pub(super) const GLYPH_CHUNK: usize = 32;
+
+#[derive(Clone, Copy)]
 pub(super) struct Glyph {
-    pub mask: Rc<Texture>,
+    pub tile: AtlasTile,
     pub x: f32,
     pub y: f32,
 }
 
+pub(super) struct GlyphChunk {
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+}
+
+fn chunk_bounds<'a>(glyphs: impl Iterator<Item = &'a Glyph>) -> GlyphChunk {
+    glyphs.fold(
+        GlyphChunk {
+            min_x: f32::INFINITY,
+            min_y: f32::INFINITY,
+            max_x: f32::NEG_INFINITY,
+            max_y: f32::NEG_INFINITY,
+        },
+        |mut chunk, glyph| {
+            chunk.min_x = chunk.min_x.min(glyph.x);
+            chunk.min_y = chunk.min_y.min(glyph.y);
+            chunk.max_x = chunk
+                .max_x
+                .max(glyph.x + glyph.tile.bounds.size.width.0 as f32);
+            chunk.max_y = chunk
+                .max_y
+                .max(glyph.y + glyph.tile.bounds.size.height.0 as f32);
+            chunk
+        },
+    )
+}
+fn chunks(glyphs: &[Glyph]) -> Box<[GlyphChunk]> {
+    if glyphs.len() <= GLYPH_CHUNK {
+        return Box::new([]);
+    }
+    glyphs
+        .chunks(GLYPH_CHUNK)
+        .map(|g| chunk_bounds(g.iter()))
+        .collect()
+}
+
+pub(super) struct SolidText {
+    glyphs: Box<[Glyph]>,
+    color: Hsla,
+    chunks: Box<[GlyphChunk]>,
+    _masks: Box<[Rc<Texture>]>,
+}
+
 pub(super) struct InkRuns {
-    glyphs: Vec<Glyph>,
-    inks: Vec<(usize, Hsla)>,
+    glyphs: Box<[Glyph]>,
+    inks: Box<[(usize, Hsla)]>,
+    chunks: Box<[GlyphChunk]>,
+    _masks: Box<[Rc<Texture>]>,
+}
+
+pub(super) struct ColoredChunk {
+    glyphs: Box<[(Glyph, Hsla)]>,
+    bounds: GlyphChunk,
+    _masks: Box<[Rc<Texture>]>,
 }
 
 #[derive(Clone)]
 pub(super) enum Text {
-    Single(Rc<(Glyph, Hsla)>),
-    Solid(Rc<(Box<[Glyph]>, Hsla)>),
+    Single(Rc<(Glyph, Hsla, Rc<Texture>)>),
+    Solid(Rc<SolidText>),
     Runs(Rc<InkRuns>),
-    Colored(Rc<Vec<(Glyph, Hsla)>>),
+    Colored(Rc<Vec<ColoredChunk>>),
 }
 
 impl Text {
-    fn read(spots: &[[u8; 20]], mut glyph: impl FnMut(&[u8; 20]) -> Result<Glyph>) -> Result<Self> {
+    fn read(
+        spots: &[[u8; 20]],
+        mut glyph: impl FnMut(&[u8; 20], &mut Vec<Rc<Texture>>) -> Result<Glyph>,
+    ) -> Result<Self> {
+        let mut masks = Vec::with_capacity(spots.len().min(64));
         let ink = |spot: &[u8; 20]| word(spot, 16);
         if let [spot] = spots {
-            return Ok(Self::Single(Rc::new((glyph(spot)?, rgba(ink(spot)).into()))));
+            return Ok(Self::Single(Rc::new((
+                glyph(spot, &mut masks)?,
+                rgba(ink(spot)).into(),
+                masks.pop().context("missing glyph mask")?,
+            ))));
         }
-        let changes = spots.windows(2).filter(|w| ink(&w[0]) != ink(&w[1])).count();
+        let changes = spots
+            .windows(2)
+            .filter(|w| ink(&w[0]) != ink(&w[1]))
+            .count();
         if changes == 0 {
             let mut glyphs = Vec::with_capacity(spots.len());
             for spot in spots {
-                glyphs.push(glyph(spot)?);
+                glyphs.push(glyph(spot, &mut masks)?);
             }
             let color = rgba(spots.first().map_or(0, ink)).into();
-            return Ok(Self::Solid(Rc::new((glyphs.into_boxed_slice(), color))));
+            let glyphs = glyphs.into_boxed_slice();
+            return Ok(Self::Solid(Rc::new(SolidText {
+                chunks: chunks(&glyphs),
+                glyphs,
+                color,
+                _masks: masks.into_boxed_slice(),
+            })));
         }
         if (changes + 1) * 2 >= spots.len() {
-            let mut glyphs = Vec::with_capacity(spots.len());
+            let mut colored = Vec::with_capacity(spots.len().div_ceil(GLYPH_CHUNK));
             let mut previous = None;
-            for spot in spots {
-                let next = ink(spot);
-                let color = match previous {
-                    Some((last, color)) if last == next => color,
-                    _ => {
-                        let color = rgba(next).into();
-                        previous = Some((next, color));
-                        color
-                    }
-                };
-                glyphs.push((glyph(spot)?, color));
+            for part in spots.chunks(GLYPH_CHUNK) {
+                let mut glyphs = Vec::with_capacity(part.len());
+                for spot in part {
+                    let next = ink(spot);
+                    let color = match previous {
+                        Some((last, color)) if last == next => color,
+                        _ => {
+                            let color = rgba(next).into();
+                            previous = Some((next, color));
+                            color
+                        }
+                    };
+                    glyphs.push((glyph(spot, &mut masks)?, color));
+                }
+
+                colored.push(ColoredChunk {
+                    bounds: chunk_bounds(glyphs.iter().map(|g| &g.0)),
+                    glyphs: glyphs.into_boxed_slice(),
+                    _masks: std::mem::take(&mut masks).into_boxed_slice(),
+                });
             }
-            return Ok(Self::Colored(Rc::new(glyphs)));
+            return Ok(Self::Colored(Rc::new(colored)));
         }
         let mut glyphs = Vec::with_capacity(spots.len());
         let mut runs = Vec::with_capacity(changes + 1);
         for run in spots.chunk_by(|a, b| ink(a) == ink(b)) {
             for spot in run {
-                glyphs.push(glyph(spot)?);
+                glyphs.push(glyph(spot, &mut masks)?);
             }
             runs.push((glyphs.len(), rgba(ink(&run[0])).into()));
         }
-        Ok(Self::Runs(Rc::new(InkRuns { glyphs, inks: runs })))
+        let glyphs = glyphs.into_boxed_slice();
+        Ok(Self::Runs(Rc::new(InkRuns {
+            chunks: chunks(&glyphs),
+            glyphs,
+            inks: runs.into_boxed_slice(),
+            _masks: masks.into_boxed_slice(),
+        })))
     }
 
+    pub fn has_chunks(&self) -> bool {
+        match self {
+            Self::Single(_) => false,
+            Self::Solid(text) => !text.chunks.is_empty(),
+            Self::Runs(text) => !text.chunks.is_empty(),
+            Self::Colored(text) => text.len() > 1,
+        }
+    }
     pub fn for_each(&self, mut draw: impl FnMut(&Glyph, Hsla)) {
         match self {
             Self::Single(spot) => draw(&spot.0, spot.1),
-            Self::Solid(text) => {
-                let (glyphs, color) = text.as_ref();
-                for glyph in glyphs {
-                    draw(glyph, *color);
-                }
-            }
+            Self::Solid(text) => text.glyphs.iter().for_each(|glyph| draw(glyph, text.color)),
             Self::Runs(text) => {
                 let mut start = 0;
                 for &(end, color) in &text.inks {
@@ -347,9 +438,62 @@ impl Text {
                     start = end;
                 }
             }
-            Self::Colored(glyphs) => {
-                for (glyph, color) in glyphs.iter() {
-                    draw(glyph, *color);
+            Self::Colored(text) => text
+                .iter()
+                .flat_map(|c| &c.glyphs)
+                .for_each(|(glyph, color)| draw(glyph, *color)),
+        }
+    }
+
+    pub fn for_each_chunk(
+        &self,
+        mut accept: impl FnMut(&GlyphChunk) -> Option<bool>,
+        mut draw: impl FnMut(&Glyph, Hsla, bool),
+    ) {
+        match self {
+            Self::Single(spot) => draw(&spot.0, spot.1, true),
+            Self::Solid(text) => {
+                for (chunk, glyphs) in text.chunks.iter().zip(text.glyphs.chunks(GLYPH_CHUNK)) {
+                    if let Some(inside) = accept(chunk) {
+                        for glyph in glyphs {
+                            draw(glyph, text.color, !inside);
+                        }
+                    }
+                }
+            }
+            Self::Colored(text) => {
+                for chunk in text.iter() {
+                    if let Some(inside) = accept(&chunk.bounds) {
+                        for (glyph, color) in &chunk.glyphs {
+                            draw(glyph, *color, !inside);
+                        }
+                    }
+                }
+            }
+            Self::Runs(text) => {
+                let mut start = 0;
+                let mut run = 0;
+                for (chunk, glyphs) in text.chunks.iter().zip(text.glyphs.chunks(GLYPH_CHUNK)) {
+                    let end = start + glyphs.len();
+                    if let Some(inside) = accept(chunk) {
+                        let mut cursor = start;
+                        while cursor < end {
+                            let color = text.inks[run].1;
+                            let stop = end.min(text.inks[run].0);
+                            for glyph in &text.glyphs[cursor..stop] {
+                                draw(glyph, color, !inside);
+                            }
+                            cursor = stop;
+                            if cursor == text.inks[run].0 {
+                                run += 1;
+                            }
+                        }
+                    } else {
+                        while run < text.inks.len() && text.inks[run].0 <= end {
+                            run += 1;
+                        }
+                    }
+                    start = end;
                 }
             }
         }
@@ -378,6 +522,9 @@ impl<T> Default for Edits<T> {
 
 impl<T: Clone> Edits<T> {
     fn get<'a>(&'a self, base: &'a Table<T>, id: u64) -> Option<&'a (u64, T)> {
+        if self.0.is_empty() {
+            return base.get(&id);
+        }
         match self.0.get(&id) {
             Some(edit) => edit.as_ref(),
             None => base.get(&id),
@@ -433,6 +580,7 @@ pub(super) struct Changes {
     texts: Edits<Text>,
     uploads: usize,
     uploaded_bytes: usize,
+    seen: paint::Map<u64, AtlasTile>,
 }
 
 impl Changes {
@@ -662,16 +810,50 @@ pub(super) fn read(
                 if (20..=20 + 20 * 100_000).contains(&len)
                     && len == 20 + 20 * word(p, 16) as usize =>
             {
-                let Changes { glyphs, texts, .. } = changes;
+                let Changes {
+                    glyphs,
+                    texts,
+                    seen,
+                    ..
+                } = changes;
                 texts.replace(&resources.texts, p, || {
                     let spots = p[20..].as_chunks::<20>().0;
-                    Text::read(spots, |spot| {
+                    let use_seen = spots.len() > 16;
+                    if use_seen {
+                        seen.clear();
+                    }
+                    let mut last_glyph = None;
+                    Text::read(spots, |spot, masks| {
                         check_floats(&spot[8..16])?;
-                        let (_, mask) = glyphs
-                            .get(&resources.glyphs, wide(spot, 0))
-                            .context("missing glyph")?;
+                        let id = wide(spot, 0);
+                        let tile = match last_glyph {
+                            Some((previous, tile)) if previous == id => tile,
+                            _ => {
+                                let tile = if use_seen {
+                                    if let Some(&tile) = seen.get(&id) {
+                                        tile
+                                    } else {
+                                        let (_, mask) = glyphs
+                                            .get(&resources.glyphs, id)
+                                            .context("missing glyph")?;
+                                        let tile = mask.tile;
+                                        masks.push(mask.clone());
+                                        seen.insert(id, tile);
+                                        tile
+                                    }
+                                } else {
+                                    let (_, mask) = glyphs
+                                        .get(&resources.glyphs, id)
+                                        .context("missing glyph")?;
+                                    masks.push(mask.clone());
+                                    mask.tile
+                                };
+                                last_glyph = Some((id, tile));
+                                tile
+                            }
+                        };
                         Ok(Glyph {
-                            mask: mask.clone(),
+                            tile,
                             x: scalar(spot, 8),
                             y: scalar(spot, 12),
                         })

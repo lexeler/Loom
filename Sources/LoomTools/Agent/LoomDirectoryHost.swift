@@ -5,111 +5,36 @@ import LoomCompiler
 @_spi(LoomTools) import LoomUI
 import LoomCore
 
-public final class LoomDirectoryHost: LoomAgentHost {
-    public let resolver: LoomScreenResolver
+public final class LoomDirectoryHost: LoomReadingDirectoryHost, LoomAgentHost {
     public let renderDirectory: URL
-    public var vocabulary: LoomDocs.HostVocabulary
     public var onDemo: ((String, String, String?) -> Void)?
     public var drafts: (read: (String) -> String?, write: (String, String) -> Bool)?
-    private let overrides: URL
-    private let bundled: () -> [String: URL]
-    private let makeContext: () -> LoomUIContext
     private let makeThemes: () -> [(name: String, theme: LoomTheme)]
-    private let table: () -> [String: String]
 
     public init(bundled: @escaping () -> [String: URL], overrides: URL, renderDirectory: URL, prelude: String?, vocabulary: LoomDocs.HostVocabulary = LoomDocs.HostVocabulary(), context: @escaping () -> LoomUIContext, themes: @escaping () -> [(name: String, theme: LoomTheme)] = { [] }, strings: @escaping () -> [String: String] = { [:] }, signer: LoomOverrideSigner? = nil, requireSignatures: Bool = false, grantsAppAccess: Bool = false, userPrelude: LoomUserPrelude? = nil) {
-        self.overrides = overrides
-        self.bundled = bundled
+        self.renderDirectory = renderDirectory
+        self.makeThemes = themes
         var resolver = LoomScreenResolver(directory: overrides, prelude: prelude, signer: signer, requireSignatures: requireSignatures)
-        resolver.libraries = context().libraries
         resolver.grantsAppAccess = grantsAppAccess
         resolver.userPrelude = userPrelude
-        resolver.baselineSource = { bundled()[$0] }
-        self.resolver = resolver
-        self.renderDirectory = renderDirectory
-        self.vocabulary = vocabulary
-        self.makeContext = context
-        self.makeThemes = themes
-        self.table = strings
+        super.init(resolver: resolver, bundled: bundled, overrides: overrides, vocabulary: vocabulary, context: context, strings: strings)
     }
 
-    public var context: LoomUIContext { makeContext() }
-    public var overrideLibraries: LoomLibraries { resolver.overrideLibraries }
-    public var overrideTrust: LoomTrust { resolver.documentTrust }
-
-    public func changeRefusal(id: String) -> String? {
-        if let problem = resolver.moduleLock(id) { return problem }
-        return resolver.changeRefusal(id: id, bundled: bundledDocument(of: id))
-    }
-
-    public func moduleImporters(of id: String) -> [String]? {
-        guard let catalog = LoomScreenResolver.sources, catalog.isModule(id) else { return nil }
-        return catalog.importers(of: id)
-    }
-
-    public func checkModule(id: String, source: String) -> [String: Any] {
-        var out: [String: Any] = [:]
-        let compiled = resolver.compileImporters(module: id, source: source)
-        guard !compiled.isEmpty else {
-            return ["errors": [["line": 0, "column": 0, "message": "no screen imports \(id), so the change can't be checked"]]]
-        }
-        var checked: [String] = []
-        for entry in compiled {
-            switch entry.result {
-            case let .success(document):
-                if let problem = resolver.overrideLibraries.violation(document, trust: resolver.documentTrust) {
-                    return ["errors": [["line": 0, "column": 0, "message": "\(entry.screen): \(problem)"]]]
-                }
-                if let bundled = bundledDocument(of: entry.screen), let problem = LoomScreenResolver.contractViolation(document, against: bundled) {
-                    out["contract"] = "\(entry.screen): \(problem)"
-                }
-                checked.append(entry.screen)
-            case let .failure(error as LoomCompilation.Failure):
-                var item: [String: Any] = ["line": error.line, "column": error.column, "message": "\(entry.screen) does not compile with this change: \(error.message)"]
-                let lines = source.components(separatedBy: "\n")
-                if error.line > 0, error.line <= lines.count { item["text"] = String(lines[error.line - 1].prefix(200)) }
-                return ["errors": [item]]
-            case let .failure(error):
-                return ["errors": [["line": 0, "column": 0, "message": "\(entry.screen) does not compile with this change: \(error)"]]]
-            }
-        }
-        out["checked"] = checked
-        return out
-    }
-
-    public func draft(of id: String) -> String? {
+    public override func draft(of id: String) -> String? {
         drafts?.read(id)
     }
 
     public func writeDraft(id: String, source: String) -> Bool {
         drafts?.write(id, source) ?? false
     }
-    public var prelude: String? { resolver.prelude }
+
     public var themes: [(name: String, theme: LoomTheme)] { makeThemes() }
 
     public static func repositoryScreens(root: URL) -> [String: URL] {
         LoomPortableCheck.repositoryScreens(root: root)
     }
 
-    private func overrideFiles() -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: overrides.path)) ?? [])
-            .filter { $0.hasSuffix(".loom") && !$0.hasSuffix(".default.loom") && $0 != "components.loom" }
-            .map { ($0 as NSString).deletingPathExtension }
-            .filter { LoomAgentTools.isValidScreenId($0) }
-    }
-
-    public func screens() -> [(id: String, origin: String)] {
-        let overridden = Set(overrideFiles())
-        let ids = Set(bundled().keys).union(overridden)
-        let tracked = resolver.tracksVersions
-        return ids.sorted().map { id in
-            guard overridden.contains(id) else { return (id, bundledOrigin(id)) }
-            guard tracked else { return (id, "override") }
-            return (id, resolver.activeOverrideSource(id: id) == nil ? "bundled, change waiting to be redone" : "override")
-        }
-    }
-
-    private func bundledOrigin(_ id: String) -> String {
+    override func bundledOrigin(_ id: String) -> String {
         switch resolver.userPrelude?.status(id: id) ?? .inactive {
         case .inactive: return "bundled"
         case .applied: return "bundled, with the user's components"
@@ -118,22 +43,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
         }
     }
 
-    public func source(of id: String) -> String? {
-        guard LoomAgentTools.isValidScreenId(id) else { return nil }
-        if resolver.tracksVersions {
-            return resolver.activeOverrideSource(id: id) ?? bundledSource(of: id)
-        }
-        let url = overrides.appendingPathComponent("\(id).loom")
-        if let text = try? String(contentsOf: url, encoding: .utf8) { return text }
-        return bundledSource(of: id)
-    }
-
     func screenURL(_ id: String) -> URL? { bundled()[id] }
-
-    public func bundledSource(of id: String) -> String? {
-        guard let url = bundled()[id], url.pathExtension == "loom" else { return nil }
-        return try? resolver.baselineText(for: id, bundledURL: url)
-    }
 
     public lazy var reconciler = LoomOverrideReconciler(resolver: resolver, baseSource: { [weak self] in self?.bundledSource(of: $0) },
                                                         bundledDocument: { [weak self] in self?.bundledDocument(of: $0) })
@@ -172,24 +82,6 @@ public final class LoomDirectoryHost: LoomAgentHost {
         do { try reconciler.retry(id: id) } catch let e as LoomOverrideError { throw LoomToolError(e.description) }
     }
 
-    public func bundledDocument(of id: String) -> Document? {
-        guard let url = bundled()[id] else { return nil }
-        if let active = LoomScreenResolver.versioning?.baselineDocument { return active(id) }
-        if let doc = try? Document(data: Data(contentsOf: url.deletingPathExtension().appendingPathExtension("loomb")), limits: .bundled) { return doc }
-        let file = url.standardizedFileURL.resolvingSymlinksInPath()
-        return (try? String(contentsOf: file, encoding: .utf8)).flatMap { try? LoomCompilation.document($0, prelude: prelude, libraries: libraries, trust: .app, modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()), sourceID: file.path) }
-    }
-
-    public func moduleContext(for id: String?, useCurrentSource: Bool) -> (resolver: LoomModuleResolver?, sourceID: String?) {
-        let screenID = id.flatMap { LoomAgentTools.isValidScreenId($0) ? $0 : nil }
-        if useCurrentSource, let screenID, resolver.overrideURL(id: screenID)?.pathExtension != "loom", let url = bundled()[screenID] {
-            let file = url.standardizedFileURL.resolvingSymlinksInPath()
-            return (resolver.baselineModules(for: screenID, bundledURL: file), file.path)
-        }
-        let sourceID = screenID.map { overrides.appendingPathComponent($0 + ".loom").standardizedFileURL.resolvingSymlinksInPath().path }
-        return (resolver.overrideModuleResolver(for: screenID), sourceID)
-    }
-
     public func writeScreen(id: String, source: String) throws {
         try writeScreen(id: id, source: source, request: "")
     }
@@ -213,10 +105,6 @@ public final class LoomDirectoryHost: LoomAgentHost {
         try resolver.removeOverride(id: id)
     }
 
-    public func components() -> String {
-        resolver.componentsURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-    }
-
     public func writeComponents(_ source: String) throws {
         do { try resolver.writeComponents(source) } catch let e as LoomOverrideError { throw LoomToolError(e.description) }
     }
@@ -230,10 +118,6 @@ public final class LoomDirectoryHost: LoomAgentHost {
         let change = historyChange(id: LoomOverrideHistory.componentsID)
         try writeComponents(source)
         change(source, request)
-    }
-
-    public func strings(matching query: String, limit: Int) -> [(key: String, value: String)] {
-        LoomPortableFind.matchingStrings(query, in: table(), limit: limit)
     }
 
     public func demo(source: String, title: String, id: String?) {
@@ -254,7 +138,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
 
     public static func loadCheckoutStrings(_ url: URL) throws -> [String: String] {
         let operation = LoomAssetServiceInterface.Operation.localization
-        let bytes = try LoomToolJSON.readBytes(url, limit: operation.maxInputBytes)
+        let bytes = try LoomPortableJSON.readBytes(url, limit: operation.maxInputBytes)
         let result = try LoomAssetClient.shared.value(bytes, operation: operation)
         return try LoomAssetMetadataDecoder.decode([String: String].self, from: result)
     }

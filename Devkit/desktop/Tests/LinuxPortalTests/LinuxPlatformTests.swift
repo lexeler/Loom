@@ -222,6 +222,26 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertFalse(LinuxPlatform.isWaylandSession([:]))
     }
 
+    func testTheWorkspaceReportsTheEventsOfTheSession() {
+        let session = Session()
+        let workspace = LinuxPlatform(portal: DesktopPortal(), notifications: nil, monitors: nil, idle: idle(), session: session).workspace
+        var events: [PlatformWorkspaceEvent] = []
+        let observations = PlatformWorkspaceEvent.allCases.map { event in workspace.observe(event) { events.append(event) } }
+        session.send?(.locked(true)) {}
+        settle()
+        XCTAssertEqual(events, [.screenDidLock, .sessionDidResignActive])
+        observations.forEach { $0.cancel() }
+    }
+
+    private final class Session: DesktopSessionBus {
+        var send: ((DesktopSessionSignal, @escaping () -> Void) -> Void)?
+
+        func observe(_ handler: @escaping (DesktopSessionSignal, @escaping () -> Void) -> Void) -> PlatformObservation {
+            send = handler
+            return PlatformBlockObservation {}
+        }
+    }
+
     private final class Tray: StatusNotifierBus {
         var shown: StatusNotifierItemDescriptor?
 

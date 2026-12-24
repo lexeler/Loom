@@ -36,7 +36,7 @@ extension LoomNavigation.LoomHostView: LoomEventTransparentView {}
 extension LoomNavigation.LoomHostView: AssistantContextView {
     var contextParent: AssistantContextView? { superview }
     var contextChildren: [AssistantContextView] { subviews }
-    var attachedContext: AssistantContextProviding? { nil }
+    var attachedContext: AssistantContextProviding? { assistantContextProvider }
     var controllerContext: AssistantContextProviding? { nil }
     var hidesContextText: Bool { false }
     var contextText: String? { (self as? LoomView).flatMap { AssistantContextPolicy.sharedText(of: $0.runtime, trust: $0.trust) } }
@@ -74,7 +74,16 @@ public extension LoomNativeControl {
     var view: LoomPlatformView { mountHost.hostView ?? LoomPlatformView() }
 }
 
+public extension LoomNavigation.LoomHostView {
+    var assistantContextProvider: (any AssistantContextProviding)? {
+        get { contextProvider?() as? any AssistantContextProviding }
+        set { contextProvider = newValue.map { provider in { [weak provider] in provider } } }
+    }
+}
+
+#if !canImport(ObjectiveC)
 public extension LoomController {
     var className: String { loomClassName(type(of: self)) }
 }
+#endif
 #endif

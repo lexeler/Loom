@@ -6,6 +6,16 @@ public enum LoomTextAlignment: UInt8, Hashable {
     case trailing
     case natural
     case naturalTrailing
+
+    package func flush(startsRightToLeft: Bool) -> CGFloat {
+        switch self {
+        case .leading: return 0
+        case .center: return 0.5
+        case .trailing: return 1
+        case .natural: return startsRightToLeft ? 1 : 0
+        case .naturalTrailing: return startsRightToLeft ? 0 : 1
+        }
+    }
 }
 
 public enum LoomTextTruncation: UInt8, Hashable {

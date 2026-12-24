@@ -212,10 +212,10 @@ extension LoomPhysicsSimulation {
         for model in deformables where !model.body.sleeping {
             let category = model.body.category, mask = model.body.mask, scale = model.body.gravityScale
             let bounds = model.body.bounds
-            let neighbors = surfaces.filter { other, surface in
+            let neighbors = ParticleSurfaces(surfaces.filter { other, surface in
                 other !== model && surface.category & mask != 0 && surface.mask & category != 0 &&
                     surface.overlaps(lower: bounds.lower, upper: bounds.upper, radius: model.body.radius + 16)
-            }.map { $0.1 }
+            }.map { $0.1 }, radius: model.body.radius)
             let obstacles = ParticleObstacles(colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }, radius: model.body.radius)
             let id = Value.string(model.element?.style.id ?? "")
             let applyBounds = config.bounds
@@ -224,9 +224,7 @@ extension LoomPhysicsSimulation {
                 model.body.step(gravity: g, acceleration: { p, v in
                     self.fieldAcceleration(p, velocity: v, gravity: g * scale, category: category)
                 }, project: { p, previous, radius in
-                    var result = p
-                    for surface in neighbors { result = surface.project(result, radius: radius) }
-                    result = obstacles.project(result, previous: previous)
+                    var result = obstacles.project(neighbors.project(p), previous: previous)
                     if applyBounds {
                         result.x = min(max(result.x, radius), max(radius, xmax - radius))
                         result.y = min(max(result.y, radius), max(radius, ymax - radius))

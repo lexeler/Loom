@@ -1456,7 +1456,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         imageReleaseTimer?.invalidate()
         visibleRects.removeObservers()
-        DispatchQueue.main.async { TextRasterizer.shared.removeOrphans() }
+        let relieves = LoomCaches.relievesAllocator(closedLayers: renderer.liveLayers)
+        DispatchQueue.main.async {
+            TextRasterizer.shared.removeOrphans()
+            if relieves { LoomCaches.relieveAllocatorSoon(after: 1) }
+        }
         if let placed = pendingReveal?.takePlacementCompletion() {
             if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
         }

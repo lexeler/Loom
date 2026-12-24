@@ -154,6 +154,26 @@ final class ImageShotTests: XCTestCase {
         }
     }
 
+    func testABitmapParticleSpinsAroundItsCentre() throws {
+        defer { Desktop.ahead = 0 }
+        func particle(_ spin: Int) throws -> Data {
+            try shot("Particles(image: \"photo\", birthRate: 0.01, lifetime: 100, velocity: 0, spin: \(spin)).frame(width: 40, height: 40)", steps: ["--wait", "1"])
+        }
+        let still = try particle(0), clockwise = try particle(90), counterclockwise = try particle(-90)
+        XCTAssertNotEqual(clockwise, still)
+        XCTAssertNotEqual(counterclockwise, still)
+        XCTAssertNotEqual(clockwise, counterclockwise)
+    }
+
+    func testOnlyAPictureThatFitsTheLimitIsTurned() throws {
+        defer { Desktop.ahead = 0 }
+        func particle(_ options: String) throws -> Data {
+            try shot("Particles(image: \"plate\", birthRate: 0.01, lifetime: 100, velocity: 0, \(options)).frame(width: 40, height: 40)", steps: ["--wait", "1"])
+        }
+        XCTAssertNotEqual(try particle("x: 2.9, scale: 16, spin: 45"), try particle("x: 2.9, scale: 16"))
+        XCTAssertEqual(try particle("x: 15.5, scale: 100, spin: 45"), try particle("x: 15.5, scale: 100"))
+    }
+
     func testAParticleKeepsTheColoursOfItsImage() throws {
         func drawn(_ arguments: String) throws -> Data {
             try shot("Particles(birthRate: 1, lifetime: 100, velocity: 0, \(arguments)).frame(width: 40, height: 40)")

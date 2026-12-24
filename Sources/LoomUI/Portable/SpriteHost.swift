@@ -40,7 +40,7 @@ extension SpriteHost {
 
     func configure(_ particles: SpriteParticles, isDark: Bool, limit: SpriteLimit,
                    color: (ColorRef?) -> [CGFloat], load: (String) -> Emitter?, draw: (SpriteParticles) -> Emitter) {
-        let look = SpriteLook(options: LoomSurfaceValues.unplaced(particles.options), image: particles.image,
+        let look = SpriteLook(options: LoomParticles.unplaced(particles.options), image: particles.image,
                               isDark: isDark, colors: particles.shownColors.map(color))
         if sprite.look != look {
             sprite.look = look

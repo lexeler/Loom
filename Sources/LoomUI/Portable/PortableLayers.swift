@@ -92,7 +92,14 @@ open class SimpleLayer: LoomHostLayer {
         }
     }
 
-    public var picture: LoomPixelImage? { contents as? LoomPixelImage }
+    public var picture: LoomPixelImage? {
+        #if canImport(CoreGraphics)
+        guard let contents, CFGetTypeID(contents as CFTypeRef) == LoomPixelImage.typeID else { return nil }
+        return (contents as! LoomPixelImage)
+        #else
+        contents as? LoomPixelImage
+        #endif
+    }
 
     public var pictureFrame: CGRect? {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: bounds.size) }
@@ -184,9 +191,9 @@ open class SimpleLayer: LoomHostLayer {
         sequence(first: self, next: \.superlayer).reduce(.zero) { CGPoint(x: $0.x + $1.frame.minX, y: $0.y + $1.frame.minY) }
     }
 
-    private func changed() {
-        if isInHierarchy { LoomHostMotion.requestFrame() }
-    }
+    private func changed() { redraw() }
+
+    func redraw() { if isInHierarchy { LoomHostMotion.requestFrame() } }
 
     private func hierarchyChanged() {
         let inside = superlayer?.isInHierarchy ?? (hostView != nil)
@@ -199,10 +206,10 @@ open class SimpleLayer: LoomHostLayer {
 }
 
 public final class LoomLayerView: LoomHostView {
-    public private(set) var layer: SimpleLayer
+    public let hosted: SimpleLayer
 
     public init(_ layer: SimpleLayer) {
-        self.layer = layer
+        hosted = layer
         super.init(frame: CGRect(origin: .zero, size: layer.bounds.size))
         isEventLess = true
         masksToBounds = false
@@ -210,14 +217,14 @@ public final class LoomLayerView: LoomHostView {
 
     required public convenience init(frame: CGRect) { self.init(SimpleLayer(frame: CGRect(origin: .zero, size: frame.size))) }
 
-    deinit { layer.hostView = nil }
+    deinit { hosted.hostView = nil }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncHost()
     }
 
-    func syncHost() { layer.hostView = window != nil || (superview as? LoomView)?.isShown == true ? self : nil }
+    func syncHost() { hosted.hostView = window != nil || (superview as? LoomView)?.isShown == true ? self : nil }
 }
 
 public final class LoomLayerHostRootLayer: SimpleLayer {

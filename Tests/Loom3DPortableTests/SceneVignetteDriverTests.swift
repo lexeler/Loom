@@ -116,7 +116,12 @@ final class SceneVignetteDriverTests: XCTestCase {
         stage.runtime.set("linearMode", .bool(true))
         stage.sync()
         XCTAssertTrue(stage.draw(width: 31, height: 23))
-        XCTAssertEqual(stage.driver.pixels, base)
+        let linear = stage.driver.pixels
+        stage.runtime.set("shade", .double(0))
+        stage.sync()
+        XCTAssertTrue(stage.draw(width: 31, height: 23))
+        XCTAssertEqual(stage.driver.pixels, linear)
+        stage.runtime.set("shade", .double(2))
         stage.runtime.set("linearMode", .bool(false))
         stage.runtime.set("asciiMode", .bool(true))
         stage.sync()

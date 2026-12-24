@@ -92,17 +92,7 @@ public struct LoomStackedLines {
         lineHeight = height
         size = CGSize(width: width, height: CGFloat(lines.count) * (height + spacing))
         origins = lines.enumerated().map { index, line in
-            CGPoint(x: line.pen(flush: Self.flush(line, alignment), width: width), y: CGFloat(index) * (height + spacing) + height - spacing * 2)
-        }
-    }
-
-    private static func flush(_ line: LoomClusterLine, _ alignment: LoomTextAlignment) -> CGFloat {
-        switch alignment {
-        case .leading: return 0
-        case .center: return 0.5
-        case .trailing: return 1
-        case .natural: return line.startsRightToLeft ? 1 : 0
-        case .naturalTrailing: return line.startsRightToLeft ? 0 : 1
+            CGPoint(x: line.pen(flush: alignment.flush(startsRightToLeft: line.startsRightToLeft), width: width), y: CGFloat(index) * (height + spacing) + height - spacing * 2)
         }
     }
 }

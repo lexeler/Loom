@@ -331,6 +331,18 @@ final class GlassProgramTests: XCTestCase {
         XCTAssertEqual(Set(GlassProgramWarmup.program().steps.map(\.entry)), Set(GlassProgramEntry.allCases))
     }
 
+    func testFadingGlassKeepsItsTintAndFadesAsOnePicture() throws {
+        var star = try pathGlass(coverage: false)
+        star.plan.root.tint = try XCTUnwrap(try capsule(tint: [1, 0.2, 0.4, 0.8]).root.tint)
+        for glass in [GlassProgramGlass(plan: try capsule(tint: [1, 0.2, 0.4, 0.8])), star] {
+            let whole = try build(glass).steps.map(\.entry)
+            XCTAssertTrue(whole.contains(.tintFrag))
+            var faded = glass
+            faded.opacity = 0.5
+            XCTAssertEqual(try build(faded).steps.map(\.entry), [.keepFrag] + whole + [.mixFrag])
+        }
+    }
+
     func testTheWarmUpProgramIsValid() throws {
         let program = GlassProgramWarmup.program()
         let bytes = try XCTUnwrap(program.encoded())

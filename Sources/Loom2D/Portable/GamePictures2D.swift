@@ -20,12 +20,19 @@ public struct LoomGamePixels {
         }
         var made: [UInt8] = []
         made.reserveCapacity(width * height * 4)
-        var row: [UInt8] = [], last = -1
+        var row = [UInt8](repeating: 0, count: width * 4), last = -1
         for y in 0..<height {
             let line = part.y + (2 * y + 1) * part.height / (2 * height)
             if line != last {
-                row.removeAll(keepingCapacity: true)
-                for column in columns { row.append(contentsOf: bytes[line * self.width * 4 + column..<line * self.width * 4 + column + 4]) }
+                let start = line * self.width * 4
+                for x in 0..<width {
+                    let from = start + columns[x], to = x * 4
+                    let red = bytes[from], green = bytes[from + 1], blue = bytes[from + 2], alpha = bytes[from + 3]
+                    row[to + 3] = alpha
+                    row[to] = red
+                    row[to + 1] = green
+                    row[to + 2] = blue
+                }
                 last = line
             }
             made.append(contentsOf: row)
@@ -94,6 +101,14 @@ public struct LoomTilemapPicture {
     }
 
     public func pixels(of chunk: Chunk, _ part: LoomPixelRect, width: Int, height: Int, atlases: [LoomGamePixels?]) -> LoomGamePixels? {
+        guard let drawn = drawn(chunk, part, width: width, height: height, atlases: atlases) else { return nil }
+        guard (drawn.width, drawn.height) != (width, height) else { return drawn }
+        return drawn.scaled(LoomPixelRect(x: 0, y: 0, width: drawn.width, height: drawn.height), width: width, height: height)
+    }
+
+    func drawn(_ chunk: Chunk, _ part: LoomPixelRect, width: Int, height: Int, atlases: [LoomGamePixels?]) -> LoomGamePixels? {
+        let isEnlarged = width * height >= 2 * part.width * part.height
+        let width = isEnlarged ? min(width, part.width) : width, height = isEnlarged ? min(height, part.height) : height
         let n = P2TileLayout.chunkTiles, left = chunk.index % columns * n, top = chunk.index / columns * n
         guard var sheet = P2TileSheet(part, width: width, height: height) else { return nil }
         for layer in map.layers where layer.visible && layer.hasValidExtent && (draw?.contains(layer.name) ?? true) {
@@ -138,6 +153,7 @@ struct P2TileSheet {
     private let across: Axis
     private let down: Axis
     private let width: Int
+    private let isTexelWide: Bool
     private(set) var bytes: [UInt8]
     private(set) var isEmpty = true
 
@@ -145,6 +161,7 @@ struct P2TileSheet {
         guard part.width > 0, part.height > 0, width > 0, height > 0 else { return nil }
         (across, down) = (Axis(part.x, part.width, width), Axis(part.y, part.height, height))
         self.width = width
+        isTexelWide = width == part.width
         bytes = [UInt8](repeating: 0, count: width * height * 4)
     }
 
@@ -154,22 +171,36 @@ struct P2TileSheet {
         let left = x + (part.width - tileWidth) / 2, top = y + (part.height - tileHeight) / 2
         let alpha = Int((min(1, max(0, opacity)) * 255).rounded()), columns = across.pixels(left, tileWidth)
         guard alpha > 0 else { return }
+        let pixels = atlas.bytes, start = mirrored ? tileWidth - 1 : 0, step = (turned ? atlas.width : 1) * (mirrored ? -4 : 4)
+        let isCopied = isTexelWide && !turned && !mirrored && alpha == 255
         for row in down.pixels(top, tileHeight) {
             let line = down.texels[row] - top, v = upsideDown ? tileHeight - 1 - line : line
-            for column in columns {
-                let texel = across.texels[column] - left, u = mirrored ? tileWidth - 1 - texel : texel
-                blend(atlas.bytes, ((part.y + (turned ? u : v)) * atlas.width + part.x + (turned ? v : u)) * 4, alpha, at: (row * width + column) * 4)
+            let first = ((part.y + (turned ? start : v)) * atlas.width + part.x + (turned ? v : start)) * 4
+            if isCopied, let column = columns.first {
+                let from = first + (across.texels[column] - left) * 4
+                let to = (row * width + column) * 4, count = columns.count * 4
+                if stride(from: from + 3, to: from + count, by: 4).allSatisfy({ pixels[$0] == 255 }) {
+                    bytes.replaceSubrange(to..<to + count, with: pixels[from..<from + count])
+                    isEmpty = false
+                    continue
+                }
             }
-        }
-    }
-
-    private mutating func blend(_ pixels: [UInt8], _ from: Int, _ alpha: Int, at to: Int) {
-        let below = 255 * 255 - Int(pixels[from + 3]) * alpha
-        guard below < 255 * 255 else { return }
-        isEmpty = false
-        for channel in 0..<4 {
-            bytes[to + channel] = below == 0 ? pixels[from + channel]
-                : UInt8(min(255, (Int(pixels[from + channel]) * alpha * 255 + Int(bytes[to + channel]) * below + 32_512) / 65_025))
+            for column in columns {
+                let from = first + (across.texels[column] - left) * step, to = (row * width + column) * 4
+                let below = 255 * 255 - Int(pixels[from + 3]) * alpha
+                if below == 0 {
+                    let red = pixels[from], green = pixels[from + 1], blue = pixels[from + 2]
+                    bytes[to + 3] = pixels[from + 3]
+                    bytes[to] = red
+                    bytes[to + 1] = green
+                    bytes[to + 2] = blue
+                } else if below < 255 * 255 {
+                    for channel in 0..<4 {
+                        bytes[to + channel] = UInt8(min(255, (Int(pixels[from + channel]) * alpha * 255 + Int(bytes[to + channel]) * below + 32_512) / 65_025))
+                    }
+                } else { continue }
+                isEmpty = false
+            }
         }
     }
 }

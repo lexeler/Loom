@@ -98,4 +98,47 @@ final class TextMorphStepsTests: XCTestCase {
         XCTAssertTrue(starts(String(repeating: "a", count: 300), String(repeating: "a", count: 300)))
         XCTAssertFalse(starts(String(repeating: "a", count: 300), String(repeating: "a", count: 301)))
     }
+
+    func testOnlyTheWindowOfALongTextChanges() throws {
+        let side = String(repeating: "a", count: 700), texts = ("\(side) one \(side)", "\(side) sixth \(side)")
+        let window = LoomTextMorph.Window(from: texts.0, to: texts.1)
+        XCTAssertEqual([window.old, window.new], [701..<704, 701..<706])
+        func letters(_ string: String, _ range: Range<Int>) -> LoomTextMorph.Text {
+            var text = LoomTextMorph.Text(string)
+            for letter in LoomTextMorph.letters(of: string, in: range, from: range.lowerBound) {
+                text.add(letter, line: 3, frame: CGRect(x: letter.units.lowerBound * 10, y: 60, width: 10, height: 20), baseline: 75, style: 0)
+            }
+            return text
+        }
+        let kept = [(0..<700, CGPoint(x: 0, y: 4)), (707..<1407, CGPoint(x: -20, y: 4))].map { LoomTextMorph.Part(LoomTextMorph.Letter(bytes: $0.0, units: $0.0), from: $0.1) }
+        let morph = try XCTUnwrap(LoomTextMorph(from: letters(texts.0, window.old), to: letters(texts.1, window.new), keeping: kept, around: window, shift: CGPoint(x: 0, y: 4), curve: nil, at: 0))
+        XCTAssertEqual(morph.steps(at: 0).map(\.isNew), [false, false, false, true, true])
+        for time in [0, 0.1, 1] {
+            let parts = morph.steps(at: time).filter { $0.isNew && $0.letter > 4 }
+            XCTAssertEqual(parts.map { morph.new.letters[$0.letter].bytes }, [0..<700, 707..<1407])
+            XCTAssertTrue(parts.allSatisfy { $0.pose.opacity == 1 })
+        }
+        XCTAssertEqual(morph.steps(at: 0).suffix(2).map(\.pose), [LoomTextMorph.Pose(y: 4), LoomTextMorph.Pose(x: -20, y: 4)])
+        XCTAssertEqual(morph.steps(at: 1).map(\.pose), Array(repeating: .rest, count: 7))
+        XCTAssertFalse(morph.isRunning(at: 1))
+    }
+
+    func testLinesLeaveAndEnterFromTheTop() {
+        func lines(_ count: Int) -> LoomTextMorph.Text {
+            var text = LoomTextMorph.Text(String(repeating: "a", count: count))
+            for line in 0..<count { text.add(LoomTextMorph.Part(LoomTextMorph.Letter(bytes: line..<line + 1, units: line..<line + 1), frame: CGRect(x: 0, y: line * 20, width: 90, height: 20))) }
+            return text
+        }
+        let morph = LoomTextMorph(linesFrom: lines(3), to: lines(5), keeping: [], shift: CGPoint(x: 6, y: 0), curve: nil, at: 0)
+        XCTAssertEqual(morph.new.frame(of: 4), CGRect(x: 0, y: 80, width: 90, height: 20))
+        XCTAssertEqual(morph.steps(at: 0).map(\.pose), Array(repeating: LoomTextMorph.Pose(x: 6), count: 3))
+        let steps = morph.steps(at: 0.16), entering = steps.filter(\.isNew)
+        XCTAssertEqual(steps.filter { !$0.isNew }.map(\.letter), [1, 2])
+        XCTAssertEqual(entering.map(\.letter), [0, 1])
+        XCTAssertGreaterThan(entering[0].pose.opacity, entering[1].pose.opacity)
+        XCTAssertLessThan(entering[0].pose.y, entering[1].pose.y)
+        XCTAssertTrue(morph.isRunning(at: 0.43))
+        XCTAssertFalse(morph.isRunning(at: 0.45))
+        XCTAssertTrue(morph.steps(at: 0.45).allSatisfy { $0.isNew && $0.pose == .rest })
+    }
 }

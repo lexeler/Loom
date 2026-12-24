@@ -88,7 +88,7 @@ final class LoomSharedTextBoxes {
     }
 
     private static let paletteLock = NSLock()
-    private static var lastPalette: (colors: [String: CGColor], fonts: [String: (CGFloat, String)], nativeFonts: [String: LoomFont], family: LoomFontFamily?, dark: Bool, key: Int)?
+    private static var lastPalette: (colors: [String: LoomColor], fonts: [String: (CGFloat, String)], nativeFonts: [String: LoomFont], family: LoomFontFamily?, dark: Bool, key: Int)?
 
     static func palette(_ theme: LoomTheme) -> Int {
         paletteLock.lock()

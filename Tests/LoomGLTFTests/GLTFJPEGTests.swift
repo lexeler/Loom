@@ -52,7 +52,7 @@ final class GLTFJPEGTests: XCTestCase {
 
     func testBlocksOfEveryLoudnessMatchTheTransformWithWideNumbers() {
         var random = SystemRandomNumberGenerator(), block = GLTFJPEGBlock()
-        for loudest in [0, 1, 40, 900, 16_000, 32_768, 40_000, 2_000_000, Int(Int16.max) * 65_535] {
+        for loudest in [0, 1, 40, 64, 300, 900, 16_000, 32_768, 40_000, 2_000_000, Int(Int16.max) * 65_535] {
             for filled in [1, 2, 6, 64] {
                 var values = [Int](repeating: 0, count: 64)
                 for index in 0..<filled {
@@ -60,14 +60,14 @@ final class GLTFJPEGTests: XCTestCase {
                     values[place] = index == 0 ? -loudest : Int.random(in: -loudest...loudest, using: &random)
                     block.put(values[place], at: place)
                 }
-                var samples = [UInt8](repeating: 7, count: 10 * 9)
-                block.draw(to: &samples, at: 11, stride: 10)
+                var samples = [SIMD8<UInt8>](repeating: SIMD8(repeating: 7), count: 3 * 9)
+                block.draw(to: &samples, at: 4, stride: 3)
                 let columns = (0..<8).map { x in turned((0..<8).map { values[$0 * 8 + x] }, scale: 11) }
                 let rows = (0..<8).map { y in turned(columns.map { $0[y] }, scale: 18) }
                 for y in 0..<9 {
-                    for x in 0..<10 {
-                        let isInside = y > 0 && x > 0 && x < 9
-                        XCTAssertEqual(Int(samples[y * 10 + x]), isInside ? min(255, max(0, rows[y - 1][x - 1] + 128)) : 7, "\(values) at \(x), \(y)")
+                    for x in 0..<24 {
+                        let isInside = y > 0 && x / 8 == 1
+                        XCTAssertEqual(Int(samples[y * 3 + x / 8][x % 8]), isInside ? min(255, max(0, rows[y - 1][x - 8] + 128)) : 7, "\(values) at \(x), \(y)")
                     }
                 }
             }

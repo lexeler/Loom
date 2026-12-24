@@ -14,6 +14,11 @@ enum LoomLinkScanner {
 
     static func ranges(in units: [UInt16]) -> [NSRange] {
         var found: [NSRange] = []
+        forEachWordWithLinkMark(in: units) { scan(units, $0, into: &found) }
+        return found
+    }
+
+    static func forEachWordWithLinkMark(in units: [UInt16], _ visit: (Range<Int>) -> Void) {
         var start = 0
         while start < units.count {
             if isBreak(units[start]) {
@@ -21,11 +26,14 @@ enum LoomLinkScanner {
                 continue
             }
             var end = start + 1
-            while end < units.count, !isBreak(units[end]) { end += 1 }
-            scan(units, start ..< end, into: &found)
+            var hasMark = false
+            while end < units.count, !isBreak(units[end]) {
+                if isLinkMark(units[end - 1]) { hasMark = true }
+                end += 1
+            }
+            if hasMark { visit(start ..< end) }
             start = end
         }
-        return found
     }
 
     private static func scan(_ units: [UInt16], _ word: Range<Int>, into found: inout [NSRange]) {
@@ -294,6 +302,8 @@ enum LoomLinkScanner {
         default: return false
         }
     }
+
+    private static func isLinkMark(_ unit: UInt16) -> Bool { unit == 46 || unit == 58 || unit == 64 }
 
     private static func isBreak(_ unit: UInt16) -> Bool {
         switch unit {

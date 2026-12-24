@@ -58,44 +58,37 @@ public enum LoomAssetValuePayload {
     }
 
     private static let magic: UInt32 = 0x3156_414c
-    private static let nodeBytes = 20
-    private static let edgeBytes = 12
+    private static let nodeWords = 5
+    private static let edgeWords = 3
 
     public static func encode(_ value: LoomAssetValue, limits: Limits) throws -> Data {
         var encoder = Encoder(limits: limits)
         _ = try encoder.append(value, depth: 0)
 
-        var out = Data(capacity: 16 + encoder.nodes.count + encoder.edges.count + encoder.pool.count)
-        LoomWireBytes.append(magic, to: &out)
-        LoomWireBytes.append(UInt32(encoder.nodeCount), to: &out)
-        LoomWireBytes.append(UInt32(encoder.edges.count / edgeBytes), to: &out)
-        LoomWireBytes.append(UInt32(encoder.pool.count), to: &out)
-        out.append(encoder.nodes)
-        out.append(encoder.edges)
-        out.append(encoder.pool)
+        let header = [magic, UInt32(encoder.nodeCount), UInt32(encoder.edgeCount), UInt32(encoder.pool.count)]
+        var out = Data(capacity: 16 + (encoder.nodes.count + encoder.edges.count) * 4 + encoder.pool.count)
+        for words in [header, encoder.nodes, encoder.edges] { LoomWireBytes.appendWords(words, to: &out) }
+        out.append(contentsOf: encoder.pool)
         return out
     }
 
     public static func decode(_ bytes: Data, limits: Limits) throws -> LoomAssetValue {
         guard (16...limits.replyBytes).contains(bytes.count) else { throw Failure.malformed }
-        let start = bytes.startIndex
-        func u32(_ index: Int) -> Int { Int(LoomWireBytes.word(bytes, at: index, as: UInt32.self)) }
-
-        guard u32(start) == Int(magic) else { throw Failure.malformed }
-        let count = u32(start + 4)
-        let edgeCount = u32(start + 8)
-        let poolCount = u32(start + 12)
-        guard (1...limits.nodes).contains(count), edgeCount == count - 1, poolCount <= limits.inputBytes,
-              bytes.count == 16 + count * nodeBytes + edgeCount * edgeBytes + poolCount else {
+        let body = bytes.startIndex + 16
+        let header = LoomWireBytes.words32(bytes, in: bytes.startIndex..<body)
+        let (count, edgeCount, poolCount) = (Int(header[1]), Int(header[2]), Int(header[3]))
+        guard header[0] == magic, (1...limits.nodes).contains(count), edgeCount == count - 1, poolCount <= limits.inputBytes,
+              bytes.count == 16 + (count * nodeWords + edgeCount * edgeWords) * 4 + poolCount else {
             throw Failure.malformed
         }
-        let edgeStart = start + 16 + count * nodeBytes
-        let poolStart = edgeStart + edgeCount * edgeBytes
+        let poolStart = bytes.endIndex - poolCount
+        let words = LoomWireBytes.words32(bytes, in: body..<poolStart)
+        let pool = [UInt8](bytes[poolStart...])
         func string(_ offset: Int, _ length: Int) throws -> String {
-            guard offset <= poolCount, length <= poolCount - offset,
-                  let text = LoomWireBytes.text(bytes[(poolStart + offset)..<(poolStart + offset + length)]) else {
-                throw Failure.malformed
-            }
+            guard offset <= poolCount, length <= poolCount - offset else { throw Failure.malformed }
+            let part = pool[offset..<(offset + length)]
+            let text = String(decoding: part, as: UTF8.self)
+            guard part.elementsEqual([UInt8](text.utf8)) else { throw Failure.malformed }
             return text
         }
 
@@ -107,11 +100,11 @@ public enum LoomAssetValuePayload {
         var nextEdge = 0
         var nextString = 0
         for index in 0..<count {
-            let node = start + 16 + index * nodeBytes
-            guard let tag = Tag(rawValue: UInt32(u32(node))) else { throw Failure.malformed }
-            let first = u32(node + 4)
-            let size = u32(node + 8)
-            let bits = LoomWireBytes.word(bytes, at: node + 12, as: UInt64.self)
+            let node = index * nodeWords
+            guard let tag = Tag(rawValue: words[node]) else { throw Failure.malformed }
+            let first = Int(words[node + 1])
+            let size = Int(words[node + 2])
+            let bits = UInt64(words[node + 3]) | UInt64(words[node + 4]) << 32
             var depth = 0
             let value: LoomAssetValue
             switch tag {
@@ -140,10 +133,10 @@ public enum LoomAssetValuePayload {
                 if tag == .record { record.reserveCapacity(size) }
                 else { list.reserveCapacity(size) }
                 for entry in first..<(first + size) {
-                    let edge = edgeStart + entry * edgeBytes
-                    let child = u32(edge)
-                    let keyStart = u32(edge + 4)
-                    let keyLength = u32(edge + 8)
+                    let edge = count * nodeWords + entry * edgeWords
+                    let child = Int(words[edge])
+                    let keyStart = Int(words[edge + 1])
+                    let keyLength = Int(words[edge + 2])
                     guard child < index, !used[child] else { throw Failure.malformed }
                     used[child] = true
                     depth = max(depth, depths[child] + 1)
@@ -170,11 +163,12 @@ public enum LoomAssetValuePayload {
 
     private struct Encoder {
         let limits: Limits
-        var nodes = Data()
-        var edges = Data()
-        var pool = Data()
+        var nodes: [UInt32] = []
+        var edges: [UInt32] = []
+        var pool: [UInt8] = []
         var remaining: Int
-        var nodeCount: Int { nodes.count / nodeBytes }
+        var nodeCount: Int { nodes.count / nodeWords }
+        var edgeCount: Int { edges.count / edgeWords }
 
         init(limits: Limits) {
             self.limits = limits
@@ -200,7 +194,7 @@ public enum LoomAssetValuePayload {
                 var children: [Int] = []
                 children.reserveCapacity(values.count)
                 for child in values { children.append(try append(child, depth: depth + 1)) }
-                let start = edges.count / edgeBytes
+                let start = edgeCount
                 for child in children { edge(child, keyStart: 0, keyCount: 0) }
                 index = node(.list, first: start, count: children.count)
             case let .record(values):
@@ -212,7 +206,7 @@ public enum LoomAssetValuePayload {
                     guard let value = values[key] else { throw Failure.malformed }
                     children.append(try append(value, depth: depth + 1))
                 }
-                let start = edges.count / edgeBytes
+                let start = edgeCount
                 for (key, child) in zip(keys, children) {
                     let location = try string(key)
                     edge(child, keyStart: location.offset, keyCount: location.count)
@@ -232,17 +226,12 @@ public enum LoomAssetValuePayload {
 
         mutating func node(_ tag: Tag, first: Int = 0, count: Int = 0, bits: UInt64 = 0) -> Int {
             let index = nodeCount
-            LoomWireBytes.append(tag.rawValue, to: &nodes)
-            LoomWireBytes.append(UInt32(first), to: &nodes)
-            LoomWireBytes.append(UInt32(count), to: &nodes)
-            LoomWireBytes.append(bits, to: &nodes)
+            nodes += [tag.rawValue, UInt32(first), UInt32(count), UInt32(truncatingIfNeeded: bits), UInt32(bits >> 32)]
             return index
         }
 
         mutating func edge(_ child: Int, keyStart: Int, keyCount: Int) {
-            LoomWireBytes.append(UInt32(child), to: &edges)
-            LoomWireBytes.append(UInt32(keyStart), to: &edges)
-            LoomWireBytes.append(UInt32(keyCount), to: &edges)
+            edges += [UInt32(child), UInt32(keyStart), UInt32(keyCount)]
         }
     }
 }

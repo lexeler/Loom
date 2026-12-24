@@ -996,7 +996,7 @@ final class CardTests: XCTestCase {
             let place = try place("large")
             XCTAssertEqual(landing(top, "x", "y", "w", "h"), [20 - Double(place.minX), 500 - Double(place.minY), 60, 40], presentation)
             XCTAssertEqual(top?.isFlightLanding("photo"), true)
-            draw(after: 0.4)
+            draw(after: 0.5)
             XCTAssertEqual(top?.isFlightLanding("photo"), false)
             try press("escape")
             draw(after: 0.5)

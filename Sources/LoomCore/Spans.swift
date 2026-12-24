@@ -604,6 +604,11 @@ public enum LoomSpans {
         }
     }
 
+    private struct InlineMark: Equatable {
+        var isBold = false
+        var link: Int?
+    }
+
     public static func parse(_ spans: Value, markdown: String, boldInk: ColorRef?, linkWeight: String = "") -> LoomRichText {
         let parsed = LoomSpans.parse(spans)
         guard !markdown.isEmpty else { return parsed }
@@ -655,16 +660,22 @@ public enum LoomSpans {
                 }
             } else if LoomMarkdown.needsParsing(t, bold: bold) {
                 let md = LoomMarkdown.parse(t, bold: bold)
-                let inner = md.string as NSString
-                var marks = [LoomRun?](repeating: nil, count: inner.length)
-                for r in md.bold { for i in r.location..<min(NSMaxRange(r), inner.length) { var m = marks[i] ?? LoomRun(location: 0, length: 0); m.weight = markdown; marks[i] = m } }
-                for l in md.links { for i in l.range.location..<min(NSMaxRange(l.range), inner.length) { var m = marks[i] ?? LoomRun(location: 0, length: 0); m.link = l.target; if !linkWeight.isEmpty { m.weight = linkWeight }; marks[i] = m } }
+                let count = md.string.utf16.count
+                var marks = [InlineMark](repeating: InlineMark(), count: count)
+                for r in md.bold { for i in r.location..<min(NSMaxRange(r), count) { marks[i].isBold = true } }
+                for (index, l) in md.links.enumerated() { for i in l.range.location..<min(NSMaxRange(l.range), count) { marks[i] = InlineMark(isBold: linkWeight.isEmpty && marks[i].isBold, link: index) } }
                 var i = 0
-                while i < inner.length {
+                var start = md.string.startIndex
+                while i < count {
                     var j = i + 1
-                    while j < inner.length, marks[j] == marks[i] { j += 1 }
-                    append(inner.substring(with: NSRange(location: i, length: j - i)), base, marks[i])
+                    while j < count, marks[j] == marks[i] { j += 1 }
+                    var mark = LoomRun(location: 0, length: 0)
+                    if marks[i].isBold { mark.weight = markdown }
+                    if let link = marks[i].link { mark.link = md.links[link].target; if !linkWeight.isEmpty { mark.weight = linkWeight } }
+                    let end = md.string.utf16.index(start, offsetBy: j - i)
+                    append(String(md.string[start..<end]), base, mark)
                     i = j
+                    start = end
                 }
             } else {
                 append(t, base, nil)

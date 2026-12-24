@@ -35,6 +35,15 @@ final class DesktopStageTests: XCTestCase {
         func unplace() { places.append("gone") }
     }
 
+    func testAnUntrustedViewStopsAtTheElementLimitOfItsContext() throws {
+        var limited = context(.standard)
+        limited.maximumElements = 64
+        let document = try LoomCompiler.compile("VStack { for i in range(500) key i { Rect() } }")
+        let runtime = LoomView(document: document, context: limited, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .untrusted).runtime
+        XCTAssertNotNil(runtime.exceeded)
+        XCTAssertLessThanOrEqual(runtime.liveElements, 64)
+    }
+
     func testAPaneFollowsItsPlaceInPixelsUntilItLeaves() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), box = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
         let pane = Pane(frame: CGRect(x: 0, y: -10, width: 100, height: 80))
