@@ -572,13 +572,13 @@ public struct LoomPortableCommandLine {
             LoomHostProfile.current = try applyProfileOptions(args: arguments, base: host, preludeFlags: preludeFlags, currentDirectory: currentDirectory).profile
             LoomHostProfile.current.contractNames = env.profile.contractNames
             guard let name = parsed.positionals.first else {
-                return Result(exitCode: 0, stdout: LoomReadingTools.schemas + "\n")
+                return Result(exitCode: 0, stdout: LoomWritingTools.schemas + "\n")
             }
             LoomCompilation.useCompiler { _ in nil }
             let overrides = parsed.values["--overrides"].map { resolvePath($0, relativeTo: currentDirectory) }
                 ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Loom Screens")
-            let reader = LoomReadingDirectoryHost(overrides: overrides, root: env.root, profile: env.profile, libraries: env.libraries)
-            let output = LoomReadingTools(reading: reader).callJSON(name, parsed.positionals.dropFirst().first ?? "{}")
+            let writer = LoomLockingDirectoryHost(overrides: overrides, root: env.root, profile: env.profile, libraries: env.libraries)
+            let output = LoomWritingTools(writing: writer).callJSON(name, parsed.positionals.dropFirst().first ?? "{}")
             return Result(exitCode: output.contains("\"ok\" : true") ? 0 : 1, stdout: output + "\n")
         } catch {
             return failureResult(error, wantsJSON: false)

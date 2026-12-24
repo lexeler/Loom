@@ -6,7 +6,9 @@ import LoomUI
 import XCTest
 
 final class PortableAgentToolsTests: XCTestCase {
-    private let toolNames = ["loom_docs", "loom_strings", "loom_list_screens", "loom_read_screen", "loom_check", "loom_graph"]
+    private let toolNames = ["loom_docs", "loom_strings", "loom_list_screens", "loom_read_screen", "loom_check", "loom_graph",
+                             "loom_write_screen", "loom_edit_screen", "loom_revert_screen", "loom_history", "loom_undo", "loom_redo", "loom_goto",
+                             "loom_read_components", "loom_write_components", "loom_revert_components"]
     private let home = "import shop\nstate count = 1\nVStack {\n    PriceTag(label: \"Tea\")\n    Text(l10n(\"Cart.Title\"))\n    Button(\"Buy\") { shop.buy(\"tea\") }\n}\n"
 
     private func makeDirectory() throws -> URL {
