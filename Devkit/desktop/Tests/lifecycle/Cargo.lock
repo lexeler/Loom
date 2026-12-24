@@ -3190,6 +3190,7 @@ dependencies = [
  "safer-ffi",
  "tempfile",
  "tlottie",
+ "zune-jpeg",
 ]
 
 [[package]]
