@@ -42,7 +42,7 @@ extension Desktop {
         #else
         WindowsPlatform.install()
         running = WindowsPlatform.run
-        loom_host_attend { WindowsPlatform.drain() }
+        loom_host_attend { for _ in 0..<8 { WindowsPlatform.drain() } }
         #endif
         if followsSystem { followSystem() }
         Screen.beep = { Platform.current.sounds.beep() }
