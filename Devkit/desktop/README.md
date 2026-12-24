@@ -222,6 +222,8 @@ When `Screen.draw` handles a span's image or emoji, `canvas.inlineInk` gives the
 
 `--media media.json` maps the names of `Media` to files. A name with [playback flags](../../Sources/LoomCompiler/Docs/hosting.md#runtime-media-data), such as `Media("lottie:duck:once")`, uses the file of `lottie:duck`. The flags pick what plays: `paused`, `still`, `once`, `manual`, `from=N`, `to=N`, `play=<token>` and `at=N`. The element's `onChange` gets the `load`, `frame`, `loop` and `end` events. A name without flags loops. In a window that is not active everything stands still and goes on at the same frame later.
 
+A still picture from a file is kept at the size it is shown at, not at the size of the file. The file is read again when a view shows the picture larger, and the smaller copy stays on screen until that is done. If the file is gone or was replaced, the smaller copy stays. Pictures under 256 KB, animations and pictures that an app hands over itself are kept as they are.
+
 `holdsFirst()` keeps a copy of the first picture the host's picture source returns for a name, so the host can close that picture or reuse it. It doesn't apply to pictures the host paints itself in `Screen.draw`.
 
 ## Effects and flights

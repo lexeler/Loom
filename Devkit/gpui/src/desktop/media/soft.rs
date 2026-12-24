@@ -118,6 +118,7 @@ pub fn loom_image_blur(
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
         if media.handle == 0 && media.pixels.is_none() {
+            media.expects = [f32::INFINITY; 2];
             return None;
         }
         media.softens = true;
@@ -126,6 +127,10 @@ pub fn loom_image_blur(
             s.ask(index, tick);
         }
         let media = &mut s.items[index as usize];
+        media.ask(u32::MAX);
+        if media.pixels.as_ref().is_some_and(|pixels| pixels.width.max(pixels.height) < blur::SOURCE_SIDE) {
+            media.read_larger(s.generation, index, u32::MAX);
+        }
         if media.awaits_reduced(s.generation, index) { None } else { media.soften(shape, tint) }
     });
     let Some(data) = soft else { return false };
@@ -210,7 +215,7 @@ mod tests {
         assert_eq!((&pixels[..4], &pixels[511 * 4..512 * 4]), (&[50, 100, 200, 255][..], &[80, 0, 0, 255][..]));
 
         let id = open_path(&path.to_string_lossy());
-        let sharp = || loom_image_paint(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 0, 1.);
+        let sharp = || loom_image_paint(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 0, 1., 1.);
         let soft = || loom_image_blur(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 4., 0, 1.);
         wait_until(sharp);
         let tick = STORE.with_borrow(|s| s.items[0].tick);

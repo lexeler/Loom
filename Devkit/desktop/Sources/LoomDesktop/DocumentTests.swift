@@ -624,7 +624,7 @@ enum DesktopDocumentTests {
                             id, 0,
                             Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
                             Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
-                            0, 0, 0, 0, 0, 1
+                            0, 0, 0, 0, 0, 1, 1
                         )
                     }
                 }

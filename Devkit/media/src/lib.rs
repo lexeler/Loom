@@ -84,6 +84,7 @@ enum Source {
     Frames(Frames),
     Sticker(Arc<Composition>),
     Clip(video::Clip),
+    Packed(still::Packed),
 }
 
 fn premultiply(pixels: &mut [u8]) {
@@ -147,8 +148,13 @@ impl Media {
                     ColorType::L8 => still::opaque::<1>,
                     _ => return Self::blended(decoder, orientation),
                 };
-                let (size, pixels) = opaque(decoder, size, orientation)?;
-                Self::still(size, pixels)
+                let (size, source) = opaque(decoder, size, orientation)?;
+                Some(Self {
+                    size,
+                    starts: vec![0],
+                    duration: 0,
+                    source,
+                })
             }
             _ => None,
         }
@@ -231,7 +237,7 @@ impl Media {
 
     fn duration_seconds(&self) -> f64 {
         match &self.source {
-            Source::Pixels(_) | Source::Frames(_) | Source::Clip(_) => {
+            Source::Pixels(_) | Source::Packed(_) | Source::Frames(_) | Source::Clip(_) => {
                 self.duration as f64 / SECOND as f64
             }
             Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
@@ -282,6 +288,7 @@ impl Media {
     fn draw(&self, index: usize, size: Size, out: &mut [u8]) -> Option<()> {
         match &self.source {
             Source::Pixels(pixels) => out.copy_from_slice(pixels),
+            Source::Packed(packed) => packed.copy_to(out),
             Source::Frames(frames) => frames.render(index, out),
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
             Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
@@ -429,27 +436,30 @@ pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
     get(id)?.index(seconds)
 }
 
-pub fn loom_media_take_still(id: u64) -> Option<(u32, u32, Vec<u8>)> {
+pub fn loom_media_take_still(id: u64, side: u32) -> Option<(u32, u32, Vec<u8>)> {
     let mut registry = REGISTRY.lock().ok()?;
     let still = registry
         .items
         .get(&id)
-        .is_some_and(|m| matches!(m.source, Source::Pixels(_)));
+        .is_some_and(|m| matches!(m.source, Source::Pixels(_) | Source::Packed(_)));
     if !still {
         return None;
     }
     let media = registry.items.remove(&id)?;
     drop(registry);
     let Size { width, height, .. } = media.size;
-    let pixels = match Arc::try_unwrap(media) {
-        Ok(Media { source: Source::Pixels(pixels), .. }) => pixels,
-        Ok(_) => return None,
-        Err(shared) => match &shared.source {
-            Source::Pixels(pixels) => pixels.clone(),
-            Source::Frames(_) | Source::Sticker(_) | Source::Clip(_) => return None,
+    let step = still::step((width, height), side);
+    let pixels = match &media.source {
+        Source::Pixels(pixels) if step > 1 => still::shrunk::<4>(pixels, width, step),
+        Source::Packed(packed) if step > 1 => packed.shrunk(width, step),
+        _ => match Arc::try_unwrap(media) {
+            Ok(Media { source: Source::Pixels(pixels), .. }) => pixels,
+            Ok(Media { source: Source::Packed(packed), .. }) => packed.widened(),
+            Ok(_) => return None,
+            Err(shared) => shared.take(0., u32::MAX)?.2,
         },
     };
-    Some((width, height, pixels))
+    Some((width.div_ceil(step), height.div_ceil(step), pixels))
 }
 
 #[ffi_export(rename = "loom_media_open_path")]

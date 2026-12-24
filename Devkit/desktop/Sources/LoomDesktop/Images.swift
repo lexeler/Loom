@@ -174,7 +174,7 @@ final class Images {
     func gray(_ name: String) -> Art? {
         switch art(name) {
         case let .vector(vector, icon)?: return .vector(grays.vector(name, vector), icon)
-        case let .bitmap(id, scale)?: return grays.picture(id).map { .bitmap($0, scale: scale) }
+        case let .bitmap(id, scale)?: return .bitmap(grays.picture(id) ?? id, scale: scale)
         case nil: return nil
         }
     }
