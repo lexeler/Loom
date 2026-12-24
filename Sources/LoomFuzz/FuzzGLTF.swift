@@ -3,6 +3,7 @@ import Foundation
 import LoomSIMD
 import LoomModelPayload
 import LoomGLTF
+import LoomUI
 import Loom3D
 
 extension LoomFuzz {
@@ -15,7 +16,24 @@ extension LoomFuzz {
         tri.meshes = [["primitives": [["attributes": ["POSITION": pos, "TEXCOORD_0": uv], "indices": idx, "material": 0]]]]
         tri.nodes = [["children": [1], "rotation": [0, 0.7071, 0, 0.7071]], ["mesh": 0, "scale": [2, 2, 2]]]
         tri.sceneNodes = [0]
-        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad, draco()]
+        var painted = tri
+        let colors = painted.uint8([255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 255, 255, 255, 255], type: "VEC4", normalized: true)
+        for color in [[200, 100, 50, 128], [10, 20, 30, 255]] as [[UInt8]] {
+            _ = painted.image(png: Data(LoomPortablePNG.encodeRGBA(width: 1, height: 1, pixels: color) ?? []))
+        }
+        painted.textures = [["source": 0, "sampler": 0], ["source": 1]]
+        painted.materials = [
+            ["alphaMode": "MASK", "alphaCutoff": 0.25, "pbrMetallicRoughness": ["baseColorTexture": ["index": 0]], "emissiveFactor": [1, 0.5, 0],
+             "emissiveTexture": ["index": 1], "extensions": ["KHR_materials_emissive_strength": ["emissiveStrength": 2]]],
+            ["alphaMode": "BLEND", "pbrMetallicRoughness": ["baseColorFactor": [0.5, 0.5, 0.5, 0.5], "baseColorTexture": ["index": 0]]],
+        ]
+        let shape: [String: Any] = ["POSITION": pos, "TEXCOORD_0": uv, "COLOR_0": colors]
+        painted.meshes = [["primitives": [["attributes": shape, "indices": idx, "material": 0], ["attributes": shape, "indices": idx, "material": 1]]]]
+        painted.nodes = [["children": [1, 2]], ["mesh": 0], ["mesh": 0, "extensions": ["KHR_node_visibility": ["visible": false]]]]
+        var root = painted.document(bufferURI: "data:application/octet-stream;base64," + painted.bin.base64EncodedString())
+        root["samplers"] = [["wrapS": 33071, "wrapT": 33648]]
+        let paintedModel = (try? JSONSerialization.data(withJSONObject: root, options: .sortedKeys)) ?? Data()
+        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad, draco(), joinGLB(json: paintedModel, bin: Data())]
     }()
 
     private static let compressedQuad: Data = {
