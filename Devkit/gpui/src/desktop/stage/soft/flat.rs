@@ -1,11 +1,11 @@
-use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, rounded, seen};
+use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, rounded, seen, turned};
 use crate::desktop::{
     media,
     stage::{Shape, Stage, layer::{is_on_grid, touches, whole_pixels}, rect},
 };
 use gpui::{Bounds, Pixels, RenderImage, px};
 use std::sync::Arc;
-use tiny_skia::{FillRule, FilterQuality, Mask, Paint, PathBuilder, Pattern, Pixmap, Rect, SpreadMode, Transform};
+use tiny_skia::{FillRule, Mask, PathBuilder, Rect, Transform};
 
 pub(super) type RoundedArea = (Bounds<Pixels>, [f32; 4]);
 
@@ -96,10 +96,7 @@ fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Tra
         };
         let [x, y, ..] = edges(&group.bounds);
         let t = t.pre_translate(x, y).pre_scale(1. / scale, 1. / scale);
-        let mut turned = Pixmap::new(width, height)?;
-        let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t), anti_alias: true, ..Paint::default() };
-        let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t)?;
-        turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
+        let turned = turned::draw(&map, [width, height], t, view, mask.as_ref())?;
         let canvas = Canvas { map, resolution: scale, sigma: 0., pictures: group.pictures(), used: true };
         s.layers.canvases.insert(key[..content].to_vec(), canvas);
         bitmap(width, height, turned.take())

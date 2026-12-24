@@ -212,28 +212,28 @@ pub(super) fn stretch(map: &mut Pixmap, picture: &Pixmap, place: Transform, opac
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use super::super::stamp;
     use tiny_skia::{FillRule, FilterQuality, IntSize, Paint, Pattern, Rect, SpreadMode};
 
-    struct Random(u32);
+    pub(in crate::desktop::stage::soft) struct Random(pub(in crate::desktop::stage::soft) u32);
 
     impl Random {
-        fn below(&mut self, count: u32) -> u32 {
+        pub(in crate::desktop::stage::soft) fn below(&mut self, count: u32) -> u32 {
             self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (self.0 >> 8) % count
         }
 
-        fn between(&mut self, low: f32, high: f32) -> f32 {
+        pub(in crate::desktop::stage::soft) fn between(&mut self, low: f32, high: f32) -> f32 {
             low + (high - low) * self.below(1 << 16) as f32 / 65_536.
         }
 
-        fn pick<T: Copy>(&mut self, values: &[T]) -> T {
+        pub(in crate::desktop::stage::soft) fn pick<T: Copy>(&mut self, values: &[T]) -> T {
             values[self.below(values.len() as u32) as usize]
         }
 
-        fn picture(&mut self, width: u32, height: u32) -> Pixmap {
+        pub(in crate::desktop::stage::soft) fn picture(&mut self, width: u32, height: u32) -> Pixmap {
             let opaque = self.below(2) == 0;
             let gray = self.below(4) == 0;
             let pixels = (0..width * height).flat_map(|_| {
