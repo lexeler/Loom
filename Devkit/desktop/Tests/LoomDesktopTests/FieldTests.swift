@@ -869,6 +869,31 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testWordsOfALanguageWithoutSpacesAreTakenOneByOne() throws {
+        for words in [["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], ["今", "天", "很", "好"], ["カタカナ", "と", "東", "京"], ["iPhone", "手", "机", "15"], ["漢字를"], ["example.com", "今"]] {
+            let text = words.joined(), (screen, field) = try noteScreen("go " + text + ", ok")
+            let stops = words.indices.map { 3 + words[...$0].joined().utf16.count }
+            field.edit.place(3)
+            for stop in stops {
+                screen.key("right", modifiers: 18)
+                XCTAssertEqual(field.edit.caret, stop, text)
+            }
+            for stop in stops.dropLast().reversed() + [3, 0] {
+                screen.key("left", modifiers: 18)
+                XCTAssertEqual(field.edit.caret, stop, text)
+            }
+            for (word, stop) in zip(words, stops) {
+                let letter = try point(screen, field, on: stop - 1)
+                for clicks in 1...2 { screen.down(letter, button: 0, clicks: clicks, modifiers: 0) }
+                screen.up(letter, button: 0, clicks: 2, modifiers: 0)
+                XCTAssertEqual(field.edit.selected, word)
+            }
+            field.edit.place(stops[words.count - 1])
+            screen.key("backspace", modifiers: 18)
+            XCTAssertEqual(field.edit.text, "go " + words.dropLast().joined() + ", ok")
+        }
+    }
+
     func testAPasswordDoesNotShowItsWords() throws {
         let (screen, field) = try noteScreen("correct horse", ".secure()")
         let bullet = try point(screen, field, on: 3)
