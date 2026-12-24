@@ -166,8 +166,8 @@ public extension LoomView {
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
-        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
-        return surface.snapshot(scale: pixels.scale)
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale), let document = surface.snapshot(scale: pixels.scale) else { return nil }
+        return drawingHostedLayers(over: document, scale: pixels.scale)
     }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {

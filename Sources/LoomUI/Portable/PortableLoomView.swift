@@ -740,6 +740,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         super.liveResizeChanged(resizing)
     }
 
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        rescaleHostedLayers()
+        window.map { onWindowChange?(.backingProperties($0)) }
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncThemeSources()
