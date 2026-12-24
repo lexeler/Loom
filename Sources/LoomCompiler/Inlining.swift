@@ -343,9 +343,9 @@ extension Codegen {
         return nil
     }
 
-    func recordLiteral(_ e: ExprAST, _ scope: Scope) -> ([(String, ExprAST)], Scope)? {
+    func recordLiteral(_ e: ExprAST, _ scope: Scope, depth: Int = 0) -> ([(String, ExprAST)], Scope)? {
         guard inlineEnabled else { return nil }
-        let (r, s) = resolved(e, scope, members: unrolling > 0)
+        let (r, s) = resolved(e, scope, depth: depth, members: unrolling > 0)
         if case let .record(fields) = r { return (fields, s) }
         return nil
     }

@@ -53,6 +53,43 @@ final class PortableStageTests: XCTestCase {
                            arrived: { [unowned self] in events.append("arrived \(name)") }, cleanup: {})
     }
 
+    func testAnImmediateFadeStopsAtTheTargetEvenIfItWasAlreadyHeadingThere() {
+        let requests: [(TimeInterval, Bool)] = [(0, true), (-1, true), (.nan, true), (.infinity, true), (1, false)]
+        for (duration, animated) in requests {
+            let view = LoomHostView()
+            LoomNavigationStage.fade(view, to: 0, duration: 1, curve: .linear)
+            XCTAssertTrue(view.isFading)
+            XCTAssertEqual(view.alphaValue, 0)
+            XCTAssertEqual(view.shownOpacity, 1)
+
+            LoomNavigationStage.fade(view, to: 0, duration: duration, animated: animated)
+            XCTAssertFalse(view.isFading, "duration \(duration), animated \(animated)")
+            XCTAssertEqual(view.shownOpacity, 0)
+            wait(0.25)
+            XCTAssertEqual(view.shownOpacity, 0)
+        }
+    }
+
+    func testAnImmediateFadeChangesTheOpacityAtRest() {
+        let view = LoomHostView()
+        LoomNavigationStage.fade(view, to: 0.5, duration: 0)
+        XCTAssertFalse(view.isFading)
+        XCTAssertEqual(view.shownOpacity, 0.5)
+    }
+
+    func testAnAnimatedRequestKeepsAFadeAlreadyShowingItsTarget() {
+        let view = LoomHostView()
+        let timing = LoomStageTiming(controlPoints: 0.25, 2, 0.75, 2)
+        LoomNavigationStage.fade(view, to: 0, duration: 1, timing: timing)
+        wait(0.5)
+        XCTAssertEqual(view.shownOpacity, 0)
+        XCTAssertTrue(view.isFading)
+        LoomNavigationStage.fade(view, to: 0, duration: 1)
+        XCTAssertTrue(view.isFading)
+        wait(0.5)
+        XCTAssertFalse(view.isFading)
+    }
+
     func testAPushSlidesBothPagesAndReleasesTheOutgoingOne() {
         let next = Screen(size: size)
         navigation.push(next)

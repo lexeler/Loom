@@ -226,7 +226,7 @@ fn quantize(c: H4) -> vec4f { return round(saturate(vec4f(c)) * 255.0) / 255.0; 
     let r1a = vec2f(dot(m.xy, ad), ad.x * m.y - ad.y * m.x);
     let r2a = vec2f(dot(m.zw, ad), ad.x * m.w - ad.y * m.z);
     let Vr = vec2f(dot(r1r, n), dot(r2r, n)) * disp_scale();
-    let Va = vec2f(dot(r2a, n), dot(r1a, n)) * disp_scale();
+    let Va = vec2f(dot(r2a, n), dot(r1a, n)) * disp_scale().yx;
     let rect = vec4f(v(18), v(19), v(20), v(21));
     let size = vec2f(textureDimensions(tex));
     let content = rect.z > 0.0;

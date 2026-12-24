@@ -393,6 +393,7 @@ extension Desktop {
                 switch name {
                 case "open": return open(args, from: document) { try show($0, from: document) }
                 case "openWindow": return open(args, from: document) { _ = try openWindow($0) }
+                case "fullScreen": return fullScreen(args, from: document)
                 case "close": return close(document) || closeWindow(of: document)
                 case "dragFiles": return document.runtime.trust >= .app && dragFiles(FileDrag.paths(args), from: document)
                 case "launchFlight": return document.launchFlight(args)

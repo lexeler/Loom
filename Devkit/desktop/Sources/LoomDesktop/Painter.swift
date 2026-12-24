@@ -108,6 +108,9 @@ final class Painter {
         }
     }
     var closingMenu: EditMenu?
+    #if os(Linux) || os(Windows)
+    var leftFields: [Field] = []
+    #endif
     weak var leftPress: Element?
     var hoverColored: Element?
     var hoverContent: Element?
@@ -164,16 +167,16 @@ final class Painter {
     let clock: Clock
     let document: Document
     private let stacks: Bool
-    private let usesBlend: Bool
+    private let blendPaths: [Bool]
+    private var usesBlend: Bool { !blendPaths.isEmpty }
     private let usesMask: Bool
     private let repeats: Bool
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
         self.clock = clock
-        func uses(_ keys: Set<PropKey>) -> Bool { document.nodes.contains { $0.props.contains { keys.contains($0.key) } } }
-        hoverColors = uses([.hoverColor])
-        stateContent = uses([.hoverImage, .pressImage, .hoverTint, .pressTint])
+        hoverColors = document.uses(.hoverColor)
+        stateContent = document.uses(.hoverImage, .pressImage, .hoverTint, .pressTint)
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
         self.images = images
@@ -181,11 +184,11 @@ final class Painter {
         tilts = PointerTilts(document)
         cubes = Cubes(document)
         tabs = TabGroup(document)
-        rowPins = uses([.rowPin]) ? RowPins() : nil
-        stacks = uses([.zIndex])
-        usesBlend = uses([.blend])
-        usesMask = uses([.mask])
-        repeats = uses([.replicate])
+        rowPins = document.uses(.rowPin) ? RowPins() : nil
+        stacks = document.uses(.zIndex)
+        blendPaths = document.uses(.blend) ? document.memoized("blendPaths") { document.paths(to: document.nodes.map { $0.prop(.blend) != nil }) } : []
+        usesMask = document.uses(.mask)
+        repeats = document.uses(.replicate)
         headers = LoomHeaderPins(document)
         transitions = Transitions(document)
         portableFills = PortableFills(document)
@@ -375,7 +378,7 @@ final class Painter {
         isCalm = false
         defer { isCalm = wasCalm }
         if let card = swap.card(at: time) {
-            canvas.clipping(bounds, radii) { face in
+            canvas.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { face in
                 if card.showsOld { drawOld(children, of: e, face, visible) } else { drawChildren(e, face, visible) }
                 face.fill(bounds, radii, Ink(0, Double(0x3a) / 255, Double(0x80) / 255, card.shade))
             }
@@ -620,20 +623,22 @@ final class Painter {
             if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
             rewind(seen, scrolled)
         }
-        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty {
+        let fadesView = c.alpha < canvas.alpha * 0.999
+        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
             let mixed = c.mixed(e, blend) { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
             if mixed { return }
             rewind(seen, scrolled)
         }
-        if c.alpha < canvas.alpha * 0.999, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
+        if fadesView, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
             let faded = c.faded { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
             if faded { return }
             rewind(seen, scrolled)
         }
+        if cardPose != nil { c.alpha = max(c.alpha, 0.0019) }
         compose(e, look, shown, c, bounds, radii, resting: resting, visible)
     }
 
@@ -797,12 +802,12 @@ final class Painter {
                         }
                     }
                     if look.clips {
-                        c.clipping(bounds, radii) { bent($0) }
+                        c.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { bent($0) }
                     } else {
                         bent(c)
                     }
                 } else if look.clips {
-                    c.clipping(bounds, radii) { descend($0, area) }
+                    c.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { descend($0, area) }
                 } else {
                     descend(c, visible)
                 }
@@ -1125,6 +1130,12 @@ final class Painter {
         return intervals
     }
 
+    private static func mixesFill(_ gradient: Value) -> Bool {
+        guard let fields = gradient.fields else { return true }
+        let type = fields["type"]?.asString
+        return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
+    }
+
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Moving? = nil) -> Gradient? {
         guard case let .record(g) = value, case let .list(items)? = g["colors"], !items.isEmpty else { return nil }
         var inks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
@@ -1404,7 +1415,7 @@ final class Painter {
         } else {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
         }
-        dust(e, c, placed.content, block, placed.origin, placed.width)
+        dust(e, c, placed)
         drawAttachments(placed, on: c) { name, c, rect in
             let face = face(e, name)
             if isFixture, art == nil, images.art(face.name) == nil { return }
@@ -1427,18 +1438,17 @@ final class Painter {
         block.forEachImageRect(placed.content.marks, origin: { line in
             CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
         }) { name, rect, mark in
+            if mark.isEmoji { return picture(name, c.forInlineImage(mark), rect.offsetBy(dx: x, dy: y)) }
             let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
             picture(name, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
         }
     }
 
-    private func dust(_ e: Element, _ c: Canvas, _ content: Typesetter.Content, _ block: TextBlock, _ origin: CGPoint, _ width: Double) {
-        let hidden = content.marks.filter { $0.spoiler && $0.shown < 1 }
+    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
+        let hidden = placed.content.marks.filter { $0.spoiler && $0.shown < 1 }
         guard let shown = hidden.first?.shown else { return }
         spoil()
-        let rects = hidden.flatMap { mark in
-            block.rects(mark.start, mark.end) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: e.style.textAlign), y: Double(origin.y)) }
-        }
+        let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
         Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustTime)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
@@ -1814,6 +1824,9 @@ final class Painter {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
             if layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
+            #if os(Linux) || os(Windows)
+            spelling(active, e, layout, inner)
+            #endif
             guard let active else { return }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {

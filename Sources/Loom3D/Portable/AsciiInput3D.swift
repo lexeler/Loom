@@ -26,9 +26,8 @@ struct AsciiCell3D {
     private let background: SIMD4<UInt8>
 
     init(ink: F3, paper: F3, glyph: Int, mode: Float) {
-        func byte(_ c: Float) -> UInt8 { UInt8(c > 0 ? (min(c, 1) * 255).rounded(.toNearestOrEven) : 0) }
-        foreground = SIMD4(byte(ink.x), byte(ink.y), byte(ink.z), UInt8(clamping: glyph))
-        background = SIMD4(byte(paper.x), byte(paper.y), byte(paper.z), mode > 0.75 ? 2 : mode > 0.25 ? 1 : 0)
+        foreground = SIMD4(AsciiColor.byte(ink.x), AsciiColor.byte(ink.y), AsciiColor.byte(ink.z), UInt8(clamping: glyph))
+        background = SIMD4(AsciiColor.byte(paper.x), AsciiColor.byte(paper.y), AsciiColor.byte(paper.z), mode > 0.75 ? 2 : mode > 0.25 ? 1 : 0)
     }
 
     var ink: F3 { F3(Float(foreground.x), Float(foreground.y), Float(foreground.z)) / 255 }

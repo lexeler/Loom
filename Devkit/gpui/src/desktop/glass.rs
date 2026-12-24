@@ -748,15 +748,11 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn label_mask_sanitizes_newlines_identically_to_spaces_and_reuses_mask_allocation() {
-        use gpui::{AppContext, TestAppContext, TestDispatcher};
+        use gpui::{AppContext, TestAppContext};
 
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
-        let mut cx = TestAppContext::build_with_text_system(
-            TestDispatcher::new(0),
-            None,
-            gpui_platform::current_text_system(),
-        );
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(
             gpui::size(px(320.), px(240.)),
             crate::desktop::window::screen_view,

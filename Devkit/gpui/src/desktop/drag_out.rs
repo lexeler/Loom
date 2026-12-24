@@ -197,7 +197,7 @@ pub fn loom_host_drag_file(path: char_p::Ref<'_>) -> bool {
 mod tests {
     use super::*;
     use crate::desktop::{media::tests::exclusive, window::screen_view};
-    use gpui::{MouseUpEvent, TestAppContext, TestDispatcher, VisualTestContext, size};
+    use gpui::{MouseUpEvent, TestAppContext, VisualTestContext, size};
 
     const HELD: Option<MouseButton> = Some(MouseButton::Left);
 
@@ -208,7 +208,7 @@ mod tests {
     fn with_window(check: impl FnOnce(&mut VisualTestContext)) {
         let _guard = exclusive();
         released();
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         let mut cx = VisualTestContext::from_window(handle.into(), &cx);
         cx.run_until_parked();
@@ -224,7 +224,7 @@ mod tests {
     }
 
     fn drags(cx: &mut VisualTestContext) -> bool {
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|_, cx| cx.has_active_drag())
     }
 

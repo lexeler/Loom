@@ -387,4 +387,21 @@ open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider {
         playbackChanged()
     }
 }
+
+open class LoomLayerSlot {
+    public let view: LoomHostView
+    public var onResize: ((CGSize) -> Void)?
+    private var observer: NSObjectProtocol?
+
+    public init(content: LoomHostView? = nil, flipped: Bool = true, interactive: Bool = false) {
+        view = content ?? LoomHostView(frame: .zero)
+        view.isEventLess = !interactive
+        observer = NotificationCenter.default.addObserver(forName: LoomHostView.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.onResize?(self.view.frame.size)
+        }
+    }
+
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+}
 #endif

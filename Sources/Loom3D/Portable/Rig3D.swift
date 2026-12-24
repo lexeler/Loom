@@ -528,8 +528,8 @@ final class CharacterRig3D {
         return p >= 0 ? RigMath.rotation(player.globalPose[p]) : RigMath.identity
     }
 
-    private func setGlobalRotation(_ player: AnimationPlayer3D, _ j: Int, _ q: simd_quatf) {
-        let local = simd_normalize(parentRotation(player, j).inverse * q)
+    private func setGlobalRotation(_ player: AnimationPlayer3D, _ j: Int, _ q: simd_quatf, parent: simd_quatf? = nil) {
+        let local = simd_normalize((parent ?? parentRotation(player, j)).inverse * q)
         player.localR[j] = local.vector
     }
 
@@ -553,13 +553,13 @@ final class CharacterRig3D {
         if spec.locomotion != nil {
             if root >= 0, abs(yawOffset) > 1e-5 {
                 rotateGlobal(player, root, by: simd_quatf(angle: yawOffset, axis: F3(0, 1, 0)))
-                player.composeGlobals()
+                player.composeGlobals(from: root)
             }
             if leanJoint >= 0, abs(leanRoll) > 1e-5 || abs(leanPitch) > 1e-5 {
                 let facing = simd_quatf(angle: yawOffset, axis: F3(0, 1, 0))
                 let forward = facing.act(F3(0, 0, 1)), side = facing.act(F3(1, 0, 0))
                 rotateGlobal(player, leanJoint, by: simd_quatf(angle: leanRoll, axis: forward) * simd_quatf(angle: leanPitch, axis: side))
-                player.composeGlobals()
+                player.composeGlobals(from: leanJoint)
             }
             if moving || abs(headingVelocity) > 0.01 || abs(leanRoll) > 0.002 || abs(leanPitch) > 0.002 { settled = false }
         }
@@ -620,7 +620,7 @@ final class CharacterRig3D {
         if abs(pelvisTarget - pelvisOffset) > 0.002 { settled = false }
         if pelvis >= 0, abs(pelvisOffset) > 1e-6 {
             translateGlobal(player, pelvis, by: RigMath.direction(inverse, F3(0, pelvisOffset, 0)))
-            player.composeGlobals()
+            player.composeGlobals(from: pelvis)
         }
         let facing = simd_quatf(angle: yawOffset, axis: F3(0, 1, 0))
         let kneeHint = facing.act(F3(0, 0, 1))
@@ -630,12 +630,12 @@ final class CharacterRig3D {
             let targetWorld = RigMath.point(instance, animated[i]) + F3(0, leg.offset, 0)
             let target = RigMath.point(inverse, targetWorld)
             solveTwoBone(player, hip: leg.hip, knee: leg.knee, foot: leg.foot, target: target, hint: kneeHint)
-            player.composeGlobals()
+            player.composeGlobals(from: leg.hip)
             if ik.align {
                 let up = F3(0, 1, 0)
                 let tilt = RigMath.limited(RigMath.fromTo(up, leg.normal), maxAngle: maxTilt * ik.weight)
                 setGlobalRotation(player, leg.foot, simd_normalize(tilt * footRotations[i]))
-                player.composeGlobals()
+                player.composeGlobals(from: leg.foot)
             }
             if ik.events || ik.dust != nil {
                 let footWorld = RigMath.point(instance, RigMath.translation(player.globalPose[leg.foot]))
@@ -726,7 +726,7 @@ final class CharacterRig3D {
             let current = RigMath.rotation(player.globalPose[j]).act(lookForward[k])
             let q = RigMath.fromTo(current, direction)
             rotateGlobal(player, j, by: simd_slerp(RigMath.identity, q, share))
-            player.composeGlobals()
+            player.composeGlobals(from: j)
         }
         let yawLimit = look.limits.x * .pi / 180
         for (k, j) in eyeJoints.enumerated() {
@@ -734,7 +734,7 @@ final class CharacterRig3D {
             let q = RigMath.limited(RigMath.fromTo(current, direction), maxAngle: min(yawLimit, 0.6))
             rotateGlobal(player, j, by: simd_slerp(RigMath.identity, q, lookWeight))
         }
-        if !eyeJoints.isEmpty { player.composeGlobals() }
+        for j in eyeJoints { player.composeGlobals(from: j) }
         return settled
     }
 
@@ -772,7 +772,8 @@ final class CharacterRig3D {
                 for k in 0 ..< chain.axes.count {
                     let j = chain.joints[k]
                     let head = RigMath.point(instance, RigMath.translation(player.globalPose[j])) + lag
-                    let restModel = (parentRotation(player, j) * simd_quatf(vector: animatedLocal[j])).act(chain.axes[k])
+                    let parent = parentRotation(player, j), animatedGlobal = parent * simd_quatf(vector: animatedLocal[j])
+                    let restModel = animatedGlobal.act(chain.axes[k])
                     let rest = RigMath.normalized(RigMath.direction(instance, restModel), F3(0, -1, 0))
                     let length = simd_length(RigMath.direction(instance, restModel * chain.lengths[k]))
                     let tail = chain.tails[k]
@@ -782,22 +783,22 @@ final class CharacterRig3D {
                     chain.previous[k] = tail
                     chain.tails[k] = next
                     let wanted = RigMath.normalized(RigMath.direction(inverse, next - head), restModel)
-                    let animatedGlobal = parentRotation(player, j) * simd_quatf(vector: animatedLocal[j])
-                    setGlobalRotation(player, j, simd_normalize(RigMath.fromTo(restModel, wanted) * animatedGlobal))
-                    player.composeGlobals()
+                    setGlobalRotation(player, j, simd_normalize(RigMath.fromTo(restModel, wanted) * animatedGlobal), parent: parent)
+                    if k + 1 < chain.axes.count { player.composeGlobals(chain.joints[k ... k + 1]) }
                 }
             }
             if steps == 0 {
                 for k in 0 ..< chain.axes.count {
                     let j = chain.joints[k]
                     let head = RigMath.point(instance, RigMath.translation(player.globalPose[j]))
-                    let restModel = (parentRotation(player, j) * simd_quatf(vector: animatedLocal[j])).act(chain.axes[k])
+                    let parent = parentRotation(player, j), animatedGlobal = parent * simd_quatf(vector: animatedLocal[j])
+                    let restModel = animatedGlobal.act(chain.axes[k])
                     let wanted = RigMath.normalized(RigMath.direction(inverse, chain.tails[k] - head), restModel)
-                    let animatedGlobal = parentRotation(player, j) * simd_quatf(vector: animatedLocal[j])
-                    setGlobalRotation(player, j, simd_normalize(RigMath.fromTo(restModel, wanted) * animatedGlobal))
-                    player.composeGlobals()
+                    setGlobalRotation(player, j, simd_normalize(RigMath.fromTo(restModel, wanted) * animatedGlobal), parent: parent)
+                    if k + 1 < chain.axes.count { player.composeGlobals(chain.joints[k ... k + 1]) }
                 }
             }
+            player.composeGlobals(from: chain.joints[0])
             chain.rootWorld = rootNow
             for k in chain.tails.indices where simd_length(chain.tails[k] - chain.previous[k]) > 0.0005 { settled = false }
             if simd_length(wind) > 1e-4 { settled = false }

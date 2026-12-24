@@ -16,6 +16,7 @@ final class OptionsParserTests: XCTestCase {
 
     func testInvalidComponentIsNotDropped() {
         assertRejects("--size", "420xbadx400", 2)
+        assertRejects("--min-size", "420", 2)
         assertRejects("--scroll", "200,500,oops,0,-200", 4)
         assertRejects("--pinch", "10,20,oops,1.25", 3)
     }
@@ -38,8 +39,10 @@ final class OptionsParserTests: XCTestCase {
     }
 
     func testExistingSeparatorsAndNumericFormats() throws {
-        let options = try parse("--size", "420x400", "--scale", "1.5", "--scroll", "200,500x0,-2e2")
+        let options = try parse("--size", "420x400", "--min-size", "300x200", "--place", "/tmp/place.json", "--scale", "1.5", "--scroll", "200,500x0,-2e2")
         XCTAssertEqual(options.size, CGSize(width: 420, height: 400))
+        XCTAssertEqual(options.minimumSize, CGSize(width: 300, height: 200))
+        XCTAssertEqual(options.place?.lastPathComponent, "place.json")
         XCTAssertEqual(options.scale, 1.5)
         guard options.steps.count == 1, case let .scroll(x, y, dx, dy) = options.steps[0] else {
             return XCTFail("Expected one scroll step")

@@ -477,6 +477,7 @@ public final class Model3DAsset {
     public let byteCost: Int
     let jointRank: [Int32]
     let subtreeSize: [Int32]
+    private let jointsByRank: [Int]
     private var partCache: [String: Model3DPart] = [:]
     private var missingParts: Set<String> = []
     private let partLock = NSLock()
@@ -508,6 +509,11 @@ public final class Model3DAsset {
         let part = Model3DPart(name: name, joint: joint, pieces: pieces, triangles: triangles, lo: pieces.isEmpty ? .zero : lo, hi: pieces.isEmpty ? .zero : hi)
         if partCache.count < Self.maxCachedParts { partCache[name] = part }
         return part
+    }
+
+    func subtree(of joint: Int) -> ArraySlice<Int> {
+        let first = Int(jointRank[joint])
+        return jointsByRank[first ..< first + Int(subtreeSize[joint])]
     }
 
     func posedBounds(_ skin: [M4], hidden: Set<ObjectIdentifier>) -> (F3, F3)? {
@@ -546,6 +552,7 @@ public final class Model3DAsset {
         let jointCount = skel?.joints.count ?? 0
         var ranks = [Int32](repeating: 0, count: jointCount)
         var sizes = [Int32](repeating: 1, count: jointCount)
+        var byRank: [Int] = []
         if let skel {
             var children = [[Int]](repeating: [], count: jointCount)
             var roots: [Int] = []
@@ -563,12 +570,14 @@ public final class Model3DAsset {
             }
             for j in 0 ..< jointCount where !visited[j] { order.append(j) }
             for (r, j) in order.enumerated() { ranks[j] = Int32(r) }
+            byRank = order
             for j in order.reversed() {
                 let p = skel.joints[j].parentIndex
                 if p >= 0, p < jointCount, p != j, visited[p] { sizes[p] += sizes[j] }
             }
         }
         jointRank = ranks
+        jointsByRank = byRank
         subtreeSize = sizes
         let subs = payload.meshes.map { ModelSubmesh3D($0, ranks: ranks) }
         var clipList: [AnimationClip3D] = []
@@ -1177,14 +1186,15 @@ public final class AnimationPlayer3D {
         for j in joints.indices { matrices[j] = globals[j] * joints[j].inverseBindMatrix }
     }
 
-    func composeGlobals() {
+    func composeGlobals(from joint: Int) { composeGlobals(asset.subtree(of: joint)) }
+
+    func composeGlobals(_ joints: ArraySlice<Int>? = nil) {
         guard let skel = asset.skeleton else { return }
-        Self.compose(skel, localT, localR, localS, into: &globalPose)
+        Self.compose(joints ?? skel.order[...], skel.joints, localT, localR, localS, into: &globalPose)
     }
 
-    private static func compose(_ skel: Skeleton3D, _ t: [F3], _ r: [F4], _ s: [F3], into globals: inout [M4]) {
-        let joints = skel.joints
-        for j in skel.order {
+    private static func compose(_ order: ArraySlice<Int>, _ joints: [Joint3D], _ t: [F3], _ r: [F4], _ s: [F3], into globals: inout [M4]) {
+        for j in order {
             let local = M3D.tqs(t[j], simd_quatf(vector: r[j]), s[j])
             let parent = joints[j].parentIndex
             globals[j] = parent >= 0 ? globals[parent] * local : local

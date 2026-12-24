@@ -1,6 +1,6 @@
 use super::{surface, window};
 use gpui::{
-    AppContext, HeadlessAppContext, TestAppContext, TestDispatcher, WindowVisibility, px, size,
+    AppContext, TestAppContext, TestBackgroundExecutorExt as _, WindowVisibility, px, size,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -57,7 +57,7 @@ fn draw_test(cx: &mut TestAppContext, handle: gpui::WindowHandle<window::Screen>
     cx.run_until_parked();
 }
 
-fn draw_headless(cx: &mut HeadlessAppContext, handle: gpui::AnyWindowHandle) {
+fn draw_headless(cx: &mut TestAppContext, handle: gpui::AnyWindowHandle) {
     cx.update_window(handle, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -98,11 +98,7 @@ pub fn run() {
 }
 
 fn resize_keeps_layout() {
-    let mut cx = TestAppContext::build_with_text_system(
-        TestDispatcher::new(0),
-        None,
-        gpui_platform::current_text_system(),
-    );
+    let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
     let handle = cx.open_window(size(px(INITIAL_WIDTH), px(INITIAL_HEIGHT)), window::screen_view);
     draw_test(&mut cx, handle);
     let opened = surface::snapshot();
@@ -113,7 +109,7 @@ fn resize_keeps_layout() {
     let before = coverage(LAST_WIDTH.get(), LAST_HEIGHT.get());
     assert!((before - 0.56).abs() < 0.02);
 
-    cx.simulate_window_resize(handle.into(), size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)));
+    cx.platform().window(handle.into()).unwrap().simulate_resize(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)));
     cx.run_until_parked();
     draw_test(&mut cx, handle);
     let resized = surface::snapshot();
@@ -127,14 +123,10 @@ fn resize_keeps_layout() {
     drop(cx);
     assert_eq!(surface::live(), 0);
 
-    let mut headless = HeadlessAppContext::with_platform(
-        gpui_platform::current_text_system(),
-        std::sync::Arc::new(()),
-        gpui_platform::current_headless_renderer,
-    );
+    let mut headless = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
     headless.update(window::load_fonts);
     let capture: gpui::AnyWindowHandle = headless
-        .open_window(size(px(INITIAL_WIDTH), px(INITIAL_HEIGHT)), window::screen)
+        .open_headless_window(size(px(INITIAL_WIDTH), px(INITIAL_HEIGHT)), window::screen)
         .expect("open capture window")
         .into();
     draw_headless(&mut headless, capture);
@@ -158,11 +150,7 @@ fn resize_keeps_layout() {
 }
 
 fn minimize_skips_redraws() {
-    let mut cx = TestAppContext::build_with_text_system(
-        TestDispatcher::new(0),
-        None,
-        gpui_platform::current_text_system(),
-    );
+    let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
     let handle = cx.open_window(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)), window::screen_view);
     draw_test(&mut cx, handle);
     let visible = surface::snapshot();
@@ -175,7 +163,7 @@ fn minimize_skips_redraws() {
     let before = cx.update_window(handle.into(), quads).expect("read visible frame");
     assert!(!before.is_empty());
 
-    cx.simulate_window_visibility_change(handle.into(), WindowVisibility::Hidden);
+    cx.platform().window(handle.into()).unwrap().simulate_visibility_change(WindowVisibility::Hidden);
     cx.run_until_parked();
     assert!(!surface::visible());
     window::request_redraw();
@@ -197,13 +185,13 @@ fn minimize_skips_redraws() {
     assert!(hidden.skipped >= 1);
     assert!(!hidden.visible);
 
-    cx.simulate_window_resize(handle.into(), size(px(0.), px(0.)));
+    cx.platform().window(handle.into()).unwrap().simulate_resize(size(px(0.), px(0.)));
     draw_test(&mut cx, handle);
     assert!(surface::snapshot().lost);
     assert!(cx.update_window(handle.into(), quads).expect("read zero-size frame").is_empty());
-    cx.simulate_window_resize(handle.into(), size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)));
+    cx.platform().window(handle.into()).unwrap().simulate_resize(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)));
     NUDGE.set(40.);
-    cx.simulate_window_visibility_change(handle.into(), WindowVisibility::Visible);
+    cx.platform().window(handle.into()).unwrap().simulate_visibility_change(WindowVisibility::Visible);
     cx.run_until_parked();
     draw_test(&mut cx, handle);
     let restored = cx.update_window(handle.into(), quads).expect("read restored frame");
@@ -215,19 +203,18 @@ fn minimize_skips_redraws() {
 }
 
 fn unchanged_frames_are_not_drawn() {
-    let mut cx = TestAppContext::build_with_text_system(
-        TestDispatcher::new(0),
-        None,
-        gpui_platform::current_text_system(),
-    );
+    let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
     let handle = cx.open_window(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)), window::screen_view);
     draw_test(&mut cx, handle);
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+    visual.simulate_mouse_move(gpui::point(px(8.), px(9.)), None, gpui::Modifiers::default());
+    visual.platform_window().simulate_scheduled_frame();
+    visual.run_until_parked();
     let opened = surface::snapshot();
     let probe = FRAMES.get();
-    let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
     visual.simulate_mouse_move(gpui::point(px(9.), px(9.)), None, gpui::Modifiers::default());
     visual.run_until_parked();
-    visual.platform_window().simulate_frame_request(Default::default());
+    visual.platform_window().simulate_scheduled_frame();
     visual.run_until_parked();
     let still = surface::snapshot();
     assert_eq!(FRAMES.get(), probe + 1);
@@ -238,7 +225,7 @@ fn unchanged_frames_are_not_drawn() {
     visual.simulate_mouse_move(gpui::point(px(12.), px(9.)), None, gpui::Modifiers::default());
     visual.run_until_parked();
     std::thread::sleep(std::time::Duration::from_millis(100));
-    visual.platform_window().simulate_frame_request(Default::default());
+    visual.platform_window().simulate_scheduled_frame();
     visual.run_until_parked();
     let changed = surface::snapshot();
     assert_eq!(FRAMES.get(), probe + 2);
@@ -251,14 +238,10 @@ fn unchanged_frames_are_not_drawn() {
 }
 
 fn restore_renders_at_size() {
-    let mut cx = TestAppContext::build_with_text_system(
-        TestDispatcher::new(0),
-        None,
-        gpui_platform::current_text_system(),
-    );
+    let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
     let handle = cx.open_window(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)), window::screen_view);
     draw_test(&mut cx, handle);
-    cx.simulate_window_visibility_change(handle.into(), WindowVisibility::Hidden);
+    cx.platform().window(handle.into()).unwrap().simulate_visibility_change(WindowVisibility::Hidden);
     cx.run_until_parked();
     window::request_redraw();
     cx.update_window(handle.into(), |_, window, cx| {
@@ -268,7 +251,7 @@ fn restore_renders_at_size() {
     .ok();
     let hidden_frames = surface::snapshot().frames;
 
-    cx.simulate_window_visibility_change(handle.into(), WindowVisibility::Visible);
+    cx.platform().window(handle.into()).unwrap().simulate_visibility_change(WindowVisibility::Visible);
     cx.run_until_parked();
     draw_test(&mut cx, handle);
     let restored = surface::snapshot();
@@ -286,11 +269,7 @@ fn restore_renders_at_size() {
 }
 
 fn lost_surface_recycles() {
-    let mut cx = TestAppContext::build_with_text_system(
-        TestDispatcher::new(0),
-        None,
-        gpui_platform::current_text_system(),
-    );
+    let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
     cx.update(|app| app.set_quit_mode(gpui::QuitMode::Explicit));
     let handle = cx.open_window(size(px(INITIAL_WIDTH), px(INITIAL_HEIGHT)), window::screen_view);
     draw_test(&mut cx, handle);
@@ -299,7 +278,7 @@ fn lost_surface_recycles() {
     assert_eq!(opened.live, 1);
     assert!(opened.texts >= 1);
 
-    cx.simulate_window_resize(handle.into(), size(px(0.), px(0.)));
+    cx.platform().window(handle.into()).unwrap().simulate_resize(size(px(0.), px(0.)));
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.refresh();
@@ -310,7 +289,7 @@ fn lost_surface_recycles() {
     assert!(lost.lost);
     let lost_frames = lost.frames;
 
-    cx.simulate_window_resize(handle.into(), size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)));
+    cx.platform().window(handle.into()).unwrap().simulate_resize(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)));
     cx.run_until_parked();
     draw_test(&mut cx, handle);
     let recovered = surface::snapshot();
@@ -319,7 +298,7 @@ fn lost_surface_recycles() {
     assert!(near(recovered.width, RESIZED_WIDTH) && near(recovered.height, RESIZED_HEIGHT));
     assert_eq!(recovered.live, 1);
 
-    cx.simulate_window_scale_factor_change(handle.into(), 1.25);
+    cx.platform().window(handle.into()).unwrap().simulate_scale_factor_change(1.25);
     draw_test(&mut cx, handle);
     assert_eq!(LAST_SCALE.get(), 1.25);
     assert!(near(LAST_WIDTH.get(), RESIZED_WIDTH) && near(LAST_HEIGHT.get(), RESIZED_HEIGHT));
@@ -347,7 +326,7 @@ fn lost_surface_recycles() {
     assert!(near(again.width, RESIZED_WIDTH) && near(again.height, RESIZED_HEIGHT));
     assert!(again.items >= 2);
     assert_eq!(again.redraws, 0, "inherited a pending redraw");
-    cx.dispatcher.advance_clock(std::time::Duration::from_secs(1));
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(surface::snapshot(), again, "a closed surface woke while idle");
     window::loom_host_redraw();

@@ -64,9 +64,7 @@ enum LoomEmbeddedText {
                     right = ceil(line.caret(at: end).secondary)
                 }
                 guard abs(right - left) < 200 else { continue }
-                var width = floor(abs(right - left))
-                if Int(width) % 2 != 0 { width += 1 }
-                let rect = CGRect(x: floor(min(left, right)) + 1, y: floor(descent - (ascent + descent)), width: width, height: ceil(ascent + descent)).insetBy(dx: -2, dy: -2)
+                let rect = LoomInlineMediaFrame.rect(from: min(left, right), to: max(left, right), ascent: ascent, descent: descent)
                 out[n] = rect.offsetBy(dx: floor(origin.x), dy: origin.y)
             }
         }

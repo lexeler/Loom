@@ -34,6 +34,7 @@ final class TextLayout {
     let size: CGSize
     let truncated: Bool
     let baselines: [Double]
+    let lineHeight: CGFloat
     let height: Double
     let ascent: Double
     let descent: Double
@@ -64,6 +65,7 @@ final class TextLayout {
             let line = CGFloat((ascent + descent).rounded(.down))
             grid = LoomLineGrid(height: line, spacing: LoomTextBaseline.spacing(lineHeight: line))
         }
+        lineHeight = grid.lineHeight
         height = Double(grid.advance)
         let width = CGFloat(key.width), shortens = key.truncation == .middle || key.truncation == .start
         let limit = key.limit > 0 ? key.limit : shortens ? 1 : Int.max
@@ -154,6 +156,7 @@ final class TextLayout {
 
 final class TextBlock {
     let layout: TextLayout
+    let smooth: Bool
     let id: UInt32
     let widths: [Double]
     let quotes: [QuoteBox]
@@ -179,6 +182,7 @@ final class TextBlock {
 
     fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
         self.layout = layout
+        smooth = key.smooth
         quotes = layout.boxes.map { QuoteBox(frame: $0.frame, quote: key.quotes[$0.quote].quote, title: titles[$0.quote]) }
         loom_text_begin()
         for span in key.spans {
@@ -254,45 +258,74 @@ final class TextBlock {
 
     func lead(_ line: Int, width: Double, align: Align) -> Double {
         guard widths.indices.contains(line) else { return 0 }
-        let start = insets[line]
-        guard quotes.isEmpty else { return start + shift(width: width, align: align) }
-        if isRightToLeft(line) { return max(start, (fillsWidth ? width : Double(size.width)) - widths[line]) }
+        let start = insets[line], shift = shift(width: width, align: align)
+        guard quotes.isEmpty else { return start + shift }
+        let free = Double(size.width) - start - widths[line], isTrailing = isRightToLeft(line) || align == .end
+        if fillsWidth, isTrailing { return max(start, width - widths[line]) }
+        if isRightToLeft(line) { return start + free }
         switch align {
-        case .center: return start + max(0, ((width - Double(size.width)) / 2).rounded()) + max(0, (Double(size.width) - start - widths[line]) / 2)
-        case .end: return max(start, width - widths[line])
+        case .center: return start + shift + (fillsWidth ? max(0, free) : free) / 2
+        case .end: return start + shift + free
         default: return start
         }
     }
 
     func isRightToLeft(_ line: Int) -> Bool { rightToLeft.indices.contains(line) && rightToLeft[line] }
 
-    func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
-        (0..<lines).flatMap { rects($0, from, to, at: origin($0)) }
+    enum Region { case text, link, spoiler }
+
+    func rects(_ from: Int, _ to: Int, for region: Region = .text, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+        rows(from, to).flatMap { line -> [CGRect] in
+            let at = origin(line), (above, below) = reach(line, region), y = at.y + CGFloat(baselines[line]) - above
+            return extents(line, from, to).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
+        }
     }
 
-    private func rects(_ line: Int, _ from: Int, _ to: Int, at: CGPoint) -> [CGRect] {
+    private func rows(_ from: Int, _ to: Int) -> Range<Int> {
+        var low = 0, high = lines
+        while low < high {
+            let middle = (low + high) / 2
+            if bounds[middle].upperBound <= from { low = middle + 1 } else { high = middle }
+        }
+        return bounds[low...].prefix { $0.lowerBound < to }.indices
+    }
+
+    private func reach(_ line: Int, _ region: Region) -> (above: CGFloat, below: CGFloat) {
+        switch region {
+        case .text: return (CGFloat(ascent), CGFloat(descent))
+        case .link: return (lineMetrics[line].ascent, lineMetrics[line].descent)
+        case .spoiler: return (layout.lineHeight - 2, 2 + ceil(lineMetrics[line].descent - lineMetrics[line].leading))
+        }
+    }
+
+    private func extents(_ line: Int, _ from: Int, _ to: Int) -> [ClosedRange<Double>] {
         let last = end(line)
         let a = max(from, start(line)), b = min(to, last)
         guard a < b else { return [] }
-        guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: at)] }
-        return extents(line, a..<b).map { rect(line, $0, at: at) }
+        return mirrored[line] ? extents(line, a..<b) : [extent(line, a..<b, lineEnd: last)]
     }
 
     func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {
         (0..<lines).flatMap { line -> [CGRect] in
             let at = origin(line), last = end(line)
             let band = LoomSelectionShapeModel.band(baseline: at.y + CGFloat(baselines[line]), lineHeight: lineHeight, metrics: lineMetrics[line])
-            var parts = rects(line, range.lowerBound, range.upperBound, at: at)
+            var parts = extents(line, range.lowerBound, range.upperBound)
             if parts.isEmpty, range.lowerBound <= last, range.upperBound > last, start(line + 1) > last {
-                parts = [CGRect(x: at.x + CGFloat(x(line, last)), y: 0, width: 0, height: 0)]
+                parts = [x(line, last)...x(line, last)]
             }
-            return parts.map { CGRect(x: $0.minX, y: band.y, width: $0.width, height: band.height) }
+            return parts.map { CGRect(x: at.x + CGFloat($0.lowerBound), y: band.y, width: CGFloat($0.upperBound - $0.lowerBound), height: band.height) }
         }
     }
 
     func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Mark) -> Void) {
         Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
+            if let cut = layout.cuts[line], cut.lowerBound <= bytes.lowerBound, bytes.upperBound <= cut.upperBound { return }
             let extent = extent(line, bytes), at = origin(line)
+            if mark.isEmoji {
+                let metrics = lineMetrics[line], left = at.x + CGFloat(extent.left), right = at.x + CGFloat(extent.right)
+                let frame = LoomInlineMediaFrame.rect(from: left, to: right, ascent: metrics.ascent, descent: metrics.descent)
+                return draw(name, frame.offsetBy(dx: 0, dy: at.y + CGFloat(baselines[line])), mark)
+            }
             draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), mark)
         }
     }
@@ -308,14 +341,10 @@ final class TextBlock {
         return x >= edges.left && x < edges.right
     }
 
-    private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
+    private func extent(_ line: Int, _ bytes: Range<Int>, lineEnd: Int) -> ClosedRange<Double> {
         let edges = runsRightToLeft ? extent(line, bytes) : nil
         let left = edges?.left ?? x(line, bytes.lowerBound), right = min(widths[line], edges?.right ?? (bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)))
-        return rect(line, min(left, right)...max(left, right), at: at)
-    }
-
-    private func rect(_ line: Int, _ x: ClosedRange<Double>, at: CGPoint) -> CGRect {
-        CGRect(x: Double(at.x) + x.lowerBound, y: Double(at.y) + baselines[line] - ascent, width: x.upperBound - x.lowerBound, height: ascent + descent)
+        return min(left, right)...max(left, right)
     }
 
     private func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
@@ -353,6 +382,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var base: Face?
         var editing = false
         var natural = false
+        var smooth = false
         var secret = false
 
         func hash(into hasher: inout Hasher) {
@@ -363,6 +393,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
         var unpainted: Self {
             var key = self
+            key.smooth = false
             key.spans = []
             for var span in spans {
                 span.ink = Ink(0, 0, 0)
@@ -414,7 +445,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let shaper = HostTextShaper()
     let spoilers = Spoilers()
     var measureChild: ((Element, CGSize) -> CGSize?)?
-    var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
+    var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in
+        let region: TextBlock.Region = mark.spoiler && mark.shown == 0 ? .spoiler : .link
+        return block.rects(mark.start, mark.end, for: region, origin: origin)
+    }
     var edges: (TextBlock, [Int]) -> [Double]? = { block, bytes in
         guard block.lines == 1, !block.truncated, !block.runsRightToLeft else { return nil }
         let end = block.end(0)
@@ -695,7 +729,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if let style = run.style, palette.fonts[style] != nil { font.style = style; font.size = nil; font.weight = nil }
             if let size = run.size { font.size = CGFloat(size) }
             if let weight = run.weight { font.weight = weight }
-            if run.mono || run.code { font.monospaced = true }
+            if run.mono { font.monospaced = true; font.digits = nil }
             if run.code, run.size == nil { font.size = CGFloat(max(1, palette.face(font).size - 1)) }
             var face = palette.face(font)
             if run.rounded { face.family = Palette.rounded }
@@ -711,7 +745,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 let own = run.image.flatMap { size($0, for: element) }
                 if let name = run.image { pictures.append((name, own)) }
                 mark.height = own.map { Double($0.height) }
-                span.attachment = own.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
+                mark.isEmoji = run.image == nil
+                span.attachment = own.map { Double($0.width) } ?? shaper.width(of: piece, style: shaper.style(face, italic: run.italic, kern: span.kern))
             }
             if run.spoiler { span.ink = span.ink.faded(mark.shown) }
             if let ink = run.background.map({ palette.ink($0, "surface") }), ink.a > 0 {
@@ -731,7 +766,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
         let s = e.style
         return block(Key(spans: content.spans, quotes: content.quotes, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: Truncation(s.truncation),
-                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, secret: content.secret))
+                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, smooth: s.smoothFonts, secret: content.secret))
     }
 
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {

@@ -13,7 +13,7 @@ struct BodySyncStamp: Equatable {
 }
 
 extension Screen: LoomPhysicsHost {
-    var effectBudget: LoomEffectBudget? { nil }
+    var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }
     var pixelsPerPoint: CGFloat { scale }
     var usesPortableEffects: Bool { true }
     var physicsTheme: LoomTheme { painter.palette.loomTheme }

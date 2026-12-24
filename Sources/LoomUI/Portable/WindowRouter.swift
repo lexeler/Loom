@@ -82,17 +82,21 @@ public final class LoomWindowRouter {
             return key(event, in: window) == .invoked
         case .scroll:
             window.mouseLocationOutsideOfEventStream = event.locationInWindow
-            return scroll(event, in: window)
+            return scroll(event, in: window) || deliver(event, in: window)
         case .moved, .primaryDown, .primaryDragged, .primaryUp, .secondaryUp:
             window.mouseLocationOutsideOfEventStream = event.locationInWindow
-            return false
+            return deliver(event, in: window)
         case .secondaryDown:
             window.mouseLocationOutsideOfEventStream = event.locationInWindow
             abortSwipe()
-            return false
+            return deliver(event, in: window)
         default:
             return false
         }
+    }
+
+    private func deliver(_ event: LoomInputEvent, in window: LoomViewWindow) -> Bool {
+        (window.root.hitTest(event.locationInWindow) as? LoomView)?.takesPointer(event) == true
     }
 
     private func key(_ event: LoomInputEvent, in window: LoomViewWindow) -> KeyHandlerResult {

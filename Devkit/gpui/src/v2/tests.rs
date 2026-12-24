@@ -3673,3 +3673,158 @@ fn a_squashed_tall_group_does_not_refuse_the_frame() {
     check(&pixels, 64, 62, 57, [255, 0, 0, 255]);
     check(&pixels, 64, 62, 62, [0; 4]);
 }
+
+fn uneven([sx, skew, sy]: [f32; 3], radius: f32, grouped: bool) -> Vec<u8> {
+    let (tx, ty) = (3.3, 5.7);
+    let at = |[x, y, w, h]: [f32; 4]| {
+        if grouped { [x, y, w, h] } else { [sx * x + tx, sy * y + ty, sx * w, sy * h] }.map(F)
+    };
+    let mut list = List::new();
+    let bytes = picture(16, 16, 0, |x, y| if (x / 4 + y / 4) % 2 == 0 { [255, 64, 0, 255] } else { [0, 160, 255, 255] });
+    upload_picture(&mut list, 16, 16, &bytes);
+    list.push(17, &[1, 0, 1, 0, 4, 4, WHITE, 0x80ffff80, 0x80ffff80, WHITE]);
+    list.push(19, &[1, 0, 1, 0, 2, 1, 0, 0, 0, BLUE, 1, 0, F(5.5), F(1.25), BLUE]);
+    list.quad([0., 0., 128., 128.], WHITE);
+    if grouped {
+        list.push(11, &[F(sx), F(skew), 0, F(sy), F(tx), F(ty)]);
+    }
+    list.push(7, &[at([1.25, 2.5, 100.3, 90.6]).as_slice(), &[0; 4]].concat());
+    list.push(5, &[&[1, 0, 1, 0], at([0.4, 1.3, 70.2, 95.1]).as_slice(), &[0; 6], &[F(1.); 3]].concat());
+    let corner = F(if grouped { radius } else { radius * sx.min(sy) });
+    list.push(3, &[at([60.7, 20.3, 33.4, 41.9]).as_slice(), &[corner; 4], &[RED, 0, 0, 0, 0, 0, 0, 0]].concat());
+    list.push(21, &[&[1, 0, 1, 0], at([12.6, 30.2, 40., 20.]).as_slice(), &[F(40.), F(20.), F(1.)]].concat());
+    list.push(8, &[]);
+    if grouped {
+        list.push(12, &[]);
+    }
+    list.finish()
+}
+
+fn furthest(a: &[u8], b: &[u8]) -> u8 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+}
+
+#[test]
+fn a_slightly_uneven_group_is_drawn_like_its_scaled_children() {
+    for radius in [0., 8.] {
+        let scale = [0.9807, 0., 0.975];
+        let mut s = surface(128, 128);
+        let pixels = s.read(&uneven(scale, radius, true)).unwrap();
+        let scaled = surface(128, 128).read(&uneven(scale, radius, false)).unwrap();
+        assert!(furthest(&pixels, &scaled) <= 1, "radius {radius}");
+        assert_eq!((s.cache.rasters, s.cache.targets), (0, 0), "radius {radius}");
+    }
+}
+
+#[test]
+fn a_clearly_uneven_group_keeps_its_elliptical_corners() {
+    let mut s = surface(128, 128);
+    let pixels = s.read(&uneven([1., 0., 0.9], 8., true)).unwrap();
+    assert!(s.cache.rasters > 0);
+    let skewed = surface(128, 128).read(&uneven([1., 1e-9, 0.9], 8., true)).unwrap();
+    assert!(furthest(&pixels, &skewed) <= 1);
+}
+
+#[test]
+fn a_zoom_makes_no_texture_when_its_scales_differ_slightly() {
+    let mut warm = surface(128, 128);
+    for step in 0..20 {
+        if step == 10 {
+            warm.resize(120, 140, 1.).unwrap();
+        }
+        let sy = 1. - step as f32 * 0.013;
+        let frame = uneven([sy + (step % 3) as f32 * 0.0035, 0., sy], 8., true);
+        let pixels = warm.read(&frame).unwrap();
+        let (w, h) = if step < 10 { (128, 128) } else { (120, 140) };
+        assert!(pixels == surface(w, h).read(&frame).unwrap(), "step {step}");
+        assert_eq!((warm.cache.rasters, warm.cache.targets), (0, 0), "step {step}");
+    }
+}
+
+#[test]
+fn what_reads_the_picture_below_sees_through_uneven_groups() {
+    let shown = |op: u32, sy: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 128., 128.], WHITE);
+        list.push(11, &[F(0.9807), 0, 0, F(sy), 0, 0]);
+        list.quad([0., 0., 128., 128.], RED);
+        moved(&mut list, 10., 10.);
+        match op {
+            72 => list.push(72, &[0, F(1.)]),
+            70 => begin_shadow(&mut list, 0., 2., 4., 0x00000040),
+            _ => {}
+        }
+        if op == 72 {
+            list.quad([20., 20., 60., 60.], 0x404040ff);
+        } else {
+            backdrop(&mut list, [20., 20., 60., 60.], [4., 1., 0.], 0, 0x336699ff, 0);
+        }
+        if op != 69 {
+            list.push(op + 1, &[]);
+        }
+        list.push(12, &[]);
+        list.push(12, &[]);
+        at(&surface(128, 128).read(&list.finish()).unwrap(), 128, 60, 60)
+    };
+    for op in [69, 70, 72] {
+        let even = shown(op, 0.9807);
+        assert_eq!((shown(op, 0.975), shown(op, 0.9)), (even, even), "opcode {op}");
+    }
+}
+
+#[test]
+fn a_child_that_gains_or_loses_corners_leaves_its_uneven_group_as_it_was() {
+    let frame = |scale: [f32; 2], radius: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 256., 256.], WHITE);
+        list.push(11, &[F(scale[0]), 0, 0, F(scale[1]), F(3.3), F(5.7)]);
+        for i in 0..12 {
+            list.quad([1.3 + i as f32 * 17.7, 10.4, 9.3, 180.6], if i % 2 == 0 { BLUE } else { RED });
+        }
+        let corner = F(radius);
+        list.push(3, &[F(40.), F(60.), F(60.), F(24.), corner, corner, corner, corner, GREEN, 0, 0, 0, 0, 0, 0, 0]);
+        list.push(12, &[]);
+        list.finish()
+    };
+    for (scale, radius) in [([0.9807, 0.975], 200.), ([1., 0.98], 8.)] {
+        let (square, round) = (frame(scale, 0.), frame(scale, radius));
+        assert_partial_matches_full(&square, &round, 256, 256);
+        assert_partial_matches_full(&round, &square, 256, 256);
+    }
+}
+
+#[test]
+fn groups_inside_an_uneven_group_share_its_texture() {
+    let rasters = |sy: f32| {
+        let mut list = List::new();
+        list.push(11, &[F(0.98), 0, 0, F(sy), 0, 0]);
+        for i in 0..10 {
+            moved(&mut list, i as f32, i as f32);
+            let corner = F(8.);
+            list.push(3, &[0, 0, F(40.), F(40.), corner, corner, corner, corner, BLUE, 0, 0, 0, 0, 0, 0, 0]);
+            list.push(12, &[]);
+        }
+        list.push(12, &[]);
+        let mut s = surface(64, 64);
+        s.read(&list.finish()).unwrap();
+        s.cache.rasters
+    };
+    assert_eq!((rasters(0.972), rasters(0.96)), (0, 1));
+}
+
+#[test]
+fn a_shadow_far_down_a_slightly_uneven_group_stays_under_its_caster() {
+    let shown = |y: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 96., 96.], WHITE);
+        list.push(11, &[F(0.9807), 0, 0, F(0.975), F(10.), F(10. - 0.975 * y)]);
+        begin_shadow(&mut list, 4., 6., 4., 0x000000ff);
+        list.quad([10., y + 10., 40., 40.], RED);
+        list.push(71, &[]);
+        list.push(12, &[]);
+        surface(96, 96).read(&list.finish()).unwrap()
+    };
+    let (near, far) = (shown(0.), shown(50000.));
+    assert!(furthest(&near, &far) <= 2, "{}", furthest(&near, &far));
+}

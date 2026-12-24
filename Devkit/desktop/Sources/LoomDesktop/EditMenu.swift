@@ -2,8 +2,9 @@ import Foundation
 import LoomCore
 
 struct EditMenu {
-    enum Command {
+    enum Command: Hashable {
         case undo, redo, cut, copy, paste, delete, selectAll, copyLink
+        case guess(String), noGuesses, ignoreSpelling, learnSpelling
 
         static let editing: [Command] = [.undo, .redo, .cut, .copy, .paste, .delete, .selectAll]
 
@@ -17,22 +18,37 @@ struct EditMenu {
             case .delete: return "Delete"
             case .selectAll: return "Select All"
             case .copyLink: return "Copy Link"
+            case let .guess(word): return word
+            case .noGuesses: return "No Guesses Found"
+            case .ignoreSpelling: return "Ignore Spelling"
+            case .learnSpelling: return "Learn Spelling"
             }
         }
 
-        var opensGroup: Bool { self == .cut || self == .selectAll }
+        var opensGroup: Bool { [.undo, .cut, .selectAll, .ignoreSpelling].contains(self) }
+    }
+
+    struct Misspelling {
+        let range: Range<Int>
+        let word: String
+        let guesses: [String]
+
+        var commands: [Command] { (guesses.isEmpty ? [.noGuesses] : guesses.map(Command.guess)) + [.ignoreSpelling, .learnSpelling] }
     }
 
     static let width = 160.0
+    static let widest = 320.0
     static let row = 26.0
     static let inset = 5.0
     static let gap = 9.0
+    static let spellingHeight = Double(Command.editing.count + 2) * row + gap * 4 + inset * 2
     static let corner = 8.0
 
     let panel = HostMenu.Panel()
     let enabled: Set<Command>
     let frame: CGRect
     let anchor: CGPoint
+    let misspelling: Misspelling?
     let rows: [(command: Command, frame: CGRect)]
     var selected: Command?
     var pressedInside = false
@@ -41,17 +57,20 @@ struct EditMenu {
     private var keyboard = LoomMenuKeyboard(submenus: true)
     private(set) var copied: String?
 
+    var isReady: Bool { !enabled.isEmpty }
+
     init(at p: CGPoint, copying text: String, link: Bool, in size: CGSize) {
         let command = link ? Command.copyLink : .copy
         self.init(at: p, commands: [command], enabled: [command], in: size)
         copied = text
     }
 
-    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, in size: CGSize) {
+    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize) {
         self.enabled = enabled
+        self.misspelling = misspelling
         var y = Self.inset
         let places = commands.map { command -> (Command, Double) in
-            if command.opensGroup { y += Self.gap }
+            if command.opensGroup, command != commands.first { y += Self.gap }
             defer { y += Self.row }
             return (command, y)
         }
@@ -59,10 +78,10 @@ struct EditMenu {
         func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
             max(0, at + length <= limit ? at : at - length >= 0 ? at - length : limit - length)
         }
-        let origin = CGPoint(x: fit(Double(p.x), Self.width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
-        frame = CGRect(origin: origin, size: CGSize(width: Self.width, height: height))
+        let origin = CGPoint(x: fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
+        frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
-        rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: Self.width - Self.inset * 2, height: Self.row)) }
+        rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: Self.row)) }
     }
 
     func command(at p: CGPoint) -> Command? {
@@ -99,7 +118,7 @@ extension EditMenu {
     mutating func close(at time: Double) { closed = closed ?? time }
 
     func pose(at time: Double, still: Bool) -> (scale: Double, opacity: Double, radius: Double, isMoving: Bool)? {
-        guard let opened, closed == nil || !still else { return nil }
+        guard isReady, let opened, closed == nil || !still else { return nil }
         let bubble = still ? nil : LoomMenuBubble.frame(at: time - opened, restingRadius: CGFloat(Self.corner), size: frame.size)
         let fade = closed.map { LoomMenuBubble.fadeOpacity(at: time - $0) } ?? 1
         guard let fade else { return nil }
@@ -133,7 +152,7 @@ extension Painter {
         canvas.shadow(menu.frame, radius: radius, dx: 0, dy: 4, blur: 14, Ink(0, 0, 0, 0.24))
         canvas.fill(menu.frame, radii, palette.ink(.token("card"), "card").opaque(1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator"))
         for (command, frame) in menu.rows {
-            if command.opensGroup {
+            if command.opensGroup, command != menu.rows.first?.command {
                 canvas.fill(CGRect(x: frame.minX + 5, y: frame.minY - CGFloat(EditMenu.gap / 2), width: frame.width - 10, height: 1), palette.ink(.token("separator"), "separator"))
             }
             let selected = menu.selected == command

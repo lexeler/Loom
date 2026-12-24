@@ -1,9 +1,9 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, media, panes, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, media, panes, place, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, Pixels, canvas, div, px, size,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
+    Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -42,6 +42,7 @@ struct Pending {
     activate: bool,
     attention: bool,
     hide: bool,
+    full_screen: Option<Option<bool>>,
 }
 
 #[derive(Default)]
@@ -161,6 +162,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
     ACTIVE.set(window.is_window_active());
+    place::report(window);
     let drawn = surface::measure(w, h);
     if drawn {
         let time = now();
@@ -316,14 +318,14 @@ fn button(b: MouseButton) -> u32 {
 fn paste(cx: &mut App) {
     if let Some(paste) = PASTE.get() {
         paste();
-    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+    } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
         field::paste(&text);
     }
 }
 
 #[cfg(target_os = "linux")]
 fn select(text: String, cx: &App) {
-    cx.write_to_primary(ClipboardItem::new_string(text));
+    cx.write_clipboard(gpui::ClipboardKind::Primary, ClipboardItem::new_string(text));
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -331,7 +333,7 @@ fn select(_: String, _: &App) {}
 
 #[cfg(target_os = "linux")]
 fn selected(cx: &App) -> Option<String> {
-    cx.read_from_primary()?.text()
+    cx.read_clipboard(gpui::ClipboardKind::Primary)?.text()
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -354,7 +356,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     let pending = PENDING.take();
     panes::settle_others(cx);
     if let Some(text) = pending.copy {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.write_clipboard(gpui::ClipboardKind::Standard, ClipboardItem::new_string(text));
     }
     if let Some(text) = pending.selection {
         select(text, cx);
@@ -370,6 +372,13 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     if pending.hide {
         window.minimize_window();
+    }
+    #[cfg(feature = "capture")]
+    let turns = TICK.get().is_none();
+    #[cfg(not(feature = "capture"))]
+    let turns = true;
+    if let Some(wanted) = pending.full_screen.filter(|_| turns) {
+        place::turn(window, wanted);
     }
     if pending.activate {
         window.activate_window();
@@ -424,6 +433,7 @@ pub struct Screen {
     focus: FocusHandle,
     _visibility: Subscription,
     _activation: Subscription,
+    _bounds: Subscription,
 }
 
 impl Drop for Screen {
@@ -645,6 +655,10 @@ fn listen(window: &mut Window) {
             let unit = match e.delta {
                 ScrollDelta::Pixels(d) => super::scroll::ScrollUnit::Pixels { dx: d.x.into(), dy: d.y.into() },
                 ScrollDelta::Lines(d) => super::scroll::ScrollUnit::Lines { dx: d.x, dy: d.y },
+                ScrollDelta::Pages(d) => {
+                    let page = window.viewport_size();
+                    super::scroll::ScrollUnit::Pixels { dx: d.x * f32::from(page.width), dy: d.y * f32::from(page.height) }
+                }
             };
             let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
             let momentum = MOMENTUM.take();
@@ -750,8 +764,12 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         }
         window.refresh();
     });
+    let bounds = cx.observe_window_bounds(window, |_, window, _| {
+        panes::enter(window);
+        place::report(window);
+    });
     report_presence(window);
-    Screen { pane, focus, _visibility: visibility, _activation: activation }
+    Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
 }
 
 fn signals() -> futures::channel::mpsc::UnboundedReceiver<()> {
@@ -805,13 +823,14 @@ pub fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
     cx.new(|cx| screen_view(window, cx))
 }
 
-fn extent_of(width: f32, height: f32) -> gpui::Size<Pixels> {
-    size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)))
+pub(super) fn ask_full_screen(wanted: Option<bool>) {
+    PENDING.with_borrow_mut(|p| p.full_screen = Some(wanted));
+    loom_host_signal();
 }
 
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let options = options(asked.title, extent_of(asked.width, asked.height), cx);
+        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {
             let made = made.await;
@@ -825,9 +844,11 @@ pub(super) fn open_asked(cx: &mut App) {
     }
 }
 
-fn options(title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+fn options(id: u32, title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+    let (bounds, least) = place::opening(id, extent, cx);
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
+        window_bounds: Some(bounds),
+        window_min_size: least,
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
@@ -849,7 +870,7 @@ pub fn loom_host_run(
     #[cfg(target_os = "windows")]
     super::trace::install();
     let title = title.to_str().to_owned();
-    let extent = extent_of(width, height);
+    let extent = place::extent(width, height);
     std::panic::catch_unwind(|| {
         let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
@@ -871,7 +892,7 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
-            let first = options(title, extent, cx);
+            let first = options(0, title, extent, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
@@ -937,16 +958,12 @@ pub fn loom_host_capture(
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     CUT.set(None);
     let result = (|| -> gpui::Result<()> {
-        let mut cx = gpui::HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
-            std::sync::Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
+        let mut cx = gpui::TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
         cx.update(load_fonts);
         let extent = size(px(width.clamp(16., 8192.)), px(height.clamp(16., 8192.)));
-        let window: gpui::AnyWindowHandle = cx.open_window(extent, screen)?.into();
-        cx.simulate_window_scale_factor_change(window, scale.clamp(1., 4.));
-        let draw = |cx: &mut gpui::HeadlessAppContext| -> gpui::Result<()> {
+        let window: gpui::AnyWindowHandle = cx.open_headless_window(extent, screen)?.into();
+        cx.platform().window(window).unwrap().simulate_scale_factor_change(scale.clamp(1., 4.));
+        let draw = |cx: &mut gpui::TestAppContext| -> gpui::Result<()> {
             for _ in 0..16 {
                 cx.update_window(window, |_, window, cx| {
                     window.refresh();
@@ -981,7 +998,7 @@ pub fn loom_host_capture(
             }
             draw(&mut cx)?;
         }
-        let image = cx.capture_screenshot(window)?;
+        let image = cx.update_window(window, |_, window, _| window.render_to_image())??;
         let extent = image.size();
         let mut pixels = image.into_bytes();
         for p in pixels.chunks_exact_mut(4) {
@@ -1271,10 +1288,13 @@ pub fn loom_host_quit() {
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod x11_tests;
+
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestDispatcher};
+    use gpui::{TestAppContext, TestBackgroundExecutorExt as _};
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
@@ -1304,7 +1324,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         PASTE.set(Some(paste));
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -1358,19 +1378,18 @@ mod tests {
         surface::recycle();
         MOVING.set(true);
         install_hooks(animate, mouse, scroll, key);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
         visual.simulate_accessibility_activation();
-        visual.update(|window, cx| {
-            window.activate_window();
-            window.draw(cx).clear(cx);
-        });
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
         DESCRIBED.take();
         let show = |visual: &mut gpui::VisualTestContext, time: f64| {
             TEST_TIME.set(Some(time));
-            visual.platform_window().simulate_frame_request(Default::default());
+            visual.platform_window().simulate_scheduled_frame();
             visual.run_until_parked();
         };
         for frame in 0..25 {
@@ -1440,16 +1459,15 @@ mod tests {
         MOUSE_REDRAWS.set(animated.mouse_redraws == Some(true));
         TEST_TIME.set(Some(10.));
         install_hooks(animated_frame, animated_mouse, scroll, key);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
         if animated.is_described {
             visual.simulate_accessibility_activation();
         }
-        visual.update(|window, cx| {
-            window.activate_window();
-            window.draw(cx).clear(cx);
-        });
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
         let counts = (1..=6)
             .map(|frame| {
@@ -1460,7 +1478,7 @@ mod tests {
                     visual.update(|window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx));
                 }
                 TEST_TIME.set(Some(10. + f64::from(frame) / 120.));
-                visual.platform_window().simulate_frame_request(Default::default());
+                visual.platform_window().simulate_scheduled_frame();
                 visual.run_until_parked();
                 (PREPARED.get() - before.0, surface::snapshot().frames - before.1)
             })
@@ -1527,18 +1545,17 @@ mod tests {
         TICKS.set(0);
         install_hooks(still, mouse, scroll, key);
         loom_host_on_tick(tick);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
-        visual.update(|window, cx| {
-            window.activate_window();
-            window.draw(cx).clear(cx);
-        });
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
         let counts: Vec<u32> = (0..7)
             .map(|_| {
                 let before = PREPARED.get();
-                visual.platform_window().simulate_frame_request(Default::default());
+                visual.platform_window().simulate_scheduled_frame();
                 visual.run_until_parked();
                 PREPARED.get() - before
             })
@@ -1565,20 +1582,19 @@ mod tests {
         forget();
         surface::recycle();
         install_hooks(zoom, mouse, scroll, key);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
-        visual.update(|window, cx| {
-            window.activate_window();
-            window.draw(cx).clear(cx);
-        });
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
         let staged = [1., 0.9, 0.9, 1.].map(|scale| {
             SCALE.set(scale);
             STAGED.set(0);
             visual.update(|window, _| request_frame(window));
             for _ in 0..5 {
-                visual.platform_window().simulate_frame_request(Default::default());
+                visual.platform_window().simulate_scheduled_frame();
                 visual.run_until_parked();
             }
             STAGED.get()
@@ -1592,7 +1608,7 @@ mod tests {
             window.draw(cx).clear(cx);
         });
         for _ in 0..5 {
-            visual.platform_window().simulate_frame_request(Default::default());
+            visual.platform_window().simulate_scheduled_frame();
             visual.run_until_parked();
         }
         assert_eq!(STAGED.get(), 1, "a picture on its own is exact");
@@ -1614,7 +1630,7 @@ mod tests {
 
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scrolled, key);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| {
             let time = now();
@@ -1626,10 +1642,10 @@ mod tests {
                 });
                 glide(gpui::point(px(x), px(40.)), window);
             }
-            window.simulate_next_frame(cx);
+            window.run_next_frame_callbacks(cx);
             assert_eq!(SCROLLS.take(), [(350., true)]);
             forget();
-            window.simulate_next_frame(cx);
+            window.run_next_frame_callbacks(cx);
             assert!(SCROLLS.take().is_empty());
         })
         .unwrap();
@@ -1659,7 +1675,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scrolled, key);
         loom_host_on_glide(step);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -1683,28 +1699,28 @@ mod tests {
                 });
                 OWNER.set(Some(30.));
                 glide(gpui::point(px(30.), px(40.)), window);
-                window.simulate_next_frame(cx);
+                window.run_next_frame_callbacks(cx);
                 assert_eq!(STEPS.take(), [(30., true)]);
 
                 send(window, cx, 40., gpui::TouchPhase::Moved);
                 TEST_TIME.set(Some(time + 0.005));
                 send(window, cx, 40., gpui::TouchPhase::Moved);
                 if frame_before_lift {
-                    assert_eq!(window.simulate_next_frame(cx), 1);
+                    assert_eq!(window.run_next_frame_callbacks(cx), 1);
                 }
                 send(window, cx, 0., gpui::TouchPhase::Ended);
                 TEST_TIME.set(Some(time + 0.021));
-                assert_eq!(window.simulate_next_frame(cx), 1);
+                assert_eq!(window.run_next_frame_callbacks(cx), 1);
                 assert_eq!(STEPS.take(), [(350., true)], "frame_before_lift={frame_before_lift}");
                 assert_eq!(OWNER.get(), Some(350.));
 
                 TEST_TIME.set(Some(time + 10.));
-                window.simulate_next_frame(cx);
+                window.run_next_frame_callbacks(cx);
                 assert_eq!(STEPS.take(), [(350., true)]);
-                window.simulate_next_frame(cx);
+                window.run_next_frame_callbacks(cx);
                 assert_eq!(STEPS.take(), [(350., false)]);
                 assert_eq!(OWNER.get(), None);
-                assert_eq!(window.simulate_next_frame(cx), 0);
+                assert_eq!(window.run_next_frame_callbacks(cx), 0);
             }
         })
         .unwrap();
@@ -1712,9 +1728,9 @@ mod tests {
         cx.update_window(handle.into(), |_, window, _| glide(gpui::point(px(30.), px(40.)), window)).unwrap();
         forget();
         cx.update_window(next.into(), |_, window, _| glide(gpui::point(px(350.), px(40.)), window)).unwrap();
-        cx.update_window(handle.into(), |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
         assert!(STEPS.take().is_empty());
-        cx.update_window(next.into(), |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+        cx.update_window(next.into(), |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
         assert_eq!(STEPS.take(), [(350., false)]);
         TEST_TIME.set(None);
         STEP.set(None);
@@ -1818,7 +1834,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         loom_host_on_glide(step);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -1834,10 +1850,10 @@ mod tests {
                     assert!(g.lift(time - 0.01));
                 });
                 glide(position, window);
-                window.simulate_next_frame(cx);
+                window.run_next_frame_callbacks(cx);
                 window.dispatch_event(event, cx);
                 for _ in 0..3 {
-                    window.simulate_next_frame(cx);
+                    window.run_next_frame_callbacks(cx);
                 }
                 assert_eq!(STEPS.take(), [true, false]);
             }
@@ -1860,7 +1876,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         loom_host_on_glide(step);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| {
             let time = now();
@@ -1871,7 +1887,7 @@ mod tests {
             });
             glide(gpui::point(px(30.), px(40.)), window);
             for _ in 0..6 {
-                window.simulate_next_frame(cx);
+                window.run_next_frame_callbacks(cx);
             }
         })
         .unwrap();
@@ -1898,7 +1914,7 @@ mod tests {
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -1956,7 +1972,7 @@ mod tests {
         install_hooks(frame, mouse, scrolled, key);
         loom_host_on_lift(lifted);
         loom_host_on_glide(glided);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -2011,7 +2027,7 @@ mod tests {
         install_hooks(frame, mouse, moved, key);
         loom_host_on_lift(lifted);
         loom_host_on_scroll_cancel(cancelled);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -2039,7 +2055,7 @@ mod tests {
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scrolled, key);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -2072,7 +2088,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         super::super::idle::loom_input_observe(count);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.update(super::super::idle::watch);
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
@@ -2109,7 +2125,7 @@ mod tests {
         install_hooks(frame, mouse, scroll, key);
         field::reset();
         field::loom_host_text_input(edited, rect, index);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
@@ -2157,7 +2173,7 @@ mod tests {
 
     #[test]
     fn the_title_follows_the_screen() {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         loom_host_title(c"Settings".into());
         cx.update_window(handle.into(), |_, window, cx| settle(window, cx)).unwrap();
@@ -2174,12 +2190,12 @@ mod tests {
             SEEN.with_borrow_mut(|s| s.push((active, visible)));
         }
         loom_host_presence(seen);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.run_until_parked();
         let any = handle.into();
         SEEN.take();
-        cx.simulate_window_visibility_change(any, gpui::WindowVisibility::Hidden);
+        cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Hidden);
         gpui::VisualTestContext::from_window(any, &cx).deactivate_window();
         assert_eq!(SEEN.take().last(), Some(&(false, false)));
 
@@ -2191,7 +2207,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(SEEN.take(), [(true, false)]);
         assert!(PENDING.with_borrow(|p| !p.activate && !p.attention && !p.hide));
-        cx.simulate_window_visibility_change(any, gpui::WindowVisibility::Visible);
+        cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Visible);
         assert_eq!(SEEN.take(), [(true, true)]);
         PRESENCE.set(None);
     }

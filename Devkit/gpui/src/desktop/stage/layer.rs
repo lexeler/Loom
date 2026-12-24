@@ -31,7 +31,7 @@ struct Reach {
 fn reach(item: &Item) -> Option<Reach> {
     let same = |bounds: Bounds<Pixels>| Some(Reach { drawn: bounds, ink: bounds });
     let Reach { drawn, ink } = match &item.shape {
-        Shape::Quad(bounds, ..) => same(*bounds)?,
+        Shape::Quad(bounds, ..) | Shape::Blend(_, bounds, ..) => same(*bounds)?,
         Shape::Specks(specks) => same(specks.iter().map(LoomSpeck::bounds).reduce(|whole, speck| whole.union(&speck))?)?,
         Shape::Shadow(bounds, _, shadow) if shadow.inset => same(*bounds)?,
         Shape::Shadow(bounds, _, shadow) => same((*bounds + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * REACH))?,
@@ -42,7 +42,7 @@ fn reach(item: &Item) -> Option<Reach> {
         }
         Shape::Image(draw) => same(draw.bounds.intersect(&draw.image))?,
         Shape::Turned(turned) => same(turned.bounds())?,
-        Shape::Masked(..) | Shape::Pattern(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Group(..) => return None,
+        Shape::Masked(..) | Shape::Pattern(_) | Shape::Glass(_) | Shape::Backdrop(_) | Shape::Group(..) => return None,
     };
     Some(Reach { drawn: drawn.intersect(&item.clip), ink: ink.intersect(&item.clip) })
 }
@@ -59,10 +59,7 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
         met
     };
     for item in items {
-        if let Shape::Group(group, bounds) = &item.shape {
-            if matches!(group, Group::Mix(..)) {
-                return None;
-            }
+        if let Shape::Group(_, bounds) = &item.shape {
             overlaps = true;
             whole = Some(whole.map_or(*bounds, |whole| whole.union(bounds)));
             continue;
@@ -77,6 +74,7 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
         whole = Some(whole.map_or(drawn, |whole| whole.union(&drawn)));
         if !overlaps && !ink.is_empty() {
             overlaps = match &item.shape {
+                Shape::Blend(..) => true,
                 Shape::Specks(specks) => specks.iter().any(|speck| meets(speck.bounds().intersect(&item.clip))),
                 shape => is_bordered(shape) || meets(ink),
             };
@@ -200,7 +198,7 @@ impl Stage {
 
     fn plain(&mut self, start: usize, area: &Bounds<Pixels>) -> Option<Hsla> {
         let (behind, faded) = self.frame.items.split_at(start);
-        if faded.iter().any(|item| matches!(item.shape, Shape::Group(Group::Erase | Group::Outside, _))) {
+        if faded.iter().any(|item| matches!(item.shape, Shape::Blend(..) | Shape::Group(Group::Mix(..) | Group::Erase | Group::Outside, _))) {
             return None;
         }
         let first = self.layering.fades.last().copied().max(self.layers.start()).unwrap_or(0);
@@ -460,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn a_border_over_a_fill_fades_as_one_and_a_blend_is_taken_back() {
+    fn a_border_and_a_blend_each_fade_with_their_fill() {
         let _guard = exclusive();
         reset();
         start();
@@ -472,15 +470,15 @@ mod tests {
         square(10., 10.);
         loom_blend(1, false);
         square(10., 10.);
-        assert!(!loom_fade_end(0.5));
-        assert_eq!(count(), 3);
+        assert!(loom_fade_end(0.5));
+        assert_eq!(groups().len(), 4);
         assert!(loom_fade_begin());
         assert!(loom_fade_end(0.5));
         reset();
     }
 
     #[test]
-    fn a_mix_takes_a_view_without_overlaps_and_refuses_another_mix() {
+    fn a_mix_accepts_a_view_without_overlaps_and_another_mix() {
         let _guard = exclusive();
         reset();
         start();
@@ -498,8 +496,12 @@ mod tests {
         assert!(loom_fade_begin());
         square(10., 10.);
         assert!(loom_mix_end(1, false, 1.));
-        assert!(!loom_mix_end(1, false, 1.));
-        assert_eq!(count(), 3);
+        assert!(loom_mix_end(17, false, 0.5));
+        let outer = Group::Mix(Blend::new(17, false).unwrap(), 0.5);
+        let keep = Group::Keep { clears: true };
+        let inside = rect(9., 9., 42., 42.);
+        let outside = rect(8., 8., 44., 44.);
+        assert_eq!(&groups()[2..], [(3, keep, outside), (4, keep, inside), (6, mix, inside), (7, outer, outside)]);
         reset();
     }
 
@@ -641,6 +643,18 @@ mod tests {
             assert!(loom_fade_begin());
         }
         assert!(!loom_fade_begin());
+        loom_blend(1, false);
+        square(10., 10.);
+        for _ in 1..MAX_DEPTH {
+            assert!(loom_mix_end(1, true, 1.));
+        }
+        assert!(!loom_mix_end(0, true, 1.));
+        assert_eq!(count(), 0);
+        assert!(!loom_fade_end(1.));
+        assert!(loom_fade_begin());
+        square(20., 20.);
+        assert!(loom_mix_end(2, false, 1.));
+        assert_eq!(groups().len(), 2);
         reset();
     }
 }
@@ -815,6 +829,53 @@ mod shots {
             let (rows, whole) = (shot("rows", 150., rows), shot("whole", 150., whole));
             let different = rows.enumerate_pixels().zip(whole.pixels()).filter(|((.., a), b)| a != b).map(|((x, y, a), b)| (x, y, a.0, b.0));
             assert_eq!(different.take(3).collect::<Vec<_>>(), [], "{index}");
+        }
+    }
+
+    #[test]
+    fn adjacent_mixes_keep_their_own_backdrops_and_clips() {
+        fn draw() {
+            quad(0., 0., 60., 0x0000ffff);
+            for (x, linear) in [(5., false), (35., true)] {
+                assert!(loom_fade_begin());
+                loom_clip_push(x, 10., 20., 30.);
+                quad(x, 10., 30., 0x3366ccff);
+                loom_blend(1, linear);
+                quad(x + 5., 15., 25., 0x808080ff);
+                loom_clip_pop();
+                assert!(loom_mix_end(17, false, 1.));
+            }
+        }
+        for scale in [1., 1.5, 2.] {
+            let mixed = shot_at("adjacent", 60., scale, draw);
+            let at = |x| mixed.get_pixel((x * scale) as u32, (20. * scale) as u32).0;
+            for (x, expected) in [(7., [51, 102, 255, 255]), (17., [26, 51, 255, 255]), (30., [0, 0, 255, 255]), (47., [20, 47, 255, 255]), (57., [0, 0, 255, 255])] {
+                assert!(at(x).into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "{scale} {x} {:?}", at(x));
+            }
+        }
+    }
+
+    #[test]
+    fn a_faded_blend_reads_only_its_group_even_over_a_plain_color() {
+        fn fade(grouped: bool) {
+            quad(0., 0., 60., 0x0000ffff);
+            assert!(loom_fade_begin());
+            quad(5., 5., 25., 0xffff00ff);
+            if grouped {
+                assert!(loom_fade_begin());
+                quad(15., 15., 35., 0xff000080);
+                assert!(loom_mix_end(1, false, 1.));
+            } else {
+                loom_blend(1, false);
+                quad(15., 15., 35., 0xff000080);
+            }
+            assert!(loom_fade_end(0.5));
+        }
+        for draw in [(|| fade(false)) as fn(), || fade(true)] {
+            let faded = shot("isolated", 60., draw);
+            near(&faded, 10., 10., 0x808080, 1).unwrap();
+            near(&faded, 20., 20., 0x804080, 1).unwrap();
+            near(&faded, 40., 40., 0x4000bf, 1).unwrap();
         }
     }
 

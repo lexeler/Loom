@@ -112,7 +112,7 @@ extension GlassProgramBuilder {
         if drawsPill, progress < 1, !vibrant(MetalGlassVibrant(matrix: MetalGlassVibrant.offset(dark ? 0.08 : -0.08), opacity: 1 - progress,
                                                     shape: (rect, Double(rect.height) / 2)), canvas: size, scale: scale, gamma: 2.2) { return false }
         guard progress > 0.001 else { return true }
-        let z = drawsPill ? MetalGlassPress.lensSourceSize(lens: rect, scale: scale) : MetalGlassPress.tabLensSourceSize(lens: rect, canvas: canvas, scale: scale)
+        let z = drawsPill ? MetalGlassPress.lensSourceSize(lens: rect, scale: scale) : MetalGlassPress.tabLensSourceSize(lens: rect, stretch: plan.root.shapeTransform, canvas: canvas, scale: scale)
         return glass(GlassProgramGlass(plan: plan, foregroundAspect: Double(z.width / z.height), opacity: followsTabs ? nil : progress, parts: parts))
     }
 

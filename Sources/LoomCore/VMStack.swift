@@ -64,7 +64,7 @@ struct SafeBuffer<Element>: RandomAccessCollection {
     }
 }
 
-final class VMStack {
+package final class VMStack {
     private static let key = NSString(string: "LoomCore.VMStack")
 
     static var current: VMStack {
@@ -76,6 +76,8 @@ final class VMStack {
     }
 
     private var held = VMValues(capacity: 64)
+
+    package init() {}
 
     var count: Int { held.count }
 

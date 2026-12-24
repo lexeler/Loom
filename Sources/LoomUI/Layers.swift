@@ -2524,7 +2524,7 @@ final class ImageLayer: LoomLayer {
     private static let iconFadeKey = "loomIconFadeIn"
 
     weak var imageRenderer: Renderer?
-    private var picture = LoomSourceImageState<CGImage>()
+    private(set) var picture = LoomSourceImageState<CGImage>()
     var postponed: (key: LoomSourceImageKey, resized: Bool)? {
         get { picture.postponed }
         set { picture.postponed = newValue }

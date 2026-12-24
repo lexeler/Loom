@@ -311,7 +311,8 @@ public final class Node3D {
         guard let asset = modelAsset, let skel = asset.skeleton, let idx = skel.jointIndex(named: name) else { return nil }
         ensurePoseEvaluated()
         let jointLocal = animPlayer.flatMap { idx < $0.globalPose.count ? $0.globalPose[idx] : nil } ?? skel.bindGlobal[idx]
-        return instance * jointLocal
+        let transform = hasBounds ? instance : world * M3D.trs(.zero, .zero, size)
+        return transform * jointLocal
     }
 
     public func jointWorldPosition(named name: String) -> F3? {
@@ -429,7 +430,7 @@ public final class Scene3DModel {
     public var portableMaterials: [String: LoomShaderProgram] = [:]
     var allowsPhysics = true
     public internal(set) var animatingModels = false
-    var modelEvents: [(name: String, id: String, clip: String)] = []
+    var modelEvents: [(name: String, id: String, clip: String, player: AnimationPlayer3D)] = []
     var hasCrossAttachments = false
     var hasPendingModels = false
     var hasRigs = false
@@ -1016,6 +1017,10 @@ public final class Scene3DModel {
         return changed
     }
 
+    func dropEventsOfReplacedModels() {
+        modelEvents.removeAll { event in !authoredNodes.contains { $0.animPlayer === event.player } }
+    }
+
     func rebuild(_ root: Element) {
         var out: [Node3D] = []
         out.reserveCapacity(nodes.count)
@@ -1241,7 +1246,7 @@ public final class Scene3DModel {
                     if !player.pendingEvents.isEmpty {
                         let nid = idOf(n)
                         for ev in player.pendingEvents where modelEvents.count < 16 {
-                            modelEvents.append((ev.name, nid, ev.clip))
+                            modelEvents.append((ev.name, nid, ev.clip, player))
                         }
                         player.pendingEvents.removeAll(keepingCapacity: true)
                     }
@@ -1535,7 +1540,7 @@ public final class Scene3DModel {
             if rig.active { animatingModels = true }
             if !player.pendingEvents.isEmpty {
                 let nid = idOf(n)
-                for ev in player.pendingEvents where modelEvents.count < 16 { modelEvents.append((ev.name, nid, ev.clip)) }
+                for ev in player.pendingEvents where modelEvents.count < 16 { modelEvents.append((ev.name, nid, ev.clip, player)) }
                 player.pendingEvents.removeAll(keepingCapacity: true)
             }
         }

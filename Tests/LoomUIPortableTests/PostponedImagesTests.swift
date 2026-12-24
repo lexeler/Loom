@@ -8,12 +8,14 @@ final class PostponedImagesTests: XCTestCase {
         let name: String
         let distance: CGFloat
         let showsPicture: Bool
+        let shrinks: Bool
         var postponed: (key: Int, resized: Bool)?
 
-        init(_ name: String, away distance: CGFloat, shown: Bool = true) {
+        init(_ name: String, away distance: CGFloat, shown: Bool = true, shrinks: Bool = false) {
             self.name = name
             self.distance = distance
             showsPicture = shown
+            self.shrinks = shrinks
         }
     }
 
@@ -85,6 +87,37 @@ final class PostponedImagesTests: XCTestCase {
         XCTAssertNil(wake())
         XCTAssertNil(load())
         XCTAssertEqual(loaded, ["tile"])
+    }
+
+    func testAPictureThatShrinksOnTheScreenWaitsUntilItsSizeSettles() {
+        let tile = Picture("tile", away: 0, shrinks: true)
+        postpone(tile)
+        XCTAssertEqual(load(), 0.25)
+        XCTAssertEqual(tile.postponed?.key, 80)
+        XCTAssertEqual(tile.postponed?.resized, false)
+        now += 0.125
+        postpone(tile, to: 60)
+        XCTAssertNil(load())
+        now += 0.125
+        XCTAssertEqual(wake(), 0.125)
+        XCTAssertNil(load())
+        XCTAssertEqual(loaded, [])
+        now += 0.125
+        XCTAssertNil(wake())
+        XCTAssertNil(load())
+        XCTAssertEqual(loaded, ["tile"])
+        XCTAssertTrue(images.isEmpty)
+    }
+
+    func testAPictureThatShrinksOnTheScreenHoldsBackNoOther() {
+        postpone(Picture("shrinks", away: 0, shrinks: true))
+        postpone(Picture("grows", away: 0))
+        postpone(Picture("empty", away: 0, shown: false, shrinks: true))
+        postpone(Picture("far", away: 500), resized: false)
+        XCTAssertFalse(images.resizes(at: now))
+        XCTAssertEqual(load(), 0.25)
+        XCTAssertFalse(images.resizes(at: now))
+        XCTAssertEqual(loaded, ["grows", "empty", "far"])
     }
 
     func testAPictureThatOnlyWaitsDoesNotProlongThePause() {

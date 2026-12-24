@@ -17,6 +17,8 @@ final class HostWindow {
     var back: (() -> Bool)?
     var stage: DesktopStage?
     var size = CGSize.zero
+    var place: WindowPlace?
+    var placeChanged: ((WindowPlace) -> Void)?
 
     init(id: UInt32) { self.id = id }
 
@@ -80,17 +82,19 @@ extension Desktop {
     static func window(of document: Screen) -> HostWindow { windows.values.first { $0.shown.contains { $0 === document } } ?? window }
 
     @discardableResult
-    static func openWindow(_ document: Screen) throws -> HostWindow {
+    static func openWindow(_ document: Screen, at place: WindowPlace? = nil, minimumSize: CGSize? = nil) throws -> HostWindow {
         lastWindow += 1
         let made = HostWindow(id: lastWindow)
         try made.perform { made.screen = try start(with: document) }
         windows[made.id] = made
         let size = made.screen?.initialSize ?? document.initialSize
+        made.start(at: place, minimumSize: minimumSize)
         loom_host_open_window(made.id, document.title, Float(size.width), Float(size.height))
         return made
     }
 
     static func followWindows() {
+        loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }
         }, { id in

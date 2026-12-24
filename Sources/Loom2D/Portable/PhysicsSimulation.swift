@@ -91,7 +91,7 @@ public class LoomPhysicsSimulation {
     static let maxEventsPerFrame = 16
 
     public static func applies(to document: Document) -> Bool {
-        document.nodes.contains { n in n.props.contains { $0.key == .physics || $0.key == .game } }
+        document.uses(.physics, .game)
     }
 
     weak var host: LoomPhysicsHost?
@@ -173,14 +173,13 @@ public class LoomPhysicsSimulation {
     }
 
     init(host: LoomPhysicsHost, document: Document, rules: LoomGameRules2D) {
-        func uses(_ key: PropKey) -> Bool { document.nodes.contains { n in n.props.contains { $0.key == key } } }
         self.host = host
         self.rules = rules
         handlers = Set(document.handlers.map { $0.name })
         ticking = handlers.contains("tick")
-        usesJoints = uses(.joint)
-        usesBodies = uses(.body)
-        usesGame = uses(.game)
+        usesJoints = document.uses(.joint)
+        usesBodies = document.uses(.body)
+        usesGame = document.uses(.game)
         world.def.enableSleep = true
     }
 

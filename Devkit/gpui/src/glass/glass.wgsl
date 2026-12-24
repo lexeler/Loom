@@ -278,7 +278,7 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
             let a = vec2f(H2F(U_aberration_dir));
             let r1 = vec2f(dot(dm.xy, a), a.x * dm.y - a.y * dm.x);
             let r2 = vec2f(dot(dm.zw, a), a.x * dm.w - a.y * dm.z);
-            let V = vec2f(dot(r2, n), dot(r1, n)) * disp_scale();
+            let V = vec2f(dot(r2, n), dot(r1, n)) * disp_scale().yx;
             let offA = bevel(aberr, HF(U_inv_aberration_height), H(f32(negd) - F(U_aberration_offset)));
             c0 = aberrate(uvI, f32(offA) * V, r, H2(H(0.25)) / H2(size));
         } else {

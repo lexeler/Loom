@@ -62,19 +62,16 @@ struct AsciiCells3D {
     static let samplesX = 6
     static let samplesY = 8
 
-    private var blur: [SIMD2<Float>] = []
-    private var dog: [UInt8] = []
     private var edges: [UInt8] = []
 
-    var bytes: Int { blur.capacity * MemoryLayout<SIMD2<Float>>.stride + dog.capacity + edges.capacity }
+    var bytes: Int { edges.capacity }
 
     mutating func analyze(_ frame: AsciiInput3D, glyphs: AsciiGlyphSet) -> [AsciiCell3D] {
         guard frame.valid else { return [] }
         if frame.config.edges || frame.config.outline > 0 {
-            findEdges(frame)
+            var search = AsciiEdges3D(frame)
+            search.find(into: &edges)
         } else {
-            blur = []
-            dog = []
             edges = []
         }
         let pass = AsciiCellPass(frame, glyphs, edges, level: 1)
@@ -102,73 +99,6 @@ struct AsciiCells3D {
             }
         }
         return result
-    }
-
-    private mutating func differenceOfGaussians(_ frame: AsciiInput3D) {
-        let width = frame.width, height = frame.height
-        if blur.count != 5 * width { blur = Array(repeating: .zero, count: 5 * width) }
-        if dog.count != frame.info.count { dog = Array(repeating: 0, count: frame.info.count) }
-        func line(_ y: Int) -> Int { min(height - 1, max(0, y)) % 5 * width }
-        for y in 0..<(height + 2) {
-            if y < height {
-                let row = y * width, output = line(y)
-                var a = AsciiColor.luma(frame.color(row)), b = a, c = a
-                var d = AsciiColor.luma(frame.color(row + min(1, width - 1)))
-                for x in 0..<width {
-                    let e = AsciiColor.luma(frame.color(row + min(x + 2, width - 1)))
-                    let narrow = (b + 2 * c + d) / 4
-                    let wide = (a + 4 * b + 6 * c + 4 * d + e) / 16
-                    blur[output + x] = SIMD2(narrow, wide)
-                    (a, b, c, d) = (b, c, d, e)
-                }
-            }
-            guard y >= 2 else { continue }
-            let a = line(y - 4), b = line(y - 3), c = line(y - 2), d = line(y - 1), e = line(y)
-            for x in 0..<width {
-                let narrow = (blur[b + x].x + 2 * blur[c + x].x + blur[d + x].x) / 4
-                let side = blur[a + x].y + 4 * blur[b + x].y + 4 * blur[d + x].y + blur[e + x].y
-                let wide = (side + 6 * blur[c + x].y) / 16
-                dog[(y - 2) * width + x] = narrow - wide > 0.004 ? 1 : 0
-            }
-        }
-    }
-
-    private static func direction(_ x: Float, _ y: Float) -> UInt8 {
-        let angle = atan2(y, x)
-        return UInt8((angle < 0 ? angle + 3.1415927 : angle) / 0.7853982 + 0.5) & 3
-    }
-
-    private func edge(_ frame: AsciiInput3D, _ i: Int, _ left: Int, _ right: Int, _ top: Int, _ bottom: Int) -> UInt8 {
-        func pixel(_ p: Int) -> F3 { F3(frame.depth[p], Float(frame.info[p].w) / 255, Float(dog[p])) }
-        let a = pixel(i + top + left), b = pixel(i + top), c = pixel(i + top + right)
-        let d = pixel(i + left), e = pixel(i + right)
-        let f = pixel(i + bottom + left), g = pixel(i + bottom), h = pixel(i + bottom + right)
-        let x = (c + 2 * e + h) - (a + 2 * d + f)
-        let y = (f + 2 * g + h) - (a + 2 * b + c)
-        let center = frame.depth[i]
-        let laplacian = abs(4 * center - b.x - g.x - d.x - e.x)
-        let farthestNeighbor = max(max(b.x, g.x), max(d.x, e.x))
-        let near = max(1e-6, 1 - max(center, farthestNeighbor))
-        let strength = x * x + y * y
-        if laplacian > 0.6 * near, strength.x > 0 { return 5 + Self.direction(x.x, y.x) }
-        if strength.y > 0.55 * 0.55, center < 1 { return 1 + Self.direction(x.y, y.y) }
-        let style = frame.info[i].y
-        if style != AsciiNodeStyle.water.rawValue, style != AsciiNodeStyle.grass.rawValue, strength.z > 2.25 {
-            return 1 + Self.direction(x.z, y.z)
-        }
-        return 0
-    }
-
-    private mutating func findEdges(_ frame: AsciiInput3D) {
-        differenceOfGaussians(frame)
-        if edges.count != dog.count { edges = Array(repeating: 0, count: dog.count) }
-        for y in 0..<frame.height {
-            let top = y > 0 ? -frame.width : 0, bottom = y < frame.height - 1 ? frame.width : 0
-            for x in 0..<frame.width {
-                let i = y * frame.width + x
-                edges[i] = edge(frame, i, x > 0 ? -1 : 0, x < frame.width - 1 ? 1 : 0, top, bottom)
-            }
-        }
     }
 }
 
@@ -223,6 +153,9 @@ private struct AsciiCellPass {
     let outline: F3?
     let palette: [F3]
     let glowSamples: [F3]
+    let sets: [F4]
+    let tints: [F4]
+    let hasInk: Bool
 
     init(_ frame: AsciiInput3D, _ glyphs: AsciiGlyphSet, _ edges: [UInt8], level: Int) {
         self.frame = frame
@@ -254,6 +187,13 @@ private struct AsciiCellPass {
         fogLab = AsciiColor.fromLinear(fog)
         outline = config.outlineColor.map { AsciiColor.oklab(Scene3DModel.rgb($0)) }
         palette = config.palette.prefix(Ascii3DConfig.maxPalette).map { AsciiColor.oklab(Scene3DModel.rgb($0)) }
+        let count = AsciiNodeSets.capacity
+        sets = (0..<count).map { $0 < frame.sets.count ? frame.sets[$0] : AsciiNodeSets.defaults }
+        tints = (0..<count).map { i in
+            let tint = i < frame.tints.count ? frame.tints[i] : .zero
+            return F4(tint.x * tint.w, tint.y * tint.w, tint.z * tint.w, tint.w)
+        }
+        hasInk = sets.contains { $0.y != 0 } || tints.contains { $0 != .zero }
         if config.glow > 0, frame.info.contains(where: { $0.y == AsciiNodeStyle.glow.rawValue }) {
             let ratio = Float(frame.cellHeight) / Float(frame.cellWidth)
             glowSamples = (0..<12).map { k in
@@ -268,27 +208,33 @@ private struct AsciiCellPass {
 
     private func collect(_ x: Int, _ y: Int) -> AsciiCellSamples {
         var result = AsciiCellSamples()
+        var sum = F4.zero, styles: UInt64 = 0, votes: UInt32 = 0
+        let weights = F4(0.2126, 0.7152, 0.0722, 0), pixels = frame.pixels, infos = frame.info, edges = edges, sets = sets
         for j in 0..<sy {
             let row = rows[y * sy + j]
             for i in 0..<sx {
-                let p = row + columns[x * sx + i], info = frame.info[p]
-                let index = min(Int(info.z), AsciiNodeSets.capacity - 1)
-                let node = index < frame.sets.count ? frame.sets[index] : AsciiNodeSets.defaults
-                let tint = index < frame.tints.count ? frame.tints[index] : .zero
-                result.tint += F4(tint.x * tint.w, tint.y * tint.w, tint.z * tint.w, tint.w)
-                result.fill += node.y
-                let code = edges.isEmpty ? 0 : Int(edges[p])
-                if code > 4 || (code > 0 && node.z < 0.5) { result.votes[(code - 1) & 3] += 1 }
+                let p = row + columns[x * sx + i], info = infos[p]
+                let index = min(Int(info.z), AsciiNodeSets.capacity - 1), node = sets[index]
+                if hasInk {
+                    result.tint += tints[index]
+                    result.fill += node.y
+                }
+                let code = edges.isEmpty ? 0 : edges[p]
+                if code > 4 || (code > 0 && node.z < 0.5) { votes += 1 << (UInt32((code - 1) & 3) * 8) }
                 if code > 4 { result.silhouette += 1 }
-                let color = frame.color(p) * node.x
-                result.sum += color
-                let luma = AsciiColor.luma(color)
+                let start = p * 4
+                let color = F4(Float(pixels[start]), Float(pixels[start + 1]), Float(pixels[start + 2]), 0) / 255 * node.x
+                sum += color
+                let parts = color * weights, luma = parts.x + parts.y + parts.z
                 result.luma += luma
                 result.squares += luma * luma
                 if info.x == 255 { result.sky += 1 } else { result.depth += Float(info.x) / 255 }
-                result.styles[min(Int(info.y), 7)] += 1
+                styles += 1 << (UInt64(min(info.y, 7)) * 8)
             }
         }
+        result.sum = F3(sum.x, sum.y, sum.z)
+        for i in 0..<8 { result.styles[i] = Int(styles >> (UInt64(i) * 8) & 255) }
+        for i in 0..<4 { result.votes[i] = Int(votes >> (UInt32(i) * 8) & 255) }
         return result
     }
 

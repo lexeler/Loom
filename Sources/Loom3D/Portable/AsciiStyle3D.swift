@@ -14,6 +14,11 @@ public enum AsciiNodeStyle: UInt8, CaseIterable {
 }
 
 enum AsciiColor {
+    @inline(__always)
+    static func byte(_ value: Float) -> UInt8 {
+        UInt8(truncatingIfNeeded: ((value > 0 ? min(value, 1) : 0) * 255 + 0x1p23).bitPattern)
+    }
+
     static func linear(_ c: Float) -> Float { pow(max(c, 0), 2.2) }
 
     static func linear(_ rgb: F3) -> F3 { F3(linear(rgb.x), linear(rgb.y), linear(rgb.z)) }

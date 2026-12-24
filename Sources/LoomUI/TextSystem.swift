@@ -1280,8 +1280,8 @@ public final class TextSystem: TextMeasurer {
                 }
             } else if let entry = recent.removeValue(forKey: label) {
                 recentUnits -= entry.label.length
-                return entry
-            } else if let entry = older.removeValue(forKey: label) {
+                if entry.start <= start { return entry }
+            } else if let entry = older.removeValue(forKey: label), entry.start <= start {
                 return entry
             }
             misses += 1

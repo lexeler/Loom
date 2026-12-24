@@ -1846,11 +1846,7 @@ mod tests {
         loom_quad(10., 140., 100., 40., 6., 6., 6., 6., 0, 2., 0xffffffff);
         let scene = end();
 
-        let mut cx = gpui::TestAppContext::build_with_text_system(
-            gpui::TestDispatcher::new(0),
-            None,
-            gpui_platform::current_text_system(),
-        );
+        let mut cx = gpui::TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let probe = scene.clone();
         let handle = cx.open_window(size(px(400.), px(300.)), |_, _| Probe { scene: probe, calls: recorded });
         let painted = cx
@@ -1883,8 +1879,7 @@ mod tests {
 #[cfg(all(test, feature = "capture"))]
 mod speck_tests {
     use super::*;
-    use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas};
-    use std::sync::Arc;
+    use gpui::{AppContext, Context, IntoElement, Render, Styled, TestAppContext, canvas};
 
     struct Shown(Scene);
 
@@ -1905,13 +1900,9 @@ mod speck_tests {
     }
 
     fn shot(stage: impl FnOnce() -> Scene) -> Vec<u8> {
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
-            Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
         let window = cx
-            .open_window(size(px(80.), px(60.)), |window, cx| {
+            .open_headless_window(size(px(80.), px(60.)), |window, cx| {
                 text::install(window.text_system().clone());
                 let scene = stage();
                 cx.new(|_| Shown(scene))

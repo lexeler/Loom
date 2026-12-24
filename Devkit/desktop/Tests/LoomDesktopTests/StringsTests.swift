@@ -65,6 +65,18 @@ final class StringsTests: XCTestCase {
         }
     }
 
+    func testValuesMayBeginWithACombiningMark() throws {
+        let strings = try Environment.parse("\"Marks\" = \"\u{301}\u{200d}a\";\n\"\u{94d}Key\" = \"b\u{600}\";\n\u{a0}\"Spaces\" = \"c\";\u{3000}\n")
+        XCTAssertEqual(strings, ["Marks": "\u{301}\u{200d}a", "\u{94d}Key": "b\u{600}", "Spaces": "c"])
+    }
+
+    func testCarriageReturnsBelongToTheirLineOnlyBeforeANewline() throws {
+        XCTAssertEqual(try Environment.parse("\r\n\r\n\"A\" = \"1\rx\";\r\n\n\"B\" = \" = \";\r\n\"A\" = \"2\\\\n\";"), ["A": "2\\n", "B": " = "])
+        for text in ["\"A\" = \"1\";\r", "\"A\" = \"1\";\r\r\n", "\"A\" = \"1\"\r\n;", "\"A\"=\"1\";", "\"A\" = \"1\" ;", "\"", "\";", "\"A\" = \";"] {
+            XCTAssertThrowsError(try Environment.parse("\"First\" = \"1\";\n" + text), text) { XCTAssertTrue("\($0)".hasPrefix("bad string line: \""), "\($0)") }
+        }
+    }
+
     func testMissingClosingQuoteDoesNotTruncateTheValue() {
         for line in [#""Name" = "Alice;"#, #""Empty" = ";"#, #"  "Name" = "Alice;"#] {
             XCTAssertThrowsError(try Environment.parse(line), line)

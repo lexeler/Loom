@@ -137,6 +137,7 @@ do {
     LinuxPlatform.install()
     Desktop.running = LinuxPlatform.run
     #else
+    HostWebViews.makePane = { WebPane() }
     WindowsPlatform.install()
     Desktop.running = WindowsPlatform.run
     loom_host_attend { WindowsPlatform.drain() }
@@ -163,10 +164,12 @@ do {
                 "#" + [color.red, color.green, color.blue].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
             }
             Log.warn("appearance: dark \(application.effectiveAppearance == .dark), accent \(accent ?? "none"), "
-                + "reduced motion \(accessibility.reduceMotion), reduced transparency \(accessibility.reduceTransparency)")
+                + "reduced motion \(accessibility.reduceMotion), reduced transparency \(accessibility.reduceTransparency), "
+                + "screen reader \(accessibility.voiceOverEnabled)")
         }
         report()
-        Desktop.settings = [application.observeAppearance(report), accessibility.observeDisplayOptions(report)]
+        Desktop.settings = [application.observeAppearance(report), accessibility.observeDisplayOptions(report),
+                            accessibility.observeAssistiveTechnology(report)]
         Desktop.settings.append(Platform.current.power.observeBattery(on: .main) { battery in
             Log.warn("battery: " + (battery.percent.map { "\($0)%" } ?? "absent"))
         })
@@ -190,6 +193,10 @@ do {
     #endif
     #if os(Linux) || os(Windows)
     if options.shot == nil, options.bench == nil { HostAudio.install() }
+    if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
+        Screen.speller = Speller.make(inBackground: options.shot == nil)
+        Screen.speller?.onChange = { for window in Desktop.windows.values { window.perform { loom_host_redraw() } } }
+    }
     #endif
     let screen: Screen
     if let name = options.bench {

@@ -58,6 +58,7 @@ struct GLTFDocument {
     var textureForImage: [TextureKey: Int32] = [:]
     private var baseColorUV: [Int: GLTFTextureCoordinates] = [:]
     private var metalRoughAverages: [Int: (Float, Float)] = [:]
+    private var unreadableMetalRough: Set<Int> = []
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
@@ -561,8 +562,8 @@ struct GLTFDocument {
     private func imageIndex(forTexture ti: Int) -> Int? {
         let t = texturesJSON[ti]
         if let s = J.index(t["source"]), s < imagesJSON.count { return s }
-        if let ext = J.object(t["extensions"]), let webp = J.object(ext["EXT_texture_webp"]), let s = J.index(webp["source"]), s < imagesJSON.count { return s }
-        return nil
+        let extensions = J.object(t["extensions"])
+        return ["EXT_texture_webp", "KHR_texture_basisu"].lazy.compactMap { J.index(J.object(extensions?[$0])?["source"]) }.first { $0 < imagesJSON.count }
     }
 
     private func imageData(_ ii: Int) throws -> Data? {
@@ -605,8 +606,12 @@ struct GLTFDocument {
     private mutating func averageMetalRough(_ ti: Int) throws -> (Float, Float)? {
         guard let ii = imageIndex(forTexture: ti) else { return nil }
         if let cached = metalRoughAverages[ii] { return cached }
+        guard !unreadableMetalRough.contains(ii) else { return nil }
         guard let data = try imageData(ii),
-              let small = GLTFImages.rgba(data, maxDimension: 32, maxSourcePixels: options.maxSourceImagePixels, keepsAlpha: false) else { return nil }
+              let small = GLTFImages.rgba(data, maxDimension: 32, maxSourcePixels: options.maxSourceImagePixels, keepsAlpha: false) else {
+            unreadableMetalRough.insert(ii)
+            return nil
+        }
         var g: Float = 0, b: Float = 0
         guard (1...32).contains(small.width), (1...32).contains(small.height) else { return nil }
         let pixels = small.width * small.height

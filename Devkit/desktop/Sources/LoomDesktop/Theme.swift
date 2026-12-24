@@ -223,12 +223,11 @@ struct Palette {
         var face = Face(family: Self.system, size: Double(style.size), weight: Self.weight(style.weight))
         face.tabular = spec.digits == true
         face.features = spec.featureSet
-        if spec.monospaced == true || spec.designName == "monospaced" {
-            face.family = Self.monospaced
-        } else if spec.designName == "serif" {
-            face.family = Self.serif
-        } else if spec.designName == "rounded" {
-            face.family = Self.rounded
+        switch spec.designName {
+        case "rounded": face.family = Self.rounded
+        case "serif": face.family = Self.serif
+        case "monospaced": face.family = Self.monospaced
+        default: if spec.monospaced == true { face.family = Self.monospaced }
         }
         return face
     }

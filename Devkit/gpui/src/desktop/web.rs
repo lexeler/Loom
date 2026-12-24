@@ -1,0 +1,256 @@
+use loom_win32_shell::web::{Area, Client, Event, Navigation, Options, Page, Reply, Response, available};
+use safer_ffi::prelude::*;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+const COMMITTED: u32 = 0;
+const COMPLETED: u32 = 1;
+const DOWNLOAD: u32 = 2;
+const ADDRESS: u32 = 3;
+const TITLE: u32 = 4;
+const HISTORY: u32 = 5;
+const MESSAGE: u32 = 6;
+const WINDOW: u32 = 7;
+const DIALOG: u32 = 8;
+const PERMISSION: u32 = 9;
+const RESOURCE: u32 = 10;
+const ANSWER: u32 = 11;
+const CLOSED: u32 = 12;
+const CRASHED: u32 = 13;
+const USER: u32 = 1;
+const REDIRECT: u32 = 2;
+const BODY: u32 = 4;
+const FRAME: u32 = 8;
+
+type Allows = extern "C" fn(u32, u64, i32, u32, char_p::Raw) -> bool;
+type Receive = extern "C" fn(u32, u32, u64, i32, char_p::Raw, char_p::Raw);
+
+enum Waiting {
+    Dialog(Reply<bool>),
+    Permission(Reply<Option<bool>>),
+    Resource(Reply<Option<Response>>),
+}
+
+thread_local! {
+    static HOOKS: Cell<Option<(Allows, Receive)>> = const { Cell::new(None) };
+    static PAGES: RefCell<HashMap<u32, Rc<Page>>> = RefCell::default();
+    static WAITING: RefCell<HashMap<(u32, u64), Waiting>> = RefCell::default();
+    static TICKET: Cell<u64> = const { Cell::new(0) };
+}
+
+fn text(value: String) -> char_p::Box {
+    char_p::Box::try_from(value).unwrap_or_else(|error| {
+        let value: String = error.0.into();
+        char_p::Box::try_from(value.replace('\0', "")).unwrap_or_else(|_| c!("").to_owned())
+    })
+}
+
+fn send(id: u32, kind: u32, number: u64, value: i32, first: String, second: String) {
+    if let Some((_, receive)) = HOOKS.get() {
+        let (first, second) = (text(first), text(second));
+        receive(id, kind, number, value, first.as_ref().into(), second.as_ref().into());
+    }
+}
+
+struct Bridge(u32);
+
+impl Bridge {
+    fn ask(&self, kind: u32, value: i32, text: String, reply: Waiting) {
+        let ticket = TICKET.get() + 1;
+        TICKET.set(ticket);
+        WAITING.with_borrow_mut(|waiting| waiting.insert((self.0, ticket), reply));
+        send(self.0, kind, ticket, value, text, String::new());
+    }
+}
+
+impl Client for Bridge {
+    fn allows(&self, navigation: Navigation) -> bool {
+        let Some((allows, _)) = HOOKS.get() else { return false };
+        let flags = [(navigation.user, USER), (navigation.redirect, REDIRECT), (navigation.body, BODY), (navigation.frame, FRAME)];
+        let flags = flags.iter().filter(|(set, _)| *set).map(|(_, flag)| flag).sum();
+        let url = text(navigation.url);
+        allows(self.0, navigation.id, navigation.kind, flags, url.as_ref().into())
+    }
+
+    fn receive(&self, event: Event) {
+        let none = String::new();
+        match event {
+            Event::Committed(navigation) => send(self.0, COMMITTED, navigation, 0, none.clone(), none),
+            Event::Completed(navigation, status) => send(self.0, COMPLETED, navigation, status.unwrap_or(-1), none.clone(), none),
+            Event::Download => send(self.0, DOWNLOAD, 0, 0, none.clone(), none),
+            Event::Address(url) => send(self.0, ADDRESS, 0, 0, url, none),
+            Event::Title(title) => send(self.0, TITLE, 0, 0, title, none),
+            Event::History(back) => send(self.0, HISTORY, 0, back.into(), none.clone(), none),
+            Event::Message { text, source, main } => send(self.0, MESSAGE, 0, main.into(), text, source),
+            Event::Window { url, user } => send(self.0, WINDOW, 0, user.into(), url, none),
+            Event::Dialog { kind, text, reply } => self.ask(DIALOG, kind, text, Waiting::Dialog(reply)),
+            Event::Permission { kind, reply } => self.ask(PERMISSION, kind, none, Waiting::Permission(reply)),
+            Event::Resource { url, reply } => self.ask(RESOURCE, 0, url, Waiting::Resource(reply)),
+            Event::Closed => send(self.0, CLOSED, 0, 0, none.clone(), none),
+            Event::Crashed { ended } => send(self.0, CRASHED, 0, ended.into(), none.clone(), none),
+        }
+    }
+}
+
+fn page(id: u32) -> Option<Rc<Page>> {
+    PAGES.with_borrow(|pages| pages.get(&id).cloned())
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WebArea {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl From<WebArea> for Area {
+    fn from(area: WebArea) -> Self {
+        Self { x: area.x, y: area.y, width: area.width, height: area.height }
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_available() -> bool {
+    available()
+}
+
+#[ffi_export]
+pub fn loom_web_observe(
+    allows: extern "C" fn(u32, u64, i32, u32, char_p::Raw) -> bool,
+    receive: extern "C" fn(u32, u32, u64, i32, char_p::Raw, char_p::Raw),
+) {
+    HOOKS.set(Some((allows, receive)));
+}
+
+#[ffi_export]
+pub fn loom_web_open(
+    id: u32,
+    folder: char_p::Ref<'_>,
+    profile: char_p::Ref<'_>,
+    schemes: char_p::Ref<'_>,
+    private: bool,
+    inspectable: bool,
+    transparent: bool,
+) -> bool {
+    let options = Options {
+        folder: folder.to_string(),
+        profile: profile.to_string(),
+        private,
+        inspectable,
+        transparent,
+        schemes: schemes.to_str().split_whitespace().map(str::to_owned).collect(),
+    };
+    let Ok(page) = Page::open(options, Box::new(Bridge(id))) else { return false };
+    PAGES.with_borrow_mut(|pages| pages.insert(id, page));
+    true
+}
+
+#[ffi_export]
+pub fn loom_web_add_script(id: u32, source: char_p::Ref<'_>) {
+    if let Some(page) = page(id) {
+        page.add_script(source.to_str());
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_navigate(id: u32, url: char_p::Ref<'_>) {
+    if let Some(page) = page(id) {
+        page.navigate(url.to_str());
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_reload(id: u32) {
+    if let Some(page) = page(id) {
+        page.reload();
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_stop(id: u32) {
+    if let Some(page) = page(id) {
+        page.stop();
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_call(id: u32, ticket: u64, method: char_p::Ref<'_>, parameters: char_p::Ref<'_>) {
+    if let Some(page) = page(id) {
+        page.call(method.to_str(), parameters.to_str(), move |answer| {
+            let known = answer.is_some();
+            send(id, ANSWER, ticket, known.into(), answer.unwrap_or_default(), String::new());
+        });
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_set_background(id: u32, red: u8, green: u8, blue: u8) {
+    if let Some(page) = page(id) {
+        page.set_background(red, green, blue);
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea) {
+    if let Some(page) = page(id) {
+        page.place(window, area.into(), clip.into());
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_hide(id: u32) {
+    if let Some(page) = page(id) {
+        page.hide();
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_answer(id: u32, ticket: u64, answer: i32) {
+    match WAITING.with_borrow_mut(|waiting| waiting.remove(&(id, ticket))) {
+        Some(Waiting::Dialog(reply)) => reply(answer > 0),
+        Some(Waiting::Permission(reply)) => reply((answer >= 0).then_some(answer > 0)),
+        Some(Waiting::Resource(reply)) => reply(None),
+        None => {}
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_respond(id: u32, ticket: u64, status: i32, headers: char_p::Ref<'_>, body: c_slice::Ref<'_, u8>) {
+    if let Some(Waiting::Resource(reply)) = WAITING.with_borrow_mut(|waiting| waiting.remove(&(id, ticket))) {
+        let headers = headers.to_str().lines().filter_map(|line| line.split_once(':'));
+        let headers = headers.map(|(name, value)| (name.to_owned(), value.trim().to_owned())).collect();
+        reply(Some(Response { status, headers, body: body.to_vec() }));
+    }
+}
+
+#[ffi_export]
+pub fn loom_web_close(id: u32) {
+    let page = PAGES.with_borrow_mut(|pages| pages.remove(&id));
+    if let Some(page) = page {
+        page.close();
+    }
+    let waiting: Vec<Waiting> = WAITING.with_borrow_mut(|waiting| waiting.extract_if(|(page, _), _| *page == id).map(|(_, reply)| reply).collect());
+    drop(waiting);
+}
+
+#[ffi_export]
+pub fn loom_web_clear_cache(folder: char_p::Ref<'_>) {
+    struct Silent;
+    impl Client for Silent {
+        fn allows(&self, _: Navigation) -> bool {
+            false
+        }
+        fn receive(&self, _: Event) {}
+    }
+    let options = Options { folder: folder.to_string(), ..Default::default() };
+    if let Ok(page) = Page::open(options, Box::new(Silent)) {
+        let kept = page.clone();
+        page.clear_cache(move || kept.close());
+    }
+}

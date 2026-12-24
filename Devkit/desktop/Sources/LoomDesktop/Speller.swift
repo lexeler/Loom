@@ -1,4 +1,5 @@
 #if os(Linux) || os(Windows)
+import CLoomHost
 import Foundation
 import LoomSpelling
 
@@ -26,6 +27,53 @@ enum Speller {
         return wrong.map { word in
             let guesses = checker.suggestions(for: word)
             return guesses.isEmpty ? word : word + ": " + guesses.joined(separator: ", ")
+        }
+    }
+
+    static func make(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, inBackground: Bool = true) -> LoomSpellingChecker {
+        let personal = personalFile(environment, home: home)
+        let learned = (try? Data(contentsOf: personal)).map { String(decoding: $0, as: UTF8.self) }?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces.union(["\u{FEFF}"])) } ?? []
+        func load(_ script: LoomSpellingScript) -> [LoomSpellingDictionary] {
+            choose(from: dictionaries(in: folders(environment, home: home)), for: script, languages: languages(environment)).compactMap { file in
+                let made = read(file)
+                if made == nil { Log.warn("cannot read the dictionary \(file.path)") }
+                return made
+            }
+        }
+        func perform<T>(_ qos: DispatchQoS.QoSClass, _ work: @escaping () -> T, _ done: @escaping (T) -> Void) {
+            guard inBackground else { return done(work()) }
+            DispatchQueue.global(qos: qos).async {
+                let made = work()
+                DispatchQueue.main.async { done(made) }
+                loom_host_signal()
+            }
+        }
+        return LoomSpellingChecker(learned: learned, keep: { keep($0, in: personal) }, work: { perform(.userInitiated, $0, $1) }) { script, done in
+            perform(.utility, { load(script) }, done)
+        }
+    }
+
+    private static func personalFile(_ environment: [String: String], home: URL) -> URL {
+        #if os(Windows)
+        let folder = environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0) } ?? home
+        #else
+        let folder = environment["XDG_DATA_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil } ?? home.appendingPathComponent(".local/share")
+        #endif
+        return folder.appendingPathComponent("LoomDesktop/spelling.txt")
+    }
+
+    private static func keep(_ word: String, in file: URL) {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: file.path) { try Data().write(to: file) }
+            let kept = try FileHandle(forUpdating: file)
+            defer { try? kept.close() }
+            let end = try kept.seekToEnd()
+            if end > 0 { try kept.seek(toOffset: end - 1) }
+            let last = try kept.read(upToCount: 1) ?? Data()
+            try kept.write(contentsOf: Data(((last.isEmpty || last == Data([0x0A]) ? "" : "\n") + word + "\n").utf8))
+        } catch {
+            Log.warn("cannot keep the word: \(error)")
         }
     }
 
@@ -81,9 +129,12 @@ enum Speller {
             return (near.first { $0.lowercased() == own || $0.lowercased() == own + "_" + own } ?? near.first).flatMap { files[$0] }
         }
         var chosen: [URL] = [], used: Set<String> = []
-        for wanted in languages where LoomSpellingScript(language: language(wanted)) == script && used.insert(language(wanted)).inserted {
+        let own = languages.filter { LoomSpellingScript(language: language($0)) == script }
+        if let first = own.first(where: { language($0) != "en" }), best(first) == nil { return [] }
+        for wanted in own where used.insert(language(wanted)).inserted {
             if let file = best(wanted) { chosen.append(file) }
         }
+        if script == .latin, !chosen.isEmpty, !used.contains("en"), let english = best("en_US") { chosen = chosen.prefix(mostLanguages - 1) + [english] }
         if chosen.isEmpty {
             let others = script == .latin ? ["en_US"] : Set(files.keys.map(language)).filter { LoomSpellingScript(language: $0) == script }.sorted()
             chosen = others.compactMap(best)

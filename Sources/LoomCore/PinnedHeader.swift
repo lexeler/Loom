@@ -5,12 +5,11 @@ public final class LoomHeaderPins {
     private let lists: Set<Int32>
 
     public init(_ document: Document) {
-        let nodes = document.nodes
+        (loops, lists) = document.uses(.sticky) ? document.memoized("headerPins") { Self.pins(in: document.nodes) } : ([], [])
+    }
+
+    private static func pins(in nodes: [Node]) -> (Set<Int32>, Set<Int32>) {
         var loops: Set<Int32> = [], lists: Set<Int32> = []
-        guard nodes.contains(where: { $0.prop(.sticky) != nil }) else {
-            (self.loops, self.lists) = (loops, lists)
-            return
-        }
         func sticks(_ index: Int32) -> Bool {
             let node = nodes[Int(index)]
             return node.prop(.sticky) != nil || node.kind.isTransparent && node.children.contains(where: sticks)
@@ -21,7 +20,7 @@ public final class LoomHeaderPins {
             return loops.contains(index) || node.kind.isTransparent && node.kind != .forEach && node.children.contains(where: holds)
         }
         for index in nodes.indices where [.list, .grid].contains(nodes[index].kind) && nodes[index].children.contains(where: holds) { lists.insert(Int32(index)) }
-        (self.loops, self.lists) = (loops, lists)
+        return (loops, lists)
     }
 
     public func mayPin(in list: Element) -> Bool { !lists.isEmpty && (list.kind == .list || list.kind == .grid) && lists.contains(list.node) }

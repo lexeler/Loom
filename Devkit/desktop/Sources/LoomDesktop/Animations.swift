@@ -828,13 +828,11 @@ final class Animations {
     weak var reordered: Element?
 
     init(_ document: Document) {
-        let covered = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes])
-        nodes = covered.isEmpty ? [] : document.nodes.indices.map { covered.contains(Int32($0)) }
-        timed = Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
-    }
-
-    private static func nodes(of document: Document, with keys: Set<PropKey>) -> Set<Int32> {
-        Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { keys.contains($0.key) } }.map(Int32.init))
+        nodes = document.uses(.animation, .colorAnimation, .keyframes) ? document.memoized("animatedNodes") {
+            let covered = document.nodes(using: .animation, .colorAnimation, .keyframes)
+            return document.nodes.indices.map { covered.contains(Int32($0)) }
+        } : []
+        timed = document.uses(.speed, .timeOffset, .beginTime) ? document.memoized("timedNodes") { document.nodes(using: .speed, .timeOffset, .beginTime) } : []
     }
 
     private func owns(_ e: Element) -> Bool { nodes.indices.contains(Int(e.node)) && nodes[Int(e.node)] }

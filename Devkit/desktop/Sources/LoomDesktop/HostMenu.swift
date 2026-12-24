@@ -190,7 +190,7 @@ final class HostMenu {
         let accessoryText: TextBlock?
     }
 
-    final class Panel {}
+    final class Panel: Sendable {}
 
     struct Level {
         let panel = Panel()

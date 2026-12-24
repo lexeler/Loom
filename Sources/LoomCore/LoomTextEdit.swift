@@ -43,6 +43,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     public var length: Int { text.utf16.count }
     public var selection: Range<Int> { min(anchor, caret)..<max(anchor, caret) }
     public var selected: String { self[selection] }
+    public var isTyping: Bool { run?.kind == .typing }
     public var undoDepth: Int { min(Self.undoLimit, undo.count + (pendingUndo == nil ? 0 : 1)) }
 
     public subscript(range: Range<Int>) -> String {

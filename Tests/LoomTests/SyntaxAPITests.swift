@@ -120,6 +120,26 @@ final class SyntaxAPITests: XCTestCase {
         XCTAssertEqual(tokens.last?.end, source.utf16.count)
     }
 
+    func testTextInQuotesKeepsItsScalarsAndPositions() throws {
+        let quoted = "\"Привет, \\(имя + \"ё\") — 👩🏽‍💻 e\u{301}я\u{301}\""
+        let raw = "\"\"\"\r\nстрока\r\n\u{1}ещё\u{2}\"\"\""
+        let source = "\(quoted) \(raw) конец \"до\r\nпосле\""
+        var lexer = Lexer(source)
+        let tokens = try lexer.tokens()
+        let texts = ["Привет, \u{1}имя + \"ё\"\u{2} — 👩🏽‍💻 e\u{301}я\u{301}", "строка\r\n ещё ", "конец", "до\r\nпосле"]
+        XCTAssertEqual(tokens.map(\.kind), [.string(texts[0]), .string(texts[1]), .ident(texts[2]), .string(texts[3]), .eof])
+        for (token, text) in zip(tokens, texts) {
+            guard case let .string(value) = token.kind else { continue }
+            XCTAssertEqual(Array(value.utf8), Array(text.utf8))
+        }
+        XCTAssertEqual(tokens.map(\.loc.line), [1, 1, 3, 3, 4])
+        XCTAssertEqual(tokens.map(\.loc.column), [1, quoted.count + 2, 10, 16, 7])
+        XCTAssertEqual(tokens[1].loc.offset, quoted.utf16.count + 1)
+        XCTAssertEqual(tokens[1].end, quoted.utf16.count + 1 + raw.utf16.count)
+        XCTAssertEqual(tokens.last?.end, source.utf16.count)
+        XCTAssertEqual(lexer.spanningStrings.map(\.offset), [tokens[3].loc.offset])
+    }
+
     func testCompactInputWithUnicodeAtBothEnds() throws {
         let source = "é" + String(repeating: " ", count: 507) + "值"
         XCTAssertEqual(source.utf8.count, 512)

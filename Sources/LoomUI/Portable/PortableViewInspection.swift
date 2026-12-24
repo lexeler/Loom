@@ -58,6 +58,41 @@ public extension LoomView {
         return hit !== self
     }
 
+    func hideFromAccessibility() { isAccessibilityHidden = true }
+
+    func scrollWheel(with event: LoomInputEvent) { _ = surface.scroll(event, at: convert(event.locationInWindow, from: nil)) }
+
+    func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
+        updateIfPending()
+        return surface.snapshot(scale: scale)
+    }
+
+    @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {
+        LoomElementReach(element, in: bounds) { self.renderedFrame($0) }.isVisible
+    }
+
+    func interactionView(id: String) -> LoomHostView? {
+        updateIfPending()
+        interactionViews = interactionViews.filter { $0.value.superview === self }
+        guard let element = element(id: id) else { return nil }
+        let view = interactionViews[id] ?? LoomHostView(frame: .zero)
+        view.isEventLess = true
+        view.frame = renderedFrame(element)
+        if view.superview == nil { addSubview(view) }
+        interactionViews[id] = view
+        return view
+    }
+
+    internal func takesPointer(_ event: LoomInputEvent) -> Bool {
+        let point = convert(event.locationInWindow, from: nil)
+        switch event.eventKind {
+        case .primaryDown, .primaryDragged, .primaryUp: return onHostPrimaryPointer?(event, point) == true
+        case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
+        case .scroll: return onHostScrollWheel?(event) == true
+        default: return false
+        }
+    }
+
     func showInputCaptureHint() { surface.showInputCaptureHint() }
 
     func releasePointerLock() { surface.releasePointerLock() }

@@ -65,7 +65,7 @@ final class Cubes {
     private var time = 0.0
 
     init(_ document: Document) {
-        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .cube } }.map(Int32.init))
+        nodes = document.uses(.cube) ? document.memoized("cubeNodes") { document.nodes(using: .cube) } : []
     }
 
     var isEmpty: Bool { nodes.isEmpty }

@@ -195,7 +195,7 @@ final class SceneVignetteDriverTests: XCTestCase {
         guard base.count == 100 * 100 * 4 else { return }
         let reference = expected(base, width: 100, height: 100, intensity: 1)
         let red = try XCTUnwrap(stride(from: 0, to: base.count, by: 4).first {
-            base[$0] == 255 && base[$0 + 1] == 0 && base[$0 + 2] == 0 && base[$0 + 3] == 255 && reference[$0] < 250
+            base[$0..<$0 + 4].elementsEqual([255, 0, 0, 255]) && reference[$0] < 250
         }, "Expected a real composited emitter pixel in the vignette region")
         let enabled = try redraw(1)
         XCTAssertEqual(enabled.count, base.count)

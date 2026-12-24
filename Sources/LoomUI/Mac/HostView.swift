@@ -139,7 +139,8 @@ public typealias LoomPlatformResponder = NSResponder
 public typealias LoomPlatformModifiers = NSEvent.ModifierFlags
 
 extension NSView {
-    func adoptLayer(_ wanted: Bool) { wantsLayer = wanted }
+    public func adoptLayer(_ wanted: Bool) { wantsLayer = wanted }
+    public func clipsContent(_ wanted: Bool) { layer?.masksToBounds = wanted }
     func showOverflow() { layer?.masksToBounds = false }
     var isInMotion: Bool { layer?.animationKeys() != nil }
 
@@ -173,6 +174,11 @@ enum LoomHostCommit {
 }
 
 public extension LoomView {
+    func hideFromAccessibility() {
+        hostAccessibilityIsElement = { false }
+        hostAccessibilityChildren = { _ in [] }
+    }
+
     static var accessibilityTreeEnabled: () -> Bool = { true }
     static var readingOrder: ([Any], (items: [Any], frame: CGRect)?) -> [Any] = { items, header in (header?.items ?? []) + items }
 }

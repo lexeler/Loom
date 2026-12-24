@@ -5,7 +5,10 @@ import Loom3DPhysics
 import LoomDeformables
 
 extension Scene3DModel {
-    static let worldQueries: Set<String> = ["g3d.time", "g3d.position", "g3d.hit", "g3d.height", "g3d.normal", "g3d.pick"]
+    static let worldQueries: Set<String> = [
+        "g3d.time", "g3d.position", "g3d.hit", "g3d.height", "g3d.normal", "g3d.pick",
+        "g3d.clips", "g3d.joints", "g3d.jointPosition"
+    ]
 
     static func targetID(_ name: String, _ args: [Value]) -> String? {
         switch name {
@@ -18,6 +21,16 @@ extension Scene3DModel {
     func worldQuery(_ name: String, _ args: [Value], size: CGSize, viewProj: M4) -> Value {
         func num(_ i: Int) -> Float? { args.finiteFloat(at: i) }
         switch name {
+        case "g3d.clips":
+            guard let id = args.first?.asString, let asset = node(id)?.modelAsset else { return .list([]) }
+            return .list(asset.clips.map { .string($0.name) })
+        case "g3d.joints":
+            guard let id = args.first?.asString, let skeleton = node(id)?.modelAsset?.skeleton else { return .list([]) }
+            return .list(skeleton.joints.map { .string($0.name) })
+        case "g3d.jointPosition":
+            guard args.count >= 2, let id = args[0].asString, let joint = args[1].asString,
+                  let p = node(id)?.jointWorldPosition(named: joint) else { return .null }
+            return .list([Self.rounded(p.x), Self.rounded(p.y), Self.rounded(p.z)])
         case "g3d.pick":
             guard let x = num(0), let y = num(1),
                   let ray = SceneCamera3D.ray(through: CGPoint(x: CGFloat(x), y: CGFloat(y)), in: size, viewProj: viewProj),
@@ -57,7 +70,7 @@ extension ScenePhysics {
     private static let vectorActionNames: Set<String> = [
         "g3d.force", "g3d.torque", "g3d.applyImpulse", "g3d.angularImpulse", "g3d.setSpin", "g3d.orient"
     ]
-    static let actionNames = vectorActionNames.union([
+    static let actionNames = vectorActionNames.union(ModelCommand3D.allCases.map(\.rawValue)).union([
         "g3d.push", "g3d.impulse", "g3d.setVelocity", "g3d.spin", "g3d.place", "g3d.gravity",
         "g3d.walk", "g3d.drive", "g3d.jump", "g3d.motor", "g3d.wake", "g3d.reset", "g3d.sculpt"
     ])
@@ -87,8 +100,11 @@ extension ScenePhysics {
     }
 
     static func emptyQuery(_ name: String) -> Value {
-        if name == "g3d.fixedTime" { return .double(0) }
-        return name == "g3d.contacts" || name == "g3d.overlap" ? .list([]) : .null
+        switch name {
+        case "g3d.fixedTime": return .double(0)
+        case "g3d.contacts", "g3d.overlap", "g3d.clips", "g3d.joints": return .list([])
+        default: return .null
+        }
     }
 
     func query(_ name: String, _ args: [Value], in scene: Scene3DModel) -> Value {

@@ -1,50 +1,96 @@
 public final class LoomSpellingChecker {
     public typealias Load = (LoomSpellingScript, @escaping ([LoomSpellingDictionary]) -> Void) -> Void
+    public typealias Work = (_ find: @escaping @Sendable () -> [String], _ done: @escaping ([String]) -> Void) -> Void
 
     private static let mostKnown = 4_096
 
     public var onChange: (() -> Void)?
+    public private(set) var revision = 0
 
     private let load: Load
+    private let work: Work
+    private let keep: (String) -> Void
     private var dictionaries: [LoomSpellingScript: [LoomSpellingDictionary]] = [:]
+    private var learned: Set<String>
+    private var ignored: Set<String> = []
     private var known: [String: Bool] = [:]
 
-    public init(load: @escaping Load) { self.load = load }
-
-    public func misspellings(in text: String) -> [Range<Int>] {
-        var result: [Range<Int>] = []
-        for word in LoomSpellingWord.words(in: text) where !accepts(word.text, word.script) {
-            let wrong = word.parts.filter { $0.text.utf16.count > 1 && !accepts($0.text, word.script) }
-            result += wrong.isEmpty ? [word.range] : wrong.map(\.range)
-        }
-        return result
+    public init(learned: some Sequence<String> = [], keep: @escaping (String) -> Void = { _ in }, work: @escaping Work = { find, done in done(find()) }, load: @escaping Load) {
+        self.learned = Set(learned)
+        self.keep = keep
+        self.work = work
+        self.load = load
     }
 
-    public func suggestions(for word: String, limit: Int = 8) -> [String] {
-        guard limit > 0, let word = LoomSpellingWord.words(in: word).first else { return [] }
-        let lists = (dictionaries[word.script] ?? []).map { $0.suggestions(for: word.text, limit: limit) }
-        var result: [String] = []
-        for place in 0 ..< (lists.map(\.count).max() ?? 0) {
-            for list in lists where place < list.count && !result.contains(list[place]) { result.append(list[place]) }
+    public func misspellings(in text: String) -> [Range<Int>] { misspellings(among: LoomSpellingWord.words(in: text)) }
+
+    public func misspellings(among words: [LoomSpellingWord]) -> [Range<Int>] {
+        words.flatMap { word -> [Range<Int>] in
+            guard !accepts(word) else { return [] }
+            let wrong = word.parts.filter { $0.text.utf16.count > 1 && !accepts($0) }
+            return wrong.isEmpty ? [word.range] : wrong.map(\.range)
         }
-        return Array(result.prefix(limit))
     }
 
-    private func accepts(_ word: String, _ script: LoomSpellingScript) -> Bool {
+    public func suggestions(for word: String, limit: Int = 8) -> [String] { finder(word, limit)() }
+
+    public func suggestions(for word: String, limit: Int = 8, isWanted: @escaping @Sendable () -> Bool = { true }, done: @escaping ([String]) -> Void) { work(finder(word, limit, isWanted), done) }
+
+    private func finder(_ word: String, _ limit: Int, _ isWanted: @escaping @Sendable () -> Bool = { true }) -> @Sendable () -> [String] {
+        guard limit > 0, let word = LoomSpellingWord.words(in: word).first, let dictionaries = dictionaries[word.script] else { return { [] } }
+        let text = word.text
+        return {
+            let lists = dictionaries.map { isWanted() ? $0.suggestions(for: text, limit: limit) : [] }
+            var result: [String] = []
+            for place in 0 ..< (lists.map(\.count).max() ?? 0) {
+                for list in lists where place < list.count && !result.contains(list[place]) { result.append(list[place]) }
+            }
+            return Array(result.prefix(limit))
+        }
+    }
+
+    public func ignore(_ word: String) {
+        guard ignored.insert(plain(word)).inserted else { return }
+        changed()
+    }
+
+    public func learn(_ word: String) {
+        let word = plain(word)
+        guard learned.insert(word).inserted else { return }
+        keep(word)
+        changed()
+    }
+
+    private func plain(_ word: String) -> String { LoomSpellingWord.words(in: word).first?.text ?? word }
+
+    private func changed() {
+        known = [:]
+        revision += 1
+        onChange?()
+    }
+
+    private func accepts(_ word: LoomSpellingWord) -> Bool {
+        let script = word.script, text = word.text
         if dictionaries[script] == nil {
             dictionaries[script] = []
             load(script) { [weak self] found in
                 guard let self, !found.isEmpty else { return }
                 self.dictionaries[script] = found
-                self.known = [:]
-                self.onChange?()
+                self.changed()
             }
         }
         guard let dictionaries = dictionaries[script], !dictionaries.isEmpty else { return true }
-        if let answer = known[word] { return answer }
-        let answer = dictionaries.contains { $0.accepts(word) }
+        if let answer = known[text] { return answer }
+        let answer = isListed(text) || dictionaries.contains { $0.accepts(text) }
         if known.count >= Self.mostKnown { known = [:] }
-        known[word] = answer
+        known[text] = answer
         return answer
+    }
+
+    private func isListed(_ word: String) -> Bool {
+        if ignored.contains(word) || learned.contains(word) { return true }
+        guard !learned.isEmpty else { return false }
+        let letters = SpellingLetters(turkic: false), units = Array(word.utf16)
+        return letters.shape(units) == .title && learned.contains(String(decoding: letters.untitled(units), as: UTF16.self))
     }
 }

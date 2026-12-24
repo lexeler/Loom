@@ -60,7 +60,7 @@ dependencies = [
  "accesskit_atspi_common",
  "async-channel",
  "async-executor",
- "async-task",
+ "async-task 4.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "atspi",
  "futures-lite",
  "futures-util",
@@ -317,7 +317,7 @@ version = "1.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
 dependencies = [
- "async-task",
+ "async-task 4.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "concurrent-queue",
  "fastrand",
  "futures-lite",
@@ -375,7 +375,7 @@ dependencies = [
  "async-io",
  "async-lock",
  "async-signal",
- "async-task",
+ "async-task 4.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "blocking",
  "cfg-if",
  "event-listener",
@@ -417,6 +417,11 @@ name = "async-task"
 version = "4.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
+
+[[package]]
+name = "async-task"
+version = "4.8.0"
+source = "git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71#e91a66cfe9fbdbebe189d86a30d7957cececdc71"
 
 [[package]]
 name = "async-trait"
@@ -580,7 +585,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
 dependencies = [
  "async-channel",
- "async-task",
+ "async-task 4.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "futures-io",
  "futures-lite",
  "piper",
@@ -1661,17 +1666,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ce81f49ae8a0482e4c55ea62ebbd7e5a686af544c00b9d090bba3ff9be97b3d"
 
 [[package]]
-name = "flume"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
-dependencies = [
- "futures-core",
- "futures-sink",
- "spin 0.9.9",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1999,12 +1993,12 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "accesskit",
  "anyhow",
  "async-channel",
- "async-task",
+ "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
  "backtrace",
  "bitflags 2.13.2",
  "blocking",
@@ -2053,7 +2047,7 @@ dependencies = [
  "skrifa 0.50.0",
  "slotmap",
  "smallvec",
- "spin 0.10.1",
+ "spin",
  "strum",
  "taffy",
  "thiserror 2.0.21",
@@ -2063,14 +2057,13 @@ dependencies = [
  "usvg",
  "uuid",
  "waker-fn",
- "web-time",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2081,7 +2074,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2093,7 +2086,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2103,7 +2096,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2120,7 +2113,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2136,10 +2129,10 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
- "async-task",
+ "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
  "block2 0.6.2",
  "core-foundation",
  "core-foundation-sys",
@@ -2168,7 +2161,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2191,7 +2184,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2236,7 +2229,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2276,7 +2269,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2285,7 +2278,6 @@ dependencies = [
  "gpui",
  "gpui_http_client",
  "gpui_renderer_wgpu",
- "gpui_scheduler",
  "gpui_util",
  "hashbrown 0.17.2",
  "js-sys",
@@ -2306,7 +2298,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2338,7 +2330,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2346,7 +2338,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_cpu"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "gpui",
@@ -2357,7 +2349,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2372,7 +2364,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2395,7 +2387,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2425,22 +2417,23 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
- "async-task",
+ "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
  "backtrace",
  "blocking",
- "flume",
  "futures",
+ "indexmap",
  "parking_lot 0.13.0",
  "rand 0.9.5",
+ "spin",
  "web-time",
 ]
 
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "schemars",
  "serde",
@@ -2450,7 +2443,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "heapless",
  "rayon",
@@ -2459,7 +2452,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=936a6e76e302668c89dbf95ed024b855c5850728#936a6e76e302668c89dbf95ed024b855c5850728"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
 dependencies = [
  "anyhow",
  "log",
@@ -5213,15 +5206,6 @@ dependencies = [
 
 [[package]]
 name = "spin"
-version = "0.9.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
-dependencies = [
- "lock_api 0.4.14",
-]
-
-[[package]]
-name = "spin"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
@@ -6918,7 +6902,7 @@ dependencies = [
  "async-lock",
  "async-process",
  "async-recursion",
- "async-task",
+ "async-task 4.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "async-trait",
  "blocking",
  "enumflags2",

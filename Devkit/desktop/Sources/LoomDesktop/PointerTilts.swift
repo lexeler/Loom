@@ -43,7 +43,7 @@ final class PointerTilts {
     var bodies: ElementBodies?
 
     init(_ document: Document) {
-        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .pointerTransform } }.map(Int32.init))
+        nodes = document.uses(.pointerTransform) ? document.memoized("tiltedNodes") { document.nodes(using: .pointerTransform) } : []
     }
 
     var isEmpty: Bool { nodes.isEmpty }

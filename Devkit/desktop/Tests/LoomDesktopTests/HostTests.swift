@@ -1255,7 +1255,12 @@ final class HostTests: XCTestCase {
         Desktop.pause = { _ in decoded += 1 }
         defer { Desktop.pause = nil }
         XCTAssertTrue(try Desktop.run(screen, options))
-        XCTAssertEqual(widths, ["40", "100", "160"])
+        let values = widths.compactMap(Double.init)
+        guard values.count == 3 else { return XCTFail("\(widths)") }
+        XCTAssertGreaterThan(values[0], 0)
+        XCTAssertLessThan(values[0], 80)
+        XCTAssertEqual(values[1], 80 + values[0] / 2, accuracy: 1)
+        XCTAssertEqual(values[2], 160)
     }
 
     func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {

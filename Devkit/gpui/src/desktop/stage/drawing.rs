@@ -134,6 +134,20 @@ impl Drawing {
         Some(Paint { shader, anti_alias: true, ..Paint::default() })
     }
 
+    fn read(mut self, bgra: &mut [u8]) -> bool {
+        while !self.groups.is_empty() {
+            self.close();
+        }
+        let pixels = self.map.data();
+        if pixels.len() != bgra.len() {
+            return false;
+        }
+        for (to, &[r, g, b, a]) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(pixels.as_chunks::<4>().0) {
+            *to = [b, g, r, a];
+        }
+        true
+    }
+
     fn finish(mut self, tint: u32) -> Option<Arc<RenderImage>> {
         while !self.groups.is_empty() {
             self.close();
@@ -300,6 +314,11 @@ pub fn loom_drawing_end(key: u64, tint: u32) -> bool {
 }
 
 #[ffi_export]
+pub fn loom_drawing_read(mut bgra: c_slice::Mut<'_, u8>) -> bool {
+    stage(|s| s.drawings.open.take().is_some_and(|open| open.read(&mut bgra)))
+}
+
+#[ffi_export]
 pub fn loom_drawing_paint(
     key: u64,
     x: f32,
@@ -375,6 +394,27 @@ mod tests {
 
     fn near(found: [u8; 4], wanted: [u8; 4], by: u8) {
         assert!(found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= by), "{found:?} is not {wanted:?}");
+    }
+
+    #[test]
+    fn a_drawing_gives_its_premultiplied_pixels_once_and_only_to_a_buffer_of_its_size() {
+        let read = |length: usize| {
+            let mut pixels = vec![9; length];
+            let done = loom_drawing_read(pixels.as_mut_slice().into());
+            (done, pixels)
+        };
+        let draw = || {
+            reset();
+            assert!(loom_drawing_begin(2, 1));
+            area(0., 0., 1., 1.);
+            loom_drawing_open_group(1., false);
+            loom_drawing_fill(0xff000080, false);
+        };
+        draw();
+        assert_eq!(read(8), (true, vec![0, 0, 128, 128, 0, 0, 0, 0]));
+        assert_eq!(read(8), (false, vec![9; 8]));
+        draw();
+        assert_eq!(read(12), (false, vec![9; 12]));
     }
 
     #[test]

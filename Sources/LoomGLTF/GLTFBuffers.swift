@@ -54,14 +54,7 @@ struct GLTFContainer {
         if let minVersion = J.string(asset["minVersion"]), minVersion != "2.0" {
             throw GLTFError.unsupported("glTF minVersion \(minVersion.prefix(16)) is not supported")
         }
-        if let required = J.array(json["extensionsRequired"]) {
-            for case let name as String in required where GLTFContainer.unsupportedRequired.contains(name) {
-                throw GLTFError.unsupported("required extension \(name) is not supported")
-            }
-        }
     }
-
-    static let unsupportedRequired: Set<String> = ["KHR_texture_basisu"]
 }
 
 enum GLTFComponent: Int {

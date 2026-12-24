@@ -21,6 +21,11 @@ struct LoomSourceImageKey: Hashable {
         return key
     }
 
+    func covers(_ other: LoomSourceImageKey) -> Bool {
+        options == nil && other.width <= width && other.height <= height && other.width * 2 >= width
+            && abs(other.width * height - other.height * width) <= max(width, height)
+    }
+
     func differsOnlyInSize(from other: LoomSourceImageKey) -> Bool {
         self != other && self == other.resized(to: CGSize(width: width, height: height))
     }
@@ -67,6 +72,11 @@ struct LoomSourceImageState<Image: AnyObject> {
     private var resamples = false
 
     var canRelease: Bool { key != nil && !released && swapFade == 0 }
+
+    var shrinks: Bool {
+        guard let key, let postponed else { return false }
+        return !released && postponed.key.differsOnlyInSize(from: key) && key.covers(postponed.key)
+    }
 
     func turn(of next: LoomSourceImageKey, hasPicture: Bool) -> Turn {
         guard next.space == nil, next.width > 0, next.height > 0 else { return .loads }

@@ -284,9 +284,12 @@ public struct MetalGlassPress: Sendable {
         return CGSize(width: up64(Double(lens.width) * scale + 17), height: up64(Double(lens.height) * scale + 25))
     }
 
-    public static func tabLensSourceSize(lens: CGRect, canvas: [Double], scale: Double) -> CGSize {
-        let area = lens.insetBy(dx: -100, dy: -100).intersection(CGRect(x: 0, y: 0, width: canvas[0], height: canvas[1]))
-        return lensSourceSize(lens: area.isEmpty ? lens : area, scale: scale)
+    public static func tabLensSourceSize(lens: CGRect, stretch: [Double]?, canvas: [Double], scale: Double) -> CGSize {
+        func up64(_ v: Double) -> Double { max(64, (v / 64 - 1e-6).rounded(.up) * 64) }
+        let x = stretch.map { $0[2] } ?? 1, y = stretch.map { $0[3] } ?? 1
+        let area = lens.insetBy(dx: -100 * x, dy: -100 * y).intersection(CGRect(x: 0, y: 0, width: canvas[0], height: canvas[1]))
+        guard !area.isEmpty else { return lensSourceSize(lens: lens, scale: scale) }
+        return CGSize(width: up64(Double(area.width) * scale), height: up64(Double(area.height) * scale))
     }
 
     public static func littleGlowShadow(side: Double) -> (sigma: Double, amplitude: Double) { (0.9404 * side / 2, 0.7823) }

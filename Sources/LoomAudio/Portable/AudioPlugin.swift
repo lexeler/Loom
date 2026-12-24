@@ -87,7 +87,7 @@ public final class LoomAudioPlugin {
     }
 
     public static func applies(to document: Document) -> Bool {
-        document.functions.contains { $0.hasPrefix("audio.") } || document.nodes.contains { n in n.props.contains { $0.key == .sound || $0.key == .audio } }
+        document.functions.contains { $0.hasPrefix("audio.") } || document.uses(.sound, .audio)
     }
 
     weak var view: LoomAudioHost?
@@ -121,8 +121,8 @@ public final class LoomAudioPlugin {
         config = LoomAudioConfiguration(.null, limits: limits)
         session = LoomAudioSession(engine: engine)
         let doc = view.runtime.document
-        hasSoundProps = doc.nodes.contains { n in n.props.contains { $0.key == .sound } }
-        hasAudioProps = doc.nodes.contains { n in n.props.contains { $0.key == .audio } }
+        hasSoundProps = doc.uses(.sound)
+        hasAudioProps = doc.uses(.audio)
         var s = session.settings
         s.maxVoices = limits.voices
         s.maxVolume = limits.volume

@@ -56,6 +56,50 @@ final class JSONByteStorageTests: XCTestCase {
         }
     }
 
+    func testRecordsOfManyLayoutsKeepTheirOwnKeys() {
+        var rows: [String] = []
+        var expected: [Value] = []
+        for row in 0..<600 {
+            let names = ["id", "tag", "info", "k\(row % 41)", "état", "note"]
+            var fields: [String: Value] = [:]
+            var text: [String] = []
+            for slot in names.indices where (row * 7) >> slot & 1 == 0 {
+                let name = names[(slot + row / 3) % names.count]
+                let spelling = name == "info" && row % 2 == 0 ? #"\u0069nfo"# : name
+                fields[name] = slot == 2 ? .record(["id": .int(row), "tag": .null]) : .int(row * 10 + slot)
+                text.append(slot == 2 ? "\"\(spelling)\" : {\"id\":\(row),\"tag\":null}" : "\"\(spelling)\":\(row * 10 + slot)")
+            }
+            rows.append("{" + text.joined(separator: ", ") + "}")
+            expected.append(.record(fields))
+        }
+        let json = "[" + rows.joined(separator: ",\n") + "]"
+        XCTAssertEqual(LoomJSON.parse(json), .list(expected))
+        XCTAssertEqual(LoomJSON.decodeUTF8(Data(json.utf8), maxBytes: 1 << 20, maxNodes: 1 << 14, uniqueKeys: true), .list(expected))
+    }
+
+    func testAKeyThatComesTwiceKeepsItsFirstValueInEveryRecord() {
+        let rows: [(String, Value)] = [
+            (#"{"a":1,"b":{"a":2},"\u0061":3,"b":4,"c":5}"#, .record(["a": .int(1), "b": .record(["a": .int(2)]), "c": .int(5)])),
+            (#"{"\u00e9":1,"\u00e9[":2,"e\u0301":3}"#, .record(["\u{e9}": .int(1), "\u{e9}[": .int(2)])),
+        ]
+        for (row, expected) in rows {
+            for count in 1...4 {
+                let text = "[" + Array(repeating: row, count: count).joined(separator: ",") + "]"
+                XCTAssertEqual(LoomJSON.parse(text), .list(Array(repeating: expected, count: count)), text)
+                XCTAssertNil(LoomJSON.decodeUTF8(Data(text.utf8), maxBytes: 4096, maxNodes: 256, uniqueKeys: true), text)
+            }
+        }
+    }
+
+    func testStringsWithEscapesAnywhere() {
+        let text = #"["","\n","\\end","start\t","a\/b\\\"c","Пр\u0438в\u00efт \ud83d\udce8 漢字","\u0000x"]"#
+        let expected = ["", "\n", "\\end", "start\t", "a/b\\\"c", "Приvїт 📨 漢字".replacingOccurrences(of: "v", with: "в").replacingOccurrences(of: "ї", with: "ï"), "\0x"]
+        XCTAssertEqual(LoomJSON.parse(text), .list(expected.map(Value.string)))
+        for broken in [#"["\x"]"#, #"["\u12"]"#, #"["\ud83d"]"#, #"["\ud83d\n"]"#, "[\"a\nb\"]", #"["\"]"#, #"["a"#] {
+            XCTAssertNil(LoomJSON.parse(broken), broken)
+        }
+    }
+
     func testRepeatedRecordWidthAndReaderLimits() {
         for width in [1, 12, 13, 63, 64, 65] {
             let fields = (0..<width).map { "\"k\(100 + $0)\":\($0)" }

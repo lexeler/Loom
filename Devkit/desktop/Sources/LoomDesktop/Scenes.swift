@@ -132,7 +132,7 @@ final class Scenes {
     }
 
     private func driver() -> SceneDriver3D {
-        SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: screen.options?.models, handlers: handlers,
+        SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: screen.hostingView?.models ?? screen.options?.models, handlers: handlers,
                       animationEventParameters: animationEventParameters) { [weak screen] name, args in
             _ = screen?.runtime.handle(name, args)
         }

@@ -5,7 +5,7 @@ struct AsciiMasks3D {
     let slot: SIMD2<Int>
     let key: Ascii3DConfig.GlyphKey
     let glyphs: AsciiGlyphSet
-    private let alpha: [UInt8]
+    let alpha: [UInt8]
 
     var bytes: Int { alpha.capacity }
 

@@ -20,15 +20,18 @@ final class SpellingSuggester {
     private var seen: Set<[UInt16]> = []
     private var tried: Set<[UInt16]> = []
     private var joined = 0
+    private let reserve: Int
     private(set) var left: Int
 
-    convenience init(_ dictionary: LoomSpellingDictionary) { self.init(SpellingReader(dictionary), left: Self.effort) }
+    convenience init(_ dictionary: LoomSpellingDictionary) { self.init(SpellingReader(dictionary), left: Self.effort, reserve: Self.reserve) }
 
-    private init(_ reader: SpellingReader, left: Int) { (self.reader, rules, words, self.left) = (reader, reader.rules, reader.words, left) }
+    private init(_ reader: SpellingReader, left: Int, reserve: Int) { (self.reader, rules, words, self.left, self.reserve) = (reader, reader.rules, reader.words, left, reserve) }
 
     func suggestions(_ source: [UInt16], limit: Int) -> [[UInt16]] {
         let word = Array(rules.input.apply(source).reversed().drop { $0 == 0x2E }.reversed())
         guard limit > 0, !word.isEmpty, word.count <= Self.longest else { return [] }
+        let parts = word.split(separator: 0x2D, omittingEmptySubsequences: false).map(Array.init)
+        if parts.count > 1, parts.filter({ part in !part.isEmpty && !works { reader.accepts(part) } }).count > 1 { return pieces(parts, limit) }
         let shape = rules.letters.shape(word), low = rules.letters.lower(word)
         let forms = shape == .lower ? [word] : shape == .upper || shape == .title ? [low, word] : [word, low]
         var result: [[UInt16]] = []
@@ -46,20 +49,19 @@ final class SpellingSuggester {
             add(found)
         }
         if result.count < limit, rules.similar > 0, word.count > 2, word.count <= SpellingSimilarity.longest, result.isEmpty || word.count > 4 && result.count < 3 {
-            left = max(left, Self.reserve)
+            left = max(left, reserve)
             add(SpellingSimilarity(rules, words, low).nearest(rules.similar, unlike: seen).filter { suits($0, joins: false) })
         }
-        return result.isEmpty ? pieces(word, limit) : result
+        return result.isEmpty ? pieces(parts, limit) : result
     }
 
-    private func pieces(_ word: [UInt16], _ limit: Int) -> [[UInt16]] {
-        let parts = word.split(separator: 0x2D, omittingEmptySubsequences: false).map(Array.init)
+    private func pieces(_ parts: [[UInt16]], _ limit: Int) -> [[UInt16]] {
         guard parts.count > 1, parts.count <= Self.mostPieces, !parts.contains([]) else { return [] }
         var result: [[UInt16]] = [[]]
         for (index, part) in parts.enumerated() {
             var choices = [part]
             if !works({ reader.accepts(part) }) {
-                let own = SpellingSuggester(reader, left: left / (parts.count - index))
+                let own = SpellingSuggester(reader, left: left / (parts.count - index), reserve: reserve / parts.count)
                 choices = own.suggestions(part, limit: 3)
                 left -= left / (parts.count - index) - own.left
             }

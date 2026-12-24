@@ -78,4 +78,36 @@ final class SpellingCheckerTests: XCTestCase {
         XCTAssertEqual(checker.suggestions(for: "zat"), ["bat", "rat", "cat", "hat"])
         XCTAssertEqual(checker.suggestions(for: "zat", limit: 1), ["bat"])
     }
+
+    func testIgnoredAndLearnedWords() throws {
+        var kept: [String] = [], changes = 0
+        let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
+        let checker = LoomSpellingChecker(learned: ["телега"], keep: { kept.append($0) }) { script, done in done(script == .latin ? [english] : [russian]) }
+        XCTAssertEqual(marked(checker, "loomy мошина Телега"), ["loomy", "мошина"])
+        checker.onChange = { changes += 1 }
+        let revision = checker.revision
+        checker.ignore("loomy")
+        XCTAssertEqual(marked(checker, "loomy мошина"), ["мошина"])
+        checker.learn("мо\u{AD}шина")
+        checker.learn("мошина")
+        XCTAssertEqual(marked(checker, "loomy мошина Мошина"), [])
+        XCTAssertEqual(kept, ["мошина"])
+        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(checker.revision, revision + 2)
+    }
+
+    func testPathsAndLongTextWithoutSpacesAreNoWords() {
+        XCTAssertEqual(texts("~/wrold ./wrold ../wrold /wrold this/that"), ["this", "that"])
+        let short = String(repeating: "wrold,", count: 42), long = String(repeating: "wrold,", count: 43)
+        XCTAssertEqual(texts(short + " hello " + long).count, 43)
+        XCTAssertEqual(LoomSpellingWord.surroundings(of: 5_000..<5_000, in: Array(repeating: 0x61, count: 10_000)), 4_743..<5_257)
+    }
+
+    func testAPartOfATextIsReadAsInTheWhole() {
+        let letters = Array("one two-three, @four five".utf16)
+        XCTAssertEqual(LoomSpellingWord.surroundings(of: 6..<6, in: letters), 4..<14)
+        XCTAssertEqual(LoomSpellingWord.surroundings(of: 3..<4, in: letters), 0..<14)
+        XCTAssertEqual(LoomSpellingWord.surroundings(of: 90..<99, in: letters), 21..<25)
+        XCTAssertEqual(LoomSpellingWord.words(in: letters, 4..<20).map(\.range), [4..<13])
+    }
 }

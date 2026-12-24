@@ -46,8 +46,7 @@ mod tests {
     use super::*;
     use super::super::{STAGE, Scene, begin, end, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_quad, loom_shadow, loom_smooth_corners, rect, reset};
     use crate::desktop::media::tests::exclusive;
-    use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, Render, Styled, Window, canvas, size};
-    use std::sync::Arc;
+    use gpui::{AppContext, Context, IntoElement, Render, Styled, TestAppContext, Window, canvas, size};
 
     const SCALES: [f32; 6] = [1., 1.1, 1.25, 1.5, 1.75, 2.];
     const WIDE: f32 = 180.;
@@ -108,9 +107,9 @@ mod tests {
     fn picture(card: Card, scale: f32, apart: bool) -> Vec<u8> {
         record(card, scale, apart);
         let scene = end();
-        let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
-        let window = cx.open_window(size(px(WIDE), px(HIGH)), |_, cx| cx.new(|_| Shown(scene))).unwrap();
-        cx.simulate_window_scale_factor_change(window.into(), scale);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let window = cx.open_headless_window(size(px(WIDE), px(HIGH)), |_, cx| cx.new(|_| Shown(scene))).unwrap();
+        cx.platform().window(window.into()).unwrap().simulate_scale_factor_change(scale);
         cx.update_window(window.into(), |_, window, cx| {
             assert_eq!(window.scale_factor(), scale);
             window.draw(cx).clear(cx);

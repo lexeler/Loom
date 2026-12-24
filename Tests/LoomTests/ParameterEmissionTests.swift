@@ -91,6 +91,42 @@ final class ParameterEmissionTests: XCTestCase {
         XCTAssertGreaterThan(compared, 250)
     }
 
+    func testAFieldReadsTheNearestDeclarationOfItsName() throws {
+        func screen(_ parameter: String, _ row: String, _ local: String, _ inner: String) -> String {
+            Self.header + """
+            component Label(\(inner)) { Text(\(inner).title).opacity(\(inner).width ?? item.width) }
+            component Card(\(parameter), other) {
+                Text(\(parameter).title).width(\(parameter).width).height(other.width)
+                for \(row) in [["title": name, "width": count]] { Text(\(row).title).width(\(row).width + other.width) }
+                VStack {
+                    let \(local) = ["title": name, "width": count * 2]
+                    Text(\(local).title).width(\(local).width)
+                    Label(\(inner): \(local))
+                    Label(\(inner): other)
+                }
+                Label(\(inner): \(parameter))
+            }
+            Card(\(parameter): ["title": "Two", "width": count], other: item)
+            Card(\(parameter): item, other: ["width": 4])
+            """
+        }
+        let shared = try LoomCompiler.compile(screen("entry", "entry", "entry", "entry"))
+        let apart = try LoomCompiler.compile(screen("first", "second", "third", "fourth"))
+        XCTAssertEqual(shared.encoded(), apart.encoded())
+        XCTAssertTrue(shared.exprs.contains { $0.code == [.slot(3), .field("title")] })
+    }
+
+    func testALibraryIsCheckedInEveryModuleThatUsesIt() throws {
+        let modules: [String: String] = ["./shapes.loom": "import format\nfunc side(x) = format.bytes(x)"]
+        func compile(_ source: String) throws -> Document {
+            try LoomCompiler.compile(source, modules: { name, _ in LoomModuleSource(id: name, text: modules[name] ?? "") })
+        }
+        XCTAssertNoThrow(try compile("import format\nimport shapes from \"./shapes.loom\"\nstate size = 4\nText(format.bytes(size) + format.bytes(size * 2) + shapes.side(size))"))
+        XCTAssertThrowsError(try compile("import shapes from \"./shapes.loom\"\nstate size = 4\nText(shapes.side(size) + format.bytes(size))")) {
+            XCTAssertTrue("\($0)".contains("import format"), "\($0)")
+        }
+    }
+
     private let place = Location(line: 1, column: 1)
 
     private func codegenWithFlag() throws -> Codegen {

@@ -62,7 +62,7 @@ The keyframe parse memo is protected by a lock. Chart extrema and decimation use
 
 `P2Buffer` and `P3Buffer` still allocate raw storage for the world and its workers. Their Swift subscripts check the index against the current count before reading or modifying an element. The worker pools distribute independent blocks with a shared counter. Solver workers process disjoint blocks within each colour and synchronize between stages. The counters use Swift atomics on macOS 15 and later and locks on earlier systems. The solvers address bodies by index and gather SIMD values from named fields. Geometry, clipping scratch, tree traversal stacks, contact events and pair maps use checked arrays or SIMD values.
 
-`LoomGame` uses checked arrays for the A* heap, cell records, tile colliders and blocked grids. `LoomTiledImport` supplies sized byte arrays to zlib and checks both the compressed byte count consumed and the decompressed length. The renderers still write directly to mapped Metal buffers for instances, uniforms and bones. Particle instances are copied by Metal from a checked array.
+`LoomGame` uses checked arrays for the A* heap, cell records, tile colliders and blocked grids. `LoomTiledImport` supplies sized byte arrays to zlib and checks both the compressed byte count consumed and the decompressed length. It reads zstd layers with `LoomZstandard`, which uses only checked arrays and never writes more than the size the caller expects. The renderers still write directly to mapped Metal buffers for instances, uniforms and bones. Particle instances are copied by Metal from a checked array.
 
 Untrusted values reach these loops only through admission points that check or clamp them, and the structures the loops read are built only by the engine:
 
@@ -115,7 +115,7 @@ A host has inputs of its own that never reach the engine's parsers: its own JSON
 
 | Test | What it covers |
 |---|---|
-| `loomc fuzz` | Child-process fuzzing of `decoder`, `compiler`, `vm`, `runtime`, `json`, `regex`, `date`, `modelPayload`, `audioPayload`, `gltf`, `shader` and `spelling`; the input and seed of every crash or hang are saved ([security.md](security.md#fuzzing)) |
+| `loomc fuzz` | Child-process fuzzing of `decoder`, `compiler`, `vm`, `runtime`, `json`, `regex`, `date`, `modelPayload`, `audioPayload`, `gltf`, `shader`, `spelling` and `zstandard`; the input and seed of every crash or hang are saved ([security.md](security.md#fuzzing)) |
 | `FuzzTests`; `ModelWireTests`, `GLTFImportTests`, `AudioPayloadTests` | Fixed slices of the decoder, compiler, VM, runtime, JSON, regex and date targets plus saved regressions; mutation fuzzing of the model, glTF and audio decoders |
 | `VMSafetyTests` | About 230,000 random programs per run through the interpreter, the kernel tier and loop actions |
 | `AdmissionFuzzTests` | About 1.67 million physics, 2D, game and 3D boundary cases per run |

@@ -1,4 +1,5 @@
 mod lens;
+mod stretch;
 
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
@@ -656,10 +657,11 @@ fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32;
     let (across, down) = ((r - l) / picture.width() as f32, (b - t) / picture.height() as f32);
     let mut path = PathBuilder::new();
     rounded(&mut path, area, radii);
-    let Some(path) = path.finish() else { return };
-    let place = Transform::from_row(across, 0., 0., down, l, t);
+    let Some(path) = path.finish().and_then(|path| path.transform(view)) else { return };
+    let place = Transform::from_row(across, 0., 0., down, l, t).post_concat(view);
+    let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
     let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
-    map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
+    map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, Transform::identity(), mask);
 }
 
 fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<(Pixmap, [f32; 4])> {

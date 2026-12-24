@@ -264,10 +264,16 @@ final class TabGroupStretchTests: XCTestCase {
     func testTabLensSourceCoversItsSurroundingsInsideTheRoot() {
         for (x, width) in [(224.0, 896.0), (188, 960), (302, 640), (0.5, 640)] {
             let lens = CGRect(x: x, y: 161.6, width: 97, height: 72.7)
-            XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: lens, canvas: [402, 250], scale: 3), CGSize(width: width, height: 640))
+            XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: lens, stretch: [x, 161.6, 97.0 / 93, 72.7 / 70], canvas: [402, 250], scale: 3), CGSize(width: width, height: 640))
         }
         let outside = CGRect(x: 900, y: 0, width: 97, height: 72.7)
-        XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: outside, canvas: [402, 250], scale: 3), MetalGlassPress.lensSourceSize(lens: outside, scale: 3))
+        XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: outside, stretch: nil, canvas: [402, 250], scale: 3), MetalGlassPress.lensSourceSize(lens: outside, scale: 3))
+    }
+
+    func testAStretchedTabLensReadsAStretchedMargin() {
+        let wide = CGRect(x: 152.8, y: 168.9, width: 109.1, height: 58.1), tall = CGRect(x: 71, y: 156.4, width: 85.6, height: 83.3)
+        XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: wide, stretch: [152.8, 168.9, 1.178, 0.835], canvas: [402, 250], scale: 3), CGSize(width: 1088, height: 512))
+        XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: tall, stretch: [71, 156.4, 0.921, 1.19], canvas: [402, 250], scale: 3), CGSize(width: 768, height: 640))
     }
 
     func testBarGlowSpotIsWhiteAndAControlKeepsItsTint() throws {

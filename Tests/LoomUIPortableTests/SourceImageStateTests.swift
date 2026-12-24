@@ -194,4 +194,26 @@ final class SourceImageStateTests: XCTestCase {
         XCTAssertTrue(fresh.wait(for: key()))
         XCTAssertEqual(fresh.postponed?.resized, false)
     }
+
+    func testAPictureShrinksWhileItCoversTheSizeThatWaits() {
+        func shrinks(_ from: LoomSourceImageKey?, _ next: LoomSourceImageKey) -> Bool {
+            var state = State()
+            state.key = from
+            state.postponed = (next, resized: true)
+            return state.shrinks
+        }
+        func plain(_ width: CGFloat, _ height: CGFloat, name: String = "photo", options: LoomImageOptions? = nil) -> LoomSourceImageKey {
+            LoomSourceImageKey(name: name, width: width, height: height, scale: 2, options: options)
+        }
+        XCTAssertTrue(shrinks(plain(80, 80), plain(60, 60)))
+        XCTAssertTrue(shrinks(plain(80, 80), plain(40, 40)))
+        XCTAssertTrue(shrinks(plain(99, 66), plain(70, 46.5)), "rounded sides keep the shape")
+        XCTAssertFalse(shrinks(plain(80, 80), plain(39, 39)), "less than half the size")
+        XCTAssertFalse(shrinks(plain(80, 80), plain(81, 81)))
+        XCTAssertFalse(shrinks(plain(80, 80), plain(80, 60)), "another shape")
+        XCTAssertFalse(shrinks(plain(80, 80), plain(60, 60, name: "other")))
+        XCTAssertFalse(shrinks(plain(80, 80, options: LoomImageOptions()), plain(60, 60, options: LoomImageOptions())), "the source bakes corners and blur for one size")
+        XCTAssertFalse(shrinks(nil, plain(60, 60)))
+        XCTAssertFalse(State().shrinks)
+    }
 }

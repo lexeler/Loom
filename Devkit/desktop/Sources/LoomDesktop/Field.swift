@@ -93,6 +93,9 @@ final class Field {
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
+    #if os(Linux) || os(Windows)
+    var spelling = FieldSpelling()
+    #endif
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element

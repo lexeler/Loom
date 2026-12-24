@@ -406,7 +406,7 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn paste_without_text_does_not_send_a_composition_cancel() {
-        use gpui::{ClipboardItem, Image, TestAppContext, TestDispatcher};
+        use gpui::{ClipboardItem, Image, TestAppContext};
 
         thread_local! {
             static EDITS: Cell<u32> = const { Cell::new(0) };
@@ -422,17 +422,17 @@ mod tests {
         extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
 
         let _guard = super::super::media::tests::exclusive();
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         loom_host_text_input(edited, rect, index);
         loom_host_field(1, c"aにほんb".into(), false, 2, 2, 1, 4, 0., 0., 1., 16.);
         let window = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
         cx.run_until_parked();
         let paste = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
         cx.simulate_keystrokes(window.into(), paste);
-        cx.write_to_clipboard(ClipboardItem::new_image(&Image::empty()));
+        cx.update(|cx| cx.write_clipboard(gpui::ClipboardKind::Standard, ClipboardItem::new_image(&Image::empty())));
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 0);
-        cx.write_to_clipboard(ClipboardItem::new_string("日本".into()));
+        cx.update(|cx| cx.write_clipboard(gpui::ClipboardKind::Standard, ClipboardItem::new_string("日本".into())));
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
         assert_eq!(KIND.get(), Some(4));
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn a_selection_leaves_the_clipboard_alone_and_a_middle_click_pastes_it() {
         use super::super::window;
-        use gpui::{AppContext, ClipboardItem, MouseButton, MouseDownEvent, PlatformInput, TestAppContext, TestDispatcher};
+        use gpui::{AppContext, ClipboardItem, MouseButton, MouseDownEvent, PlatformInput, TestAppContext};
 
         thread_local! {
             static PASTES: RefCell<Vec<u32>> = RefCell::default();
@@ -468,17 +468,17 @@ mod tests {
         window::install_hooks(frame, mouse, scroll, key);
         loom_host_text_input(edited, rect, index);
         loom_host_field(1, c"a".into(), false, 1, 1, NONE, NONE, 0., 0., 1., 16.);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), window::screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-        cx.write_to_clipboard(ClipboardItem::new_string("copied".into()));
+        cx.update(|cx| cx.write_clipboard(gpui::ClipboardKind::Standard, ClipboardItem::new_string("copied".into())));
         for button in [MouseButton::Left, MouseButton::Middle] {
             let event = MouseDownEvent { button, position: gpui::point(px(5.), px(5.)), modifiers: Default::default(), click_count: 1, first_mouse: false };
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(event), cx)).unwrap();
         }
         assert_eq!(PASTES.take(), [4]);
-        assert_eq!(cx.update(|cx| cx.read_from_primary()).and_then(|item| item.text()).as_deref(), Some("picked"));
-        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("copied"));
+        assert_eq!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Primary)).and_then(|item| item.text()).as_deref(), Some("picked"));
+        assert_eq!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Standard)).and_then(|item| item.text()).as_deref(), Some("copied"));
         reset();
     }
 
@@ -518,16 +518,12 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn unchanged_redraws_reuse_seen_text_and_clearing_shrinks_oversized_buffers() {
-        use gpui::{AppContext, TestAppContext, TestDispatcher};
+        use gpui::{AppContext, TestAppContext};
         use std::ffi::CString;
 
         let _guard = super::super::media::tests::exclusive();
         reset();
-        let mut cx = TestAppContext::build_with_text_system(
-            TestDispatcher::new(0),
-            None,
-            gpui_platform::current_text_system(),
-        );
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
         let draft = CString::new("Draft line with UTF-8 content. ".repeat(200)).unwrap();
         assert!(draft.as_bytes().len() > MAX_IDLE_FIELD_TEXT);

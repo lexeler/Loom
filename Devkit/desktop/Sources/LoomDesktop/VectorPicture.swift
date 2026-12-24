@@ -216,3 +216,14 @@ extension Canvas {
         return loom_drawing_end(id, tint?.packed ?? 0) && paint()
     }
 }
+
+extension LoomVector {
+    func pixels(width: Int, height: Int, current: Ink) -> [UInt8]? {
+        let sides = 1...Int(PictureFrame.side)
+        guard sides ~= width, sides ~= height, size.width > 0, size.height > 0, loom_drawing_begin(UInt32(width), UInt32(height)) else { return nil }
+        let place = Affine.scale(Double(width) / Double(size.width), Double(height) / Double(size.height))
+        VectorPicture(c: content, current: current, stroke: nil, unit: place.magnitude).nodes(0, content.nodes.count, at: place)
+        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        return loom_drawing_copy(&bgra, bgra.count) ? bgra : nil
+    }
+}

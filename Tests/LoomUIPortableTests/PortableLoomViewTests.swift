@@ -26,6 +26,8 @@ final class PortableLoomViewTests: XCTestCase {
         func focusInput(_ element: Element) -> Bool { events.append("focus \(element.style.id)"); return true }
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
+        func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
+        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomPixelImage(width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, pixels: [UInt8](repeating: 0, count: Int(scale) * 4)) }
     }
 
     private static let source = """
@@ -144,6 +146,27 @@ final class PortableLoomViewTests: XCTestCase {
         LoomNativeSlots.register("test.slot") { (width: CGFloat) in LoomViewSlot(LoomHostView(frame: CGRect(x: 0, y: 0, width: width, height: 1))) }
         XCTAssertEqual(LoomNativeSlots.slot("test.slot", CGFloat(7))?.nativeHost.frame.width, 7)
         XCTAssertNil(LoomNativeSlots.slot("test.slot", "text"))
+    }
+
+    func testAnInteractionViewStaysOverItsElement() throws {
+        let view = try XCTUnwrap(view.interactionView(id: "field"))
+        XCTAssertEqual(view.frame, CGRect(x: 0, y: 20, width: 100, height: 20))
+        XCTAssertIdentical(self.view.interactionView(id: "field"), view)
+        XCTAssertIdentical(hit(5, 25), self.view)
+        XCTAssertNil(self.view.interactionView(id: "missing"))
+        view.removeFromSuperview()
+        XCTAssertNotIdentical(self.view.interactionView(id: "field"), view)
+    }
+
+    func testAForwardedWheelAndAPictureComeFromTheSurface() {
+        let event = InputEventStub()
+        event.locationInWindow = CGPoint(x: 15, y: 35)
+        view.scrollWheel(with: event)
+        XCTAssertEqual(surface.events, ["scroll 5 25"])
+        XCTAssertEqual(view.snapshotImage(scale: 2)?.width, 2)
+        XCTAssertFalse(view.isAccessibilityHidden)
+        view.hideFromAccessibility()
+        XCTAssertTrue(view.isAccessibilityHidden)
     }
 
     func testPlaybackAndTheCaptureHintReachTheSurface() {

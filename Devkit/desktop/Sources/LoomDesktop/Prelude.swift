@@ -58,20 +58,40 @@ struct Prelude {
         nativeControls = declarations != nil ? [.textField] : []
     }
 
+    private static func decode<T: Decodable>(_ data: Data, _ make: (Value) throws -> T) throws -> T {
+        let value = LoomJSON.decodeUTF8(data, maxBytes: data.count, maxNodes: 2_000_000, maxDepth: 48, strict: true)
+        if let made = value.flatMap({ try? make($0) }) { return made }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
     private struct Contracts: Decodable {
         struct Link: Decodable {
             let base, variant, component: String?
             let map: [String: String]?
             let content: Bool?
             let parameters: [String]?
+
+            init(_ value: Value) throws {
+                let fields = try Fields(value)
+                base = try fields.text("base")
+                variant = try fields.text("variant")
+                component = try fields.text("component")
+                map = try fields["map"].map { try Fields($0).record.reduce(into: [:]) { $0[$1.key] = try Fields.text($1.value) } }
+                content = try fields["content"].map { if case let .bool(flag) = $0 { flag } else { throw Fields.Mismatch() } }
+                parameters = try fields.texts("parameters")
+            }
         }
 
         let contracts: [String: Link]
+
+        init(_ value: Value) throws {
+            contracts = try Fields(Fields(value)["contracts"]).record.reduce(into: [:]) { $0[$1.key] = try Link($1.value) }
+        }
     }
 
     private static func forwarding(_ file: Data?) throws -> String {
         guard let file else { return "" }
-        let links = try JSONDecoder().decode(Contracts.self, from: file).contracts
+        let links = try decode(file, Contracts.init).contracts
         func component(_ name: String) -> String { links[name]?.component ?? name }
         return links.sorted { $0.key < $1.key }.compactMap { name, link -> String? in
             guard let base = link.base, let parameters = link.parameters else { return nil }
@@ -111,11 +131,31 @@ struct Prelude {
             let parameters, parameterTypes: [String]?
             let optional: Int?
             let returnType: String?
+
+            init(_ value: Value) throws {
+                let fields = try Fields(value)
+                name = try Fields.text(fields["name"])
+                summary = try Fields.text(fields["summary"])
+                kind = try Fields.text(fields["kind"])
+                access = try Fields.text(fields["access"])
+                parameters = try fields.texts("parameters")
+                parameterTypes = try fields.texts("parameterTypes")
+                optional = try fields["optional"].map { if case let .int(count) = $0 { count } else { throw Fields.Mismatch() } }
+                returnType = try fields.text("returnType")
+            }
         }
 
         let name, summary: String
         let scope: String?
         let functions: [Function]
+
+        init(_ value: Value) throws {
+            let fields = try Fields(value)
+            name = try Fields.text(fields["name"])
+            summary = try Fields.text(fields["summary"])
+            scope = try fields.text("scope")
+            functions = try Fields.list(fields["functions"]).map(Function.init)
+        }
     }
 
     private static func registry(_ file: Data?) throws -> LoomLibraries {
@@ -123,7 +163,7 @@ struct Prelude {
         let kinds: [String: LoomFunction.Kind] = ["action": .action, "async": .async, "pure": .pure, "source": .source]
         let declared = LoomLibraries()
         for library in LoomLibraries.standard.libraries.values { declared.declare(library) }
-        for entry in try JSONDecoder().decode([Declaration].self, from: file) where entry.scope != "host" {
+        for entry in try decode(file, { try Fields.list($0).map(Declaration.init) }) where entry.scope != "host" {
             let prefix = entry.name + "."
             declared.declare(LoomLibrary(name: entry.name, summary: entry.summary, functions: try entry.functions.map { f in
                 guard let kind = kinds[f.kind], let access = LoomAccess.allCases.first(where: { $0.name == f.access }) else { throw Failure("bad declaration \(f.name)") }
@@ -156,6 +196,33 @@ struct Prelude {
     }
 }
 
+private struct Fields {
+    struct Mismatch: Error {}
+
+    let record: LoomRecord
+
+    init(_ value: Value?) throws {
+        guard case let .record(record)? = value else { throw Mismatch() }
+        self.record = record
+    }
+
+    subscript(key: String) -> Value? { record[key].flatMap { $0.isNull ? nil : $0 } }
+
+    func text(_ key: String) throws -> String? { try self[key].map(Self.text) }
+
+    func texts(_ key: String) throws -> [String]? { try self[key].map { try Self.list($0).map(Self.text) } }
+
+    static func text(_ value: Value?) throws -> String {
+        guard case let .string(text)? = value else { throw Mismatch() }
+        return text
+    }
+
+    static func list(_ value: Value?) throws -> [Value] {
+        guard case let .list(items)? = value else { throw Mismatch() }
+        return items
+    }
+}
+
 final class Environment: LoomEnvironment {
     var strings: [String: String] = [:]
     var fallback: LoomEnvironment?
@@ -170,31 +237,35 @@ final class Environment: LoomEnvironment {
     }
 
     static func parse(_ text: String) throws -> [String: String] {
+        let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\"), separator = "\" = \"".utf8, bytes = Array(text.utf8)
         var result: [String: String] = [:]
-        for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
-            let body = line.trimmingCharacters(in: .whitespaces)
-            guard body.hasPrefix("\"") else { continue }
+        for var line in bytes.split(separator: UInt8(ascii: "\n")) {
+            if line.last == UInt8(ascii: "\r"), line.endIndex < bytes.endIndex { line.removeLast() }
+            let body = line.first == quote && line.last == UInt8(ascii: ";") ? line
+                : ArraySlice(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespaces).utf8)
+            guard body.first == quote else { continue }
             let record = body.dropFirst().dropLast(2)
-            guard body.hasSuffix("\";"), let pair = record.range(of: "\" = \"") else { throw Failure("bad string line: \(line)") }
-            func clean(_ s: Substring) -> String {
-                var scalars = s.unicodeScalars.makeIterator()
-                var decoded = String.UnicodeScalarView()
-                while let scalar = scalars.next() {
-                    guard scalar == "\\", let following = scalars.next() else {
-                        decoded.append(scalar)
+            guard body.suffix(2).elementsEqual("\";".utf8), let end = record.indices.first(where: { record[$0...].starts(with: separator) }) else {
+                throw Failure("bad string line: \(String(decoding: line, as: UTF8.self))")
+            }
+            func clean(_ bytes: ArraySlice<UInt8>) -> String {
+                guard bytes.contains(backslash) else { return String(decoding: bytes, as: UTF8.self) }
+                var rest = bytes.makeIterator()
+                var decoded: [UInt8] = []
+                while let byte = rest.next() {
+                    guard byte == backslash, let following = rest.next() else {
+                        decoded.append(byte)
                         continue
                     }
                     switch following {
-                    case "n": decoded.append("\n")
-                    case "\\", "\"": decoded.append(following)
-                    default:
-                        decoded.append(scalar)
-                        decoded.append(following)
+                    case UInt8(ascii: "n"): decoded.append(UInt8(ascii: "\n"))
+                    case backslash, quote: decoded.append(following)
+                    default: decoded += [byte, following]
                     }
                 }
-                return String(decoded)
+                return String(decoding: decoded, as: UTF8.self)
             }
-            result[clean(record[..<pair.lowerBound])] = clean(record[pair.upperBound...])
+            result[clean(record[..<end])] = clean(record[(end + separator.count)...])
         }
         return result
     }

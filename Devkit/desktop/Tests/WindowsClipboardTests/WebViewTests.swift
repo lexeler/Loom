@@ -1,0 +1,215 @@
+#if os(Windows) && LOOM_PLATFORM_SERVICES
+import CLoomHost
+import Foundation
+import PlatformServices
+import PlatformWindows
+import WinSDK
+import XCTest
+@testable import WindowsClipboard
+
+final class WebViewTests: XCTestCase {
+    private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-web-\(Foundation.UUID().uuidString)")
+    private static let pages = [
+        "one": "<title>One</title><a id=link href=two>a</a><script>webkit.messageHandlers.app.postMessage({event: 'ready', raw: typeof chrome.webview, count: 1})</script>",
+        "two": "<title>Two</title>two words",
+        "frame": "<title>Frame</title><iframe src=one></iframe>",
+        "box": "<title>Box</title><script>webkit.messageHandlers.app.postMessage({event: 'boxed'})</script>",
+        "ask": "<title>Ask</title><script>webkit.messageHandlers.app.postMessage({event: String(confirm('Sure?')) + typeof prompt('Name')})</script>",
+    ]
+
+    override class func tearDown() {
+        super.tearDown()
+        let end = Date(timeIntervalSinceNow: 10)
+        while FileManager.default.fileExists(atPath: folder.path), Date() < end {
+            try? FileManager.default.removeItem(at: folder)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+    }
+
+    private final class Browser {
+        var view: PlatformWebView!
+        var log: [String] = [], messages: [PlatformWebMessage] = []
+        var allows: (URL?) -> Bool = { _ in true }
+
+        init(store: PlatformWebStore = .ephemeral, folder: URL = WebViewTests.folder, _ change: (PlatformWebViewSetup) -> Void = { _ in }) {
+            let setup = PlatformWebViewSetup(messageName: "app", store: store)
+            setup.loaders = ["site": { url, reply in
+                let name = url.lastPathComponent, page = WebViewTests.pages[name]
+                var headers = ["Content-Type": "text/html"]
+                if name == "box" { headers["Content-Security-Policy"] = "sandbox allow-scripts" }
+                reply(.success(PlatformWebResponse(status: page == nil ? 404 : 200, headers: headers, body: Data((page ?? "none").utf8))))
+                return nil
+            }]
+            change(setup)
+            view = WindowsWebViews(host: HostWebViews(folder: folder)).makeView(setup) { [unowned self] in receive($0) }
+        }
+
+        private func receive(_ event: PlatformWebEvent) {
+            switch event {
+            case let .decide(request, reply): log.append("decide \(request.url?.lastPathComponent ?? "")\(request.isLink ? " link" : "")"); reply(allows(request.url))
+            case .started: log.append("started")
+            case .committed: log.append("committed")
+            case .finished: log.append("finished")
+            case let .failed(error, isCommitted): log.append("failed \(error) \(isCommitted)")
+            case let .address(url): log.append("address \(url.lastPathComponent)\(url.fragment.map { "#" + $0 } ?? "")")
+            case let .title(title): if !title.isEmpty { log.append("title \(title)") }
+            case let .message(message): messages.append(message)
+            case let .newWindow(url): log.append("window \(url.lastPathComponent)")
+            case let .confirm(text, reply): log.append("confirm \(text)"); reply(true)
+            default: break
+            }
+        }
+
+        func load(_ page: String) { _ = view.load(PlatformWebRequest(URL(string: "site://pages/\(page)")!)) }
+
+        func wait(_ what: String = "finished", seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+            let end = Date(timeIntervalSinceNow: seconds)
+            while !log.contains(what), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            XCTAssertTrue(log.contains(what), "\(what) in \(log)", file: file, line: line)
+        }
+
+        func click(_ id: String) {
+            loom_web_call(HostWebViews.lastPage?.id ?? 0, 0, "Runtime.evaluate", #"{"userGesture": true, "expression": "document.getElementById('\#(id)').click()"}"#)
+        }
+
+        func ask(_ function: String, isolated: Bool = false) -> Any? {
+            var answer: Result<Any?, PlatformWebScriptError>?
+            view.call(function, arguments: [:], isolated: isolated) { answer = $0 }
+            let end = Date(timeIntervalSinceNow: 20)
+            while answer == nil, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            return (try? answer?.get()) ?? nil
+        }
+
+        func take() -> [String] { defer { log = [] }; return log }
+    }
+
+    override func setUpWithError() throws { try XCTSkipUnless(HostWebViews.isAvailable, "WebView2 isn't installed") }
+
+    func testAPageLoadsInTheOrderOfTheContractAndSendsAMessage() {
+        let browser = Browser()
+        defer { browser.view.close() }
+        browser.load("one")
+        browser.wait()
+        XCTAssertEqual(browser.take().filter { !$0.hasPrefix("title") }, ["address one", "decide one", "started", "committed", "finished"])
+        XCTAssertEqual(browser.messages, [PlatformWebMessage(body: ["event": "ready", "raw": "undefined"], isMainFrame: true, origin: PlatformWebOrigin(scheme: "site", host: "pages", port: nil))])
+        XCTAssertEqual(browser.ask("return 2 + 3") as? Int, 5)
+        XCTAssertEqual(browser.ask("return typeof webkit", isolated: true) as? String, "undefined")
+    }
+
+    func testALinkAFragmentAndTheHistory() {
+        let browser = Browser()
+        defer { browser.view.close() }
+        browser.load("one")
+        browser.wait()
+        _ = browser.take()
+        browser.click("link")
+        browser.wait()
+        XCTAssertEqual(browser.take().filter { !$0.hasPrefix("title") }, ["decide two link", "address two", "started", "committed", "finished"])
+        browser.view.run("location.hash = 'part'", completion: nil)
+        browser.wait("address two#part")
+        XCTAssertEqual(browser.take(), ["address two#part"])
+        _ = browser.ask("return 1")
+        XCTAssertEqual(browser.view.history.back.count, 2)
+        browser.view.go(to: browser.view.history.back[0])
+        browser.wait()
+        XCTAssertEqual(browser.view.url?.lastPathComponent, "one")
+    }
+
+    func testARefusedLinkStaysOnThePage() {
+        let browser = Browser()
+        defer { browser.view.close() }
+        browser.load("one")
+        browser.wait()
+        _ = browser.take()
+        browser.allows = { _ in false }
+        browser.click("link")
+        browser.wait("decide two link")
+        XCTAssertEqual(browser.ask("return document.title") as? String, "One")
+        XCTAssertEqual(browser.take(), ["decide two link"])
+        XCTAssertEqual(browser.view.url?.lastPathComponent, "one")
+    }
+
+    func testAFrameAndASandboxedPageHaveNoOrigin() {
+        let browser = Browser()
+        defer { browser.view.close() }
+        browser.load("frame")
+        browser.wait()
+        XCTAssertEqual(browser.messages, [PlatformWebMessage(body: ["event": "ready", "raw": "undefined"], isMainFrame: false, origin: nil)])
+        _ = browser.take()
+        browser.messages = []
+        browser.load("box")
+        browser.wait()
+        XCTAssertEqual(browser.messages, [PlatformWebMessage(body: ["event": "boxed"], isMainFrame: true, origin: nil)])
+    }
+
+    func testDialogsAreAnswered() {
+        let browser = Browser()
+        defer { browser.view.close() }
+        browser.load("ask")
+        browser.wait()
+        XCTAssertTrue(browser.log.contains("confirm Sure?"))
+        XCTAssertEqual(browser.messages.first?.fields, ["event": "trueobject"])
+    }
+
+    func testStoresAreSeparateAndAPrivateOneKeepsNothing() {
+        let id = Foundation.UUID()
+        func value(_ store: PlatformWebStore, writes: Bool) -> String? {
+            let browser = Browser(store: store)
+            defer { browser.view.close() }
+            browser.load("two")
+            browser.wait()
+            if writes { _ = browser.ask("localStorage.setItem('key', 'kept')") }
+            return browser.ask("return String(localStorage.getItem('key'))") as? String
+        }
+        XCTAssertEqual(value(.profile(id), writes: true), "kept")
+        XCTAssertEqual(value(.profile(id), writes: false), "kept")
+        XCTAssertEqual(value(.profile(Foundation.UUID()), writes: false), "null")
+        XCTAssertEqual(value(.ephemeral, writes: true), "kept")
+        XCTAssertEqual(value(.ephemeral, writes: false), "null")
+    }
+
+    func testThePageFollowsItsPlaceInTheWindow() throws {
+        let name = Array("STATIC".utf16) + [0]
+        let window = try XCTUnwrap(CreateWindowExW(0, name, nil, DWORD(WS_OVERLAPPEDWINDOW), 0, 0, 400, 300, nil, nil, nil, nil))
+        defer { DestroyWindow(window) }
+        let browser = Browser()
+        browser.load("two")
+        browser.wait()
+        XCTAssertNil(GetWindow(window, UINT(GW_CHILD)))
+        let page = try XCTUnwrap(HostWebViews.lastPage)
+        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+        let pane = try XCTUnwrap(GetWindow(window, UINT(GW_CHILD)))
+        var rect = RECT()
+        GetClientRect(pane, &rect)
+        XCTAssertEqual([rect.right, rect.bottom], [200, 80])
+        XCTAssertEqual(try XCTUnwrap(browser.ask("return innerWidth * devicePixelRatio") as? Double), 200, accuracy: 2)
+        browser.view.close()
+        XCTAssertNil(GetWindow(window, UINT(GW_CHILD)))
+    }
+
+    func testAnEngineThatCantStartFailsEveryLoad() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("loom-web-\(Foundation.UUID().uuidString)")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let browser = Browser(folder: file)
+        defer { browser.view.close() }
+        for page in ["one", "two"] {
+            browser.load(page)
+            browser.wait("failed other false")
+            XCTAssertFalse(browser.take().contains("started"))
+        }
+    }
+
+    func testClosingAtAnyTimeIsQuiet() {
+        for delay in [0, 0.02, 0.1, 0.4] {
+            let browser = Browser()
+            browser.load("one")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: delay))
+            browser.view.close()
+            _ = browser.take()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            XCTAssertEqual(browser.log, [])
+        }
+    }
+}
+#endif

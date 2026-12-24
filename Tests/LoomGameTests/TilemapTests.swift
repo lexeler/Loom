@@ -705,6 +705,21 @@ final class TilemapTests: XCTestCase {
         assertRejects(badHeader, containing: "zlib header")
     }
 
+    func testTiledZstd() throws {
+        let gids: [UInt32] = (0..<24).map { UInt32(($0 * 3) % 8) | ($0 == 2 ? LoomTilemap.flipHorizontal : 0) }
+        let layer = "KLUv/QRYVQEA+AAAAAADAAAABgAAgAEAAAAEAAAABwAAAAIAAAAFAAADAAFHhnJADDgBJJt0tA=="
+        let twentyCells = "KLUv/QRYTQEA+AAAAAADAAAABgAAgAEAAAAEAAAABwAAAAIAAAAFAAADAAGRoRwQA07GH2J6"
+        func map(_ data: String) throws -> [String: Any] {
+            try sampleWithGround { $0["encoding"] = "base64"; $0["compression"] = "zstd"; $0["data"] = data }
+        }
+        XCTAssertEqual(try parseObject(try map(layer)).layers[0].gids, gids)
+        var damaged = try XCTUnwrap(Data(base64Encoded: layer))
+        damaged[20] ^= 1
+        for data in [twentyCells, damaged.base64EncodedString(), damaged.prefix(30).base64EncodedString(), "AAAA", ""] {
+            assertRejects(try map(data), containing: "invalid zstd tile layer or incorrect size, expected 96 bytes")
+        }
+    }
+
     func testTiledRejections() throws {
         var object = try sampleObject()
         var tilesets = try XCTUnwrap(object["tilesets"] as? [[String: Any]])
@@ -721,7 +736,6 @@ final class TilemapTests: XCTestCase {
         assertRejects(object, containing: "isometric")
 
         assertRejects(try sampleWithGround { $0["encoding"] = "base64"; $0["compression"] = "gzip"; $0["data"] = "AAAA" }, containing: "gzip")
-        assertRejects(try sampleWithGround { $0["encoding"] = "base64"; $0["compression"] = "zstd"; $0["data"] = "AAAA" }, containing: "zstd")
         assertRejects(try sampleWithGround { $0["data"] = [1, 2, 3] }, containing: "expected 24")
         assertRejects(try sampleWithGround { $0["encoding"] = "base64"; $0["data"] = "AAAA" }, containing: "expected 96")
         assertRejects(try sampleWithGround { $0["data"] = Array(repeating: "1", count: 24) }, containing: "invalid gid")

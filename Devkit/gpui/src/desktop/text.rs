@@ -335,6 +335,32 @@ impl<'a> Shaper<'a> {
         self.paragraph(index).is_some_and(|p| p.level.is_rtl())
     }
 
+    fn bidi(&self, order: &ReadingOrder, level: Level, range: Range<usize>) -> ParagraphBidiInfo<'_> {
+        ParagraphBidiInfo {
+            text: &self.text[range.clone()],
+            original_classes: order.classes[range.clone()].to_vec(),
+            levels: order.levels[range].to_vec(),
+            paragraph_level: level,
+            is_pure_ltr: false,
+        }
+    }
+
+    fn levels(&self, range: &Range<usize>) -> Vec<Level> {
+        if let Some(paragraph) = self.paragraph(range.start).filter(|p| p.range.end < range.end) {
+            let line = clean_line(&self.text[range.clone()]).replace('\u{85}', "  ").replace('\u{2029}', "   ");
+            let bidi = BidiInfo::new(&line, Some(paragraph.level));
+            return bidi.paragraphs.iter().flat_map(|p| bidi.reordered_levels(p, p.range.clone())[p.range.clone()].to_vec()).collect();
+        }
+        let mut levels = Vec::with_capacity(range.len());
+        while let Some(order) = &self.order && let start = range.start + levels.len() && start < range.end {
+            let Some(paragraph) = self.paragraph(start) else { break };
+            let line = self.bidi(order, paragraph.level, start..range.end.min(paragraph.range.end));
+            levels.extend(line.reordered_levels(0..line.text.len()));
+        }
+        levels.resize(range.len(), Level::ltr());
+        levels
+    }
+
     fn visual_runs(&self, range: &Range<usize>) -> Vec<(Range<usize>, bool)> {
         let Some(order) = &self.order else { return vec![(range.clone(), false)] };
         let mut runs = Vec::new();
@@ -346,13 +372,7 @@ impl<'a> Shaper<'a> {
             if paragraph.level.is_ltr() && levels.iter().all(|level| level.is_ltr()) {
                 runs.push((start..end, false));
             } else {
-                let line = ParagraphBidiInfo {
-                    text: &self.text[start..end],
-                    original_classes: order.classes[start..end].to_vec(),
-                    levels: levels.to_vec(),
-                    paragraph_level: paragraph.level,
-                    is_pure_ltr: false,
-                };
+                let line = self.bidi(order, paragraph.level, start..end);
                 let (resolved, visual) = line.visual_runs(0..line.text.len());
                 runs.extend(visual.into_iter().map(|r| (start + r.start..start + r.end, resolved[r.start].is_rtl())));
             }
@@ -394,7 +414,8 @@ impl<'a> Shaper<'a> {
     }
 
     fn shape(&self, range: Range<usize>) -> Line {
-        self.shape_after(0., range)
+        let (width, segments) = self.shape_raw(range.clone());
+        Line::new(Row { range, cut: None }, width, segments)
     }
 
     fn stop_tabs(&self, before: f32, segments: &mut [Segment]) {
@@ -427,18 +448,18 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    fn shape_after(&self, before: f32, range: Range<usize>) -> Line {
+    fn shape_raw(&self, range: Range<usize>) -> (f32, Vec<Segment>) {
         if self.order.is_none() {
-            let mut pieces = self.pieces(range.clone(), false);
+            let mut pieces = self.pieces(range, false);
             if self.has_tabs {
-                self.stop_tabs(before, &mut pieces);
+                self.stop_tabs(0., &mut pieces);
             }
             let mut x = 0.;
             for piece in &mut pieces {
                 piece.x = x;
                 x += piece.width;
             }
-            return Line::new(Row { range, cut: None }, x, pieces);
+            return (x, pieces);
         }
         let mut segments = Vec::<Segment>::new();
         for (run, rtl) in self.visual_runs(&range) {
@@ -449,7 +470,7 @@ impl<'a> Shaper<'a> {
             segments.append(&mut pieces);
         }
         if self.has_tabs {
-            self.stop_tabs(before, &mut segments);
+            self.stop_tabs(0., &mut segments);
         }
         let mut x = 0.;
         for segment in &mut segments {
@@ -457,7 +478,7 @@ impl<'a> Shaper<'a> {
             x += segment.width;
         }
         segments.sort_by_key(|s| s.start);
-        Line::new(Row { range, cut: None }, x, segments)
+        (x, segments)
     }
 
     fn pieces(&self, range: Range<usize>, rtl: bool) -> Vec<Segment> {
@@ -635,46 +656,101 @@ impl<'a> Shaper<'a> {
         range.start..range.start + self.text[range].trim_end().len()
     }
 
+    fn trimmed_width(&self, row: &Range<usize>, ink: &Range<usize>, rtl: bool, segments: &[Segment]) -> Option<f32> {
+        if ink.is_empty() {
+            let crossing = self.spans.get(self.spans.partition_point(|s| s.range.end <= ink.start));
+            let attached = crossing.is_some_and(|s| s.style.attachment.is_some() && s.range.start < ink.start);
+            return (!attached).then_some(0.);
+        }
+        if rtl {
+            return None;
+        }
+        if self.order.is_some() && self.paragraph(row.start).is_none_or(|p| p.range.end < row.end) {
+            return None;
+        }
+        trimmed_ltr_width(segments, ink.end)
+    }
+
     fn line(&self, row: &Row, base: &Style) -> Line {
         let rtl = self.opens_right_to_left(row.range.start);
         let Some(cut) = row.cut.clone() else {
-            let mut line = self.shape(row.range.clone());
+            let (raw_width, mut segments) = self.shape_raw(row.range.clone());
             let ink = self.trimmed(row.range.clone());
             if ink != row.range {
-                let end = ink.end;
-                let width = if self.has_tabs {
+                if self.has_tabs {
+                    let mut line = Line::new(row.clone(), raw_width, segments);
+                    let end = ink.end;
                     let edge = line.x(end);
-                    if rtl { line.width - edge } else { edge }
-                } else {
-                    self.shape(ink).width
-                };
-                if rtl && self.has_tabs {
-                    let hung = self.text[end..row.range.end].rfind('\t').map_or(end, |tab| end + tab + 1);
-                    line.shift(-line.x(hung));
-                } else if rtl {
-                    line.shift(width - line.width);
+                    let width = if rtl { line.width - edge } else { edge };
+                    if rtl {
+                        let hung = self.text[end..row.range.end].rfind('\t').map_or(end, |tab| end + tab + 1);
+                        let dx = -line.x(hung);
+                        shift_segments(&mut line.segments, dx);
+                    }
+                    return Line::new(line.row, width, line.segments);
                 }
-                return Line::new(line.row, width, line.segments);
+                let width = self.trimmed_width(&row.range, &ink, rtl, &segments).unwrap_or_else(|| self.shape_raw(ink).0);
+                if rtl {
+                    shift_segments(&mut segments, width - raw_width);
+                }
+                return Line::new(row.clone(), width, segments);
             }
-            return line;
+            return Line::new(row.clone(), raw_width, segments);
         };
-        let mut head = self.shape(row.range.start..cut.start);
-        let mut dots = self.segment(ELLIPSIS, cut.start, rtl, vec![(ELLIPSIS.len(), base.clone())]);
-        dots.len = 0;
         let shown = self.trimmed(cut.end..row.range.end);
-        let before = if self.text[shown.clone()].contains('\t') { self.shape(row.range.start..cut.end).width } else { 0. };
-        let mut tail = self.shape_after(before, shown);
-        if rtl {
-            dots.x = tail.width;
-            head.shift(tail.width + dots.width);
-        } else {
-            dots.x = head.width;
-            tail.shift(head.width + dots.width);
+        let word = shown.end - self.text[shown.clone()].trim_start().len();
+        let mut known = self.levels(&row.range);
+        let from = |index: usize| index - row.range.start;
+        let is_middle = !shown.is_empty() && cut.start > row.range.start;
+        let is_beside_tail = is_middle && known[from(word)].is_ltr();
+        if is_beside_tail {
+            let level = known[from(word)];
+            known[from(shown.start)..from(word)].fill(level);
+            let end = row.range.start + self.text[row.range.start..cut.start].trim_end().len();
+            if rtl && end > row.range.start && known[from(end - 1)] == level {
+                known[from(end)..from(cut.start)].fill(level);
+            }
         }
-        let width = head.width + dots.width + tail.width;
-        let mut segments = head.segments;
+        let level = |index: usize| known.get(index - row.range.start).copied().unwrap_or(if rtl { Level::rtl() } else { Level::ltr() });
+        let pieces = |range: Range<usize>, before: f32| {
+            let (mut segments, mut start) = (vec![], range.start);
+            while start < range.end {
+                let end = (start..range.end).find(|&index| level(index) != level(start)).unwrap_or(range.end);
+                segments.append(&mut self.pieces(start..end, level(start).is_rtl()));
+                start = end;
+            }
+            if self.has_tabs {
+                self.stop_tabs(before, &mut segments);
+            }
+            segments
+        };
+        let before = if self.text[shown.clone()].contains('\t') { self.shape_raw(row.range.start..cut.end).0 } else { 0. };
+        let mut segments = pieces(row.range.start..cut.start, 0.);
+        let hidden = self.trimmed(cut.clone());
+        let beside = level(if is_beside_tail {
+            word
+        } else if is_middle && rtl && level(cut.start - 1).number() == 2 {
+            cut.start - 1
+        } else if hidden.is_empty() {
+            cut.start.max(row.range.start + 1) - 1
+        } else if shown.is_empty() {
+            hidden.end - self.text[hidden.clone()].trim_start().len()
+        } else {
+            hidden.end - 1
+        });
+        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), base.clone())]);
+        dots.len = 0;
+        let mut levels: Vec<Level> = segments.iter().map(|s| level(s.start)).collect();
         segments.push(dots);
-        segments.append(&mut tail.segments);
+        levels.push(beside);
+        let tail = pieces(shown, before);
+        levels.extend(tail.iter().map(|s| level(s.start)));
+        segments.extend(tail);
+        let mut width = 0.;
+        for index in BidiInfo::reorder_visual(&levels) {
+            segments[index].x = width;
+            width += segments[index].width;
+        }
         Line::new(row.clone(), width, segments)
     }
 
@@ -909,6 +985,32 @@ fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<
     changes.iter().map(|(end, _)| *end).filter(|end| starts.binary_search(end).is_err()).collect()
 }
 
+fn shift_segments(segments: &mut [Segment], x: f32) {
+    segments.iter_mut().for_each(|s| s.x += x);
+}
+
+fn trimmed_ltr_width(segments: &[Segment], ink_end: usize) -> Option<f32> {
+    let mut prev = None::<(usize, f32)>;
+    for s in segments {
+        if s.rtl {
+            return None;
+        }
+        if let Some((end, x)) = prev && (s.start != end || s.x < x) {
+            return None;
+        }
+        prev = Some((s.start + s.len, s.x));
+    }
+    for s in segments {
+        if ink_end <= s.start + s.len {
+            if s.layout.is_none() && ink_end > s.start {
+                return None;
+            }
+            return Some(s.x + s.offset(ink_end.saturating_sub(s.start)));
+        }
+    }
+    None
+}
+
 impl Line {
     fn new(row: Row, width: f32, segments: Vec<Segment>) -> Self {
         let (mut left, mut right) = (0.0_f32, width.max(0.0));
@@ -989,10 +1091,6 @@ impl Line {
         }
         advances.sort_by_key(|(i, _)| *i);
         advances
-    }
-
-    fn shift(&mut self, x: f32) {
-        self.segments.iter_mut().for_each(|s| s.x += x);
     }
 
     fn x(&self, index: usize) -> f32 {
@@ -1930,10 +2028,10 @@ pub fn loom_text_extent_edge(id: u32, line: u32, from: u32, to: u32, index: u32,
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestDispatcher};
+    use gpui::TestAppContext;
 
     fn system() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
 
@@ -2156,6 +2254,41 @@ pub mod tests {
         let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
         assert!(dots.x == 0. && line.segments[0].x >= dots.width);
         assert_eq!(line.x(text.len()), 0.);
+    }
+
+    #[test]
+    fn the_ellipsis_stays_beside_the_words_it_shortens() {
+        let system = system();
+        let visible = |text: &str, cut: Range<usize>| {
+            let spans = sized(text, &[(text.len(), 13.)]);
+            let line = Shaper::new(&system, text, &spans).line(&Row { range: 0..text.len(), cut: Some(cut) }, &style(13., 0.));
+            let mut segments: Vec<_> = line.segments.iter().collect();
+            segments.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let mut end = 0.;
+            for segment in &segments {
+                assert!((segment.x - end).abs() < 0.01, "{text}");
+                end = segment.x + segment.width;
+            }
+            assert!((line.width - end).abs() < 0.01, "{text}");
+            segments.iter().map(|s| s.text.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(visible("אבגדה long title", 15..21), "long|…|אבגדה");
+        assert_eq!(visible("long אבגדה וזחט", 9..24), "long|…|אב");
+        assert_eq!(visible("אבגדה 12345", 13..16), "12|…|אבגדה");
+        assert_eq!(visible("אבגדה long", 11..15), "…|אבגדה");
+        assert_eq!(visible("אבגדה long", 0..13), "…|ng");
+        assert_eq!(visible("long אבגדה", 2..11), "lo|דה|…");
+        assert_eq!(visible("אבגדה 12345 90", 0..17), "…|90");
+        assert_eq!(visible("אבגדה 12345 90", 16..19), "12345|…|אבגדה");
+        assert_eq!(visible("price אבגדה 12-34", 5..17), "price|…|12-34");
+        assert_eq!(visible("price אבגדה 12-34", 0..17), "12-34|…");
+        assert_eq!(visible("אבגדה\nlong text here", 4..23), "…|re|אב");
+        assert_eq!(visible("abcdef 123 אבג", 3..11), "abc|…|אבג");
+        assert_eq!(visible("one two", 3..7), "one|…");
+        assert_eq!(visible("Total שלום 250", 4..14), "Tota|…|250");
+        assert_eq!(visible("12 קבצים 34", 3..13), "12|…|34");
+        assert_eq!(visible("הזמנה 20245678 בדרך", 14..22), "דרך|202|…|הזמנה");
+        assert_eq!(visible("abc אבג\u{2029}דהו xyz", 0..3).replace('\u{2029}', "\n"), visible("abc אבג\nדהו xyz", 0..3));
     }
 
     #[test]
@@ -2931,7 +3064,7 @@ pub mod tests {
     }
 
     pub fn bundled() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.update(super::super::window::load_fonts);
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
@@ -3209,12 +3342,198 @@ pub mod tests {
         assert!(block(current).is_some());
         loom_text_free(current);
     }
+
+    #[test]
+    fn trimmed_line_matches_reshaped_width_without_reshaping() {
+        let system = bundled();
+        system.add_fonts(vec![include_bytes!("../../fonts/IBMPlexSans-Regular.ttf").as_slice().into()]).unwrap();
+        let make_style = |family: &str, size: f32, weight: f32, gap: f32, kern: f32| {
+            let mut f = font(SharedString::from(family.to_owned()));
+            f.weight = FontWeight(weight);
+            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None }
+        };
+        let reference = |shaper: &Shaper<'_>, row: &Row| {
+            let rtl = shaper.opens_right_to_left(row.range.start);
+            let mut line = shaper.shape(row.range.clone());
+            let ink = shaper.trimmed(row.range.clone());
+            if ink != row.range {
+                let width = shaper.shape(ink).width;
+                if rtl {
+                    shift_segments(&mut line.segments, width - line.width);
+                }
+                return Line::new(line.row, width, line.segments);
+            }
+            line
+        };
+        let check = |name: &str, text: &str, spans: &[Span], rows: &[Row]| {
+            let base = spans[0].style.clone();
+            let shaper = Shaper::new(&system, text, spans);
+            for row in rows {
+                let got = shaper.line(row, &base);
+                let exp = reference(&shaper, row);
+                assert!((got.width - exp.width).abs() < 1e-4, "{name}: width {} vs {}", got.width, exp.width);
+                assert_eq!(got.row, exp.row, "{name}: row");
+                assert_eq!(got.segments.len(), exp.segments.len(), "{name}: segments");
+                for (a, b) in got.segments.iter().zip(&exp.segments) {
+                    assert_eq!((a.start, a.len, a.x, a.width), (b.start, b.len, b.x, b.width), "{name}: seg");
+                }
+                assert_eq!(
+                    (got.reach_left, got.reach_top, got.reach_right, got.reach_bottom),
+                    (exp.reach_left, exp.reach_top, exp.reach_right, exp.reach_bottom),
+                    "{name}: reach"
+                );
+                for (byte, _) in text[row.range.clone()].char_indices() {
+                    let i = row.range.start + byte;
+                    assert!((got.x(i) - exp.x(i)).abs() < 1e-4, "{name}: x({i})");
+                }
+                assert!((got.x(row.range.end) - exp.x(row.range.end)).abs() < 1e-4, "{name}: x(end)");
+            }
+        };
+        for fam in [".SystemUIFont", "IBM Plex Sans"] {
+            for kern in [0., 1.5] {
+                let st = make_style(fam, 14., 400., 0., kern);
+                for text in [
+                    "Hello world ",
+                    "Multiple spaces   ",
+                    "Tab end\t",
+                    "Carriage\r\n",
+                    "Line break\n",
+                    "nbsp\u{00A0}",
+                    "Emoji 😀 ",
+                    "Привет мир ",
+                    "Γεια σου ",
+                    "日本語 ",
+                    "   ",
+                    "שלום ",
+                    "שלום   ",
+                    "مرحبا ",
+                    "שלום one ",
+                    "one שלום ",
+                    "first line \nשלום ",
+                ] {
+                    let spans = [Span { range: 0..text.len(), style: st.clone() }];
+                    let rows = if let Some(nl) = text.find('\n').filter(|&i| i + 1 < text.len()) {
+                        vec![Row { range: 0..nl + 1, cut: None }, Row { range: nl + 1..text.len(), cut: None }]
+                    } else {
+                        vec![Row { range: 0..text.len(), cut: None }]
+                    };
+                    check(&format!("{fam}:{kern}:{text:?}"), text, &spans, &rows);
+                }
+            }
+        }
+        let st = make_style(".SystemUIFont", 14., 400., 0., 0.);
+        check(
+            "color_before_space",
+            "Hello world ",
+            &[
+                Span { range: 0..11, style: st.clone() },
+                Span { range: 11..12, style: Style { color: rgba(0xff0000ff).into(), ..st.clone() } },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "size_before_space",
+            "Hello world ",
+            &[
+                Span { range: 0..11, style: st.clone() },
+                Span { range: 11..12, style: make_style(".SystemUIFont", 18., 400., 0., 0.) },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "gap_at_ink_end",
+            "Hello world ",
+            &[
+                Span { range: 0..11, style: make_style(".SystemUIFont", 14., 400., 5., 0.) },
+                Span { range: 11..12, style: st.clone() },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "gap_after_ink_end",
+            "Hello world ",
+            &[Span { range: 0..12, style: make_style(".SystemUIFont", 14., 400., 5., 0.) }],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "gap_both_spans",
+            "Hello world ",
+            &[
+                Span { range: 0..6, style: make_style(".SystemUIFont", 14., 400., 4., 0.) },
+                Span { range: 6..12, style: make_style(".SystemUIFont", 14., 400., 5., 0.) },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "attachment_before_space",
+            "Hi X ",
+            &[
+                Span { range: 0..3, style: st.clone() },
+                Span { range: 3..4, style: Style { attachment: Some(20.), ..st.clone() } },
+                Span { range: 4..5, style: st.clone() },
+            ],
+            &[Row { range: 0..5, cut: None }],
+        );
+        check(
+            "attachment_space",
+            "Hi   ",
+            &[
+                Span { range: 0..2, style: st.clone() },
+                Span { range: 2..5, style: Style { attachment: Some(20.), ..st.clone() } },
+            ],
+            &[Row { range: 0..5, cut: None }],
+        );
+        check(
+            "attachment_straddling_ink_end",
+            "Hi X ",
+            &[
+                Span { range: 0..3, style: st.clone() },
+                Span { range: 3..5, style: Style { attachment: Some(20.), ..st.clone() } },
+            ],
+            &[Row { range: 0..5, cut: None }],
+        );
+        let rtl_text = "שלום\none ";
+        check(
+            "rtl_paragraph_ltr_row_gap",
+            rtl_text,
+            &[
+                Span { range: 0.."שלום\n".len(), style: st.clone() },
+                Span { range: "שלום\n".len().."שלום\none".len(), style: make_style(".SystemUIFont", 14., 400., 5., 0.) },
+                Span { range: "שלום\none".len()..rtl_text.len(), style: st.clone() },
+            ],
+            &[Row { range: "שלום\n".len()..rtl_text.len(), cut: None }],
+        );
+        let text_a = "one two A ";
+        let st_arial = make_style("Arial", 14., 400., 0., 0.);
+        let spans_a = [Span { range: 0..text_a.len(), style: st_arial.clone() }];
+        let sh = Shaper::new(&system, text_a, &spans_a);
+        let line_a = sh.line(&Row { range: 0..text_a.len(), cut: None }, &st_arial);
+        let space_a = line_a.glyph(text_a.len() - 1);
+        assert!((space_a.left - line_a.width).abs() <= f32::EPSILON * line_a.width, "{space_a:?} {}", line_a.width);
+        assert!(space_a.right > space_a.left.max(line_a.width));
+        let text_tab = "שלום\t  ";
+        let spans_tab = [Span { range: 0..text_tab.len(), style: st.clone() }];
+        let line_tab = Shaper::new(&system, text_tab, &spans_tab).line(&Row { range: 0..text_tab.len(), cut: None }, &st);
+        let reach = (line_tab.reach_left, line_tab.reach_top, line_tab.reach_right, line_tab.reach_bottom);
+        assert!(line_tab.segments.iter().any(|s| s.x < 0.), "the trailing spaces hang out on the left");
+        let fresh = Line::new(line_tab.row, line_tab.width, line_tab.segments);
+        assert_eq!(reach, (fresh.reach_left, fresh.reach_top, fresh.reach_right, fresh.reach_bottom), "tab: reach");
+        let line_rtl_ws = shaper_rtl_ws(&system, "שלום\n   ", &st);
+        assert_eq!(line_rtl_ws.width, 0.);
+    }
+
+    fn shaper_rtl_ws(system: &WindowTextSystem, text: &str, st: &Style) -> Line {
+        let spans = [Span { range: 0..text.len(), style: st.clone() }];
+        let shaper = Shaper::new(system, text, &spans);
+        let start = text.find('\n').unwrap() + 1;
+        shaper.line(&Row { range: start..text.len(), cut: None }, st)
+    }
 }
 
 #[cfg(all(test, feature = "capture"))]
 mod painted_emoji_tests {
     use super::*;
-    use gpui::{AppContext, Bounds, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas, size};
+    use gpui::{AppContext, Bounds, Context, IntoElement, Render, Styled, TestAppContext, canvas, size};
     use std::ffi::CStr;
 
     struct Label {
@@ -3247,12 +3566,8 @@ mod painted_emoji_tests {
     }
 
     fn shot(label: Label) -> Vec<u8> {
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
-            Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        let window = cx.open_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let window = cx.open_headless_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
     }
@@ -3385,12 +3700,8 @@ mod painted_emoji_tests {
         }
 
         let render = |mode: Mode| {
-            let mut cx = HeadlessAppContext::with_platform(
-                gpui_platform::current_text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            let window = cx.open_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };
@@ -3459,8 +3770,8 @@ mod painted_emoji_tests {
         }
 
         let shot = |in_runs, zoom| {
-            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
-            let window = cx.open_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };

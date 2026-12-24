@@ -627,10 +627,16 @@ struct Canvas {
         loom_clip_pop()
     }
 
-    func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {
+    func clipping(_ rect: CGRect, _ radii: Radii, mixes: Bool = false, _ body: (Canvas) -> Void) {
         let area = t.area(rect)
         if !radii.isZero {
             let round = pixels(area)
+            if supportsBlendCapture, mixes || mixing != nil, grouped(area, clears: false, {
+                masked(round) { body(self) }
+                loom_group_next()
+                quad(round, radii.map { $0 * t.magnitude * scale }.clamped(round.size), Ink(0, 0, 0))
+                finish(.mask)
+            }) { return }
             var inner = self
             inner.clips = rounding(rect, radii)
             return masked(round) {

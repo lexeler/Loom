@@ -103,8 +103,8 @@ extension Typesetter {
             block.selectionRects(range, lineHeight: lineHeight) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
         }
 
-        func rects(_ range: Range<Int>) -> [CGRect] {
-            block.rects(range.lowerBound, range.upperBound) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
+        func rects(_ range: Range<Int>, for region: TextBlock.Region = .text) -> [CGRect] {
+            block.rects(range.lowerBound, range.upperBound, for: region) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
         }
     }
 

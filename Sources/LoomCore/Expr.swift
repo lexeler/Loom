@@ -685,6 +685,12 @@ public enum VM {
         return run(expr, slots, ValueBuffer(locals), env, program, 0, &steps)
     }
 
+    package static func fold(_ expr: Expr, program: [Expr], work: inout Int, stack owner: VMStack) -> Value {
+        var stack = owner.take()
+        defer { owner.give(&stack) }
+        return eval(expr, slots: [], locals: .empty, env: nil, program: program, work: &work, stack: &stack)
+    }
+
     static func eval(_ expr: Expr, slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr] = [], work: inout Int) -> Value {
         var steps = 0
         defer { work += steps }

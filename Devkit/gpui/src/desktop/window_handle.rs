@@ -1,11 +1,12 @@
 use gpui::{App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
-use std::cell::Cell;
+use std::{cell::{Cell, RefCell}, collections::HashMap};
 
 thread_local! {
     static CHANGED: Cell<Option<extern "C" fn(u64)>> = const { Cell::new(None) };
     static ENDING: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static HANDLES: RefCell<HashMap<u32, u64>> = RefCell::default();
 }
 
 pub fn watch(cx: &mut App) {
@@ -18,13 +19,34 @@ pub fn watch(cx: &mut App) {
     .detach();
 }
 
+fn handle(window: &Window) -> Option<u64> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as u64),
+        _ => None,
+    }
+}
+
 pub fn report(window: &Window) {
     if let Some(changed) = CHANGED.get()
-        && let Ok(handle) = HasWindowHandle::window_handle(window)
-        && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        && let Some(handle) = handle(window)
     {
-        changed(handle.hwnd.get() as u64);
+        changed(handle);
     }
+}
+
+pub fn opened(id: u32, window: &Window) {
+    if let Some(handle) = handle(window) {
+        HANDLES.with_borrow_mut(|handles| handles.insert(id, handle));
+    }
+}
+
+pub fn closed(id: u32) {
+    HANDLES.with_borrow_mut(|handles| handles.remove(&id));
+}
+
+#[ffi_export]
+pub fn loom_window_handle(id: u32) -> u64 {
+    HANDLES.with_borrow(|handles| handles.get(&id).copied().unwrap_or(0))
 }
 
 #[ffi_export]

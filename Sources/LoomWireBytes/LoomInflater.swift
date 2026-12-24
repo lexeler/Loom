@@ -80,15 +80,6 @@ public struct LoomInflater {
         return inflater.output
     }
 
-    @inline(__always)
-    private static func word(_ bytes: [UInt8], _ start: Int) -> UInt64 {
-        precondition(start >= 0 && start < bytes.count - 7)
-        @inline(__always) func byte(_ index: Int) -> UInt64 { UInt64(bytes[start &+ index]) &<< UInt64(index &* 8) }
-        let low: UInt64 = byte(0) | byte(1) | byte(2) | byte(3)
-        let high: UInt64 = byte(4) | byte(5) | byte(6) | byte(7)
-        return low | high
-    }
-
     public static func adler32(_ bytes: [UInt8]) -> UInt32 {
         var low: UInt32 = 1
         var high: UInt32 = 0
@@ -96,7 +87,7 @@ public struct LoomInflater {
         while index < bytes.count {
             let stop = min(bytes.count, index + 5552)
             while index + 8 <= stop {
-                let word = Self.word(bytes, index), lanes: UInt64 = 0x00FF_00FF_00FF_00FF
+                let word = ByteWords.word(bytes, index), lanes: UInt64 = 0x00FF_00FF_00FF_00FF
                 let even = word & lanes, odd = (word >> 8) & lanes
                 let evenShare = (even &* 0x0008_0006_0004_0002) >> 48
                 let oddShare = (odd &* 0x0007_0005_0003_0001) >> 48
@@ -123,7 +114,7 @@ public struct LoomInflater {
         var value = ~UInt32(0)
         var index = range.lowerBound
         while index + 8 <= range.upperBound {
-            let word = Self.word(bytes, index) ^ UInt64(value)
+            let word = ByteWords.word(bytes, index) ^ UInt64(value)
             value = 0
             for place in 0..<8 {
                 let byte = Int(truncatingIfNeeded: word &>> UInt64(place * 8)) & 0xFF
@@ -293,7 +284,7 @@ public struct LoomInflater {
             let lastWord = end - 8, lastPlace = output.count - 266
             while cursor <= lastWord, filled <= lastPlace {
                 if heldCount < 48 {
-                    held |= Self.word(input, cursor) &<< UInt64(heldCount)
+                    held |= ByteWords.word(input, cursor) &<< UInt64(heldCount)
                     cursor += (63 - heldCount) >> 3
                     heldCount |= 56
                 }
@@ -343,7 +334,7 @@ public struct LoomInflater {
         let stop = start + length
         if distance >= 8 {
             while place < stop {
-                let word = Self.word(output, place - distance)
+                let word = ByteWords.word(output, place - distance)
                 precondition(place >= 0 && place < output.count - 7)
                 for index in 0..<8 { output[place &+ index] = UInt8(truncatingIfNeeded: word &>> UInt64(index &* 8)) }
                 place += 8

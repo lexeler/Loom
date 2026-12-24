@@ -32,6 +32,32 @@ final class ElementTextTests: XCTestCase {
 
     private func words(_ e: Element) -> String { type.content(e).spans.map(\.text).joined() }
 
+    func testCodeChangesSizeAndOnlyMonoChangesTheFamily() throws {
+        let e = try open("""
+        VStack {
+            Text(spans: [
+                ["text": "wide", "code": true],
+                ["text": "fixed", "code": true, "size": 18],
+                ["text": "mono", "mono": true],
+                ["text": "both", "code": true, "mono": true]
+            ]).font(size: 16).monospaced("digits")
+        }
+        """)
+        let faces = type.content(e).spans.map(\.face)
+        XCTAssertEqual(faces.map(\.family), [Palette.system, Palette.system, Palette.monospaced, Palette.monospaced])
+        XCTAssertEqual(faces.map(\.size), [15, 18, 16, 15])
+        XCTAssertEqual(faces.map(\.tabular), [true, true, false, false])
+    }
+
+    func testInlineCodeAndMarkdownStillUseTheMonospacedFace() throws {
+        for source in [#"Text { Span("abc").code() }"#, #"Text("`abc`").markdown(.rich)"#] {
+            let e = try open("VStack { \(source).font(size: 16) }")
+            let face = try XCTUnwrap(type.content(e).spans.first?.face)
+            XCTAssertEqual(face.family, Palette.monospaced)
+            XCTAssertEqual(face.size, 15)
+        }
+    }
+
     func testTextIsBuiltOnceForMeasuringAndDrawing() throws {
         let e = try open("VStack { Text(\"A **bold** word\").markdown() }")
         _ = type.measureText(e, maxWidth: 200)

@@ -49,6 +49,8 @@ public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
 }
 
 public struct LoomSpellingWord: Equatable, Sendable {
+    static let longestRun = 256
+
     public let range: Range<Int>
     public let text: String
     public let script: LoomSpellingScript
@@ -56,17 +58,30 @@ public struct LoomSpellingWord: Equatable, Sendable {
 
     public static func words(in text: String) -> [LoomSpellingWord] {
         let letters = Array(text.utf16)
-        var result: [LoomSpellingWord] = [], at = 0
-        while at < letters.count {
+        return words(in: letters, 0 ..< letters.count)
+    }
+
+    public static func words(in letters: [UInt16], _ range: Range<Int>) -> [LoomSpellingWord] {
+        let range = range.clamped(to: letters.indices)
+        var result: [LoomSpellingWord] = [], at = range.lowerBound
+        while at < range.upperBound {
             guard !isSpace(letters[at]) else {
                 at += 1
                 continue
             }
             let start = at
-            while at < letters.count, !isSpace(letters[at]) { at += 1 }
-            if !isAddress(letters[start ..< at]) { gather(letters, start ..< at, &result) }
+            while at < range.upperBound, !isSpace(letters[at]) { at += 1 }
+            if at - start <= longestRun, !isAddress(letters[start ..< at]) { gather(letters, start ..< at, &result) }
         }
         return result
+    }
+
+    public static func surroundings(of range: Range<Int>, in letters: [UInt16]) -> Range<Int> {
+        var start = min(max(0, range.lowerBound), letters.count), end = min(max(start, range.upperBound), letters.count)
+        let first = max(0, start - longestRun - 1), last = min(letters.count, end + longestRun + 1)
+        while start > first, !isSpace(letters[start - 1]) { start -= 1 }
+        while end < last, !isSpace(letters[end]) { end += 1 }
+        return start ..< end
     }
 
     private static func isSpace(_ letter: UInt16) -> Bool {
@@ -79,7 +94,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
             switch part[at] {
             case 0x40, 0x23, 0x5C: return true
             case 0x2F:
-                if at == part.startIndex || at + 1 < part.endIndex && part[at + 1] == 0x2F { return true }
+                if part[..<at].allSatisfy({ $0 == 0x2E || $0 == 0x7E }) || at + 1 < part.endIndex && part[at + 1] == 0x2F { return true }
                 slashes += 1
                 if slashes > 1 { return true }
             case 0x2E:

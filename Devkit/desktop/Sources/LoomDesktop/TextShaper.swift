@@ -142,6 +142,10 @@ final class HostTextShaper: LoomTextShaper {
         return result
     }
 
+    func width(of text: String, style: LoomClusterStyle) -> Double {
+        clusters(of: text, style: style).reduce(0) { $0 + Double($1.advance) }
+    }
+
     func lineBreaks(in text: String) -> [Int]? { (0..<loom_text_breaks(Self.plain(text))).map { Int(loom_text_break($0)) } }
 
     static func plain(_ text: String) -> String { text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: " ") : text }

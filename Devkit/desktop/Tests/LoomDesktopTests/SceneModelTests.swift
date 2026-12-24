@@ -64,6 +64,45 @@ final class SceneModelTests: XCTestCase {
         XCTAssertThrowsError(try Options(options)) { XCTAssertTrue(String(describing: $0).contains("64")) }
     }
 
+    func testAHandlerInspectsAndSeeksAModelThenRestartsItsClock() throws {
+        let file = try scene(#"Model("hero.glb").id("hero")"#, handlers: """
+        import g3d
+        state clips = []
+        state joints = []
+        state hips = []
+        on preview() {
+            g3d.play("hero", "jump", false, 0, 0)
+            g3d.setTime("hero", 0.375)
+            clips = g3d.clips("hero")
+            joints = g3d.joints("hero")
+            hips = g3d.jointPosition("hero", "hips")
+        }
+        on resume() { g3d.setSpeed("hero", 1) }
+        on freeze() { g3d.stop("hero") }
+        """)
+        var options = try Options([file.path])
+        options.models = Models()
+        let screen = try Screen(options)
+        screen.clock.uptime = { 0 }
+        screen.frame(size, scale: 1, time: 0)
+        let scenes = try XCTUnwrap(screen.scenes)
+        let standing = try XCTUnwrap(scenes.picture(0)).pixels
+        XCTAssertFalse(scenes.isRunning)
+        XCTAssertTrue(screen.runtime.handle("preview"))
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.runtime.value(of: "clips")?.asList?.contains("jump") == true)
+        XCTAssertTrue(screen.runtime.value(of: "joints")?.asList?.contains("rightHand") == true)
+        XCTAssertEqual(screen.runtime.value(of: "hips"), .list([.double(0), .double(1.8), .double(0)]))
+        XCTAssertFalse(try XCTUnwrap(scenes.picture(0)).pixels == standing)
+        XCTAssertFalse(scenes.isRunning)
+        XCTAssertTrue(screen.runtime.handle("resume"))
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(scenes.isRunning)
+        XCTAssertTrue(screen.runtime.handle("freeze"))
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertFalse(scenes.isRunning)
+    }
+
     func testHostModelJumpsReportsBothEventsAndComesToRest() throws {
         let file = try scene(#"Model("hero.glb").play("jump", loop: false).id("player")"#,
                              handlers: #"on animationEvent(name, id) { emit("motion", name, id) }"#)

@@ -2,6 +2,7 @@ import Foundation
 
 public enum GlassTabInk {
     public static let highlightBlur = 2.0
+    public static let same = matrix((0..<3).map { row in (0..<3).map { $0 == row ? 1 : 0 } + [0] })
 
     public static func highlight(dark: Bool) -> [Double] {
         dark ? [1.1298, -0.2361, -0.0237, 0, -0.07, -0.0701, 0.964, -0.0238, 0, -0.07, -0.0702, -0.236, 1.1762, 0, -0.07, 0, 0, 0, 1, 0]

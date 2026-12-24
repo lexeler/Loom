@@ -57,6 +57,8 @@ struct GLTFWebPBits {
 }
 
 struct GLTFWebPCode {
+    static let onlyOne: UInt32 = 1 << 24
+    private static let longest = 16
     private var quick: [UInt32] = []
     private var quickBits = 0
     private var counts: [Int] = []
@@ -65,33 +67,33 @@ struct GLTFWebPCode {
     private var firstLongIndex = 0
 
     init(only symbol: Int) {
-        quick = [UInt32(symbol) << 4]
+        quick = [UInt32(symbol) << 5]
     }
 
-    init?(_ lengths: ArraySlice<Int>) {
-        var counts = [Int](repeating: 0, count: 16)
+    init?(_ lengths: ArraySlice<Int>, isPartial: Bool = false) {
+        var counts = [Int](repeating: 0, count: Self.longest + 1)
         for length in lengths { counts[length] += 1 }
         counts[0] = 0
         let used = counts.reduce(0, +)
-        guard used > 0 else { return nil }
-        if used == 1 {
+        guard used > 0 || isPartial else { return nil }
+        if used == 1, !isPartial {
             self = GLTFWebPCode(only: lengths.firstIndex { $0 > 0 }! - lengths.startIndex)
             return
         }
         var left = 1
-        for length in 1...15 {
+        for length in 1...Self.longest {
             left = left * 2 - counts[length]
             if left < 0 { return nil }
         }
-        guard left == 0 else { return nil }
-        var next = [Int](repeating: 0, count: 17)
-        for length in 1...15 { next[length + 1] = next[length] + counts[length] }
+        guard left == 0 || used <= 1 else { return nil }
+        var next = [Int](repeating: 0, count: Self.longest + 2)
+        for length in 1...Self.longest { next[length + 1] = next[length] + counts[length] }
         symbols = [UInt16](repeating: 0, count: used)
         for (symbol, length) in lengths.enumerated() where length > 0 {
             symbols[next[length]] = UInt16(symbol)
             next[length] += 1
         }
-        quickBits = min(9, counts.lastIndex { $0 > 0 }!)
+        quickBits = min(9, counts.lastIndex { $0 > 0 } ?? 1)
         quick = [UInt32](repeating: 0, count: 1 << quickBits)
         var code = 0
         var index = 0
@@ -99,7 +101,7 @@ struct GLTFWebPCode {
             for _ in 0..<counts[length] {
                 var reversed = 0
                 for bit in 0..<length where code >> bit & 1 == 1 { reversed |= 1 << (length - 1 - bit) }
-                for slot in stride(from: reversed, to: quick.count, by: 1 << length) { quick[slot] = UInt32(symbols[index]) << 4 | UInt32(length) }
+                for slot in stride(from: reversed, to: quick.count, by: 1 << length) { quick[slot] = UInt32(symbols[index]) << 5 | UInt32(length) }
                 code += 1
                 index += 1
             }
@@ -111,10 +113,10 @@ struct GLTFWebPCode {
     }
 
     var tableEntries: Int { quick.count + symbols.count }
-    var onlySymbol: Int? { quickBits == 0 ? Int(quick[0] >> 4) : nil }
+    var onlySymbol: Int? { quickBits == 0 ? Int(quick[0] >> 5) : nil }
 
     mutating func move(to table: inout [UInt32]) {
-        if quickBits == 0 { quick[0] |= GLTFWebPLossless.onlyOne }
+        if quickBits == 0 { quick[0] |= Self.onlyOne }
         table += quick
         quick = []
     }
@@ -122,9 +124,9 @@ struct GLTFWebPCode {
     func read(_ reader: inout GLTFWebPBits) -> Int {
         let window = reader.peek()
         let entry = quick[window & (quick.count - 1)]
-        if entry & 15 != 0 || quickBits == 0 {
-            reader.skip(Int(entry & 15))
-            return Int(entry >> 4)
+        if entry & 31 != 0 || quickBits == 0 {
+            reader.skip(Int(entry & 31))
+            return Int(entry >> 5)
         }
         return readLong(&reader, window)
     }
@@ -134,7 +136,7 @@ struct GLTFWebPCode {
         for bit in 0..<quickBits { code = code << 1 | window >> bit & 1 }
         var first = firstLongCode
         var index = firstLongIndex
-        for length in (quickBits + 1)...15 {
+        for length in (quickBits + 1)...Self.longest {
             code = code << 1 | window >> (length - 1) & 1
             if code - first < counts[length] {
                 reader.skip(length)
@@ -143,6 +145,7 @@ struct GLTFWebPCode {
             index += counts[length]
             first = (first + counts[length]) << 1
         }
+        reader.skip(.max)
         return 0
     }
 }
@@ -187,15 +190,14 @@ enum GLTFWebPLossless {
         func read(_ place: Place, _ reader: inout GLTFWebPBits) -> Int {
             let window = reader.peek()
             let entry = table[place.start &+ window & place.mask]
-            if entry & 15 == 0, entry & GLTFWebPLossless.onlyOne == 0 { return codes[place.code].readLong(&reader, window) }
-            reader.skip(Int(entry & 15))
-            return Int(entry & (GLTFWebPLossless.onlyOne - 1)) >> 4
+            if entry & 31 == 0, entry & GLTFWebPCode.onlyOne == 0 { return codes[place.code].readLong(&reader, window) }
+            reader.skip(Int(entry & 31))
+            return Int(entry & (GLTFWebPCode.onlyOne - 1)) >> 5
         }
     }
 
     private static let lengthOrder = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     private static let maxTableEntries = 1 << 24
-    fileprivate static let onlyOne: UInt32 = 1 << 24
     private static let black: UInt32 = 0xFF00_0000
 
     static func pixels(_ reader: inout GLTFWebPBits, width: Int, height: Int) -> [UInt32]? {

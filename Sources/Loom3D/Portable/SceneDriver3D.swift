@@ -62,6 +62,7 @@ public final class SceneDriver3D {
     private var lastTick = 0.0
     private var unseen = 0.0
     private var needsUpdate = true
+    private var commandsPending = false
     public private(set) var needsDraw = true
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
@@ -125,7 +126,7 @@ public final class SceneDriver3D {
     }
 
     public static func applies(to document: Document) -> Bool {
-        document.nodes.contains { node in node.props.contains { $0.key == .scene3d } }
+        document.uses(.scene3d)
     }
 
     public var wantsClock: Bool {
@@ -175,7 +176,10 @@ public final class SceneDriver3D {
         }
         var changed = element.style.scene3d != spec
         if changed { configure(element.style.scene3d) }
-        if scene.sync(element) { (needsUpdate, needsDraw, changed) = (true, true, true) }
+        if scene.sync(element) {
+            (needsUpdate, needsDraw, changed) = (true, true, true)
+            scene.dropEventsOfReplacedModels()
+        }
         if scene.hasPendingModels, scene.refreshPendingModels() { (needsUpdate, needsDraw, changed) = (true, true, true) }
         syncPhysics()
         if scene.batchesDirty { scene.rebuildBatches() }
@@ -287,13 +291,16 @@ public final class SceneDriver3D {
     }
 
     private func updateWorld() {
-        guard needsUpdate else { return }
+        guard needsUpdate || commandsPending else { return }
+        stirred = stirred || scene.swaying
         scene.update()
         needsUpdate = false
+        commandsPending = false
     }
 
     private func worldQuery(_ name: String, _ args: [Value]) -> Value {
         var projection = view.viewProj
+        if name == "g3d.jointPosition" && needsUpdate || commandsPending && !wantsClock { updateWorld() }
         if name == "g3d.pick", needsDraw {
             updateWorld()
             projection = cameraProjection(after: unseen, drawing: false)
@@ -306,10 +313,14 @@ public final class SceneDriver3D {
         if name == "g3d.sculpt" {
             updateWorld()
             guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return false }
+        } else if let command = ModelCommand3D(rawValue: name) {
+            if needsUpdate { updateWorld() }
+            guard command.apply(args, in: scene) else { return false }
+            commandsPending = true
         } else {
             guard let effect = physics?.applyBodyCommand(name, args, in: scene, gravity: &gravity) else { return false }
             physicsAwake = effect.awake
-            needsUpdate = true
+            commandsPending = true
         }
         needsDraw = true
         return true
@@ -330,6 +341,7 @@ public final class SceneDriver3D {
         scene.update(dt: Float(step))
         if let physics, physics.staticTweens > 0 { physics.placeStaticTweens() }
         needsUpdate = false
+        commandsPending = false
         needsDraw = needsDraw || isLively
         defer {
             scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)

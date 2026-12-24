@@ -1,0 +1,9 @@
+title "Full screen"
+
+VStack(spacing: 14, alignment: .leading) {
+    Text("Full screen").font(size: 24).weight(.bold)
+    Text("Start LoomDesktop with --place place.json, move the window and close it. The next one opens where this one was.").color(.secondary)
+    Button("Toggle full screen") { emit("fullScreen") }.id("toggle")
+    Button("Leave full screen") { emit("fullScreen", false) }.id("leave")
+    Spacer()
+}.padding(24)

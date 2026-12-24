@@ -109,7 +109,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public static func applies(to document: Document) -> Bool {
-        document.nodes.contains { n in n.props.contains { $0.key == .scene3d } }
+        document.uses(.scene3d)
     }
 
     weak var view: LoomView?
@@ -178,7 +178,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         self.view = view
         self.index = index
         let doc = view.runtime.document
-        usesPanels = index == 0 && doc.nodes.contains { n in n.props.contains { $0.key == .panel3d } }
+        usesPanels = index == 0 && doc.uses(.panel3d)
         hostsSeveralScenes = index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         handlers = Set(doc.handlers.map { $0.name })
         keyParameters = doc.handlers.first(where: { $0.name == "key" })?.parameters ?? 1
@@ -942,23 +942,9 @@ public final class LoomScenePlugin: LoomViewPlugin {
     func answer(_ name: String, _ args: [Value]) -> Value {
         if let result = queryGame(name, args) { return result }
         if let result = queryCustom(name, args) { return result }
-        switch name {
-        case "g3d.keys":
-            return .list(Set(heldKeyNames.values).sorted().map(Value.string))
-        case "g3d.jointPosition":
-            guard args.count >= 2, let id = args[0].asString, let joint = args[1].asString,
-                  let n = scene.node(id), let p = n.jointWorldPosition(named: joint) else { return .null }
-            return .list([r3(p.x), r3(p.y), r3(p.z)])
-        case "g3d.clips":
-            guard let id = args.first?.asString, let n = scene.node(id), let asset = n.modelAsset else { return .list([]) }
-            return .list(asset.clips.map { .string($0.name) })
-        case "g3d.joints":
-            guard let id = args.first?.asString, let n = scene.node(id), let skel = n.modelAsset?.skeleton else { return .list([]) }
-            return .list(skel.joints.map { .string($0.name) })
-        default:
-            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
-            return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
-        }
+        if name == "g3d.keys" { return .list(Set(heldKeyNames.values).sorted().map(Value.string)) }
+        if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
+        return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
     }
 
     public func perform(_ name: String, _ args: [Value]) {
@@ -968,48 +954,17 @@ public final class LoomScenePlugin: LoomViewPlugin {
     func act(_ name: String, _ args: [Value]) {
         if performGame(name, args) { return }
         if performCustom(name, args) { return }
-        func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e6) }
-        switch name {
-        case "g3d.sculpt":
+        if name == "g3d.sculpt" {
             guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return }
             needsDraw = true
-            schedule()
-            return
-        case "g3d.play":
-            guard args.count >= 2, let id = args[0].asString, let clip = args[1].asString,
-                  let n = scene.node(id), let player = n.animPlayer else { return }
-            let loop = args.count > 2 ? args[2].isTruthy : true
-            let blend = num(3) ?? 0
-            let speed = num(4)
-            player.play(clip: clip, loop: loop, blend: blend, speed: speed)
-            scene.animatingModels = scene.animatingModels || player.isActive
+        } else if let command = ModelCommand3D(rawValue: name) {
+            guard command.apply(args, in: scene) else { return }
             needsDraw = true
-            schedule()
-            return
-        case "g3d.stop":
-            guard let id = args.first?.asString, let n = scene.node(id), let player = n.animPlayer else { return }
-            player.stop()
-            needsDraw = true
-            schedule()
-            return
-        case "g3d.setSpeed":
-            guard let id = args.first?.asString, let s = num(1), let n = scene.node(id), let player = n.animPlayer else { return }
-            player.setSpeed(s)
-            needsDraw = true
-            schedule()
-            return
-        case "g3d.setTime":
-            guard let id = args.first?.asString, let t = num(1), let n = scene.node(id), let player = n.animPlayer else { return }
-            player.setTime(t)
-            needsDraw = true
-            schedule()
-            return
-        default:
-            break
+        } else {
+            guard let effect = physics?.applyBodyCommand(name, args, in: scene, gravity: &config.gravity) else { return }
+            physicsAwake = effect.awake
+            if effect.redraw { needsDraw = true }
         }
-        guard let effect = physics?.applyBodyCommand(name, args, in: scene, gravity: &config.gravity) else { return }
-        physicsAwake = effect.awake
-        if effect.redraw { needsDraw = true }
         schedule()
     }
 }

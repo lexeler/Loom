@@ -489,7 +489,7 @@ fragment half4 foreground_frag(VOut in [[stage_in]], texture2d<float> content [[
     float2 r1r = float2(dot(m.xy, rd), rd.x * m.y - rd.y * m.x), r2r = float2(dot(m.zw, rd), rd.x * m.w - rd.y * m.z);
     float2 r1a = float2(dot(m.xy, ad), ad.x * m.y - ad.y * m.x), r2a = float2(dot(m.zw, ad), ad.x * m.w - ad.y * m.z);
     float2 Vr = float2(dot(r1r, n), dot(r2r, n)) * shape_disp_scale(U);
-    float2 Va = float2(dot(r2a, n), dot(r1a, n)) * shape_disp_scale(U);
+    float2 Va = float2(dot(r2a, n), dot(r1a, n)) * shape_disp_scale(U).yx;
     float2 uv = lg_pt(in.position, U) / F2(U_canvas_size);
     float2 cpx = F2(U_canvas_size) * F(U_device_scale);
     float2 corg = F2(U_origin_px);
@@ -531,7 +531,7 @@ fragment half4 foreground_frag_sdf(VOut in [[stage_in]], texture2d<float> conten
     float2 r1r = float2(dot(m.xy, rd), rd.x * m.y - rd.y * m.x), r2r = float2(dot(m.zw, rd), rd.x * m.w - rd.y * m.z);
     float2 r1a = float2(dot(m.xy, ad), ad.x * m.y - ad.y * m.x), r2a = float2(dot(m.zw, ad), ad.x * m.w - ad.y * m.z);
     float2 Vr = float2(dot(r1r, n), dot(r2r, n)) * shape_disp_scale(U);
-    float2 Va = float2(dot(r2a, n), dot(r1a, n)) * shape_disp_scale(U);
+    float2 Va = float2(dot(r2a, n), dot(r1a, n)) * shape_disp_scale(U).yx;
     float2 uv = Fp[20] > 0.0 ? (lg_pt(in.position, U) - float2(Fp[18], Fp[19])) / float2(Fp[20], Fp[21]) : lg_pt(in.position, U) / F2(U_canvas_size);
     float2 cpx = Fp[20] > 0.0 ? float2(content.get_width(), content.get_height()) : F2(U_canvas_size) * F(U_device_scale);
     float2 corg = Fp[20] > 0.0 ? float2(0.0) : F2(U_origin_px);
@@ -847,7 +847,7 @@ fragment half4 glass_frag(VOut in [[stage_in]], texture2d<half> tex [[texture(0)
             float2 a = float2(H2(U_aberration_dir));
             float2 r1 = float2(dot(dm.xy, a), a.x * dm.y - a.y * dm.x);
             float2 r2 = float2(dot(dm.zw, a), a.x * dm.w - a.y * dm.z);
-            float2 V = float2(dot(r2, n), dot(r1, n)) * shape_disp_scale(U);
+            float2 V = float2(dot(r2, n), dot(r1, n)) * shape_disp_scale(U).yx;
             half xa = half(float(negd) - F(U_aberration_offset));
             half offA = bevel_h(aberr, half(F(U_inv_aberration_height)), xa);
             c = aberrate_texture_h(tex, uvI, float(offA) * V, r, texel4);
@@ -1072,7 +1072,7 @@ fragment half4 glass_frag_sdf(VOut in [[stage_in]], texture2d<half> tex [[textur
             float2 a = float2(H2(U_aberration_dir));
             float2 r1 = float2(dot(dm.xy, a), a.x * dm.y - a.y * dm.x);
             float2 r2 = float2(dot(dm.zw, a), a.x * dm.w - a.y * dm.z);
-            float2 V = float2(dot(r2, n), dot(r1, n)) * shape_disp_scale(U);
+            float2 V = float2(dot(r2, n), dot(r1, n)) * shape_disp_scale(U).yx;
             half xa = half(float(negd) - F(U_aberration_offset));
             half offA = bevel_h(aberr, half(F(U_inv_aberration_height)), xa);
             c = aberrate_texture_h(tex, uvI, float(offA) * V, r, texel4);

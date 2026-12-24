@@ -121,14 +121,20 @@ public struct LoomContentSwap<Content> {
 
 public extension Document {
     var contentTransitionNodes: [Bool] {
-        let keys: Set<PropKey> = [.contentTransition, .counter, .crossfade]
-        let found = nodes.map { node in (node.kind == .text || node.kind == .image) && node.props.contains { keys.contains($0.key) } }
-        return found.contains(true) ? found : []
+        guard uses(.contentTransition, .counter, .crossfade) else { return [] }
+        return memoized("contentTransitionNodes") {
+            let keys: Set<PropKey> = [.contentTransition, .counter, .crossfade]
+            let found = nodes.map { node in (node.kind == .text || node.kind == .image) && node.props.contains { keys.contains($0.key) } }
+            return found.contains(true) ? found : []
+        }
     }
 
     var containerTransitionNodes: [Bool] {
-        let without: Set<NodeKind> = [.text, .image, .scroll, .hscroll, .list, .hlist]
-        let found = nodes.map { node in !node.kind.isTransparent && !without.contains(node.kind) && node.props.contains { $0.key == .contentTransition } }
-        return found.contains(true) ? found : []
+        guard uses(.contentTransition) else { return [] }
+        return memoized("containerTransitionNodes") {
+            let without: Set<NodeKind> = [.text, .image, .scroll, .hscroll, .list, .hlist]
+            let found = nodes.map { node in !node.kind.isTransparent && !without.contains(node.kind) && node.props.contains { $0.key == .contentTransition } }
+            return found.contains(true) ? found : []
+        }
     }
 }

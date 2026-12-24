@@ -108,7 +108,7 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn a_missed_drop_does_not_keep_its_paths_for_the_next_drop() {
-        use gpui::{AppContext, PlatformInput, TestAppContext, TestDispatcher, point, px, size};
+        use gpui::{AppContext, PlatformInput, TestAppContext, point, px, size};
         use std::cell::RefCell;
 
         thread_local! {
@@ -121,7 +121,7 @@ mod tests {
         let _guard = crate::desktop::media::tests::exclusive();
         PATH_CALLS.store(0, Ordering::Relaxed);
         loom_host_on_drop(record_path, record_change);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), crate::desktop::window::screen_view);
         cx.update_window(handle.into(), |_, window, cx| {
             window.draw(cx).clear(cx);

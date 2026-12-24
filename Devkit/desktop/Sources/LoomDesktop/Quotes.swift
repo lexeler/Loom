@@ -25,7 +25,7 @@ extension TextBlock {
     func shift(width: Double, align: Align) -> Double {
         let free = max(0, width - Double(size.width))
         switch align {
-        case .center: return (free / 2).rounded()
+        case .center: return smooth ? free / 2 : (free / 2).rounded()
         case .end: return free
         default: return 0
         }

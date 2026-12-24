@@ -2291,14 +2291,31 @@ extension LoomMetalGlassPipelines {
                 return self.bend(snap, step, cb, onto: target, inside: snap, plan: plan, canvas: canvas, scale: scale)
             }
             let pill = MetalGlassVibrant(matrix: GlassTabInk.highlight(dark: dark), clamp: 0, opacity: 1 - tabs.optics, shape: (rect, Double(min(rect.width, rect.height)) / 2))
+            func lit(_ target: MTLTexture, mask: MTLTexture? = nil) -> Bool {
+                guard let (state, frame, radius) = sheets.press else { return true }
+                let map: (CGPoint) -> CGPoint = { CGPoint(x: frame.minX + $0.x * CGFloat(state.scale), y: frame.minY + $0.y * CGFloat(state.scale)) }
+                return MetalGlassVibrant.glows(state, shape: frame, map: map, scale: state.scale, radius: radius, dark: dark).allSatisfy {
+                    var glow = $0
+                    if mask != nil { glow.mask = area }
+                    return self.vibrant(cb, target, glow, mask: mask, canvas: size, scale: scale, gamma: gamma)
+                }
+            }
+            let same = MetalGlassVibrant(matrix: GlassTabInk.same, shape: pill.shape, glow: true)
             var early: (picture: MTLTexture, clean: MTLTexture)?
             if tabs.optics < 1 {
                 guard let base = self.snapshot(cb, out, role: "control.bar"), put(sheets.clean, onto: base), bent(base), bent(out) else { return false }
-                if tabs.optics > 0, tabs.iconOpacity < 1, sheets.selected != nil {
-                    guard let picture = self.snapshot(cb, out, role: "control.early") else { return false }
+                if tabs.optics > 0, tabs.iconOpacity < 1 {
+                    guard let picture = self.snapshot(cb, base, role: "control.early"), self.highlight(cb, picture, pill, over: base, canvas: size, scale: scale, gamma: gamma),
+                          let first = self.snapshot(cb, picture, role: "control.first"), lit(first),
+                          let inside = layer(same, over: first, mask: nil, into: "control.ink"), flat(inside, onto: out),
+                          let second = self.snapshot(cb, out, role: "control.second"), bent(second),
+                          self.highlight(cb, second, pill, over: base, canvas: size, scale: scale, gamma: gamma),
+                          self.controlPass(cb, second, "gc_mix_frag", canvas: size, params: [Float(tabs.iconOpacity)], texture: out),
+                          self.copy(cb, from: second, to: out) else { return false }
                     early = (picture, base)
+                } else {
+                    guard self.highlight(cb, out, pill, over: base, canvas: size, scale: scale, gamma: gamma) else { return false }
                 }
-                guard self.highlight(cb, out, pill, over: base, canvas: size, scale: scale, gamma: gamma) else { return false }
             } else {
                 guard bent(out) else { return false }
             }
@@ -2306,12 +2323,15 @@ extension LoomMetalGlassPipelines {
             var lifted = sheets.inside
             if let ink = sheets.selected {
                 guard let bar = self.snapshot(cb, out, role: "control.under") else { return false }
-                let color = MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area, glow: true)
+                var color = MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area, glow: true)
                 if let early {
-                    guard let first = layer(color, over: bar, mask: ink.mask, into: "control.ink"), flat(first, onto: early.picture),
-                          self.highlight(cb, early.picture, pill, over: early.clean, canvas: size, scale: scale, gamma: gamma),
+                    let whole = MetalGlassVibrant(matrix: ink.matrix, clamp: 0, shape: (area, 0), glow: true)
+                    func inked(_ target: MTLTexture) -> Bool { self.vibrant(cb, target, whole, canvas: size, scale: scale, gamma: gamma) }
+                    guard inked(early.picture), lit(early.picture), self.copy(cb, from: early.picture, to: bar),
+                          self.highlight(cb, early.picture, pill, over: early.clean, canvas: size, scale: scale, gamma: gamma), inked(early.picture),
                           self.controlPass(cb, early.picture, "gc_mix_frag", canvas: size, params: [Float(tabs.iconOpacity)], texture: bar),
                           self.copy(cb, from: early.picture, to: bar) else { return false }
+                    color = MetalGlassVibrant(matrix: GlassTabInk.same, mask: area, glow: true)
                 }
                 guard let made = layer(color, over: bar, mask: ink.mask, into: "control.ink"), flat(lifted, onto: made) else { return false }
                 lifted = made
@@ -2319,18 +2339,12 @@ extension LoomMetalGlassPipelines {
             func around() -> Bool {
                 if let ink = sheets.neutral {
                     guard self.vibrant(cb, out, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area), mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
-                    if let (state, frame, radius) = sheets.press {
-                        let map: (CGPoint) -> CGPoint = { CGPoint(x: frame.minX + $0.x * CGFloat(state.scale), y: frame.minY + $0.y * CGFloat(state.scale)) }
-                        for var glow in MetalGlassVibrant.glows(state, shape: frame, map: map, scale: state.scale, radius: radius, dark: dark) {
-                            glow.mask = area
-                            guard self.vibrant(cb, out, glow, mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
-                        }
-                    }
+                    guard lit(out, mask: ink.mask) else { return false }
                 }
                 return flat(sheets.rest, onto: out)
             }
             guard tabs.optics > 0.001 else { return flat(lifted, onto: out) && around() }
-            let z = MetalGlassPress.tabLensSourceSize(lens: rect, canvas: canvas, scale: scale)
+            let z = MetalGlassPress.tabLensSourceSize(lens: rect, stretch: plan.core.root.shapeTransform, canvas: canvas, scale: scale)
             func glass(_ parts: GlassProgramParts) -> Bool {
                 self.drawsGPUI(plan, over: out, commandBuffer: cb, build: {
                     $0.lens(rect: rect, canvas: canvas, scale: scale, progress: tabs.optics, dark: dark, drawsPill: false, followsTabs: true, parts: parts, plan: plan.core)

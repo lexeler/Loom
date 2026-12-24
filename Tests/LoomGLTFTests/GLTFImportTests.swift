@@ -570,7 +570,6 @@ final class GLTFImportTests: XCTestCase {
         version[4] = 1
         expectError(version, isUnsupported)
         expectError(json(["asset": ["version": "1.0"]]), isUnsupported)
-        expectError(json(["asset": ["version": "2.0"], "extensionsRequired": ["KHR_texture_basisu"]]), isUnsupported)
         let deep = "{\"asset\":{\"version\":\"2.0\"},\"x\":" + String(repeating: "[", count: 100) + String(repeating: "]", count: 100) + "}"
         expectError(Data(deep.utf8), isLimit)
     }

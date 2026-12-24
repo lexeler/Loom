@@ -423,8 +423,8 @@ struct LoomTiledParser {
         switch compression {
         case "":
             raw = bytes
-        case "zlib", "gzip":
-            let inflated = try inflateLayer(bytes, expected: expected, gzip: compression == "gzip")
+        case "zlib", "gzip", "zstd":
+            let inflated = try unpackLayer(bytes, expected: expected, compression: compression)
             if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
                 let source = inflated.span
                 var result = [UInt32](repeating: 0, count: count)
@@ -432,8 +432,6 @@ struct LoomTiledParser {
                 return result
             }
             raw = Data(inflated)
-        case "zstd":
-            throw LoomTilemapError("\(compression) compression is not supported; use zlib, gzip or uncompressed base64")
         default:
             throw LoomTilemapError("compression \(compression) is not supported")
         }
@@ -441,10 +439,11 @@ struct LoomTiledParser {
         return LoomWireBytes.words32(raw, in: raw.startIndex..<raw.endIndex)
     }
 
-    private static func inflateLayer(_ data: Data, expected: Int, gzip: Bool) throws -> [UInt8] {
-        if !gzip { return try inflateZlib(data, expected: expected) }
-        guard expected <= LoomTilemap.maxCells * 4, let decoded = TiledCompression.gunzip(data, expected: expected) else {
-            throw LoomTilemapError("invalid gzip tile layer or incorrect size, expected \(expected) bytes")
+    private static func unpackLayer(_ data: Data, expected: Int, compression: String) throws -> [UInt8] {
+        if compression == "zlib" { return try inflateZlib(data, expected: expected) }
+        guard expected <= LoomTilemap.maxCells * 4,
+              let decoded = compression == "gzip" ? TiledCompression.gunzip(data, expected: expected) : LoomZstandard.frames(Array(data)[...], expected: expected) else {
+            throw LoomTilemapError("invalid \(compression) tile layer or incorrect size, expected \(expected) bytes")
         }
         return decoded
     }
