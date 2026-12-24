@@ -98,7 +98,7 @@ mod shader_fill;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod shortcuts;
 mod silhouette;
 #[cfg(target_os = "linux")]

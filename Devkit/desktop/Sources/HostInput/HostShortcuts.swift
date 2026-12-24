@@ -1,12 +1,14 @@
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if os(Linux) || os(Windows)
 import CLoomHost
 import PlatformServices
 import PlatformWindows
 
-final class HostShortcuts: WindowsHookHost {
+package final class HostShortcuts: WindowsHookHost {
     private static let receivers = HostReplies<WindowsHookEvent>()
 
-    func installHooks(_ receive: @escaping (WindowsHookEvent) -> Void) -> PlatformObservation? {
+    package init() {}
+
+    package func installHooks(_ receive: @escaping (WindowsHookEvent) -> Void) -> PlatformObservation? {
         let id = Self.receivers.add(receive)
         let input = PlatformBlockObservation {
             Self.receivers.remove(id)
@@ -17,7 +19,7 @@ final class HostShortcuts: WindowsHookHost {
         return started ? input : nil
     }
 
-    func scanCode(forVirtualKey virtualKey: UInt32) -> UInt32 { loom_shortcuts_scan_code(virtualKey) }
-    func isKeyDown(_ virtualKey: UInt32) -> Bool { loom_shortcuts_key_down(virtualKey) }
+    package func scanCode(forVirtualKey virtualKey: UInt32) -> UInt32 { loom_shortcuts_scan_code(virtualKey) }
+    package func isKeyDown(_ virtualKey: UInt32) -> Bool { loom_shortcuts_key_down(virtualKey) }
 }
 #endif
