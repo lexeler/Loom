@@ -76,7 +76,10 @@ final class TiledMapTests: XCTestCase {
 
     func testImageLayersRepeatBehindTheTiles() throws {
         let sky = "<imagelayer name='sky' offsetx='2' repeatx='1'><image source='sky' width='2' height='1'/></imagelayer>"
-        let stripes = (0..<8).map { rect("#ffffff", Double($0) * 10, 0, 5, 5) + rect("#000000", Double($0) * 10 + 5, 0, 5, 5) }.joined()
+        let stripes = (0..<8).map { n -> String in
+            let x = Double(n) * 10
+            return rect("#ffffff", x, 0, 5, 5) + rect("#000000", x + 5, 0, 5, 5)
+        }.joined()
         XCTAssertEqual(try world(sky + layer("0,1,0,0,0,0,0,0,0,0,0,0")), try shot(stripes + rect("#ff0000", 10, 0, 10, 10)))
         XCTAssertEqual(try world(layer("0,1,0,0,0,0,0,0,0,0,0,0") + sky.replacingOccurrences(of: "repeatx='1'", with: "")), try shot(rect("#ff0000", 10, 0, 10, 10) + rect("#ffffff", 10, 0, 5, 5) + rect("#000000", 15, 0, 5, 5)))
     }

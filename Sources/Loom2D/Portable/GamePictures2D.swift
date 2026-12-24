@@ -51,7 +51,9 @@ extension LoomGamePixels {
         for y in 0..<box.height {
             for x in 0..<box.width {
                 let dx = Double(x) + 0.5 - Double(box.width) / 2, dy = Double(y) + 0.5 - Double(box.height) / 2
-                var u = (dx * c + dy * s) / Double(width) + 0.5, v = (dy * c - dx * s) / Double(height) + 0.5
+                let along = dx * c + dy * s, upright = dy * c - dx * s
+                let across = along / Double(width), down = upright / Double(height)
+                var u = across + 0.5, v = down + 0.5
                 guard u >= 0, u < 1, v >= 0, v < 1 else { continue }
                 if isMirrored { u = 1 - u }
                 if isUpsideDown { v = 1 - v }
@@ -98,16 +100,17 @@ public struct LoomSceneryClock {
 
 public struct LoomGameAtlas {
     public let key: String
+    let source: String
     public let image: String
     let art: LoomPixelArt?
     var clear: UInt32?
     var tint = LoomTilemap.untinted
 
-    init(key: String, image: String, art: LoomPixelArt?) { (self.key, self.image, self.art) = (key, image, art) }
+    init(key: String, image: String, art: LoomPixelArt?) { (self.key, source, self.image, self.art) = (key, key, image, art) }
 
     init(key: String, image: String, art: LoomPixelArt?, clear: UInt32?, tint: UInt32) {
         self.key = clear == nil && tint == LoomTilemap.untinted ? key : "\(key) \(clear ?? 0) \(tint)"
-        (self.image, self.art, self.clear, self.tint) = (image, art, clear, tint)
+        (source, self.image, self.art, self.clear, self.tint) = (key, image, art, clear, tint)
     }
 
     public var isDrawnInDocument: Bool { art != nil }

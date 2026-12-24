@@ -32,7 +32,7 @@ extension LoomPhysicsSimulation {
         }
         let keys = parsed.map.tilesets.map { registerAtlas($0.image, pixels: parsed.pixels[$0.image]) }
         var t = LoomGameRules2D.Tilemap(element: e, mapValue: r["map"] ?? .null, map: parsed.map, origin: o, atlasKeys: keys, drawing: tilemapDrawing())
-        for name in parsed.map.singlePictures where parsed.pixels[name] != nil { t.pictureKeys[name] = registerAtlas(name, pixels: parsed.pixels[name]) }
+        for name in parsed.map.singlePictures { t.pictureKeys[name] = registerAtlas(name, pixels: parsed.pixels[name]) }
         let chunks = t.columns * t.rows
         t.bodies = Array(repeating: -1, count: chunks)
         t.dirty = Array(repeating: true, count: chunks)
@@ -185,7 +185,9 @@ extension LoomPhysicsSimulation {
         let angle = CGFloat(object.rotation) * .pi / 180, c = cos(angle), s = sin(angle)
         return pairs + [("points", .list(object.points.map { p in
             let x = CGFloat(p.x), y = CGFloat(p.y)
-            return .list([.double(Double(origin.x + (CGFloat(object.x) + x * c - y * s) * scale)), .double(Double(origin.y + (CGFloat(object.y) + x * s + y * c) * scale))])
+            let shiftX = x * c - y * s, shiftY = x * s + y * c
+            let across = (CGFloat(object.x) + shiftX) * scale, down = (CGFloat(object.y) + shiftY) * scale
+            return .list([.double(Double(origin.x + across)), .double(Double(origin.y + down))])
         }))]
     }
 
