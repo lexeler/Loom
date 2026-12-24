@@ -308,14 +308,16 @@ final class RasterLane3D {
                     across += 1
                 }
             }
-            let start = from.max(), end = to.min()
-            if last - first > 8, start <= end {
-                visit(first, start - 1, isInside: false)
-                visit(start, end, isInside: true)
-                visit(end + 1, last, isInside: false)
-            } else {
-                visit(first, last, isInside: false)
+            if last - first > 8 {
+                let start = from.max(), end = to.min()
+                if start <= end {
+                    visit(first, start - 1, isInside: false)
+                    visit(start, end, isInside: true)
+                    visit(end + 1, last, isInside: false)
+                    continue
+                }
             }
+            visit(first, last, isInside: false)
         }
     }
 
