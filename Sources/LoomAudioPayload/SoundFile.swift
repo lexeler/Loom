@@ -1,0 +1,138 @@
+import Foundation
+
+extension LoomAudioPayload {
+    public static func decodeFile(_ data: Data, limits: LoomAudioLimits) throws -> LoomAudioPayload {
+        guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+        guard let container = LoomAudioContainer.sniff(data) else { throw LoomAudioPayloadError.badMagic }
+        let bytes = [UInt8](data)
+        switch container {
+        case .wav: return try decodeWave(data, limits: limits)
+        case .aac: return try SoundTrack(adts: bytes).decode(bytes, limits: limits)
+        case .m4a: return try SoundTrack(movie: bytes).decode(bytes, limits: limits)
+        case .caf: return try CoreAudioFile(bytes).decode(bytes, limits: limits)
+        }
+    }
+}
+
+struct SoundTrack {
+    enum Codec {
+        case aac(AACConfiguration)
+        case alac(ALACDecoder)
+
+        var rate: Int {
+            switch self {
+            case .aac(let configuration): configuration.rate
+            case .alac(let decoder): decoder.rate
+            }
+        }
+
+        var channels: Int {
+            switch self {
+            case .aac(let configuration): configuration.channels
+            case .alac(let decoder): decoder.channels
+            }
+        }
+    }
+
+    static let shortestPacket = 4
+
+    let codec: Codec
+    var packets: [Range<Int>]
+    var skipped = 0
+    var end = Int.max
+
+    func decode(_ bytes: [UInt8], limits: LoomAudioLimits) throws -> LoomAudioPayload {
+        let rate = codec.rate, channels = codec.channels
+        guard channels <= limits.maxChannels, rate >= limits.minSampleRate, rate <= limits.maxSampleRate, (0..<end).contains(skipped),
+              packets.reduce(0, { $0 + $1.count }) <= bytes.count else {
+            throw LoomAudioPayloadError.badFormat
+        }
+        let longest = min(limits.maxFrames(sampleRate: rate), max(0, limits.maxPayloadBytes - LoomAudioPayload.headerSize) / 4 / channels)
+        guard skipped <= longest else { throw LoomAudioPayloadError.limitExceeded }
+        var planes = [[Float]](repeating: [], count: channels), unheard = skipped
+        func collect(_ packet: (inout [[Float]]) throws -> Void) throws -> Bool {
+            try packet(&planes)
+            let silent = min(unheard, planes[0].count)
+            if silent > 0 { for index in planes.indices { planes[index].removeFirst(silent) } }
+            unheard -= silent
+            let isComplete = planes[0].count >= end - skipped
+            guard min(planes[0].count, end - skipped) <= longest else { throw LoomAudioPayloadError.limitExceeded }
+            return isComplete
+        }
+        switch codec {
+        case .aac(let configuration):
+            var decoder = AACDecoder(configuration)
+            for packet in packets {
+                var bits = SoundBits(bytes, packet)
+                if try collect({ try decoder.decode(&bits, into: &$0) }) { break }
+            }
+        case .alac(var decoder):
+            for packet in packets where try collect({ try decoder.decode(bytes, packet, into: &$0) }) { break }
+        }
+        let frames = min(planes[0].count, end - skipped)
+        guard frames > 0 else { throw LoomAudioPayloadError.badFormat }
+        var samples: [Float] = []
+        samples.reserveCapacity(frames * channels)
+        for plane in planes {
+            guard plane[..<frames].allSatisfy(\.isFinite) else { throw LoomAudioPayloadError.badSamples }
+            samples += plane[..<frames].lazy.map { min(max($0, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude) }
+        }
+        return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
+    }
+}
+
+extension SoundTrack {
+    init(adts bytes: [UInt8]) throws {
+        var packets: [Range<Int>] = [], configuration: AACConfiguration?, offset = 0
+        while offset < bytes.count {
+            if bytes.count - offset == 128, bytes[offset...].starts(with: "TAG".utf8) { break }
+            var bits = SoundBits(bytes, offset..<bytes.count)
+            guard bits.left >= 56 else { throw LoomAudioPayloadError.truncated }
+            guard bits.read(12) == 0xfff else { throw LoomAudioPayloadError.badFormat }
+            bits.skip(3)
+            let header = bits.flag() ? 7 : 9
+            guard bits.read(2) == 1 else { throw LoomAudioPayloadError.badFormat }
+            let rate = bits.read(4)
+            bits.skip(1)
+            let found = try AACConfiguration(rateIndex: rate, channels: bits.read(3))
+            bits.skip(4)
+            let length = bits.read(13)
+            bits.skip(11)
+            guard configuration ?? found == found, bits.read(2) == 0, length > header else { throw LoomAudioPayloadError.badFormat }
+            guard length <= bytes.count - offset else { throw LoomAudioPayloadError.truncated }
+            packets.append((offset + header)..<(offset + length))
+            configuration = found
+            offset += length
+        }
+        guard let configuration else { throw LoomAudioPayloadError.badFormat }
+        self.init(codec: .aac(configuration), packets: packets)
+    }
+
+    static func aac(descriptor bytes: [UInt8], _ range: Range<Int>) throws -> Codec {
+        var bits = SoundBits(bytes, range)
+        func enter(_ tag: Int) throws -> Int {
+            guard bits.read(8) == tag else { throw LoomAudioPayloadError.badFormat }
+            var length = 0
+            for _ in 0..<4 {
+                let byte = bits.read(8)
+                length = length << 7 | byte & 127
+                if byte < 128 { break }
+            }
+            guard length * 8 <= bits.left else { throw LoomAudioPayloadError.truncated }
+            return length
+        }
+        _ = try enter(3)
+        bits.skip(16)
+        let hasDependency = bits.flag(), hasAddress = bits.flag(), hasClock = bits.flag()
+        bits.skip(5)
+        if hasDependency { bits.skip(16) }
+        if hasAddress { bits.skip(bits.read(8) * 8) }
+        if hasClock { bits.skip(16) }
+        _ = try enter(4)
+        guard [0x40, 0x67].contains(bits.read(8)) else { throw LoomAudioPayloadError.badFormat }
+        bits.skip(96)
+        let length = try enter(5), start = range.upperBound - bits.left / 8
+        var setup = SoundBits(bytes, start..<(start + length))
+        return .aac(try AACConfiguration(&setup))
+    }
+}

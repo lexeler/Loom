@@ -84,6 +84,23 @@ The file must have one `fmt ` chunk before a single nonempty, frame-aligned `dat
 
 This is an explicit import API, not fallback detection in `decode` or `LoomAudioClip(name:data:limits:)`. Keep plugin file decoding in the sandbox; only validated TGA1 crosses into playback.
 
+## Importing M4A, AAC and CAF
+
+`LoomAudioPayload.decodeFile(_:limits:)` recognises the container by its bytes and decodes a complete file to planar Float32 in Swift, on every platform. `LoomAudioClip(name:file:limits:)` makes a clip of it. WAVE files go through `decodeWave`.
+
+| Container | Contents |
+|---|---|
+| M4A | AAC-LC, Apple Lossless; the first sound track of the file |
+| ADTS (`.aac`) | AAC-LC, one block per frame |
+| CAF | AAC-LC, Apple Lossless, signed 8/16/24/32-bit PCM and Float32/64 in either byte order |
+
+- Mono and stereo only, at the rate of the file. There is no resampling or downmixing, so a rate or channel count outside the limits is refused.
+- The silence that an encoder adds before and after the sound is cut as the edit list, `iTunSMPB` or the CAF packet table says. ADTS has no such note and keeps it.
+- Refused with `badFormat`: HE-AAC (instead of playing it without its upper half), AAC Main, SSR and LTP, frames of 960 samples, coupling channels, fragmented and encrypted files, several edits and packets that overlap.
+- One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC samples past ±4 are cut there.
+
+Decoding stops at the end that the container names. The limits also apply to the silence before the sound, so at most twice the allowed length is decoded and only the sound is kept. This is still a parser of foreign bytes: decode the files of plugins in the sandbox, as below.
+
 ## Plugin audio
 
 A plugin package may contain `.wav`, `.caf`, `.m4a` and `.aac` files under `assets/`. Each file must be at most 2 MiB, sniff as its extension's container and not look executable; a package carries at most 32 sounds and 6 MiB of audio (48 MiB decoded), or 64 sounds and 12 MiB (96 MiB decoded) when it declares plugin engine 1.8.0. Using sounds needs the `audio` permission in the manifest.
@@ -94,7 +111,7 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 
 ## Tests and benchmark
 
-- `swift test --filter LoomAudioPayloadTests`: portable WAVE import, format and sample validation, and budget boundaries.
+- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC and CAF, format and sample validation, damaged files, and budget boundaries.
 - `swift test --filter LoomTests.Audio`: the portable part on macOS, Linux and Windows: clip validation and reads, the cache (scopes, budgets, eviction order, shared loads), placement, configuration parsing and the built-in sounds.
 - `swift test --filter LoomAudioMixerTests`: the portable mixer rendered offline.
 - `swift test --filter LoomAudioTests` at the repository root on macOS: payload format and fuzzing, the engine in offline manual rendering (voices, limits, stealing, pan, pitch, 3D attenuation, crossfades, pause and hide, allocation-free updates, sessions created while the engine runs), the plugin (emitters, triggers, trust, listener, pause with the game loop), the compiler and the gallery pages.
