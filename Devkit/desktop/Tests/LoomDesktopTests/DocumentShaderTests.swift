@@ -51,7 +51,8 @@ final class DocumentShaderTests: XCTestCase {
 
         mutating func bool(_ depth: Int) -> String {
             let test = "\(float(depth)) \(rng.pick(["<", "<=", ">", ">=", "==", "!="])) \(float(depth))"
-            switch rng.below(4) {
+            switch rng.below(5) {
+            case 4: return "(\(rng.pick(["any", "all"]))(\(vector(depth)) \(rng.pick(["<", ">=", "!="])) \(rng.pick(["v", "a"]))) || \(test))"
             case 0: return "(\(test) && \(int(depth)) > \(int(depth)))"
             case 1: return "(\(test) || !(\(int(depth)) == \(int(depth))))"
             default: return "(\(test))"
@@ -78,7 +79,7 @@ final class DocumentShaderTests: XCTestCase {
             case 3: return "list[\(int(1))] = \(float(1)); a += list[\(int(1))];"
             case 4: return "v = \(vector(2));"
             case 5: return "if \(bool(1)) { \(statement(depth - 1, loops: loops)) } else { \(statement(depth - 1, loops: loops)) }"
-            case 6: return "for (int k = 0; k < \(2 + rng.below(6)); k++) { a += float(k) * 0.1; \(statement(depth - 1, loops: true)) }"
+            case 6: return "for (int k = 0; k < \(rng.pick(["3", "7", "min(n, 6)", "5 && a < 3.0"])); k++) { a += float(k) * 0.1; \(statement(depth - 1, loops: true)) }"
             case 7: return loops ? "if \(bool(1)) { \(rng.pick(["break", "continue"])); }" : "n = \(int(2));"
             default: return "if \(bool(1)) { return half4(half3(saturate(v)), 1.0h); }"
             }
@@ -229,6 +230,23 @@ final class DocumentShaderTests: XCTestCase {
         XCTAssertEqual([color(55), color(65), color(75)], [red, red, blue])
         XCTAssertFalse([red, blue].contains(color(44)))
         XCTAssertEqual([color(90), color(110)], [blue, red])
+    }
+
+    func testAnAppDocumentPacksAColorIntoOneArgument() throws {
+        let unpack = "half4(half3(float3(floor(u.args[0].x / 65536.0), floor(fmod(u.args[0].x, 65536.0) / 256.0), fmod(u.args[0].x, 256.0)) / 255.0), 1.0h)"
+        let bytes = try picture("""
+        shader packed \"""
+        LOOM_FILL(packed) { return \(unpack); }
+        \"""
+        shader painted \"""
+        LOOM_COLOR_EFFECT(painted) { return \(unpack); }
+        \"""
+        HStack(spacing: 0) {
+            MetalView("packed", 16728128).frame(width: 40, height: 40)
+            Rect().fill("#0000FF").frame(width: 40, height: 40).colorEffect("painted", 16728128)
+        }
+        """, CGSize(width: 80, height: 40))
+        for x in [20, 60] { XCTAssertEqual(Array(bytes[(40 * 160 + x * 2) * 4..<(40 * 160 + x * 2) * 4 + 4]), [255, 64, 64, 255], "\(x)") }
     }
 
     func testABlockReplacesTheBuiltInShaderOfItsName() throws {
