@@ -36,7 +36,7 @@ pub fn loom_image_push(id: u32, width: u32, height: u32, rgba: Option<slice::Ref
         s.last_ticket = ticket;
         media.host_ticket = ticket;
         media.size = (width, height);
-        media.pixels = Some(if media.tick == 0 && rgba.len() > SHARED_MIN_BYTES { s.still_images.intern(pixels) } else { pixels });
+        media.replace_pixels(if media.tick == 0 && rgba.len() > SHARED_MIN_BYTES { s.still_images.intern(pixels) } else { pixels });
         media.tick += 1;
         media.stamp = super::next_stamp();
         media.reduced = None;

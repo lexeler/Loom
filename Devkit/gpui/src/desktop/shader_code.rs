@@ -1,6 +1,7 @@
 use super::{
     shade::Content,
     shader::{Arguments, Color},
+    shader_texture::Texture,
 };
 use std::{array::from_fn, mem::take};
 
@@ -126,7 +127,7 @@ impl Reader<'_> {
             Op::Load => self.holds(target, count) && self.holds(from[1], 1) && self.holds(from[0], count.checked_add(from[2])?),
             Op::Store => self.holds(target, count.checked_add(from[2])?) && self.holds(from[1], 1) && self.holds(from[0], count),
             Op::Offset => count == 1 && self.holds(target, 1) && self.holds(from[0], 1) && (1..=256).contains(&from[1]) && from[2] <= 16,
-            Op::Sample => count == 4 && self.holds(target, 4) && self.holds(from[0], 2),
+            Op::Sample => count == 4 && self.holds(target, 4) && self.holds(from[0], 2) && from[1] < 4,
             Op::Dot => self.holds(target, 1) && self.holds(from[0], count) && self.holds(from[1], count),
             _ => op.operands() > 0 && self.holds(target, count) && (0..op.operands()).all(|i| self.holds(from[i], span(i))),
         };
@@ -200,9 +201,27 @@ pub struct Program {
     pub cost: u64,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Pictures<'a> {
+    pub content: Option<&'a Content<'a>>,
+    pub source: Option<&'a Content<'a>>,
+    pub inputs: [Option<&'a Texture>; 2],
+}
+
+impl Pictures<'_> {
+    fn sample(&self, picture: usize, at: [f32; 2]) -> Color {
+        match picture {
+            0 => self.content.map(|content| content.sample(at)),
+            1 => self.source.map(|source| source.sample(at)),
+            _ => self.inputs[picture - 2].map(|input| input.sample(at)),
+        }
+        .unwrap_or_default()
+    }
+}
+
 struct Machine<'a> {
     program: &'a Program,
-    content: Option<&'a Content<'a>>,
+    pictures: Pictures<'a>,
     registers: Vec<Lane>,
 }
 
@@ -270,8 +289,8 @@ impl Program {
         self.cost.saturating_mul((columns.div_ceil(ACROSS) * rows.div_ceil(LANES / ACROSS)) as u64)
     }
 
-    fn machine<'a>(&'a self, frame: &Frame, grid: &Grid, content: Option<&'a Content<'a>>) -> Machine<'a> {
-        let mut machine = Machine { program: self, content, registers: vec![[0; LANES]; self.registers] };
+    fn machine<'a>(&'a self, frame: &Frame, grid: &Grid, pictures: Pictures<'a>) -> Machine<'a> {
+        let mut machine = Machine { program: self, pictures, registers: vec![[0; LANES]; self.registers] };
         let target: [f32; 2] = from_fn(|i| (frame.size[i] * grid.density[i]).ceil());
         let steady = frame.size.into_iter().chain([frame.time, grid.density[0]]).chain(target).chain(frame.arguments.into_iter().flatten());
         for (register, value) in machine.registers[6..INPUTS].iter_mut().zip(steady) {
@@ -281,7 +300,7 @@ impl Program {
         machine
     }
 
-    pub fn draw(&self, frame: &Frame, grid: &Grid, content: Option<&Content<'_>>, each: impl Fn(Color) -> [u8; 4] + Sync) -> Vec<u8> {
+    pub fn draw(&self, frame: &Frame, grid: &Grid, pictures: Pictures<'_>, each: impl Fn(Color) -> [u8; 4] + Sync) -> Vec<u8> {
         let mut out = vec![0; grid.columns * grid.rows * 4];
         if out.is_empty() {
             return out;
@@ -290,7 +309,7 @@ impl Program {
         let pair = grid.columns * 2;
         let share = grid.rows.div_ceil(2).div_ceil(threads);
         let paint = |first: usize, out: &mut [[u8; 4]]| {
-            let mut machine = self.machine(frame, grid, content);
+            let mut machine = self.machine(frame, grid, pictures);
             for (i, rows) in out.chunks_mut(pair).enumerate() {
                 machine.rows(grid, (first + i) * 2, rows, &each);
             }
@@ -316,8 +335,12 @@ impl Machine<'_> {
         for left in (0..grid.columns).step_by(ACROSS) {
             self.registers[0] = from_fn(|lane| place(left + lane % ACROSS, 0).to_bits());
             self.registers[1] = from_fn(|lane| place(top + lane / ACROSS, 1).to_bits());
-            if let Some(content) = self.content {
-                let colors: [Color; LANES] = from_fn(|lane| content.pixel(left + lane % ACROSS, top + lane / ACROSS));
+            if let Some(content) = self.pictures.content {
+                let skipped = content.origin[1] - grid.origin[1];
+                let same = content.columns == grid.columns && content.density == grid.density && content.origin[0] == grid.origin[0] && skipped >= 0. && skipped.fract() == 0.;
+                let colors: [Color; LANES] = from_fn(|lane| {
+                    if same { content.pixel(left + lane % ACROSS, top + skipped as usize + lane / ACROSS) } else { content.sample([0, 1].map(|axis: usize| f(self.registers[axis][lane]))) }
+                });
                 for (i, register) in self.registers[2..6].iter_mut().enumerate() {
                     *register = from_fn(|lane| colors[lane][i].to_bits());
                 }
@@ -454,9 +477,8 @@ impl Machine<'_> {
             }
             Op::Sample => {
                 let [x, y] = [self.registers[a], self.registers[a + 1]];
-                let colors: [Color; LANES] = from_fn(|lane| match self.content {
-                    Some(content) if active >> lane & 1 == 1 => content.sample([f(x[lane]), f(y[lane])]),
-                    _ => [0.; 4],
+                let colors: [Color; LANES] = from_fn(|lane| {
+                    if active >> lane & 1 == 1 { self.pictures.sample(b, [f(x[lane]), f(y[lane])]) } else { [0.; 4] }
                 });
                 for i in 0..4 {
                     self.registers[target + i] = from_fn(|lane| colors[lane][i].to_bits());
@@ -599,7 +621,7 @@ mod tests {
 
     fn draw(words: &[u32], columns: usize, rows: usize) -> Vec<[u8; 4]> {
         let program = Program::new(words).unwrap();
-        program.draw(&frame(), &grid(columns, rows), None, |color| color.map(|v| v as u8)).as_chunks::<4>().0.to_vec()
+        program.draw(&frame(), &grid(columns, rows), Pictures::default(), |color| color.map(|v| v as u8)).as_chunks::<4>().0.to_vec()
     }
 
     fn counting() -> Vec<u32> {
@@ -666,7 +688,7 @@ mod tests {
         ] {
             let setup = [step(Op::Const, 1, 0, [FIRST + 4, a, 0, 0]), step(Op::Const, 1, 0, [FIRST + 5, b, 0, 0])];
             let program = Program::new(&words(&setup, &[vec![step(op, 1, 0, [FIRST, FIRST + 4, FIRST + 5, 0])]])).unwrap();
-            let mut machine = program.machine(&frame(), &grid(1, 1), None);
+            let mut machine = program.machine(&frame(), &grid(1, 1), Pictures::default());
             machine.call(0, ALL);
             assert_eq!(machine.registers[INPUTS][0], expected, "{op:?} {a} {b}");
         }
@@ -690,6 +712,7 @@ mod tests {
             entry(vec![step(Op::Add, 2, 3, [FIRST, 0, u32::MAX, 0])]),
             entry(vec![step(Op::Load, 1, 0, [FIRST, 60, 0, 4])]),
             entry(vec![step(Op::Store, 2, 0, [60, 0, 0, u32::MAX])]),
+            entry(vec![step(Op::Sample, 4, 0, [FIRST, 0, 4, 0])]),
             entry(vec![vec![Op::Call as u32, 0]]),
             entry(vec![vec![Op::Exit as u32]]),
             entry(vec![vec![Op::Loop as u32, FIRST, 0, 1025, 1, end]]),
@@ -701,6 +724,20 @@ mod tests {
         ] {
             assert!(Program::new(&bad).is_none(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_sample_reads_the_picture_it_names() {
+        let (before, own) = ([[51, 0, 0, 255]; 4], [[102, 0, 0, 255]; 4]);
+        let [before, own] = [&before, &own].map(|pixels| Content { pixels, columns: 2, rows: 2, origin: [0.; 2], density: [1.; 2] });
+        let shown = |picture: u32, pictures: Pictures<'_>| {
+            let program = Program::new(&words(&[], &[vec![step(Op::Sample, 4, 0, [FIRST, POSITION, picture, 0])]])).unwrap();
+            program.draw(&frame(), &grid(2, 2), pictures, |color| color.map(|v| (v * 255.).round() as u8))
+        };
+        let pictures = Pictures { content: Some(&before), source: Some(&own), inputs: [None; 2] };
+        assert_eq!(shown(0, pictures), [51, 0, 0, 255].repeat(4));
+        assert_eq!(shown(1, pictures), [102, 0, 0, 255].repeat(4));
+        assert_eq!([shown(2, pictures), shown(3, pictures), shown(0, Pictures::default())], [vec![0; 16], vec![0; 16], vec![0; 16]]);
     }
 
     fn chain(branches: &[usize]) -> Vec<u32> {
@@ -757,7 +794,7 @@ mod tests {
                 && program.work(5, 3) < 1_000_000
             {
                 drawn += 1;
-                assert_eq!(program.draw(&frame(), &grid(5, 3), None, |color| color.map(|v| v as u8)).len(), 60);
+                assert_eq!(program.draw(&frame(), &grid(5, 3), Pictures::default(), |color| color.map(|v| v as u8)).len(), 60);
             }
         }
         assert!(drawn > 1000, "{drawn}");

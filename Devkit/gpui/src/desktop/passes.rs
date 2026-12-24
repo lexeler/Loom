@@ -26,6 +26,16 @@ pub fn read(values: &[f32]) -> Vec<Pass> {
 }
 
 impl Pass {
+    pub fn prepare(&mut self, cells: &mut [Color], columns: usize, size: [f32; 2]) {
+        if self.linear {
+            relight(cells, to_linear());
+        }
+        if let Some([x, y, w, h]) = self.within.take() {
+            let [across, down] = [columns as f32 / size[0], (cells.len() / columns) as f32 / size[1]];
+            hold(cells, columns, [x * across, y * down, (x + w) * across, (y + h) * down]);
+        }
+    }
+
     pub fn fill_size(&mut self, size: [f32; 2], current: [u32; 2]) -> [u32; 2] {
         self.within = self.within.filter(|&[x, y, w, h]| {
             x.max(0.) < (x + w).min(size[0]) && y.max(0.) < (y + h).min(size[1])
@@ -262,10 +272,16 @@ fn hold(cells: &mut [Color], columns: usize, [left, top, right, bottom]: [f32; 4
 }
 
 pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32; 2], size: [f32; 2], passes: &[Pass]) -> Vec<u8> {
-    let mut cells: Vec<Color> = pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect();
+    bytes(&run(pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect(), columns, origin, density, size, passes, false))
+}
+
+pub fn run(mut cells: Vec<Color>, columns: usize, origin: [f32; 2], density: [f32; 2], size: [f32; 2], passes: &[Pass], lit: bool) -> Vec<Color> {
     for pass in passes {
         let sigma: [f32; 2] = from_fn(|axis| pass.sigma[axis] * density[axis]);
         if sigma[0].max(sigma[1]) <= SMALLEST {
+            if lit && pass.linear {
+                relight(&mut cells, to_gamma());
+            }
             continue;
         }
         let horizontal = kernel(sigma[0]);
@@ -288,7 +304,7 @@ pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32;
             }
             cells.truncate(rows * width);
         }
-        if pass.linear {
+        if pass.linear && !lit {
             relight(&mut cells, to_linear());
         }
         if sigma[0] > SMALLEST {
@@ -309,8 +325,12 @@ pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32;
             }
         }
     }
+    cells
+}
+
+pub fn bytes(cells: &[Color]) -> Vec<u8> {
     let mut out = vec![0u8; cells.len() * 4];
-    for (dst, cell) in out.as_chunks_mut::<4>().0.iter_mut().zip(&cells) {
+    for (dst, cell) in out.as_chunks_mut::<4>().0.iter_mut().zip(cells) {
         let [r, g, b, a] = cell.map(|v| (v * 255. + 0.5) as u8);
         *dst = [r.min(a), g.min(a), b.min(a), a];
     }
