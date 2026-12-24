@@ -17,9 +17,9 @@ state speed = 0
 state jumps = 0
 
 Physics {
-    Circle().frame(width: 24, height: 24).body(.dynamic).id("hero")
+    Circle().fill(.accent).frame(width: 24, height: 24).body(.dynamic).id("hero")
         .sound("builtin:engine", loop: true, volume: 0.6, pitch: 0.8 + speed / 20)
-    Rect().frame(width: 40, height: 40).id("coin").sound("builtin:coin", trigger: level)
+    Rect().fill("orange").frame(width: 40, height: 40).id("coin").sound("builtin:coin", trigger: level)
 }
 .audio(music: level == 1 ? "builtin:music1" : "builtin:music2", crossfade: 2, paused: paused, listener: "hero")
 

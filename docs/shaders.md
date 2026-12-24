@@ -10,7 +10,7 @@ LOOM_COLOR_EFFECT(glowPulse) {
 }
 """
 
-Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glowPulse", "gold", animated: true)
+Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glowPulse", "#FFD60A", animated: true)
 ```
 
 ## Where shaders come from
