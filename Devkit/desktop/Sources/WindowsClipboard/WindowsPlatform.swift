@@ -98,7 +98,8 @@ public final class WindowsPlatform: PlatformServicing {
         input = idle.map { [base] in
             HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
                       selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts,
-                      events: HostInputEvents(screenTop: { Platform.current.screens.primary?.frame.maxY }))
+                      events: HostInputEvents(screenTop: { Platform.current.screens.primary?.frame.maxY }, frameOnScreen: Self.windowFrames,
+                                                observeScreens: { Platform.current.screens.observeParameters($0) }))
         } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         let appHost = items == nil && appearance == nil && taskbar == nil ? nil
@@ -157,6 +158,15 @@ public final class WindowsPlatform: PlatformServicing {
         userVerification = base.userVerification
         processUsage = base.processUsage
         cursor = HostCursor(over: base.cursor)
+        #endif
+    }
+
+    private static var windowFrames: ((HostInputPlace) -> CGRect?)? {
+        #if os(Windows)
+        let places = WindowsWindowPlace(monitors: { WindowsScreens.monitors().map(\.monitor) })
+        return { places.frame(of: $0) }
+        #else
+        return nil
         #endif
     }
 

@@ -70,11 +70,9 @@ public final class LinuxPlatform: PlatformServicing {
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         let events = HostInputEvents(
             screenTop: { Platform.current.screens.primary?.frame.maxY },
-            mainOrigin: {
-                let list = monitors?.currentMonitors() ?? []
-                return (list.first { $0.isPrimary } ?? list.first).map { CGPoint(x: $0.geometry.x, y: $0.geometry.y) } ?? .zero
-            },
-            knowsWindowPlaces: !Self.isWaylandSession(environment))
+            mainOrigin: { Self.mainOrigin(of: monitors?.currentMonitors() ?? []) },
+            knowsWindowPlaces: !Self.isWaylandSession(environment),
+            observeScreens: { Platform.current.screens.observeParameters($0) })
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil }, events: events)
         mediaControls = media?.makeControls() ?? base.mediaControls
         fallbackSearchIndex = (base as? LinuxPlatform)?.fallbackSearchIndex ?? base.searchIndex
@@ -108,6 +106,12 @@ public final class LinuxPlatform: PlatformServicing {
     public static func copyThroughPasteboard() -> ((String) -> Bool)? {
         guard let board = Platform.current.pasteboard as? DesktopPasteboard else { return nil }
         return { board.copy($0) }
+    }
+
+    static func mainOrigin(of monitors: [LinuxMonitor]) -> CGPoint {
+        let sorted = monitors.filter { !$0.geometry.isEmpty }.sorted { ($0.geometry.x, $0.geometry.y, $0.name) < ($1.geometry.x, $1.geometry.y, $1.name) }
+        let main = sorted.first { $0.isPrimary } ?? sorted.first { $0.geometry.x == 0 && $0.geometry.y == 0 } ?? sorted.first
+        return main.map { CGPoint(x: $0.geometry.x, y: $0.geometry.y) } ?? .zero
     }
 
     static func isWaylandSession(_ environment: [String: String]) -> Bool {

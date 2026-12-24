@@ -91,4 +91,52 @@ final class LinuxInputTests: XCTestCase {
         XCTAssertEqual(seen, .mouseDown)
         XCTAssertEqual(Platform.current.input.pressedMouseButtons, 1)
     }
+
+    func testWithoutAPrimaryFlagTheMonitorAtTheOriginIsTheMainScreenWhateverTheOrderOfTheList() {
+        let events = events(on: [monitor("b", 1920, 0, 1280, 720), monitor("a", 0, 0, 1920, 1080)])
+        XCTAssertEqual(place(events, at: CGPoint(x: 2020, y: 50)), CGPoint(x: 2030, y: 1010))
+        XCTAssertEqual(LinuxPlatform.mainOrigin(of: [monitor("b", 1920, 0, 1280, 720), monitor("a", 0, 0, 1920, 1080)]), .zero)
+        XCTAssertEqual(LinuxPlatform.mainOrigin(of: [monitor("b", 1920, 0, 1280, 720), monitor("c", 3200, 0, 800, 600)]), CGPoint(x: 1920, y: 0))
+        XCTAssertEqual(LinuxPlatform.mainOrigin(of: []), .zero)
+    }
+
+    func testAMainScreenThatIsNotAtTheOriginOfTheRootPutsTheMouseOnItsOwnBottomLeft() {
+        let events = events(on: [monitor("a", 0, 200, 1280, 720), monitor("b", 1280, 0, 1920, 1080, primary: true)])
+        XCTAssertEqual(place(events, at: CGPoint(x: 1280, y: 0)), CGPoint(x: 10, y: 1060))
+        XCTAssertEqual(place(events, at: CGPoint(x: 100, y: 300)), CGPoint(x: -1170, y: 760))
+    }
+
+    func testScreensOfTwoScalesSideBySideKeepOneSetOfPoints() {
+        let scales = [monitor("a", 0, 0, 1920, 1080, scale: 2, primary: true), monitor("b", 1920, 0, 1280, 720, scale: 1)]
+        let events = events(on: scales)
+        XCTAssertEqual(place(events, at: CGPoint(x: 2020, y: 50)), CGPoint(x: 2030, y: 1010))
+        XCTAssertEqual(place(events, at: CGPoint(x: 100, y: 50)), CGPoint(x: 110, y: 1010))
+        let swapped = self.events(on: [monitor("a", 0, 0, 1920, 1080, scale: 1, primary: true), monitor("b", 1920, 0, 1280, 720, scale: 2)])
+        XCTAssertEqual(place(swapped, at: CGPoint(x: 2020, y: 50)), CGPoint(x: 2030, y: 1010))
+    }
+
+    func testAMonitorRemovedWhileTheAppRunsMovesTheMouseToTheScreensThatAreLeft() {
+        final class Changing: LinuxDisplaySource {
+            var list: [LinuxMonitor]
+            var changed: (() -> Void)?
+
+            init(_ list: [LinuxMonitor]) { self.list = list }
+
+            func currentMonitors() -> [LinuxMonitor] { list }
+            func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation {
+                changed = handler
+                return PlatformBlockObservation {}
+            }
+        }
+        let source = Changing([monitor("a", 0, 0, 1920, 1080, primary: true), monitor("b", 1920, 0, 1280, 720)])
+        let idle = LinuxIdleTime(isWaylandSession: false, mutter: { nil }, screenSaver: { nil })
+        let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: source, idle: idle, environment: [:])
+        Platform.install(platform)
+        let events = (platform.input as! HostInput).events
+        XCTAssertEqual(place(events, at: CGPoint(x: 2020, y: 50)), CGPoint(x: 2030, y: 1010))
+        source.list = [monitor("b", 0, 0, 1280, 720, primary: true)]
+        source.changed?()
+        XCTAssertEqual(events.mouseLocation, CGPoint(x: 2030, y: 650))
+        XCTAssertEqual(place(events, at: CGPoint(x: 100, y: 50)), CGPoint(x: 110, y: 650))
+    }
 }

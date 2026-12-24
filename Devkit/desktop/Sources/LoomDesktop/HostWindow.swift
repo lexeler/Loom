@@ -19,6 +19,7 @@ final class HostWindow {
     var back: (() -> Bool)?
     var stage: DesktopStage?
     var size = CGSize.zero
+    var scale = CGFloat(1)
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
 

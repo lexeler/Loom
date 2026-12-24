@@ -347,5 +347,62 @@ final class InputEventsTests: XCTestCase {
         XCTAssertTrue(try Desktop.run(screen, Options(["keys.loom", "--shot", file.path, "--key", "enter", "--key", "shift-enter", "--key", "left"])))
         XCTAssertEqual(recognised, [true, false, false])
     }
+
+    func testTwoWindowsGiveEachEventTheirOwnWindowAndTheirOwnPlaceOnTheScreen() throws {
+        let one = StageWindow(size: size), other = StageWindow(size: size)
+        Desktop.main.stage = try DesktopStage(one, title: "One")
+        Desktop.main.place = WindowPlace(frame: CGRect(x: 100, y: 50, width: 200, height: 100))
+        let second = HostWindow(id: 1)
+        second.size = size
+        second.place = WindowPlace(frame: CGRect(x: 700, y: 80, width: 200, height: 100))
+        Desktop.windows[1] = second
+        Desktop.window = second
+        second.stage = try DesktopStage(other, title: "Two")
+        var log: [(PlatformEventKind, PlatformWindow?)] = []
+        collect([.mouseMoved, .mouseEntered, .mouseDown, .mouseUp]) { log.append(($0.kind, $0.hostWindow)) }
+        mouse(0, 5, 5, 0, 0, 0)
+        XCTAssertEqual(Platform.current.input.mouseLocation, CGPoint(x: 705, y: 915))
+        Desktop.window = Desktop.main
+        mouse(0, 5, 5, 0, 0, 0)
+        mouse(1, 5, 5, 0, 1, 0)
+        XCTAssertEqual(Platform.current.input.mouseLocation, CGPoint(x: 105, y: 945))
+        mouse(2, 5, 5, 0, 1, 0)
+        XCTAssertEqual(log.map(\.0), [.mouseEntered, .mouseMoved, .mouseEntered, .mouseMoved, .mouseDown, .mouseUp])
+        XCTAssertEqual(log.count, 6)
+        XCTAssertTrue(log[0].1 === other && log[1].1 === other)
+        XCTAssertTrue(log[2...].allSatisfy { $0.1 === one })
+    }
+
+    func testAButtonHeldInTheFirstWindowSurvivesTheClosingOfAnotherWindow() throws {
+        _ = try open(Self.tap)
+        let second = HostWindow(id: 1)
+        second.size = size
+        Desktop.windows[1] = second
+        mouse(1, 30, 40, 0, 1, 0)
+        second.ended()
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 1)
+        Desktop.windows[1] = nil
+    }
+
+    func testADragAfterTheFocusWasLostHoldsTheButtonAgain() throws {
+        _ = try open(Self.tap)
+        mouse(1, 30, 40, 0, 1, 0)
+        Desktop.focusLost()
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 0)
+        mouse(0, 31, 40, 1, 0, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 1)
+        mouse(2, 31, 40, 0, 1, 0)
+        XCTAssertEqual(Platform.current.input.pressedMouseButtons, 0)
+    }
+
+    func testAWindowOnAScreenOfAnotherScaleIsPlacedByThePhysicalPlaceOfTheScreen() throws {
+        let screens = HostInputEvents(screenTop: { 1000 }, frameOnScreen: { $0.scale == 2 ? CGRect(x: 1920, y: 400, width: 200, height: 100) : nil })
+        Platform.install(Platform.headless(input: HostInput(base: previous.input, idle: { 0 }, events: screens)))
+        _ = try open(Self.tap)
+        Desktop.main.place = WindowPlace(frame: CGRect(x: 960, y: 100, width: 200, height: 100))
+        Desktop.main.scale = 2
+        mouse(0, 30, 40, 0, 0, 0)
+        XCTAssertEqual(Platform.current.input.mouseLocation, CGPoint(x: 1950, y: 460))
+    }
 }
 #endif

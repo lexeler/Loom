@@ -422,4 +422,96 @@ final class HostInputEventsTests: XCTestCase {
             XCTAssertNil(events.pointerEvent(kind, at: .zero, in: window))
         }
     }
+
+    func testTheMouseFollowsTheScreensWhenTheyChangeWithoutANewEvent() {
+        var top: CGFloat = 1080
+        let events = HostInputEvents(screenTop: { top })
+        send(events, .moved(held: nil), at: CGPoint(x: 0, y: 0))
+        XCTAssertEqual(events.mouseLocation?.y, 1030)
+        top = 720
+        events.screensChanged()
+        XCTAssertEqual(events.mouseLocation?.y, 670)
+    }
+
+    func testTheScreensAreWatchedOnceAndAChangeIsHeardWhenAMonitorGoesAway() {
+        var top: CGFloat = 1080
+        var changed: (() -> Void)?
+        var watches = 0
+        let events = HostInputEvents(screenTop: { top }, observeScreens: { handler in
+            watches += 1
+            changed = handler
+            return PlatformBlockObservation {}
+        })
+        XCTAssertEqual(watches, 0)
+        send(events, .moved(held: nil), at: CGPoint(x: 0, y: 0))
+        send(events, .moved(held: nil), at: CGPoint(x: 1, y: 1))
+        XCTAssertEqual(watches, 1)
+        XCTAssertEqual(events.mouseLocation?.y, 1029)
+        top = 720
+        changed?()
+        XCTAssertEqual(events.mouseLocation, CGPoint(x: 101, y: 669))
+    }
+
+    func testAFrameOfTheWindowOnTheScreenReplacesTheOriginOfTheWindow() {
+        let frame = CGRect(x: 1500, y: 300, width: 400, height: 300)
+        let events = HostInputEvents(screenTop: { 1080 }, frameOnScreen: { $0.scale == 2 ? frame : nil })
+        send(events, .moved(held: nil), at: CGPoint(x: 10, y: 20), place: HostInputPlace(origin: CGPoint(x: 960, y: 40), size: CGSize(width: 400, height: 300), scale: 2))
+        XCTAssertEqual(events.mouseLocation, CGPoint(x: 1510, y: 580))
+        send(events, .moved(held: nil), at: CGPoint(x: 10, y: 20))
+        XCTAssertEqual(events.mouseLocation, CGPoint(x: 110, y: 1010))
+        let blind = HostInputEvents(screenTop: { 1080 }, knowsWindowPlaces: false, frameOnScreen: { _ in frame })
+        send(blind, .moved(held: nil), at: CGPoint(x: 10, y: 20))
+        XCTAssertEqual(blind.mouseLocation, CGPoint(x: 10, y: 1060))
+    }
+
+    func testAButtonStillHeldAfterTheFocusCameBackIsHeldAgainByTheNextDrag() {
+        let events = makeEvents()
+        send(events, .pressed(button: 0))
+        events.focusLost()
+        XCTAssertEqual(events.pressedMouseButtons, 0)
+        send(events, .moved(held: 0))
+        XCTAssertEqual(events.pressedMouseButtons, 1)
+        send(events, .released(button: 0))
+        XCTAssertEqual(events.pressedMouseButtons, 0)
+    }
+
+    func testAReleaseAfterTheFocusWasLostLeavesNoButtonHeld() {
+        let events = makeEvents()
+        send(events, .pressed(button: 1))
+        send(events, .pressed(button: 0))
+        events.focusLost()
+        send(events, .released(button: 1))
+        XCTAssertEqual(events.pressedMouseButtons, 0)
+    }
+
+    func testClosingAnotherWindowKeepsTheButtonsHeldInTheOneUnderThePointer() {
+        let events = makeEvents(), first = Window(), second = Window()
+        send(events, .pressed(button: 0), in: first)
+        events.windowClosed(second)
+        XCTAssertEqual(events.pressedMouseButtons, 1)
+        events.windowClosed(first)
+        XCTAssertEqual(events.pressedMouseButtons, 0)
+        send(events, .moved(held: nil), in: second)
+        XCTAssertEqual(events.mouseLocation, CGPoint(x: 110, y: 1010))
+    }
+
+    func testAMonitorThatRemovesEveryMonitorStillLetsTheScreenHandleTheEvent() {
+        let events = makeEvents()
+        var handled = 0, heard = 0
+        var observations: [PlatformObservation] = []
+        for _ in 0..<3 {
+            observations.append(events.monitorLocal(mask: everything) { event in
+                heard += 1
+                observations.removeAll()
+                return event
+            }!)
+        }
+        send(events, .pressed(button: 0)) { handled += 1 }
+        XCTAssertEqual(handled, 1)
+        XCTAssertEqual(heard, 1)
+        XCTAssertEqual(events.monitorCount, 0)
+        send(events, .released(button: 0)) { handled += 1 }
+        XCTAssertEqual(handled, 2)
+        XCTAssertEqual(heard, 1)
+    }
 }

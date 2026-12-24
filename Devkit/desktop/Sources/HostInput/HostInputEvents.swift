@@ -4,10 +4,12 @@ import PlatformServices
 public struct HostInputPlace: Equatable {
     public var origin: CGPoint
     public var size: CGSize
+    public var scale: CGFloat
 
-    public init(origin: CGPoint, size: CGSize) {
+    public init(origin: CGPoint, size: CGSize, scale: CGFloat = 1) {
         self.origin = origin
         self.size = size
+        self.scale = scale
     }
 }
 
@@ -53,11 +55,15 @@ public final class HostInputEvents {
     private let screenTop: () -> CGFloat?
     private let mainOrigin: () -> CGPoint
     private let knowsWindowPlaces: Bool
+    private let frameOnScreen: ((HostInputPlace) -> CGRect?)?
+    private let observeScreens: ((@escaping () -> Void) -> PlatformObservation?)?
     private var cachedScreens: (top: CGFloat?, origin: CGPoint, at: TimeInterval)?
     private var stack: [DesktopInputEvent] = []
     private var monitors: [Monitor] = []
     private var pressed = 0
-    private var screenLocation: CGPoint?
+    private var lastPointer: (point: CGPoint, place: HostInputPlace)?
+    private var screensWatch: PlatformObservation?
+    private var isWatchingScreens = false
     private var sawPointer = false
     private weak var hoverWindow: AnyObject?
     private var isInside = false
@@ -65,17 +71,23 @@ public final class HostInputEvents {
     private var scrollPhase = PlatformScrollPhase.none
     private var lastScroll: LastScroll?
 
-    public init(screenTop: @escaping () -> CGFloat? = { nil }, mainOrigin: @escaping () -> CGPoint = { .zero }, knowsWindowPlaces: Bool = true) {
+    public init(screenTop: @escaping () -> CGFloat? = { nil }, mainOrigin: @escaping () -> CGPoint = { .zero }, knowsWindowPlaces: Bool = true,
+                frameOnScreen: ((HostInputPlace) -> CGRect?)? = nil, observeScreens: ((@escaping () -> Void) -> PlatformObservation?)? = nil) {
         self.screenTop = screenTop
         self.mainOrigin = mainOrigin
         self.knowsWindowPlaces = knowsWindowPlaces
+        self.frameOnScreen = frameOnScreen
+        self.observeScreens = observeScreens
     }
 
     public var isPlaceKnown: Bool { knowsWindowPlaces }
 
     public var currentEvent: DesktopInputEvent? { lock.withLock { stack.last } }
 
-    public var mouseLocation: CGPoint? { lock.withLock { screenLocation } }
+    public var mouseLocation: CGPoint? {
+        guard let last = lock.withLock({ lastPointer }) else { return nil }
+        return screenPoint(last.point, in: last.place)
+    }
 
     public var pressedMouseButtons: Int? { lock.withLock { sawPointer ? pressed : nil } }
 
@@ -144,11 +156,11 @@ public final class HostInputEvents {
     }
 
     public func pointer(_ action: HostPointerAction, at point: CGPoint, clicks: Int, modifiers: UInt32, in window: AnyObject?, place: HostInputPlace, handle: () -> Void) {
+        watchScreens()
         let local = windowPoint(point, in: place)
-        let screen = screenPoint(point, in: place)
         let (button, entering) = lock.withLock { () -> (Int, Bool) in
             sawPointer = true
-            screenLocation = screen
+            lastPointer = (point, place)
             windowLocation = local
             var button = 0
             switch action {
@@ -191,11 +203,11 @@ public final class HostInputEvents {
     }
 
     public func scroll(at point: CGPoint, deltaX: Double, deltaY: Double, isPrecise: Bool, modifiers: UInt32, in window: AnyObject?, place: HostInputPlace, handle: () -> Void) {
+        watchScreens()
         let local = windowPoint(point, in: place)
-        let screen = screenPoint(point, in: place)
         let phase = lock.withLock { () -> PlatformScrollPhase in
             sawPointer = true
-            screenLocation = screen
+            lastPointer = (point, place)
             windowLocation = local
             lastScroll = LastScroll(window: window, location: local, modifiers: modifiers, isPrecise: isPrecise)
             guard isPrecise else { return .none }
@@ -261,6 +273,8 @@ public final class HostInputEvents {
     }
 
     private func screenPoint(_ point: CGPoint, in place: HostInputPlace) -> CGPoint {
+        watchScreens()
+        if knowsWindowPlaces, let frame = frameOnScreen?(place) { return CGPoint(x: frame.minX + point.x, y: frame.maxY - point.y) }
         let screens = mainScreen()
         let origin = knowsWindowPlaces ? CGPoint(x: place.origin.x - screens.origin.x, y: place.origin.y - screens.origin.y) : .zero
         let top = screens.top ?? origin.y + place.size.height
@@ -274,6 +288,16 @@ public final class HostInputEvents {
         let found = (top: screenTop(), origin: mainOrigin())
         lock.withLock { cachedScreens = (found.top, found.origin, now) }
         return found
+    }
+
+    private func watchScreens() {
+        let first = lock.withLock { () -> Bool in
+            defer { isWatchingScreens = true }
+            return !isWatchingScreens
+        }
+        guard first, let observeScreens else { return }
+        let watch = observeScreens { [weak self] in self?.screensChanged() }
+        lock.withLock { screensWatch = watch }
     }
 
     private static func clamped(_ button: Int) -> Int { min(max(0, button), buttonLimit - 1) }

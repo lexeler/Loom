@@ -12,7 +12,7 @@ extension Desktop {
     private static var eventWindow: AnyObject { window.stage?.window ?? window }
 
     private static var eventPlace: HostInputPlace {
-        HostInputPlace(origin: window.place?.frame.origin ?? .zero, size: window.size)
+        HostInputPlace(origin: window.place?.frame.origin ?? .zero, size: window.size, scale: window.scale)
     }
 
     static func routePointer(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32, _ handle: () -> Void) {
