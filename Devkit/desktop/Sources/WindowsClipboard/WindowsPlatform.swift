@@ -81,7 +81,8 @@ public final class WindowsPlatform: PlatformServicing {
         self.notifications = notifications ?? base.notifications
         input = idle.map { [base] in
             HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
-                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts)
+                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts,
+                      events: HostInputEvents(screenTop: { Platform.current.screens.primary?.frame.maxY }))
         } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         let appHost = items == nil && appearance == nil && taskbar == nil ? nil

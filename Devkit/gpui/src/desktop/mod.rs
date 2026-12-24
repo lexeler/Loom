@@ -38,6 +38,7 @@ mod glide;
 mod group;
 mod held_keys;
 mod idle;
+mod input_events;
 #[cfg(target_os = "linux")]
 mod keyboard;
 #[cfg(target_os = "linux")]

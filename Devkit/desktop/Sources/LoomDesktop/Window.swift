@@ -101,6 +101,10 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
 }
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
+    Desktop.routePointer(kind, x, y, button, clicks, modifiers) { handleMouse(kind, x, y, button, clicks, modifiers) }
+}
+
+private func handleMouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     if kind == 4 {
         Desktop.screen?.settlePress()
         return
@@ -125,6 +129,10 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
 }
 
 func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
+    Desktop.routeScroll(x, y, dx, dy, precise) { handleScroll(x, y, dx, dy, precise) }
+}
+
+private func handleScroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     if Desktop.stage?.pluginsTakeWheel(at: p, dx: Double(dx), dy: Double(dy), precise: precise) == true { return }
@@ -193,9 +201,19 @@ func listen() {
         Desktop.screen?.keyUp(name)
     }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
-    loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
-    loom_host_on_scroll_start(cancelHostScroll)
-    loom_host_on_scroll_cancel(cancelHostScroll)
+    loom_host_on_lift {
+        Desktop.scrollEnded(cancelled: false)
+        return Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true
+    }
+    loom_host_on_scroll_start {
+        Desktop.scrollStarted()
+        cancelHostScroll()
+    }
+    loom_host_on_scroll_cancel {
+        Desktop.scrollEnded(cancelled: true)
+        cancelHostScroll()
+    }
+    Desktop.listenToInput()
     loom_host_on_pinch { kind, x, y, magnification in
         guard let phase = Screen.Pinch(rawValue: kind) else { return }
         if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }

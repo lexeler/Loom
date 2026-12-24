@@ -1,9 +1,9 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, input_events, media, panes, place, shield, stage, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
     Pixels, canvas, div, px, size,
 };
@@ -306,7 +306,7 @@ fn alt_gr(m: Modifiers) -> bool {
     cfg!(not(target_os = "macos")) && m.control && m.alt
 }
 
-fn mask(m: Modifiers) -> u32 {
+pub(super) fn mask(m: Modifiers) -> u32 {
     u32::from(m.shift) | u32::from(m.control) << 1 | u32::from(m.alt) << 2 | u32::from(m.platform) << 3 | u32::from(secondary(m)) << 4
 }
 
@@ -502,6 +502,12 @@ impl Render for Screen {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
+                let stroke = &event.keystroke;
+                let scope = input_events::begin(input_events::DOWN, &stroke.key, stroke.key_char.as_deref(), stroke.modifiers, event.is_held);
+                if scope.swallowed {
+                    cx.stop_propagation();
+                    return settle(window, cx);
+                }
                 GLIDE.with_borrow_mut(Glide::stop);
                 #[cfg(target_os = "linux")]
                 if webkit::takes(&event.keystroke, true, event.is_held, cx) {
@@ -524,8 +530,18 @@ impl Render for Screen {
                 cx.stop_propagation();
                 settle(window, cx);
             }))
+            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, window, _| {
+                panes::enter(window);
+                let _scope = input_events::begin(input_events::MODIFIERS, "", None, event.modifiers, false);
+            }))
             .on_key_up(cx.listener(|_, event: &KeyUpEvent, window, cx| {
                 panes::enter(window);
+                let stroke = &event.keystroke;
+                let scope = input_events::begin(input_events::UP, &stroke.key, stroke.key_char.as_deref(), stroke.modifiers, false);
+                if scope.swallowed {
+                    cx.stop_propagation();
+                    return;
+                }
                 if held_keys::release(&event.keystroke.key) {
                     settle(window, cx);
                 }
@@ -813,6 +829,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         panes::enter(window);
         if !window.is_window_active() {
             super::pointer_lock::loom_pointer_unlock();
+            input_events::lost();
         }
         report_presence(window);
         if !window.is_window_active() && held_keys::release_all() {
