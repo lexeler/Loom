@@ -22,6 +22,14 @@ enum ScenePluginPolicy {
         input || pending || (idleFps <= 0 && motion())
     }
 
+    static let ambientFps: Double = 60
+    static let ambientAfter: Double = 1.5
+
+    static func idleFps(_ value: Value?) -> Double {
+        guard let fps = value?.asDouble, fps.isFinite, fps > 0 else { return 0 }
+        return min(fps, ambientFps).rounded()
+    }
+
     static func targetFps(fullRate: Bool, idleFps: Double, ambientFps: Double) -> Double {
         fullRate ? 0 : (idleFps > 0 ? idleFps : ambientFps)
     }

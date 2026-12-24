@@ -508,6 +508,14 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(stage.pixel(62, 50), SIMD4(128, 0, 0, 255))
     }
 
+    func testAQuietSceneAsksForItsIdleFrameRateUntilItIsUsed() throws {
+        for (argument, quiet) in [("", 60), (", idleFps: 30", 30), (", idleFps: 0", 60), (", idleFps: 500", 60), (", idleFps: 7.4", 7), (", idleFps: -5", 60)] as [(String, Double)] {
+            let stage = try Stage(scene("Mesh(.box).spin([0, 40, 0])", "camera: .ortho(size: 4, position: [0, 0, 10])" + argument))
+            XCTAssertEqual(stage.driver.frameRate(isUsed: false), quiet, argument)
+            XCTAssertEqual(stage.driver.frameRate(isUsed: true), 60, argument)
+        }
+    }
+
     func testCloudsDimTheSunButNotAmbientLightWhenChoosingAGlyph() {
         var light = RasterLight3D()
         let normal = F4(0, 1, 0, 0)

@@ -398,7 +398,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             if let seed = r["seed"]?.asDouble, seed.isFinite { c.seed = UInt64(max(1, min(abs(seed), 9_007_199_254_740_991))) }
             c.shadows = SceneShadows3D(r)
             c.paused = r["paused"]?.isTruthy ?? false
-            if let fps = r["idleFps"]?.asDouble, fps.isFinite, fps > 0 { c.idleFps = min(fps, LoomScenePlugin.ambientFps).rounded() } else { c.idleFps = 0 }
+            c.idleFps = ScenePluginPolicy.idleFps(r["idleFps"])
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
@@ -438,8 +438,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.particlesActive || scene.emittersActive || scene.dust.alive(at: scene.time) || renderer?.resourcesPending == true || scene.picturesSlide)
     }
 
-    static let ambientFps: Double = 60
-    static let ambientAfter: Double = 1.5
+    static let ambientFps = ScenePluginPolicy.ambientFps
+    static let ambientAfter = ScenePluginPolicy.ambientAfter
     var lastInteraction: Double = 0
     private(set) var clockFps: Double = 0
     private var lastTickAt: Double = 0
