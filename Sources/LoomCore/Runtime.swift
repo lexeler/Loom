@@ -869,7 +869,16 @@ public final class Element {
         return link
     }
 
-    fileprivate(set) var cachedLayoutChildren: [Element]?
+    fileprivate(set) var cachedLayoutChildren: (placed: [Element], unplaced: [Element])?
+    func forgetLayoutChildren() {
+        cachedLayoutChildren = nil
+        var next = parent
+        while let e = next {
+            e.cachedLayoutChildren = nil
+            if !e.kind.isTransparent { break }
+            next = e.parent
+        }
+    }
     public var isLazy: Bool { lazyRows != nil }
     package var hasDynamicRows: Bool {
         guard let scroll else { return false }
@@ -930,21 +939,29 @@ public final class Element {
     }
 
     public var layoutChildren: [Element] {
-        if let c = cachedLayoutChildren { return c }
+        if let c = cachedLayoutChildren { return c.placed }
         if !storedChildren.contains(where: { $0.kind.isTransparent || $0.storedStyle.hidden }) {
-            cachedLayoutChildren = storedChildren
+            cachedLayoutChildren = (storedChildren, [])
             return storedChildren
         }
-        var r: [Element] = []
+        var r: [Element] = [], unplaced: [Element] = []
         r.reserveCapacity(children.count)
-        appendLayoutChildren(into: &r)
-        cachedLayoutChildren = r
+        appendLayoutChildren(into: &r, unplaced: &unplaced)
+        cachedLayoutChildren = (r, unplaced)
         return r
     }
 
-    private func appendLayoutChildren(into r: inout [Element]) {
-        for c in children where !c.storedStyle.hidden {
-            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else { r.append(c) }
+    public var unplacedChildren: [Element] { cachedLayoutChildren?.unplaced ?? [] }
+
+    private func appendLayoutChildren(into r: inout [Element], unplaced: inout [Element]) {
+        for c in children {
+            let hidden = c.storedStyle.hidden
+            if !hidden, !c.kind.isTransparent {
+                r.append(c)
+                continue
+            }
+            unplaced.append(c)
+            if !hidden { c.appendLayoutChildren(into: &r, unplaced: &unplaced) }
         }
     }
 
@@ -4798,13 +4815,7 @@ public final class LoomRuntime {
             if d.contains(.children) || parentChange == .visibility {
                 if d.contains(.children) || e.layoutParentKind == .fits { hierarchyGeneration &+= 1 }
                 if d.contains(.children), scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
-                e.cachedLayoutChildren = nil
-                var q = e.parent
-                while let x = q {
-                    x.cachedLayoutChildren = nil
-                    if !x.kind.isTransparent { break }
-                    q = x.parent
-                }
+                e.forgetLayoutChildren()
             }
         }
         let epoch = markEpoch
