@@ -127,7 +127,7 @@ final class SceneRaster3D {
             }
             for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 {
                 let o = at * 4, a = min(v.w, 1)
-                let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
+                let source = SIMD4(v.x, v.y, v.z, a)
                 let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
                 let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
                 for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }

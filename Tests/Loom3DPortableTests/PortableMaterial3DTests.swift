@@ -85,6 +85,26 @@ final class PortableMaterial3DTests: XCTestCase {
         }
     }
 
+    func testASpriteColourAboveItsAlphaAddsLightToTheMesh() throws {
+        let source = #"""
+        shader glow """
+        LOOM_INSTANCE(glow) { return half4(half3(instance.args.rgb), 0.2h); }
+        """
+        shader glowPlace """
+        LOOM_PLACE(glowPlace) {
+            float4 at = u.args[0];
+            return float4x4(float4(u.size.x * at.x, u.size.y * at.y, u.size.y * at.z, 0.0), u.args[1], float4(0.0), float4(1.0, 0.0, 0.0, 0.0));
+        }
+        """
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "clear", shadows: false) {
+            Mesh(.box).size([1, 1, 1]).material(.unlit).color("#00FF00")
+            Sprites3D("glow", [0.5, 0.5, 0.3, 0], [0.6, 0.4, 0.2, 1], instances: 1, place: "glowPlace", depth: .front)
+        }.frame(width: 100, height: 100)
+        """#
+        let driver = try draw(.app, source)
+        XCTAssertEqual(pixel(driver, 50, 50), SIMD4(153, 255, 51, 255))
+    }
+
     func testCameraShiftMovesThePictureWithoutChangingItsPerspective() throws {
         func scene(_ shift: String) -> String {
             """

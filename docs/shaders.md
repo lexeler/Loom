@@ -100,6 +100,7 @@ Each draw reads the command buffer's GPU time. Three frames in a row over budget
 - Below app trust every numeric shader argument is clamped to ±64. At app trust a document's own shader gets any finite number, so a colour can be packed into one argument.
 - `u.time` advances only with `animated: true`.
 - Return premultiplied colours; `loom_color(u.args[i])` premultiplies a colour argument for you.
+- A returned colour may be above its alpha. It adds light to the picture below, `colour + (1 - alpha) * below`, and is held to 1 only at the end, as in Metal. `half4(1, 0.5, 0, 0)` is a pure glow.
 - A shader that is too slow is switched off silently (see [Watchdog](#watchdog)); check the GPU time before shipping a heavy effect.
 
 ## Independent samples

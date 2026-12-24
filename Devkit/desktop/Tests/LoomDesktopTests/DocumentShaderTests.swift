@@ -330,6 +330,70 @@ final class DocumentShaderTests: XCTestCase {
         }
     }
 
+    private static let light = """
+    shader light \"""
+    LOOM_FILL(light) { return half4(0.6h, 0.4h, 0.2h, 0.2h); }
+    \"""
+    shader lamp \"""
+    LOOM_INSTANCE(lamp) { return half4(0.6h, 0.4h, 0.2h, 0.2h); }
+    \"""
+    shader dim \"""
+    LOOM_FILL(dim) { return half4(0.3h, 0.2h, 0.1h, 0.5h); }
+    \"""
+    shader middle \"""
+    LOOM_PLACE(middle) { return float4x4(float4(u.size * 0.5, u.size.x, 0), float4(1), float4(0), float4(1, 0, 0, 0)); }
+    \"""
+
+    """
+
+    private func cell(_ view: String, below: String) -> String {
+        "ZStack { Rect().fill(\"\(below)\").frame(width: 40, height: 40)\n\(view) }.frame(width: 40, height: 40)"
+    }
+
+    func testLightAboveItsAlphaIsAddedToThePictureBelow() throws {
+        let light: [Float] = [0.6, 0.4, 0.2], alpha: Float = 0.2, side = 40
+        let views: [(String, Float)] = [
+            ("MetalView(\"light\").frame(width: 40, height: 40)", 1),
+            ("MetalView(\"light\").frame(width: 40, height: 40).cornerRadius(8).clip()", 1),
+            ("MetalView(\"light\").frame(width: 40, height: 40).rotation(90)", 1),
+            ("MetalView(\"light\").frame(width: 40, height: 40).opacity(0.5)", 0.5),
+            ("ZStack { MetalView(\"light\").frame(width: 40, height: 40) }.frame(width: 40, height: 40).opacity(0.5)", 0.5),
+            ("MetalView(\"lamp\", instances: 1, place: \"middle\").frame(width: 40, height: 40)", 1)
+        ]
+        let belows: [(String, [Float])] = [("#000000", [0, 0, 0]), ("#204060", [32, 64, 96]), ("#FFFFFF", [255, 255, 255])]
+        let width = views.count * side, height = belows.count * side
+        let rows = belows.map { below in "HStack(spacing: 0) {\n" + views.map { cell($0.0, below: below.0) }.joined(separator: "\n") + "\n}" }
+        let bytes = try picture(Self.light + "VStack(spacing: 0) {\n" + rows.joined(separator: "\n") + "\n}.fillWidth().fillHeight()", CGSize(width: width, height: height))
+        for (row, below) in belows.enumerated() {
+            for (column, view) in views.enumerated() {
+                let middle = side / 2
+                let y: Int = (row * side + middle) * 2
+                let x: Int = (column * side + middle) * 2
+                let at = (y * width * 2 + x) * 4
+                let shown = Array(bytes[at..<at + 4])
+                for channel in 0..<3 {
+                    let expected = min(255, light[channel] * view.1 * 255 + (1 - alpha * view.1) * below.1[channel])
+                    XCTAssertEqual(Float(shown[channel]), expected, accuracy: 2.5, "\(view.0) over \(below.0) channel \(channel)")
+                }
+                XCTAssertEqual(shown[3], 255)
+            }
+        }
+    }
+
+    func testAGlowWithoutAnyAlphaOnlyAddsLight() throws {
+        let source = Self.light + "shader glow \"\"\"\nLOOM_FILL(glow) { return half4(0.5h, 0.25h, 0.0h, 0.0h); }\n\"\"\"\n"
+        let bytes = try picture(source + cell("MetalView(\"glow\").frame(width: 40, height: 40)", below: "#204060"), CGSize(width: 40, height: 40))
+        let at = (40 * 2 * 40 + 40) * 4
+        XCTAssertEqual(Array(bytes[at..<at + 4]), [160, 128, 96, 255])
+    }
+
+    func testColourUnderItsAlphaIsBlendedAsBefore() throws {
+        let bytes = try picture(Self.light + "VStack(spacing: 0) {\n" + cell("MetalView(\"dim\").frame(width: 40, height: 40)", below: "#204060") + "\n}.fillWidth().fillHeight()", CGSize(width: 40, height: 40))
+        let at = (40 * 2 * 40 + 40) * 4
+        let expected: [Float] = [0.3 * 255 + 0.5 * 32, 0.2 * 255 + 0.5 * 64, 0.1 * 255 + 0.5 * 96, 255]
+        XCTAssertEqual(Array(bytes[at..<at + 4]), expected.map { UInt8($0.rounded()) })
+    }
+
     private func frames(_ source: String, reducesMotion: Bool = false) throws -> [Bool] {
         let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
         let session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: .untrusted), measurer: type)

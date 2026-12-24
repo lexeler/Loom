@@ -31,7 +31,6 @@ fn draw(program: &Program, frame: &Frame, grid: &Grid, content: Option<&Content<
     (program.work(grid.columns, grid.rows) <= MAX_WORK).then(|| {
         program.draw(frame, grid, content, |color| {
             let [r, g, b, a] = each(color).map(|v| round_channel(v.clamp(0., 1.) * 255.));
-            let [r, g, b] = [r.min(a), g.min(a), b.min(a)];
             if swaps { [b, g, r, a] } else { [r, g, b, a] }
         })
     })
@@ -119,6 +118,19 @@ mod tests {
     #[test]
     fn a_fill_is_written_as_blue_green_red_alpha() {
         assert_eq!(picture(&red(), 3, 24, 5.), Some([0, 0, 255, 255].repeat(6)));
+    }
+
+    fn light() -> Vec<u32> {
+        let mut words = red();
+        for (at, value) in [(7, 0.6_f32), (12, 0.4), (17, 0.2), (22, 0.2)] {
+            words[at] = value.to_bits();
+        }
+        words
+    }
+
+    #[test]
+    fn a_colour_above_its_alpha_keeps_its_light() {
+        assert_eq!(picture(&light(), 3, 24, 5.), Some([51, 102, 153, 51].repeat(6)));
     }
 
     #[test]

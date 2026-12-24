@@ -312,8 +312,7 @@ fn nearest(v: f32) -> u8 {
 
 fn round<const C: usize>(cells: &[[f32; C]], pixels: &mut [[u8; C]]) {
     for (cell, pixel) in cells.iter().zip(pixels) {
-        let alpha = cell[C - 1].min(255.);
-        *pixel = cell.map(|v| nearest(v.min(alpha)));
+        *pixel = cell.map(|v| nearest(v.min(255.)));
     }
 }
 
@@ -394,6 +393,13 @@ mod tests {
         let across = |v: f32, count: u32| (((v + reach) / (100. + 2. * reach) * count as f32) as u32).min(count - 1);
         let i = (across(y, b.height) * b.width + across(x, b.width)) as usize * 4;
         [b.pixels[i], b.pixels[i + 1], b.pixels[i + 2], b.pixels[i + 3]]
+    }
+
+    #[test]
+    fn a_colour_above_its_alpha_is_rounded_as_it_is() {
+        let mut pixels = [[0u8; 4]; 2];
+        round(&[[153., 102., 51., 51.], [300., 10., 5., 255.]], &mut pixels);
+        assert_eq!(pixels, [[153, 102, 51, 51], [255, 10, 5, 255]]);
     }
 
     #[test]
@@ -529,7 +535,7 @@ mod tests {
                     assert_eq!((b.width, b.height), (same.width, same.height));
                     for (pixel, same) in b.pixels.as_chunks::<4>().0.iter().zip(same.pixels.as_chunks::<4>().0) {
                         assert!(pixel.iter().zip(same).all(|(a, b)| a.abs_diff(*b) <= 1), "{picture:?} {sigma} {pixel:?} {same:?}");
-                        assert!(pixel.iter().all(|channel| *channel <= pixel[3]), "{pixel:?}");
+                        assert!(premultiplied || pixel.iter().all(|channel| *channel <= pixel[3]), "{pixel:?}");
                     }
                 }
             }

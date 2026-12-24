@@ -164,11 +164,10 @@ final class InstanceRaster {
         func byte(_ v: Float) -> UInt8 { UInt8(min(max(v, 0), 1) * 255 + 0.5) }
         var result = [UInt8](repeating: 0, count: color.count * 4)
         for (at, v) in color.enumerated() {
-            let a = min(v.w, 1)
-            result[at * 4] = byte(min(v.z, a))
-            result[at * 4 + 1] = byte(min(v.y, a))
-            result[at * 4 + 2] = byte(min(v.x, a))
-            result[at * 4 + 3] = byte(a)
+            result[at * 4] = byte(v.z)
+            result[at * 4 + 1] = byte(v.y)
+            result[at * 4 + 2] = byte(v.x)
+            result[at * 4 + 3] = byte(v.w)
         }
         return result
     }

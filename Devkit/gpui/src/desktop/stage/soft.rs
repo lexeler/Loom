@@ -841,8 +841,7 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
         let size = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
         let (width, height, mut small) = blur::reduce_to(most, data.as_bytes(0)?.as_chunks::<4>().0, size, data.is_premultiplied(0));
         for pixel in small.as_chunks_mut::<4>().0 {
-            let [b, g, r, a] = pixel.map(u32::from);
-            *pixel = (r.min(a) | g.min(a) << 8 | b.min(a) << 16 | a << 24).to_le_bytes();
+            pixel.swap(0, 2);
         }
         let map = Pixmap::from_vec(small, IntSize::from_wh(width, height)?)?;
         sources.pictures.insert(key, Source { map, used: true });
@@ -1013,7 +1012,8 @@ pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let image = BgraImage::from_premultiplied_bgra(width, height, pixels).ok()?;
+    let lit = pixels.as_chunks::<4>().0.iter().fold(false, |lit, [first, second, third, alpha]| lit | (first.max(second).max(third) > alpha));
+    let image = if lit { BgraImage::keep_premultiplied(width, height, pixels) } else { BgraImage::from_premultiplied_bgra(width, height, pixels) }.ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
 
@@ -2459,15 +2459,25 @@ mod tests {
     }
 
     #[test]
-    fn a_source_swaps_red_and_blue_and_keeps_every_channel_below_its_alpha() {
+    fn a_source_swaps_red_and_blue_and_keeps_every_channel_as_it_is() {
         let bgra: Vec<_> = (0..=255).flat_map(|a| (0..=255).map(move |c: u8| [c, 255 - c, c / 2, a])).collect();
         let image = BgraImage::keep_premultiplied(256, 256, bgra.as_flattened().to_vec()).unwrap();
         let data = Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]));
         let mut sources = Sources::default();
         let map = source(&mut sources, &data, blur::SOURCE_SIDE).unwrap();
         for ([b, g, r, a], shown) in bgra.into_iter().zip(map.data().as_chunks::<4>().0) {
-            assert_eq!(*shown, [r.min(a), g.min(a), b.min(a), a]);
+            assert_eq!(*shown, [r, g, b, a]);
         }
+    }
+
+    #[test]
+    fn a_bitmap_keeps_the_light_of_a_colour_above_its_alpha() {
+        let lit = bitmap(2, 1, vec![153, 102, 51, 51, 10, 20, 30, 255]).unwrap();
+        assert!(lit.is_premultiplied(0));
+        assert_eq!(lit.as_bytes(0).unwrap(), &[51, 102, 153, 51, 30, 20, 10, 255]);
+        let plain = bitmap(2, 1, vec![40, 30, 20, 100, 10, 20, 30, 255]).unwrap();
+        assert!(!plain.is_premultiplied(0));
+        assert_eq!(plain.as_bytes(0).unwrap(), &[51, 77, 102, 100, 30, 20, 10, 255]);
     }
 
     #[test]

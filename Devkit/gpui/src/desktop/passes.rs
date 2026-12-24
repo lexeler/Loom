@@ -311,8 +311,7 @@ pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32;
     }
     let mut out = vec![0u8; cells.len() * 4];
     for (dst, cell) in out.as_chunks_mut::<4>().0.iter_mut().zip(&cells) {
-        let [r, g, b, a] = cell.map(|v| (v * 255. + 0.5) as u8);
-        *dst = [r.min(a), g.min(a), b.min(a), a];
+        *dst = cell.map(|v| (v * 255. + 0.5) as u8);
     }
     out
 }
@@ -337,6 +336,12 @@ mod tests {
         assert_eq!(faded[20 * 40 + 20], RED);
         assert!((120..=150).contains(&faded[20 * 40][3]) && (55..=80).contains(&faded[0][3]), "{:?} {:?}", faded[20 * 40], faded[0]);
         assert_eq!(shown(40, &[4., 4., 1., 0., 0., 0., 0.], |_, _| RED), [RED; 1600]);
+    }
+
+    #[test]
+    fn a_blurred_colour_above_its_alpha_keeps_its_light() {
+        const LIGHT: [u8; 4] = [153, 102, 51, 51];
+        assert_eq!(shown(40, &[4., 4., 1., 0., 0., 0., 0.], |_, _| LIGHT), [LIGHT; 1600]);
     }
 
     #[test]
