@@ -41,6 +41,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let mock: Mock
     let environment: Environment
     let type: Typesetter
+    var prepared = PreparedRows()
     let images: Images
     let painter: Painter
     private var laidOutGlass: GlassBackend?
@@ -581,6 +582,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         clock.advance(to: time, resumingFrames: resumingFrames, with: rootScreen.clock)
         type.spoilers.time = time
         type.sweep()
+        let laidBefore = type.laidUnits
         session.engine.scale = CGFloat(scale)
         painter.dustLimit = runtime.trust == .untrusted ? 300 : nil
         painter.trusted = runtime.trust == .app
@@ -791,6 +793,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let due = [drawnDue, rootScreen === self ? flights?.next : nil].compactMap { $0 }.min().map { max(0, $0 - time) }
         if let next = [painter.wake, due, hinting, speaking, swiping || scrolling || !slides.isEmpty || elasticEdge?.isHeld == false ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
         if let paced = painter.paced { loom_host_pace(paced) }
+        prepared.advance(runtime, type, isBusy: type.laidUnits - laidBefore >= PreparedRows.busyUnits)
     }
 
     var pinsLag: Bool { painter.rowPins?.lags == true || nested.values.contains(where: \.pinsLag) }

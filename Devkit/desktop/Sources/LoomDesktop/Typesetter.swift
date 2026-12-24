@@ -403,6 +403,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var smooth = false
         var secret = false
 
+        var units: Int { spans.reduce(0) { $0 + $1.text.utf8.count } }
+
         func hash(into hasher: inout Hasher) {
             hasher.combine(width)
             hasher.combine(limit)
@@ -492,6 +494,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     static let splitCapacity = 1 << 15
     private var secrets: [String: String] = [:]
     private var frame = 0
+    private(set) var laidUnits = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
     init(palette: Palette, images: Images) {
@@ -555,6 +558,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     private func layout(_ key: Key, _ headerWidths: [CGFloat?]) -> TextLayout {
         if let known = layouts[key] { return known }
+        laidUnits += key.units
         let made = TextLayout(key, headerWidths: headerWidths, type: self)
         layouts[key] = made
         return made
@@ -571,6 +575,28 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         splits[mark, default: []].append(made)
         if let start { starts[start] = made }
         return made
+    }
+
+    func keep(_ layout: TextLayout) { layout.stamp = frame }
+
+    func warm(_ span: Span) {
+        _ = shaper.width(of: span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern))
+    }
+
+    func layOut(_ key: Key) -> TextLayout {
+        let titles = key.quotes.map { $0.title.map { block(Key(spans: [$0], width: .infinity, limit: 1)) } }
+        let made = layout(key.unpainted, titles.map { $0?.size.width })
+        keep(made)
+        return made
+    }
+
+    func key(_ e: Element, showing value: Value, isSpans: Bool, width: CGFloat) -> Key? {
+        let s = e.style
+        guard s.secretText.isEmpty, s.counter.isEmpty, hostedText == nil || !isSpans else { return nil }
+        let source = e.textRuns(rawText: isSpans ? "" : value.text, spans: isSpans ? value : s.spans)
+        guard !source.hasSpoiler, !source.rich.runs.contains(where: { $0.image != nil || $0.emoji != nil }) else { return nil }
+        let content = build(e, drawing: false, ink: nil, source: source)
+        return Key(s, content, width: width.isFinite ? Double(width) : .infinity)
     }
 
     func keep(_ block: TextBlock) {
@@ -673,7 +699,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func content(_ e: Element, showing text: String, ink: Ink?) -> Content { build(e, drawing: true, ink: ink, showing: text) }
 
-    private func build(_ e: Element, drawing: Bool, ink: Ink?, showing shownText: String? = nil) -> Content {
+    private func build(_ e: Element, drawing: Bool, ink: Ink?, showing shownText: String? = nil, source: LoomParsedSpans? = nil) -> Content {
         let s = e.style
         var spec = e.effectiveFont
         if !s.counter.isEmpty, spec.monospaced != true { spec.digits = true }
@@ -683,7 +709,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         if s.strikethrough { flags |= 4 }
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
-        let parsed = shownText != nil || s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let isBare = shownText != nil || source == nil && s.markdown.isEmpty && s.spans.isNull
+        let parsed = isBare ? nil : source ?? e.textRuns
         let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
             var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown, for: e)

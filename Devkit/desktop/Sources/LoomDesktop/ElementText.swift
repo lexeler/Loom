@@ -19,6 +19,8 @@ final class ElementText {
         if let known = e.textLayout as? ElementText, known.key == key { blocks = known.blocks }
     }
 
+    var widths: [CGFloat] { blocks.map(\.width) }
+
     static func measured(_ e: Element) -> TextBlock? { (e.textLayout as? ElementText)?.measured ?? e.textLayout as? TextBlock }
 
     func serves(_ e: Element, generation: Int) -> Bool { stamp == e.styleStamp && self.generation == generation }

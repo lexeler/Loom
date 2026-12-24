@@ -449,18 +449,23 @@ public final class LoomLayoutSession {
 public extension Element {
     var textRuns: LoomParsedSpans {
         let s = style
+        return textRuns(rawText: s.rawText, spans: s.spans)
+    }
+
+    func textRuns(rawText: String, spans: Value) -> LoomParsedSpans {
+        let s = style
         if s.markdown.isEmpty {
-            switch s.spans {
-            case .null: return LoomParsedSpans(plain: s.rawText)
+            switch spans {
+            case .null: return LoomParsedSpans(plain: rawText)
             case let .spans(parsed): return parsed
-            default: return LoomParsedSpans(LoomSpans.parse(s.spans))
+            default: return LoomParsedSpans(LoomSpans.parse(spans))
             }
         }
-        if s.spans.isNull && s.markdown == LoomRichMarkdown.mode {
-            return LoomParsedSpans(LoomRichMarkdown.parse(s.rawText))
+        if spans.isNull && s.markdown == LoomRichMarkdown.mode {
+            return LoomParsedSpans(LoomRichMarkdown.parse(rawText))
         }
-        let spans = s.spans.isNull ? Value.spans(LoomParsedSpans(plain: s.rawText)) : s.spans
-        return LoomParsedSpans(LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk,
+        let source = spans.isNull ? Value.spans(LoomParsedSpans(plain: rawText)) : spans
+        return LoomParsedSpans(LoomSpans.parse(source, markdown: s.markdown, boldInk: s.markdownInk,
                                                linkWeight: s.markdownLink))
     }
 }
