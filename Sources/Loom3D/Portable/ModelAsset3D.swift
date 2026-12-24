@@ -78,9 +78,17 @@ public struct ModelMaterial3D {
     public let textureIndex: Int
     public let isDoubleSided: Bool
     public let glyphKey: String
+    let coverage: ModelPreviewPayload.Coverage
+    let wrap: ModelPreviewPayload.Wrap
+    let emission: ModelPreviewPayload.Emission
+    let isPlain: Bool
 
     init(_ material: ModelPreviewPayload.Material) {
         glyphKey = Self.key(material.name)
+        coverage = material.coverage
+        wrap = material.wrap
+        emission = material.emission
+        isPlain = coverage == .opaque && wrap == .init() && emission == .init()
         color = material.color
         let r = UInt32(max(0, min(255, Int((material.color.x * 255).rounded()))))
         let g = UInt32(max(0, min(255, Int((material.color.y * 255).rounded()))))
@@ -219,6 +227,7 @@ public final class ModelSubmesh3D {
         let count = mesh.vertexCount
         let hasNormals = mesh.normals.count == count * 3
         let hasUV = mesh.texcoords.count == count * 2
+        let hasColors = mesh.colors.count == count * 4
         let skinned = mesh.isSkinned
         var verts: [ModelVertex3D] = []
         verts.reserveCapacity(count)
@@ -263,6 +272,10 @@ public final class ModelSubmesh3D {
                 joints = SIMD4<UInt16>(0, 0, 0, 0)
             }
             var vertex = ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints)
+            if hasColors {
+                let at = i * 4
+                vertex.pad1 = ~(UInt32(mesh.colors[at]) | UInt32(mesh.colors[at + 1]) << 8 | UInt32(mesh.colors[at + 2]) << 16 | UInt32(mesh.colors[at + 3]) << 24)
+            }
             if hasCards {
                 let ox = mesh.cards[i * 2], oy = mesh.cards[i * 2 + 1]
                 let qx = Int16(max(-32767, min(32767, (ox * 1024).rounded()))), qy = Int16(max(-32767, min(32767, (oy * 1024).rounded())))
