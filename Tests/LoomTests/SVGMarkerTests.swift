@@ -109,6 +109,25 @@ final class SVGMarkerTests: XCTestCase {
         assertMarkerPoints(c, [10, 10, 10, 14, 8, 14, 20, 10, 20, 14, 18, 14, 30, 10, 30, 14, 28, 14])
     }
 
+    func testOverflowDecidesWhetherAMarkerIsClipped() throws {
+        func clips(_ overflow: String, parent: String = "") throws -> Int {
+            try compile("<g \(parent)><marker id='m' \(overflow)><circle r='9'/></marker></g><path d='M5 5h9' marker-start='url(#m)'/>").clips.count
+        }
+        for overflow in ["overflow='visible'", "overflow='auto'", "style='overflow: Auto'", "overflow='inherit'"] { XCTAssertEqual(try clips(overflow), 0, overflow) }
+        for overflow in ["", "overflow='hidden'", "overflow='scroll'"] { XCTAssertEqual(try clips(overflow), 1, overflow) }
+        XCTAssertEqual(try clips("overflow='inherit'", parent: "overflow='hidden'"), 1)
+        XCTAssertEqual(try clips("overflow='inherit'", parent: "overflow='inherit'"), 0)
+        XCTAssertEqual(try compile("<svg width='9' height='9' overflow='inherit'><circle r='20'/></svg>").clips.count, 0)
+    }
+
+    func testPercentagesOfAMarkerWithoutAViewBoxCountFromTheDrawing() throws {
+        let marker = "<marker id='m' refX='5%' refY='10%' markerWidth='10%' markerHeight='20%'"
+        let c = try compile("\(marker)><path d='M0 0h1v1z'/></marker><path fill='none' d='M50 50h9' marker-start='url(#m)'/>")
+        assertMarkerPoints(c, [45, 40, 46, 40, 46, 41])
+        let fitted = try compile("\(marker) viewBox='0 0 10 20'><path d='M0 0h1v1z'/></marker><path fill='none' d='M50 50h9' marker-start='url(#m)'/>")
+        assertMarkerPoints(fitted, [49.5, 48, 50.5, 48, 50.5, 49])
+    }
+
     func testMarkerShorthandInheritanceAndDisabledViewports() throws {
         let c = try compile("""
         <marker id="m" style="overflow:visible"><path d="M0 0h1v1z" fill="context-fill"/></marker>
