@@ -24,8 +24,20 @@ public struct VectorEffect: Hashable {
 
     public init() {}
 
-    public var reach: Float {
-        max(0, shadows.map { max(abs($0.dx), abs($0.dy)) + 3 * $0.blur }.max() ?? 0) + 3 * blur
+    static let maxDeviation: Float = 256
+
+    public static func scale(of place: CGAffineTransform) -> Float {
+        let scale = Float(abs(place.a * place.d - place.b * place.c).squareRoot())
+        return scale.isFinite ? scale : 0
+    }
+
+    public func reach(at scale: Float) -> Float {
+        func spread(_ blur: Float) -> Float { 3 * min(blur * scale, Self.maxDeviation) }
+        let far = shadows.map { shadow -> Float in
+            let moved = (shadow.dx * shadow.dx + shadow.dy * shadow.dy).squareRoot()
+            return moved * scale + spread(shadow.blur)
+        }
+        return (far.max() ?? 0) + spread(blur)
     }
 
     func validate() -> Bool {
@@ -109,17 +121,17 @@ public struct VectorEffectBudget {
 
     public init(left: Int = whole) { self.left = left }
 
-    public mutating func spend(_ effect: VectorEffect, width: Int, height: Int) -> Bool {
+    public mutating func spend(_ effect: VectorEffect, width: Int, height: Int, picture: Int = 0) -> Bool {
+        let share = max(0, picture) / 8
         let (area, isTooLarge) = width.multipliedReportingOverflow(by: height)
         let layers = effect.shadows.count + 1
-        guard width > 0, height > 0, !isTooLarge, area <= Self.largestGroup, area <= left / layers else { return false }
-        left -= area * layers
+        guard width > 0, height > 0, !isTooLarge, area <= Self.largestGroup, share <= left, area <= (left - share) / layers else { return false }
+        left -= area * layers + share
         return true
     }
 }
 
 public struct VectorEffectPixels {
-    private static let maxDeviation: Float = 256
 
     public var bgra: [UInt8]
     public let width: Int
@@ -131,8 +143,8 @@ public struct VectorEffectPixels {
     }
 
     public mutating func apply(_ effect: VectorEffect, at place: CGAffineTransform) {
-        let scale = Float(abs(place.a * place.d - place.b * place.c).squareRoot())
-        guard scale.isFinite, scale > 0 else { return }
+        let scale = VectorEffect.scale(of: place)
+        guard scale > 0 else { return }
         let source = (0..<width * height).map { i -> SIMD4<Float> in
             SIMD4(Float(bgra[i * 4]), Float(bgra[i * 4 + 1]), Float(bgra[i * 4 + 2]), Float(bgra[i * 4 + 3])) / 255
         }
@@ -206,7 +218,7 @@ public struct VectorEffectPixels {
     }
 
     private func blurred(_ plane: [SIMD4<Float>], _ deviation: Float) -> [SIMD4<Float>] {
-        let deviation = min(deviation, Self.maxDeviation)
+        let deviation = min(deviation, VectorEffect.maxDeviation)
         guard deviation > 0.01 else { return plane }
         if deviation < 2 {
             let reach = Int((deviation * 3).rounded(.up))

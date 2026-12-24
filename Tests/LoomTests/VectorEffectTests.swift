@@ -63,6 +63,10 @@ final class VectorEffectTests: XCTestCase {
         XCTAssertEqual(budget.left, 400)
         XCTAssertTrue(budget.spend(one, width: 20, height: 20))
         XCTAssertFalse(budget.spend(one, width: 1, height: 1))
+        var shared = VectorEffectBudget(left: 1000)
+        XCTAssertFalse(shared.spend(one, width: 1, height: 1, picture: 8000))
+        XCTAssertTrue(shared.spend(one, width: 10, height: 10, picture: 4000))
+        XCTAssertEqual(shared.left, 400)
         for side in [0, -1, Int.max] { XCTAssertFalse(budget.spend(one, width: side, height: side)) }
         var whole = VectorEffectBudget(), painted = 0
         while whole.spend(three, width: 1024, height: 1024) { painted += 1 }
@@ -70,6 +74,16 @@ final class VectorEffectTests: XCTestCase {
         var large = VectorEffectBudget()
         XCTAssertFalse(large.spend(one, width: 2048, height: 2049))
         XCTAssertTrue(large.spend(one, width: 2048, height: 2048))
+    }
+
+    func testTheReachEndsWithTheLargestBlur() {
+        var effect = VectorEffect(), shadow = VectorShadow()
+        (shadow.dx, shadow.dy, shadow.blur) = (3, 4, 2)
+        (effect.blur, effect.shadows) = (1, [shadow])
+        XCTAssertEqual(effect.reach(at: 2), 28)
+        (effect.blur, effect.shadows) = (1e4, [])
+        XCTAssertEqual(effect.reach(at: 100), 768)
+        XCTAssertEqual(VectorEffect.scale(of: CGAffineTransform(a: .nan, b: 0, c: 0, d: 1, tx: 0, ty: 0)), 0)
     }
 
     func testExtremeValuesStayInside() throws {

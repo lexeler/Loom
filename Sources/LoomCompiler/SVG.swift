@@ -521,6 +521,7 @@ struct SVGBuilder {
     var maskedElement: XMLElement?
     var patternWindows: Set<Int32> = []
     var filteredElement: XMLElement?
+    var readFilters: [ObjectIdentifier: SVGFilter?] = [:]
     var expandsPaints = true
     var hasExpandedPaints = false
     var copiedPoints = 0

@@ -68,6 +68,43 @@ final class VectorPictureTests: XCTestCase {
         }
     }
 
+    func testSmallEffectsInALargePicturePayForTheirGroups() throws {
+        let shapes = (0..<64).map { "<rect x='\($0 * 30 + 10)' y='10' width='4' height='4' fill='red' filter='blur(2px)'/>" }.joined()
+        let vector = try LoomSVG.compile("<svg viewBox='0 0 2000 2000'>\(shapes)</svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 2000, height: 2000, current: Ink(0, 0, 0, 1)))
+        let soft = (0..<64).filter { bgra[(12 * 2000 + $0 * 30 + 12) * 4 + 3] < 255 }
+        XCTAssertEqual(soft, Array(0..<33))
+    }
+
+    func testTheMarginLeavesRoomForTheEffect() {
+        XCTAssertEqual(PictureFrame.margin(1024, around: CGSize(width: 40, height: 40)), 64)
+        XCTAssertEqual(PictureFrame.margin(130.2, around: CGSize(width: 192, height: 177)), 131)
+        XCTAssertEqual(PictureFrame.margin(0, around: CGSize(width: 40, height: 40)), 0)
+        XCTAssertEqual(PictureFrame.margin(9, around: CGSize(width: 2900, height: 2900)), 0)
+        for (width, height) in [(1500, 1500), (2000, 2000), (4000, 900), (4096, 10), (2048, 2047)] {
+            let margin = PictureFrame.margin(1024, around: CGSize(width: width, height: height))
+            XCTAssertGreaterThanOrEqual(margin, 0)
+            XCTAssertLessThanOrEqual((width + 2 * margin) * (height + 2 * margin), VectorEffectBudget.largestGroup)
+            XCTAssertLessThanOrEqual(max(width, height) + 2 * margin, 4096)
+        }
+    }
+
+    func testABlurInsideOfABlurReachesTheFrame() throws {
+        let wide = "<rect x='-80' y='-80' width='260' height='260' fill='red'"
+        XCTAssertEqual(try shot("<g filter='blur(6px)'>\(wide) filter='blur(8px)'/></g>"), try shot("\(wide)/>"))
+    }
+
+    func testAPictureKeepsTheAspectRatioOfItsDrawing() throws {
+        func filled(_ ratio: String) throws -> [Bool] {
+            let vector = try LoomSVG.compile("<svg width='40' height='20' viewBox='0 0 10 10' preserveAspectRatio='\(ratio)'><rect width='10' height='10' fill='red'/></svg>").vector
+            let bgra = try XCTUnwrap(vector.pixels(width: 40, height: 20, current: Ink(0, 0, 0, 1)))
+            return [5, 20, 35].map { bgra[(10 * 40 + $0) * 4 + 3] == 255 }
+        }
+        XCTAssertEqual(try filled("xMidYMid"), [false, true, false])
+        XCTAssertEqual(try filled("xMinYMid"), [true, false, false])
+        XCTAssertEqual(try filled("none"), [true, true, true])
+    }
+
     func testAViewBlursWhatLiesOutsideOfItsFrame() throws {
         let wide = "<rect x='-60' y='-60' width='220' height='220' fill='red'"
         XCTAssertEqual(try shot("\(wide) filter='blur(8px)'/>"), try shot("\(wide)/>"))

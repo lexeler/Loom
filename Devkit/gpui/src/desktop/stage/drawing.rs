@@ -50,7 +50,7 @@ pub struct LoomStroke {
 
 #[derive_ReprC]
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct LoomDrawingArea {
     x: u32,
     y: u32,
@@ -129,31 +129,6 @@ impl Drawing {
         let Some(Some(group)) = self.groups.pop() else { return };
         let paint = PixmapPaint { opacity: group.opacity, ..PixmapPaint::default() };
         self.map().draw_pixmap(0, 0, group.map.as_ref(), &paint, Transform::identity(), group.mask.as_ref());
-    }
-
-    fn area(&self, margin: u32) -> LoomDrawingArea {
-        let Some(Some(group)) = self.groups.last() else { return LoomDrawingArea::default() };
-        let (width, height) = (group.map.width(), group.map.height());
-        let row = |y: &u32| group.map.data()[(y * width * 4) as usize..][..width as usize * 4].iter().any(|byte| *byte > 0);
-        let Some(top) = (0..height).find(row) else { return LoomDrawingArea::default() };
-        let bottom = (top..height).rfind(row).unwrap_or(top);
-        let (mut left, mut right) = (width, 0);
-        for line in group.map.data().chunks_exact(width as usize * 4).take(bottom as usize + 1).skip(top as usize) {
-            let pixels = line.as_chunks::<4>().0;
-            if let Some(first) = pixels[..left as usize].iter().position(|pixel| pixel[3] > 0) {
-                left = first as u32;
-            }
-            if let Some(last) = pixels.iter().rposition(|pixel| pixel[3] > 0) {
-                right = right.max(last as u32);
-            }
-        }
-        let (x, y) = (left.saturating_sub(margin), top.saturating_sub(margin));
-        LoomDrawingArea {
-            x,
-            y,
-            width: right.saturating_add(margin).saturating_add(1).min(width) - x,
-            height: bottom.saturating_add(margin).saturating_add(1).min(height) - y,
-        }
     }
 
     fn move_group(&mut self, area: LoomDrawingArea, bgra: &mut [u8], writes: bool) -> bool {
@@ -328,11 +303,6 @@ pub fn loom_drawing_open_group(opacity: f32, clipped: bool) {
 #[ffi_export]
 pub fn loom_drawing_close_group() {
     drawing(Drawing::close);
-}
-
-#[ffi_export]
-pub fn loom_drawing_group_area(margin: u32) -> LoomDrawingArea {
-    stage(|s| s.drawings.open.as_ref().map_or_else(LoomDrawingArea::default, |open| open.area(margin)))
 }
 
 #[ffi_export]
@@ -585,15 +555,12 @@ mod tests {
     }
 
     #[test]
-    fn a_group_gives_its_painted_area_and_takes_it_back() {
+    fn a_part_of_a_group_is_read_and_written_back() {
         let at = picture(40, 20, 0, || {
             loom_drawing_open_group(1., false);
-            assert_eq!(loom_drawing_group_area(3), LoomDrawingArea::default());
             area(10., 5., 4., 6.);
             loom_drawing_fill(RED, false);
-            assert_eq!(loom_drawing_group_area(0), LoomDrawingArea { x: 10, y: 5, width: 4, height: 6 });
-            let whole = loom_drawing_group_area(6);
-            assert_eq!(whole, LoomDrawingArea { x: 4, y: 0, width: 16, height: 17 });
+            let whole = LoomDrawingArea { x: 4, y: 0, width: 16, height: 17 };
             let mut pixels = vec![0; 16 * 17 * 4];
             assert!(loom_drawing_group_read(whole, pixels.as_mut_slice().into()));
             assert_eq!(pixels[(5 * 16 + 6) * 4..][..4], [0, 0, 255, 255]);

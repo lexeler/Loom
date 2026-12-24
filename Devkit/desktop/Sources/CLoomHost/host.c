@@ -77,7 +77,6 @@ void loom_drawing_close_group(void) { }
 void loom_drawing_fill(uint32_t color, bool even_odd) { }
 void loom_drawing_stroke(uint32_t color, LoomStroke stroke) { }
 bool loom_drawing_end(uint64_t key, uint32_t tint) { return 0; }
-LoomDrawingArea loom_drawing_group_area(uint32_t margin) { return (LoomDrawingArea){0, 0, 0, 0}; }
 bool loom_drawing_group_read(LoomDrawingArea area, LoomMaskBuffer bgra) { return 0; }
 bool loom_drawing_group_write(LoomDrawingArea area, LoomMaskBuffer bgra) { return 0; }
 bool loom_drawing_paint(uint64_t key, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 0; }
