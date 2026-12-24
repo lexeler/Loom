@@ -2,6 +2,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
+@testable import LoomTools
 
 extension UserPreludeTests {
     func cacheFile(of id: String) throws -> URL? {
@@ -262,10 +263,12 @@ extension UserPreludeTests {
         let packed = LoomPreludeText(text)
         XCTAssertEqual(packed.digest(after: "skin-v2\n"), LoomOverrideRecord.sha256("skin-v2\n" + text))
         packed.pack()
+        #if canImport(Darwin)
         if #available(macOS 10.15, *) {
             XCTAssertTrue(packed.isPacked)
             XCTAssertLessThan(packed.residentBytes, text.utf8.count / 4)
         }
+        #endif
         XCTAssertEqual(packed.text, text)
         XCTAssertEqual(packed.digest(after: "skin-v2\n"), LoomOverrideRecord.sha256("skin-v2\n" + text))
         XCTAssertEqual(packed.digest(after: "other\n"), LoomOverrideRecord.sha256("other\n" + text))
@@ -282,10 +285,12 @@ extension UserPreludeTests {
         defer { LoomScreenResolver.activeSkin = nil }
         let resolver = install(store)
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "31")
+        #if canImport(Darwin)
         if #available(macOS 10.15, *) {
             XCTAssertEqual(skin.preludeText?.isPacked, true)
             XCTAssertEqual(skin.protectedPreludeText?.isPacked, true)
         }
+        #endif
         sources["settings.main"] = "state on = false\nText(pageInset + 1)"
         store.refresh(ids: ["settings.main"])
         XCTAssertTrue(store.waitUntilIdle())

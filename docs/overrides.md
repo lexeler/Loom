@@ -1,6 +1,6 @@
 # Screens, overrides and signing
 
-How a host ships compiled screens, how a `.loom` override replaces one at run time, how a user prelude recompiles the rest, and how overrides are signed. Read it when you embed Loom screens in a host, edit a screen live, or decide which files a running app may load. The types are in LoomUI: `LoomScreenResolver`, `LoomOverrideWatcher`, `LoomOverrideCompileCache`, `LoomUserPrelude` and `LoomOverrideSigner`.
+How a host ships compiled screens, how a `.loom` override replaces one at run time, how a user prelude recompiles the rest, and how overrides are signed. Read it when you embed Loom screens in a host, edit a screen live, or decide which files a running app may load. The types are in LoomUI: `LoomScreenResolver`, `LoomOverrideWatcher`, `LoomOverrideCompileCache`, `LoomUserPrelude` and `LoomOverrideSigner`. All of them work on Linux and Windows too, except the watcher: a host there calls `componentsChanged()` or `refresh(ids:)` itself.
 
 ## Bundled screens
 

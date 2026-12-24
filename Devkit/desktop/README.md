@@ -195,6 +195,16 @@ python3 sync-fixtures.py <telegram checkout>
 
 This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
 
+## Your own components and screens
+
+On Linux and Windows `--overrides folder` shows a screen with the changes in this folder, by the rules in [overrides](../../docs/overrides.md):
+
+```sh
+swift run LoomDesktop screens/settings.loom --overrides ~/my-loom
+```
+
+`components.loom` changes constants and components of the prelude for every screen, for example `let pageInset = 24`. `<screen>.loom` replaces one screen and must keep its state slots. If a file can't be used, LoomDesktop shows the screen as it is and says why. A screen with `meta sensitive` never changes. Screens opened with `emit("open", …)` use the same folder. The files are read when a screen opens.
+
 ## App screens
 
 A Swift package that opens its screens with `LoomView`, `LoomScreenHost` and `LoomNavigationHost` runs on Linux and Windows with the same code as on macOS. `LoomNavigationHost` lives in a `LoomViewWindow`, and `DesktopStage` shows that window here:
