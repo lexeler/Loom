@@ -128,7 +128,7 @@ final class Clock {
 
     private static let longestFrame = 0.1
 
-    var uptime: () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+    var uptime: () -> Double = { GlassHost.capturing ? 0 : Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
     private(set) var advanced = 0.0
     private var advancedAt: Double?
     private var origin: Double?

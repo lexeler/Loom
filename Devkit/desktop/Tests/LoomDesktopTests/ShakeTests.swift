@@ -28,6 +28,7 @@ final class ShakeTests: XCTestCase {
             try Data(text.utf8).write(to: folder.appendingPathComponent(name))
         }
         let screen = try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path]))
+        screen.clock.uptime = { 0 }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

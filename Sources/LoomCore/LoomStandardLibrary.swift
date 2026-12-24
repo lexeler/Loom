@@ -247,12 +247,17 @@ public enum LoomStandardLibrary {
     static let minimumTickMs = 33.0
     static var clockFactory: ((Double, Bool, @escaping () -> Bool) -> () -> Void)?
 
+    public static var hostTime: LoomHostTime?
+
+    static var date: Date { hostTime.map { Date(timeIntervalSince1970: $0.date()) } ?? Date() }
+
     static let maximumClockIntervalSeconds = 9_000_000_000.0
 
     static func clock(intervalMs: Double, aligned: Bool, fire: @escaping () -> Bool) -> () -> Void {
         let milliseconds = max(minimumTickMs, intervalMs.isFinite ? intervalMs : 1000)
         let interval = min(milliseconds / 1000, maximumClockIntervalSeconds)
         if let clockFactory { return clockFactory(interval * 1000, aligned, fire) }
+        if let hostTime { return hostTime.clock(interval, aligned: aligned, fire: fire) }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         let leeway = DispatchTimeInterval.milliseconds(Int(min(interval * 100, 50)))
         let untilMultiple = { interval - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: interval) }
@@ -761,10 +766,10 @@ public enum LoomStandardLibrary {
             return reduceMotionSource?.observe { emit(.bool(reduceMotion)) } ?? {}
         }
         l.implementSource("time.now") { args, _, emit in
-            emit(.double(Date().timeIntervalSince1970))
+            emit(.double(LoomStandardLibrary.date.timeIntervalSince1970))
             guard args.count < 2 || args[1].isTruthy else { return {} }
             return clock(intervalMs: args.first?.asDouble ?? 1000, aligned: true) {
-                emit(.double(Date().timeIntervalSince1970))
+                emit(.double(LoomStandardLibrary.date.timeIntervalSince1970))
                 return true
             }
         }
@@ -788,6 +793,10 @@ public enum LoomStandardLibrary {
             let ms = raw.isFinite ? max(0, min(3_600_000, raw)) : 0
             if ms <= 0 {
                 call.reply(.bool(true))
+                return
+            }
+            if let hostTime {
+                call.onCancel(hostTime.wait(ms / 1000) { call.reply(.bool(true)) })
                 return
             }
             let item = DispatchWorkItem { call.reply(.bool(true)) }

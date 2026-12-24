@@ -305,6 +305,8 @@ Games hear held keys by the [rules](../../Sources/LoomCompiler/Docs/physics.md) 
 
 A step that starts an `.animation` is drawn at its first frame. `--wait 0.1` after it shows the view on its way, and a longer wait shows where it ends.
 
+Time in a picture only moves with `--wait`, so the same steps give the same picture in every run. That holds for animations, scenes, `time.sleep`, `time.tick` and random movement. Only physics that is too slow for its time budget still pauses, as in a window. `time.now` starts at the real date and then moves with the waits too.
+
 `--drop x,y,path[,path]` drags files over a point and drops them, `--drag` leaves without dropping. The view under the pointer gets them through `onDropHover` and `onDrop`:
 
 ```sh

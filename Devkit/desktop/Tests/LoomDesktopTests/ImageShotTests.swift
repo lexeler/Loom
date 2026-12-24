@@ -157,7 +157,7 @@ final class ImageShotTests: XCTestCase {
     func testABitmapParticleSpinsAroundItsCentre() throws {
         defer { Desktop.ahead = 0 }
         func particle(_ spin: Int) throws -> Data {
-            try shot("Particles(image: \"photo\", birthRate: 0.01, lifetime: 100, velocity: 0, spin: \(spin)).frame(width: 40, height: 40)", steps: ["--wait", "1"])
+            try shot("Particles(image: \"photo\", birthRate: 0.01, lifetime: 100, velocity: 0, spin: \(spin)).frame(width: 40, height: 40)", steps: ["--wait", "0.9"])
         }
         let still = try particle(0), clockwise = try particle(90), counterclockwise = try particle(-90)
         XCTAssertNotEqual(clockwise, still)

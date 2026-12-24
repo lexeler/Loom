@@ -215,6 +215,7 @@ do {
         throw Failure("this build cannot measure \(name)")
         #endif
     } else {
+        if options.shot != nil { Shot.begin() }
         screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
     }
     let finished = try Desktop.run(screen, options)

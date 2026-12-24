@@ -48,10 +48,14 @@ final class FireTimer {
         if atStartupClamp, let startupSparkTime { return startupSparkTime }
         let angle = FireTimerTiming.angle(share), head = geometry.head(angle)
         var sparks = overlay ?? LoomFireTimerSparksSimulation()
-        sparks.advance(time: time, head: LoomPoint(x: Double(head.x), y: Double(head.y)), angle: Double(angle), random: { .random(in: 0..<$0) }, speedRandom: { .random(in: 0...(.max)) })
+        sparks.advance(time: time, head: LoomPoint(x: Double(head.x), y: Double(head.y)), angle: Double(angle), random: { Self.random(0...($0 - 1)) }, speedRandom: { Self.random(0...(.max)) })
         overlay = sparks
         startupSparkTime = atStartupClamp ? time : nil
         return time
+    }
+
+    private static func random(_ range: ClosedRange<UInt32>) -> UInt32 {
+        GlassHost.capturing ? .random(in: range, using: &Shot.random) : .random(in: range)
     }
 
     func stopOverlay() {

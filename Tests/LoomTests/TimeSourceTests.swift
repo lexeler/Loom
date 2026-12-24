@@ -30,7 +30,82 @@ private final class ManualClock {
     }
 }
 
+private final class HostClock {
+    var now = 0.0
+    var date = 1000.0
+    private var waits: [(due: Double, id: Int, work: () -> Void)] = []
+    private var made = 0
+
+    var time: LoomHostTime {
+        LoomHostTime(now: { self.now }, date: { self.date }, wait: { seconds, work in
+            self.made += 1
+            let id = self.made
+            self.waits.append((self.now + seconds, id, work))
+            return { self.waits.removeAll { $0.id == id } }
+        })
+    }
+    var next: Double? { waits.map(\.due).min() }
+
+    func advance(_ seconds: Double) {
+        now += seconds
+        date += seconds
+        let due = waits.filter { $0.due <= now }
+        waits.removeAll { $0.due <= now }
+        for wait in due { wait.work() }
+    }
+}
+
 final class TimeSourceTests: XCTestCase {
+    func testATickOfTheHostKeepsItsPaceAndSkipsWhatWasMissed() {
+        let clock = HostClock()
+        var ticks = 0
+        let cancel = clock.time.clock(0.04, aligned: false) {
+            ticks += 1
+            return true
+        }
+        for _ in 0..<48 { clock.advance(1 / 60) }
+        XCTAssertEqual(ticks, 20)
+        clock.advance(10)
+        XCTAssertEqual(ticks, 21)
+        clock.advance(0.04)
+        XCTAssertEqual(ticks, 22)
+        cancel()
+        XCTAssertNil(clock.next)
+    }
+
+    func testATickOfTheHostStopsInItsOwnCallback() {
+        let clock = HostClock()
+        var ticks = 0
+        var cancel: () -> Void = {}
+        cancel = clock.time.clock(0.1, aligned: false) {
+            ticks += 1
+            cancel()
+            return true
+        }
+        clock.advance(0.1)
+        clock.advance(0.1)
+        XCTAssertEqual(ticks, 1)
+        XCTAssertNil(clock.next)
+    }
+
+    func testAnAlignedClockOfTheHostFollowsADateThatWasSetBack() throws {
+        let clock = HostClock()
+        clock.date = 1000.25
+        var dates: [Double] = []
+        let cancel = clock.time.clock(1, aligned: true) {
+            dates.append(clock.date)
+            return true
+        }
+        clock.advance(0.75)
+        clock.date -= 500.5
+        clock.advance(1)
+        XCTAssertEqual(dates, [1001, 501.5])
+        XCTAssertEqual(try XCTUnwrap(clock.next) - clock.now, 0.5, accuracy: 0.001)
+        clock.advance(0.5)
+        XCTAssertEqual(dates.last, 502)
+        cancel()
+    }
+
     func testMediaTimeUsesTheTraceClockInSeconds() throws {
         let before = Double(LoomTraceClock.uptimeNanoseconds()) / 1_000_000_000
         let now = try XCTUnwrap(LoomLibraries.standard.callPure("time.media", []).asDouble)

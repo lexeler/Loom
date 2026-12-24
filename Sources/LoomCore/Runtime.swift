@@ -4514,6 +4514,8 @@ public final class LoomRuntime {
         state.pending[callId] = cont
         if let cancel = developerAwaitClock?(min(seconds, 3600), expire) {
             cont.cancelTimer = cancel
+        } else if let hostTime = LoomStandardLibrary.hostTime {
+            cont.cancelTimer = hostTime.wait(min(seconds, 3600), expire)
         } else {
             let timer = DispatchSource.makeTimerSource(queue: .main)
             let ns = UInt64(min(seconds, 3600.0) * 1_000_000_000)

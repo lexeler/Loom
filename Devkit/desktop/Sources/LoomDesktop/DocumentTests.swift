@@ -537,6 +537,7 @@ enum DesktopDocumentTests {
             var captureError: Error?
 
             GlassHost.capturing = true
+            Shot.random = ShotRandom()
             PressFades.areInstant = true
             renderFrame = { width, height, scale, _ in
                 guard captureError == nil else { return }

@@ -56,8 +56,9 @@ final class GlassWave {
 
     init(_ spec: LoomGlassWaveSpec) {
         self.spec = spec
-        model = LoomGlassWaveModel(crests: spec.crests, seed: spec.seed)
-        disc = LoomGlassDiscModel(seed: spec.seed)
+        let seed = spec.seed ?? (GlassHost.capturing ? Int.random(in: 1...0xffff, using: &Shot.random) : nil)
+        model = LoomGlassWaveModel(crests: spec.crests, seed: seed)
+        disc = LoomGlassDiscModel(seed: seed)
     }
 
     static func of(_ e: Element) -> GlassWave {
