@@ -277,6 +277,25 @@ public struct LoomTextEdit: Equatable, Sendable {
         return true
     }
 
+    @discardableResult
+    public mutating func drop(_ text: String, at offset: Int, moving source: Range<Int>? = nil) -> Bool {
+        guard marked == nil else { return false }
+        var made = self, place = character(at: offset)
+        if groupStart == nil { made.beginUndoGroup() }
+        if let source = source.map(snapped) {
+            made.replace(source, with: "")
+            if place >= source.upperBound { place -= source.count }
+        }
+        let rest = made.length
+        made.replace(place..<place, with: made.pasted(text))
+        let added = made.length - rest
+        guard added > 0, source == nil || made.length == length else { return false }
+        made.select(place..<place + added)
+        if groupStart == nil { made.endUndoGroup() }
+        self = made
+        return true
+    }
+
     public mutating func mark(_ range: Range<Int>? = nil, with raw: String, selected: Range<Int>? = nil) {
         guard let insert = normalizedInput(raw) else { return }
         guard marked != nil || !insert.isEmpty else { return }

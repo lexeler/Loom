@@ -246,14 +246,14 @@ struct FieldLayout {
 
     func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
 
-    private func line(_ offset: Int, _ byte: Int) -> Int {
-        if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
+    private func line(_ offset: Int, _ byte: Int, _ place: FieldSpot? = nil) -> Int {
+        if let spot = place ?? spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
         return (0..<block.lines).last { block.start($0) <= byte } ?? 0
     }
 
-    func caret(_ offset: Int) -> CGRect {
+    func caret(_ offset: Int, at place: FieldSpot? = nil) -> CGRect {
         let byte = edit.text.isEmpty ? 0 : byte(offset)
-        let line = line(offset, byte)
+        let line = line(offset, byte, place)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
         let x = edit.text.isEmpty && (mirrored || align == .end) ? Double(area.maxX) - 1 : lead(line) + block.x(line, byte)
         return CGRect(x: !wraps ? x : min(x, max(left, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)

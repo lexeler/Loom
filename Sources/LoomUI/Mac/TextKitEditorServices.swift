@@ -1,4 +1,5 @@
 import AppKit
+import LoomCore
 
 extension LoomTextKitEditor {
     static let serviceTypes: [NSPasteboard.PasteboardType] = [.rtf, .string]
