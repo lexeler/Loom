@@ -9,6 +9,7 @@ struct ALACDecoder {
     private var planes: [[Int32]]
     private var residuals: [Int32]
     private var lowBits: [Int32]
+    private var sound: [Float]
 
     init(_ bytes: [UInt8], _ cookie: Range<Int>) throws {
         var bits = SoundBits(bytes, cookie)
@@ -29,6 +30,7 @@ struct ALACDecoder {
         planes = [[Int32]](repeating: [Int32](repeating: 0, count: frameLength), count: channels)
         residuals = [Int32](repeating: 0, count: frameLength)
         lowBits = [Int32](repeating: 0, count: frameLength * channels)
+        sound = [Float](repeating: 0, count: frameLength)
     }
 
     mutating func decode(_ bytes: [UInt8], _ packet: Range<Int>, into output: inout [[Float]]) throws {
@@ -59,7 +61,10 @@ struct ALACDecoder {
             case 7:
                 guard channel == channels, let frames else { throw LoomAudioPayloadError.badFormat }
                 let spare = Int32(32 - depth)
-                for index in output.indices { output[index] += planes[index][..<frames].lazy.map { Float($0 << spare) * 0x1p-31 } }
+                for index in output.indices {
+                    sound.fill(from: planes[index], frames, shiftedBy: spare)
+                    output[index] += sound[..<frames]
+                }
                 return
             default:
                 throw LoomAudioPayloadError.badFormat
@@ -95,21 +100,35 @@ struct ALACDecoder {
         if count == 2, mixWeight != 0 { unmix(channel, frames, Int32(mixShift), mixWeight) }
         if shift > 0 {
             for index in 0..<count {
-                for frame in 0..<frames {
-                    planes[channel + index][frame] = planes[channel + index][frame] << Int32(shift) | lowBits[frame * count + index]
-                }
+                var plane: [Int32] = []
+                swap(&plane, &planes[channel + index])
+                for frame in 0..<frames { plane[frame] = plane[frame] &<< Int32(shift) | lowBits[frame * count + index] }
+                swap(&plane, &planes[channel + index])
             }
         }
         return frames
     }
 
     private mutating func unmix(_ channel: Int, _ frames: Int, _ shift: Int32, _ weight: Int32) {
-        for frame in 0..<frames {
-            let sum = planes[channel][frame], difference = planes[channel + 1][frame]
-            let left = sum &+ difference &- (weight &* difference) >> shift
-            planes[channel][frame] = left
-            planes[channel + 1][frame] = left &- difference
+        var first: [Int32] = [], second: [Int32] = []
+        swap(&first, &planes[channel])
+        swap(&second, &planes[channel + 1])
+        let shifts = SIMD8(repeating: shift)
+        var frame = 0
+        while frame + 8 <= frames {
+            let difference = second[eight: frame], left = first[eight: frame] &+ difference &- (weight &* difference) &>> shifts
+            first[eight: frame] = left
+            second[eight: frame] = left &- difference
+            frame += 8
         }
+        while frame < frames {
+            let difference = second[frame], left = first[frame] &+ difference &- (weight &* difference) >> shift
+            first[frame] = left
+            second[frame] = left &- difference
+            frame += 1
+        }
+        swap(&first, &planes[channel])
+        swap(&second, &planes[channel + 1])
     }
 
     private mutating func readResiduals(_ bits: inout SoundBits, _ frames: Int, _ width: Int, _ multiplier: Int) throws {
@@ -138,15 +157,20 @@ struct ALACDecoder {
 
     private static func log2(_ value: Int) -> Int { Int.bitWidth - 1 - value.leadingZeroBitCount }
 
-    private static func readRice(_ bits: inout SoundBits, _ order: Int, _ width: Int) -> Int {
-        let ones = min(9, (~bits.peek(9) & 0x1ff).leadingZeroBitCount - (Int.bitWidth - 9))
-        if ones == 9 {
+    @inline(__always)
+    static func readRice(_ bits: inout SoundBits, _ order: Int, _ width: Int) -> Int {
+        let window = bits.window(25), ones = (~window).leadingZeroBitCount
+        if ones >= 9 {
             bits.skip(9)
             return bits.read(width)
         }
-        bits.skip(ones + 1)
-        guard order != 1 else { return ones }
-        return ones * (1 << order - 1) + readTail(&bits, order)
+        guard order > 1 else {
+            bits.skip(ones + 1)
+            return ones * order
+        }
+        let tail = Int(truncatingIfNeeded: (window &<< UInt64(truncatingIfNeeded: ones &+ 1)) &>> UInt64(truncatingIfNeeded: 64 &- order)), isShort = tail < 2
+        bits.skip(ones &+ order &+ (isShort ? 0 : 1))
+        return ones &* (1 &<< order &- 1) &+ (isShort ? 0 : tail &- 1)
     }
 
     private static func readRun(_ bits: inout SoundBits, _ order: Int, _ limit: Int) -> Int {
@@ -167,7 +191,7 @@ struct ALACDecoder {
     }
 }
 
-private struct ALACPredictor {
+struct ALACPredictor {
     let historyScale: Int
     private let mode: Int
     private let shift: Int32
@@ -195,6 +219,7 @@ private struct ALACPredictor {
         let spare = Int32(32 - width), count = weights.count, half: Int32 = shift > 0 ? 1 << (shift - 1) : 0
         for frame in 1..<max(1, min(count + 1, frames)) { output[frame] = ((residuals[frame] &+ output[frame - 1]) << spare) >> spare }
         guard count + 1 < frames else { return }
+        if count <= 8, width <= 25 { return restoreShort(residuals, into: &output, frames, spare, half) }
         var weights = weights
         for frame in (count + 1)..<frames {
             let base = output[frame - count - 1]
@@ -210,6 +235,44 @@ private struct ALACPredictor {
                 error &-= Int32(count - index) &* ((step &* difference) >> shift)
                 if error &* sign <= 0 { break }
             }
+        }
+    }
+
+    private func restoreShort(_ residuals: [Int32], into output: inout [Int32], _ frames: Int, _ spare: Int32, _ half: Int32) {
+        typealias Lanes = SIMD8<Int32>
+        let count = weights.count, rounding = 1 &<< shift &- 1
+        var taps = Lanes.zero, past = Lanes.zero, factors = Lanes.zero, used = Lanes.zero, base = output[0]
+        var newest = output[count]
+        for index in 0..<count {
+            (taps[index], factors[index], used[index]) = (weights[index], Int32(count - index), -1)
+            if index > 0 { past[index] = output[count - index] }
+        }
+        for frame in (count + 1)..<frames {
+            past[0] = base
+            var spread = past &- base
+            let products: Lanes = taps &* spread, pairs: SIMD4<Int32> = products.lowHalf &+ products.highHalf, error: Int32 = residuals[frame]
+            let older: Int32 = pairs[0] &+ pairs[1] &+ pairs[2] &+ pairs[3], latest: Int32 = taps[0] &* (newest &- base)
+            let change: Int32 = (half &+ older &+ latest) &>> shift
+            let value: Int32 = ((error &+ base &+ change) &<< spare) &>> spare
+            output[frame] = value
+            past[0] = newest
+            if error != 0 {
+                spread[0] = newest &- base
+                let flip: Int32 = error &>> 31, loudness: Int32 = (error ^ flip) &- flip
+                let isBelow: Lanes = spread &>> 31, isAbove: Lanes = (Lanes.zero &- spread) &>> 31
+                let direction: Lanes = isAbove &- isBelow, step: Lanes = (direction ^ flip) &- flip
+                let size: Lanes = (spread ^ isBelow) &- isBelow, rounded: Lanes = size &+ (flip & rounding)
+                let share: Lanes = (rounded &>> shift) &* factors
+                var spent = Lanes(share[1], share[2], share[3], share[4], share[5], share[6], share[7], 0)
+                spent = spent &+ Lanes(spent[1], spent[2], spent[3], spent[4], spent[5], spent[6], spent[7], 0)
+                spent = spent &+ Lanes(spent[2], spent[3], spent[4], spent[5], spent[6], spent[7], 0, 0)
+                spent = spent &+ Lanes(spent[4], spent[5], spent[6], spent[7], 0, 0, 0, 0)
+                let isOpen: Lanes = (spent &- loudness) &>> 31, moved: Lanes = taps &- (step & isOpen & used)
+                taps = (moved &<< 16) &>> 16
+            }
+            base = past[count - 1]
+            past = Lanes(0, past[0], past[1], past[2], past[3], past[4], past[5], past[6])
+            newest = value
         }
     }
 

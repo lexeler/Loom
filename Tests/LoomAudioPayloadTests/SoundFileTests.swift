@@ -121,6 +121,19 @@ final class SoundFileTests: XCTestCase {
         }
     }
 
+    #if os(Linux)
+    func testEveryBitOfEncodedSoundsStaysTheSameOnLinux() throws {
+        let sounds: [(String, Data, UInt64)] = [
+            ("clicks", SoundSamples.clicks, 0x9972_a4f0_14c5_6c53), ("noise", SoundSamples.noise, 0x5746_7146_1202_11d9), ("sweep", SoundSamples.sweep, 0xacf1_d867_4f20_2fb5), ("joint", SoundSamples.jointLayer3, 0xb928_8c4c_558d_71ff),
+            ("low", SoundSamples.lowLayer3, 0x08c1_e425_a09b_2d0c), ("intensity", SoundSamples.intensityLayer3, 0xa5e3_9440_89d9_d4d3), ("mixed", SoundSamples.mixedLayer3, 0x5432_9ee5_6569_4e26)
+        ]
+        for (name, data, expected) in sounds {
+            let hash = try decode(data).samples.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1.bitPattern)) &* 0x100_0000_01b3 }
+            XCTAssertEqual(hash, expected, name)
+        }
+    }
+    #endif
+
     func testLinesAndPulsesFollowTheFormulaOfTheStandard() throws {
         let plain = mono { $0.channel(lines: [8: 1, 20: -1]) }
         assertClose(try sound(1, [plain, plain, plain]).samples, tone([8: 1, 20: -1], frames: 3))
@@ -128,6 +141,20 @@ final class SoundFileTests: XCTestCase {
         assertClose(try sound(1, [quiet, quiet]).samples, tone([36: 0.25], frames: 2))
         let pulsed = mono { $0.channel(gain: 188, lines: [8: 1], pulses: [(0, 3), (5, 2)]) }
         assertClose(try sound(1, [pulsed, pulsed]).samples, tone([8: pow(4, 4.0 / 3) / 8, 13: -pow(2, 4.0 / 3) / 8], frames: 2))
+    }
+
+    func testSamplesPastFourStopAtFour() throws {
+        let gain = 8.0, lines = [8: gain, 20: -gain], loud = mono { $0.channel(gain: 212, lines: [8: 1, 20: -1]) }
+        let expected = tone(lines, frames: 3)
+        XCTAssertGreaterThan(expected.map(abs).max() ?? 0, 8)
+        assertClose(try sound(1, [loud, loud, loud]).samples, expected.map { min(max($0, -4), 4) }, 2e-5)
+        let left = SoundBuilder.packet { bits in
+            for (value, width) in [(1, 3), (0, 4), (0, 1)] { bits.write(value, width) }
+            bits.channel(gain: 212, lines: [8: 1, 20: -1])
+            bits.channel(lines: [8: 1, 20: -1])
+        }
+        let quiet = tone([8: 1, 20: -1], frames: 3)
+        assertClose(try sound(2, [left, left, left]).samples, expected.map { min(max($0, -4), 4) } + quiet, 2e-5)
     }
 
     func testShortWindowsFollowTheFormulaOfTheStandard() throws {
