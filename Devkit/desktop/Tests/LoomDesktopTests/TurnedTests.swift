@@ -234,7 +234,9 @@ final class TurnedTests: XCTestCase {
             for y in stride(from: 1, to: 480, by: 3) {
                 for x in stride(from: 1, to: 640, by: 3) {
                     let p = back.apply((Double(x) + 0.5) / 2, (Double(y) + 0.5) / 2)
-                    let u = abs(p.x - 100), v = abs(p.y - 65), corner = hypot(max(0, u - 100 + radius), max(0, v - 65 + radius)) - radius
+                    let u: Double = abs(p.x - 100), v: Double = abs(p.y - 65)
+                    let reachAcross: Double = max(0, u - 100 + radius), reachDown: Double = max(0, v - 65 + radius)
+                    let corner: Double = hypot(reachAcross, reachDown) - radius
                     let edge = radius > 0 && u > 100 - radius && v > 65 - radius ? corner : max(u - 100, v - 65)
                     guard abs(edge) > 4, abs(p.x - 100) > 4 else { continue }
                     let kind = edge > 0 ? 0 : p.x < 100 ? 1 : 2, faded = UInt8((255 * (1 - opacity)).rounded())
@@ -258,7 +260,8 @@ final class TurnedTests: XCTestCase {
         var counts = [0, 0, 0]
         for y in stride(from: 1, to: 480, by: 3) {
             for x in stride(from: 1, to: 640, by: 3) {
-                let p = back.apply((Double(x) + 0.5) / 2, (Double(y) + 0.5) / 2), away = hypot(p.x - 110, p.y - 110) - 110
+                let p = back.apply((Double(x) + 0.5) / 2, (Double(y) + 0.5) / 2)
+                let away: Double = hypot(p.x - 110, p.y - 110) - 110
                 let side = max(abs(p.x - 100) - 100, abs(p.y - 65) - 65), inCorner = p.x < 110 && p.y < 110
                 let edge = inCorner ? max(side, away) : side
                 guard abs(edge) > 4 else { continue }

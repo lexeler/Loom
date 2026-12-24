@@ -31,7 +31,9 @@ extension Affine {
 
     var determinant: Double {
         let (u, v, w) = row
-        let first = a * (d * w - v * ty), second = b * (c * w - v * tx), third = u * (c * ty - d * tx)
+        let first: Double = a * (d * w - v * ty)
+        let second: Double = b * (c * w - v * tx)
+        let third: Double = u * (c * ty - d * tx)
         return first - second + third
     }
 
@@ -44,7 +46,9 @@ extension Affine {
         out.d = c * t.b + d * t.d + v * t.ty
         out.tx = tx * t.a + ty * t.c + w * t.tx
         out.ty = tx * t.b + ty * t.d + w * t.ty
-        let across = a * tu + b * tv + u * tw, down = c * tu + d * tv + v * tw, rest = tx * tu + ty * tv + w * tw
+        let across: Double = a * tu + b * tv + u * tw
+        let down: Double = c * tu + d * tv + v * tw
+        let rest: Double = tx * tu + ty * tv + w * tw
         return out.leaning(across, down, rest)
     }
 
@@ -68,8 +72,10 @@ extension Affine {
         out.d = (a * w - u * tx) / k
         out.tx = (c * ty - d * tx) / k
         out.ty = (b * tx - a * ty) / k
-        let rest = (a * d - b * c) / k
-        return out.leaning((b * v - u * d) / k, (u * c - a * v) / k, rest)
+        let across: Double = (b * v - u * d) / k
+        let down: Double = (u * c - a * v) / k
+        let rest: Double = (a * d - b * c) / k
+        return out.leaning(across, down, rest)
     }
 
     func reaches(_ p: CGPoint) -> Bool { isPlain || depth.at(Double(p.x), Double(p.y)) > Depth.near * Depth.near }
@@ -106,7 +112,8 @@ extension Affine {
 
     private func stretch(at corner: (x: Double, y: Double)) -> Double {
         let k = depth.at(corner.x, corner.y), p = apply(corner.x, corner.y), (u, v, _) = row
-        let across = hypot(a - p.x * u, b - p.y * u), down = hypot(c - p.x * v, d - p.y * v)
+        let across: Double = hypot(a - p.x * u, b - p.y * u)
+        let down: Double = hypot(c - p.x * v, d - p.y * v)
         return max(across, down) / k
     }
 
@@ -115,11 +122,16 @@ extension Affine {
         guard !area.isEmpty else { return Affine(a: 0, d: 0) }
         let x = Double(r.minX), y = Double(r.minY)
         let corner = apply(x, y), across = apply(x + width, y), down = apply(x, y + height), last = apply(x + width, y + height)
+        let twiceWidth: Double = 2 * width, twiceHeight: Double = 2 * height
+        let rightX: Double = across.x + last.x - corner.x, rightY: Double = across.y + last.y - corner.y
+        let belowX: Double = down.x + last.x - corner.x, belowY: Double = down.y + last.y - corner.y
+        let middleX: Double = x + width / 2, middleY: Double = y + height / 2
+        let meanX: Double = (corner.x + across.x + down.x + last.x) / 4, meanY: Double = (corner.y + across.y + down.y + last.y) / 4
         var out = Affine()
-        (out.a, out.b) = ((across.x + last.x - corner.x - down.x) / (2 * width), (across.y + last.y - corner.y - down.y) / (2 * width))
-        (out.c, out.d) = ((down.x + last.x - corner.x - across.x) / (2 * height), (down.y + last.y - corner.y - across.y) / (2 * height))
-        out.tx = (corner.x + across.x + down.x + last.x) / 4 - out.a * (x + width / 2) - out.c * (y + height / 2)
-        out.ty = (corner.y + across.y + down.y + last.y) / 4 - out.b * (x + width / 2) - out.d * (y + height / 2)
+        (out.a, out.b) = ((rightX - down.x) / twiceWidth, (rightY - down.y) / twiceWidth)
+        (out.c, out.d) = ((belowX - across.x) / twiceHeight, (belowY - across.y) / twiceHeight)
+        out.tx = meanX - out.a * middleX - out.c * middleY
+        out.ty = meanY - out.b * middleX - out.d * middleY
         return out
     }
 }

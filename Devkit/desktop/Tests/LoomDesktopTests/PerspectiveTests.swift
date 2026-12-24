@@ -36,7 +36,8 @@ final class PerspectiveTests: XCTestCase {
 
     private func projected(_ m: LoomTransform3D, _ x: Double, _ y: Double) -> CGPoint {
         let k = x * Double(m.m14) + y * Double(m.m24) + Double(m.m44)
-        let across = x * Double(m.m11) + y * Double(m.m21) + Double(m.m41), down = x * Double(m.m12) + y * Double(m.m22) + Double(m.m42)
+        let across: Double = x * Double(m.m11) + y * Double(m.m21) + Double(m.m41)
+        let down: Double = x * Double(m.m12) + y * Double(m.m22) + Double(m.m42)
         return CGPoint(x: across / k, y: down / k)
     }
 
@@ -155,6 +156,21 @@ final class PerspectiveTests: XCTestCase {
         }
         XCTAssertEqual(place.apply(150, 50).x, 160, accuracy: 1e-6)
         XCTAssertEqual(place.area(CGRect(x: 0, y: 0, width: 300, height: 100)).left, 160 - 1024 * 100 + 100, accuracy: 1)
+    }
+
+    func testTheUprightFitKeepsTheMiddleAndTheMeanSlopesOfTheCorners() {
+        let lean = Affine(a: 0.8, b: 0.1, c: -0.2, d: 1.1, tx: 30, ty: 20, depth: Depth(u: 0.004, v: -0.002, w: 1))
+        XCTAssertEqual(lean.determinant, 0.778, accuracy: 1e-6)
+        let corners = [(10.0, 5.0), (110, 5), (110, 65), (10, 65)].map { lean.apply($0.0, $0.1) }
+        let fit = lean.upright(over: CGRect(x: 10, y: 5, width: 100, height: 60))
+        XCTAssertTrue(fit.isPlain)
+        let middle = fit.apply(60, 35)
+        XCTAssertEqual(middle.x, corners.map { $0.x }.reduce(0, +) / 4, accuracy: 1e-9)
+        XCTAssertEqual(middle.y, corners.map { $0.y }.reduce(0, +) / 4, accuracy: 1e-9)
+        XCTAssertEqual(fit.a, (corners[1].x - corners[0].x + corners[2].x - corners[3].x) / 200, accuracy: 1e-9)
+        XCTAssertEqual(fit.b, (corners[1].y - corners[0].y + corners[2].y - corners[3].y) / 200, accuracy: 1e-9)
+        XCTAssertEqual(fit.c, (corners[3].x - corners[0].x + corners[2].x - corners[1].x) / 120, accuracy: 1e-9)
+        XCTAssertEqual(fit.d, (corners[3].y - corners[0].y + corners[2].y - corners[1].y) / 120, accuracy: 1e-9)
     }
 
     func testAnInverseLeadsBackAndAPlainMatrixStaysPlain() throws {
