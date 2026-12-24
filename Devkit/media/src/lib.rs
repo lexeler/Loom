@@ -16,6 +16,7 @@ use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use safer_ffi::{prelude::*, slice};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     fs::File,
     io::{Cursor, Read},
@@ -29,6 +30,7 @@ const MAX_INFO: usize = 128 << 10;
 pub const MAX_LOTTIE_JSON_BYTES: usize = 4 << 20;
 const MAX_EDGE: u32 = 8192;
 const MAX_PIXELS: usize = 16 << 20;
+const MAX_STICKER_PIXELS: usize = 1 << 20;
 const MAX_OUTPUT: usize = 256 << 20;
 const MAX_FRAMES: usize = 600;
 const SECOND: u64 = 1_000_000;
@@ -65,6 +67,15 @@ impl Size {
             height,
             bytes: pixels * 4,
         })
+    }
+
+    fn at_most(self, pixels: usize) -> Self {
+        if self.bytes / 4 <= pixels {
+            return self;
+        }
+        let scale = (pixels as f64 / (self.bytes / 4) as f64).sqrt();
+        let side = |side: u32| ((f64::from(side) * scale) as u32).max(1);
+        Self::new(side(self.width), side(self.height)).unwrap_or(self)
     }
 }
 
@@ -106,7 +117,10 @@ impl Media {
             return None;
         }
         if data.starts_with(&[0x1f, 0x8b]) {
-            return Self::sticker(data);
+            return refusing(Self::sticker(data));
+        }
+        if data.trim_ascii_start().starts_with(b"{") {
+            return refusing(Self::lottie(data));
         }
         if data.starts_with(b"\x1aE\xdf\xa3") {
             return video::decode(data, "matroska", "libvpx-vp9");
@@ -178,32 +192,36 @@ impl Media {
         })
     }
 
-    fn sticker(data: &[u8]) -> Option<Self> {
-        Self::lottie(&read_bounded(GzDecoder::new(data), MAX_LOTTIE_JSON_BYTES)?)
+    fn sticker(data: &[u8]) -> Result<Self, String> {
+        let json = read_bounded(GzDecoder::new(data), MAX_LOTTIE_JSON_BYTES)
+            .ok_or("broken gzip data or more than 4 MiB of JSON")?;
+        Self::lottie(&json)
     }
 
-    fn lottie(json: &[u8]) -> Option<Self> {
+    fn lottie(json: &[u8]) -> Result<Self, String> {
         if json.len() > MAX_LOTTIE_JSON_BYTES {
-            return None;
+            return Err("more than 4 MiB of JSON".into());
         }
         let limits = tlottie::Limits {
             max_input_bytes: MAX_LOTTIE_JSON_BYTES,
-            max_dimension: 1024,
+            max_dimension: MAX_EDGE,
             ..Default::default()
         };
-        let comp = Composition::parse(json, &limits).ok()?;
-        let size = Size::new(comp.width, comp.height)?;
+        let comp = Composition::parse(json, &limits).map_err(|e| e.to_string())?;
+        let size = Size::new(comp.width, comp.height)
+            .ok_or_else(|| format!("{}x{} is too large", comp.width, comp.height))?
+            .at_most(MAX_STICKER_PIXELS);
         let count = comp.frame_count();
         let rate = f64::from(comp.frame_rate);
-        if count as usize > MAX_FRAMES || !(1.0..=240.0).contains(&rate) {
-            return None;
+        if !(1.0..=240.0).contains(&rate) {
+            return Err(format!("{rate} frames per second, not 1 to 240"));
         }
         let timestamp = |i: u32| (f64::from(i) * SECOND as f64 / rate).round() as u64;
         let duration = timestamp(count);
         if duration > MAX_DURATION {
-            return None;
+            return Err("longer than 300 seconds".into());
         }
-        Some(Self {
+        Ok(Self {
             size,
             starts: (0..count).map(timestamp).collect(),
             duration,
@@ -280,7 +298,20 @@ struct Registry {
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
 
+thread_local! {
+    static REFUSAL: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn refusing(sticker: Result<Media, String>) -> Option<Media> {
+    sticker.map_err(|reason| REFUSAL.set(Some(reason))).ok()
+}
+
+pub fn loom_media_refusal() -> Option<String> {
+    REFUSAL.take()
+}
+
 fn register(open: impl FnOnce() -> Option<Media>) -> u64 {
+    REFUSAL.set(None);
     catch_unwind(AssertUnwindSafe(|| {
         let media = Arc::new(open()?);
         let mut registry = REGISTRY.lock().ok()?;
@@ -318,7 +349,7 @@ pub fn loom_media_open_bytes(data: slice::Ref<'_, u8>) -> u64 {
 }
 
 pub fn loom_media_open_lottie_json(json: &[u8]) -> u64 {
-    register(|| Media::lottie(json))
+    register(|| refusing(Media::lottie(json)))
 }
 
 #[ffi_export]
@@ -348,6 +379,16 @@ pub fn loom_media_frame_start(id: u64, index: u32) -> f64 {
     get(id)
         .and_then(|m| m.starts.get(index as usize).map(|start| *start as f64 / SECOND as f64))
         .unwrap_or(0.0)
+}
+
+pub fn loom_media_frame_starts(id: u64, seconds: &mut [f64]) -> bool {
+    let Some(media) = get(id).filter(|m| m.starts.len() == seconds.len()) else {
+        return false;
+    };
+    for (seconds, start) in seconds.iter_mut().zip(&media.starts) {
+        *seconds = *start as f64 / SECOND as f64;
+    }
+    true
 }
 
 #[ffi_export]

@@ -35,7 +35,7 @@ uint32_t loom_image_state(uint32_t id) { return 0; }
 uint32_t loom_image_width(uint32_t id) { return 0; }
 uint32_t loom_image_height(uint32_t id) { return 0; }
 uint32_t loom_image_frame_count(uint32_t id) { return 0; }
-double loom_image_frame_start(uint32_t id, uint32_t index) { return 0; }
+bool loom_image_frame_starts(uint32_t id, LoomSeconds seconds) { return 0; }
 double loom_image_duration(uint32_t id) { return 0; }
 uint32_t loom_image_create(void) { return 0; }
 void loom_image_close(uint32_t id) { }
