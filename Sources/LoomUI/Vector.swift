@@ -203,7 +203,7 @@ enum LoomVectorRender {
                 if n.group {
                     own = painted(i + 1, Int(n.end), at: at)
                     if n.effect >= 0, !own.isNull {
-                        let reach = -CGFloat(c.effects[Int(n.effect)].reach(at: VectorEffect.scale(of: at)))
+                        let reach = -CGFloat(c.effects[Int(n.effect)].reach(at: at))
                         own = own.insetBy(dx: reach, dy: reach)
                     }
                 } else if let path = p.paths[i] {
@@ -217,7 +217,7 @@ enum LoomVectorRender {
         }
 
         mutating func effect(_ effect: VectorEffect, opacity: Float, _ from: Int, _ to: Int) -> Bool {
-            let place = ctx.userSpaceToDeviceSpaceTransform, reach = -CGFloat(effect.reach(at: VectorEffect.scale(of: place)))
+            let place = ctx.userSpaceToDeviceSpaceTransform, reach = -CGFloat(effect.reach(at: place))
             let shown = ctx.boundingBoxOfClipPath.applying(place).insetBy(dx: reach, dy: reach)
             let content = painted(from, to, at: place).insetBy(dx: reach, dy: reach).intersection(shown)
             guard !content.isEmpty else { return true }

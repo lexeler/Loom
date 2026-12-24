@@ -64,8 +64,8 @@ final class VectorEffectTests: XCTestCase {
         XCTAssertTrue(budget.spend(one, width: 20, height: 20))
         XCTAssertFalse(budget.spend(one, width: 1, height: 1))
         var shared = VectorEffectBudget(left: 1000)
-        XCTAssertFalse(shared.spend(one, width: 1, height: 1, picture: 8000))
-        XCTAssertTrue(shared.spend(one, width: 10, height: 10, picture: 4000))
+        XCTAssertFalse(shared.spend(one, width: 1, height: 1, picture: 16_000))
+        XCTAssertTrue(shared.spend(one, width: 10, height: 10, picture: 8000))
         XCTAssertEqual(shared.left, 400)
         for side in [0, -1, Int.max] { XCTAssertFalse(budget.spend(one, width: side, height: side)) }
         var whole = VectorEffectBudget(), painted = 0
@@ -80,9 +80,10 @@ final class VectorEffectTests: XCTestCase {
         var effect = VectorEffect(), shadow = VectorShadow()
         (shadow.dx, shadow.dy, shadow.blur) = (3, 4, 2)
         (effect.blur, effect.shadows) = (1, [shadow])
-        XCTAssertEqual(effect.reach(at: 2), 28)
+        XCTAssertEqual(effect.reach(at: CGAffineTransform(scaleX: 2, y: 2)), 26)
+        XCTAssertEqual(effect.reach(at: CGAffineTransform(scaleX: 4, y: 0.25)), 21)
         (effect.blur, effect.shadows) = (1e4, [])
-        XCTAssertEqual(effect.reach(at: 100), 768)
+        XCTAssertEqual(effect.reach(at: CGAffineTransform(scaleX: 100, y: 100)), 768)
         XCTAssertEqual(VectorEffect.scale(of: CGAffineTransform(a: .nan, b: 0, c: 0, d: 1, tx: 0, ty: 0)), 0)
     }
 

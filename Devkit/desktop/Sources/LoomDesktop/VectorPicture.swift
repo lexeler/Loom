@@ -9,6 +9,7 @@ extension Affine {
         return across > 0 && abs(across - down) <= across * 1e-4 && abs(a * c + b * d) <= across * down * 1e-4
     }
 
+    fileprivate var linear: CGAffineTransform { CGAffineTransform(a: a, b: b, c: c, d: d, tx: 0, ty: 0) }
     fileprivate var matrix: LoomMatrix { LoomMatrix(a: Float(a), b: Float(b), c: Float(c), d: Float(d), tx: Float(tx), ty: Float(ty)) }
 }
 
@@ -95,7 +96,7 @@ extension VectorContent {
             child = Int(nodes[child].end)
         }
         guard n.effect >= 0, !area.isNull else { return area }
-        let reach = -CGFloat(effects[Int(n.effect)].reach(at: Float(t.magnitude)))
+        let reach = -CGFloat(effects[Int(n.effect)].reach(at: t.linear))
         return area.insetBy(dx: reach, dy: reach)
     }
 
@@ -107,7 +108,7 @@ extension VectorContent {
             inner = max(inner, effectReach(child, at: affine(nodes[child].transform).then(t)))
             child = Int(nodes[child].end)
         }
-        return inner + (n.effect >= 0 ? Double(effects[Int(n.effect)].reach(at: Float(t.magnitude))) : 0)
+        return inner + (n.effect >= 0 ? Double(effects[Int(n.effect)].reach(at: t.linear)) : 0)
     }
 
     fileprivate func effectMargin(around frame: CGRect, at t: Affine) -> Int {
@@ -227,7 +228,7 @@ private struct VectorPicture {
         let n = c.nodes[index], effect = c.effects[Int(n.effect)]
         let whole = CGRect(x: 0, y: 0, width: size.width, height: size.height)
         let shown = c.paintedArea(index, at: t, stroke: stroke).insetBy(dx: -1, dy: -1).integral.intersection(whole)
-        guard !shown.isEmpty else { return }
+        guard shown.width > 0, shown.height > 0, shown.minX >= 0, shown.minY >= 0, shown.maxX <= whole.maxX, shown.maxY <= whole.maxY else { return }
         let width = Int(shown.width), height = Int(shown.height)
         guard effects.spend(effect, width: width, height: height, picture: size.width * size.height) else {
             nodes(index + 1, Int(n.end), at: t)
@@ -239,7 +240,7 @@ private struct VectorPicture {
         let area = LoomDrawingArea(x: UInt32(shown.minX), y: UInt32(shown.minY), width: UInt32(width), height: UInt32(height))
         var bgra = [UInt8](repeating: 0, count: width * height * 4)
         guard loom_drawing_group_copy(area, &bgra, bgra.count), var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return }
-        pixels.apply(effect, at: CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: 0, ty: 0))
+        pixels.apply(effect, at: t.linear)
         bgra = pixels.bgra
         _ = loom_drawing_group_put(area, &bgra, bgra.count)
     }
