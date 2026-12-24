@@ -20,6 +20,9 @@ final class PortableMagnifyViewTests: XCTestCase {
     }
 
     override func tearDown() {
+        window.root.subviews.forEach { $0.removeFromSuperview() }
+        now += 30
+        LoomHostMotion.advance(to: now)
         LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
     }

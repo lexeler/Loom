@@ -16,6 +16,14 @@ final class LayerStageTests: XCTestCase {
         DesktopStage.install()
     }
 
+    override func tearDown() {
+        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        LoomView.makeSurface = nil
+        LoomHostMotion.onNeedsFrame = nil
+        (window, stage) = (nil, nil)
+        super.tearDown()
+    }
+
     private func show(_ view: LoomHostView) throws {
         window = LoomViewWindow(size: size)
         window.root.addSubview(view)
