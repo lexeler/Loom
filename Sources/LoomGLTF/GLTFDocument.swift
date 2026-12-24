@@ -16,6 +16,7 @@ struct GLTFNode {
     var s: GF3
     var weights: [Float]?
     var instances: GLTFInstances?
+    var isHidden = false
 }
 
 struct GLTFSkin {
@@ -87,7 +88,7 @@ struct GLTFDocument {
         }
         var defaultMaterial: Int32 = -1
         var meshes: [ModelPreviewPayload.Mesh] = []
-        for n in order where inScene[n] {
+        for n in order where inScene[n] && !nodes[n].isHidden {
             guard let meshIndex = nodes[n].mesh else { continue }
             let primitives = try J.list(meshesJSON[meshIndex], "primitives", max: limits.maxMeshes, what: "primitives")
             let instances = nodes[n].instances
@@ -175,7 +176,8 @@ struct GLTFDocument {
             let mesh = try J.optionalIndex(o, "mesh", below: Int.max, what: "node \(i)")
             let skin = try J.optionalIndex(o, "skin", below: Int.max, what: "node \(i)")
             let instances = try GLTFInstances(node: o, index: i, store: store)
-            nodes.append(GLTFNode(name: GLTFNames.sanitize(J.string(o["name"]), fallback: "node\(i)", maxBytes: limits.maxNameBytes), children: children, mesh: mesh, skin: skin, t: t, r: r, s: s, weights: weights, instances: instances))
+            nodes.append(GLTFNode(name: GLTFNames.sanitize(J.string(o["name"]), fallback: "node\(i)", maxBytes: limits.maxNameBytes), children: children, mesh: mesh, skin: skin, t: t, r: r, s: s, weights: weights, instances: instances,
+                                  isHidden: J.bool(J.object(J.object(o["extensions"])?["KHR_node_visibility"])?["visible"]) == false))
         }
         let meshCount = (J.array(json["meshes"]))?.count ?? 0
         let skinCount = (J.array(json["skins"]))?.count ?? 0
@@ -193,6 +195,7 @@ struct GLTFDocument {
             let local = GLTFMath.tqs(nodes[n].t, nodes[n].r, nodes[n].s)
             let p = parent[n]
             global[n] = p >= 0 ? global[p] * local : local
+            if p >= 0, nodes[p].isHidden { nodes[n].isHidden = true }
             if p >= 0 {
                 depth[n] = depth[p] + 1
                 guard depth[n] <= options.maxNodeDepth else { throw GLTFError.limitExceeded("node hierarchy is deeper than \(options.maxNodeDepth)") }
@@ -530,7 +533,8 @@ struct GLTFDocument {
     }
 
     private mutating func material(_ m: JObject, index: Int) throws -> ModelPreviewPayload.Material {
-        let pbr = J.object(m["pbrMetallicRoughness"]) ?? [:]
+        let extensions = J.object(m["extensions"]) ?? [:]
+        let pbr = J.object(m["pbrMetallicRoughness"]) ?? Self.metallicRoughness(J.object(extensions["KHR_materials_pbrSpecularGlossiness"]))
         var color = GF4(1, 1, 1, 1)
         if let raw = pbr["baseColorFactor"] {
             guard let v = J.floats(raw, count: 4) else { throw GLTFError.malformed("material \(index) baseColorFactor is invalid") }
@@ -551,12 +555,20 @@ struct GLTFDocument {
             rough *= averages.0
             metal *= averages.1
         }
-        let extensions = J.object(m["extensions"]) ?? [:]
         let unlit = extensions["KHR_materials_unlit"] != nil
         metal = min(1, max(0, metal))
         rough = min(1, max(0, rough))
         let name = GLTFNames.sanitize(J.string(m["name"]), fallback: "", maxBytes: limits.maxNameBytes)
         return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name)
+    }
+
+    private static func metallicRoughness(_ glossy: JObject?) -> JObject {
+        guard let glossy else { return [:] }
+        var pbr: JObject = ["metallicFactor": NSNumber(value: 0)]
+        pbr["roughnessFactor"] = NSNumber(value: glossy["specularGlossinessTexture"] != nil ? 0.5 : 1 - (J.number(glossy["glossinessFactor"]) ?? 1))
+        pbr["baseColorFactor"] = glossy["diffuseFactor"]
+        pbr["baseColorTexture"] = glossy["diffuseTexture"]
+        return pbr
     }
 
     private func imageIndex(forTexture ti: Int) -> Int? {
