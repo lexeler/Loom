@@ -17,9 +17,10 @@ final class ElementTapTests: XCTestCase {
                 Rect().frame(width: 60, height: 50).onTap { emit("cut") }.id("cut")
                 Rect().frame(width: 60, height: 50).onTap { emit("below") }.id("below")
             } }.frame(width: 60, height: 30).id("list")
+            CodeField(count: 2).onFocus { emit("code") }.id("code")
         }
         """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 160), state: [:])
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 160), state: [:])
         events = []
         screen.emitted = { [unowned self] name, _ in
             events.append(name)
@@ -48,6 +49,11 @@ final class ElementTapTests: XCTestCase {
     func testTheVisiblePartOfACutElementIsTapped() throws {
         try run("cut")
         XCTAssertEqual(events, ["cut"])
+    }
+
+    func testATapOnACodeTakesACell() throws {
+        try run("code")
+        XCTAssertEqual(events, ["code"])
     }
 
     func testAnElementThatCannotBeTappedSaysWhy() throws {

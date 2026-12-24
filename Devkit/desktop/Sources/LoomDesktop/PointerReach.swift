@@ -16,7 +16,7 @@ extension Painter {
     private static let reachMargin = 0.01
 
     func childrenReach(_ p: CGPoint, in e: Element, _ look: Look) -> Bool {
-        !swipes.isEmpty || !reach(of: e, look).misses(p, by: Self.reachMargin)
+        !swipes.isEmpty || rowPins?.isFollowing == true || !reach(of: e, look).misses(p, by: Self.reachMargin)
     }
 
     private func reach(of e: Element, _ look: Look) -> Area {

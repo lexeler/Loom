@@ -589,7 +589,7 @@ final class HostTests: XCTestCase {
         let session = try focus(screen)
         XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
         screen.frame(size, scale: 1, time: 1)
-        XCTAssertTrue(screen.imeDeleteSurrounding(before: 1, after: 0, codePoints: false, session: session))
+        for _ in 0..<2 { XCTAssertTrue(screen.imeDeleteSurrounding(before: 1, after: 0, codePoints: false, session: session)) }
         XCTAssertEqual(edits, [["7", "7", "type"], ["", "", "delete"]])
     }
 
@@ -666,7 +666,7 @@ final class HostTests: XCTestCase {
         screen.emitted = { name, _ in events.append(name); return true }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeSetSelection(start: 0, end: 1, session: session))
-        for text in ["", "abc", "123", "12345", "12⑩34"] { screen.type(text) }
+        for text in ["", "abc", "123", "12345", "12⑩3"] { screen.type(text) }
         XCTAssertTrue(events.isEmpty)
         screen.onFieldSync = { field, _ in
             XCTAssertEqual(field?.edit.text, "78")
@@ -675,7 +675,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["changed"])
     }
 
-    func testAnInputMethodCommitReplacesTheMarkedDigitOfACode() throws {
+    func testAnInputMethodComposesNothingInACode() throws {
         for text in ["1", ""] {
             let screen = try open("""
             state code = ""
@@ -683,10 +683,9 @@ final class HostTests: XCTestCase {
             """)
             let session = UInt32(try focus(screen))
             screen.edit(1, session: session, range: nil, text: "1", selected: nil)
-            XCTAssertNotNil(screen.painter.field?.edit.marked)
+            XCTAssertEqual(screen.painter.field?.edit.text, "")
             screen.edit(0, session: session, range: nil, text: text, selected: nil)
             XCTAssertEqual(screen.painter.field?.edit.text, text)
-            XCTAssertNil(screen.painter.field?.edit.marked)
         }
     }
 
@@ -719,7 +718,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(after { screen.key("backspace", modifiers: 0); type("9") }, [["changed", "187", "delete"], ["changed", "197", "type"]])
         screen.key("a", modifiers: 16)
         XCTAssertEqual(after { type("x") }, [])
-        XCTAssertEqual(after { type("2") }, [["changed", "2", "type"]])
+        XCTAssertEqual(after { type("2") }, [["changed", "1927", "type"]])
     }
 
     func testTheFocusedCellOfACodeIsFramed() throws {

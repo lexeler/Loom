@@ -2254,6 +2254,19 @@ extension LoomMetalGlassPipelines {
                       let made = layer(MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area, glow: true), over: bar, mask: ink.mask, into: "control.ink"), flat(lifted, onto: made) else { return false }
                 lifted = made
             }
+            func around() -> Bool {
+                if let ink = sheets.neutral {
+                    guard self.vibrant(cb, out, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area), mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
+                    if let (state, frame, radius) = sheets.press {
+                        let map: (CGPoint) -> CGPoint = { CGPoint(x: frame.minX + $0.x * CGFloat(state.scale), y: frame.minY + $0.y * CGFloat(state.scale)) }
+                        for var glow in MetalGlassVibrant.glows(state, shape: frame, map: map, scale: state.scale, radius: radius, dark: dark) {
+                            glow.mask = area
+                            guard self.vibrant(cb, out, glow, mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
+                        }
+                    }
+                }
+                return flat(sheets.rest, onto: out)
+            }
             if LoomGlassBackends.shared.gpui != nil || tabs.optics <= 0.001 {
                 guard flat(lifted, onto: out) else { return false }
                 lifted = nil
@@ -2263,19 +2276,12 @@ extension LoomMetalGlassPipelines {
             }) {
                 let z = MetalGlassPress.tabLensSourceSize(lens: rect, canvas: canvas, scale: scale)
                 guard self.encode(plan, source: out, out: out, commandBuffer: cb, foregroundAspect: Double(z.width / z.height), layerOpacity: nil,
-                                  afterBody: lifted.map { lifted in { self.bend(lifted, $0, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } }) else { return false }
+                                  afterBody: { cb in
+                                      (lifted.map { self.bend($0, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } ?? true) && around()
+                                  }) else { return false }
+                return true
             }
-            if let ink = sheets.neutral {
-                guard self.vibrant(cb, out, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area), mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
-                if let (state, frame, radius) = sheets.press {
-                    let map: (CGPoint) -> CGPoint = { CGPoint(x: frame.minX + $0.x * CGFloat(state.scale), y: frame.minY + $0.y * CGFloat(state.scale)) }
-                    for var glow in MetalGlassVibrant.glows(state, shape: frame, map: map, scale: state.scale, radius: radius, dark: dark) {
-                        glow.mask = area
-                        guard self.vibrant(cb, out, glow, mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
-                    }
-                }
-            }
-            return flat(sheets.rest, onto: out)
+            return around()
         }
     }
 }

@@ -1,0 +1,17 @@
+state enabled = true
+state reference = false
+state region = [0, 0, 64, 64]
+on clearTrack() { enabled = false }
+
+ZStack(alignment: .topLeading) {
+    if reference {
+        Rect().fill("text").frame(width: region[2], height: region[3]).offset(x: region[0], y: region[1])
+    } else {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("text").frame(width: 80, height: 80)
+        }.frame(width: 64, height: 64).clip()
+            .keyframes(maskRect: enabled ? [[8, 8, 16, 16], [24, 16, 32, 24], [40, 24, 32, 32]] : [],
+                times: [0, 0.25, 1], duration: 4, curve: "linear")
+            .onTap { enabled = false }
+    }
+}.fillWidth().fillHeight().background("background")

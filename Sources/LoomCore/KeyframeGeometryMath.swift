@@ -31,7 +31,7 @@ package struct LoomPlanarMatrix: Equatable {
     )
 }
 
-package enum LoomKeyframeGeometryMath {
+public enum LoomKeyframeGeometryMath {
     package static let maxVertices = LoomKeyframeMaskPolicy.vertices
 
     package static func foldsOffset(_ k: LoomKeyframes, _ track: String) -> Bool {
@@ -39,7 +39,7 @@ package enum LoomKeyframeGeometryMath {
         return k.values[track]?.count == frames.count
     }
 
-    package static func maskRects(_ k: LoomKeyframes) -> [CGRect]? {
+    public static func maskRects(_ k: LoomKeyframes) -> [CGRect]? {
         guard let frames = k.lists["maskRect"], frames.count >= 2 else { return nil }
         return frames.map { frame in
             let n = (frame.asList ?? []).map { CGFloat($0.asDouble ?? 0) }

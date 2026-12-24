@@ -64,7 +64,8 @@ final class Field {
 
     static let kinds: Set<NodeKind> = [.textField, .searchField, .tokenField, .codeField, .keyEntry]
     static func takes(_ e: Element) -> Bool { kinds.contains(e.kind) }
-    static func opens(_ e: Element) -> Bool { !e.style.disabled || KeyEntry.holds(e) }
+    static func takesKeys(_ e: Element) -> Bool { KeyEntry.holds(e) || e.kind == .codeField }
+    static func opens(_ e: Element) -> Bool { !e.style.disabled || takesKeys(e) }
     static func secret(_ e: Element) -> Bool { e.style.secure || !e.style.secretField.isEmpty }
     static func limit(_ e: Element) -> Int { e.kind == .codeField ? max(1, e.style.columns) : max(0, e.style.limit) }
     static func multiline(_ e: Element) -> Bool { e.kind == .textField && e.style.lineLimit > 1 }
@@ -171,7 +172,6 @@ struct FieldLayout {
     private let secure: Bool
     private let wraps: Bool
     private let mirrored: Bool
-    private(set) var cells: [CGRect] = []
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
         let inset = Field.inset(e), edge = Field.edge(e), multiline = Field.multiline(e)
@@ -190,9 +190,6 @@ struct FieldLayout {
         align = multiline ? e.style.textAlign : .start
         secure = e.style.secure
         wraps = wrapped
-        guard e.kind == .codeField else { return }
-        let row = LoomCodeCells(count: max(1, e.style.columns), in: e.frame.size)
-        cells = (0..<row.count).map(row.frame)
     }
 
     var sizes: [CGSize] { [area.size, CGSize(width: textWidth, height: Double(block.size.height))] }
@@ -207,7 +204,6 @@ struct FieldLayout {
     }
 
     func caret(_ offset: Int) -> CGRect {
-        if !cells.isEmpty { return cells[max(0, min(cells.count - 1, offset))] }
         let byte = edit.text.isEmpty ? 0 : byte(offset)
         let line = line(offset, byte)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
@@ -216,13 +212,12 @@ struct FieldLayout {
     }
 
     func rects(_ range: Range<Int>) -> [CGRect] {
-        guard cells.isEmpty, !range.isEmpty, !edit.text.isEmpty else { return [] }
+        guard !range.isEmpty, !edit.text.isEmpty else { return [] }
         return block.rects(byte(range.lowerBound), byte(range.upperBound)) { CGPoint(x: lead($0), y: top) }
     }
 
     func spot(_ p: CGPoint) -> FieldSpot {
-        guard cells.isEmpty else { return FieldSpot(offset: min(edit.length, cells.lastIndex { $0.minX <= p.x } ?? 0), line: 0) }
-        return spot(max(0, min(block.lines - 1, Int((Double(p.y) - top) / max(1, block.height)))), x: Double(p.x))
+        spot(max(0, min(block.lines - 1, Int((Double(p.y) - top) / max(1, block.height)))), x: Double(p.x))
     }
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {
