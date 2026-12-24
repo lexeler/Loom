@@ -29,7 +29,6 @@ struct P2MapPlan {
     private var indices: [Sheet: Int] = [:]
 
     var spreads: Bool { overhang != (0, 0, 0, 0) }
-    private(set) var isPlain = false
 
     static let empty = P2MapPlan(LoomTilemap(width: 1, height: 1, tileWidth: 1, tileHeight: 1), draw: nil)
 
@@ -64,14 +63,6 @@ struct P2MapPlan {
                 parts.append(.placed(i))
             }
         }
-        isPlain = hasOnePicture(map)
-    }
-
-    private func hasOnePicture(_ map: LoomTilemap) -> Bool {
-        guard parts.count <= 1, sheets.count == map.tilesets.count, !sheets.contains(where: { $0.clear != nil || $0.tint != LoomTilemap.untinted }) else { return false }
-        guard animated.isEmpty, !spreads, !map.drawsLeftwards, !map.drawsUpwards else { return false }
-        guard case let .tiles(_, shift)? = parts.first else { return parts.isEmpty }
-        return shift == Shift()
     }
 
     private mutating func measure(_ map: LoomTilemap) {

@@ -34,7 +34,6 @@ final class LoomTilemapLayers: P2GameDrawing {
     var visible = SIMD4<Int32>(0, 0, -1, -1)
     var pendingChunks = false
     var change = 0
-    let scenery = LoomSceneryLayers()
 
     init() {
         root = LoomPlainLayer.make()
@@ -44,7 +43,6 @@ final class LoomTilemapLayers: P2GameDrawing {
 
     func redraw() {
         for k in chunks.keys { chunks[k]?.change = 0 }
-        scenery.redraw()
         change = 0
     }
 
@@ -70,7 +68,6 @@ final class LoomGame2D: LoomGameRules2D {
     }
     var crops: [String: TileCrops] = [:]
     var loading: [String: LoomImageRequest] = [:]
-    var sheets: [String: LoomGamePixels] = [:]
     var frame = 0
 
     override var atlasArea: Int { atlases.values.reduce(0) { $0 + $1.width * $1.height } }
@@ -160,7 +157,6 @@ extension LoomPhysicsPlugin {
         game.loading[key] = nil
         game.atlases[key] = image
         game.crops[key] = nil
-        game.sheets.removeAll()
         for i in game.sprites.indices where game.sprites[i].atlas == key {
             game.sprites[i].picture?.shownAtlas = false
             drawSprite(i)
@@ -169,11 +165,10 @@ extension LoomPhysicsPlugin {
         cullTilemaps()
     }
 
-    static func image(_ art: LoomPixelArt) -> CGImage? { image(art.premultipliedRGBA(), width: art.width, height: art.height) }
-
-    static func image(_ bytes: [UInt8], width: Int, height: Int) -> CGImage? {
+    static func image(_ art: LoomPixelArt) -> CGImage? {
+        let bytes = art.premultipliedRGBA()
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+        return CGImage(width: art.width, height: art.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: art.width * 4,
                        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
@@ -216,10 +211,8 @@ extension LoomPhysicsPlugin {
 
     func cullTilemap(_ i: Int) {
         let t = game.tilemaps[i]
-        guard t.plan.isPlain else { return showScenery(t) }
         let layout = t.layout, columns = layout.columns
         guard let layers = t.layers, let range = layout.chunks(in: visibleRect()) else { return }
-        if !layers.scenery.isEmpty { layers.scenery.clear() }
         guard range != layers.visible || layers.pendingChunks || layers.change != t.lastChange else { return }
         layers.visible = range
         layers.change = t.lastChange
@@ -264,19 +257,14 @@ extension LoomPhysicsPlugin {
     }
 
     func startChunkFramesIfNeeded() {
-        guard stopFrames == nil, stopChunkFrames == nil, let view, wantsChunkFrames else { return }
-        let isPending = game.tilemaps.contains { $0.layers?.pendingChunks == true }
-        stopChunkFrames = view.loomFrames(maxFps: isPending ? config.displayHz : min(config.displayHz, LoomSceneryLayers.framesPerSecond)) { [weak self] _ in self?.drawPendingChunks() }
-    }
-
-    private var wantsChunkFrames: Bool {
-        game.tilemaps.contains { $0.layers?.pendingChunks == true || !config.paused && $0.layers?.scenery.isMoving == true }
+        guard stopFrames == nil, stopChunkFrames == nil, let view, game.tilemaps.contains(where: { $0.layers?.pendingChunks == true }) else { return }
+        stopChunkFrames = view.loomFrames(maxFps: config.displayHz) { [weak self] _ in self?.drawPendingChunks() }
     }
 
     func drawPendingChunks() {
         guard stopChunkFrames != nil else { return }
         cullTilemaps()
-        if !wantsChunkFrames { endChunkFrames() }
+        if !game.tilemaps.contains(where: { $0.layers?.pendingChunks == true }) { endChunkFrames() }
     }
 
     func endChunkFrames() {
