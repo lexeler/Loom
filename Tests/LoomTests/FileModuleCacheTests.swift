@@ -31,6 +31,32 @@ final class FileModuleCacheTests: XCTestCase {
         }
     }
 
+    func testAModuleIsToldFromAScreenAsByReadingTheWholeFile() throws {
+        let parts = [
+            "let answer = 42", "state answer = 1", "var count = 2", "title \"\"", "title \"Page\"", "title(1)", "import telegram",
+            "import shared from \"./shared.loom\"", "export func twice(x) { x * 2 }", "export 3", "enum Side { left, right }", "type Item { name: String }",
+            "component Badge(text) { Text(text) }", "component {", "async func load() { answer = 2 }", "func (", "meta size = 3", "meta",
+            "on open { answer = 3 }", "exclusive on open(x) { answer = x }", "on", "requires camera", "voxels house(1)", "pixels icon(1)",
+            "shader wave \"\"\"void main() {}\"\"\"", "Text(\"Hi\")", "Row { Text(\"a\") }", "state on = env.rtl", "}", "\"text\"", "/* note */", "/* open", "\"open"
+        ]
+        var modules = 0
+        for first in [""] + parts {
+            for second in [""] + parts {
+                for third in ["", "let answer = 3", "title \"\"", "Text(\"x\")"] {
+                    let source = [first, second, third].joined(separator: "\n")
+                    var lexer = Lexer(source)
+                    let isModule = (try? lexer.tokens()).map { tokens in
+                        var parser = Parser(tokens)
+                        return (try? parser.file().isModule) == true
+                    } ?? false
+                    XCTAssertEqual(LoomCompiler.isModuleSource(source), isModule, source)
+                    if isModule { modules += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(modules, 100)
+    }
+
     func testFolderBuildKeepsSharedInputRecordsAndRebuildsAfterAChange() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("loom-folder-\(UUID().uuidString)")

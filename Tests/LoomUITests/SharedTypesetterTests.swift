@@ -1,3 +1,4 @@
+import CoreText
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -81,6 +82,18 @@ final class SharedTypesetterTests: XCTestCase {
         _ = try XCTUnwrap(kept.layout(grown, width: 420, generation: nil))
         assertSame(try XCTUnwrap(kept.layout(grown, width: 220, generation: nil)), try XCTUnwrap(system().layout(grown, width: 220, generation: nil)))
         XCTAssertEqual(kept.typesetterMisses, 3)
+    }
+
+    func testATailIsTypesetWithoutTheTextBeforeIt() throws {
+        let text = String(repeating: "Words and numbers go on until the line is full. ", count: 200)
+        for length in [700, 1_500, 9_000] {
+            let kept = system()
+            _ = try XCTUnwrap(kept.layout(streamed(String(text.prefix(length))), width: 300, generation: nil))
+            let last = try XCTUnwrap(kept.layout(streamed(String(text.prefix(length + 40))), width: 300, generation: nil)?.lines.last)
+            let shaped = CTLineGetStringRange(last)
+            XCTAssertEqual(NSMaxRange(last.characterRange), length + 40)
+            XCTAssertLessThan(shaped.location + shaped.length, 450)
+        }
     }
 
     func testAShortStreamedTextKeepsItsFirstLinesAtAnotherWidth() throws {

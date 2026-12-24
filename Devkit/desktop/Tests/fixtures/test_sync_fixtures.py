@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 
-closure = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / "sync-fixtures.py"))["closure"]
+tool = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / "sync-fixtures.py"))
+closure = tool["closure"]
 
 
 class SyncFixturesTests(unittest.TestCase):
@@ -112,3 +113,19 @@ class SyncFixturesTests(unittest.TestCase):
             screen.write_text(source + '\nimport "./shared.loom"', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "shared.loom"):
                 closure(root, {"sample": "screens"})
+
+    def test_icon_lists_are_found_in_the_app_and_in_the_package(self):
+        entries = '= [\n        ("icon.%s", .%s),\n    ]\n'
+        lists = [entries % name for name in (("direct", "tabContacts"), ("upright", "settingsSecurity"), ("asset", "iconQuote"))]
+        old = "private let loomBaseDirectIcons {}private let loomBaseUprightIcons {}private let loomBaseAssets {}private var bundledIconsTheme".format(*lists)
+        shared = "private static let directIcons {}private static let uprightIcons {}private static let assets {}".format(*lists)
+        app = 'private let loomAppImageSpecs = [("icon.wallet", "Wallet")]\n    let files: [("icon.paper", "Paper")]'
+        for files in ({tool["INSTALL"]: old}, {tool["INSTALL"]: app, tool["IMAGES"]: shared}):
+            with tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                for name, source in files.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(source, encoding="utf-8")
+                source, upright = tool["icon_tables"](root)
+                self.assertEqual([name in source for name in ("icon.direct", "icon.upright", "icon.asset", "icon.wallet", "icon.paper")], [True, True, True, tool["IMAGES"] in files, False])
+                self.assertEqual([name in upright for name in ("icon.direct", "icon.upright", "icon.asset")], [False, True, False])

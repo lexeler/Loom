@@ -27,7 +27,7 @@ public enum LoomAudio {
             switch f.kind {
             case .action:
                 LoomStandardLibrary.pluginActions[name] = { args, call in
-                    guard let p = (call.origin as? LoomAudioHost)?.audioPlugin else { return }
+                    guard let p = (call.renderer as? LoomAudioHost)?.audioPlugin else { return }
                     p.perform(name, args)
                 }
             default:

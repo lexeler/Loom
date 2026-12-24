@@ -499,8 +499,7 @@ final class Kernel {
         case (.smov, .jmp): return KI(op: .smovJ, d: x.d, a: y.a, b: x.a)
         default: break
         }
-        let arithmetic: Set<KOp> = [.sadd, .ssub, .smul]
-        guard arithmetic.contains(x.op), arithmetic.contains(y.op), y.a == x.d || y.b == x.d else { return nil }
+        guard y.a == x.d || y.b == x.d else { return nil }
         let left = y.a == x.d
         let other = left ? y.b : y.a
         var op: KOp?

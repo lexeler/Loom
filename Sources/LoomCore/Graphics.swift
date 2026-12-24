@@ -5,6 +5,10 @@ import LoomGeometry
 public typealias LoomColor = CGColor
 public typealias LoomPixelImage = CGImage
 public typealias LoomColorSpace = CGColorSpace
+
+package extension LoomPixelImage {
+    static let packsBGRARows = true
+}
 #else
 public final class LoomColor: LoomAttributeValue {
     public let red: CGFloat
@@ -56,11 +60,21 @@ public final class LoomPixelImage: Equatable {
     public let pixels: [UInt8]
 
     public init?(width: Int, height: Int, bytesPerRow: Int, pixels: [UInt8]) {
-        guard width > 0, height > 0, bytesPerRow >= width * 4, pixels.count >= bytesPerRow * height else { return nil }
+        guard width > 0, height > 0, bytesPerRow / 4 >= width, pixels.count / bytesPerRow >= height else { return nil }
         self.width = width
         self.height = height
         self.bytesPerRow = bytesPerRow
         self.pixels = pixels
+    }
+
+    package static let packsBGRARows = false
+
+    package static func bgra(width: Int, height: Int, bytesPerRow: Int, pixels: [UInt8], space: LoomColorSpace) -> LoomPixelImage? {
+        LoomPixelImage(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+    }
+
+    package func bgraPixels(space: LoomColorSpace) -> (bytesPerRow: Int, pixels: [UInt8])? {
+        (bytesPerRow, pixels)
     }
 
     public func cropping(to rect: CGRect) -> LoomPixelImage? {

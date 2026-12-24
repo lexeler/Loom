@@ -25,12 +25,12 @@ final class SpellingSuggester {
 
     convenience init(_ dictionary: LoomSpellingDictionary) { self.init(SpellingReader(dictionary), left: Self.effort, reserve: Self.reserve) }
 
-    private init(_ reader: SpellingReader, left: Int, reserve: Int) { (self.reader, rules, words, self.left, self.reserve) = (reader, reader.rules, reader.words, left, reserve) }
+    private init(_ reader: SpellingReader, left: Int, reserve: Int) { (self.reader, rules, words, self.left, self.reserve) = (reader, reader.dictionary.rules, reader.dictionary.words, left, reserve) }
 
-    func suggestions(_ source: [UInt16], limit: Int) -> [[UInt16]] {
+    func suggestions(_ source: [UInt16], limit: Int, isPart: Bool = false) -> [[UInt16]] {
         let word = Array(rules.input.apply(source).reversed().drop { $0 == 0x2E }.reversed())
         guard limit > 0, !word.isEmpty, word.count <= Self.longest else { return [] }
-        let parts = word.split(separator: 0x2D, omittingEmptySubsequences: false).map(Array.init)
+        let parts = isPart ? [word] : word.split(separator: 0x2D, omittingEmptySubsequences: false).map(Array.init)
         if parts.count > 1, parts.filter({ part in !part.isEmpty && !works { reader.accepts(part) } }).count > 1 { return pieces(parts, limit) }
         let shape = rules.letters.shape(word), low = rules.letters.lower(word)
         let forms = shape == .lower ? [word] : shape == .upper || shape == .title ? [low, word] : [word, low]
@@ -50,7 +50,7 @@ final class SpellingSuggester {
         }
         if result.count < limit, rules.similar > 0, word.count > 2, word.count <= SpellingSimilarity.longest, result.isEmpty || word.count > 4 && result.count < 3 {
             left = max(left, reserve)
-            add(SpellingSimilarity(rules, words, low).nearest(rules.similar, unlike: seen).filter { suits($0, joins: false) })
+            add(SpellingSimilarity(reader.dictionary, low).nearest(rules.similar, unlike: seen).filter { suits($0, joins: false) })
         }
         return result.isEmpty ? pieces(parts, limit) : result
     }
@@ -62,7 +62,7 @@ final class SpellingSuggester {
             var choices = [part]
             if !works({ reader.accepts(part) }) {
                 let own = SpellingSuggester(reader, left: left / (parts.count - index), reserve: reserve / parts.count)
-                choices = own.suggestions(part, limit: 3)
+                choices = own.suggestions(part, limit: 3, isPart: true)
                 left -= left / (parts.count - index) - own.left
             }
             result = Array(result.flatMap { head in choices.map { head + (index > 0 ? [0x2D] : []) + $0 } }.prefix(limit))

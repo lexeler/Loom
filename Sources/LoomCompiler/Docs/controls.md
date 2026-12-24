@@ -160,7 +160,7 @@ A native text field. `onChange` runs after every edit with `newValue`, `onTap` o
   A host action reads or clears the text through `(call.origin as? LoomView)?.secretField(name)`, which exists once the field does.
   `on paste(id, text)` gets an empty `text` while a secret field has the keyboard; the host reads the clipboard itself.
 - `.allow("[0-9.,]")` rejects any typed or pasted text that doesn't match the pattern, keeping the text and the selection.
-- `.prefix("example.com/")` is a fixed, non-editable prefix and `.suffix("bot")` a grey hint after the text, both outside the value (host text fields only). `.rich([…])` makes a formatted field whose `newValue` is `["text": s, "entities": list]`.
+- `.prefix("example.com/")` is a fixed, non-editable prefix and `.suffix("bot")` a grey hint after the text, both outside the value (host text fields and LoomDesktop only). `.rich([…])` makes a formatted field whose `newValue` is `["text": s, "entities": list]`.
 - In `loomc shot` the field shows its text or placeholder.
 
 ### SearchField

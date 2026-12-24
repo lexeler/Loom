@@ -25,6 +25,18 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
         return r
     }
 
+    func posedFrame(of element: Element) -> CGRect {
+        var r = Poses.pose(element).map(element.frame.applying) ?? element.frame, p = element.parent
+        while let x = p {
+            p = x.parent
+            if x.kind.isTransparent { continue }
+            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
+            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
+            if let t = Poses.pose(x) { r = r.applying(t) }
+        }
+        return r
+    }
+
     func hit(_ point: CGPoint, where match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
         hit(runtime.root, point, match)
     }
@@ -69,7 +81,7 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
             return nil
         }
         var p = p
-        if e.hitFlags & Poses.hitPosed != 0 {
+        if Poses.isPosed(e) {
             guard let q = Poses.unpose(e, p) else { return nil }
             p = q
         }

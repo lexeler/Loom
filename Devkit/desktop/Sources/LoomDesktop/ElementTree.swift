@@ -26,7 +26,7 @@ extension Screen {
         )
     }
 
-    func elementTree() throws -> Data {
-        try JSONSerialization.data(withJSONObject: elementInspector().inspectionOfEverything(), options: [.prettyPrinted, .sortedKeys])
+    func elementTree(with hosted: [Screen] = []) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ([self] + hosted).flatMap { $0.elementInspector().inspectionOfEverything() }, options: [.prettyPrinted, .sortedKeys])
     }
 }

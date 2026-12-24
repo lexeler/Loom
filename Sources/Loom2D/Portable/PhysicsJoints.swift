@@ -165,8 +165,8 @@ extension LoomPhysicsSimulation {
             d.referenceAngle = xfWheel.angle - xfFrame.angle
             let linear = kind == "prismatic" || kind == "wheel"
             let unit: Float = linear ? 1 / s : .pi / 180
-            if let lo = num("lower") { d.enableLimit = true; d.lower = lo * unit; d.upper = .greatestFiniteMagnitude }
-            if let up = num("upper") { d.enableLimit = true; d.upper = up * unit; if num("lower") == nil { d.lower = -.greatestFiniteMagnitude } }
+            if let lo = num("lower") { d.enableLimit = true; d.lower = lo * unit; d.upper = p2MaxMagnitude }
+            if let up = num("upper") { d.enableLimit = true; d.upper = up * unit; if num("lower") == nil { d.lower = -p2MaxMagnitude } }
             if let m = num("motor") {
                 d.enableMotor = true
                 d.motorSpeed = kind == "prismatic" ? m / s : m * .pi / 180

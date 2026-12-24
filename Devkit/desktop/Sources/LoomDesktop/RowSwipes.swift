@@ -65,6 +65,7 @@ final class RowSwipes {
     private let clock: Clock
     var perform: (Int32, Element, [Value]) -> Void = { _, _, _ in }
     var reducesMotion: () -> Bool = { false }
+    var allows: ((CGFloat) -> Bool)?
     private(set) var open: RowSwipe?
     private var closing: [RowSwipe] = []
     private var gesture: Gesture?
@@ -95,6 +96,7 @@ final class RowSwipes {
     func begin(_ e: Element, by dx: CGFloat) -> Bool {
         guard let fields = SwipeOption.fields(e) else { return false }
         let now = clock.now
+        if open?.element !== e, allows?((dx > 0) != e.rightToLeft ? 1 : -1) == false { return false }
         guard SwipeOption.drags(fields) else {
             guard let swipe = take(e, fields, direction: dx > 0 ? 1 : -1, now) else { return false }
             swipe.run.begin()

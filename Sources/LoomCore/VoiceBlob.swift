@@ -75,15 +75,25 @@ public enum LoomVoiceBlobGeometry {
         }
     }
 
+    private static func mix(_ p: CGPoint, _ q: CGPoint, _ t: CGFloat) -> CGPoint {
+        CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)
+    }
+
     public static func lerp(_ a: [CGPoint], _ b: [CGPoint], _ t: CGFloat) -> [CGPoint] {
-        (0..<min(a.count, b.count)).map { i in
-            let p = a[i], q = b[i]
-            return CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)
-        }
+        (0..<min(a.count, b.count)).map { mix(a[$0], b[$0], t) }
     }
 
     public static func outline(_ points: [CGPoint]) -> LoomVoiceBlobOutline {
-        guard let first = points.first, let last = points.last else { return LoomVoiceBlobOutline(start: .zero, curves: []) }
+        outline(count: points.count) { points[$0] }
+    }
+
+    package static func outline(from: [CGPoint], to: [CGPoint], at t: CGFloat) -> LoomVoiceBlobOutline {
+        outline(count: min(from.count, to.count)) { mix(from[$0], to[$0], t) }
+    }
+
+    private static func outline(count: Int, point: (Int) -> CGPoint) -> LoomVoiceBlobOutline {
+        guard count > 0 else { return LoomVoiceBlobOutline(start: .zero, curves: []) }
+        let first = point(0), last = point(count - 1)
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
         func controls(_ prev: CGPoint, _ curr: CGPoint, _ next: CGPoint, _ inLength: CGFloat, _ outLength: CGFloat) -> (inC: CGPoint, outC: CGPoint) {
             let raw = atan2(-next.y + prev.y, next.x - prev.x)
@@ -92,16 +102,18 @@ public enum LoomVoiceBlobGeometry {
             return (CGPoint(x: curr.x + inLength * cos(inAngle), y: curr.y + inLength * sin(inAngle)), CGPoint(x: curr.x + outLength * cos(angle), y: curr.y + outLength * sin(angle)))
         }
         let closing = smoothness * distance(last, first)
-        var length = points.count > 1 ? smoothness * distance(first, points[1]) : closing
-        let start = controls(last, first, points.count > 1 ? points[1] : first, closing, length)
+        var previous = first, current = count > 1 ? point(1) : first
+        var length = smoothness * distance(first, current)
+        let start = controls(last, first, current, closing, length)
         var outgoing = start.outC
         var curves: [LoomVoiceBlobOutline.Curve] = []
-        curves.reserveCapacity(points.count)
-        for i in 1..<points.count {
-            let next = i + 1 < points.count ? points[i + 1] : first
-            let nextLength = i + 1 < points.count ? smoothness * distance(points[i], next) : closing
-            let pair = controls(points[i - 1], points[i], next, length, nextLength)
-            curves.append(.init(control1: outgoing, control2: pair.inC, end: points[i]))
+        curves.reserveCapacity(count)
+        for i in 1..<count {
+            let next = i + 1 < count ? point(i + 1) : first
+            let nextLength = i + 1 < count ? smoothness * distance(current, next) : closing
+            let pair = controls(previous, current, next, length, nextLength)
+            curves.append(.init(control1: outgoing, control2: pair.inC, end: current))
+            (previous, current) = (current, next)
             outgoing = pair.outC
             length = nextLength
         }
@@ -149,11 +161,21 @@ public struct LoomVoiceBlobMorph {
 
     public mutating func hear(_ level: CGFloat) { speedLevel = max(speedLevel, level) }
 
-    public func points(at now: Double) -> [CGPoint]? {
-        guard let from else { return nil }
-        guard let to, let cycle else { return from }
+    private func progress(at now: Double) -> CGFloat? {
+        guard let cycle else { return nil }
         let t = max(0, min(1, (now - cycle.begin) / cycle.duration))
-        return LoomVoiceBlobGeometry.lerp(from, to, CGFloat(LoomVoiceBlobGeometry.easeOut(t)))
+        return CGFloat(LoomVoiceBlobGeometry.easeOut(t))
+    }
+
+    public func points(at now: Double) -> [CGPoint]? {
+        guard let from, let to, let t = progress(at: now) else { return from }
+        return LoomVoiceBlobGeometry.lerp(from, to, t)
+    }
+
+    func outline(at now: Double) -> LoomVoiceBlobOutline? {
+        guard let from else { return nil }
+        guard let to, let t = progress(at: now) else { return LoomVoiceBlobGeometry.outline(from) }
+        return LoomVoiceBlobGeometry.outline(from: from, to: to, at: t)
     }
 
     public mutating func start(at now: Double, random: inout LoomVoiceBlobRandom) -> Bool {
@@ -256,8 +278,10 @@ public struct LoomVoiceBlobModel {
             blobs = LoomVoiceBlobConfig.backToFront(ranges).map(LoomVoiceBlobMorph.init)
         }
         let resized = size != self.size
-        self.size = size
-        for i in blobs.indices { blobs[i].size = size }
+        if resized {
+            self.size = size
+            for i in blobs.indices { blobs[i].size = size }
+        }
         let normalized = LoomVoiceBlobLevel.normalized(raw, max: limit)
         if normalized != audioLevel {
             audioLevel = normalized
@@ -288,14 +312,18 @@ public struct LoomVoiceBlobModel {
     public func shapes(at now: Double) -> [Shape] {
         let loudness = still ? 0 : level.current(at: now)
         let spread = spring.map { $0.curve.scale(at: now - $0.begin) } ?? 1
-        return blobs.compactMap { blob in
-            guard blob.config.isVisible else { return nil }
+        var shapes: [Shape] = []
+        shapes.reserveCapacity(blobs.count)
+        for blob in blobs where blob.config.isVisible {
             let scale = blob.config.scale(loudness)
-            if blob.config.isCircle { return Shape(outline: nil, scale: scale, opacity: blob.config.opacity) }
-            guard scale > 0, still || blob.config.scale(level.target) > 0 || isSettling(at: now),
-                  let points = blob.points(at: now) else { return nil }
-            return Shape(outline: LoomVoiceBlobGeometry.outline(points), scale: scale * spread, opacity: blob.config.opacity)
+            if blob.config.isCircle {
+                shapes.append(Shape(outline: nil, scale: scale, opacity: blob.config.opacity))
+            } else if scale > 0, still || blob.config.scale(level.target) > 0 || isSettling(at: now),
+                      let outline = blob.outline(at: now) {
+                shapes.append(Shape(outline: outline, scale: scale * spread, opacity: blob.config.opacity))
+            }
         }
+        return shapes
     }
 
     public func isMoving(at now: Double) -> Bool {

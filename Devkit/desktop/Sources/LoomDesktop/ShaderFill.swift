@@ -25,6 +25,8 @@ enum ShaderFill: String {
 }
 
 struct ShaderArguments: Blended {
+    static let unlimited = Double(Float.greatestFiniteMagnitude)
+
     private(set) var values = [SIMD4<Float>](repeating: .zero, count: 8)
 
     init(_ list: [Value], _ palette: Palette, limit: Double = 1e6) {
@@ -305,7 +307,8 @@ extension Painter {
     func fillInstances(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader else { return false }
         let name = fields["value"]?.text ?? ""
-        guard LoomShaderCode.instanced.contains(name), fields["fill"]?.isTruthy == true, fields["instances"]?.asList != nil,
+        guard fields["instances"]?.asList != nil, fields["place"]?.asString?.isEmpty != false, fields["fill"]?.isTruthy == true,
+              LoomShaderCode.instanced.contains(name) || portableFills.instances(name),
               e.style.mask.fields?["image"] == nil else {
             if fields["fill"]?.isTruthy == true, fields["instances"] ?? .null == .null, e.style.mask.fields?["image"] == nil, portableFills.draws(name) {
                 return portable(name, fields, e, c, bounds, radii, in: visible)
@@ -348,7 +351,7 @@ extension Painter {
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
         let animated = !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? ShaderArguments.unlimited : Double(LoomShaderCode.maxUntrustedArgument))
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600)), magnitude = Double(c.t.magnitude * c.scale)
         let limit = Double(trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances)
         let count = Int(max(0, min(limit, fields["instances"]?.asDouble ?? 0)))

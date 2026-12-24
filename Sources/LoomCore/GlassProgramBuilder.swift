@@ -187,8 +187,8 @@ public final class GlassProgramBuilder {
     }
 
     static func padded(_ v: [Float], _ count: Int) -> [Float] {
-        var out = v.prefix(count).map { $0.isNaN ? $0 : min(max($0, -1e30), 1e30) }
-        out += [Float](repeating: 0, count: count - out.count)
+        var out = [Float](repeating: 0, count: count)
+        for k in 0..<min(v.count, count) { out[k] = v[k].isNaN ? v[k] : min(max(v[k], -1e30), 1e30) }
         return out
     }
 

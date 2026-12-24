@@ -92,11 +92,10 @@ public final class LoomPopoverSurface {
     public func tint(_ background: LoomColor) { if tinted { view.backgroundColor = background } }
 
     public func appear(_ motion: Motion, from source: CGRect, of owner: LoomHost, completion: @escaping (Bool) -> Void) {
-        view.alphaValue = 0
-        view._change(opacity: 1, animated: true, completion: completion)
+        view.fade(from: 0, to: 1, .named("easeOut", 0.2), completion: completion)
     }
 
-    public func fade(completion: @escaping () -> Void) { view._change(opacity: 0, animated: true, duration: 0.15) { _ in completion() } }
+    public func fade(completion: @escaping () -> Void) { view.fade(from: view.shownOpacity, to: 0, .named("easeOut", 0.15)) { _ in completion() } }
 
     public func remove() {
         view.removeFromSuperview()

@@ -7,7 +7,7 @@ extension Screen {
 
     func pressGlass(_ e: Element, _ p: CGPoint) {
         guard painter.glass.enabled, ![.segments, .chart, .chartLegend].contains(e.kind), case let .glass(target) = LoomGlassTouchPlan.answer(to: e),
-              let local = window(target).inverse?.apply(p) else { return }
+              let local = local(p, in: target) else { return }
         let id = ObjectIdentifier(target)
         if let held = painter.swells[id], held.element === target {
             held.press.press(at: local, time: GlassClock.now())
@@ -33,11 +33,11 @@ extension Screen {
     }
 
     func dragGlass(_ p: CGPoint) -> Bool {
-        if let e = segmenting, let control = painter.glassControl(e), let at = window(e).inverse?.apply(p) {
+        if let e = segmenting, let control = painter.glassControl(e), let at = local(p, in: e) {
             control.drag(at)
             return true
         }
-        if let e = pressingGlass, let held = painter.swells[ObjectIdentifier(e)], let at = window(e).inverse?.apply(p) {
+        if let e = pressingGlass, let held = painter.swells[ObjectIdentifier(e)], let at = local(p, in: e) {
             held.press.drag(to: at, time: GlassClock.now())
             loom_host_redraw()
         }
@@ -47,12 +47,12 @@ extension Screen {
 
     func releaseGlass(_ p: CGPoint, modifiers: UInt32) -> Bool {
         if let e = pressingGlass, let held = painter.swells[ObjectIdentifier(e)] {
-            held.press.endPress(at: window(e).inverse?.apply(p) ?? held.press.pointer, time: GlassClock.now())
+            held.press.endPress(at: local(p, in: e) ?? held.press.pointer, time: GlassClock.now())
         }
         pressingGlass = nil
         if let e = segmenting {
             segmenting = nil
-            if let control = painter.glassControl(e), let at = window(e).inverse?.apply(p), let index = control.release(at) {
+            if let control = painter.glassControl(e), let at = local(p, in: e), let index = control.release(at) {
                 if Double(index) != currentValue(e.style).rounded(.towardZero) { change(e, .int(index)) }
                 if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
             }
@@ -88,7 +88,7 @@ extension Screen {
         let next = top.flatMap { painter.glassControl($0) == nil ? nil : $0 }
         if let old = hoveredSegments, old !== next, painter.glassControl(old)?.hover(nil) == true { changed = true }
         hoveredSegments = next
-        if let next, let p, let at = window(next).inverse?.apply(p), painter.glassControl(next)?.hover(at) == true { changed = true }
+        if let next, let p, let at = local(p, in: next), painter.glassControl(next)?.hover(at) == true { changed = true }
         return changed
     }
 }

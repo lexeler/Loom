@@ -1,6 +1,7 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import Loom2D
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -165,6 +166,82 @@ final class GameTests: XCTestCase {
         set(screen, "shown", .bool(false))
         XCTAssertEqual(pictures.count, 0)
         XCTAssertTrue(screen.clock.frames.isEmpty)
+    }
+
+    private static var paint: () -> Void = {}
+
+    private func pixel(at x: UInt32, _ draw: @escaping () -> Void) throws -> Data {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        Self.paint = {
+            draw()
+            loom_host_cut(x, 0, 1, 1)
+        }
+        defer {
+            Self.paint = {}
+            try? FileManager.default.removeItem(at: file)
+        }
+        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in GameTests.paint() },
+                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+        return try Data(contentsOf: file)
+    }
+
+    func testNewEditsDoNotStarveADeferredTile() throws {
+        let map = "tilemap wide(tileset: \"tiles\", tile: 1, columns: 4, legend: [\"#\": 0], data: \"\(String(repeating: "#", count: 112))\")\n"
+        let screen = try open(Self.art + map + world("Tilemap(\"wide\")"))
+        let pictures = try XCTUnwrap(screen.gamePictures)
+        let physics = try XCTUnwrap(screen.physicsSimulation)
+        func edit(_ count: Int, _ gid: Int) {
+            for chunk in 0..<count { physics.perform("p2d.setTile", [.int(16 * chunk), .int(0), .int(gid)]) }
+            run(screen, 1.0 / 60)
+        }
+        XCTAssertEqual(pictures.drawn, 7)
+        edit(7, 3)
+        XCTAssertEqual(pictures.drawn, 13)
+        XCTAssertEqual(physics.query("p2d.tile", [.int(96), .int(0)]), .int(3))
+        var gid = 1
+        let actual = try pixel(at: 96) {
+            let before = pictures.drawn
+            edit(6, gid)
+            XCTAssertEqual(pictures.drawn - before, 6)
+            gid = gid == 1 ? 3 : 1
+        }
+        let expected = try pixel(at: 96) { Canvas().fill(CGRect(x: 96, y: 0, width: 1, height: 1), Ink(1, 1, 0)) }
+        XCTAssertEqual(actual, expected)
+        run(screen, 0.1)
+        XCTAssertNil(screen.clock.next)
+        XCTAssertTrue(screen.clock.frames.isEmpty)
+    }
+
+    func testSplitTileRedrawsFollowTheVisibleParts() throws {
+        let screen = try open(Self.art + world("Tilemap(\"level\").id(\"map\")"))
+        let pictures = try XCTUnwrap(screen.gamePictures)
+        let physics = try XCTUnwrap(screen.physicsSimulation)
+        let map = try element(screen, "map")
+        var turn = screen.painter.turn
+        func paint(_ scale: Double, from left: Double = 0) -> Bool {
+            turn += 1
+            var canvas = Canvas()
+            canvas.t = Affine.scale(scale, 1)
+            let visible = Area(left: left, top: 0, right: 8192, bottom: 32)
+            defer { pictures.finish(turn: turn) }
+            return pictures.paint(map, canvas, .zero, turn: turn, visible: visible)
+        }
+        let initial = pictures.drawn
+        XCTAssertTrue(paint(256))
+        XCTAssertEqual(pictures.drawn - initial, 8)
+        for gid in [2, 1] {
+            physics.perform("p2d.setTile", [.int(0), .int(0), .int(gid)])
+            XCTAssertFalse(paint(256))
+        }
+        XCTAssertEqual(pictures.drawn - initial, 20)
+        XCTAssertTrue(paint(256, from: 6145))
+        XCTAssertEqual(pictures.drawn - initial, 20)
+        XCTAssertTrue(paint(128))
+        XCTAssertEqual(pictures.drawn - initial, 24)
+        XCTAssertTrue(paint(256))
+        XCTAssertEqual(pictures.drawn - initial, 26)
+        XCTAssertTrue(paint(256))
+        XCTAssertEqual(pictures.drawn - initial, 26)
     }
 
     func testAPannedMapIsNotDrawnAgain() throws {

@@ -1,3 +1,4 @@
+use super::sounds::stream;
 use safer_ffi::prelude::*;
 use std::{
     sync::{Mutex, Once, OnceLock, PoisonError},
@@ -9,6 +10,7 @@ use windows::{
         MediaPlaybackStatus, MediaPlaybackType, Playback::MediaPlayer, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
         SystemMediaTransportControlsButtonPressedEventArgs, SystemMediaTransportControlsTimelineProperties,
     },
+    Storage::Streams::RandomAccessStreamReference,
     core::{HSTRING, Result},
 };
 
@@ -82,7 +84,7 @@ fn time(ticks: i64) -> TimeSpan {
     TimeSpan { Duration: ticks }
 }
 
-fn show(controls: &SystemMediaTransportControls, state: LoomTransport, changes: u32, title: &str, artist: &str) -> Result<()> {
+fn show(controls: &SystemMediaTransportControls, state: LoomTransport, changes: u32, title: &str, artist: &str, artwork: &[u8]) -> Result<()> {
     controls.SetIsEnabled(true)?;
     if changes & PLAYBACK != 0 {
         controls.SetPlaybackStatus(MediaPlaybackStatus(state.status))?;
@@ -99,6 +101,11 @@ fn show(controls: &SystemMediaTransportControls, state: LoomTransport, changes: 
         } else {
             display.MusicProperties()?.SetTitle(&title)?;
             display.MusicProperties()?.SetArtist(&artist)?;
+        }
+        if !artwork.is_empty()
+            && let Ok(artwork) = stream(artwork).and_then(|stream| RandomAccessStreamReference::CreateFromStream(&stream))
+        {
+            display.SetThumbnail(&artwork)?;
         }
         display.Update()?;
     }
@@ -131,12 +138,18 @@ pub fn loom_transport_observe(event: extern "C" fn(u32, i64)) {
 }
 
 #[ffi_export]
-pub fn loom_transport_show(state: LoomTransport, changes: u32, title: char_p::Ref<'_>, artist: char_p::Ref<'_>) -> bool {
+pub fn loom_transport_show(
+    state: LoomTransport,
+    changes: u32,
+    title: char_p::Ref<'_>,
+    artist: char_p::Ref<'_>,
+    artwork: c_slice::Ref<'_, u8>,
+) -> bool {
     let Some(controls) = CONTROLS.get() else {
         start();
         return false;
     };
-    let shown = show(controls, state, changes, title.to_str(), artist.to_str()).is_ok();
+    let shown = show(controls, state, changes, title.to_str(), artist.to_str(), &artwork).is_ok();
     if !shown {
         let _ = clear(controls);
     }
@@ -154,9 +167,12 @@ pub fn loom_transport_clear() {
 mod tests {
     use super::*;
     use std::{sync::mpsc, time::Duration};
-    use windows::Media::Control::{
-        GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+    use windows::{
+        Graphics::Imaging::BitmapDecoder,
+        Media::Control::{
+            GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+        },
     };
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -171,6 +187,18 @@ mod tests {
     fn session(manager: &Manager, title: &str) -> Option<Session> {
         let shown = |session: &Session| session.TryGetMediaPropertiesAsync()?.join()?.Title();
         manager.GetSessions().unwrap().into_iter().find(|session| shown(session).is_ok_and(|shown| shown == title))
+    }
+
+    fn png(color: [u8; 3]) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb(color)).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+
+    fn cover(session: &Session) -> Result<[u8; 3]> {
+        let stream = session.TryGetMediaPropertiesAsync()?.join()?.Thumbnail()?.OpenReadAsync()?.join()?;
+        let pixels = BitmapDecoder::CreateAsync(&stream)?.join()?.GetPixelDataAsync()?.join()?.DetachPixelData()?;
+        Ok([pixels[2], pixels[1], pixels[0]])
     }
 
     #[track_caller]
@@ -192,10 +220,11 @@ mod tests {
         loom_transport_observe(receive);
         let title = char_p::new("Loom Проверка 🎵");
         let artist = char_p::new("Артист");
+        let none = c_slice::Ref::from(&[][..]);
         let state = LoomTransport { status: 3, kind: 1, rate: 1.5, position: 100, end: 9_000, minimum_seek: 50, maximum_seek: 8_000, next: true, previous: false };
-        assert!(!loom_transport_show(state, 15, title.as_ref(), artist.as_ref()));
+        assert!(!loom_transport_show(state, 15, title.as_ref(), artist.as_ref(), none));
         assert_eq!(events.recv_timeout(WAIT), Ok((2, 0)));
-        assert!(loom_transport_show(state, 15, title.as_ref(), artist.as_ref()));
+        assert!(loom_transport_show(state, 15, title.as_ref(), artist.as_ref(), none));
 
         let manager = Manager::RequestAsync().unwrap().join().unwrap();
         let shown = wait(|| session(&manager, title.to_str()));
@@ -209,6 +238,17 @@ mod tests {
         let times = [timeline.Position(), timeline.MinSeekTime(), timeline.MaxSeekTime()].map(|time| time.unwrap().Duration);
         assert_eq!(times, [100, 50, 8_000]);
 
+        assert!(cover(&shown).is_err());
+        for (color, kind) in [([255, 0, 0], 1), ([0, 0, 255], 1), ([0, 255, 0], 2)] {
+            let artwork = png(color);
+            assert!(loom_transport_show(LoomTransport { kind, ..state }, DISPLAY, title.as_ref(), artist.as_ref(), (&artwork[..]).into()));
+            wait(|| (cover(&shown) == Ok(color)).then_some(()));
+        }
+        assert!(loom_transport_show(state, DISPLAY, title.as_ref(), artist.as_ref(), (&[1, 2, 3][..]).into()));
+        wait(|| (shown.GetPlaybackInfo().unwrap().PlaybackType().unwrap().Value().unwrap() == MediaPlaybackType::Music).then_some(()));
+        assert!(loom_transport_show(state, DISPLAY, title.as_ref(), artist.as_ref(), none));
+        wait(|| shown.TryGetMediaPropertiesAsync().unwrap().join().unwrap().Thumbnail().is_err().then_some(()));
+
         shown.TryPauseAsync().unwrap().join().unwrap();
         assert_eq!(events.recv_timeout(WAIT), Ok((0, 1)));
         shown.TrySkipNextAsync().unwrap().join().unwrap();
@@ -216,17 +256,17 @@ mod tests {
         shown.TryChangePlaybackPositionAsync(5_000).unwrap().join().unwrap();
         assert_eq!(events.recv_timeout(WAIT), Ok((1, 5_000)));
 
-        assert!(loom_transport_show(LoomTransport { status: 4, ..state }, PLAYBACK, title.as_ref(), artist.as_ref()));
+        assert!(loom_transport_show(LoomTransport { status: 4, ..state }, PLAYBACK, title.as_ref(), artist.as_ref(), none));
         wait(|| (shown.GetPlaybackInfo().unwrap().PlaybackStatus().unwrap() == Status::Paused).then_some(()));
         loom_transport_clear();
         wait(|| session(&manager, title.to_str()).is_none().then_some(()));
-        assert!(loom_transport_show(LoomTransport { kind: 2, ..state }, 15, title.as_ref(), artist.as_ref()));
+        assert!(loom_transport_show(LoomTransport { kind: 2, ..state }, 15, title.as_ref(), artist.as_ref(), none));
         let video = wait(|| session(&manager, title.to_str()));
         wait(|| (video.GetPlaybackInfo().unwrap().PlaybackType().unwrap().Value().unwrap() == MediaPlaybackType::Video).then_some(()));
         assert_eq!(video.TryGetMediaPropertiesAsync().unwrap().join().unwrap().Subtitle().unwrap(), "Артист");
         for _ in 0..20 {
             loom_transport_clear();
-            assert!(loom_transport_show(state, 15, title.as_ref(), artist.as_ref()));
+            assert!(loom_transport_show(state, 15, title.as_ref(), artist.as_ref(), none));
         }
         thread::sleep(WAIT / 10);
         let shown = wait(|| session(&manager, title.to_str()));

@@ -11,7 +11,12 @@ extension WindowsFormat {
     }
 
     static func inferredURL(_ text: String) -> String? {
-        if hasDriveRoot(text[...]), !text.dropFirst(2).hasPrefix("//") { return nil }
+        if hasDrivePrefix(text[...]) {
+            let tail = text.utf8.dropFirst(2)
+            let component = tail.prefix(3).prefix { $0 != 47 && $0 != 92 }
+            if component.isEmpty && !tail.isEmpty && !tail.starts(with: "//".utf8) { return nil }
+            if component.elementsEqual(".".utf8) || component.elementsEqual("..".utf8) { return nil }
+        }
         return url(text)
     }
 
@@ -81,9 +86,14 @@ extension Clipboard {
 }
 
 extension WindowsFormat {
+    private static func hasDrivePrefix(_ path: Substring) -> Bool {
+        guard let letter = path.utf8.first, (65...90).contains(letter & 0xdf) else { return false }
+        return path.utf8.dropFirst().first == 58
+    }
+
     private static func hasDriveRoot(_ path: Substring) -> Bool {
-        let prefix = Array(path.utf8.prefix(3))
-        return prefix.count == 3 && (65...90).contains(prefix[0] & 0xdf) && prefix[1] == 58 && (prefix[2] == 47 || prefix[2] == 92)
+        guard hasDrivePrefix(path), let separator = path.utf8.dropFirst(2).first else { return false }
+        return separator == 47 || separator == 92
     }
 
     static func path(_ url: URL) -> String? {

@@ -38,6 +38,9 @@ extension Screen: LoomPhysicsHost {
 
     func paintConfetti(in container: Element, _ canvas: Canvas) {
         guard container.style.physics != .null, let samples = physicsSimulation?.particleSamples(in: container), !samples.isEmpty else { return }
+        let area = canvas.t.area(CGRect(origin: .zero, size: container.frame.size))
+        loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
+        defer { loom_clip_pop() }
         for sample in samples {
             let ink = Ink(rgb: sample.rgb, Double(sample.alpha))
             let px = Double(sample.px), py = Double(sample.py)

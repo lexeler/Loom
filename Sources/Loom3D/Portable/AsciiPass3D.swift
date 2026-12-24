@@ -53,7 +53,7 @@ final class AsciiPass3D {
     }
 
     func draw(_ scene: Scene3DModel, _ view: SceneView3D, _ raster: SceneRaster3D, config: Ascii3DConfig, fogColor: UInt32,
-              width: Int, height: Int, scale: Float, mask: SceneGlyph3D) -> Bool {
+              width: Int, height: Int, scale: Float, mask: SceneGlyph3D, panels: [PanelQuad3D] = []) -> Bool {
         let target = SIMD2(width, height)
         let shadowBytes = view.shadow == nil ? 0 : 4 << 20
         let budget = scene.limits.textureBytes - width * height * 4 - shadowBytes
@@ -78,7 +78,7 @@ final class AsciiPass3D {
         var sample = view
         sample.ascii = true
         sample.viewProj = AsciiGrid3D.projection(gridPixels: grid.gridPixels, view: target) * view.viewProj
-        guard raster.draw(scene, sample, width: grid.sceneSize.x, height: grid.sceneSize.y) else { return false }
+        guard raster.draw(scene, sample, width: grid.sceneSize.x, height: grid.sceneSize.y, panels: panels) else { return false }
         let input = AsciiInput3D(width: raster.width, height: raster.height, cols: grid.grid.x, rows: grid.grid.y,
                                  pixels: raster.pixels, depth: raster.asciiDepth, info: raster.asciiInfo, config: config,
                                  cellWidth: slot.x, cellHeight: slot.y, time: config.animate ? Float(scene.time) : 0,

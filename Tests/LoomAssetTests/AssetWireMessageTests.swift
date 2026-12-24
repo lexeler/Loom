@@ -144,6 +144,31 @@ final class AssetWireMessageTests: XCTestCase {
         XCTAssertNil(LoomAssetEnvelope.decode(nonEmptyError))
     }
 
+    func testArchiveReplyWritesTheSameBytesAndDecodesSlices() throws {
+        let files = ["plugin.json": manifest.body, "documents/main.loom": Data("Text(\"Hello\")".utf8)]
+        let payload = try LoomAssetArchivePayload.encode(files)
+        let expected = try XCTUnwrap(LoomAssetEnvelope(kind: .reply, operation: .archive,
+                                                       requestId: 7, generation: 3, body: payload)).encode()
+        let actual = try XCTUnwrap(LoomAssetWireMessage.encodeFilesReply(files, operation: .archive,
+                                                                         requestId: 7, generation: 3))
+        XCTAssertEqual(actual, expected)
+        XCTAssertEqual(LoomAssetWireMessage.decodeReply(sliced(actual), expectedOperation: .archive,
+                                                        requestId: 7, generation: 3),
+                       .success(.files(files)))
+
+        let value = try XCTUnwrap(LoomAssetWireMessage.encodeValueReply(.record(["key": .string("value")]),
+                                                                         operation: .pluginMetadata,
+                                                                         requestId: 7, generation: 3))
+        XCTAssertEqual(LoomAssetWireMessage.decodeReply(sliced(value), expectedOperation: .pluginMetadata,
+                                                        requestId: 7, generation: 3),
+                       .success(.value(.record(["key": .string("value")]))))
+
+        var invalid = files
+        invalid["../outside"] = Data([1])
+        XCTAssertNil(LoomAssetWireMessage.encodeFilesReply(invalid, operation: .archive,
+                                                           requestId: 7, generation: 3))
+    }
+
     func testMinimalPluginAndWidgetStateRoundTripThroughClientAndProcessorOverWire() throws {
         let processor = LoomAssetProcessor { XCTFail("Watchdog fired") }
         let client = LoomAssetClient { frame, completion in

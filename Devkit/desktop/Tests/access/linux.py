@@ -62,9 +62,17 @@ def main():
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK")}
     env |= {"XDG_RUNTIME_DIR": str(runtime), "WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1"}
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-    for name in ("IsEnabled", "ScreenReaderEnabled"):
+
+    def turn(name, on):
         bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set",
-                      GLib.Variant("(ssv)", ("org.a11y.Status", name, GLib.Variant("b", True))), None, 0, -1, None)
+                      GLib.Variant("(ssv)", ("org.a11y.Status", name, GLib.Variant("b", on))), None, 0, -1, None)
+
+    def workspace(number):
+        socket = next(runtime.glob("sway-ipc.*.sock"))
+        subprocess.run(["swaymsg", "-s", str(socket), "workspace", str(number)], env=env, stdout=subprocess.DEVNULL, check=True)
+
+    turn("ScreenReaderEnabled", False)
+    turn("IsEnabled", True)
     Atspi.init()
     with tempfile.TemporaryFile() as log:
         sway = subprocess.Popen(["sway", "-c", str(runtime / "sway")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -73,7 +81,7 @@ def main():
         loom = subprocess.Popen([app / "LoomDesktop", pathlib.Path(__file__).with_name("access.loom")], env=env | {"WAYLAND_DISPLAY": "wayland-1"},
                                 stdout=log, stderr=log)
         try:
-            check(loom, seat)
+            check(loom, seat, lambda on: turn("ScreenReaderEnabled", on), workspace)
             seat.roundtrip()
         except BaseException:
             log.seek(0)
@@ -85,7 +93,7 @@ def main():
                 process.wait()
 
 
-def check(loom, seat):
+def check(loom, seat, screen_reader, workspace):
     def nodes():
         desktop = Atspi.get_desktop(0)
         for index in range(desktop.get_child_count()):
@@ -132,7 +140,63 @@ def check(loom, seat):
     find("entry", "Name").get_component_iface().grab_focus()
     wait(lambda: find("entry", "Name").get_state_set().contains(Atspi.StateType.FOCUSED), "the focused field")
     check_text(find, nodes, seat)
+    check_secrets(find, nodes, screen_reader, workspace)
+    check_frames(find, press, expect)
     print("passed")
+
+
+def check_secrets(find, nodes, screen_reader, workspace):
+    def spoken():
+        screen = nodes()
+        texts = [text for n in screen for text in (n.get_name(), n.get_description(), Atspi.Text.get_text(n, 0, -1) if n.get_text_iface() else "")]
+        if not any(text.startswith("state ") for text in texts):
+            return None
+        return [word for word in ("amber leaf", "river stone") if any(word in text for text in texts)]
+
+    def expect(words, what):
+        start = time.monotonic()
+        wait(lambda: spoken() == words, what)
+        print(what, words, f"{time.monotonic() - start:.1f} s")
+
+    def stay_silent(what):
+        time.sleep(1)
+        heard = wait(lambda: (spoken(),), what)[0]
+        print(what, heard)
+        if heard != []:
+            raise SystemExit(f"sensitive texts are read: {what}")
+
+    stay_silent("no screen reader")
+    for _ in range(2):
+        screen_reader(True)
+        expect(["amber leaf", "river stone"], "screen reader on")
+        screen_reader(False)
+        expect([], "screen reader off")
+    screen_reader(True)
+    expect(["amber leaf", "river stone"], "screen reader on")
+    workspace(2)
+    time.sleep(1)
+    screen_reader(False)
+    time.sleep(1)
+    names = wait(lambda: [n.get_name() for n in nodes()], "the window out of sight")
+    print("screen reader off out of sight", names)
+    if any(word in name for name in names for word in ("amber leaf", "river stone")):
+        raise SystemExit("a window out of sight keeps sensitive texts")
+    workspace(1)
+    expect([], "shown again")
+
+
+def check_frames(find, press, expect):
+    def extents():
+        frame = find("push button", "Below").get_component_iface().get_extents(Atspi.CoordType.WINDOW)
+        return frame.width, frame.height
+
+    if extents() != (0, 0):
+        raise SystemExit(f"a button that is scrolled out has a frame of {extents()}")
+    press("push button", "Below")
+    expect("state true 70 1 1 below")
+    find("push button", "Below").get_component_iface().scroll_to(Atspi.ScrollType.ANYWHERE)
+    wait(lambda: min(extents()) > 0, "the button in sight")
+    print("scrolled to", extents())
 
 
 def check_text(find, nodes, seat):

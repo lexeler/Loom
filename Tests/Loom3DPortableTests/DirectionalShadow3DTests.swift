@@ -145,31 +145,79 @@ final class DirectionalShadow3DTests: XCTestCase {
         XCTAssertLessThan(driver.bufferBytes, 1000)
     }
 
-    func testLookupsThatAgreeSkipTheFilterWithoutChangingIt() {
+    private func filteredVisibility(_ depth: [Float], _ p: F4, _ bias: Float) -> Float {
+        let side = Float(SceneShadows3D.mapSize)
+        guard p.x > 0, p.x < side, p.y > 0, p.y < side, p.z < 1 else { return 1 }
+        let fade = min(1, min(min(p.x, side - p.x), min(p.y, side - p.y)) * (24 / side))
+        return 1 + (RasterShadow3D.filtered(depth, p.x, p.y, p.z - bias) - 1) * fade
+    }
+
+    private func block(_ depth: [Float], _ x: Float, _ y: Float, _ z: Float) -> Int32? {
+        RasterShadow3D.nearer(depth, x, y, z).map(RasterShadow3D.bits)
+    }
+
+    func testBlockLookupsGiveTheFilteredVisibilityBitForBit() {
         let side = SceneShadows3D.mapSize
         let depth = (0..<side * side).map { i -> Float in
             let block = i / side / 5 * 31 + i % side / 7 * 17
             return Float(block % 4) / 4 + (block % 3 == 0 ? Float(i % 8) / 64 : 0)
         }
-        var lit = 0, shaded = 0, mixed = 0
-        for step in 0..<40_000 {
-            let edge = step % 4 == 0
-            let x = edge ? Float(step % 60) / 8 : Float(step * 37 % (side * 8)) / 8, y = Float(step * 101 % (side * 8)) / 8
-            let z = Float(step % 9) / 8
-            for (x, y) in [(x, y), (Float(side) - x, y), (y, x)] {
-                let share = RasterShadow3D.filtered(depth, x, y, z)
-                switch RasterShadow3D.evenly(depth, x - 1.25, y - 1.25, z) {
-                case true?:
-                    XCTAssertEqual(share, 1)
-                    lit += 1
-                case false?:
-                    XCTAssertEqual(share, 0)
-                    shaded += 1
-                case nil:
-                    mixed += 1
-                }
+        var places: [Float] = [-1, 0, 1.25, 1.75, 2, 3.75, 20, 24, 255.75, 511.75, 1020, 1021.25, 1022.25, 1023, 1024, .nan, .infinity]
+        places += places.flatMap { [$0.nextUp, $0.nextDown] }
+        let depths: [Float] = [.nan, -.infinity, -1, -0.0, 0, 0.125, 0.25, 0.5, 0.75, 0.875, Float(1).nextDown, 1, 2, .infinity]
+        var seed: UInt64 = 0x9e3779b97f4a7c15
+        func next(_ count: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33) % count
+        }
+        func coordinate(_ kind: Int) -> Float {
+            switch kind {
+            case 0: return places[next(places.count)]
+            case 1: return Float(next(1 << 9)) / 16
+            case 2: return Float(side) - Float(next(1 << 9)) / 16
+            default: return Float(next(1 << 30)) / Float(1 << 20)
             }
         }
-        XCTAssertGreaterThan(min(lit, shaded, mixed), 1000)
+        var lit = 0, shaded = 0, mixed = 0, edge = 0, faded = 0, outside = 0
+        for step in 0..<200_000 {
+            let x = coordinate(next(8)), y = coordinate(next(8))
+            let z = step % 5 == 0 ? depths[next(depths.count)] : Float(next(1 << 24)) / Float(1 << 24)
+            let p = F4(x, y, z, 0), bias: Float = step % 2 == 0 ? 0 : 0.001
+            let expected = filteredVisibility(depth, p, bias), visibility = RasterShadow3D.visibility(depth, p, bias)
+            XCTAssertEqual(visibility.bitPattern, expected.bitPattern, "\(p)")
+            guard x > 0, x < Float(side), y > 0, y < Float(side), z < 1 else {
+                outside += 1
+                continue
+            }
+            if min(x, y, Float(side) - x, Float(side) - y) * 24 < Float(side) { faded += 1 }
+            switch block(depth, x - 1.25, y - 1.25, z - bias) {
+            case 0xffff?: lit += 1
+            case 0?: shaded += 1
+            case nil: edge += 1
+            default: mixed += 1
+            }
+        }
+        XCTAssertGreaterThan(min(min(lit, shaded, mixed), min(edge, faded, outside)), 5000)
+    }
+
+    func testBlockLookupsReadOnlyWholeBlocksInsideTheMap() {
+        let side = SceneShadows3D.mapSize, last = Float(side - 4)
+        var depth = [Float](repeating: 0.5, count: side * side)
+        let all: Int32 = 0xffff
+        XCTAssertEqual(block(depth, 0, 0, 0.25), all)
+        XCTAssertEqual(block(depth, last, last, 0.25), all)
+        XCTAssertEqual(block(depth, last.nextUp, 0.75, 0.25), all)
+        XCTAssertEqual(block(depth, last, last, 0.5), 0)
+        XCTAssertEqual(block(depth, 4, 4, .nan), 0)
+        XCTAssertNil(block(depth, last + 1, 4, 0.25))
+        XCTAssertNil(block(depth, 4, last + 1, 0.25))
+        XCTAssertNil(block(depth, -0.5, 4, 0.25))
+        XCTAssertNil(block(depth, 4, -0.5, 0.25))
+        XCTAssertNil(block(Array(depth.dropLast()), last, last, 0.25))
+        XCTAssertNil(block([], 0, 0, 0.25))
+        for texel in 0..<16 {
+            depth[(side - 4 + texel / 4) * side + side - 4 + texel % 4] = 0
+            XCTAssertEqual(block(depth, last, last, 0.25), (all >> (texel + 1)) << (texel + 1))
+        }
     }
 }

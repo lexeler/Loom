@@ -4,15 +4,21 @@ import Synchronization
 public final class LoomShape {
     public let id: UInt32
     public let keys: [String]
-    let keysHash: Int
+    private let keysHash: Int?
+    private let isOrdered: Bool
     private let lookup: [String: Int]?
 
-    fileprivate init(id: UInt32, keys: [String]) {
+    fileprivate init(id: UInt32, keys: [String], editing old: LoomShape? = nil) {
         self.id = id
         self.keys = keys
-        var h = Hasher()
-        h.combine(keys)
-        self.keysHash = h.finalize()
+        if let old, keys.count > LoomShape.sharedLimit, old.isOrdered || LoomShape.ascend(keys) {
+            isOrdered = true
+            keysHash = nil
+            lookup = nil
+            return
+        }
+        isOrdered = false
+        keysHash = LoomShape.hash(keys)
         if keys.count > LoomShape.linearLimit {
             var d: [String: Int] = [:]
             d.reserveCapacity(keys.count)
@@ -23,16 +29,51 @@ public final class LoomShape {
         }
     }
 
+    private static func hash(_ keys: [String]) -> Int {
+        var h = Hasher()
+        h.combine(keys)
+        return h.finalize()
+    }
+
+    static func ascend(_ keys: [String]) -> Bool {
+        for i in keys.indices.dropFirst() where !(keys[i - 1] < keys[i]) { return false }
+        return true
+    }
+
     static let linearLimit = 12
+    static let sharedLimit = 64
 
     public var count: Int { keys.count }
 
     @inline(__always)
     public func index(of key: String) -> Int? {
         if let lookup { return lookup[key] }
+        if isOrdered { return orderedIndex(of: key) }
         for i in 0..<keys.count where keys[i] == key { return i }
         return nil
     }
+
+    private func orderedIndex(of key: String) -> Int? {
+        let at = LoomShape.insertionIndex(of: key, in: keys)
+        return at < keys.count && keys[at] == key ? at : nil
+    }
+
+    static func insertionIndex(of key: String, in keys: [String], from first: Int = 0) -> Int {
+        var start = first
+        var length = keys.count - first
+        while length > 0 {
+            let half = (length + 1) / 2
+            start += keys[start + half - 1] < key ? half : 0
+            length -= half
+        }
+        return start
+    }
+
+    func hasSameKeys(as other: LoomShape) -> Bool {
+        self === other || keys.count > LoomShape.sharedLimit && keys.count == other.keys.count && InternKey(keys: keys) == InternKey(keys: other.keys)
+    }
+
+    func hash(into h: inout Hasher) { h.combine(keysHash ?? LoomShape.hash(keys)) }
 
     public static let empty = LoomShape(id: 1, keys: [])
 
@@ -54,40 +95,50 @@ public final class LoomShape {
     private static var table: [InternKey: LoomShape] = [InternKey(keys: []): empty]
     private static var nextId: UInt32 = 2
     static let internLimit = 1 << 14
-    private static var recentShapes = [LoomShape?](repeating: nil, count: 16)
+    private static var recentShapes = [LoomShape?](repeating: nil, count: 32)
+    static let pairFormLimit = 16
+    private static var pairForms = [[LoomPairForm]](repeating: [], count: sharedLimit + 1)
 
-    private static var pairOrders = [[Int]](repeating: [], count: linearLimit + 1)
-
-    fileprivate static func recentPairs(_ count: Int) -> (LoomShape?, [Int]) {
+    static func pairForms(count: Int) -> [LoomPairForm] {
         lock.lock()
         defer { lock.unlock() }
-        return (recentShapes[count], pairOrders[count])
+        return pairForms[count]
     }
 
-    fileprivate static func rememberOrder(_ order: [Int]) {
+    fileprivate static func remember(_ form: LoomPairForm) {
         lock.lock()
         defer { lock.unlock() }
-        pairOrders[order.count] = order
+        let count = form.order.count
+        if pairForms[count].count < pairFormLimit {
+            pairForms[count].append(form)
+        } else {
+            pairForms[count][Int(form.shape.id) % pairFormLimit] = form
+        }
     }
 
-    public static func of(sorted keys: [String]) -> LoomShape {
+    public static func of(sorted keys: [String]) -> LoomShape { of(sorted: keys, editing: nil) }
+
+    private static func of(sorted keys: [String], editing old: LoomShape?) -> LoomShape {
         if keys.isEmpty { return empty }
         lock.lock()
         defer { lock.unlock() }
-        let recent = recentShapes[keys.count & 15]
+        let slot = recentSlot(count: keys.count)
         let key = InternKey(keys: keys)
-        if let s = recent, InternKey(keys: s.keys) == key { return s }
-        if let s = table[key] {
-            remember(s, at: keys.count & 15)
+        if let s = recentShapes[slot], s.keys.count == keys.count, InternKey(keys: s.keys) == key { return s }
+        let isShared = keys.count <= sharedLimit
+        if isShared, let s = table[key] {
+            remember(s, at: slot)
             return s
         }
-        let s = LoomShape(id: nextId, keys: keys)
+        let s = LoomShape(id: nextId, keys: keys, editing: old)
         nextId &+= 1
         if nextId == 0 { nextId = 2 }
-        if table.count < internLimit { table[key] = s }
-        remember(s, at: keys.count & 15)
+        if isShared, table.count < internLimit { table[key] = s }
+        remember(s, at: slot)
         return s
     }
+
+    private static func recentSlot(count: Int) -> Int { count & 15 | (count > sharedLimit ? 16 : 0) }
 
     private static func remember(_ s: LoomShape, at i: Int) {
         var list: [LoomShape?] = []
@@ -99,7 +150,7 @@ public final class LoomShape {
     static func recent(count: Int) -> LoomShape? {
         lock.lock()
         defer { lock.unlock() }
-        let recent = recentShapes[count & 15]
+        let recent = recentShapes[recentSlot(count: count)]
         return recent
     }
 
@@ -120,16 +171,51 @@ public final class LoomShape {
 
     func inserting(_ key: String) -> (shape: LoomShape, at: Int) {
         var at = 0
-        while at < keys.count, keys[at] < key { at += 1 }
+        if isOrdered {
+            at = LoomShape.insertionIndex(of: key, in: keys)
+        } else {
+            while at < keys.count, keys[at] < key { at += 1 }
+        }
         var k = keys
         k.insert(key, at: at)
-        return (LoomShape.of(sorted: k), at)
+        return (LoomShape.of(sorted: k, editing: self), at)
     }
 
     func removing(at i: Int) -> LoomShape {
         var k = keys
         k.remove(at: i)
-        return LoomShape.of(sorted: k)
+        return LoomShape.of(sorted: k, editing: self)
+    }
+}
+
+final class LoomPairForm {
+    let shape: LoomShape
+    let order: [Int]
+    private let keys: [String]
+
+    init?(_ pairs: [(String, Value)]) {
+        order = pairs.indices.sorted { pairs[$0].0 < pairs[$1].0 }
+        let sorted = order.map { pairs[$0].0 }
+        guard LoomShape.ascend(sorted) else { return nil }
+        shape = LoomShape.of(sorted: sorted)
+        keys = pairs.map { $0.0 }
+    }
+
+    func values(of pairs: [(String, Value)]) -> [Value]? {
+        guard pairs[0].0 == keys[0] else { return nil }
+        for i in keys.indices where !LoomText.identical(pairs[i].0, keys[i]) { return nil }
+        func value(_ i: Int) -> Value { pairs[order[i]].1 }
+        switch order.count {
+        case 1: return [value(0)]
+        case 2: return [value(0), value(1)]
+        case 3: return [value(0), value(1), value(2)]
+        case 4: return [value(0), value(1), value(2), value(3)]
+        case 5: return [value(0), value(1), value(2), value(3), value(4)]
+        case 6: return [value(0), value(1), value(2), value(3), value(4), value(5)]
+        case 7: return [value(0), value(1), value(2), value(3), value(4), value(5), value(6)]
+        case 8: return [value(0), value(1), value(2), value(3), value(4), value(5), value(6), value(7)]
+        default: return order.map { pairs[$0].1 }
+        }
     }
 }
 
@@ -319,72 +405,17 @@ public struct LoomRecord: Hashable, Sequence {
             self.init()
             return
         }
-        if pairs.count <= LoomShape.linearLimit {
-            let (last, order) = LoomShape.recentPairs(pairs.count)
-            if let recent = last, recent.count == pairs.count, !order.isEmpty {
-                var index = 0
-                while index < order.count, LoomText.identical(pairs[order[index]].0, recent.keys[index]) { index += 1 }
-                if index == order.count {
-                    func field(_ i: Int) -> Value { pairs[order[i]].1 }
-                    let values: [Value]
-                    switch order.count {
-                    case 5: values = [field(0), field(1), field(2), field(3), field(4)]
-                    case 6: values = [field(0), field(1), field(2), field(3), field(4), field(5)]
-                    case 7: values = [field(0), field(1), field(2), field(3), field(4), field(5), field(6)]
-                    case 8: values = [field(0), field(1), field(2), field(3), field(4), field(5), field(6), field(7)]
-                    default: values = order.map { pairs[$0].1 }
-                    }
-                    self.init(shape: recent, values: values)
-                    return
-                }
+        if pairs.count <= LoomShape.sharedLimit {
+            for form in LoomShape.pairForms(count: pairs.count) {
+                guard let values = form.values(of: pairs) else { continue }
+                self.init(shape: form.shape, values: values)
+                return
             }
-            if let recent = last, recent.count == pairs.count,
-               let first = pairs.firstIndex(where: { LoomText.identical($0.0, recent.keys[0]) }) {
-                let keys = recent.keys
-                func index(_ slot: Int) -> Int? {
-                    let key = keys[slot]
-                    return pairs.firstIndex(where: { LoomText.identical($0.0, key) })
-                }
-                switch pairs.count {
-                case 1:
-                    self.init(shape: recent, values: [pairs[first].1])
-                    return
-                case 2:
-                    if let second = index(1) {
-                        self.init(shape: recent, values: [pairs[first].1, pairs[second].1])
-                        return
-                    }
-                case 3:
-                    if let second = index(1), let third = index(2) {
-                        self.init(shape: recent, values: [pairs[first].1, pairs[second].1, pairs[third].1])
-                        return
-                    }
-                case 4:
-                    if let second = index(1), let third = index(2), let fourth = index(3) {
-                        self.init(shape: recent, values: [pairs[first].1, pairs[second].1, pairs[third].1, pairs[fourth].1])
-                        return
-                    }
-                default:
-                    var indices: [Int] = []
-                    indices.reserveCapacity(pairs.count)
-                    indices.append(first)
-                    for key in keys.dropFirst() {
-                        guard let index = pairs.firstIndex(where: { LoomText.identical($0.0, key) }) else { break }
-                        indices.append(index)
-                    }
-                    if indices.count == pairs.count {
-                        LoomShape.rememberOrder(indices)
-                        self.init(shape: recent, values: indices.map { pairs[$0].1 })
-                        return
-                    }
-                }
+            if let form = LoomPairForm(pairs) {
+                LoomShape.remember(form)
+                self.init(shape: form.shape, values: form.order.map { pairs[$0].1 })
+                return
             }
-            let shape = LoomShape.of(pairs.map { $0.0 })
-            let values = shape.keys.map { key in
-                pairs.lastIndex(where: { $0.0 == key }).map { pairs[$0].1 } ?? .null
-            }
-            self.init(shape: shape, values: values)
-            return
         }
         self.init(Dictionary(pairs, uniquingKeysWith: { $1 }))
     }
@@ -449,6 +480,25 @@ public struct LoomRecord: Hashable, Sequence {
         return r
     }
 
+    func merge(into keys: inout [String], _ merged: inout [Value]) {
+        guard !keys.isEmpty else {
+            keys.append(contentsOf: shape.keys)
+            merged.append(contentsOf: values)
+            return
+        }
+        var at = 0
+        for (key, value) in self {
+            at = LoomShape.insertionIndex(of: key, in: keys, from: at)
+            if at < keys.count, keys[at] == key {
+                merged[at] = value
+            } else {
+                keys.insert(key, at: at)
+                merged.insert(value, at: at)
+            }
+            at += 1
+        }
+    }
+
     public struct Iterator: IteratorProtocol {
         let record: LoomRecord
         var i = 0
@@ -472,7 +522,7 @@ public struct LoomRecord: Hashable, Sequence {
     }
 
     public func hash(into h: inout Hasher) {
-        h.combine(shape.keysHash)
+        shape.hash(into: &h)
         h.combine(values)
     }
 }

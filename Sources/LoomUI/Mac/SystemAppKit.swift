@@ -97,6 +97,59 @@ public final class LoomSystemHapticPerformer: LoomHapticPerformer {
     }
 }
 
+public extension NSView {
+    func snapshotBitmap(in region: CGRect) -> NSBitmapImageRep? {
+        guard let rep = bitmapImageRepForCachingDisplay(in: region) else { return nil }
+        cacheDisplay(in: region, to: rep)
+        return rep
+    }
+
+    func snapshotPicture(in region: CGRect) -> CGImage? { snapshotBitmap(in: region)?.cgImage }
+
+    func snapshot(in region: CGRect) -> NSImage? {
+        guard let rep = snapshotBitmap(in: region) else { return nil }
+        let image = NSImage(size: region.size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    func snapshotLayers() -> CGImage? {
+        guard let layer else { return nil }
+        let scale = backingScaleFactor
+        let size = CGSize(width: (bounds.width * scale).rounded() / scale, height: (bounds.height * scale).rounded() / scale)
+        return LoomRaster.image(in: CGRect(origin: .zero, size: size), scale: scale) { context in
+            displayLayersForSnapshot()
+            layer.render(in: context)
+        }
+    }
+
+    private func displayLayersForSnapshot() {
+        layer?.setNeedsDisplay()
+        layer?.displayIfNeeded()
+        subviews.forEach { $0.displayLayersForSnapshot() }
+    }
+
+    var backingScaleFactor: CGFloat {
+        window == nil ? System.backingScale : convertToBacking(CGSize(width: 1, height: 1)).width
+    }
+
+    var background: CGColor {
+        get {
+            if let view = self as? LoomBackgroundColorView {
+                return view.backgroundColor
+            }
+            return layer?.backgroundColor ?? .white
+        }
+        set {
+            if let view = self as? LoomBackgroundColorView {
+                view.backgroundColor = newValue
+            } else {
+                layer?.backgroundColor = newValue
+            }
+        }
+    }
+}
+
 extension NSView: GlassMountView {}
 
 public final class AssistantContextAttachmentBox: NSObject {
@@ -345,6 +398,39 @@ public final class LoomInteractionView: NSView, LoomInteractionProxy {
             view.layer?.cornerRadius = host.interactionRadius(element)
         }
         return view
+    }
+}
+
+extension LoomView {
+    @_spi(LoomTools) public func snapshotPNG(scale: CGFloat, drawsNativeControls: Bool = false) -> Data? {
+        snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+
+    var snapshotControls: [NSView] {
+        natives.values.map(\.view) + fields.values.map { $0 as NSView }
+    }
+
+    func snapshotControl(_ view: NSView, scale: CGFloat, flippedSpace: Bool) -> (LoomSnapshotCapture, CGImage)? {
+        guard !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: self),
+              let capture = LoomSnapshotCapture(bounds: view.bounds, visible: view.visibleRect.intersection(view.bounds),
+                                                scale: scale, alpha: view.alphaValue,
+                                                hostFlipped: isFlipped, spaceFlipped: flippedSpace, viewFlipped: view.isFlipped,
+                                                convert: { view.convert($0, to: self) }),
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: capture.width, pixelsHigh: capture.height,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = capture.source.size
+        view.cacheDisplay(in: capture.source, to: rep)
+        return rep.cgImage.map { (capture, $0) }
+    }
+
+    @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
+        guard let chord = LoomKeyChord(name) else { return false }
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
+                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,
+                                          charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
+        keyDown(with: event)
+        return true
     }
 }
 

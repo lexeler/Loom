@@ -915,7 +915,7 @@ extension Renderer {
         LoomCaptureMask.setRequest(nil, on: l)
         if l.mask is LoomCaptureMask || l.mask is LoomCaptureMask.Placeholder { recycleCaptureMask(l) }
         if s.mask == .null {
-            if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.mask = nil }
+            if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.retireMask() }
             return
         }
         applyMask(l, bounds: l.bounds, shimmerBounds: bounds, s)
@@ -930,7 +930,7 @@ extension Renderer {
         }
         switch style {
         case .none:
-            if l.mask != nil { l.mask = nil }
+            if l.mask != nil { l.retireMask() }
             return
         case .passthrough:
             if l.mask is LoomSlicedImageMask { l.mask = nil }
@@ -967,11 +967,11 @@ extension Renderer {
             return
         case .image:
             guard let image = resolvedImage else {
-                if l.mask != nil { l.mask = nil }
+                if l.mask != nil { l.retireMask() }
                 return
             }
             if LoomSurfaceValues.field(s.backdrop, "material") != nil, !LoomMaterialEdge.masksLayer(s.backdrop) {
-                if l.mask != nil { l.mask = nil }
+                if l.mask != nil { l.retireMask() }
                 return
             }
             if case let .record(record) = mask, let sliced = LoomSlicedMaskGeometry(record, width: image.width, height: image.height) {
@@ -1012,7 +1012,7 @@ extension Renderer {
             if let nested { spareSlicedMask(nested) }
             captureMasks.append(mask)
         }
-        l.mask = nil
+        l.retireMask()
     }
 
     func spareSlicedMask(_ mask: LoomSlicedImageMask) {
@@ -1049,6 +1049,11 @@ extension CALayer {
     func retireFromSuperlayer() {
         LoomFrameCommit.retire(self)
         removeFromSuperlayer()
+    }
+
+    func retireMask() {
+        if let mask { LoomFrameCommit.retire(mask) }
+        mask = nil
     }
 }
 

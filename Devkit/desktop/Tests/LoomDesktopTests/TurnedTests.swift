@@ -100,6 +100,31 @@ final class TurnedTests: XCTestCase {
         XCTAssertEqual(Set(shots).count, 4)
     }
 
+    func testAScaledViewKeepsTheSizeOfItsContentWhileItMoves() throws {
+        func steady(_ scale: Double) throws -> (size: Double, move: Affine) {
+            var c = Canvas()
+            c.t = Affine.scale(scale, scale).then(.translation(40 * scale, -7))
+            let (size, move) = try XCTUnwrap(c.steady), place = Affine.scale(size, size).then(move)
+            XCTAssertEqual(place.a, c.t.a, accuracy: 1e-12)
+            XCTAssertEqual([place.tx, place.ty], [c.t.tx, c.t.ty])
+            XCTAssertTrue((0.7...1.04).contains(move.a), "\(scale)")
+            return (size, move)
+        }
+        XCTAssertEqual(try [1, 1.03, 0.97, 0.9, 0.8].map { try steady($0).size }, [1, 1, 1, 1, 1])
+        XCTAssertEqual(try [2, 1.9, 1.5].map { try steady($0).size }, [2, 2, 2])
+        _ = try [0.1, 0.33, 0.7, 1.2, 3, 17].map(steady)
+        for t in [Affine.scale(1, 1.2), .rotation(0.1), .scale(-1, 1), .scale(0, 0)] {
+            var c = Canvas()
+            c.t = t
+            XCTAssertNil(c.steady)
+        }
+    }
+
+    func testAnAreaWidensToWholeSteps() {
+        let area = Area(left: -1, top: 64, right: 65, bottom: 127.5).widened(to: 64)
+        XCTAssertEqual([area.left, area.top, area.right, area.bottom], [-64, 64, 128, 128])
+    }
+
     private static var draw: () -> Void = {}
 
     private static func paint() {

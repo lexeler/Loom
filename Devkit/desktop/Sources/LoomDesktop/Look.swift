@@ -84,6 +84,7 @@ final class Look {
     var traced: TracedPath?
     let path: LoomTextPathSpec?
     var pathText: TextAlongPath?
+    var outline: PathShape?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -109,12 +110,12 @@ final class Look {
         holdsBody = s.body != .null
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
-        padding = s.padding
+        padding = e.contentPadding
         blur = Self.blur(e)
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)
         hasMatrix = LoomTransform3D(e) != nil
-        posed = holdsBody || hasMatrix || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
+        posed = holdsBody || hasMatrix || s.panel3d != .null || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
         isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
@@ -137,16 +138,16 @@ final class Look {
 
     private static func surface(_ e: Element, _ shadow: BoxShadow?, _ palette: Palette) -> Surface {
         let s = e.style, isPlain = shadow == nil && s.gradient == .null && s.borderSides == .null && s.dash == .null
-        guard s.ripple == nil, e.kind != .textField, e.kind != .searchField, isPlain || e.kind != .segments,
+        guard s.ripple == nil, ![.textField, .searchField, .segments].contains(e.kind),
               s.pathData.isEmpty, s.backdrop == .null, s.mask == .null, s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
-        case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: ink = nil
+        case .divider, .slider, .progress, .toggle, .stepSlider, .radialProgress: ink = nil
         default: ink = palette.ink(s.background)
         }
         guard isPlain else { return .custom(BoxLook(e, ink, shadow, palette)) }
-        let border = e.kind == .segments ? 0 : Double(s.borderWidth)
+        let border = Double(s.borderWidth)
         if ink == nil, border <= 0 { return .none }
         return .plain(ink, border: border, border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
     }

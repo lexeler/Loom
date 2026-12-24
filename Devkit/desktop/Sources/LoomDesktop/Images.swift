@@ -3,6 +3,19 @@ import Foundation
 import LoomCompiler
 import LoomCore
 
+final class PathShape {
+    let content: VectorContent
+    let node: VectorNode
+    let box: CGRect
+
+    init?(_ vector: LoomVector) {
+        content = vector.content
+        guard let node = content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = content.box(node) else { return nil }
+        self.node = node
+        self.box = box
+    }
+}
+
 struct HostPicture {
     let id: UInt32
     var next: Double?
@@ -60,11 +73,12 @@ final class Images {
     private let media: [String: String]
     private var arts: [String: Art?] = [:]
     private(set) var handles: [String: UInt32] = [:]
-    private var paths: [String: LoomVector?] = [:]
+    private var paths: [String: PathShape?] = [:]
     var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
     private var registryObserver: NSObjectProtocol?
     typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
+    private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
@@ -148,6 +162,11 @@ final class Images {
         return lookup(name) != nil || themePicture(name) != nil || packed(name) != nil || icon(name) != nil
     }
 
+    func isMissing(_ name: String) -> Bool {
+        if case .some(.none) = arts[name] { return true }
+        return false
+    }
+
     private func packed(_ name: String) -> LoomVector? {
         lookup(name) == nil ? iconSet?.vector(named: name) : nil
     }
@@ -157,6 +176,7 @@ final class Images {
     func wear(icons: LoomIconCatalog?, pictures: ((String) -> ThemePicture?)?) {
         for case let known? in themePictures.values { samples.discard(known.picture.id) }
         (iconSet, themed, themePictures, arts, grays) = (icons, pictures, [:], [:], GrayImages())
+        generation += 1
     }
 
     private func themePicture(_ name: String) -> Art? {
@@ -174,7 +194,7 @@ final class Images {
     func gray(_ name: String) -> Art? {
         switch art(name) {
         case let .vector(vector, icon)?: return .vector(grays.vector(name, vector), icon)
-        case let .bitmap(id, scale)?: return grays.picture(id).map { .bitmap($0, scale: scale) }
+        case let .bitmap(id, scale)?: return .bitmap(grays.picture(id) ?? id, scale: scale)
         case nil: return nil
         }
     }
@@ -263,9 +283,9 @@ final class Images {
         return try? LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" viewBox=\"0 0 100 100\"><path d=\"\(clean)\"/></svg>").vector
     }
 
-    func path(_ data: String) -> LoomVector? {
+    func path(_ data: String) -> PathShape? {
         if let known = paths[data] { return known }
-        let made = Self.compilePath(data)
+        let made = Self.compilePath(data).flatMap(PathShape.init)
         if paths.count > 512 { paths.removeAll() }
         paths[data] = .some(made)
         return made

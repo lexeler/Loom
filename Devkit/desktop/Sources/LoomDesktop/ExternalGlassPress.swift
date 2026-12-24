@@ -1,0 +1,100 @@
+import CLoomHost
+import Foundation
+import LoomCore
+import LoomGeometry
+#if os(Linux) || os(Windows)
+@_spi(LoomDesktop) import LoomUI
+#endif
+
+struct ExternalGlassPress {
+    weak var element: Element?
+    let id: String
+    let from: LoomTransform3D
+    let target: LoomTransform3D
+    let start: Double
+    let timing: LoomCurve?
+
+    static func supports(_ transform: LoomTransform3D) -> Bool {
+        var planar = LoomTransform3D.identity
+        (planar.m11, planar.m22, planar.m41, planar.m42) = (transform.m11, transform.m22, transform.m41, transform.m42)
+        return transform == planar && planar.m11 > 0 && planar.m22 > 0
+            && [planar.m11, planar.m22, planar.m41, planar.m42].allSatisfy { Float($0).isFinite }
+    }
+
+    func isMoving(at time: Double) -> Bool {
+        timing.map { time - start < $0.duration } == true
+    }
+
+    func transform(at time: Double) -> LoomTransform3D {
+        guard let timing, isMoving(at: time) else { return target }
+        return from.interpolated(to: target, by: CGFloat(timing.progress(at: time - start)))
+    }
+}
+
+extension Painter {
+    func setExternalGlassPress(_ element: Element, to target: LoomTransform3D, timing: LoomCurve?) {
+        let key = ObjectIdentifier(element)
+        let held = externalGlassPresses[key].flatMap { $0.element === element && $0.id == element.style.id ? $0 : nil }
+        let timing = reducesMotion ? nil : timing
+        if let held, held.target == target, timing != nil { return }
+        if held == nil, target.isIdentity { return }
+        let now = GlassClock.now()
+        let from = held?.transform(at: now) ?? .identity
+        let curve = from == target ? nil : timing
+        if target.isIdentity, curve == nil {
+            externalGlassPresses[key] = nil
+        } else {
+            externalGlassPresses[key] = ExternalGlassPress(element: element, id: element.style.id, from: from, target: target, start: now, timing: curve)
+        }
+        loom_host_redraw()
+    }
+
+    func prepareExternalGlassPresses(in root: Element) {
+        guard !externalGlassPresses.isEmpty else { return }
+        externalGlassPressTime = GlassClock.now()
+        externalGlassPresses = externalGlassPresses.filter { _, press in
+            guard let element = press.element, element.style.id == press.id, canPressGlass(element, in: root) else { return false }
+            if !reducesMotion, press.isMoving(at: externalGlassPressTime) {
+                again(Self.glassFrame)
+                return true
+            }
+            return !press.target.isIdentity
+        }
+    }
+
+    func externalGlassPose(_ element: Element, size: CGSize) -> Affine? {
+        guard let press = externalGlassPresses[ObjectIdentifier(element)], press.element === element else { return nil }
+        let pose = reducesMotion ? press.target : press.transform(at: externalGlassPressTime)
+        guard !pose.isIdentity else { return nil }
+        let anchor = element.style.transformAnchor
+        let x = Double(size.width * anchor.x), y = Double(size.height * anchor.y)
+        let scaleX = Double(pose.m11), scaleY = Double(pose.m22)
+        return Affine(a: scaleX, d: scaleY, tx: x * (1 - scaleX) + Double(pose.m41), ty: y * (1 - scaleY) + Double(pose.m42))
+    }
+
+    func cancelExternalGlassPresses() {
+        guard !externalGlassPresses.isEmpty else { return }
+        externalGlassPresses.removeAll()
+        loom_host_redraw()
+    }
+}
+
+#if os(Linux) || os(Windows)
+extension Screen: LoomDesktopGlassPressSurface {
+    func canPressGlass(_ element: Element) -> Bool {
+        painter.canPressGlass(element, in: runtime.root)
+    }
+
+    func pressGlass(_ element: Element, transform: LoomTransform3D?, timing: LoomCurve?) -> Bool {
+        let target = transform ?? .identity
+        guard ExternalGlassPress.supports(target) else { return false }
+        painter.setExternalGlassPress(element, to: target, timing: timing)
+        return true
+    }
+
+    func cancelExternalGlassPresses() {
+        painter.cancelExternalGlassPresses()
+        for child in nested.values { child.cancelExternalGlassPresses() }
+    }
+}
+#endif

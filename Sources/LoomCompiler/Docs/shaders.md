@@ -72,19 +72,19 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 
 ## Loom shader
 
-Loom shader is the part of Metal Shading Language that also compiles to WGSL (GPUI on Linux) and can be checked to be safe, so a document of any trust may carry it and it draws the same on every renderer. The examples above are all Loom shader. The compiler checks it and generates the Metal and WGSL itself; it never passes the text through.
+Loom shader is the part of Metal Shading Language that also compiles to WGSL (GPUI on Linux) and can be checked to be safe, so a document of any trust may carry it and draws the same on every renderer. The examples above are all Loom shader. The compiler checks it and generates the Metal and WGSL itself; it never passes the text through.
 
 | Allowed | Notes |
 |---|---|
 | `float`, `half`, `int`, `uint`, `bool`, their 2–4 vectors, `float2x2`/`float3x3`/`float4x4` | `half` types compute as `float` |
 | Local and `constant` arrays of up to 256 values: `const float stops[3] = {0, 0.5, 1};` | Indexes are clamped to the array |
 | Helper functions declared before use, taking values and returning one | No recursion, no `void`, no `&`/`thread`/`device` parameters; a parameter of type `LoomShaderInputs`, `LoomContent`, `LoomInstance`, `LoomSurface` or `constant LoomUniforms &` passes that value through |
-| `if`/`else`, `? :`, `for (int i = A; i < B; i++)` with constant `A`, `B` and step, `break`, `continue`, `return` | A loop runs at most 1,024 times and nested loops 65,536 in all; for a bound known only at run time loop to a constant maximum and `break` |
-| Arithmetic, comparisons, `&&` `\|\|` `!`, integer `%` `&` `\|` `^` `~` `<<` `>>`, swizzles (`.xyz`, `.rgba`, assigned as `c.rg = …`) | Integer division by zero gives the dividend, shifts use the low 5 bits |
-| `abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan atan2 sinh cosh tanh pow fmod mod min max clamp saturate mix step smoothstep fma length distance dot cross normalize reflect refract faceforward radians degrees transpose determinant fwidth dfdx dfdy select` | `mod` is floor-based like GLSL, `fmod` truncates like C |
+| `if`/`else`, `? :`, `for (int i = a; i < b; i++)` with a constant step, `break`, `continue`, `return` | A loop runs at most 1,024 times and nested loops 65,536 in all. A bound known only at run time stops at 1,024; give it a maximum, as in `i < min(n, 32)`, because the cost of the shader is counted from the longest run |
+| Arithmetic, comparisons, `&&` `\|\|` `!`, on vectors for each component, integer `%` `&` `\|` `^` `~` `<<` `>>`, swizzles (`.xyz`, `.rgba`, assigned as `c.rg = …`) | Integer division by zero gives the dividend, shifts use the low 5 bits |
+| `abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan atan2 sinh cosh tanh pow fmod mod min max clamp saturate mix step smoothstep fma length distance dot cross normalize reflect refract faceforward radians degrees transpose determinant fwidth dfdx dfdy select any all` | `mod` is floor-based like GLSL, `fmod` truncates like C |
 | `u.size`, `u.time`, `u.scale`, `u.targetSize`, `u.args[i]`, `loom_color(…)`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv[, lod])`, `inputs.source(p)`, `layer.sample(p)`, `instance.…`, `surface.…`, `M_PI_F` | As in the tables above |
 
-Anything else is outside the subset: `#include` and `#define`, pointers and references, `device` and `threadgroup` memory, structs, `while`, `switch`, `discard_fragment`, `as_type`, Metal library calls not in the list, and textures other than the bound inputs. Below `app` trust the compiler names the first one and its line.
+Anything else is outside the subset: `#include` and `#define`, pointers and references, `device` and `threadgroup` memory, structs, `while`, `switch`, `discard_fragment`, `as_type`, Metal library calls not in the list, and textures other than the bound inputs.
 
 ## What the compiler checks
 
@@ -96,7 +96,7 @@ Anything else is outside the subset: `#include` and `#define`, pointers and refe
 
 ## How it ships
 
-- `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a document shipped this way compiles nothing at run time.
+- `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a shipped document compiles nothing at run time.
 - A document that carries only source (an app-trust development override) compiles it at load through Metal's out-of-process compiler. The view is plain until the library is ready.
 - Each document has its own library, so two documents may use the same shader name.
 - A host prelude may declare `shader` blocks next to its components, so several screens share one shader. A document gets the blocks of the prelude core and of the families it loads (a family loads when the document mentions one of its names), checked at the document's trust; its own block of the same name replaces the prelude's.

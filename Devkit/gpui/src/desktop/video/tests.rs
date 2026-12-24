@@ -45,7 +45,7 @@ extern "C" fn on_finished(id: u32, done: bool) {
     send(id, Event::Finished(done));
 }
 
-fn has_encoder(subtype: Result<HSTRING>) -> bool {
+pub(super) fn has_encoder(subtype: Result<HSTRING>) -> bool {
     ensure_apartment();
     CodecQuery::new()
         .and_then(|query| {
@@ -57,14 +57,14 @@ fn has_encoder(subtype: Result<HSTRING>) -> bool {
         .is_ok_and(|count| count > 0)
 }
 
-struct Run {
+pub(super) struct Run {
     id: u32,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     events: Receiver<Event>,
 }
 
 impl Run {
-    fn new(name: &str, format: LoomVideoFormat) -> Self {
+    pub(super) fn new(name: &str, format: LoomVideoFormat) -> Self {
         let path =
             std::env::temp_dir().join(format!("loom-video-{}-{name}.mp4", std::process::id()));
         let _ = fs::remove_file(&path);
@@ -90,7 +90,7 @@ impl Run {
         self.events.recv_timeout(Duration::from_secs(60)).unwrap()
     }
 
-    fn frames(&self, times: &[i64], end: i64, picture: impl Fn(usize) -> Vec<u8>) {
+    pub(super) fn frames(&self, times: &[i64], end: i64, picture: impl Fn(usize) -> Vec<u8>) {
         for (index, &time) in times.iter().enumerate() {
             assert_eq!(self.event(), Event::Wanted);
             let next = times.get(index + 1).copied().unwrap_or(end);
@@ -98,7 +98,7 @@ impl Run {
         }
     }
 
-    fn finish(&self) -> bool {
+    pub(super) fn finish(&self) -> bool {
         assert_eq!(self.event(), Event::Wanted);
         loom_video_end(self.id);
         self.event() == Event::Finished(true)
@@ -111,7 +111,7 @@ impl Drop for Run {
     }
 }
 
-fn format(rate: u32, rate_base: u32, key_interval: u32) -> LoomVideoFormat {
+pub(super) fn format(rate: u32, rate_base: u32, key_interval: u32) -> LoomVideoFormat {
     LoomVideoFormat {
         width: SIDE,
         height: SIDE,
@@ -127,7 +127,7 @@ fn quarters(index: usize) -> Vec<u8> {
     quarters_of(SIDE, SIDE, index)
 }
 
-fn quarters_of(width: u32, height: u32, index: usize) -> Vec<u8> {
+pub(super) fn quarters_of(width: u32, height: u32, index: usize) -> Vec<u8> {
     let moving = if index.is_multiple_of(2) {
         [255, 255, 255, 255]
     } else {
@@ -179,7 +179,7 @@ fn table(file: &[u8], name: &[u8; 4], columns: usize) -> Vec<Vec<u32>> {
     words.chunks_exact(columns).map(<[u32]>::to_vec).collect()
 }
 
-fn frame_count(path: &Path) -> u32 {
+pub(super) fn frame_count(path: &Path) -> u32 {
     table(&fs::read(path).unwrap(), b"stts", 2)
         .iter()
         .map(|entry| entry[0])
@@ -424,4 +424,43 @@ fn a_format_that_windows_cannot_encode_leaves_no_file() {
     );
     assert_eq!(run.event(), Event::Finished(false));
     assert!(!run.path.exists());
+}
+
+#[test]
+fn nv12_matches_bt709_for_each_pixel_and_complete_block() {
+    assert_eq!(nv12(&[0; 16], 2), [16, 16, 16, 16, 128, 128]);
+    assert_eq!(nv12(&[255; 16], 2), [235, 235, 235, 235, 128, 128]);
+    let mut seed = 17u32;
+    for height in [2, 7, 8] {
+        for width in [1, 2, 3, 6, 15, 16, 17, 63, 64, 65, 642] {
+            let pixels: Vec<_> = (0..width * height)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    seed.to_le_bytes()
+                })
+                .collect();
+            let mut expected = Vec::new();
+            for &[r, g, b, _] in &pixels {
+                let [r, g, b] = [r, g, b].map(i32::from);
+                expected.push((16 + ((11_966 * r + 40_254 * g + 4_064 * b + 32_768) >> 16)) as u8);
+            }
+            for rows in pixels.chunks_exact(2 * width) {
+                for x in (0..width - 1).step_by(2) {
+                    let [r, g, b] = [0, 1, 2].map(|channel| {
+                        [x, x + 1, x + width, x + width + 1]
+                            .map(|i| i32::from(rows[i][channel]))
+                            .into_iter()
+                            .sum::<i32>()
+                    });
+                    expected.push(
+                        (128 + ((-6_596 * r - 22_189 * g + 28_785 * b + 131_072) >> 18)) as u8,
+                    );
+                    expected.push(
+                        (128 + ((28_784 * r - 26_145 * g - 2_639 * b + 131_072) >> 18)) as u8,
+                    );
+                }
+            }
+            assert_eq!(nv12(pixels.as_flattened(), width), expected);
+        }
+    }
 }

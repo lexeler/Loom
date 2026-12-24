@@ -1,0 +1,54 @@
+#if os(Linux) || os(Windows)
+import CLoomHost
+import Foundation
+import LoomNavigation
+import LoomUI
+
+extension Desktop {
+    #if os(Linux)
+    static func runMainQueue() {
+        for _ in 0..<16 where loom_host_main_queue_waits() { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+    }
+    #endif
+
+    static func followMainQueue() {
+        #if os(Linux)
+        guard loom_host_watch_main_queue() else { return }
+        loom_host_attend { Desktop.runMainQueue() }
+        #endif
+        pause = { seconds in
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end { _ = RunLoop.main.run(mode: .default, before: end) }
+        }
+    }
+}
+
+public final class LoomHostProgram {
+    public static let arguments: Set<String> = ["--size", "--min-size", "--place", "--scale", "--verbose", "--glass", "--shot", "--element", "--tree", "--click", "--tap", "--menu", "--hover", "--scroll", "--type", "--key",
+                                                "--key-down", "--key-up", "--preedit", "--commit", "--drag", "--drop", "--select", "--swipe", "--pinch", "--wait", "--mouse-down", "--mouse-drag", "--mouse-up"]
+    public let size: CGSize
+    private let options: Options
+
+    public init(_ arguments: [String], size: CGSize) throws {
+        if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
+        options = try Options(arguments, opensScreen: false)
+        self.size = options.size ?? size
+        Log.verbose = options.verbose
+        GlassSetting.requested = options.glass
+        Desktop.installPlatform(followsSystem: options.followsSystem)
+        if options.shot == nil {
+            HostAudio.install()
+            Desktop.installSpeller(inBackground: true)
+        }
+        Desktop.followMainQueue()
+        DesktopStage.install()
+    }
+
+    public func run(_ window: LoomViewWindow, title: String) throws -> Bool {
+        window.root.frame.size = size
+        let stage = try DesktopStage(window, title: title)
+        stage.show()
+        return try Desktop.run(stage.screen, options)
+    }
+}
+#endif

@@ -85,7 +85,7 @@ final class PortableWindowsTests: XCTestCase {
     }
 
     func testAFloatingPictureLeavesWithItsOwner() throws {
-        let image = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 0, 0]))
+        let image = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 0], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB))
         var picture: LoomFloatingPicture? = LoomFloatingPicture(image, frame: CGRect(x: 0, y: 0, width: 10, height: 10), in: window)
         XCTAssertEqual(window.root.subviews.count, 1)
         picture?.move(to: CGRect(x: 5, y: 5, width: 10, height: 10), alpha: 0.5)

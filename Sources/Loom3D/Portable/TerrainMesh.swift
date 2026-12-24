@@ -16,23 +16,16 @@ struct TerrainTile {
         stride = x.count + 3
         var samples: [Float] = []
         samples.reserveCapacity(stride * (z.count + 3))
-        if grid.blocks {
-            for j in (back - 1)...(z.upperBound + 1) {
-                for i in (left - 1)...(x.upperBound + 1) {
-                    samples.append(grid.sample(min(max(i, 0), grid.width), min(max(j, 0), grid.depth)))
-                }
-            }
-        } else {
-            let heights = grid.samples!.heights
-            let first = max(0, left - 1)
-            let last = min(grid.width, x.upperBound + 1)
-            for j in (back - 1)...(z.upperBound + 1) {
-                let row = min(max(j, 0), grid.depth) * (grid.width + 1)
-                if left == 0 { samples.append(heights[row]) }
-                samples.append(contentsOf: heights[(row + first)...(row + last)])
-                if x.upperBound == grid.width { samples.append(heights[row + grid.width]) }
-            }
+        let heights = grid.samples!.heights
+        let first = max(0, left - 1)
+        let last = min(grid.width, x.upperBound + 1)
+        for j in (back - 1)...(z.upperBound + 1) {
+            let row = min(max(j, 0), grid.depth) * (grid.width + 1)
+            if left == 0 { samples.append(heights[row]) }
+            samples.append(contentsOf: heights[(row + first)...(row + last)])
+            if x.upperBound == grid.width { samples.append(heights[row + grid.width]) }
         }
+        if grid.blocks { for i in samples.indices { samples[i] = grid.elevation(samples[i]) } }
         halo = samples
     }
 
@@ -41,7 +34,15 @@ struct TerrainTile {
     }
 
     func mesh() -> MeshData {
-        var mesh = grid.blocks ? blocks() : smooth()
+        if grid.blocks { return mesh(quads()) }
+        var mesh = smooth()
+        mesh.computeBounds()
+        return mesh
+    }
+
+    private func mesh(_ quads: [Quad]) -> MeshData {
+        var mesh = MeshData()
+        for q in quads { q.append(to: &mesh, grid: grid) }
         mesh.computeBounds()
         return mesh
     }
@@ -126,46 +127,52 @@ struct TerrainTile {
         }
     }
 
+    private struct Palette {
+        private(set) var words: [UInt32] = []
+        private var indices: [UInt32: UInt32] = [:]
+        private var last: (height: UInt32, index: UInt32)?
+
+        mutating func index(of height: Float, _ grid: TerrainGrid) -> UInt32 {
+            let bits = height.bitPattern
+            if let last, last.height == bits { return last.index }
+            let index = indices[bits] ?? UInt32(indices.count)
+            if words.count == Int(index) * 3 {
+                indices[bits] = index
+                words.append(bits)
+                words.append(grid.color(height, up: 1))
+                words.append(grid.color(height, up: 0))
+            }
+            last = (bits, index)
+            return index
+        }
+    }
+
     func blockEntry() -> MeshEntry {
+        let quads = quads()
+        if quads.count <= 3 {
+            let entry = MeshEntry(mesh(quads))
+            entry.geometry = .terrain
+            return entry
+        }
         let side = TerrainGrid.chunkSide + 1
         var words: [UInt32] = []
         for i in 0..<side { words.append(grid.point(x.lowerBound + i, 0, 0).x.bitPattern) }
         for j in 0..<side { words.append(grid.point(0, 0, z.lowerBound + j).z.bitPattern) }
         let ao = Self.aoBytes
         words.append(ao[0] | ao[1] << 8 | ao[2] << 16 | ao[3] << 24)
-        words.append(0)
-        var palette: [UInt32] = []
-        var levels: [UInt32: UInt32] = [:]
-        func index(of height: Float) -> UInt32 {
-            if let index = levels[height.bitPattern] { return index }
-            let index = UInt32(levels.count)
-            levels[height.bitPattern] = index
-            palette.append(height.bitPattern)
-            palette.append(grid.color(height, up: 1))
-            palette.append(grid.color(height, up: 0))
-            return index
-        }
-        var tiny = MeshData(), quads = 0
+        words.append(UInt32(words.count + 1 + quads.count * 2))
+        var palette = Palette()
         var low = Float.infinity, high = -Float.infinity
-        visitQuads { q in
-            if quads < 3 { q.append(to: &tiny, grid: grid) }
+        for q in quads {
             let a = UInt32((q.x0 - x.lowerBound) | (q.z0 - z.lowerBound) << 6)
             let c = UInt32((q.x1 - x.lowerBound) | (q.z1 - z.lowerBound) << 6)
             words.append(a | c << 12 | q.face.rawValue << 24)
-            words.append(index(of: q.top) | index(of: q.bottom) << 11 | UInt32(q.levels) << 24)
+            words.append(palette.index(of: q.top, grid) | palette.index(of: q.bottom, grid) << 11 | UInt32(q.levels) << 24)
             low = min(low, q.bottom)
             high = max(high, q.top)
-            quads += 1
         }
-        if quads <= 3 {
-            tiny.computeBounds()
-            let entry = MeshEntry(tiny)
-            entry.geometry = .terrain
-            return entry
-        }
-        let entry = MeshEntry(lo: grid.point(x.lowerBound, low, z.lowerBound), hi: grid.point(x.upperBound, high, z.upperBound), triangles: quads * 2)
-        words[2 * side + 1] = UInt32(words.count)
-        words.append(contentsOf: palette)
+        words.append(contentsOf: palette.words)
+        let entry = MeshEntry(lo: grid.point(x.lowerBound, low, z.lowerBound), hi: grid.point(x.upperBound, high, z.upperBound), triangles: quads.count * 2)
         entry.geometry = .blockQuads
         entry.terrainWords = words
         return entry
@@ -173,10 +180,8 @@ struct TerrainTile {
 
     private func smooth() -> MeshData {
         var m = MeshData()
-        let row = UInt32(x.count + 1)
-        m.vertices.reserveCapacity(Int(row) * (z.count + 1))
+        m.vertices = smoothVertices()
         m.indices = fullSmooth ? Self.fullIndices : Self.smoothIndices(width: x.count, depth: z.count)
-        visitSmoothVertices { m.vertices.append($0) }
         return m
     }
 
@@ -190,25 +195,17 @@ struct TerrainTile {
         for i in x.lowerBound...x.upperBound { words.append(grid.point(i, 0, 0).x.bitPattern) }
         for j in z.lowerBound...z.upperBound { words.append(grid.point(0, 0, j).z.bitPattern) }
         var low = Float.infinity, high = -Float.infinity
-        var first: Vertex3D?
-        func appendPair(_ a: Vertex3D, _ b: Vertex3D) {
+        let vertices = smoothVertices()
+        for start in Swift.stride(from: 0, to: vertices.count, by: 2) {
+            let a = vertices[start], b = vertices[min(start + 1, vertices.count - 1)]
+            low = min(low, a.y, b.y)
+            high = max(high, a.y, b.y)
             words.append(a.y.bitPattern)
             words.append(a.normal | a.color << 24)
             words.append((a.color >> 8 & 0xFFFF) | b.y.bitPattern << 16)
             words.append(b.y.bitPattern >> 16 | b.normal << 16)
             words.append(b.normal >> 16 | b.color << 8)
         }
-        visitSmoothVertices { vertex in
-            low = min(low, vertex.y)
-            high = max(high, vertex.y)
-            if let a = first {
-                appendPair(a, vertex)
-                first = nil
-            } else {
-                first = vertex
-            }
-        }
-        if let first { appendPair(first, first) }
         return MeshEntry(lo: grid.point(x.lowerBound, low, z.lowerBound), hi: grid.point(x.upperBound, high, z.upperBound),
                          triangles: x.count * z.count * 2)
     }
@@ -251,81 +248,77 @@ struct TerrainTile {
         }
     }
 
-    private func visitSmoothVertices(_ visit: (Vertex3D) -> Void) {
+    private func smoothVertices() -> [Vertex3D] {
+        var vertices: [Vertex3D] = []
+        vertices.reserveCapacity((x.count + 1) * (z.count + 1))
         for j in z.lowerBound...z.upperBound {
-            let dz = grid.cell * (j == 0 || j == grid.depth ? 1 : 2)
+            let dz = grid.cell * (j == 0 || j == grid.depth ? 1 : 2), row = (j - z.lowerBound + 1) * stride + 1 - x.lowerBound
             for i in x.lowerBound...x.upperBound {
-                let dx = grid.cell * (i == 0 || i == grid.width ? 1 : 2)
-                let h = height(i, j)
-                let n = simd_normalize(F3((height(i - 1, j) - height(i + 1, j)) / dx, 1,
-                                          (height(i, j - 1) - height(i, j + 1)) / dz))
-                visit(Vertex3D(grid.point(i, h, j), n, grid.color(h, up: n.y)))
+                let dx = grid.cell * (i == 0 || i == grid.width ? 1 : 2), at = row + i, h = halo[at]
+                let n = simd_normalize(F3((halo[at - 1] - halo[at + 1]) / dx, 1, (halo[at - stride] - halo[at + stride]) / dz))
+                vertices.append(Vertex3D(grid.point(i, h, j), n, grid.color(h, up: n.y)))
             }
         }
+        return vertices
     }
 
-    private func column(_ i: Int, _ j: Int) -> Float {
-        guard i >= 0, j >= 0, i < grid.width, j < grid.depth else { return -.infinity }
-        return height(i, j)
+    private var columns: [Float] {
+        var columns = halo
+        let last = x.count + 1, bottom = (z.count + 1) * stride
+        for at in 0..<stride {
+            if z.lowerBound == 0 { columns[at] = -.infinity }
+            if z.upperBound == grid.depth { columns[bottom + at] = -.infinity }
+        }
+        for row in Swift.stride(from: 0, through: bottom, by: stride) {
+            if x.lowerBound == 0 { columns[row] = -.infinity }
+            if x.upperBound == grid.width { columns[row + last] = -.infinity }
+        }
+        return columns
     }
 
-    private func occlusion(_ i: Int, _ j: Int, _ h: Float, dx: Int, dz: Int) -> UInt8 {
-        let a = column(i + dx, j) > h, b = column(i, j + dz) > h
-        return level(a, b, column(i + dx, j + dz) > h)
-    }
-
-    private func level(_ a: Bool, _ b: Bool, _ diagonal: Bool) -> UInt8 {
+    private static func level(_ a: Bool, _ b: Bool, _ diagonal: Bool) -> UInt8 {
         if a && b { return 0 }
         return 3 - (a ? 1 : 0) - (b ? 1 : 0) - (diagonal ? 1 : 0)
     }
 
-    private func blocks() -> MeshData {
-        var mesh = MeshData()
-        visitQuads { $0.append(to: &mesh, grid: grid) }
-        return mesh
+    private func quads() -> [Quad] {
+        let width = x.count, columns = columns
+        var quads: [Quad] = [], tops: [Float] = [], keys: [UInt8] = []
+        tops.reserveCapacity(width * z.count)
+        keys.reserveCapacity(width * z.count)
+        for j in z {
+            let row = (j - z.lowerBound + 1) * stride + 1 - x.lowerBound
+            for i in x {
+                let at = row + i, h = columns[at], left = columns[at - 1], right = columns[at + 1]
+                let back = columns[at - stride], backLeft = columns[at - stride - 1], backRight = columns[at - stride + 1]
+                let front = columns[at + stride], frontLeft = columns[at + stride - 1], frontRight = columns[at + stride + 1]
+                tops.append(h)
+                keys.append(Self.level(left > h, back > h, backLeft > h) | Self.level(left > h, front > h, frontLeft > h) << 2
+                    | Self.level(right > h, front > h, frontRight > h) << 4 | Self.level(right > h, back > h, backRight > h) << 6)
+                if let levels = Self.wall(h, left, frontLeft, backLeft) {
+                    quads.append(Quad(x0: i, z0: j + 1, x1: i, z1: j, top: h, bottom: left, face: .left, levels: levels))
+                }
+                if let levels = Self.wall(h, right, backRight, frontRight) {
+                    quads.append(Quad(x0: i + 1, z0: j, x1: i + 1, z1: j + 1, top: h, bottom: right, face: .right, levels: levels))
+                }
+                if let levels = Self.wall(h, back, backLeft, backRight) {
+                    quads.append(Quad(x0: i, z0: j, x1: i + 1, z1: j, top: h, bottom: back, face: .back, levels: levels))
+                }
+                if let levels = Self.wall(h, front, frontRight, frontLeft) {
+                    quads.append(Quad(x0: i + 1, z0: j + 1, x1: i, z1: j + 1, top: h, bottom: front, face: .front, levels: levels))
+                }
+            }
+        }
+        var rows = MeshRows(width: width, height: z.count, open: 1 << UInt64(width) - 1)
+        rows.merge { [tops, keys] in keys[$0] == keys[$1] && tops[$0] == tops[$1] } visit: { i, j, w, h in
+            let cell = j * width + i, x0 = x.lowerBound + i, z0 = z.lowerBound + j
+            quads.append(Quad(x0: x0, z0: z0, x1: x0 + w, z1: z0 + h, top: tops[cell], bottom: tops[cell], face: .top, levels: keys[cell]))
+        }
+        return quads
     }
 
-    private func visitQuads(_ visit: (Quad) -> Void) {
-        var keys = [UInt8](repeating: 0, count: x.count * z.count)
-        var used = [Bool](repeating: false, count: keys.count)
-        func index(_ i: Int, _ j: Int) -> Int { (j - z.lowerBound) * x.count + i - x.lowerBound }
-        for j in z {
-            for i in x {
-                let h = height(i, j)
-                keys[index(i, j)] = occlusion(i, j, h, dx: -1, dz: -1)
-                    | occlusion(i, j, h, dx: -1, dz: 1) << 2
-                    | occlusion(i, j, h, dx: 1, dz: 1) << 4
-                    | occlusion(i, j, h, dx: 1, dz: -1) << 6
-                func wall(_ x0: Int, _ z0: Int, _ x1: Int, _ z1: Int, _ dx: Int, _ dz: Int, _ face: Face) {
-                    let low = column(i + dx, j + dz)
-                    guard low.isFinite, low < h else { return }
-                    func corner(_ end: Int, top: Bool) -> UInt8 {
-                        let neighbour = column(i + dx - end * dz, j + dz + end * dx)
-                        return top ? level(neighbour >= h, false, neighbour > h)
-                                   : level(neighbour > low, true, neighbour >= low)
-                    }
-                    let levels = corner(-1, top: true) | corner(1, top: true) << 2 | corner(1, top: false) << 4 | corner(-1, top: false) << 6
-                    visit(Quad(x0: x0, z0: z0, x1: x1, z1: z1, top: h, bottom: low, face: face, levels: levels))
-                }
-                wall(i, j + 1, i, j, -1, 0, .left)
-                wall(i + 1, j, i + 1, j + 1, 1, 0, .right)
-                wall(i, j, i + 1, j, 0, -1, .back)
-                wall(i + 1, j + 1, i, j + 1, 0, 1, .front)
-            }
-        }
-        for j in z {
-            for i in x where !used[index(i, j)] {
-                let h = height(i, j), key = keys[index(i, j)]
-                func matches(_ a: Int, _ b: Int) -> Bool {
-                    let n = index(a, b)
-                    return !used[n] && height(a, b) == h && keys[n] == key
-                }
-                var endX = i + 1, endZ = j + 1
-                while endX < x.upperBound && matches(endX, j) { endX += 1 }
-                while endZ < z.upperBound && (i..<endX).allSatisfy({ matches($0, endZ) }) { endZ += 1 }
-                for b in j..<endZ { for a in i..<endX { used[index(a, b)] = true } }
-                visit(Quad(x0: i, z0: j, x1: endX, z1: endZ, top: h, bottom: h, face: .top, levels: key))
-            }
-        }
+    private static func wall(_ h: Float, _ low: Float, _ from: Float, _ to: Float) -> UInt8? {
+        guard low < h, low.isFinite else { return nil }
+        return level(from >= h, false, from > h) | level(to >= h, false, to > h) << 2 | level(to > low, true, to >= low) << 4 | level(from > low, true, from >= low) << 6
     }
 }

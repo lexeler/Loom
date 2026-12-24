@@ -1,7 +1,7 @@
 import LoomCore
 
 extension Codegen {
-    mutating func removeUnreachableNodes(from root: Int32) -> Int32 {
+    mutating func removeUnreachableNodes(from root: Int32) -> (root: Int32, names: [Node]) {
         let removed: Int32 = -1, reached: Int32 = 0
         var places = [Int32](repeating: removed, count: nodes.count)
         var queue = [root]
@@ -18,6 +18,7 @@ extension Codegen {
             if index != count { nodes.swapAt(index, count) }
             count += 1
         }
+        let names = names(after: count)
         if count < nodes.count {
             nodes.removeLast(nodes.count - count)
             for index in nodes.indices { nodes[index].children.renumber(places) }
@@ -27,7 +28,19 @@ extension Codegen {
             }
         }
         recorder.nameNodes(places, count: count)
-        return places[Int(root)]
+        return (places[Int(root)], names)
+    }
+
+    private func names(after count: Int) -> [Node] {
+        [PropKey.id, .accessibilityRole].flatMap { key -> [Node] in
+            func text(_ node: Node) -> String? {
+                guard case let .constant(.string(text))? = node.prop(key), !text.isEmpty else { return nil }
+                return text
+            }
+            var hidden = Set(nodes[count...].compactMap(text))
+            if !hidden.isEmpty { hidden.subtract(nodes[..<count].compactMap(text)) }
+            return hidden.sorted().map { Node(kind: .vstack, props: [Prop(key, .constant(.string($0)))], children: []) }
+        }
     }
 }
 

@@ -74,7 +74,7 @@ extension LoomTypesetter {
             font = current
             var style = LoomClusterStyle(font: current, color: LoomCoreTextBackend.color(fields[LoomCoreTextBackend.colorKey]), kern: number(fields[.kern]),
                                          strikethrough: number(fields[.strikethroughStyle]) != 0, underline: number(fields[.underlineStyle]) != 0)
-            style.attachment = (fields[spacerKey] as? LoomTextSpacer)?.width
+            style.attachment = fields[spacerKey].map(number)
             runs.append(.init(source.substring(with: range), style: style))
         }
         return LoomClusterText(runs, shaper: LoomTextShapers.current)
@@ -104,7 +104,7 @@ extension LoomCoreTextBackend {
         mutating func apply(_ key: TextKey, font: LoomFont) {
             guard key.kern != 0 || key.strike || key.underline else { return }
             plain = false
-            if key.kern != 0 { fields[.kern] = key.kern }
+            if key.kern != 0 { fields[.kern] = Double(key.kern) }
             if key.strike, key.legacyStrike {
                 fields[LoomCoreTextBackend.legacyStrikeKey] = LoomLegacyStrike.cap(font)
             } else if key.strike {

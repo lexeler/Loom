@@ -1,7 +1,6 @@
 use super::{
     blend::area,
-    glass::loom_glass_supported,
-    stage::{self, corners, rect},
+    stage::{self, corners, rect, soft::{Look, Place, Texels}},
 };
 use gpui::{
     BackdropEffect, Bounds, Corners, EffectBinding, EffectBlend, EffectFormat, EffectShader, EffectStep, EffectTarget, EffectTexture, Pixels, Window,
@@ -13,6 +12,7 @@ const SHADER: EffectShader = EffectShader { label: "backdrop", source: include_s
 const LEVELS: usize = 32;
 const MAX_SIGMA: f32 = 400.;
 const MAX_STEP: f32 = 32.;
+const MIN_SIGMA: f32 = 0.1;
 
 #[derive_ReprC]
 #[repr(C)]
@@ -103,10 +103,113 @@ impl Backdrop {
     }
 }
 
+fn spread<'a>(out: &mut [[f32; 4]], center: &[[f32; 4]], weights: &[f32], sides: impl Fn(usize) -> [&'a [[f32; 4]]; 2]) {
+    for (sum, v) in out.as_flattened_mut().iter_mut().zip(center.as_flattened()) {
+        *sum = v * weights[0];
+    }
+    for (i, weight) in weights.iter().enumerate().skip(1) {
+        let [before, after] = sides(i).map(|side| side.as_flattened());
+        for (sum, (a, b)) in out.as_flattened_mut().iter_mut().zip(before.iter().zip(after)) {
+            *sum += (a + b) * weight;
+        }
+    }
+}
+
+fn blurred(texels: &[[f32; 4]], [width, height]: [usize; 2], sigma: f32) -> Texels {
+    let reach = (sigma * 3.).ceil() as usize;
+    let mut weights: Vec<f32> = (0..=reach).map(|i| (-((i * i) as f32) / (2. * sigma * sigma)).exp()).collect();
+    let total = weights[0] + 2. * weights[1..].iter().sum::<f32>();
+    weights.iter_mut().for_each(|weight| *weight /= total);
+    let mut rows = vec![[0.; 4]; texels.len()];
+    let mut wide = vec![[0.; 4]; width + 2 * reach];
+    for (out, row) in rows.chunks_exact_mut(width).zip(texels.chunks_exact(width)) {
+        wide[..reach].fill(row[0]);
+        wide[reach..reach + width].copy_from_slice(row);
+        wide[reach + width..].fill(row[width - 1]);
+        spread(out, row, &weights, |i| [&wide[reach - i..][..width], &wide[reach + i..][..width]]);
+    }
+    let mut columns = vec![[0.; 4]; texels.len()];
+    let line = |y: usize| &rows[y * width..][..width];
+    for (y, out) in columns.chunks_exact_mut(width).enumerate() {
+        spread(out, line(y), &weights, |i| [line(y.saturating_sub(i)), line((y + i).min(height - 1))]);
+    }
+    columns
+}
+
+impl Backdrop {
+    fn level(&self, down: f32, height: f32) -> f32 {
+        let edge = self.look.edge;
+        if edge == 0. {
+            return 1.;
+        }
+        let left = if edge > 0. { height - down } else { down };
+        let at = (1. - left / edge.abs()).clamp(0., 1.) * (LEVELS - 1) as f32;
+        let low = (at as usize).min(LEVELS - 2);
+        self.levels[low] + (self.levels[low + 1] - self.levels[low]) * (at - low as f32)
+    }
+
+    fn colors(&self) -> [[f32; 4]; 3] {
+        [self.look.tint, self.look.tone, self.look.darken].map(|color| color.to_be_bytes().map(|v| f32::from(v) / 255.))
+    }
+
+    fn shaded(&self, below: [f32; 4], [tint, tone, darken]: &[[f32; 4]; 3], level: f32) -> [f32; 4] {
+        let [r, g, b, a] = below;
+        let color = [r, g, b].map(|v| v / a.max(1e-6));
+        let gray = color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
+        let mix = |from: f32, to: f32, by: f32| from + (to - from) * by;
+        let out = [0, 1, 2].map(|i| {
+            let v = (mix(gray, color[i], self.look.saturation) + self.look.brightness).clamp(0., 1.);
+            let v = mix(v, tone[i], tone[3]);
+            let v = mix(v, v.min(darken[i]), darken[3]);
+            mix(v, tint[i], tint[3]) * a * level
+        });
+        [out[0], out[1], out[2], a * level]
+    }
+}
+
+impl Look for Backdrop {
+    fn bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+
+    fn radii(&self) -> Corners<Pixels> {
+        self.radii
+    }
+
+    fn opacity(&self) -> f32 {
+        self.look.opacity
+    }
+
+    fn step(&self, scale: f32) -> Option<f32> {
+        Some(step((self.look.blur * scale).clamp(0.01, MAX_SIGMA)))
+    }
+
+    fn sign(&self, key: &mut Vec<u32>) {
+        let look = &self.look;
+        key.extend([look.blur, look.saturation, look.brightness, look.edge].map(f32::to_bits));
+        key.extend([look.tone, look.darken, look.tint]);
+        if look.edge != 0. {
+            key.push(f32::from(self.bounds.size.height).to_bits());
+            key.extend(self.levels.map(f32::to_bits));
+        }
+    }
+
+    fn change(&self, below: Texels, place: &Place) -> Texels {
+        let sigma = self.look.blur / place.texel[1];
+        let mut out = if sigma < MIN_SIGMA { below } else { blurred(&below, place.size, sigma.min(MAX_SIGMA)) };
+        let colors = self.colors();
+        for (y, row) in out.chunks_exact_mut(place.size[0]).enumerate() {
+            let level = self.level(place.start[1] + (y as f32 + 0.5) * place.texel[1], f32::from(self.bounds.size.height));
+            row.iter_mut().for_each(|texel| *texel = self.shaded(*texel, &colors, level));
+        }
+        out
+    }
+}
+
 #[ffi_export]
 pub fn loom_backdrop(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, look: LoomBackdrop, levels: c_slice::Ref<'_, f32>) -> bool {
     let numbers = [look.blur, look.saturation, look.brightness, look.edge, look.opacity];
-    if !loom_glass_supported() || numbers.iter().chain(levels.iter()).any(|v| !v.is_finite()) {
+    if numbers.iter().chain(levels.iter()).any(|v| !v.is_finite()) {
         return false;
     }
     let mut kept = [1.; LEVELS];
@@ -115,8 +218,7 @@ pub fn loom_backdrop(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: 
         kept = levels;
     }
     let look = LoomBackdrop { opacity: look.opacity.clamp(0., 1.), ..look };
-    stage::backdrop(Backdrop { bounds: rect(x, y, w, h), radii: corners(a, b, c, d), look, levels: kept });
-    true
+    stage::backdrop(Backdrop { bounds: rect(x, y, w, h), radii: corners(a, b, c, d), look, levels: kept })
 }
 
 #[cfg(test)]

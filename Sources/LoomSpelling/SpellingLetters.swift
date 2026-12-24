@@ -1,11 +1,20 @@
 struct SpellingLetters: Sendable {
     enum Shape { case lower, title, upper, mixed, mixedTitle }
 
-    let turkic: Bool
-
+    static let usual = SpellingLetters(turkic: false)
+    static let turkic = SpellingLetters(turkic: true)
     private static let cased = 0x600
-    private static let lowered = (0 ..< cased).map { folded(UInt16($0), upper: false) }
-    private static let raised = (0 ..< cased).map { folded(UInt16($0), upper: true) }
+
+    private let lowered: [UInt16]
+    private let raised: [UInt16]
+
+    private init(turkic: Bool) {
+        var lowered = (0 ..< Self.cased).map { Self.folded(UInt16($0), upper: false) }
+        var raised = (0 ..< Self.cased).map { Self.folded(UInt16($0), upper: true) }
+        lowered[0x130] = 0x69
+        if turkic { (lowered[0x49], raised[0x69]) = (0x131, 0x130) }
+        (self.lowered, self.raised) = (lowered, raised)
+    }
 
     private static func folded(_ letter: UInt16, upper: Bool) -> UInt16 {
         guard let scalar = Unicode.Scalar(letter) else { return letter }
@@ -13,16 +22,9 @@ struct SpellingLetters: Sendable {
         return mapped.count == 1 ? mapped.first ?? letter : letter
     }
 
-    func lower(_ letter: UInt16) -> UInt16 {
-        if letter == 0x49, turkic { return 0x131 }
-        if letter == 0x130 { return 0x69 }
-        return Int(letter) < Self.cased ? Self.lowered[Int(letter)] : Self.folded(letter, upper: false)
-    }
+    func lower(_ letter: UInt16) -> UInt16 { Int(letter) < lowered.count ? lowered[Int(letter)] : Self.folded(letter, upper: false) }
 
-    func upper(_ letter: UInt16) -> UInt16 {
-        if letter == 0x69, turkic { return 0x130 }
-        return Int(letter) < Self.cased ? Self.raised[Int(letter)] : Self.folded(letter, upper: true)
-    }
+    func upper(_ letter: UInt16) -> UInt16 { Int(letter) < raised.count ? raised[Int(letter)] : Self.folded(letter, upper: true) }
 
     func isUpper(_ letter: UInt16) -> Bool { lower(letter) != letter }
 
@@ -40,7 +42,10 @@ struct SpellingLetters: Sendable {
         return [lower(first)] + word.dropFirst()
     }
 
-    func shape<Word: Collection<UInt16>>(_ word: Word) -> Shape {
+    func shape(_ word: [UInt16]) -> Shape {
+        var at = 0
+        while at < word.count, !isUpper(word[at]) { at += 1 }
+        if at == word.count { return .lower }
         var capitals = 0, plain = 0, starts = false
         for (index, letter) in word.enumerated() {
             if isUpper(letter) {
@@ -50,7 +55,6 @@ struct SpellingLetters: Sendable {
                 plain += 1
             }
         }
-        if capitals == 0 { return .lower }
         if capitals == 1, starts { return .title }
         if capitals + plain == word.count { return .upper }
         return starts ? .mixedTitle : .mixed

@@ -9,10 +9,47 @@ final class LoomMountedLayer {
     var size: CGSize?
     let hosted: LoomHostedLayer
     let view: LoomLayerView
+    private var shown = false
+
+    var isCurrent: Bool { view.hosted.hostedMount === self }
 
     init?(_ element: Element, _ hosted: LoomHostedLayer) {
         guard let layer = hosted.mountLayer as? SimpleLayer else { return nil }
-        (self.element, source, self.hosted, view) = (element, element.style.image, hosted, LoomLayerView(layer))
+        let previous = layer.hostedMount
+        (self.element, source, self.hosted) = (element, element.style.image, hosted)
+        view = previous?.view ?? LoomLayerView(layer)
+        layer.hostedMount = self
+        if let previous {
+            if previous.hosted === hosted { shown = previous.shown }
+            else { previous.stop() }
+        }
+    }
+
+    func setShown(_ value: Bool) {
+        guard shown != value, let motion = hosted as? LoomHostedMotionLayer else { return }
+        shown = value
+        motion.setShown(value)
+    }
+
+    private var reattached: Bool {
+        guard let mount = view.hosted.hostedMount else { return false }
+        return mount !== self && mount.hosted === hosted
+    }
+
+    private func stop() {
+        setShown(false)
+        guard !reattached else { return }
+        hosted.setPlayable(false)
+        if !reattached { hosted.mount(in: nil) }
+    }
+
+    func unmount() {
+        guard isCurrent else { return }
+        stop()
+        guard isCurrent else { return }
+        view.removeFromSuperview()
+        view.syncHost()
+        if isCurrent { view.hosted.hostedMount = nil }
     }
 }
 
@@ -22,23 +59,29 @@ extension LoomView {
     }
 
     func rebuildHostedLayers() {
-        for mounted in mountedLayers { unmount(mounted) }
-        mountedLayers = []
+        replaceMountedLayers(with: [])
         if committed { mountHostedLayers() }
     }
 
+    private func replaceMountedLayers(with next: [LoomMountedLayer]) {
+        let previous = mountedLayers
+        mountedLayers = next
+        for mounted in previous where !next.contains(where: { $0 === mounted }) { mounted.unmount() }
+    }
+
     func mountHostedLayers() {
+        defer { syncHostedPlayback() }
         guard let hostedLayers else { return }
         var shown: [LoomMountedLayer] = []
         func visit(_ element: Element) {
             guard !element.style.hidden else { return }
             if element.kind == .media, offersHostedLayer(element) {
                 let known = mountedLayers.first {
-                    $0.element === element &&
+                    $0.element === element && $0.isCurrent &&
                         LoomHostedLayersPlan.sourceChange(from: $0.source, to: element.style.image, isPlayback: $0.hosted is LoomHostedPlaybackLayer) != .replaces
                 }
                 known?.source = element.style.image
-                if let mounted = known ?? hostedLayers(element).flatMap({ LoomMountedLayer(element, $0) }) {
+                if let mounted = known ?? hostedLayers(element).flatMap({ LoomMountedLayer(element, $0) }), mounted.isCurrent {
                     if known == nil {
                         addSubview(mounted.view)
                         mounted.hosted.mount(in: self)
@@ -54,22 +97,24 @@ extension LoomView {
             for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
         }
         visit(runtime.root)
-        for mounted in mountedLayers where !shown.contains(where: { $0 === mounted }) { unmount(mounted) }
-        mountedLayers = shown
-        for mounted in shown { place(mounted) }
-        syncHostedPlayback()
+        replaceMountedLayers(with: shown)
+        for mounted in shown where mounted.isCurrent { place(mounted) }
     }
 
     var isShown: Bool { window != nil || documentLayer?.isInHierarchy == true }
 
     func syncHostedLayers() {
-        for mounted in mountedLayers { mounted.view.syncHost() }
+        for mounted in mountedLayers where mounted.isCurrent { mounted.view.syncHost() }
         syncHostedPlayback()
     }
 
     func syncHostedPlayback() {
-        for mounted in mountedLayers where mounted.hosted.playsMedia {
-            mounted.hosted.setPlayable(playsHostedLayers && playbackActive && (isShown || documentLayer != nil) && !isInactiveForPause(mounted.element))
+        syncNativePlayback()
+        for mounted in mountedLayers where mounted.isCurrent {
+            mounted.setShown(documentLayer != nil ? playsHostedLayers : isShown)
+            if mounted.isCurrent, mounted.hosted.playsMedia {
+                mounted.hosted.setPlayable(playsHostedLayers && playbackActive && (isShown || documentLayer != nil) && !isInactiveForPause(mounted.element))
+            }
         }
     }
 
@@ -82,14 +127,6 @@ extension LoomView {
         if let motion, mounted.size != frame.size { motion.resize(to: frame.size, curve: nil) }
         mounted.size = frame.size
         mounted.hosted.update(element, size: frame.size, scale: layer.contentsScale, space: LoomRasterSpace.sRGB, theme: theme)
-        motion?.setShown(isShown)
-    }
-
-    private func unmount(_ mounted: LoomMountedLayer) {
-        (mounted.hosted as? LoomHostedMotionLayer)?.setShown(false)
-        mounted.hosted.setPlayable(false)
-        mounted.hosted.mount(in: nil)
-        mounted.view.removeFromSuperview()
     }
 }
 #endif

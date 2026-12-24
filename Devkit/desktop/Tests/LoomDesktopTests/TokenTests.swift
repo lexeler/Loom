@@ -179,10 +179,9 @@ final class TokenTests: XCTestCase {
             screen.focus(on: "t")
             return try XCTUnwrap(screen.caret(XCTUnwrap(session), 0..<0))
         }
-        let plain = try show("VStack { TextField(\"\").id(\"t\").font(size: 13) }")
-        let drop = try caret(plain).midY - field(plain).frame.midY
         for people in [3, 8] {
-            let screen = try open(Self.plain, people: people), caret = try caret(screen), last = frame(screen, people - 1)
+            let screen = try open(Self.plain, people: people), line = screen.type.line("Hg", Face(family: Palette.system, size: 13, weight: 400), Ink(0, 0, 0))
+            let drop = line.baselines[0] - (line.ascent - line.descent) / 2 - Double(line.size.height) / 2, caret = try caret(screen), last = frame(screen, people - 1)
             XCTAssertEqual(caret.minX, last.maxX + 10, accuracy: 0.01)
             XCTAssertEqual(caret.midY, last.midY + drop, accuracy: 0.01)
         }

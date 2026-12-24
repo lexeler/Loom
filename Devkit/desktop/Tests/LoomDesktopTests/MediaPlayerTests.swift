@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -47,6 +48,30 @@ final class MediaPlayerTests: XCTestCase {
 
         LoomMediaData.remove(id: id)
         XCTAssertEqual(try shot(body, withManifest: false), missing)
+    }
+
+    func testPlayersReadEveryFrameTimeAndKeepOnlyWhatIsShown() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
+        for name in ["anim_pin.json", "sample.gif"] {
+            try FileManager.default.copyItem(at: fixtures.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        try Data(#"{"lottie:pin": "anim_pin.json", "gif:wave": "sample.gif"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
+        try Data("state name = \"lottie:pin\"\nZStack { Media(name).frame(width: 64, height: 48) }.id(\"box\").onTap { name = \"gif:wave\" }".utf8).write(to: folder.appendingPathComponent("wave.loom"))
+        func timelines(_ steps: [String]) throws -> [LoomMediaTimeline] {
+            let options = try Options([folder.appendingPathComponent("wave.loom").path, "--media", folder.appendingPathComponent("media.json").path,
+                                       "--size", "100x80"] + steps + ["--shot", folder.appendingPathComponent("out.png").path])
+            let screen = try Screen(options)
+            XCTAssertTrue(try Desktop.run(screen, options))
+            return screen.painter.mediaPlayers.timelines.values.map(\.value)
+        }
+        let pin = try XCTUnwrap(timelines([]).first)
+        XCTAssertEqual(pin.starts.count, 3600)
+        XCTAssertEqual(pin.starts[1800], 30, accuracy: 1e-6)
+        XCTAssertEqual(pin.duration, 60, accuracy: 1e-6)
+        XCTAssertEqual(try timelines(["--tap", "box", "--wait", "1"]).map(\.starts), [[0, 0.1, 0.3, 0.6]])
     }
 
     func testReplacingAndRemovingRegisteredLottieInvalidatesTheOpenImage() throws {
@@ -150,5 +175,57 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertNil(MediaPlayers().source("photo"))
         XCTAssertEqual(MediaPlayers().source("gif:wave:tint")?.controlsPlayback, false)
         XCTAssertNotEqual(try shot(wave("")), try shot("ZStack { }"))
+    }
+
+    func testTheTintFlagPaintsAPictureInTheColourOfItsElement() throws {
+        func media(_ flags: String, _ look: String = "") -> String { "ZStack { Media(\"gif:wave:paused\(flags)\")\(look).frame(width: 64, height: 48) }" }
+        let own = try shot(media("")), red = try shot(media("", ".tint(\"#FF0000\")"))
+        XCTAssertNotEqual(red, own)
+        XCTAssertEqual(try shot(media(":tint", ".color(\"#FF0000\")")), red)
+        XCTAssertEqual(try shot(media("", ".color(\"#FF0000\")")), own)
+        XCTAssertEqual(try shot(media(":tint")), own)
+        XCTAssertEqual(try shot("ZStack { Media(\"gif:wave:paused:tint\").frame(width: 64, height: 48) }.color(\"#FF0000\")"), own)
+        XCTAssertEqual(try shot(media(":tint", ".color(\"#0000FF\").tint(\"#FF0000\")")), red)
+        XCTAssertEqual(try shot(media(":tint", ".color(\"#FF0000\").opacity(0.5)")), try shot(media("", ".tint(\"#FF0000\").opacity(0.5)")))
+        for theme in ["Day", "Night"] {
+            XCTAssertEqual(try shot(media(":tint", ".color(.accent)"), steps: ["--theme", theme]), try shot(media("", ".tint(.accent)"), steps: ["--theme", theme]))
+        }
+    }
+
+    func testTheTintFlagPaintsAPictureOfTheHost() throws {
+        func picture(_ media: String) throws -> Data {
+            let stage = try PaintStage(media + ".frame(width: 20, height: 20)"), id = loom_image_create()
+            defer { loom_image_close(id) }
+            XCTAssertTrue(loom_image_show(id, 1, 1, [0, 0, 255, 255], 4))
+            stage.painter.images.host = { _, _ in HostPicture(id: id) }
+            return try stage.shot()
+        }
+        let red = try picture("Media(\"app:badge\").tint(\"#FF0000\")")
+        XCTAssertEqual(try picture("Media(\"app:badge:tint\").color(\"#FF0000\")"), red)
+        XCTAssertNotEqual(try picture("Media(\"app:badge\").color(\"#FF0000\")"), red)
+    }
+
+    func testATintChangesWhileItsPicturePlays() throws {
+        func body(_ colour: String, _ tap: String = "") -> String {
+            "state ink = \"\(colour)\"\nHStack(spacing: 0) { Media(\"gif:wave:tint\").color(ink).frame(width: 40, height: 30)\nMedia(\"gif:wave\").frame(width: 40, height: 30) }.id(\"box\")\(tap)"
+        }
+        let steps = ["--tap", "box", "--wait", "0.35"]
+        let red = try shot(body("#FF0000", ".onTap { emit(\"none\") }"), steps: steps), blue = try shot(body("#0000FF", ".onTap { emit(\"none\") }"), steps: steps)
+        XCTAssertNotEqual(red, blue)
+        XCTAssertEqual(try shot(body("#FF0000", ".onTap { ink = \"#0000FF\" }"), steps: steps), blue)
+    }
+
+    func testRegisteredLottieTakesTheTintFlag() throws {
+        let id = UUID().uuidString
+        let source = LoomMediaData.source(id: id)
+        defer { LoomMediaData.remove(id: id) }
+        func picture(_ flags: String, _ look: String) throws -> Data {
+            try shot("ZStack { Media(\"\(source):still\(flags)\")\(look).frame(width: 64, height: 48) }", withManifest: false)
+        }
+        LoomMediaData.register(lottie(color: "#0000FF"), id: id)
+        let blue = try picture("", ""), tinted = try picture(":tint", ".color(\"#FF0000\")")
+        LoomMediaData.register(lottie(color: "#FF0000"), id: id)
+        XCTAssertNotEqual(tinted, blue)
+        XCTAssertEqual(tinted, try picture("", ""))
     }
 }

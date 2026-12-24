@@ -3,11 +3,37 @@ import LoomGeometry
 @testable import LoomUI
 
 final class AutomationSnapshotPlanTests: XCTestCase {
-    func testAChangedOrderIsNilUntilZMovesSomething() {
-        XCTAssertNil(AutomationSnapshotPlan.changedOrder(zPositions: []))
-        XCTAssertNil(AutomationSnapshotPlan.changedOrder(zPositions: [0, 0, 0]))
-        XCTAssertNil(AutomationSnapshotPlan.changedOrder(zPositions: [-1, 0, 0, 20]))
-        XCTAssertEqual(AutomationSnapshotPlan.changedOrder(zPositions: [5, 0, 5, 0, -1]), [4, 1, 3, 0, 2])
+    func testSnapshotOrdersOnlyChangedGroupsAndRestoresThemAfterDrawing() {
+        final class Layer: AutomationSnapshotLayer {
+            let zPosition: CGFloat
+            var sublayers: [Layer]?
+            init(_ z: CGFloat, _ children: [Layer]? = nil) {
+                zPosition = z
+                sublayers = children
+            }
+        }
+        let children = [Layer(5), Layer(0), Layer(5), Layer(0), Layer(-1)]
+        let group = Layer(1, children)
+        let back = Layer(0)
+        let root = Layer(0, [group, back])
+        var transactions = 0
+        func still(_ body: () -> Void) {
+            transactions += 1
+            body()
+        }
+        AutomationSnapshotPlan.withOrderedLayers(root, withoutActions: still) {
+            XCTAssertTrue(root.sublayers?.elementsEqual([back, group], by: ===) == true)
+            XCTAssertTrue(group.sublayers?.elementsEqual([4, 1, 3, 0, 2].map { children[$0] }, by: ===) == true)
+        }
+        XCTAssertEqual(transactions, 3)
+        XCTAssertTrue(root.sublayers?.elementsEqual([group, back], by: ===) == true)
+        XCTAssertTrue(group.sublayers?.elementsEqual(children, by: ===) == true)
+        for depths: [CGFloat] in [[], [1], [0, 0, 0], [-1, 0, 0, 20]] {
+            let ordered = Layer(0, depths.map { Layer($0) })
+            AutomationSnapshotPlan.withOrderedLayers(ordered, withoutActions: { _ in XCTFail() }) {
+                XCTAssertEqual(ordered.sublayers?.map(\.zPosition), depths)
+            }
+        }
     }
 
     func testViewPixelsKeepTheScaleUntilASideOrTheAreaIsTooLarge() throws {

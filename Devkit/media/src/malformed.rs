@@ -4,7 +4,12 @@ use std::io::Write;
 
 fn check(data: &[u8]) {
     if let Some(media) = Media::open(data) {
-        assert!(media.starts.len() <= MAX_FRAMES);
+        let most = if matches!(media.source, Source::Sticker(_)) {
+            240 * 300
+        } else {
+            MAX_FRAMES
+        };
+        assert!(media.starts.len() <= most);
         assert!(media.duration <= MAX_DURATION);
         assert!(media.size.bytes <= MAX_PIXELS * 4);
         let mut buf = vec![0; media.size.bytes];
@@ -20,6 +25,8 @@ fn truncations_and_bit_flips() {
         ("sample.jpg", 64),
         ("sample.webp", 64),
         ("sample.gif", 64),
+        ("sample-animated.webp", 64),
+        ("clear-animated.webp", 64),
         ("plane.tgs", 64),
         ("sample.webm", 5),
         ("sample.mp4", 5),
@@ -79,6 +86,28 @@ fn bounded_read_distinguishes_exact_fit_from_overflow() {
 }
 
 #[test]
+fn the_size_hint_never_decides_how_many_bytes_to_read() {
+    for hint in [0, 2, 4, 7, usize::MAX] {
+        let read = |data: &[u8]| read_bounded_with_hint(data, 4, hint);
+        assert_eq!(read(b"ab").unwrap(), b"ab");
+        assert_eq!(read(b"abcd").unwrap(), b"abcd");
+        assert!(read(b"abcde").is_none());
+    }
+}
+
+#[test]
+fn an_error_checking_for_more_bytes_fails_the_read() {
+    struct Broken;
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::Other.into())
+        }
+    }
+    let input = b"abcd".as_slice().chain(Broken);
+    assert!(read_bounded_with_hint(input, 4, 4).is_none());
+}
+
+#[test]
 fn registered_lottie_json_uses_the_same_limits_and_pixels_as_a_sticker() {
     let sticker = include_bytes!("../fixtures/plane.tgs");
     let json = read_bounded(GzDecoder::new(sticker.as_slice()), MAX_LOTTIE_JSON_BYTES).unwrap();
@@ -102,4 +131,21 @@ fn registered_lottie_json_uses_the_same_limits_and_pixels_as_a_sticker() {
 
     assert_eq!(loom_media_open_lottie_json(b"{"), 0);
     assert_eq!(loom_media_open_lottie_json(&vec![b' '; MAX_LOTTIE_JSON_BYTES + 1]), 0);
+}
+
+#[test]
+fn colors_are_premultiplied_with_the_nearest_level() {
+    let nearest = |color: u8, alpha: u8| ((u16::from(color) * u16::from(alpha) + 127) / 255) as u8;
+    let mut pixels = Vec::new();
+    for alpha in 0..=255 {
+        pixels.extend((0..=255).map(|color| [color, 255 - color, color ^ 90, alpha]));
+        pixels.extend([[9, 200, 77, 0], [9, 200, 77, 255], [9, 200, 77, alpha]]);
+    }
+    let expected = pixels.iter().flat_map(|&[red, green, blue, alpha]| {
+        let [red, green, blue] = [red, green, blue].map(|color| nearest(color, alpha));
+        [red, green, blue, alpha]
+    });
+    let expected: Vec<u8> = expected.collect();
+    premultiply(pixels.as_flattened_mut());
+    assert!(pixels.as_flattened() == expected);
 }

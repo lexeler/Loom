@@ -147,9 +147,24 @@ public struct LoomScreenResolver {
     }
 
     public func userComponents() -> (url: URL, source: String, prelude: String)? {
-        guard let url = componentsURL, let data = try? readSource(url), rejection(of: url, data: data) == nil,
-              let source = try? LoomFile.source(data, fileName: url.lastPathComponent) else { return nil }
+        guard let url = componentsURL, let source = try? componentsSource(url) else { return nil }
         return (url, source, [basePrelude, source].compactMap { $0 }.joined(separator: "\n"))
+    }
+
+    public var componentsProblem: String? {
+        guard let url = componentsURL, (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else { return nil }
+        do {
+            _ = try componentsSource(url)
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    private func componentsSource(_ url: URL) throws -> String {
+        let data = try readSource(url)
+        if let problem = rejection(of: url, data: data) { throw LoomOverrideError(problem) }
+        return try LoomFile.source(data, fileName: url.lastPathComponent)
     }
 
     public static func signatureURL(_ url: URL) -> URL { url.appendingPathExtension("sig") }

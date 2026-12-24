@@ -137,7 +137,7 @@ final class PressGlass {
 
     init(_ element: Element, at local: CGPoint) {
         self.element = element
-        press = MetalGlassPress(width: Double(element.frame.width), height: Double(element.frame.height))
+        press = MetalGlassPress(width: Double(element.layerFrame.width), height: Double(element.layerFrame.height))
         press.press(at: local, time: GlassClock.now())
     }
 

@@ -7,6 +7,11 @@ public protocol LoomTextFontProvider: AnyObject {
 
 public protocol LoomSpanTextLayout: AnyObject {
     func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
+    func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
+}
+
+public extension LoomSpanTextLayout {
+    func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? { nil }
 }
 
 public enum LoomTextMeasure {
@@ -65,7 +70,19 @@ public enum LoomTextMeasure {
         return .record(LoomRecord(fields))
     }
 
-    static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
+    public static func lineFont(_ source: Value, font base: Value) -> Value? {
+        guard case let .list(spans) = source, let first = spans.first(where: { !LoomSpans.text($0).isEmpty }) else { return nil }
+        guard case let .record(span) = first else { return base }
+        return spanFontValue(span, base: base)
+    }
+
+    private static func shapesSpans(_ name: String, _ source: Value, font: Value) -> Bool {
+        guard case .list = source else { return false }
+        if case let .record(record) = font, record["rendered"]?.isTruthy == true { return name == "text.size" }
+        return name != "text.drawingSize"
+    }
+
+    public static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
         let spans: Value
         switch args.first ?? .null {
         case let .list(items): spans = .list(items)
@@ -80,7 +97,8 @@ public enum LoomTextMeasure {
         }
         let maxWidth = width(args.count > 2 ? args[2] : nil)
         let lines = lineLimit(args.count > 3 ? args[3] : nil)
-        guard let result = layout.loomSpanTextSize(spans, style: style, maxWidth: maxWidth, lineLimit: lines) else { return nil }
+        let shaped = shapesSpans(name, spans, font: font) ? layout.loomShapedSpanSize(spans, font: font, maxWidth: maxWidth, lineLimit: lines) : nil
+        guard let result = shaped ?? layout.loomSpanTextSize(spans, style: style, maxWidth: maxWidth, lineLimit: lines) else { return nil }
         let w = Double(result.size.width)
         let h = Double(result.size.height)
         guard w.isFinite, h.isFinite, w >= 0, h >= 0, result.lines >= 0 else { return nil }

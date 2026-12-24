@@ -146,11 +146,11 @@ private func replicaValue(_ animation: CAPropertyAnimation, at time: Double) -> 
     return NSNumber(value: GPUIReplicaTiming.between(start.doubleValue, end.doubleValue, fraction))
 }
 
-private func replicaCopy(_ layer: CALayer, at time: Double) -> CALayer? {
-    let base = layer.presentation() ?? layer
+private func replicaCopy(_ layer: CALayer, at time: Double, into stroke: ReplicaStroke? = nil) -> CALayer? {
+    let base = stroke == nil ? layer.presentation() ?? layer : layer
     let sample: CALayer
     if let shape = base as? CAShapeLayer {
-        let copy = CAShapeLayer()
+        let copy = stroke ?? CAShapeLayer()
         copy.path = shape.path
         copy.fillColor = shape.fillColor
         copy.fillRule = shape.fillRule
@@ -230,14 +230,19 @@ private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CAL
     return sample
 }
 
-private struct ReplicaStroke {
-    let layer: CAShapeLayer
-    let copy: CAShapeLayer
-    let initial: CGFloat
-    let local, speed: Double
-    let track: GPUIReplicaScalar
+private final class ReplicaStroke: CAShapeLayer {
+    private(set) var source: CAShapeLayer?
+    private(set) var start: CGFloat = 0
+    var look: ShapeLook?
+    var pen: ShapePen?
+    private var key = ""
+    private var frames: CAKeyframeAnimation?
+    private var track: GPUIReplicaScalar?
+    private var rest: CGFloat = 0
+    private var local = 0.0
+    private var rate = 1.0
 
-    init?(_ layer: CAShapeLayer, time: Double) {
+    static func follow(_ layer: CAShapeLayer, at time: Double) -> ReplicaStroke? {
         guard let keys = layer.animationKeys(), keys.count == 1,
               let frames = layer.animation(forKey: keys[0]) as? CAKeyframeAnimation,
               frames.keyPath == "strokeStart", frames.beginTime != 0, !frames.isAdditive, !frames.isCumulative,
@@ -245,18 +250,58 @@ private struct ReplicaStroke {
               let values = frames.values as? [NSNumber], let times = frames.keyTimes, let functions = frames.timingFunctions,
               let track = GPUIReplicaScalar(timing: replicaTiming(frames), values: values.map(\.doubleValue),
                                             times: times.map(\.doubleValue), curves: functions.map(controlPoints)),
-              let copy = replicaCopy(layer, at: time) as? CAShapeLayer else { return nil }
-        self.layer = layer
-        self.copy = copy
-        initial = copy.strokeStart
-        local = layer.convertTime(time, from: nil)
-        speed = Double(layer.speed)
-        self.track = track
+              case let stroke = ReplicaStroke(), replicaCopy(layer, at: time, into: stroke) === stroke else { return nil }
+        stroke.source = layer
+        stroke.key = keys[0]
+        stroke.frames = frames
+        stroke.track = track
+        stroke.rest = layer.strokeStart
+        return stroke.begin(at: time) ? stroke : nil
     }
 
-    func sample(delay: Double) -> CAShapeLayer {
-        copy.strokeStart = track.value(at: local - delay * speed).map { CGFloat($0) } ?? initial
-        return copy
+    func begin(at time: Double) -> Bool {
+        guard let source, let frames, source.animation(forKey: key) === frames else { return false }
+        local = source.convertTime(time, from: nil)
+        rate = Double(source.speed)
+        return true
+    }
+
+    func move(by delay: Double) {
+        start = track?.value(at: local - delay * rate).map { CGFloat($0) } ?? rest
+    }
+}
+
+private struct ShapeLook {
+    let path: CGPath?
+    let box: CGRect
+    let fill, stroke: UInt32
+    let width, end: CGFloat
+    let miterLimit: CGFloat?
+
+    init?(_ layer: CAShapeLayer, outline: GPUIOutline?, in mirror: GPUIMirror) {
+        path = outline == nil ? layer.path : nil
+        guard let box = outline?.box ?? path?.boundingBox, !box.isNull else { return nil }
+        self.box = box
+        fill = mirror.color(layer.fillColor)
+        stroke = mirror.color(layer.strokeColor)
+        width = layer.lineWidth
+        end = layer.strokeEnd
+        miterLimit = layer.lineJoin == .miter ? layer.miterLimit : nil
+    }
+}
+
+private struct ShapePen {
+    let cap: GPUIPath.Cap
+    let join: GPUIPath.Join
+    let miterLimit, dashPhase: Float
+    let dashes: [Float]
+
+    init(_ layer: CAShapeLayer) {
+        cap = layer.lineCap == .round ? .round : layer.lineCap == .square ? .square : .butt
+        join = layer.lineJoin == .round ? .round : layer.lineJoin == .bevel ? .bevel : .miter
+        miterLimit = Float(layer.miterLimit)
+        dashPhase = Float(layer.lineDashPhase)
+        dashes = GPUIShapeStroke.dashes(layer.lineDashPattern?.map(\.floatValue) ?? [])
     }
 }
 
@@ -268,10 +313,22 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
     func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer? {
         guard delay != 0 || layer is CAShapeLayer else { return nil }
         if samplesStroke, let shape = layer as? CAShapeLayer {
-            if delay == 0, stroke == nil { stroke = ReplicaStroke(shape, time: mirror.time) }
-            if let stroke, stroke.layer === shape { return stroke.sample(delay: delay) }
+            if delay == 0, stroke == nil { stroke = ReplicaStroke.follow(shape, at: mirror.time) }
+            if let stroke, stroke.source === shape {
+                stroke.move(by: delay)
+                return stroke
+            }
         }
         return replicaSample(layer, time: mirror.time, delay: delay)
+    }
+
+    func advance(_ shown: CALayer, delay: Double, in mirror: GPUIMirror) -> Bool {
+        guard samplesStroke, let shown = shown as? ReplicaStroke else { return false }
+        if delay == 0, stroke == nil, shown.begin(at: mirror.time) { stroke = shown }
+        guard stroke === shown else { return false }
+        shown.move(by: delay)
+        mirror.keepAnimating()
+        return true
     }
 
     func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? {
@@ -338,28 +395,25 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
     }
 
     private func shape(_ layer: CAShapeLayer, node: GPUIMirrorNode, mirror: GPUIMirror) {
-        let outline = node.state.outline, path = outline == nil ? layer.path : nil
-        guard let box = outline?.box ?? path?.boundingBox, !box.isNull else { return }
-        let fill = mirror.color(layer.fillColor)
-        let stroke = mirror.color(layer.strokeColor)
-        let line = GPUIShapeStroke(color: stroke, width: layer.lineWidth, from: layer.strokeStart, to: layer.strokeEnd,
-                                   miterLimit: layer.lineJoin == .miter ? layer.miterLimit : nil)
-        guard fill != 0 || line.isShown else { return }
-        let drawn = node.space.rect(box.insetBy(dx: -line.reach, dy: -line.reach))
+        let outline = node.state.outline, replica = layer as? ReplicaStroke
+        guard let look = replica?.look ?? ShapeLook(replica?.source ?? layer, outline: outline, in: mirror) else { return }
+        replica?.look = look
+        let line = GPUIShapeStroke(color: look.stroke, width: look.width, from: replica?.start ?? layer.strokeStart, to: look.end, miterLimit: look.miterLimit)
+        guard look.fill != 0 || line.isShown else { return }
+        let drawn = node.space.rect(look.box.insetBy(dx: -line.reach, dy: -line.reach))
         mirror.include(drawn)
         guard drawn.intersects(node.space.clip) else { return }
-        guard let key = outline.map(mirror.resources.path) ?? path.map(mirror.resources.path) else { return }
+        guard let key = outline.map(mirror.resources.path) ?? look.path.map(mirror.resources.path) else { return }
         func emit() {
-            if fill != 0 {
-                mirror.emit(.path(GPUIPath(resource: key, color: fill, evenOdd: layer.fillRule == .evenOdd)))
+            if look.fill != 0 {
+                mirror.emit(.path(GPUIPath(resource: key, color: look.fill, evenOdd: layer.fillRule == .evenOdd)))
             }
             if line.isShown {
-                let cap: GPUIPath.Cap = layer.lineCap == .round ? .round : layer.lineCap == .square ? .square : .butt
-                let join: GPUIPath.Join = layer.lineJoin == .round ? .round : layer.lineJoin == .bevel ? .bevel : .miter
-                mirror.emit(.path(GPUIPath(resource: key, paint: .stroke, color: stroke, width: Float(layer.lineWidth),
-                                           cap: cap, join: join, miterLimit: Float(layer.miterLimit), trimStart: line.start,
-                                           trimEnd: line.end, dashPhase: Float(layer.lineDashPhase),
-                                           dashes: GPUIShapeStroke.dashes(layer.lineDashPattern?.map(\.floatValue) ?? []))))
+                let pen = replica?.pen ?? ShapePen(layer)
+                replica?.pen = pen
+                mirror.emit(.path(GPUIPath(resource: key, paint: .stroke, color: look.stroke, width: Float(look.width),
+                                           cap: pen.cap, join: pen.join, miterLimit: pen.miterLimit, trimStart: line.start,
+                                           trimEnd: line.end, dashPhase: pen.dashPhase, dashes: pen.dashes)))
             }
         }
         if node.space.local.isIdentity { emit() }

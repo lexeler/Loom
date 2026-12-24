@@ -183,6 +183,121 @@ final class RecordTests: XCTestCase {
         }
     }
 
+    func testPairKindsInTurnDoNotSortTheirKeysAgain() {
+        for count in [1, 3, 6, LoomShape.linearLimit + 1, LoomShape.sharedLimit] {
+            let kinds = (0..<LoomShape.pairFormLimit).map { kind in (0..<count).reversed().map { ("turn\(kind).field\($0)", Value.int($0)) } }
+            var records: [LoomRecord] = []
+            for _ in kinds { records = kinds.map { LoomRecord(pairs: $0) } }
+            let forms = LoomShape.pairForms(count: count).map(ObjectIdentifier.init)
+            for turn in 0..<40 {
+                let kind = turn * 7 % kinds.count
+                let record = LoomRecord(pairs: kinds[kind])
+                XCTAssertTrue(record.shape === records[kind].shape)
+                XCTAssertEqual(record, LoomRecord(Dictionary(uniqueKeysWithValues: kinds[kind])))
+            }
+            XCTAssertEqual(LoomShape.pairForms(count: count).map(ObjectIdentifier.init), forms)
+        }
+    }
+
+    func testRandomPairsMatchADictionaryAndKeepTheFirstSpelling() {
+        var state: UInt64 = 11
+        func random(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int(state >> 33) % limit
+        }
+        let names = ["", "a", "ab", "\u{E9}", "e\u{301}", "z\u{323}\u{301}", "z\u{301}\u{323}", "\u{44F}", "\u{1F600}"] + (0..<90).map { "field\($0)" }
+        for _ in 0..<1_500 {
+            let few = random(3) > 0
+            var pairs = (0..<random(few ? 6 : 90)).map { _ in (names[random(few ? 12 : names.count)], Value.int(random(1_000))) }
+            if random(2) == 0 {
+                var seen: Set<String> = []
+                pairs = pairs.filter { seen.insert($0.0).inserted }
+            }
+            let expected = Dictionary(pairs, uniquingKeysWith: { $1 }).sorted { $0.key < $1.key }
+            let record = LoomRecord(pairs: pairs)
+            XCTAssertEqual(record.keys.map { Array($0.utf8) }, expected.map { Array($0.key.utf8) })
+            XCTAssertEqual(record.values, expected.map(\.value))
+        }
+    }
+
+    func testPairRecordsOnManyThreads() {
+        let kinds = (0..<6).map { kind in (0..<20).reversed().map { ("kind\(kind).field\($0)", Value.int($0)) } }
+        let expected = kinds.map { LoomRecord(Dictionary(uniqueKeysWithValues: $0)) }
+        let lock = NSLock()
+        var wrong = 0
+        DispatchQueue.concurrentPerform(iterations: 8) { thread in
+            let misses = (0..<2_000).filter { LoomRecord(pairs: kinds[($0 + thread) % 6]) != expected[($0 + thread) % 6] }.count
+            lock.lock()
+            wrong += misses
+            lock.unlock()
+        }
+        XCTAssertEqual(wrong, 0)
+    }
+
+    func testShapesOfLargeMapsAreReleased() {
+        for count in [LoomShape.sharedLimit, LoomShape.sharedLimit + 1, 300] {
+            weak var shape: LoomShape?
+            do {
+                let map = LoomRecord(Dictionary(uniqueKeysWithValues: (0..<count).map { ("released\($0)", Value.int($0)) }))
+                shape = map.shape
+                XCTAssertTrue(LoomRecord(map.dictionary).shape === shape)
+            }
+            _ = LoomShape.of(sorted: (0..<count).map { "other\(1_000 + $0)" })
+            XCTAssertEqual(shape == nil, count > LoomShape.sharedLimit)
+        }
+    }
+
+    func testLargeMapsReadInsertAndRemoveLikeADictionary() {
+        for count in [LoomShape.linearLimit, LoomShape.sharedLimit - 1, LoomShape.sharedLimit, LoomShape.sharedLimit + 1, 500] {
+            var map = LoomRecord()
+            var expected: [String: Value] = [:]
+            let names = (0..<count).map { "peer:\($0 * 7919 % 1_009)" } + ["", "\u{E9}", "\u{44F}", "~"]
+            for (index, name) in names.enumerated() {
+                map[name] = .int(index)
+                expected[name] = .int(index)
+            }
+            XCTAssertEqual(map.keys, expected.keys.sorted())
+            XCTAssertEqual(map.dictionary, expected)
+            XCTAssertEqual(map["e\u{301}"], expected["\u{E9}"])
+            for name in ["peer:", "peer:9999", "\u{10FFFF}", "!"] { XCTAssertNil(map[name]) }
+            for name in names.prefix(count / 2) {
+                map[name] = nil
+                expected[name] = nil
+                XCTAssertNil(map[name])
+            }
+            XCTAssertEqual(map.keys, expected.keys.sorted())
+            XCTAssertEqual(map.dictionary, expected)
+        }
+    }
+
+    func testLargeMapsWithSeparateShapesCompareHashAndDiffAsOne() {
+        let count = LoomShape.sharedLimit + 10
+        func map(_ changed: Int = 0) -> LoomRecord { LoomRecord(Dictionary(uniqueKeysWithValues: (0..<count).map { ("id\($0)", Value.int($0 == 5 ? changed : $0)) })) }
+        let first = map()
+        _ = LoomShape.of(sorted: (0..<count).map { "other\(1_000 + $0)" })
+        let second = map()
+        let changed = map(7)
+        XCTAssertFalse(first.shape === second.shape)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(Set([first, second, changed]).count, 2)
+        XCTAssertEqual(LoomRuntime.changedKeys(first, second), [])
+        XCTAssertEqual(LoomRuntime.changedKeys(first, changed), ["id5"])
+        let site = LoomFieldSite.make("id5")
+        XCTAssertEqual([first, changed, second].map(site.read), [0, 7, 0])
+        var fewer = first
+        fewer["id5"] = nil
+        XCTAssertNotEqual(first, fewer)
+        XCTAssertFalse(first.shape.hasSameKeys(as: fewer.shape))
+    }
+
+    func testLargeShapesWithUnorderedKeysStillFindEveryKey() {
+        let keys = (0..<100).map { "key\($0 * 37 % 100)" }
+        let shape = LoomShape.of(sorted: keys)
+        XCTAssertEqual(keys.map(shape.index), Array(keys.indices))
+        XCTAssertNil(shape.index(of: "key100"))
+        XCTAssertEqual(shape.removing(at: 0).index(of: keys[1]), 0)
+    }
+
     func testMutationMovesBetweenShapes() {
         var r = LoomRecord(["b": 1])
         r["a"] = 0

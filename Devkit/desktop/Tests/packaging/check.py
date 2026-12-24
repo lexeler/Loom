@@ -1,4 +1,5 @@
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -6,6 +7,8 @@ import tempfile
 from pathlib import Path
 
 LIBRARY = "libloom_gpui.dylib" if sys.platform == "darwin" else "libloom_gpui.so"
+TWICE = (sys.platform, platform.machine()) == ("linux", "x86_64")
+WEBKIT = sys.platform == "linux" and shutil.which("pkg-config") is not None and subprocess.run(["pkg-config", "--atleast-version=2.40", "webkit2gtk-4.1"]).returncode == 0
 
 
 def check(root: Path, env: dict[str, str], release: Path) -> None:
@@ -15,8 +18,17 @@ def check(root: Path, env: dict[str, str], release: Path) -> None:
     env["EXPECTED_LIBRARY"] = str(release)
     subprocess.run(["bash", desktop / "package.sh"], env=env, check=True)
     packaged = desktop / "dist" / "LoomDesktop" / LIBRARY
-    if packaged.read_bytes() != (release / LIBRARY).read_bytes():
+    library = packaged.read_bytes()
+    if library != (release / LIBRARY).read_bytes() or b"with-avx2" in library:
         raise AssertionError(packaged)
+    copies = packaged.with_name("glibc-hwcaps")
+    if not TWICE or env.get("LOOM_HOST_AVX2") == "0":
+        if copies.exists():
+            raise AssertionError(copies)
+    elif b"with-avx2" not in (copies / "x86-64-v3" / LIBRARY).read_bytes():
+        raise AssertionError(copies)
+    if packaged.with_name("loom-webkit").exists() != WEBKIT:
+        raise AssertionError("loom-webkit")
 
 
 def main() -> None:
@@ -30,28 +42,38 @@ def main() -> None:
             "CARGO_BUILD_TARGET",
             "CARGO_BUILD_TARGET_DIR",
             "CARGO_TARGET_DIR",
+            "LOOM_HOST_AVX2",
             "LOOM_HOST_LIBRARY",
+            "RUSTFLAGS",
         ):
             env.pop(key, None)
         env["CARGO_HOME"] = str(root / "cargo-home")
         env["CDPATH"] = "."
-        for folder in ("desktop/demo", "desktop/fixtures", "gpui/src", "gpui/fonts"):
+        for folder in ("desktop/demo", "desktop/fixtures", "gpui/src", "gpui/fonts", "webkit/src"):
             (root / folder).mkdir(parents=True)
         for name in ("package.sh", "package-library.py"):
             shutil.copy(Path(__file__).resolve().parents[2] / name, root / "desktop")
         (root / "desktop/README.md").touch()
         (root / "gpui/fonts/license.txt").touch()
-        (root / "gpui/src/lib.rs").touch()
+        (root / "gpui/src/lib.rs").write_text(
+            '#[used]\nstatic BUILT: [u8; 9] = if cfg!(target_feature = "avx2") '
+            '{ *b"with-avx2" } else { *b"for-every" };\n'
+        )
         (root / "gpui/Cargo.toml").write_text(
             '[package]\nname = "loom-gpui"\nversion = "0.1.0"\nedition = "2024"\n'
             "[features]\ncapture = []\ndesktop = []\n"
         )
-        subprocess.run(
-            ["cargo", "generate-lockfile", "--offline"],
-            cwd=root / "gpui",
-            env=env,
-            check=True,
+        (root / "webkit/src/main.rs").write_text("fn main() {}\n")
+        (root / "webkit/Cargo.toml").write_text(
+            '[package]\nname = "loom-webkit"\nversion = "0.1.0"\nedition = "2024"\n'
         )
+        for crate in ("gpui", "webkit"):
+            subprocess.run(
+                ["cargo", "generate-lockfile", "--offline"],
+                cwd=root / crate,
+                env=env,
+                check=True,
+            )
         swift = root / "swift"
         swift.write_text(
             "#!/bin/sh\nset -eu\n"
@@ -62,6 +84,7 @@ def main() -> None:
         gpui = root / "gpui"
         default = gpui / "target/release"
         check(root, env, default)
+        check(root, env | {"LOOM_HOST_AVX2": "0"}, default)
         (default / LIBRARY).write_bytes(b"stale")
         for target in (str(root / "external target"), "relative target"):
             check(root, env | {"CARGO_TARGET_DIR": target}, gpui / target / "release")

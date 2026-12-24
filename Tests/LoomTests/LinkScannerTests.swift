@@ -90,6 +90,81 @@ final class LinkScannerTests: XCTestCase {
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
     }
 
+    private var sentenceMarks: [String] {
+        ["\u{061F}", "\u{060C}", "\u{061B}", "\u{06D4}", "\u{0964}", "\u{0965}",
+         "\u{1362}", "\u{1363}", "\u{17D4}", "\u{05C3}", "\u{104B}", "\u{0F0D}"]
+    }
+
+    func testSentenceMarksAtTheEndOfLinksStayOutside() {
+        let links = ["https://example.com/page", "https://example.com", "example.com/page"]
+        let prefix = "👍🏽 ("
+        for mark in sentenceMarks {
+            for link in links {
+                let plain = link + mark
+                XCTAssertEqual(scanned(plain), [link], plain)
+                let suffix = mark + mark + "!)."
+                let text = prefix + link + suffix
+                let range = NSRange(location: prefix.utf16.count, length: link.utf16.count)
+                XCTAssertEqual(LoomLinkScanner.ranges(in: Array(text.utf16)), [range], text)
+                #if !canImport(ObjectiveC)
+                XCTAssertEqual(detectedTextLinks(in: text).map(\.range), [range], text)
+                let runs = textLinkRuns(in: text)
+                XCTAssertEqual(runs.map(\.linked), [false, true, false], text)
+                XCTAssertEqual(runs.map(\.text), [prefix, link, suffix], text)
+                #endif
+            }
+            XCTAssertEqual(scanned("example.com" + mark), ["example.com"], mark)
+            XCTAssertEqual(scanned("person@example.com" + mark), ["person@example.com"], mark)
+        }
+    }
+
+    func testSentenceMarksAloneDoNotBecomeSchemeOnlyLinks() {
+        let schemes = ["http://", "https://", "FTP://", "tg://"]
+        for scheme in schemes {
+            for mark in sentenceMarks {
+                for suffix in [mark, mark + mark + "!."] {
+                    let text = scheme + suffix
+                    XCTAssertEqual(scanned(text), [], text)
+                    #if !canImport(ObjectiveC)
+                    XCTAssertEqual(detected(text), [], text)
+                    XCTAssertEqual(textLinkRuns(in: text).map(\.linked), [false], text)
+                    #endif
+                }
+            }
+        }
+        XCTAssertEqual(scanned("https://["), [])
+        XCTAssertEqual(scanned("https://[::1]/path"), ["https://[::1]/path"])
+        XCTAssertEqual(scanned("https://例え.jp"), ["https://例え.jp"])
+        XCTAssertEqual(scanned("https://localhost"), ["https://localhost"])
+        XCTAssertEqual(scanned("https://؟ https://example.com"), ["https://example.com"])
+        #if !canImport(ObjectiveC)
+        XCTAssertEqual(detected("https://؟ https://example.com"), ["https://example.com"])
+        #endif
+    }
+
+    func testSentenceMarksInsideLinkPathsAndQueriesStayInTheLink() {
+        for mark in sentenceMarks {
+            let links = [
+                "https://example.com/a\(mark)b",
+                "example.com/a\(mark)b",
+                "https://example.com/page?q=a\(mark)b#c",
+                "mailto:person@example.com?subject=a\(mark)b",
+            ]
+            assertLinksKeepTheirRanges(links)
+        }
+    }
+
+    func testSentenceMarksDoNotChangeTONConnectCoverage() {
+        for mark in sentenceMarks {
+            let link = "tc://?domain=Alice.ton" + mark
+            let units = Array(link.utf16)
+            XCTAssertTrue(LoomLinkScanner.hasCompleteLinkTail(units, in: 0..<units.count), link)
+            #if !canImport(ObjectiveC)
+            XCTAssertEqual(detected(link), [link], link)
+            #endif
+        }
+    }
+
     func testMixedCaseTONLinksKeepTheirSpellingAndRanges() {
         let links = ["MyWallet.ToN", "TG://?id=AbC", "tC://?domain=Alice"]
         let text = "🌍 " + links.joined(separator: ", ") + "."

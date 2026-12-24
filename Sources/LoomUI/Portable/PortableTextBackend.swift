@@ -223,14 +223,14 @@ extension LoomCoreTextBackend.Label {
             fields[.font] = font
             fields[LoomCoreTextBackend.colorKey] = inkFromContext ? nil : color ?? fallback
             fields[.init("LoomSpanIdentity")] = identity
-            fields[LoomCoreTextBackend.alignmentKey] = alignment
+            fields[LoomCoreTextBackend.alignmentKey] = alignment?.rawValue
             fields[.underlineStyle] = underline ? 1 : underlineStyle
             fields[.strikethroughStyle] = strikethrough ? 1 : strikeStyle
             fields[.backgroundColor] = background
             fields[.baselineOffset] = baseline
             fields[.link] = linkValue ?? link
             fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
-            fields[.kern] = kern
+            fields[.kern] = kern.map(Double.init)
             return fields
         }
     }

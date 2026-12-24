@@ -178,4 +178,48 @@ final class LayerHelpersTests: XCTestCase {
         XCTAssertEqual(content.frame.width, expectedWidth, accuracy: 1e-6)
         XCTAssertEqual(content.frame.height, expectedHeight, accuracy: 1e-6)
     }
+
+    func testCellMovesReuseTheTemplateWithoutChangingAnInstalledAnimation() throws {
+        let layer = LoomLayer()
+        let curve = LoomCurve(kind: .timing("easeOut"), duration: 0.25, delay: 0)
+        let first = NSValue(point: CGPoint(x: 1, y: 2))
+        let next = NSValue(point: CGPoint(x: 3, y: 4))
+        let move = try XCTUnwrap(
+            LoomSharedMove.position.animation(from: first, curve: curve) as? CABasicAnimation)
+        layer.add(move, forKey: "position")
+        XCTAssertTrue(LoomSharedMove.position.animation(from: next, curve: curve) === move)
+        XCTAssertEqual(move.fromValue as? NSValue, next)
+        XCTAssertEqual(
+            (layer.animation(forKey: "position") as? CABasicAnimation)?.fromValue as? NSValue, first
+        )
+        let spring = LoomCurve.spring(response: 0.4, bounce: 0.2)
+        XCTAssertTrue(
+            LoomSharedMove.position.animation(from: next, curve: spring) is CASpringAnimation)
+        var delayed = curve
+        delayed.delay = 0.1
+        let group = LoomSharedMove.position.animation(from: first, curve: delayed)
+        XCTAssertTrue(group is CAAnimationGroup)
+        XCTAssertFalse(group === LoomSharedMove.position.animation(from: next, curve: delayed))
+    }
+
+    func testPaintedCellRestoresTheSnapshotWithoutImplicitActions() {
+        let source = LoomLayer()
+        source.position = CGPoint(x: 13, y: -5)
+        source.bounds = CGRect(x: 3, y: 4, width: 32, height: 11)
+        let cell = LoomPaintedCell(source)
+        source.bounds = .zero
+        source.position = .zero
+        let target = LoomLayer()
+        target.animating = true
+        target.curve = .spring(response: 0.4, bounce: 0)
+        LoomLayerTransaction.begin()
+        defer { LoomLayerTransaction.commit() }
+        LoomLayerTransaction.actionsDisabled = false
+        cell.place(target, radius: 8)
+        XCTAssertEqual(target.bounds, CGRect(x: 3, y: 4, width: 32, height: 11))
+        XCTAssertEqual(target.position, CGPoint(x: 13, y: -5))
+        XCTAssertEqual(target.cornerRadius, 5.5)
+        XCTAssertTrue(target.animationKeys()?.isEmpty ?? true)
+        XCTAssertFalse(LoomLayerTransaction.actionsDisabled)
+    }
 }

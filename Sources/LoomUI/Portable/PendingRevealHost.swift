@@ -53,3 +53,24 @@ extension LoomPendingRevealHost {
         }
     }
 }
+
+extension LoomView {
+    public func revealWhenReady(id: String, flash: Bool = true) {
+        pendingReveal = LoomPendingReveal(id: id, mode: .centered(flash: flash))
+        schedulePendingReveal()
+    }
+
+    public func revealMinimalWhenReady(id: String, edge: String, previous: String? = nil) {
+        revealMinimalWhenReady(id: id, edge: edge, previous: previous, placementCompletion: nil)
+    }
+
+    public func revealMinimalWhenReady(id: String, edge: String, previous: String? = nil, placementCompletion: (() -> Void)?) {
+        cancelPendingMinimalReveal()
+        guard let edge = LoomRevealEdge(rawValue: edge) else {
+            placementCompletion?()
+            return
+        }
+        pendingReveal = LoomPendingReveal(id: id, mode: .minimal(edge: edge, previous: previous), placementCompletion: placementCompletion)
+        schedulePendingReveal()
+    }
+}

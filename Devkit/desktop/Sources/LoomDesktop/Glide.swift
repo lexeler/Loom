@@ -81,8 +81,10 @@ extension Screen {
         announce(.wheel(dx: dx, dy: dy, precise: true, momentum: true), at: p)
         let moves = moveGlide(p, dx: dx, dy: dy)
         if moves {
+            let started = glideOwner?.time == nil
             glideOwner?.last = p
             glideOwner?.time = clock.now
+            if started, let e = glideOwner?.element { glideStarted(e) }
         } else {
             glideOwner = nil
         }

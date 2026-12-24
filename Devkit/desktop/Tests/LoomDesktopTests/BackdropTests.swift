@@ -57,23 +57,16 @@ final class BackdropTests: XCTestCase {
 
     func testWhatIsBehindShowsThroughAndIsBlurred() throws {
         let bare = try shot(".hidden(true)")
-        var looks = ["blur: 6", "material: \"window\"", "material: \"ultraDark\"", "material: \"light\"", "material: \"menu\""]
-        if loom_glass_supported() { looks.append("material: \"variableBlur\", blur: 6, edgeSize: 30") }
-        for look in looks {
+        for look in ["blur: 6", "material: \"window\"", "material: \"ultraDark\"", "material: \"light\"", "material: \"menu\"", "material: \"variableBlur\", blur: 6, edgeSize: 30"] {
             let drawn = try shot(".backdrop(\(look))")
             XCTAssertNotEqual(drawn, bare, look)
             XCTAssertNotEqual(drawn, try shot(".backdrop(\(look))", under: "Rect().fill(\"#00ff00\").frame(width: 40, height: 40)"), look)
         }
         let top = try shot(".backdrop(material: \"variableBlur\", blur: 6, fade: \"top\", edgeSize: 40)")
         let bottom = try shot(".backdrop(material: \"variableBlur\", blur: 6, fade: \"bottom\", edgeSize: 40)")
-        if loom_glass_supported() {
-            XCTAssertNotEqual(top, bottom)
-            XCTAssertNotEqual(top, bare)
-            XCTAssertNotEqual(bottom, bare)
-        } else {
-            XCTAssertEqual(top, bare)
-            XCTAssertEqual(bottom, bare)
-        }
+        XCTAssertNotEqual(top, bottom)
+        XCTAssertNotEqual(top, bare)
+        XCTAssertNotEqual(bottom, bare)
         XCTAssertNotEqual(try shot(".backdrop(blur: 6)"), try shot(".backdrop(blur: 6).cornerRadius(30)"))
         XCTAssertNotEqual(try shot(".backdrop(blur: 6)"), try shot(".backdrop(blur: 6).opacity(0.5)"))
     }

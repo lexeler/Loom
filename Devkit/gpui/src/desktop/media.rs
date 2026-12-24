@@ -1,18 +1,20 @@
-use super::{panes, stage::{self, corners, rect}};
+use super::{blur::reduce_to, panes, stage::{self, corners, rect}, window};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
-use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_starts, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_refusal, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
+    io::Write,
+    ops::Range,
     sync::{
         Arc, Condvar, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 mod enlarged;
@@ -24,6 +26,8 @@ mod soft;
 mod still;
 mod symbol;
 pub use hosted::{MAX_SIDE, loom_image_push};
+#[cfg(target_os = "linux")]
+pub use hosted::{MAX_PAGE_SIDE, show_page};
 #[cfg(test)]
 pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
 pub use pixels::{Cache as PixelCache, swap};
@@ -32,6 +36,10 @@ use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
 const TICK: f64 = 1. / 60.;
+const SOFT: f32 = 1.02;
+const BLURRED: f32 = 1.1;
+const GROWING: Range<f32> = 1.005..1.5;
+const RETRY_FILE: Duration = Duration::from_secs(2);
 
 struct Pixmap {
     width: u32,
@@ -133,6 +141,7 @@ struct Request {
     ticket: u64,
 }
 
+type FileStamp = Option<(SystemTime, u64)>;
 type PendingLottie = Arc<Mutex<Option<Vec<u8>>>>;
 
 enum OpenInput {
@@ -141,20 +150,32 @@ enum OpenInput {
 }
 
 impl OpenInput {
-    fn open(self) -> Option<u64> {
-        match self {
-            Self::Path(path) => Some(loom_media_open_path(path.as_bytes().into())),
+    fn open(self) -> Option<(u64, FileStamp)> {
+        let (name, handle, stamp) = match self {
+            Self::Path(path) => {
+                let stamp = file_stamp(&path);
+                let handle = loom_media_open_path(path.as_bytes().into());
+                (path, handle, stamp)
+            }
             Self::Lottie(pending) => {
                 let json = pending.lock().ok()?.take()?;
-                Some(loom_media_open_lottie_json(&json))
+                ("a Lottie animation".into(), loom_media_open_lottie_json(&json), None)
             }
+        };
+        if handle == 0
+            && let Some(reason) = loom_media_refusal()
+        {
+            let _ = writeln!(std::io::stderr(), "Loom media: {name:?} is not shown: {reason}");
         }
+        Some((handle, stamp))
     }
 }
 
 enum Job {
     Open(Request, OpenInput),
     Frame(Request, u64, i64, u32, bool),
+    Larger(Request, String, FileStamp, (u32, u32), u32, bool),
+    Fit(Request, Weak<RenderImage>, (u32, u32), u32),
     Reduce(Request, Weak<RenderImage>, (u32, u32)),
 }
 
@@ -165,8 +186,10 @@ impl Job {
 }
 
 enum Done {
-    Opened(Request, u64),
+    Opened(Request, u64, FileStamp),
     Frame(Request, i64, Option<Decoded>),
+    Larger(Request, u32, Option<Decoded>),
+    Fitted(Request, Option<Decoded>),
     Reduced(Request, Weak<RenderImage>, Option<Pixmap>),
 }
 
@@ -209,13 +232,16 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
         let mut done = match job {
             Job::Open(request, input) => {
                 if request.generation == GENERATION.load(Ordering::Acquire) {
-                    input.open().map(|handle| Done::Opened(request, handle))
+                    input.open().map(|(handle, stamp)| Done::Opened(request, handle, stamp))
                 } else {
                     None
                 }
             }
             Job::Frame(request, media, tick, edge, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
                 .then(|| Done::Frame(request, tick, decoded(media, tick as f64 * TICK, edge, softens))),
+            Job::Larger(request, path, stamp, size, side, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Larger(request, side, larger(&path, stamp, size, side, softens))),
+            Job::Fit(request, source, size, side) => Some(Done::Fitted(request, source.upgrade().and_then(|image| fitted(&image, size, side)))),
             Job::Reduce(request, source, size)
                 if request.generation == GENERATION.load(Ordering::Acquire) =>
             {
@@ -231,8 +257,8 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
             if let Some(result) = done.take() {
                 let current = GENERATION.load(Ordering::Acquire);
                 match result {
-                    Done::Opened(request, handle) if request.generation != current => stale_handle = handle,
-                    Done::Frame(request, ..) | Done::Reduced(request, ..) if request.generation != current => {}
+                    Done::Opened(request, handle, _) if request.generation != current => stale_handle = handle,
+                    Done::Frame(request, ..) | Done::Larger(request, ..) | Done::Fitted(request, _) | Done::Reduced(request, ..) if request.generation != current => {}
                     result => state.1.push(result),
                 }
             }
@@ -249,8 +275,29 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
     }
 }
 
+fn file_stamp(path: &str) -> FileStamp {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
+fn larger(path: &str, stamp: FileStamp, (width, height): (u32, u32), side: u32, softens: bool) -> Option<Decoded> {
+    if file_stamp(path) != stamp {
+        return None;
+    }
+    let media = loom_media_open_path(path.as_bytes().into());
+    let is_same = (loom_media_width(media), loom_media_height(media)) == (width, height);
+    let decoded = if is_same { decoded(media, 0., side, softens) } else { None };
+    loom_media_close(media);
+    decoded.filter(|_| file_stamp(path) == stamp)
+}
+
+fn fitted(image: &RenderImage, size: (u32, u32), side: u32) -> Option<Decoded> {
+    let (width, height, bytes) = reduce_to(side, image.as_bytes(0)?.as_chunks::<4>().0, size, true);
+    Some(Decoded { pixels: Pixmap::from_bgra(width, height, bytes)?, reduced: None })
+}
+
 fn frame(media: u64, seconds: f64, edge: u32) -> Option<Pixmap> {
-    let (width, height, bytes) = loom_media_take_still(media).or_else(|| loom_media_take_frame(media, seconds, edge))?;
+    let (width, height, bytes) = loom_media_take_still(media, edge).or_else(|| loom_media_take_frame(media, seconds, edge))?;
     Pixmap::from_rgba(width, height, bytes)
 }
 
@@ -259,8 +306,8 @@ fn submit(job: Job) {
         state.0 += 1;
     }
     let jobs = match &job {
-        Job::Open(..) => &POOL.opens,
-        Job::Frame(request, ..) | Job::Reduce(request, ..) => &POOL.frames[request.id as usize % WORKERS],
+        Job::Open(..) | Job::Larger(..) => &POOL.opens,
+        Job::Frame(request, ..) | Job::Fit(request, ..) | Job::Reduce(request, ..) => &POOL.frames[request.id as usize % WORKERS],
     };
     if jobs.lock().is_ok_and(|jobs| jobs.send(job).is_err()) {
         FAILED.store(true, Ordering::Relaxed);
@@ -294,6 +341,18 @@ struct Media {
     owners: u32,
     path: String,
     failed: bool,
+    stamp_of_file: FileStamp,
+    whole: bool,
+    enlarged: bool,
+    shrunk: bool,
+    retry: Option<Instant>,
+    panes: Vec<u32>,
+    asked: Option<u32>,
+    larger: Option<u32>,
+    drawn: f32,
+    drew: f32,
+    rest: u32,
+    expects: [f32; 2],
     duration: f64,
     frames: u32,
     size: (u32, u32),
@@ -337,7 +396,79 @@ impl Media {
 
     fn bytes(&self) -> usize {
         let reduced = self.reduced.as_ref().map_or(0, |pixels| pixels.bytes().len());
-        crate::budget::pixmap_bytes(self.size.0, self.size.1).saturating_mul(self.frames as usize).saturating_add(reduced)
+        let frames = match &self.pixels {
+            Some(pixels) if self.frames == 1 => pixels.bytes().len(),
+            _ => crate::budget::pixmap_bytes(self.size.0, self.size.1).saturating_mul(self.frames as usize),
+        };
+        frames.saturating_add(reduced)
+    }
+
+    fn can_shrink(&self) -> bool {
+        let is_shown_smaller = (1..self.size.0.max(self.size.1)).contains(&self.rest);
+        let is_seen_elsewhere = self.panes.iter().any(|&pane| pane != panes::current() && panes::is_open(pane));
+        self.whole && self.idle > 0 && !self.softens && self.wanted.is_none() && is_shown_smaller && !is_seen_elsewhere
+    }
+
+    fn fit(&mut self, generation: u64, id: u32) {
+        let Some(pixels) = &self.pixels else { return };
+        let job = Job::Fit(self.request(generation, id), Arc::downgrade(&pixels.image), (pixels.width, pixels.height), self.rest);
+        self.wanted = Some(0);
+        submit(job);
+    }
+
+    fn read_unseen(&mut self, generation: u64, id: u32) {
+        if self.handle == 0 || self.frames != 1 || self.extent.scales || self.pixels.is_some() || self.expects == [0.; 2] || !self.needs(0) {
+            return;
+        }
+        self.wanted = Some(0);
+        self.rest = kept_side(self.size, self.expects);
+        submit(Job::Frame(self.request(generation, id), self.handle, 0, self.rest, self.softens));
+    }
+
+    fn ask(&mut self, side: u32) {
+        self.asked = self.asked.map(|asked| asked.max(side));
+    }
+
+    fn is_smaller(&self) -> bool {
+        self.frames == 1 && !self.extent.scales && self.pixels.as_ref().is_some_and(|pixels| (pixels.width, pixels.height) != self.size)
+    }
+
+    fn read_larger(&mut self, generation: u64, id: u32, side: u32) {
+        let waits = self.wanted.is_some() || self.retry.is_some_and(|time| Instant::now() < time);
+        if self.whole || waits || !self.is_smaller() || self.path.is_empty() {
+            return;
+        }
+        let side = if self.enlarged { u32::MAX } else { side };
+        if side < u32::MAX || self.shrunk {
+            self.rest = side;
+        }
+        self.wanted = Some(0);
+        submit(Job::Larger(self.request(generation, id), self.path.clone(), self.stamp_of_file, self.size, side, self.softens));
+    }
+
+    fn read_blurred(&mut self, generation: u64, id: u32, side: u32) {
+        let Some(pixels) = &self.pixels else { return };
+        let blur = self.drawn / pixels.width as f32;
+        let grows = self.drew > 0. && GROWING.contains(&(self.drawn / self.drew));
+        if !grows {
+            self.read_larger(generation, id, side);
+        } else if blur > BLURRED {
+            self.read_larger(generation, id, u32::MAX);
+        } else {
+            window::loom_host_wake(0.1);
+        }
+    }
+
+    fn hold(&mut self, Decoded { pixels, reduced }: Decoded, still_images: &mut StillImages, retired: &mut Vec<Arc<RenderImage>>) {
+        if self.pixels.as_ref().is_some_and(|held| (held.width, held.height) != (pixels.width, pixels.height)) {
+            self.retire(retired);
+        }
+        self.pixels = Some(if self.frames == 1 { still_images.intern(pixels) } else { pixels });
+        self.reduced = reduced;
+        self.reducing = false;
+        self.stamp = next_stamp();
+        retired.extend(self.prepared.drain().map(|(_, image)| image));
+        self.used.clear();
     }
 
     fn retire(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
@@ -365,6 +496,7 @@ struct Store {
     closed: VecDeque<u32>,
     retired: Vec<Arc<RenderImage>>,
     still_images: StillImages,
+    asked: Vec<u32>,
 }
 
 impl Store {
@@ -453,8 +585,11 @@ impl Draw {
     }
 
     pub fn paint(&self, window: &mut Window) {
-        let whole = (self.radii == Corners::default()).then(|| pixels::enlarged(self, window)).flatten();
-        let (bounds, image, data) = whole.map_or_else(|| (self.bounds, self.image, self.data.clone()), |(place, data)| (place, place, data));
+        let scale = window.scale_factor();
+        let (bounds, image) = (stage::settled(self.bounds, scale), stage::settled(self.image, scale));
+        let draw = Draw { bounds, image, radii: self.radii, opacity: self.opacity, data: self.data.clone() };
+        let whole = (self.radii == Corners::default()).then(|| pixels::enlarged(&draw, window)).flatten();
+        let (bounds, image, data) = whole.map_or_else(|| (bounds, image, draw.data), |(place, data)| (place, place, data));
         let painted = window.with_element_opacity((self.opacity < 1.).then_some(self.opacity), |window| {
             window.paint_image(bounds, image, self.radii, data, 0, false)
         });
@@ -499,11 +634,12 @@ pub fn reset() {
         s.paths.clear();
         s.closed.clear();
         s.retired.clear();
+        s.asked.clear();
         s.still_images = StillImages::default();
     });
     let stale = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
     for result in stale {
-        if let Done::Opened(_, handle) = result
+        if let Done::Opened(_, handle, _) = result
             && handle != 0
         {
             loom_media_close(handle);
@@ -523,7 +659,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
     STORE.with_borrow_mut(|s| {
         for result in done {
             match result {
-                Done::Opened(request, handle) => {
+                Done::Opened(request, handle, stamp) => {
                     if request.generation != s.generation {
                         if handle != 0 {
                             loom_media_close(handle);
@@ -541,12 +677,14 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                         loom_media_close(media.handle);
                     }
                     media.handle = handle;
+                    media.stamp_of_file = stamp;
                     media.stamp = next_stamp();
                     media.failed = handle == 0;
                     media.duration = loom_media_duration(handle);
                     media.frames = loom_media_frame_count(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
                     media.extent.scales = loom_media_scales(handle);
+                    media.idle = 0;
                 }
                 Done::Reduced(request, source, reduced) => {
                     if request.generation == s.generation
@@ -569,17 +707,30 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.wanted = None;
                     media.tick = tick;
                     media.stamp = next_stamp();
-                    if let Some(Decoded { pixels, reduced }) = decoded {
-                        if media.pixels.as_ref().is_some_and(|held| (held.width, held.height) != (pixels.width, pixels.height)) {
-                            media.retire(&mut s.retired);
-                        }
-                        media.pixels = Some(if media.frames == 1 { s.still_images.intern(pixels) } else { pixels });
-                        media.reduced = reduced;
-                        media.reducing = false;
-                        s.retired.extend(media.prepared.drain().map(|(_, image)| image));
-                        media.used.clear();
+                    if let Some(decoded) = decoded {
+                        media.hold(decoded, &mut s.still_images, &mut s.retired);
                     } else {
                         media.failed = media.pixels.is_none();
+                    }
+                }
+                Done::Larger(request, side, decoded) => {
+                    let Some(media) = s.items.get_mut(request.id as usize).filter(|media| request.generation == s.generation && media.ticket == request.ticket) else { continue };
+                    media.wanted = None;
+                    if decoded.is_none() && media.retry.is_none() {
+                        window::loom_host_wake(RETRY_FILE.as_secs_f64());
+                    }
+                    media.retry = decoded.is_none().then(|| Instant::now() + RETRY_FILE);
+                    if let Some(decoded) = decoded {
+                        (media.whole, media.enlarged) = (side == u32::MAX, true);
+                        media.hold(decoded, &mut s.still_images, &mut s.retired);
+                    }
+                }
+                Done::Fitted(request, decoded) => {
+                    let Some(media) = s.items.get_mut(request.id as usize).filter(|media| request.generation == s.generation && media.ticket == request.ticket) else { continue };
+                    media.wanted = None;
+                    if let Some(decoded) = decoded.filter(|_| media.idle > 0 && !media.painted) {
+                        (media.whole, media.shrunk) = (false, true);
+                        media.hold(decoded, &mut s.still_images, &mut s.retired);
                     }
                 }
             }
@@ -589,12 +740,13 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
 }
 
 fn retire_idle(store: &mut Store) {
-    for media in &mut store.items {
+    for (index, media) in store.items.iter_mut().enumerate() {
         if !media.painted && media.pane != panes::current() && panes::is_open(media.pane) {
             continue;
         }
         if media.painted {
             media.idle = 0;
+            media.drew = std::mem::take(&mut media.drawn);
             media.extent.settle();
             store.retired.extend(
                 media
@@ -609,11 +761,24 @@ fn retire_idle(store: &mut Store) {
                     .retired
                     .extend(media.prepared.drain().map(|(_, image)| image));
             }
+            if media.idle > 1 {
+                media.read_unseen(store.generation, index as u32);
+            }
         }
         media.used.clear();
         media.painted = false;
         media.retire_soft(&mut store.retired);
         media.retire_texture();
+    }
+}
+
+fn shrink_unseen(store: &mut Store, budget: usize) {
+    let mut kept: usize = store.items.iter().filter(|media| media.can_shrink()).map(Media::bytes).sum();
+    while kept > budget
+        && let Some((index, media)) = store.items.iter_mut().enumerate().filter(|(_, media)| media.can_shrink()).max_by_key(|(_, media)| media.idle)
+    {
+        kept -= media.bytes();
+        media.fit(store.generation, index as u32);
     }
 }
 
@@ -635,12 +800,37 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
     let mut retired = apply(done);
     STORE.with_borrow_mut(|s| {
         retire_idle(s);
+        shrink_unseen(s, CLOSED_PICTURES_BUDGET);
         retired.extend(std::mem::take(&mut s.retired));
         remove_live_retirements(s, &mut retired);
     });
     retired.extend(pixels::sweep());
     for image in retired {
         cx.drop_image(image, Some(window));
+    }
+}
+
+pub fn read_asked() {
+    STORE.with_borrow_mut(|s| {
+        for index in std::mem::take(&mut s.asked) {
+            let Some(media) = s.items.get_mut(index as usize) else { continue };
+            if let Some(side) = media.asked.take() {
+                media.rest = side;
+                submit(Job::Frame(media.request(s.generation, index), media.handle, 0, side, media.softens));
+            }
+            if let Some(side) = media.larger.take() {
+                media.read_blurred(s.generation, index, side);
+            }
+        }
+    });
+}
+
+fn kept_side((width, height): (u32, u32), shown: [f32; 2]) -> u32 {
+    let times = (width as f32 / shown[0]).min(height as f32 / shown[1]) * 1.001;
+    if times >= 2. && times.is_finite() && crate::budget::pixmap_bytes(width, height) > crate::budget::WHOLE_PICTURE_BYTES {
+        width.max(height).div_ceil(times as u32)
+    } else {
+        u32::MAX
     }
 }
 
@@ -760,8 +950,8 @@ pub fn loom_image_frame_count(id: u32) -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_image_frame_start(id: u32, index: u32) -> f64 {
-    read(id, |m| loom_media_frame_start(m.handle, index))
+pub fn loom_image_frame_starts(id: u32, mut seconds: c_slice::Mut<'_, f64>) -> bool {
+    read(id, |m| loom_media_frame_starts(m.handle, &mut seconds))
 }
 
 fn playback_tick(time: f64, duration: f64) -> i64 {
@@ -796,19 +986,38 @@ pub fn loom_image_paint(
     d: f32,
     tint: u32,
     opacity: f32,
+    grows: f32,
 ) -> bool {
+    let shown = [iw, ih].map(|side| side * stage::scale());
     let data = STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
         if media.handle == 0 && media.pixels.is_none() {
+            media.expects = [0, 1].map(|axis| media.expects[axis].max(shown[axis] * grows));
             return None;
         }
         media.show(iw, ih, stage::scale());
         let tick = playback_tick(time, media.duration);
         if media.needs(tick) {
-            s.ask(index, tick);
+            if media.frames == 1 && !media.extent.scales {
+                media.wanted = Some(tick);
+                media.asked = Some(0);
+                s.asked.push(index);
+            } else {
+                s.ask(index, tick);
+            }
         }
         let media = &mut s.items[index as usize];
+        let side = kept_side(media.size, shown.map(|side| side * grows));
+        media.ask(side);
+        media.drawn = media.drawn.max(shown[0]);
+        if media.is_smaller() && media.pixels.as_ref().is_some_and(|pixels| shown[0] > SOFT * pixels.width as f32 || shown[1] > SOFT * pixels.height as f32) {
+            media.larger = Some(media.larger.map_or(side, |larger| larger.max(side)));
+            s.asked.push(index);
+        }
+        if !media.panes.contains(&panes::current()) {
+            media.panes.push(panes::current());
+        }
         media.painted = true;
         media.pane = panes::current();
         media.idle = 0;
@@ -878,6 +1087,7 @@ pub mod tests {
             .map(|mut s| std::mem::take(&mut s.1))
             .unwrap_or_default();
         let _ = apply(done);
+        read_asked();
     }
 
     pub fn wait_until(mut ready: impl FnMut() -> bool) {
@@ -917,10 +1127,10 @@ pub mod tests {
         STORE.with_borrow_mut(|s| {
             s.items.push(Media::default());
         });
-        apply(vec![Done::Opened(Request { generation, id: 0, ticket: 0 }, active)]);
+        apply(vec![Done::Opened(Request { generation, id: 0, ticket: 0 }, active, None)]);
         assert_eq!(loom_image_width(1), loom_media_width(active));
         if let Ok(mut done) = POOL.done.lock() {
-            done.1.push(Done::Opened(Request { generation, id: 1, ticket: 0 }, queued));
+            done.1.push(Done::Opened(Request { generation, id: 1, ticket: 0 }, queued, None));
         }
         reset();
         assert_eq!(count(), 0);
@@ -944,8 +1154,8 @@ pub mod tests {
             s.items.push(media);
         });
         apply(vec![
-            Done::Opened(Request { generation: new_generation, id: 0, ticket: 0 }, current_handle),
-            Done::Opened(Request { generation: old_generation, id: 0, ticket: 0 }, stale_handle),
+            Done::Opened(Request { generation: new_generation, id: 0, ticket: 0 }, current_handle, None),
+            Done::Opened(Request { generation: old_generation, id: 0, ticket: 0 }, stale_handle, None),
             Done::Frame(
                 Request { generation: old_generation, id: 0, ticket: 0 },
                 99,
@@ -984,8 +1194,8 @@ pub mod tests {
         assert!(!loom_image_lottie_exists(stale));
         loom_image_close_lottie(stale);
         apply(vec![
-            Done::Opened(Request { generation, id: 0, ticket: 2 }, current_handle),
-            Done::Opened(Request { generation, id: 0, ticket: 1 }, stale_handle),
+            Done::Opened(Request { generation, id: 0, ticket: 2 }, current_handle, None),
+            Done::Opened(Request { generation, id: 0, ticket: 1 }, stale_handle, None),
             Done::Frame(
                 Request { generation, id: 0, ticket: 1 },
                 99,
@@ -1063,7 +1273,7 @@ pub mod tests {
         let (reopened, pending) = queued(2);
         assert_eq!(closed.id, reopened.id);
         assert!(cancelled.open().is_none());
-        assert_eq!(pending.open(), Some(0));
+        assert_eq!(pending.open(), Some((0, None)));
 
         let (_, cancelled_by_reset) = queued(3);
         reset();
@@ -1164,9 +1374,14 @@ pub mod tests {
         let id = open_path(&fixture("sample.gif"));
         wait_until(|| loom_image_state(id) == 1);
         assert_eq!(loom_image_frame_count(id), 4);
+        let mut starts = vec![-1.; 4];
+        assert!(loom_image_frame_starts(id, starts.as_mut_slice().into()));
+        assert_eq!(starts, [0., 0.1, 0.3, 0.6]);
+        assert!(!loom_image_frame_starts(id, starts[1..].as_mut().into()));
+        assert!(!loom_image_frame_starts(id + 1, starts.as_mut_slice().into()));
         let handle = read(id, |media| media.handle);
         for (time, expected_tick) in [(0.3, 18), (2.299999, 17), (2.3, 18), (3., 0)] {
-            loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1.);
+            loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1., 1.);
             wait_until(|| read(id, |media| media.wanted.is_none()));
             let expected = frame(handle, loom_media::loom_media_clock(handle, time, true), u32::MAX).unwrap();
             let actual = read(id, |media| {
@@ -1208,7 +1423,7 @@ pub mod tests {
     }
 
     fn paint_at(id: u32, time: f64) -> bool {
-        loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1.)
+        loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1., 1.)
     }
 
     fn handle_of(id: u32) -> u64 {
@@ -1304,7 +1519,7 @@ pub mod tests {
         assert_eq!(again, id);
         wait_until(|| loom_image_state(again) == 1 && POOL.done.lock().unwrap().0 == 0);
         let (current, late) = (handle_of(again), open_sample());
-        apply(vec![Done::Opened(closed, late), Done::Frame(closed, 0, decoded())]);
+        apply(vec![Done::Opened(closed, late, None), Done::Frame(closed, 0, decoded())]);
         assert_eq!((handle_of(again), loom_media_width(late), cpu_bytes()), (current, 0, 0));
         reset();
     }
@@ -1425,6 +1640,366 @@ pub mod tests {
         assert_eq!(retired.iter().filter(|image| Arc::ptr_eq(image, &shared)).count(), 1);
     }
 
+    pub struct Photo(std::path::PathBuf);
+
+    impl Photo {
+        pub fn new(name: &str, width: u32, height: u32) -> Self {
+            let photo = Self(std::env::temp_dir().join(format!("loom-{name}-{}.png", std::process::id())));
+            photo.write(width, height);
+            photo
+        }
+
+        fn write(&self, width: u32, height: u32) {
+            image::RgbImage::from_fn(width, height, |x, y| image::Rgb([(x / 4) as u8, (y / 4) as u8, 90])).save(&self.0).unwrap();
+        }
+
+        pub fn open(&self) -> u32 {
+            open_path(&self.0.to_string_lossy())
+        }
+    }
+
+    impl Drop for Photo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    pub fn paint_scaled(id: u32, width: f32, scale: f32) -> bool {
+        stage::begin(rect(0., 0., 900., 700.), scale);
+        loom_image_paint(id, 0., 0., 0., width, width * 0.75, 0., 0., width, width * 0.75, 0., 0., 0., 0., 0, 1., 1.)
+    }
+
+    pub fn leave() {
+        STORE.with_borrow_mut(|s| {
+            retire_idle(s);
+            retire_idle(s);
+            shrink_unseen(s, 0);
+        });
+    }
+
+    fn paint_wide(id: u32, width: f32, grows: f32) -> bool {
+        stage::begin(rect(0., 0., 900., 700.), 2.);
+        loom_image_paint(id, 0., 0., 0., width, width * 0.75, 0., 0., width, width * 0.75, 0., 0., 0., 0., 0, 1., grows)
+    }
+
+    pub fn kept(id: u32) -> Option<(u32, u32)> {
+        STORE.with_borrow(|s| s.items[id as usize - 1].pixels.as_ref().map(|pixels| (pixels.width, pixels.height)))
+    }
+
+    pub fn is_reading(id: u32) -> bool {
+        read_asked();
+        STORE.with_borrow(|s| s.items[id as usize - 1].wanted.is_some())
+    }
+
+    #[test]
+    fn a_photo_is_kept_at_the_size_it_is_shown_at_until_more_of_it_is_needed() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("shown", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 100., 1.));
+        assert_eq!((kept(id), loom_image_width(id), loom_image_height(id)), (Some((200, 150)), 800, 600));
+        let shades = STORE.with_borrow(|s| s.items[0].pixels.as_ref().unwrap().bytes().as_chunks::<4>().0.to_vec());
+        for (index, pixel) in shades.iter().enumerate() {
+            assert_eq!(*pixel, [90, (index / 200) as u8, (index % 200) as u8, 255]);
+        }
+        assert!(paint_wide(id, 101., 1.) && !is_reading(id));
+        assert!(paint_wide(id, 300., 1.) && is_reading(id));
+        assert_eq!(kept(id), Some((200, 150)));
+        wait_until(|| !is_reading(id));
+        assert_eq!(kept(id), Some((800, 600)));
+        assert!(paint_wide(id, 100., 1.) && !is_reading(id));
+        assert_eq!(kept(id), Some((800, 600)));
+        reset();
+    }
+
+    #[test]
+    fn a_photo_that_grows_in_is_kept_at_the_size_it_grows_to() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("grows", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 0.7, 100. / 0.7));
+        assert_eq!(kept(id), Some((200, 150)));
+        assert!(paint_wide(id, 100., 1.) && !is_reading(id));
+        reset();
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 0., f32::INFINITY));
+        assert_eq!(kept(id), Some((800, 600)));
+        reset();
+    }
+
+    #[test]
+    fn photos_that_were_looked_at_closely_shrink_again_when_too_many_are_out_of_sight() {
+        let _guard = exclusive();
+        reset();
+        let photos = ["first", "second", "third"].map(|name| Photo::new(name, 800, 600));
+        let ids = photos.each_ref().map(Photo::open);
+        let one = crate::budget::pixmap_bytes(800, 600);
+        let pass = |budget| STORE.with_borrow_mut(|s| { retire_idle(s); shrink_unseen(s, budget) });
+        wait_until(|| ids.map(|id| paint_wide(id, 100., 1.)) == [true; 3]);
+        let small = STORE.with_borrow(|s| s.items[0].pixels.as_ref().unwrap().bytes().to_vec());
+        for id in ids {
+            assert!(paint_wide(id, 400., 1.));
+            wait_until(|| kept(id) == Some((800, 600)));
+            pass(one * 3);
+            pass(one * 3);
+        }
+        wait_until(|| !ids.into_iter().any(is_reading));
+        assert_eq!(ids.map(kept), [Some((800, 600)); 3]);
+        assert!(paint_wide(ids[2], 100., 1.));
+        pass(one);
+        pass(one);
+        wait_until(|| !ids.into_iter().any(is_reading));
+        assert_eq!(ids.map(kept), [Some((200, 150)), Some((200, 150)), Some((800, 600))]);
+        assert!(STORE.with_borrow(|s| s.items[0].pixels.as_ref().unwrap().bytes() == small));
+        assert!(paint_wide(ids[0], 400., 1.) && is_reading(ids[0]));
+        wait_until(|| kept(ids[0]) == Some((800, 600)));
+        reset();
+    }
+
+    #[test]
+    fn a_photo_that_was_only_shown_large_stays_whole_out_of_sight() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("only-large", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 400., 1.));
+        for _ in 0..4 {
+            STORE.with_borrow_mut(|s| { retire_idle(s); shrink_unseen(s, 0) });
+        }
+        assert!(!is_reading(id));
+        assert_eq!(kept(id), Some((800, 600)));
+        reset();
+    }
+
+    #[test]
+    fn a_shrunk_photo_is_read_whole_before_it_is_blurred_for_good() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("later-blurred", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 60., 1.));
+        assert_eq!(kept(id), Some((134, 100)));
+        let blurred = |id| soft::loom_image_blur(id, 0., 0., 0., 60., 45., 0., 0., 60., 45., 0., 0., 60., 45., 0., 0., 0., 0., 4., 0, 1.);
+        assert!(blurred(id) && is_reading(id));
+        wait_until(|| kept(id) == Some((800, 600)));
+        assert!(STORE.with_borrow(|s| s.items[0].reduced.is_some() && s.items[0].soft.is_empty()));
+        assert!(blurred(id));
+        reset();
+    }
+
+    #[test]
+    fn a_photo_shown_twice_is_kept_at_the_larger_of_the_two_sizes() {
+        let _guard = exclusive();
+        for widths in [[60., 200.], [200., 60.]] {
+            reset();
+            let photo = Photo::new("twice", 800, 600);
+            let id = photo.open();
+            wait_until(|| widths.map(|width| paint_wide(id, width, 1.)) == [true; 2]);
+            assert_eq!(kept(id), Some((400, 300)));
+        }
+        reset();
+        let photo = Photo::new("blurred", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 60., 1.) & soft::loom_image_blur(id, 0., 0., 0., 60., 45., 0., 0., 60., 45., 0., 0., 60., 45., 0., 0., 0., 0., 4., 0, 1.));
+        assert_eq!(kept(id), Some((800, 600)));
+        reset();
+    }
+
+    #[test]
+    fn a_photo_is_read_larger_when_its_window_moves_to_a_finer_display() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("finer", 800, 600);
+        let id = photo.open();
+        let paint = |scale| {
+            stage::begin(rect(0., 0., 900., 700.), scale);
+            loom_image_paint(id, 0., 0., 0., 200., 150., 0., 0., 200., 150., 0., 0., 0., 0., 0, 1., 1.)
+        };
+        wait_until(|| paint(1.));
+        assert_eq!(kept(id), Some((200, 150)));
+        assert!(paint(2.) && is_reading(id));
+        wait_until(|| !is_reading(id));
+        assert_eq!(kept(id), Some((400, 300)));
+        reset();
+    }
+
+    #[test]
+    fn a_photo_that_left_the_screen_while_it_opened_is_kept_small_too() {
+        let _guard = exclusive();
+        reset();
+        let photos = ["left", "stayed", "blurred", "never-drawn"].map(|name| Photo::new(name, 800, 600));
+        let [left, stayed, blurred, never_drawn] = photos.each_ref().map(Photo::open);
+        assert!(!paint_wide(left, 100., 1.) && !paint_wide(stayed, 100., 1.));
+        assert!(!soft::loom_image_blur(blurred, 0., 0., 0., 60., 45., 0., 0., 60., 45., 0., 0., 60., 45., 0., 0., 0., 0., 4., 0, 1.));
+        wait_until(|| [left, stayed, blurred, never_drawn].iter().all(|id| loom_image_state(*id) == 1));
+        STORE.with_borrow_mut(retire_idle);
+        assert!(![left, stayed, blurred, never_drawn].into_iter().any(is_reading));
+        paint_wide(stayed, 200., 1.);
+        read_asked();
+        STORE.with_borrow_mut(retire_idle);
+        wait_until(|| ![left, stayed, blurred, never_drawn].into_iter().any(is_reading));
+        assert_eq!([left, stayed, blurred, never_drawn].map(kept), [Some((200, 150)), Some((400, 300)), Some((800, 600)), None]);
+        assert!(paint_wide(left, 100., 1.) && !is_reading(left));
+        assert!(paint_wide(left, 400., 1.) && is_reading(left));
+        wait_until(|| kept(left) == Some((800, 600)));
+        wait_until(|| paint_wide(never_drawn, 100., 1.));
+        assert_eq!(kept(never_drawn), Some((200, 150)));
+        reset();
+    }
+
+    #[test]
+    fn small_and_barely_shrunk_pictures_are_kept_whole() {
+        let _guard = exclusive();
+        reset();
+        let (icon, photo) = (Photo::new("icon", 240, 180), Photo::new("barely", 800, 600));
+        let ids = [icon.open(), photo.open()];
+        wait_until(|| paint_wide(ids[0], 20., 1.) & paint_wide(ids[1], 201., 1.));
+        assert_eq!(ids.map(kept), [Some((240, 180)), Some((800, 600))]);
+        reset();
+    }
+
+    #[test]
+    fn the_pixels_of_a_shrunk_photo_are_read_whole() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("read", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 100., 1.));
+        let mut pixels = vec![0; 800 * 600 * 4];
+        assert!(!loom_image_read(id, pixels.as_mut_slice().into()));
+        wait_until(|| loom_image_read(id, pixels.as_mut_slice().into()));
+        assert_eq!(pixels[(599 * 800 + 799) * 4..], [90, 149, 199, 255]);
+        reset();
+    }
+
+    #[test]
+    fn a_photo_whose_file_is_gone_or_replaced_keeps_its_copy_and_is_read_when_the_file_returns() {
+        let _guard = exclusive();
+        reset();
+        let photos = ["other-size", "other-picture", "gone"].map(|name| Photo::new(name, 800, 600));
+        let ids = photos.each_ref().map(Photo::open);
+        wait_until(|| ids.map(|id| paint_wide(id, 100., 1.)) == [true; 3]);
+        photos[0].write(400, 300);
+        image::RgbImage::new(800, 600).save(&photos[1].0).unwrap();
+        let aside = photos[2].0.with_extension("aside");
+        std::fs::rename(&photos[2].0, &aside).unwrap();
+        for id in ids {
+            assert!(paint_wide(id, 300., 1.) && is_reading(id));
+        }
+        wait_until(|| !ids.into_iter().any(is_reading));
+        for id in ids {
+            assert!(paint_wide(id, 300., 1.) && !is_reading(id));
+            assert_eq!((kept(id), loom_image_state(id)), (Some((200, 150)), 1));
+            let mut pixels = vec![0; 800 * 600 * 4];
+            assert!(loom_image_read(id, pixels.as_mut_slice().into()));
+            let shade = |x: usize, y: usize| &pixels[(y * 800 + x) * 4..][..4];
+            assert_eq!([shade(0, 0), shade(403, 299), shade(799, 599)], [[90, 0, 0, 255], [90, 74, 100, 255], [90, 149, 199, 255]]);
+        }
+        std::fs::rename(&aside, &photos[2].0).unwrap();
+        STORE.with_borrow_mut(|s| s.items.iter_mut().for_each(|media| media.retry = None));
+        for id in ids {
+            assert!(paint_wide(id, 300., 1.) && is_reading(id));
+        }
+        wait_until(|| !ids.into_iter().any(is_reading));
+        assert_eq!(ids.map(kept), [Some((200, 150)), Some((200, 150)), Some((800, 600))]);
+        reset();
+    }
+
+    #[test]
+    fn a_photo_shrinks_to_the_largest_size_that_a_list_shows_it_at() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("reply", 1600, 1200);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 20., 1.));
+        assert_eq!(kept(id), Some((40, 30)));
+        assert!(paint_wide(id, 100., 1.));
+        wait_until(|| !is_reading(id));
+        assert_eq!(kept(id), Some((200, 150)));
+        leave();
+        assert!(!is_reading(id));
+        assert!(paint_wide(id, 20., 1.) && paint_wide(id, 700., 1.));
+        wait_until(|| !is_reading(id));
+        assert_eq!(kept(id), Some((1600, 1200)));
+        leave();
+        wait_until(|| !is_reading(id));
+        assert_eq!(kept(id), Some((200, 150)));
+        assert!(paint_wide(id, 20., 1.) && paint_wide(id, 100., 1.) && !is_reading(id));
+        assert!(paint_wide(id, 700., 1.));
+        wait_until(|| !is_reading(id));
+        leave();
+        assert!(!is_reading(id));
+        assert_eq!(kept(id), Some((1600, 1200)));
+        reset();
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 20., 1.) & paint_wide(id, 100., 1.));
+        assert!(paint_wide(id, 20., 1.) && paint_wide(id, 700., 1.));
+        wait_until(|| kept(id) == Some((1600, 1200)));
+        leave();
+        wait_until(|| !is_reading(id));
+        assert_eq!(kept(id), Some((200, 150)));
+        reset();
+    }
+
+    #[test]
+    fn a_growing_photo_is_read_once_and_a_jump_reads_what_is_needed() {
+        let _guard = exclusive();
+        let frame = |id, widths: &[f32]| {
+            STORE.with_borrow_mut(retire_idle);
+            assert!(widths.iter().all(|&width| paint_wide(id, width, 1.)));
+            is_reading(id)
+        };
+        for (frames, reads, size) in [
+            (vec![vec![100.], vec![108.], vec![115.]], [false, false, true], (1600, 1200)),
+            (vec![vec![100.], vec![100.], vec![300.]], [false, false, true], (800, 600)),
+            (vec![vec![100.], vec![100.], vec![200., 300.]], [false, false, true], (800, 600)),
+            (vec![vec![100.], vec![105.], vec![105.]], [false, false, true], (229, 172)),
+            (vec![vec![100.], vec![101.], vec![101.]], [false; 3], (200, 150)),
+        ] {
+            reset();
+            let photo = Photo::new("grows-in-place", 1600, 1200);
+            let id = photo.open();
+            wait_until(|| paint_wide(id, 100., 1.));
+            assert_eq!(kept(id), Some((200, 150)));
+            STORE.with_borrow_mut(retire_idle);
+            let seen = frames.iter().map(|widths| frame(id, widths)).collect::<Vec<_>>();
+            assert_eq!(seen, reads, "{frames:?}");
+            wait_until(|| !is_reading(id));
+            assert_eq!(kept(id), Some(size), "{frames:?}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_photo_that_returns_while_it_shrinks_stays_as_it_is() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("returns", 800, 600);
+        let id = photo.open();
+        wait_until(|| paint_wide(id, 100., 1.));
+        assert!(paint_wide(id, 400., 1.));
+        wait_until(|| kept(id) == Some((800, 600)));
+        for frames in 0..2 {
+            leave();
+            assert!(is_reading(id));
+            assert!(paint_wide(id, 400., 1.));
+            for _ in 0..frames {
+                STORE.with_borrow_mut(retire_idle);
+            }
+            wait_until(|| !is_reading(id));
+            assert_eq!(kept(id), Some((800, 600)));
+        }
+        let request = STORE.with_borrow(|s| s.items[0].request(s.generation, 0));
+        leave();
+        assert!(is_reading(id));
+        apply(vec![Done::Fitted(request, None)]);
+        assert!(!is_reading(id));
+        assert_eq!(kept(id), Some((800, 600)));
+        reset();
+    }
+
     #[test]
     fn a_painted_still_is_held_once_and_never_decoded_again() {
         let _guard = exclusive();
@@ -1513,7 +2088,7 @@ pub mod tests {
             });
         });
         for tint in [0, 0x12345600] {
-            assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1.));
+            assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1., 1.));
         }
         STORE.with_borrow_mut(|s| {
             let media = &mut s.items[0];
@@ -1531,7 +2106,7 @@ pub mod tests {
                 media.prepared.insert(tint as u32, dummy_image(1, 1));
             }
         });
-        assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., 0x123456ff, 1.));
+        assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., 0x123456ff, 1., 1.));
         STORE.with_borrow(|s| {
             let cache = &s.items[0].prepared;
             assert_eq!(cache.len(), 2);
@@ -1615,7 +2190,7 @@ pub mod tests {
             media.pixels = Pixmap::from_rgba(512, 512, vec![255; 512 * 512 * 4]);
         });
         for step in 0..64 {
-            assert!(loom_image_paint(id, 0., 0., 0., 512., 512., 0., 0., 512., 512., 0., 0., 0., 0., 0, 1. - step as f32 / 63.));
+            assert!(loom_image_paint(id, 0., 0., 0., 512., 512., 0., 0., 512., 512., 0., 0., 0., 0., 0, 1. - step as f32 / 63., 1.));
             assert_eq!(cpu_bytes(), 512 * 512 * 4);
             STORE.with_borrow_mut(retire_idle);
         }
@@ -1634,7 +2209,7 @@ pub mod tests {
         clear();
         let shot = shot("faded-picture", 40., || {
             let paint = |x: f32, opacity: f32, tint: u32| {
-                assert!(loom_image_paint(1, 0., x, 0., 10., 40., x, 0., 10., 40., 0., 0., 0., 0., tint, opacity));
+                assert!(loom_image_paint(1, 0., x, 0., 10., 40., x, 0., 10., 40., 0., 0., 0., 0., tint, opacity, 1.));
             };
             STORE.with_borrow_mut(|s| {
                 if s.items.is_empty() {

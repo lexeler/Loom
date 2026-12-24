@@ -427,7 +427,7 @@ pub fn reset() {
 pub fn loom_shader_argument(x: f32, y: f32, z: f32, w: f32) {
     STORE.with_borrow_mut(|s| {
         if s.arguments.len() < 8 {
-            s.arguments.push([x, y, z, w].map(finite));
+            s.arguments.push([x, y, z, w].map(|v| if v.is_finite() { v } else { 0. }));
         }
     });
 }
@@ -456,7 +456,7 @@ pub fn loom_shader_paint(
             kind,
             time: finite(time).to_bits(),
             opacity: (opacity.clamp(0., 1.) * 255.).round() as u8,
-            arguments: from_fn(|i| given.get(i).copied().unwrap_or_default().map(f32::to_bits)),
+            arguments: from_fn(|i| given.get(i).copied().unwrap_or_default().map(|v| finite(v).to_bits())),
         };
         let Some((data, side)) = s.image(key) else { return true };
         stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: 1., data });

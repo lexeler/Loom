@@ -2,7 +2,7 @@ public enum LoomTextDirection {
     private static let limit = 4096
 
     public static func containsRightToLeft(_ text: String) -> Bool {
-        text.unicodeScalars.contains { belongsToRightToLeftScript($0) || strongDirection($0) == true }
+        text.unicodeScalars.contains { belongsToRightToLeftScript($0) || $0.value == 0x200F }
     }
 
     static func isRightToLeft(_ text: String) -> Bool {
@@ -14,6 +14,7 @@ public enum LoomTextDirection {
     }
 
     public static func lines(_ text: String, starts: [Int]) -> [Bool] {
+        guard containsRightToLeft(text) else { return starts.map { _ in false } }
         var paragraphs: [(start: Int, isRightToLeft: Bool)] = [], isRightToLeft = false
         for paragraph in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let start = text.utf8.distance(from: text.startIndex, to: paragraph.startIndex)
