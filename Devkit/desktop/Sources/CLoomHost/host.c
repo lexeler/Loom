@@ -18,6 +18,7 @@ bool loom_group_begin(float x, float y, float w, float h, bool clears) { return 
 void loom_group_next(void) { }
 bool loom_group_end(uint32_t kind, float opacity) { return false; }
 void loom_blend(uint32_t mode, bool linear) { }
+bool loom_blend_supported(void) { return false; }
 bool loom_glass_supported(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
 LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }

@@ -94,7 +94,7 @@ fn prepare(s: &mut Stage, start: usize, x: f32, y: f32, width: u32, height: u32)
         return None;
     }
     let mut group = Group::gather(items, start, &s.frame.stops, &s.layers.drawn)?;
-    if group.parts.is_empty() {
+    if group.parts.is_empty() || group.mixes() {
         return None;
     }
     s.layers.lenses.reserve(&group, pixels)?;

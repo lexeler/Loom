@@ -89,7 +89,7 @@ A view with an `opacity` below 1 fades as one picture when its parts overlap: ch
 
 ## Shadows
 
-A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with an inner shadow, glass, a backdrop or a `.blend(...)` casts no such shadow.
+A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with glass or a backdrop casts no such shadow.
 
 ## Physics
 
@@ -111,7 +111,7 @@ A `clip()` also cuts the view's own drawing or text. The cut follows the corner 
 
 ## Blur
 
-`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains an inner shadow, glass or a `.blend(...)` is drawn sharp. A changed radius follows `.animation(...)`.
+`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains glass or a backdrop is drawn sharp. A `.blend(...)` inside it mixes with what the view itself draws. A changed radius follows `.animation(...)`.
 
 ## Shaders
 
@@ -240,7 +240,7 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 
 `parks`, `timeout` and `conceals` are optional. Launch before the change that shows the target and before `emit("open", …)`, because the opened document covers the one with the source. Launch before `emit("close")` too, a closed document starts no flight. Swift code calls `launchFlight` and `cancelFlight` on the `Screen` that has the source. There `drop`, `anchors` and `snapshotFrame` can be given too. All of them mean the same as in LoomUI, and `onFlight` gets the same `landing`.
 
-- The snapshot is a picture of the source at the launch, with the documents inside it. Glass and backdrops are drawn as a panel in it, and `.blend(...)` is not mixed.
+- The snapshot is a picture of the source at the launch, with the documents inside it. Glass and backdrops are drawn as a panel in it, and a `.blend(...)` mixes with what the source draws.
 - Some sources fly without a snapshot: one with an inner shadow, a wallpaper pattern or more than 4096 parts, and one with a path, text or shadow that the rounded corner of a `clip()` cuts. A view with `preventsCapture`, around the source or inside it, also means no snapshot. Then `landing.ghost` is null and nothing is parked.
 - The picture is released when the flight is over. After that `Image(landing.ghost)` draws nothing.
 - A view in the air is drawn above every document, but a click goes to what lies at its place without the flight.
@@ -256,11 +256,11 @@ A view with `.matchedGeometry("id")` moves out of the view with the same id that
 
 ## Blending
 
-`.blend(...)` mixes a view with what is drawn below it. A box with a color or a linear gradient of up to 16 stops is mixed directly. A view with text, a picture, a path or children is mixed as one picture. On Linux and Windows this includes nested blends. Children mix with what has already been drawn inside the view, then the whole result mixes with what is behind the view.
+`.blend(...)` mixes a view with what is drawn below it. A box with a color or a linear gradient of up to 16 stops is mixed directly. A box with another gradient, and a view with text, a picture, a path, a shader or children is mixed as one picture. A turned or blurred view is turned and blurred first. On Linux and Windows this includes nested blends. Children mix with what has already been drawn inside the view, then the whole result mixes with what is behind the view.
 
 `plusL`, `plusD` and names ending in `BlendMode` use display colors. The other color blends use linear light. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
 
-Radial and conic gradients of a box are drawn as usual. If a view contains glass or a backdrop, only its fill is mixed. A turned view, and any view on a renderer without effects, isn't mixed.
+Inside a view that is drawn into a picture first (a blur, a layer effect, a flight), blends are mixed in software by the same formulas, only with what that view draws, and kept while nothing in it changes. A picture with more than 2 million mixed pixels isn't made: the view stays as it is without the effect. For `hue`, `saturation`, `color`, `luminosity` and gradients the limit is an eighth of that. If a view contains glass or a backdrop, only its fill is mixed. On a renderer without effects a blend is mixed only inside such a picture.
 
 ## Build
 

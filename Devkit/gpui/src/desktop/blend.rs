@@ -2,7 +2,7 @@ use gpui::{
     BackdropEffect, Bounds, Corners, EffectBinding, EffectBlend, EffectImage, EffectShader,
     EffectStep, EffectTarget, Hsla, Pixels, Rgba, ScaledPixels, Window,
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::LazyLock};
 
 const SHADER: EffectShader = EffectShader {
     label: "blend",
@@ -19,7 +19,7 @@ pub const MIX: EffectShader = EffectShader {
     source: concat!(include_str!("blend.wgsl"), include_str!("mix.wgsl")),
     half_source: None,
 };
-const MODES: u32 = 19;
+pub const MODES: u32 = 19;
 pub const MAX_STOPS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,6 +177,286 @@ impl Blend {
             &stops[..stops.len().min(MAX_STOPS)],
         );
         draw(SHADER, "blend_frag", area, params, [], window);
+    }
+}
+
+pub const SLOW: f32 = 8.;
+const TABLE_PIXELS: usize = 1 << 10;
+const PAIR_TABLE_PIXELS: usize = 1 << 18;
+const ENCODED: usize = 4096;
+
+struct Curves {
+    light: [f32; 256],
+    encoded: Vec<f32>,
+}
+
+static CURVES: LazyLock<Curves> = LazyLock::new(|| Curves {
+    light: std::array::from_fn(|v| decoded(v as f32 / 255.)),
+    encoded: (0..=ENCODED + 1).map(|v| encoded(v as f32 / ENCODED as f32)).collect(),
+});
+
+fn display(light: f32) -> f32 {
+    let at = light.clamp(0., 1.) * ENCODED as f32;
+    if at < 16. {
+        return encoded(at / ENCODED as f32);
+    }
+    let (low, along) = (at as usize, at.fract());
+    CURVES.encoded[low] + (CURVES.encoded[low + 1] - CURVES.encoded[low]) * along
+}
+
+fn decoded(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn encoded(c: f32) -> f32 {
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.max(0.).powf(1. / 2.4) - 0.055 }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Ink {
+    color: [f32; 3],
+    alpha: f32,
+}
+
+type Last = Option<([u8; 4], Ink, f32, [u8; 4])>;
+
+pub struct Look<'a> {
+    params: &'a [f32],
+}
+
+impl<'a> Look<'a> {
+    pub fn new(params: &'a [f32]) -> Self {
+        Self { params }
+    }
+
+    fn stop(&self, stop: usize) -> [f32; 4] {
+        let at = 16 + MAX_STOPS + stop * 4;
+        [0, 1, 2, 3].map(|i| self.params[at + i])
+    }
+
+    fn ink(&self, x: f32, y: f32) -> Ink {
+        let p = self.params;
+        let mut color = self.stop(0);
+        let t = 0.5 + ((x - p[0] - p[2] * 0.5) * p[12] + (y - p[1] - p[3] * 0.5) * p[13]) / p[14].max(1e-6);
+        for i in 1..p[10] as usize {
+            let (low, high) = (p[15 + i], p[16 + i]);
+            if t > low {
+                let along = if high > low { ((t - low) / (high - low)).clamp(0., 1.) } else { 1. };
+                let (from, to) = (self.stop(i - 1), self.stop(i));
+                color = [0, 1, 2, 3].map(|c| from[c] + (to[c] - from[c]) * along);
+            }
+        }
+        let [r, g, b, alpha] = color;
+        Ink { color: [r, g, b].map(|v| v.clamp(0., 1.)), alpha }
+    }
+
+    fn cover(&self, x: f32, y: f32) -> f32 {
+        let p = self.params;
+        let half = [p[2] * 0.5, p[3] * 0.5];
+        let q = [x - p[0] - half[0], y - p[1] - half[1]];
+        let radius = match (q[0] > 0., q[1] < 0.) {
+            (false, true) => p[4],
+            (true, true) => p[5],
+            (true, false) => p[6],
+            (false, false) => p[7],
+        };
+        let d = [q[0].abs() - half[0] + radius, q[1].abs() - half[1] + radius];
+        (0.5 - (d[0].max(0.).hypot(d[1].max(0.)) + d[0].max(d[1]).min(0.) - radius)).clamp(0., 1.)
+    }
+
+    fn whole(&self, y: f32) -> std::ops::Range<f32> {
+        let p = self.params;
+        let reach = p[4..8].iter().fold(0f32, |most, radius| most.max(*radius));
+        let from_edge = (y - p[1]).min(p[1] + p[3] - y);
+        let inset = if from_edge >= reach + 0.5 { 0.5 } else { reach + 0.5 };
+        if from_edge < 0.5 { 0.0..0. } else { p[0] + inset..p[0] + p[2] - inset }
+    }
+
+    pub fn mix(&self, blend: Blend, pixels: &mut [[u8; 4]], width: usize, mask: Option<&[u8]>) {
+        let p = self.params;
+        let height = pixels.len() / width.max(1);
+        let span = |from: f32, side: f32, most: usize| from.max(0.) as usize..((from + side).ceil().max(0.) as usize).min(most);
+        let (rows, columns) = (span(p[1], p[3], height), span(p[0], p[2], width));
+        let solid = (p[10] < 2.).then(|| self.ink(0., 0.));
+        let table = solid.filter(|_| blend.is_by_channel() && rows.len() * columns.len() >= TABLE_PIXELS).map(|ink| blend.table(ink));
+        for y in rows {
+            let cy = y as f32 + 0.5;
+            let whole = self.whole(cy);
+            let mut last = None;
+            for x in columns.clone() {
+                let (at, cx) = (y * width + x, x as f32 + 0.5);
+                let shown = mask.map_or(255, |mask| mask[at]);
+                let is_whole = whole.contains(&cx);
+                if shown == 0 {
+                    continue;
+                }
+                if is_whole && shown == 255 && pixels[at][3] == 255 && let Some(table) = &table {
+                    let [r, g, b, _] = pixels[at].map(usize::from);
+                    pixels[at] = [table[r][0], table[g][1], table[b][2], 255];
+                    continue;
+                }
+                let area = if is_whole { 1. } else { self.cover(cx, cy) } * f32::from(shown) / 255.;
+                if area > 0. {
+                    pixels[at] = blend.over_last(&mut last, pixels[at], solid.unwrap_or_else(|| self.ink(cx, cy)), area);
+                }
+            }
+        }
+    }
+}
+
+fn least(c: [f32; 3]) -> f32 {
+    c[0].min(c[1]).min(c[2])
+}
+
+fn most(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2])
+}
+
+fn luminance(c: [f32; 3]) -> f32 {
+    c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
+}
+
+fn with_luminance(c: [f32; 3], to: f32) -> [f32; 3] {
+    let shift = to - luminance(c);
+    let mut out = c.map(|v| v + shift);
+    let (l, low, high) = (luminance(out), least(out), most(out));
+    if low < 0. {
+        out = out.map(|v| l + (v - l) * l / (l - low).max(1e-6));
+    }
+    if high > 1. {
+        out = out.map(|v| l + (v - l) * (1. - l) / (high - l).max(1e-6));
+    }
+    out
+}
+
+fn with_saturation(c: [f32; 3], to: f32) -> [f32; 3] {
+    let low = least(c);
+    c.map(|v| (v - low) * to / (most(c) - low).max(1e-6))
+}
+
+fn hard(b: f32, s: f32) -> f32 {
+    if s <= 0.5 { 2. * b * s } else { 1. - 2. * (1. - b) * (1. - s) }
+}
+
+fn soft(b: f32, s: f32, image: bool) -> f32 {
+    if !image {
+        return (1. - 2. * s) * b * b + 2. * b * s;
+    }
+    if s <= 0.5 {
+        return b - (1. - 2. * s) * b * (1. - b);
+    }
+    let curve = if b <= 0.25 { ((16. * b - 12.) * b + 4.) * b } else { b.sqrt() };
+    b + (2. * s - 1.) * (curve - b)
+}
+
+impl Blend {
+    fn mixed(self, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+        let image = self.linear;
+        let each = |f: fn(f32, f32) -> f32| [0, 1, 2].map(|i| f(b[i], s[i]));
+        let range = |c| most(c) - least(c);
+        match self.mode {
+            1 => each(|b, s| b * s),
+            2 => each(|b, s| b + s - b * s),
+            3 => each(|b, s| hard(s, b)),
+            4 => each(f32::min),
+            5 => each(f32::max),
+            6 => each(|b, s| if b <= 0. { 0. } else { (b / (1. - s).max(1e-6)).min(1.) }),
+            7 => each(|b, s| if b >= 1. { 1. } else { 1. - (1. - b) / s.max(1e-6) }),
+            8 => [0, 1, 2].map(|i| soft(b[i], s[i], image)),
+            9 => each(hard),
+            10 => each(|b, s| (b - s).abs()),
+            11 => each(|b, s| b + s - 2. * b * s),
+            12 => with_luminance(with_saturation(s, range(b)), luminance(b)),
+            13 => with_luminance(with_saturation(b, range(s)), luminance(b)),
+            14 => with_luminance(s, luminance(b)),
+            15 => with_luminance(b, luminance(s)),
+            16 => each(|b, s| b + s - 1.),
+            17 => each(|b, s| b + s),
+            18 if image => each(|b, s| (b - s).max(0.)),
+            18 => each(|b, s| (s - b).max(0.)),
+            19 if image => each(|b, s| b / s.max(1e-6)),
+            19 => each(|b, s| s / b.max(1e-6)),
+            _ => s,
+        }
+    }
+
+    pub fn cost(self) -> f32 {
+        if self.is_by_channel() { 1. } else { SLOW }
+    }
+
+    fn is_by_channel(self) -> bool {
+        !(12..=15).contains(&self.mode)
+    }
+
+    fn table(self, ink: Ink) -> Vec<[u8; 3]> {
+        (0..=255).map(|v| self.put([v, v, v, 255], ink, 1.)).map(|[r, g, b, _]| [r, g, b]).collect()
+    }
+
+    fn put(self, below: [u8; 4], ink: Ink, area: f32) -> [u8; 4] {
+        let opaque = below[3] == 255;
+        let alpha = f32::from(below[3]) / 255.;
+        let under = [0, 1, 2].map(|i| f32::from(below[i]) / 255.);
+        let mut base = if opaque { under } else { under.map(|v| (v / alpha.max(1e-6)).min(1.)) };
+        let mut top = ink.color;
+        if self.linear {
+            base = if opaque { [0, 1, 2].map(|i| CURVES.light[usize::from(below[i])]) } else { base.map(decoded) };
+            top = top.map(|v| CURVES.light.get((v * 255.) as usize).copied().filter(|_| (v * 255.).fract() == 0.).unwrap_or_else(|| decoded(v)));
+        }
+        let mut out = self.mixed(base, top);
+        if self.linear {
+            let limit = if matches!(self.mode, 7 | 16) { 0. } else { -1e6 };
+            out = out.map(|v| v.clamp(limit, 1.));
+        }
+        match self.mode {
+            16 if !self.linear => out = [0, 1, 2].map(|i| base[i] + ink.alpha * (top[i] - 1.)),
+            17 if !self.linear => out = [0, 1, 2].map(|i| base[i] + ink.alpha * top[i]),
+            _ if opaque => out = [0, 1, 2].map(|i| base[i] + (out[i] - base[i]) * ink.alpha),
+            _ => {}
+        }
+        let out = out.map(|v| if self.linear { display(v) } else { v.clamp(0., 1.) });
+        let (layer, share) = if opaque { (out, area) } else { ([0, 1, 2].map(|i| ink.color[i] * (1. - alpha) + out[i] * alpha), ink.alpha * area) };
+        let [r, g, b] = [0, 1, 2].map(|i| layer[i] * share + under[i] * (1. - share));
+        [r, g, b, share + alpha * (1. - share)].map(|v| (v * 255. + 0.5) as u8)
+    }
+
+    fn over_last(self, last: &mut Last, below: [u8; 4], ink: Ink, area: f32) -> [u8; 4] {
+        if let Some((known, tint, cover, out)) = last
+            && (*known, *tint, *cover) == (below, ink, area)
+        {
+            return *out;
+        }
+        let out = self.put(below, ink, area);
+        *last = Some((below, ink, area, out));
+        out
+    }
+
+    pub fn mix_layer(self, opacity: f32, drawn: &mut [[u8; 4]], below: &[[u8; 4]]) {
+        let table: Option<Vec<u8>> = (opacity == 1. && self.is_by_channel() && drawn.len() >= PAIR_TABLE_PIXELS).then(|| {
+            let row = |top: u8| self.table(Ink { color: [f32::from(top) / 255.; 3], alpha: 1. });
+            (0..=255).flat_map(row).map(|[v, ..]| v).collect()
+        });
+        let mut last = None;
+        for (drawn, below) in drawn.iter_mut().zip(below) {
+            *drawn = match (drawn[3], &table) {
+                (0, _) => *below,
+                (255, Some(table)) if below[3] == 255 => {
+                    let [r, g, b] = [0, 1, 2].map(|i| table[usize::from(drawn[i]) << 8 | usize::from(below[i])]);
+                    [r, g, b, 255]
+                }
+                (alpha, _) => {
+                    let color = [0, 1, 2].map(|i| (f32::from(drawn[i]) / f32::from(alpha)).min(1.));
+                    self.over_last(&mut last, *below, Ink { color, alpha: f32::from(alpha) / 255. * opacity }, 1.)
+                }
+            };
+        }
+    }
+
+    pub fn code(self) -> u32 {
+        self.mode << 1 | u32::from(self.linear)
+    }
+
+    pub fn look(self, bounds: Bounds<f32>, radii: Corners<f32>, angle: f32, stops: &[(f32, Hsla)]) -> Vec<f32> {
+        self.params(bounds, radii, angle, &stops[..stops.len().min(MAX_STOPS)])
     }
 }
 

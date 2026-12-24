@@ -106,6 +106,7 @@ typedef struct {
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
 #endif
 void loom_blend(uint32_t mode, bool linear);
+bool loom_blend_supported(void);
 typedef struct { float x, y, w, h; uint32_t color; } LoomSpeck;
 typedef struct { const LoomSpeck *_Nonnull data; size_t length; } LoomSpecks;
 void loom_specks(LoomSpecks specks);
