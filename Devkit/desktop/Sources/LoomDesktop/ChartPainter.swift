@@ -25,43 +25,30 @@ extension Painter {
         put(block, c, x: bounds.midX - block.size.width / 2, y: bounds.midY - block.size.height / 2)
     }
 
-    private func trace(_ shape: ChartTrace, _ c: Canvas) {
-        loom_path_begin()
-        switch shape {
-        case let .line(points), let .polygon(points):
-            for (i, p) in points.enumerated() { if i == 0 { c.move(Double(p.x), Double(p.y)) } else { c.line(Double(p.x), Double(p.y)) } }
-            if case .polygon = shape { loom_path_close() }
-        case let .bars(rects):
-            for r in rects {
-                c.move(Double(r.minX), Double(r.minY))
-                c.line(Double(r.maxX), Double(r.minY))
-                c.line(Double(r.maxX), Double(r.maxY))
-                c.line(Double(r.minX), Double(r.maxY))
-                loom_path_close()
+    private func paint(_ shape: ChartShape, _ plane: ChartPlane, _ outlines: ChartOutlines, _ c: Canvas, highlighting: Bool = false) {
+        let ink = ink(plane.data.series[shape.seriesIndex], shape.seriesIndex).faded(c.alpha), part = shape.seriesIndex * 2
+        let paint = ChartSeriesPaint(type: plane.type, weight: plane.weights[shape.seriesIndex], highlighting: highlighting)
+        if let fillOpacity = paint.fillOpacity, let underlay = shape.underlay {
+            let area = outlines.outline(part + 1, underlay, plane.type, at: c.t)
+            if let top = area.top, top < plane.size.height {
+                loom_gradient(180)
+                loom_gradient_stop(0, ink.faded(fillOpacity * ChartSeriesPaint.fillAlpha * Double(1 - max(0, top) / plane.size.height)).packed)
+                loom_gradient_stop(1, ink.opaque(0).packed)
+                area.draw(ink.packed) { loom_path_fill(ink.packed, false) }
             }
         }
-    }
-
-    private func paint(_ shape: ChartShape, _ plane: ChartPlane, _ c: Canvas, highlighting: Bool = false) {
-        let ink = ink(plane.data.series[shape.seriesIndex], shape.seriesIndex).faded(c.alpha)
-        let paint = ChartSeriesPaint(type: plane.type, weight: plane.weights[shape.seriesIndex], highlighting: highlighting)
-        if let fillOpacity = paint.fillOpacity, let underlay = shape.underlay, case let .polygon(points) = underlay,
-           let top = points.map(\.y).min(), top < plane.size.height {
-            trace(underlay, c)
-            loom_gradient(180)
-            loom_gradient_stop(0, ink.faded(fillOpacity * ChartSeriesPaint.fillAlpha * Double(1 - max(0, top) / plane.size.height)).packed)
-            loom_gradient_stop(1, ink.opaque(0).packed)
-            loom_path_fill(ink.packed, false)
-        }
-        trace(shape.path, c)
-        if case .line = shape.path {
-            let width = plane.isPreview ? ChartSeriesPaint.previewLineWidth(plane.type) : ChartSeriesPaint.lineWidth
-            loom_path_stroke(ink.faded(paint.opacity).packed, Float(Double(width) * c.t.magnitude), paint.isMitered ? 0 : 1, paint.isMitered ? 0 : 1)
-        } else {
-            loom_path_fill(ink.faded(paint.opacity).packed, false)
+        let color = ink.faded(paint.opacity).packed
+        outlines.outline(part, shape.path, plane.type, at: c.t).draw(color) {
+            if case .line = shape.path {
+                let width = plane.isPreview ? ChartSeriesPaint.previewLineWidth(plane.type) : ChartSeriesPaint.lineWidth
+                loom_path_stroke(color, Float(Double(width) * c.t.magnitude), paint.isMitered ? 0 : 1, paint.isMitered ? 0 : 1)
+            } else {
+                loom_path_fill(color, false)
+            }
         }
         guard let highlight = shape.highlight else { return }
-        trace(highlight, c)
+        loom_path_begin()
+        ChartSteps(highlight, c.t).send()
         loom_path_fill(ink.packed, false)
     }
 
@@ -95,7 +82,7 @@ extension Painter {
             var c = c
             c.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
             let highlighting = target != nil && (plot.plane.type == .bars || plot.plane.type == .stackedBars)
-            for shape in plot.shapes(hovered: target) { self.paint(shape, plot.plane, c, highlighting: highlighting) }
+            for shape in plot.shapes(hovered: target) { self.paint(shape, plot.plane, state.outlines, c, highlighting: highlighting) }
             if plot.plane.type == .pie { self.pie(plot, state, c) }
         }
         if plot.plane.type != .pie { axes(plot, state, c) }
@@ -255,7 +242,7 @@ extension Painter {
             if let miniature = state.miniature(area.size) {
                 var inner = c
                 inner.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
-                for shape in miniature.shapes { self.paint(shape, miniature.plane, inner) }
+                for shape in miniature.shapes { self.paint(shape, miniature.plane, state.outlines, inner) }
             }
             let shade = self.palette.ink(nil, "track").opaque(glass ? Double(ChartPreviewChrome.glassTintAlpha) : 0.4)
             for frame in [chrome.leftTintFrame, chrome.rightTintFrame] { c.fill(frame.offsetBy(dx: area.minX, dy: area.minY), radii, shade) }
