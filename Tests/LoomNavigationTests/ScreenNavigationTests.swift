@@ -51,7 +51,7 @@ final class ScreenNavigationTests: XCTestCase {
 
     func testAScreenGetsItsFocusBackOnce() {
         let chat = Item(), profile = Item(), page = Item(), field = Item()
-        var focus = ScreenFocus<Item>()
+        var focus = LoomScreenFocus<Item>()
         focus.remember(nil, for: chat, page: page) { _ in true }
         focus.remember(page, for: chat, page: page) { _ in true }
         focus.remember(field, for: chat, page: page) { _ in false }
@@ -64,7 +64,7 @@ final class ScreenNavigationTests: XCTestCase {
 
     func testAFocusThatCannotReturnIsForgotten() {
         let chat = Item(), page = Item(), field = Item()
-        var focus = ScreenFocus<Item>()
+        var focus = LoomScreenFocus<Item>()
         focus.remember(field, for: chat, page: page) { _ in true }
         XCTAssertNil(focus.take(for: chat) { _ in false })
         XCTAssertEqual(focus.count, 0)
@@ -75,7 +75,7 @@ final class ScreenNavigationTests: XCTestCase {
 
     func testARememberedViewIsNotKeptAlive() {
         let chat = Item(), page = Item()
-        var focus = ScreenFocus<Item>()
+        var focus = LoomScreenFocus<Item>()
         weak var gone: Item?
         do {
             let field = Item()

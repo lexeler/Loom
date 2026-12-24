@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomNavigation
 
 final class HostWindow {
     let id: UInt32
@@ -16,6 +17,7 @@ final class HostWindow {
     var leaving: Page?
     var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
+    var focus = LoomScreenFocus<Element>()
     var back: (() -> Bool)?
     var stage: DesktopStage?
     var size = CGSize.zero

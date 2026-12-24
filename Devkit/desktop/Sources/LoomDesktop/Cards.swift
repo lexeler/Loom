@@ -322,7 +322,7 @@ extension Desktop {
         let kept = isPopover ? layers.firstIndex { $0.document === opener } ?? 0 : 0
         if let replaced = layers.dropFirst(kept + 1).first(where: { $0.card?.closesItself == true }) { close(replaced.document, fades: !isPopover) }
         guard let below = screen else { return }
-        let layer = try layer(next, over: below, at: origin.frame, anchor: origin.anchor, asPage: asPage)
+        let covered = reader, layer = try layer(next, over: below, at: origin.frame, anchor: origin.anchor, asPage: asPage)
         if layer.page != nil { settleCoveredPages() }
         layer.page?.open()
         serve(next)
@@ -330,7 +330,10 @@ extension Desktop {
         if let pointer = popoverPointer, let point = pointer.point, origin.frame?.contains(point) == true { layer.card?.track(pointer) }
         below.makeWay()
         below.exit()
-        if layer.card?.hasKeys != false { below.release(except: next) }
+        if layer.card?.hasKeys != false {
+            covered.map(rememberFocus(of:))
+            below.release(except: next)
+        }
         loom_host_redraw()
     }
 
@@ -356,7 +359,9 @@ extension Desktop {
             layer.screen.makeWay()
             layer.document.unfocus()
             layer.document.reportSteps()
+            window.focus.forget(layer.document)
         }
+        if closed.contains(where: { $0.card?.hasKeys != false }) { reader.map(restoreFocus(of:)) }
         loom_host_redraw()
         return true
     }

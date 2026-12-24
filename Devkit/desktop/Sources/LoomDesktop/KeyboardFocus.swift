@@ -1,11 +1,17 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomNavigation
 
 enum KeyboardFocus {
     struct Ring {
         let frame: CGRect
         let radius: Double
+    }
+
+    struct Place {
+        let selection: Range<Int>?
+        let timeField: Int?
     }
 
     static func stops(at e: Element) -> Bool {
@@ -24,7 +30,46 @@ enum KeyboardFocus {
     }
 }
 
+extension Desktop {
+    static func rememberFocus(of document: Screen) {
+        window.focus.forget(document)
+        document.places = [:]
+        guard let (screen, e) = document.focusHolder else { return }
+        window.focus.remember(e, for: document)
+        document.places = [ObjectIdentifier(e): KeyboardFocus.Place(selection: screen.painter.field?.edit.selection, timeField: screen.painter.timeEntry?.index)]
+    }
+
+    static func restoreFocus(of document: Screen) {
+        let places = document.places
+        document.places = [:]
+        var holder: Screen?
+        let e = window.focus.take(for: document) { e in
+            holder = document.owner(of: e)
+            return holder.map { !e.style.disabled && LoomFocusTraversal.isVisible(e, in: $0.runtime, forTab: false) } == true
+        }
+        guard let e, let holder, document.focusHolder == nil, !document.isWaitingForFocus else { return }
+        holder.returnFocus(to: e, places[ObjectIdentifier(e)])
+    }
+}
+
 extension Screen {
+    var focusHolder: (screen: Screen, element: Element)? {
+        if let e = painter.field?.element ?? painter.timeEntry?.element ?? focused { return (self, e) }
+        return nested.values.lazy.compactMap(\.focusHolder).first
+    }
+
+    fileprivate func owner(of e: Element) -> Screen? {
+        guard sequence(first: e, next: \.parent).contains(where: { $0 === runtime.root }) else { return nested.values.lazy.compactMap { $0.owner(of: e) }.first }
+        return self
+    }
+
+    private func moveSegment(_ e: Element, right: Bool) {
+        let count = LoomSegmentOption.read(e.style.steps).count
+        guard !isBusy(e), let next = LoomSegmentSelection.neighbor(of: LoomSegmentSelection.exactIndex(of: currentValue(e.style), count: count), count: count, forward: right != e.rightToLeft) else { return }
+        if painter.scrollsTitles(e) { painter.strip(e).reveal(next) }
+        pick(e, next)
+    }
+
     func tabStops(keeping current: Element?) -> [Element] {
         LoomFocusTraversal.order(in: runtime, keeping: current, isInteractive: KeyboardFocus.stops).filter { $0 === current || KeyboardFocus.stops(at: $0) }
     }
@@ -47,6 +92,12 @@ extension Screen {
 
     func operate(_ name: String) -> Bool {
         guard let e = focused else { return nestedScreens.contains { $0.operate(name) } }
+        if e.kind == .segments, name == "left" || name == "right" {
+            hideTooltips()
+            loom_host_redraw()
+            moveSegment(e, right: name == "right")
+            return true
+        }
         guard let action = LoomFocusedControlKey.action(for: name, on: e) else { return false }
         hideTooltips()
         loom_host_redraw()

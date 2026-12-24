@@ -17,7 +17,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
     private var interaction: (active: LoomPage<LoomHost>, previous: LoomPage<LoomHost>)?
     public var onDisplay: ((Screen) -> Void)?
 
-    private var focus = ScreenFocus<AnyObject>()
+    private var focus = LoomScreenFocus<AnyObject>()
 
     public init(root: Screen) {
         state = ScreenNavigation(root: root)

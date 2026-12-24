@@ -110,14 +110,15 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(reported, ["0:5", "4:5", "4:7"])
     }
 
-    func testTabAndArrowsWrapAroundTheFields() throws {
+    func testArrowsWrapAroundTheFieldsAndTabLeavesThem() throws {
         let screen = try open("[\"hours\": 11, \"minutes\": 12, \"seconds\": 13]")
         try click(screen, field: 1)
         for (key, modifiers) in [("tab", 0), ("tab", 0), ("tab", 1), ("right", 0), ("left", 0), ("left", 0)] as [(String, UInt32)] {
             screen.key(key, modifiers: modifiers)
             type(screen, "0")
         }
-        XCTAssertEqual(reported, ["11:12:0", "0:12:0", "0:12:0", "0:12:0", "0:12:0", "0:0:0"])
+        XCTAssertEqual(reported, ["11:12:0", "11:12:0", "0:12:0", "0:12:0", "0:0:0"])
+        XCTAssertEqual(screen.text("name"), "0")
     }
 
     func testOtherKeysAndTextLeaveTheTimeAlone() throws {
@@ -179,7 +180,7 @@ final class TimePickerTests: XCTestCase {
         screen.key("escape", modifiers: 0)
         screen.key("tab", modifiers: 0)
         type(screen, "2")
-        XCTAssertEqual(reported, ["1:5", "2:5"])
+        XCTAssertEqual(reported, ["9:1", "2:1"])
         XCTAssertEqual(screen.text("name"), "")
         for modifiers in [".disabled(true)", ".hidden(true)"] {
             let screen = try open("[\"hours\": 9, \"minutes\": 5]", modifiers: modifiers)

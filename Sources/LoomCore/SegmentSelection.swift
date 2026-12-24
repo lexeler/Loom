@@ -17,6 +17,13 @@ public struct LoomSegmentSelection: Equatable {
         Int(exactly: value.rounded(.towardZero)).flatMap { $0 >= 0 && $0 < count ? $0 : nil }
     }
 
+    public static func neighbor(of index: Int?, count: Int, forward: Bool) -> Int? {
+        guard count > 0 else { return nil }
+        guard let index else { return forward ? 0 : count - 1 }
+        let next = index + (forward ? 1 : -1)
+        return (0..<count).contains(next) ? next : nil
+    }
+
     public static func nearestIndex(of value: Double, count: Int) -> Int? {
         guard !value.isNaN, count > 0 else { return nil }
         let last = count - 1

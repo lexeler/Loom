@@ -34,7 +34,7 @@ struct ScreenNavigation<Screen: AnyObject> {
     }
 }
 
-struct ScreenFocus<View: AnyObject> {
+public struct LoomScreenFocus<View: AnyObject> {
     private final class Memory {
         weak var view: View?
 
@@ -47,14 +47,18 @@ struct ScreenFocus<View: AnyObject> {
 
     var count: Int { memories.count }
 
-    mutating func remember(_ view: View?, for screen: AnyObject, page: View, isInside: (View) -> Bool) {
+    public init() {}
+
+    public mutating func remember(_ view: View?, for screen: AnyObject, page: View, isInside: (View) -> Bool) {
         guard let view, view !== page, isInside(view) else { return }
-        memories[ObjectIdentifier(screen)] = Memory(view)
+        remember(view, for: screen)
     }
 
-    mutating func forget(_ screen: AnyObject) { memories.removeValue(forKey: ObjectIdentifier(screen)) }
+    public mutating func remember(_ view: View, for screen: AnyObject) { memories[ObjectIdentifier(screen)] = Memory(view) }
 
-    mutating func take(for screen: AnyObject, where canFocus: (View) -> Bool) -> View? {
+    public mutating func forget(_ screen: AnyObject) { memories.removeValue(forKey: ObjectIdentifier(screen)) }
+
+    public mutating func take(for screen: AnyObject, where canFocus: (View) -> Bool) -> View? {
         guard let view = memories.removeValue(forKey: ObjectIdentifier(screen))?.view, canFocus(view) else { return nil }
         return view
     }

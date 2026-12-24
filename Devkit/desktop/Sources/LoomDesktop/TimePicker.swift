@@ -36,11 +36,16 @@ final class TimeEntry {
 
     func select(_ next: Int) { _ = state.select(next) }
 
-    func key(_ name: String, back: Bool) {
+    func tab(back: Bool) -> Bool {
+        guard let next = state.tabbed(forward: !back) else { return false }
+        select(next)
+        return true
+    }
+
+    func key(_ name: String) {
         switch name {
         case "left": select(state.neighbor(right: false))
         case "right": select(state.neighbor(right: true))
-        case "tab": select(state.neighbor(right: !back))
         default: break
         }
     }

@@ -142,4 +142,14 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertNil(long.field(at: CGPoint(x: 45, y: 10)))
         XCTAssertNil(LoomTimePickerLayout(size: size, fields: [], separator: colon))
     }
+
+    func testTabEndsAtTheFirstAndTheLastField() {
+        var state = LoomTimePickerState()
+        _ = state.show(LoomTimeValue(hours: 9, minutes: 30))
+        for (field, back, forward) in [(0, nil, 1), (1, 0, nil)] as [(Int, Int?, Int?)] {
+            state.begin(at: field)
+            XCTAssertEqual(state.tabbed(forward: false), back)
+            XCTAssertEqual(state.tabbed(forward: true), forward)
+        }
+    }
 }

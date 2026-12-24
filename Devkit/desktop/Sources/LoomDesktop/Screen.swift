@@ -153,6 +153,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
     private(set) weak var focused: Element?
+    private weak var refocused: Element?
+    var places: [ObjectIdentifier: KeyboardFocus.Place] = [:]
     private var wantedFocus: (id: String, selectAll: Bool)?
     var wantedShakes: [String: Bool] = [:]
     private weak var leaving: Field?
@@ -3655,7 +3657,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             key(name, modifiers: modifiers)
             return true
         }
-        if operate(name) { return true }
+        if skipsRepeat(name, modifiers: modifiers) || operate(name) { return true }
         if let child = keyboardChild, child.takes(name, modifiers: modifiers) { return true }
         guard let name = name == "tab" && document.functions.contains("ui.pass") ? name : Self.documented[name] else { return false }
         hideTooltips()
@@ -3685,7 +3687,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if name == "c", !editing, let text = selectedText { return _ = Self.copyVisible(text) }
         if name == "escape", painter.field?.edit.marked == nil, closeSwipes() { return }
         if let entry = painter.timeEntry {
-            if name == "escape" { focus(nil) } else if name == "tab" || entry.element.map(isBusy) != true { entry.key(name, back: extending) }
+            if name == "escape" {
+                focus(nil)
+            } else if name == "tab" {
+                if !entry.tab(back: extending) { tab(back: extending) }
+            } else if entry.element.map(isBusy) != true {
+                entry.key(name)
+            }
             return
         }
         if let child = keyboardChild { return child.key(name, modifiers: modifiers) }
@@ -3776,13 +3784,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             stops = tabStops(keeping: current)
         }
         guard let next = LoomFocusTraversal.next(in: stops, after: current, forward: !back) else { return }
-        focusControl(next)
+        focusControl(next, fromEnd: back)
         if !fieldsOnly, let field = painter.field, let e = field.element, !Field.takesKeys(e) { edited(field) { $0.select(0..<$0.length) } }
     }
 
-    func focusControl(_ next: Element) {
+    func focusControl(_ next: Element, fromEnd: Bool = false) {
         if next.kind == .timePicker {
-            focus(next, field: 0)
+            focus(next, field: fromEnd ? LoomTimeValue(next.style.markers).fields.count - 1 : 0)
         } else if Field.takes(next) {
             focus(next)
         } else {
@@ -3811,6 +3819,25 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         }
         return nodes
+    }
+
+    var isWaitingForFocus: Bool { wantedFocus != nil || nested.values.contains(where: \.isWaitingForFocus) }
+
+    func returnFocus(to e: Element, _ place: KeyboardFocus.Place?) {
+        focusControl(e)
+        refocused = e
+        if let index = place?.timeField { painter.timeEntry?.select(index) }
+        if let selection = place?.selection, let field = painter.field, field.element === e, !Field.takesKeys(e), selection.upperBound <= field.edit.length {
+            edited(field) { $0.select(selection) }
+        }
+    }
+
+    private func skipsRepeat(_ name: String, modifiers: UInt32) -> Bool {
+        guard modifiers & 32 != 0, name == "enter" || name == "space" else {
+            refocused = nil
+            return false
+        }
+        return refocused != nil && refocused === focused
     }
 
     func release(except screen: Screen) {

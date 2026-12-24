@@ -109,4 +109,11 @@ final class SegmentSelectionTests: XCTestCase {
         XCTAssertFalse(selection.isSelected(id: "b", at: 0))
         XCTAssertTrue(selection.isSelected(id: "b", at: 1))
     }
+
+    func testAnArrowMovesToTheNeighbourAndStopsAtTheEnds() {
+        for (index, forward, next) in [(0, true, 1), (1, true, 2), (2, true, nil), (2, false, 1), (0, false, nil), (nil, true, 0), (nil, false, 2)] as [(Int?, Bool, Int?)] {
+            XCTAssertEqual(LoomSegmentSelection.neighbor(of: index, count: 3, forward: forward), next)
+        }
+        XCTAssertNil(LoomSegmentSelection.neighbor(of: nil, count: 0, forward: true))
+    }
 }
