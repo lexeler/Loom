@@ -8,6 +8,7 @@ use gpui::{
 };
 use safer_ffi::prelude::*;
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -27,6 +28,9 @@ const EDIT: u32 = 1 << 11;
 const REVEAL: u32 = 1 << 12;
 const SELECT: u32 = 1 << 13;
 const LIVE: u32 = 1 << 14;
+const SECRET: u32 = 1 << 15;
+
+const VALUES_ARE_LOST: bool = cfg!(all(unix, not(target_os = "macos")));
 
 const SHRINK_BYTES: usize = 16 * 1024;
 const SHRINK_LOW_FRAMES: u8 = 64;
@@ -424,7 +428,25 @@ fn supported_actions(flags: u32, named: bool) -> impl Iterator<Item = (u32, Acce
         })
 }
 
+fn name_and_value<'a>(role: u32, label: &'a str, value: &'a str, values_are_lost: bool) -> (Cow<'a, str>, &'a str) {
+    let is_field = matches!(
+        ROLES.get(role as usize),
+        Some(Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput)
+    );
+    if !values_are_lost || is_field || value.is_empty() {
+        (Cow::Borrowed(label), value)
+    } else if label.is_empty() {
+        (Cow::Borrowed(value), "")
+    } else {
+        (Cow::Owned(format!("{label}, {value}")), "")
+    }
+}
+
 fn node(snapshot: &Snapshot, entry: &Entry, scale: f64) -> Node {
+    platform_node(snapshot, entry, scale, VALUES_ARE_LOST)
+}
+
+fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost: bool) -> Node {
     let info = entry.info;
     let has = |flag: u32| info.flags & flag != 0;
     let mut node = Node::new(ROLES.get(info.role as usize).copied().unwrap_or(Role::Group));
@@ -441,8 +463,10 @@ fn node(snapshot: &Snapshot, entry: &Entry, scale: f64) -> Node {
     if info.role == 4 {
         node.set_value(label);
     } else {
-        if !label.is_empty() {
-            node.set_label(label);
+        let joins = values_are_lost && !has(SECRET);
+        let (name, value) = name_and_value(info.role, label, value, joins);
+        if !name.is_empty() {
+            node.set_label(name.as_ref());
         }
         if !value.is_empty() {
             node.set_value(value);
@@ -774,6 +798,39 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_told_once_with_or_without_text_values() {
+        let (button, slider, field) = (1, 7, 10);
+        for (role, label, value, joined) in [
+            (button, "Language", "English", (Some("Language, English"), None)),
+            (button, "Language", "", (Some("Language"), None)),
+            (button, "", "Quiet", (Some("Quiet"), None)),
+            (button, "", "", (None, None)),
+            (slider, "Mute", "1 day", (Some("Mute, 1 day"), None)),
+            (field, "Name", "Ann", (Some("Name"), Some("Ann"))),
+        ] {
+            let snapshot = single_snapshot((7, 0), sample_info(role, RANGE), label, value, "", &[]);
+            let heard = |lost| {
+                let node = platform_node(&snapshot, &snapshot.nodes[0], 1., lost);
+                assert_eq!(node.numeric_value(), Some(42.));
+                (node.label().map(str::to_owned), node.value().map(str::to_owned))
+            };
+            let owned = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+            assert_eq!(heard(true), (joined.0.map(str::to_owned), joined.1.map(str::to_owned)));
+            assert_eq!(heard(false), (owned(label), owned(value)));
+        }
+    }
+
+    #[test]
+    fn a_secret_value_never_joins_the_name() {
+        let group = 0;
+        for (flags, name) in [(SECRET, "Name"), (0, "Name, value")] {
+            let snapshot = single_snapshot((7, 0), sample_info(group, flags), "Name", "value", "", &[]);
+            let node = platform_node(&snapshot, &snapshot.nodes[0], 1., true);
+            assert_eq!(node.label(), Some(name));
+        }
+    }
+
+    #[test]
     fn packed_arena_round_trips_text_actions_and_detects_every_mutation() {
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
@@ -799,8 +856,8 @@ mod tests {
             let first = node(&tree.shown, &tree.shown.nodes[0], tree.scale);
             assert_eq!(first.role(), Role::Button);
             assert_eq!(first.bounds(), Some(Rect::new(20., 40., 100., 80.)));
-            assert_eq!(first.label(), Some("Archive"));
-            assert_eq!(first.value(), Some("3 chats"));
+            assert_eq!(first.label(), Some(if VALUES_ARE_LOST { "Archive, 3 chats" } else { "Archive" }));
+            assert_eq!(first.value(), if VALUES_ARE_LOST { None } else { Some("3 chats") });
             assert_eq!(first.description(), Some("Archive selected conversations"));
             assert_eq!(first.toggled(), Some(Toggled::True));
             assert_eq!(first.is_selected(), Some(true));

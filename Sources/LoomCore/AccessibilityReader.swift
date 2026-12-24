@@ -44,6 +44,11 @@ public protocol LoomAccessibilityReader {
     func offersTextActions(_ e: Element) -> Bool
     func styledText(_ e: Element) -> LoomAccessibilityText?
     func secretText(_ e: Element) -> String?
+    func readsParts(of e: Element) -> Bool
+    func shownChoice(_ e: Element) -> Bool
+    func shownStep(_ e: Element, count: Int) -> Int
+    func shownChart(_ e: Element) -> ChartAccessibility
+    func fieldValue(_ e: Element) -> String?
 }
 
 public extension LoomAccessibilityReader {
