@@ -8,7 +8,7 @@ use std::{
     process::{ChildStderr, ChildStdout},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, Weak,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Sender, channel},
     },
     thread,
     time::{Duration, Instant},
@@ -30,26 +30,81 @@ struct Input {
     demuxer: &'static str,
     decoder: &'static str,
     is_fragmented: bool,
+    samples: usize,
+}
+
+fn after_box(data: &[u8]) -> Option<&[u8]> {
+    let size = match u32::from_be_bytes(*data.first_chunk()?) {
+        1 => u64::from_be_bytes(*data.get(8..)?.first_chunk()?),
+        size => size.into(),
+    };
+    data.get(usize::try_from(size).ok().filter(|size| *size >= 8)?..)
 }
 
 fn has_fragments(mut data: &[u8]) -> bool {
-    while let [a, b, c, d, kind @ ..] = data {
-        if kind.starts_with(b"moof") {
+    while data.len() >= 8 {
+        if data[4..].starts_with(b"moof") {
             return true;
         }
-        let size = match u32::from_be_bytes([*a, *b, *c, *d]) {
-            1 => kind
-                .get(4..12)
-                .and_then(|long| Some(u64::from_be_bytes(long.try_into().ok()?))),
-            size => Some(size.into()),
+        let Some(next) = after_box(data) else {
+            return false;
         };
-        let next = size
-            .filter(|size| *size >= 8)
-            .and_then(|size| data.get(usize::try_from(size).ok()?..));
-        let Some(next) = next else { return false };
         data = next;
     }
     false
+}
+
+fn mov_samples(mut data: &[u8]) -> Option<usize> {
+    let (mut count, mut is_sound) = (0, false);
+    while let Some(kind) = data.get(4..8) {
+        let number = |at: usize| Some(u32::from_be_bytes(*data.get(at..)?.first_chunk()?));
+        match kind {
+            b"trak" => is_sound = false,
+            b"smhd" => is_sound = true,
+            b"stsz" if !is_sound => count += number(16)? as usize,
+            b"trun" => count += number(12)? as usize,
+            _ => {}
+        }
+        data = match kind {
+            b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"moof" | b"traf" => &data[8..],
+            _ => after_box(data)?,
+        };
+    }
+    Some(count)
+}
+
+fn matroska_number(data: &[u8]) -> Option<(u64, &[u8])> {
+    let length = data.first()?.leading_zeros() as usize + 1;
+    let (number, rest) = data.split_at_checked(length).filter(|_| length <= 8)?;
+    let number = number
+        .iter()
+        .fold(0, |all, &byte| all << 8 | u64::from(byte));
+    Some((number, rest))
+}
+
+fn matroska_samples(mut data: &[u8]) -> Option<usize> {
+    let mut count = 0;
+    while !data.is_empty() {
+        let (kind, rest) = matroska_number(data)?;
+        let (size, body) = matroska_number(rest)?;
+        count += usize::from(matches!(kind, 0xa0 | 0xa3));
+        data = match kind {
+            0x1853_8067 | 0x1f43_b675 => body,
+            _ => {
+                let mark = 1 << (7 * (rest.len() - body.len()));
+                body.get(usize::try_from(size ^ mark).ok()?..)?
+            }
+        };
+    }
+    Some(count)
+}
+
+fn samples(data: &[u8], demuxer: &str) -> usize {
+    let count = match demuxer {
+        "mov" => mov_samples(data),
+        _ => matroska_samples(data),
+    };
+    count.filter(|count| *count > 0).unwrap_or(usize::MAX)
 }
 
 impl Input {
@@ -61,6 +116,7 @@ impl Input {
             demuxer,
             decoder,
             is_fragmented: demuxer == "mov" && has_fragments(data),
+            samples: samples(data, demuxer),
         })
     }
 
@@ -98,13 +154,17 @@ impl Input {
 
     fn open(self) -> Option<Media> {
         let count = Arc::new(OnceLock::new());
+        let (ask, asked) = channel();
         let (whole, packets) = thread::scope(|scope| {
             let packets = scope.spawn(|| {
+                if self.samples <= MAX_FRAMES {
+                    asked.into_iter().next()?;
+                }
                 let times = packet_times(&self.packets()?)?;
                 let _ = count.set(times.len());
                 Some(times)
             });
-            let whole = self.whole(Arc::clone(&count));
+            let whole = self.whole(Arc::clone(&count), ask);
             (whole, packets.join().ok().flatten())
         });
         let (frames, info) = whole?;
@@ -118,20 +178,33 @@ impl Input {
 
     fn timeline(&self, packets: Option<Vec<(i64, u64)>>, shown: &Timeline) -> Option<Timeline> {
         packets
+            .or_else(|| packet_times(&self.packets()?))
             .and_then(|times| packet_timeline(&times, shown))
             .or_else(|| timeline(&self.decoded()?, MAX_CLIP_FRAMES))
     }
 
-    fn whole(&self, count: Arc<OnceLock<usize>>) -> Option<(Option<Frames>, String)> {
+    fn whole(
+        &self,
+        count: Arc<OnceLock<usize>>,
+        ask: Sender<()>,
+    ) -> Option<(Option<Frames>, String)> {
         let mut command = self.edges("[whole]");
         pictures(command.args(EDGES), MAX_FRAMES + 1);
         command.args(["-flush_packets", "1", "-f", "framecrc", "pipe:2"]);
         pictures(command.args(["-map", "[whole]"]), MAX_FRAMES + 1);
         command.args(["-f", "rawvideo", "pipe:1"]);
         let (send, size) = channel();
+        let samples = self.samples;
         let (frames, info) = process::run(
             command,
-            move |output| read_frames(output, size, &count),
+            move |output| {
+                let frames = Frames::new(size.recv().ok()?);
+                if !frames.fits(samples) {
+                    ask.send(()).ok();
+                }
+                drop(ask);
+                read_frames(output, frames, &count)
+            },
             |info| read_info(info, send),
         )?;
         Some((frames, String::from_utf8(info).ok()?))
@@ -344,10 +417,9 @@ fn read_info(info: ChildStderr, size: Sender<Size>) -> Option<Vec<u8>> {
 
 fn read_frames(
     mut output: ChildStdout,
-    size: Receiver<Size>,
+    mut frames: Frames,
     count: &OnceLock<usize>,
 ) -> Option<Frames> {
-    let mut frames = Frames::new(size.recv().ok()?);
     let mut frame = Vec::new();
     for shown in 0.. {
         frame.clear();
@@ -499,9 +571,8 @@ mod tests {
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            let (send, size) = channel();
-            send.send(Size::new(1, 1).unwrap()).unwrap();
-            let frames = read_frames(child.stdout.take().unwrap(), size, &OnceLock::new());
+            let empty = Frames::new(Size::new(1, 1).unwrap());
+            let frames = read_frames(child.stdout.take().unwrap(), empty, &OnceLock::new());
             assert_eq!(frames.map(|frames| frames.len()), count);
             child.wait().unwrap();
         }
@@ -525,10 +596,9 @@ mod tests {
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            let (send, size) = channel();
-            send.send(Size::new(1, 1).unwrap()).unwrap();
+            let empty = Frames::new(Size::new(1, 1).unwrap());
             let known = OnceLock::from(packets);
-            let frames = read_frames(child.stdout.take().unwrap(), size, &known);
+            let frames = read_frames(child.stdout.take().unwrap(), empty, &known);
             assert_eq!(frames.map(|frames| frames.len()), count);
             child.wait().unwrap();
         }
@@ -712,7 +782,9 @@ mod tests {
             assert_eq!(pixels.len(), times.len() * media.size.bytes, "{name}");
             let mut out = vec![0; media.size.bytes];
             for (&start, expected) in times.iter().zip(pixels.chunks(media.size.bytes)) {
-                media.render(start as f64 / SECOND as f64, &mut out).unwrap();
+                media
+                    .render(start as f64 / SECOND as f64, &mut out)
+                    .unwrap();
                 assert!(out == expected, "{name} {start}");
             }
         }
@@ -786,6 +858,55 @@ mod tests {
             whole.render(seconds, &mut expected).unwrap();
             fragmented.render(seconds, &mut out).unwrap();
             assert!(out == expected, "{index}");
+        }
+    }
+
+    #[test]
+    fn samples_are_counted_without_decoding() {
+        for (name, demuxer, expected) in [
+            ("sample.mp4", "mov", 5),
+            ("long.mp4", "mov", 660),
+            ("sample.webm", "matroska", 5),
+            ("resized.webm", "matroska", 10),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            assert_eq!(samples(&data, demuxer), expected, "{name}");
+            for length in 0..data.len().min(4096) {
+                samples(&data[..length], demuxer);
+            }
+        }
+        assert_eq!(samples(b"\0\0\0\x08moov", "mov"), usize::MAX);
+        assert_eq!(samples(b"\x1f\x43", "matroska"), usize::MAX);
+    }
+
+    #[test]
+    fn a_wrong_count_changes_nothing() {
+        for (name, demuxer, decoder) in [
+            ("long.mp4", "mov", "h264"),
+            ("sample.mp4", "mov", "h264"),
+            ("sample.webm", "matroska", "libvpx-vp9"),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let open = |samples| {
+                let input = Input::new(&data, demuxer, decoder).unwrap();
+                Input { samples, ..input }.open().unwrap()
+            };
+            let expected = open(usize::MAX);
+            let is_clip = |media: &Media| matches!(media.source, Source::Clip(_));
+            let mut frame = vec![0; expected.size.bytes];
+            let mut other = frame.clone();
+            for samples in [1, 5, MAX_FRAMES, MAX_FRAMES + 1] {
+                let media = open(samples);
+                assert_eq!(media.starts, expected.starts);
+                assert_eq!(media.duration, expected.duration);
+                assert_eq!(is_clip(&media), is_clip(&expected));
+                for index in [0, expected.starts.len() - 1] {
+                    let at = expected.starts[index] as f64 / SECOND as f64;
+                    expected.render(at, &mut frame).unwrap();
+                    media.render(at, &mut other).unwrap();
+                    assert!(frame == other, "{name} {samples} {index}");
+                }
+            }
         }
     }
 
