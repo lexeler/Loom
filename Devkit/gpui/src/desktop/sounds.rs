@@ -33,13 +33,18 @@ static STEPS: LazyLock<Option<Sender<(u32, Step)>>> = LazyLock::new(|| {
     Some(send)
 });
 
-fn play(bytes: &[u8], volume: f32, ended: impl Fn(bool) + Clone + Send + 'static) -> Result<MediaPlayer> {
+pub(super) fn stream(bytes: &[u8]) -> Result<InMemoryRandomAccessStream> {
     let stream = InMemoryRandomAccessStream::new()?;
     let writer = DataWriter::CreateDataWriter(&stream)?;
     writer.WriteBytes(bytes)?;
     writer.StoreAsync()?.join()?;
     writer.DetachStream()?;
     stream.Seek(0)?;
+    Ok(stream)
+}
+
+fn play(bytes: &[u8], volume: f32, ended: impl Fn(bool) + Clone + Send + 'static) -> Result<MediaPlayer> {
+    let stream = stream(bytes)?;
     let player = MediaPlayer::new()?;
     player.CommandManager()?.SetIsEnabled(false)?;
     player.SetAudioCategory(MediaPlayerAudioCategory::SoundEffects)?;

@@ -70,6 +70,7 @@ extension LoomView {
     }
 
     func mountHostedLayers() {
+        defer { syncHostedPlayback() }
         guard let hostedLayers else { return }
         var shown: [LoomMountedLayer] = []
         func visit(_ element: Element) {
@@ -98,7 +99,6 @@ extension LoomView {
         visit(runtime.root)
         replaceMountedLayers(with: shown)
         for mounted in shown where mounted.isCurrent { place(mounted) }
-        syncHostedPlayback()
     }
 
     var isShown: Bool { window != nil || documentLayer?.isInHierarchy == true }
@@ -109,6 +109,7 @@ extension LoomView {
     }
 
     func syncHostedPlayback() {
+        syncNativePlayback()
         for mounted in mountedLayers where mounted.isCurrent {
             mounted.setShown(documentLayer != nil ? playsHostedLayers : isShown)
             if mounted.isCurrent, mounted.hosted.playsMedia {

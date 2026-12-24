@@ -9,6 +9,7 @@ final class LoomInflaterTests: XCTestCase {
     private let fixed = "eAFjYGBgYARiFiDmBGIBIJYEYhUgNgRiByAOBOIUIK4E4glAvBKIjwDxQwYIUARiFyDOhMrvBOInQCwIxAAbrwfl"
     private let dynamic = "eAEFwTERgCAAAMD3jsVNR0fuLEADBgvQgcUItqAGEdwp4p1B+IcFASs2HDiRkFFQ8aChY+ADRFy40fDix44JG68H5Q=="
     private let zeros = "eNpjYBgFo2AUDHcAAAPoAAE="
+    private let longCodes = "eAHt7gGCJEmSJEm+DZBY1Dyyevb/z7mPHCCxqHlk9exq977f37///vd//+//0+59v79///3v//7f//f//wft3vf7+/ff//7v//1/////A+3e9/v799///u///X////8HtHvf7+/ff//7v//3//3/+/8BITY8Xw=="
 
     private func bytes(_ text: String) throws -> [UInt8] { [UInt8](try XCTUnwrap(Data(base64Encoded: text))) }
 
@@ -37,6 +38,14 @@ final class LoomInflaterTests: XCTestCase {
         }
     }
 
+    func testABlockWithoutDistancesCannotUseTheCodesOfTheBlockBefore() {
+        var stream: [UInt8] = [0x0C, 0xE0, 0x01, 0x09, 0x00, 0x00, 0x00, 0x80, 0x20, 0x6C, 0xF3, 0xFF, 0xA9, 0xD2, 0x6A,
+                               0x00, 0x0F, 0x48, 0x00, 0x00, 0x00, 0x00, 0x04, 0x61, 0x9B, 0xFF, 0x4F, 0x95, 0x16]
+        XCTAssertEqual(LoomInflater.raw(stream[...], expected: 8), [UInt8](repeating: 65, count: 8))
+        stream[27] = 0x15
+        XCTAssertNil(LoomInflater.raw(stream[...], expected: 8))
+    }
+
     func testDamagedStreamsGetTheSameAnswerFromTheSystemLibrary() throws {
         for text in [stored, fixed, dynamic, zeros] {
             let stream = try bytes(text)
@@ -48,6 +57,29 @@ final class LoomInflaterTests: XCTestCase {
                     XCTAssertEqual(LoomInflater.zlib(damaged, expected: expected), TiledCompression.inflate(Data(damaged), expected: expected), "byte \(index) bit \(bit)")
                 }
             }
+        }
+    }
+
+    func testDamagedStreamsGetTheAnswersRecordedFromZlib() throws {
+        let recorded: [(text: String, expected: Int, harmless: Set<Int>, answers: UInt32)] = [
+            (stored, 96, [19, 20, 21, 22, 23], 0x6EF0_E244),
+            (fixed, 96, [495], 0x85A7_2BA8),
+            (dynamic, 96, [294, 298, 500, 501, 502, 503], 0x5760_F331),
+            (zeros, 1000, [47, 59, 60, 72, 73, 88, 89, 90, 91, 99, 100, 101, 102, 103], 0x7F07_038B),
+            (longCodes, 1102, [906, 907, 908, 909, 910, 911], 0x547D_B337),
+        ]
+        for (text, expected, harmless, recordedAnswers) in recorded {
+            let stream = try bytes(text)
+            let whole = try XCTUnwrap(LoomInflater.zlib(stream, expected: expected))
+            var answers: [UInt8] = []
+            for bit in 0..<(stream.count * 8) {
+                var damaged = stream
+                damaged[bit / 8] ^= 1 << (bit % 8)
+                XCTAssertEqual(LoomInflater.zlib(damaged, expected: expected), harmless.contains(bit) ? whole : nil, "bit \(bit)")
+                let output = LoomInflater.raw(damaged[2..<(damaged.count - 4)], expected: expected)
+                answers += output.map { [1] + $0 } ?? [0]
+            }
+            XCTAssertEqual(LoomInflater.crc32(answers[...]), recordedAnswers, "raw answers for \(text)")
         }
     }
 
@@ -76,5 +108,8 @@ final class LoomInflaterTests: XCTestCase {
         XCTAssertEqual(LoomInflater.crc32(digits[...]), 0xCBF4_3926)
         XCTAssertEqual(LoomInflater.adler32(digits), 0x091E_01DE)
         XCTAssertEqual(LoomInflater.adler32([]), 1)
+        let long = (0..<6000).map { UInt8(truncatingIfNeeded: $0 * $0 / 16) }
+        XCTAssertEqual(LoomInflater.crc32(long[...]), 0xD941_FDF9)
+        XCTAssertEqual(LoomInflater.adler32(long), 0x9B95_333C)
     }
 }

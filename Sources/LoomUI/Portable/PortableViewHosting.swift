@@ -108,6 +108,18 @@ public extension LoomView {
         if element(id: id) == nil, runtime.realizeRow(withId: id) != nil { updateNow() }
         return element(id: id).map { surface.reveal($0, animated: animated) } ?? false
     }
+
+    func shake(id: String, silent: Bool = false) {
+        updateIfPending()
+        surface.wantShake(id, silent: silent)
+    }
+
+    func shakeWhole(id: String) { shake(id: id) }
+}
+
+extension LoomView: LoomPendingRevealHost {
+    func updateForMinimalReveal() { updateIfPending() }
+    func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) { reveal(id: id) }
 }
 
 enum LoomBusyTexts {

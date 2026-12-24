@@ -16,11 +16,7 @@ extension PanelPlacement {
 
 extension LoomScenePlugin {
     func panelOccluded(_ centre: F3, distance: Float) -> Bool {
-        let d = centre - eye
-        let l = simd_length(d)
-        guard l > 1e-4 else { return false }
-        guard let hit = scene.pick(origin: eye, direction: d / l) else { return false }
-        return simd_length(hit.point - eye) < distance - 0.02
+        scene.panelOccluded(centre, distance: distance, eye: eye)
     }
 
     func placePanels() {
@@ -476,7 +472,7 @@ final class PanelTexture {
 extension LoomScenePlugin {
     static let panelAnimationSeconds = 0.45
     static var panelRasterBudget: CFTimeInterval = 0.004
-    static let panelTextureCap: [LoomTrust: Int] = [.untrusted: 8 << 20, .user: 32 << 20, .app: 64 << 20]
+    static let panelTextureCap = PanelTexture3D.caps
     static let hiddenPanel = CATransform3DMakeScale(0, 0, 1)
 
     func markTouchedPanels(_ view: LoomView) {
@@ -519,29 +515,23 @@ extension LoomScenePlugin {
 
     func panelDraws(scale backing: CGFloat) -> [PanelDraw] {
         guard let r = renderer, let view else { return [] }
-        let textured = scene.panels.filter { $0.panelMode == 1 && $0.shown }
+        let textured = PanelTexture3D.shown(in: scene)
         if textured.isEmpty {
             if !panelTextures.isEmpty { panelTextures.removeAll() }
             return []
         }
-        var area: CGFloat = 0
-        for n in textured { if let e = n.element { area += e.frame.width * e.frame.height } }
-        let cap = CGFloat(LoomScenePlugin.panelTextureCap[view.trust] ?? (8 << 20))
-        var s = backing.isFinite ? min(max(0.25, backing), 8) : 1
-        if area * s * s * 8 > cap { s = max(0.25, (cap / max(1, area * 8)).squareRoot()) }
+        var budget = PanelBudget3D(view.trust, backing: backing, sizes: textured.compactMap { $0.element?.frame.size })
         let now = CACurrentMediaTime()
         var out: [PanelDraw] = []
         var live = Set<ObjectIdentifier>()
         var ready: [(node: Node3D, element: Element, layer: CALayer, texture: PanelTexture)] = []
         for n in textured {
-            guard let e = n.element, let l = e.renderObject as? CALayer, e.frame.width >= 1, e.frame.height >= 1 else { continue }
+            guard let e = n.element, let l = e.renderObject as? CALayer, e.frame.width >= 1, e.frame.height >= 1, let (width, height) = budget.take(e.frame.size) else { continue }
             let id = ObjectIdentifier(e)
             live.insert(id)
             let t = panelTextures[id] ?? PanelTexture()
             panelTextures[id] = t
-            let width = (e.frame.width * s).rounded(.up), height = (e.frame.height * s).rounded(.up)
-            guard width >= 1, width <= 16_384, height >= 1, height <= 16_384, width * height * 8 <= cap else { continue }
-            guard t.ensure(width: Int(width), height: Int(height), device: r.metal.device) else { continue }
+            guard t.ensure(width: width, height: height, device: r.metal.device) else { continue }
             ready.append((n, e, l, t))
         }
         var rastered = 0
@@ -561,12 +551,9 @@ extension LoomScenePlugin {
         }
         for (n, e, _, t) in ready {
             guard t.current >= 0 else { continue }
-            let units = PanelPlacement.units(panelWidth: n.panelWidth, width: e.frame.width)
-            var m = n.world
-            m.columns.0 *= Float(e.frame.width) * units
-            m.columns.1 *= Float(e.frame.height) * units
+            let m = PanelTexture3D.world(n, size: e.frame.size)
             let params = UInt32(n.material == 0 ? 0 : 1) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.asciiStyle) << 28 | r.asciiBits(n)
-            let bevel = n.panelBevel > 0 ? min(0.5, n.panelBevel / max(1e-6, Float(e.frame.width) * units)) : 0
+            let bevel = PanelTexture3D.bevel(n, width: e.frame.width)
             out.append(PanelDraw(instance: Instance3D(m: m, color: n.color, params: params), texture: t.textures[t.current], bevel: bevel, shade: n.panelShade))
         }
         if live.count != panelTextures.count { panelTextures = panelTextures.filter { live.contains($0.key) } }

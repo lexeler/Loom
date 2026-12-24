@@ -17,6 +17,7 @@ public final class SceneDriver3D {
 
     let scene = Scene3DModel()
     private let raster = SceneRaster3D()
+    private(set) var panels: PanelPictures3D?
     private var asciiConfig: Ascii3DConfig?
     private var asciiPass: AsciiPass3D?
     private var fogColor: UInt32 = 0
@@ -64,12 +65,13 @@ public final class SceneDriver3D {
     private var unseen = 0.0
     private var needsUpdate = true
     private var commandsPending = false
-    public private(set) var needsDraw = true
+    public internal(set) var needsDraw = true
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
     public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil, tick: ((Double) -> Void)? = nil) {
         self.tick = tick
+        scene.settlesPanels = true
         scene.trust = trust
         scene.portableMaterials = materials
         scene.limits = SceneLimits.forTrust(trust)
@@ -132,6 +134,10 @@ public final class SceneDriver3D {
         document.uses(.scene3d)
     }
 
+    public static func holdsPanels(_ document: Document) -> Bool {
+        document.nodes.contains { node in node.props.contains { $0.key == .panel3d } }
+    }
+
     public var wantsClock: Bool {
         scene.hasTerrainWork || !paused && (ticks && ticking || isLively || wantsPhysics || view.linear && scene.picturesSlide)
     }
@@ -161,6 +167,16 @@ public final class SceneDriver3D {
         }
     }
 
+    var viewport: CGSize { size }
+
+    public var holdsPanels: Bool {
+        get { panels != nil }
+        set {
+            guard newValue != holdsPanels else { return }
+            panels = newValue ? PanelPictures3D() : nil
+            needsDraw = true
+        }
+    }
     public var ticks: Bool { primary && tick != nil }
     public var pixels: [UInt8] { asciiPass?.pixels ?? raster.pixels }
     public var width: Int { asciiPass?.width ?? raster.width }
@@ -300,7 +316,7 @@ public final class SceneDriver3D {
         physicsAwake = !physics.sleeping
     }
 
-    private func updateWorld() {
+    func updateWorld() {
         guard needsUpdate || commandsPending else { return }
         stirred = stirred || scene.swaying
         scene.update()
@@ -430,14 +446,15 @@ public final class SceneDriver3D {
         }
         view.viewProj = cameraProjection(after: unseen, drawing: true)
         unseen = 0
+        let quads = panels?.quads(scene) ?? []
         if let asciiConfig, let glyphMask {
             let pass = asciiPass ?? AsciiPass3D()
             let scale = min(Float(width) / Float(size.width), Float(height) / Float(size.height))
             guard pass.draw(scene, view, raster, config: asciiConfig, fogColor: fogColor,
-                            width: width, height: height, scale: scale, mask: glyphMask) else { return false }
+                            width: width, height: height, scale: scale, mask: glyphMask, panels: quads) else { return false }
             asciiPass = pass
         } else {
-            guard raster.draw(scene, view, width: width, height: height, sprites: sprites, points: SIMD2(Float(size.width), Float(size.height))) else { return false }
+            guard raster.draw(scene, view, width: width, height: height, panels: quads, sprites: sprites, points: SIMD2(Float(size.width), Float(size.height))) else { return false }
         }
         needsDraw = false
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
@@ -468,10 +485,11 @@ public final class SceneDriver3D {
         raster.release()
         view.lighting = SceneLighting3D([])
         asciiPass = nil
+        panels?.release()
         needsDraw = true
     }
 
-    public var bufferBytes: Int { raster.bytes + (asciiPass?.bytes ?? 0) }
+    public var bufferBytes: Int { raster.bytes + (asciiPass?.bytes ?? 0) + (panels?.bytes ?? 0) }
 
     private static func arguments(_ id: String, _ point: F3) -> [Value] {
         [.string(id), Scene3DModel.rounded(point.x), Scene3DModel.rounded(point.y), Scene3DModel.rounded(point.z)]

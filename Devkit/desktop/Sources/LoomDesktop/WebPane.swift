@@ -9,16 +9,54 @@ protocol PlacedPane: LoomHostView {
     func unplace()
     func takeFocus(step: Int32)
 }
+
+struct PaneText {
+    let caret: CGRect
+    let fontSize: Double
+    let ink: Ink
+    let paper: Ink
+    let isSecret: Bool
+    let composed: String
+}
+
+enum PaneEdit: Equatable {
+    case insert(String)
+    case paste(String)
+    case compose(String)
+}
+
+protocol PaintedPane: PlacedPane, LoomFocusObserver {
+    var picture: UInt32? { get }
+    var cursor: UInt32 { get }
+    var text: PaneText? { get }
+    func edit(_ change: PaneEdit)
+    func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32)
+    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32)
+}
 #endif
 
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if (os(Linux) || os(Windows)) && LOOM_PLATFORM_SERVICES
+import CLoomHost
+import LoomCore
 import PlatformServices
+#if os(Linux)
+import LinuxPortal
+#else
 import WindowsClipboard
+#endif
+#if LOOM_SIGNAL_BRIDGE
+import LoomSignalBridge
+#endif
 
 final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     weak var page: HostWebPage?
+    private var windowID: UInt32 = 0
+    private weak var list: HostMenu?
 
-    func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { page?.show(in: window, area: frame, clip: clip) }
+    func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
+        windowID = window
+        page?.show(in: window, area: frame, clip: clip)
+    }
     func unplace() { page?.hide() }
     func takeFocus(step: Int32) {
         window?.makeFirstResponder(self)
@@ -38,6 +76,7 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         page?.sizeChanged()
     }
 
+    #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 
     var exposedBounds: CGRect {
@@ -64,5 +103,40 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         let token = NotificationCenter.default.addObserver(forName: LoomHostView.frameDidChangeNotification, object: self, queue: nil) { _ in changed() }
         return PlatformBlockObservation { NotificationCenter.default.removeObserver(token) }
     }
+    #endif
 }
+
+#if os(Linux)
+extension WebPane {
+    func offer(_ options: [HostWebOption], over area: CGRect, chosen: @escaping (Int?) -> Void) {
+        let rows = options.enumerated().map { index, option in
+            Value.record(["id": .int(index), "title": .string(option.title), "enabled": .bool(option.isEnabled), "header": .bool(option.isHeader), "checked": .bool(option.isChecked)])
+        }
+        guard window != nil, let screen = Desktop.windows[windowID]?.stage?.screen,
+              screen.showMenu(rows, covering: convert(area, to: nil), picked: { chosen($0?.asInt) }) else { return chosen(nil) }
+        list = screen.hostMenu
+    }
+
+    func withdrawOptions() { list?.finish(nil) }
+}
+
+extension WebPane: PaintedPane {
+    var text: PaneText? {
+        guard let page, let field = page.field else { return nil }
+        func ink(_ parts: [Double]) -> Ink { Ink(parts[0], parts[1], parts[2], parts[3]) }
+        return PaneText(caret: field.caret, fontSize: field.fontSize, ink: ink(field.ink), paper: ink(field.paper), isSecret: field.isSecret, composed: page.composed)
+    }
+    func edit(_ change: PaneEdit) {
+        switch change {
+        case let .insert(text): page?.commit(text)
+        case let .paste(text): page?.insert(text)
+        case let .compose(text): page?.compose(text)
+        }
+    }
+    var picture: UInt32? { page?.picture }
+    var cursor: UInt32 { page?.cursor ?? 0 }
+    func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) { page?.mouse(kind, at: point, button: button, clicks: clicks, modifiers: modifiers) }
+    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) }
+}
+#endif
 #endif

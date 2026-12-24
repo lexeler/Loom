@@ -13,6 +13,7 @@ public struct MetalGlassVibrant {
     public var offscreen8 = false
     public var glow = false
     public var direct = false
+    public var floors = false
 
     public static let glowShadowExtent = 1.8972
     public static let glowShadowExtentBias = 0.635
@@ -21,7 +22,7 @@ public struct MetalGlassVibrant {
 
     public init(matrix: [Double], clamp: Double = 1, opacity: Double = 1, shape: (CGRect, Double)? = nil, mask: CGRect? = nil,
                 clip: (CGRect, Double)? = nil, knock: (CGRect, Double)? = nil, boxShadow: (CGPoint, Double)? = nil,
-                shadowBaseSide: Double? = nil, offscreen8: Bool = false, glow: Bool = false, direct: Bool = false) {
+                shadowBaseSide: Double? = nil, offscreen8: Bool = false, glow: Bool = false, direct: Bool = false, floors: Bool = false) {
         self.matrix = matrix
         self.clamp = clamp
         self.opacity = opacity
@@ -34,6 +35,7 @@ public struct MetalGlassVibrant {
         self.offscreen8 = offscreen8
         self.glow = glow
         self.direct = direct
+        self.floors = floors
     }
 
     public static func cloneNeedsOffscreen(_ box: CGRect, lens: CGRect, radius: Double) -> Bool {
@@ -103,6 +105,7 @@ public struct MetalGlassVibrant {
             }
         }
         if offscreen8 { p[62] = 1 }
+        if floors { p[74] = 1 }
         p[46] = 1
         p[47] = 1
         if glow {

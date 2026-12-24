@@ -24,6 +24,26 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         return try XCTUnwrap(object as? [String: Any])
     }
 
+    func testQuotedPrefixesAreFoundAsBySearchingTheText() {
+        let names = ["a\"", "ab\"", "K\"", "a.b\"", "lib.", "a;", "é\"", "\"", "", "ba"]
+        let pieces = ["\"", "\"", "a", "b", "K", "\u{212A}", ".", "lib", ";", "\u{37E}", "`", "é", "e\u{301}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{600}", "Ж", "👩‍👧", "\r\n", "\n", "\0"]
+        let search = LoomPortableFind.QuotedPrefixes(names)
+        var state: UInt64 = 1747
+        func next(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        var found = 0
+        for round in 0..<20_000 {
+            let kinds = round.isMultiple(of: 2) ? pieces.filter { $0.utf8.allSatisfy { $0 < 128 } } : pieces
+            let source = (0..<next(12)).map { _ in kinds[next(kinds.count)] }.joined()
+            let expected = names.map { source.contains("\"" + $0) }
+            XCTAssertEqual(search.found(in: source), expected, source.debugDescription)
+            found += expected.filter { $0 }.count
+        }
+        XCTAssertGreaterThan(found, 5_000)
+    }
+
     func testHelpListsGraphDiffFindAndAST() {
         let result = LoomPortableCommandLine.run(["loomc", "help"])
         XCTAssertEqual(result.exitCode, 0)
@@ -207,6 +227,26 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         let noRepo = LoomPortableCommandLine.run(["loomc", "find", "Shared heading"], host: host, currentDirectory: repo)
         XCTAssertEqual(noRepo.exitCode, 1)
         XCTAssertTrue(noRepo.stderr.contains("requires visible text and a repository"), noRepo.stderr)
+    }
+
+    func testFindListsTheScreensOfPluralTexts() throws {
+        let repo = try makeDirectory("loomc-find")
+        let folder = "packages/Sample/Sources/Sample/Loom"
+        _ = try write("\(folder)/plural.loom", "Text(l10nPlural(\"Chat.Members\", 3))\n", in: repo)
+        _ = try write("\(folder)/spaced.loom", "Text(\"\\(l10nPlural( \"Chat.Members\", 3)) online\")\n", in: repo)
+        _ = try write("\(folder)/full.loom", "Text(l10nPlural(\"Chat.Members_other\", 3))\n", in: repo)
+        _ = try write("\(folder)/title.loom", "Text(l10n(\"Chat.Members\"))\n", in: repo)
+        _ = try write("\(folder)/longer.loom", "Text(l10nPlural(\"Chat.MembersOnline\", 3))\n", in: repo)
+        _ = try write("en.lproj/Localizable.strings", "\"Chat.Members_one\" = \"%d member\";\n\"Chat.Members_other\" = \"%d members\";\n", in: repo)
+        let host = LoomHostProfile.engine.with(tooling: LoomHostTooling(stringsPath: "en.lproj/Localizable.strings", hostSourceDirectories: []))
+
+        let found = LoomPortableCommandLine.run(["loomc", "find", "member", "--repo", repo.path, "--json"], host: host, currentDirectory: repo)
+        XCTAssertEqual(found.exitCode, 0, found.stdout + found.stderr)
+        let matches = try XCTUnwrap(parseJSON(found.stdout)["matches"] as? [[String: Any]])
+        let screens = Dictionary(uniqueKeysWithValues: matches.map { match in
+            (match["key"] as? String ?? "", (match["screens"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        })
+        XCTAssertEqual(screens, ["Chat.Members_one": ["plural", "spaced"], "Chat.Members_other": ["full", "plural", "spaced"]])
     }
 
     func testASTEditsCompilesWritesOutputAndRejectsInvalidOperations() throws {

@@ -278,7 +278,7 @@ fn rgb_stills_keep_every_channel_and_add_opaque_alpha() {
             let id = loom_media_open_bytes(bytes.as_slice().into());
             assert_ne!(id, 0);
             assert_eq!(frame(id, 0.0), expected);
-            let (w, h, pixels) = loom_media_take_still(id).unwrap();
+            let (w, h, pixels) = loom_media_take_still(id, u32::MAX).unwrap();
             assert_eq!((w, h), (width, height));
             assert_eq!(pixels, expected);
         }
@@ -311,13 +311,13 @@ fn a_still_hands_its_pixels_over_once() {
     for name in ["sample.png", "sample.jpg", "sample.webp"] {
         let (kept, taken) = (opened(name), opened(name));
         let expected = (loom_media_width(kept), loom_media_height(kept), frame(kept, 0.0));
-        assert_eq!(loom_media_take_still(taken), Some(expected), "{name}");
-        assert_eq!(loom_media_take_still(taken), None, "{name}");
+        assert_eq!(loom_media_take_still(taken, u32::MAX), Some(expected), "{name}");
+        assert_eq!(loom_media_take_still(taken, u32::MAX), None, "{name}");
         assert_eq!(loom_media_width(taken), 0, "{name}");
         loom_media_close(taken);
         loom_media_close(kept);
     }
-    assert_eq!(loom_media_take_still(0), None);
+    assert_eq!(loom_media_take_still(0, u32::MAX), None);
 }
 
 #[test]
@@ -325,7 +325,7 @@ fn an_animation_keeps_its_frames() {
     for name in ["sample.gif", "plane.tgs"] {
         let id = opened(name);
         let first = frame(id, 0.0);
-        assert_eq!(loom_media_take_still(id), None, "{name}");
+        assert_eq!(loom_media_take_still(id, u32::MAX), None, "{name}");
         assert_eq!(frame(id, 0.0), first, "{name}");
         assert_ne!(frame(id, 0.4), first, "{name}");
         loom_media_close(id);
@@ -345,7 +345,7 @@ fn a_still_taken_while_others_read_it_stays_whole() {
                 .map(|_| {
                     scope.spawn(move || {
                         start.wait();
-                        let taken = loom_media_take_still(id);
+                        let taken = loom_media_take_still(id, u32::MAX);
                         taken.is_some_and(|(_, _, pixels)| {
                             assert!(pixels == *expected);
                             true
@@ -405,10 +405,253 @@ fn gif_keeps_transparency_and_delays_when_seeking_backwards() {
     }
     let id = loom_media_open_bytes(data.as_slice().into());
     assert_eq!(loom_media_frame_count(id), 3);
-    assert_eq!(loom_media_duration(id), 0.06);
-    assert_eq!(frame(id, 0.04), [red, red].concat());
-    assert_eq!(frame(id, 0.01), [[0; 4], red].concat());
-    assert_eq!(frame(id, 0.009999), [red, [0; 4]].concat());
-    assert_eq!(frame(id, 0.039999), [[0; 4], red].concat());
+    assert_eq!(loom_media_duration(id), 0.15);
+    assert_eq!(frame(id, 0.13), [red, red].concat());
+    assert_eq!(frame(id, 0.1), [[0; 4], red].concat());
+    assert_eq!(frame(id, 0.099999), [red, [0; 4]].concat());
+    assert_eq!(frame(id, 0.129999), [[0; 4], red].concat());
     loom_media_close(id);
+}
+
+fn pixel(data: &[u8]) -> [u8; 4] {
+    let id = loom_media_open_bytes(data.into());
+    assert_ne!(id, 0);
+    let pixel = *frame(id, 0.).first_chunk().unwrap();
+    loom_media_close(id);
+    pixel
+}
+
+fn near(left: [u8; 4], right: [u8; 4], most: u8) -> bool {
+    left.iter().zip(right).all(|(left, right)| left.abs_diff(right) <= most)
+}
+
+#[test]
+fn a_video_shows_the_colour_it_was_made_from() {
+    for name in ["hd", "hd-709", "hd-601", "sd-709"] {
+        let shown = pixel(&fs::read(format!("fixtures/{name}.mp4")).unwrap());
+        assert!(near(shown, [32, 128, 64, 255], 4), "{name}: {shown:?}");
+    }
+}
+
+#[test]
+fn a_colour_tag_inside_of_the_video_stream_is_enough() {
+    for name in ["hd-709", "hd-601"] {
+        let mut data = fs::read(format!("fixtures/{name}.mp4")).unwrap();
+        let tag = data.windows(4).position(|kind| kind == b"colr").unwrap();
+        data[tag..tag + 4].copy_from_slice(b"free");
+        let shown = pixel(&data);
+        assert!(near(shown, [32, 128, 64, 255], 4), "{name}: {shown:?}");
+    }
+}
+
+#[test]
+fn only_a_large_video_without_a_colour_tag_is_read_as_bt709() {
+    let data = include_bytes!("../fixtures/sample.mp4");
+    let place = data.windows(4).rposition(|name| name == b"avc1").unwrap() + 4;
+    let shown = |width: u16, height: u16, detail: &[u8]| {
+        let mut data = data.to_vec();
+        data[place + 24..place + 26].copy_from_slice(&width.to_be_bytes());
+        data[place + 26..place + 28].copy_from_slice(&height.to_be_bytes());
+        let last = data.windows(4).position(|name| name == b"btrt").unwrap();
+        data[last..last + detail.len()].copy_from_slice(detail);
+        let id = loom_media_open_bytes(data.as_slice().into());
+        assert_ne!(id, 0);
+        let pixels = frame(id, 0.);
+        loom_media_close(id);
+        pixels
+    };
+    let small = shown(64, 48, b"btrt");
+    let large = shown(1280, 48, b"btrt");
+    assert!(small != large);
+    assert!(shown(1279, 576, b"btrt") == small);
+    assert!(shown(64, 577, b"btrt") == large);
+    assert!(shown(1920, 1080, b"btrt") == large);
+    for kind in [b"nclx", b"nclc"] {
+        let tag = |matrix: u8| [b"colr", &kind[..], &[0, 2, 0, 2, 0, matrix]].concat();
+        assert!(shown(1920, 1080, &tag(6)) == small);
+        assert!(shown(1920, 1080, &tag(2)) == large);
+    }
+    assert!(shown(1920, 1080, b"colrprof") == large);
+}
+
+fn lottie(width: &str, height: &str, rate: &str, first: &str, last: &str) -> String {
+    let rect = r#"{"ty":"rc","p":{"k":[8,8]},"s":{"k":[16,16]},"r":{"k":0}},{"ty":"fl","c":{"k":[1,0,0]},"o":{"k":100}},{"ty":"tr"}"#;
+    let turn = r#"{"a":1,"k":[{"t":0,"s":[0],"o":{"x":0,"y":0},"i":{"x":1,"y":1}},{"t":9,"s":[90]}]}"#;
+    format!(
+        r#"{{"w":{width},"h":{height},"fr":{rate},"ip":{first},"op":{last},"layers":[{{"ty":4,"ip":{first},"op":{last},"ks":{{"r":{turn}}},"shapes":[{{"ty":"gr","it":[{rect}]}}]}}]}}"#
+    )
+}
+
+#[test]
+fn the_swipe_icons_of_the_chat_list_play() {
+    for name in ["pin", "unpin", "mute", "unmute", "delete"] {
+        let json = std::fs::read(format!("fixtures/anim_{name}.json")).unwrap();
+        let id = loom_media_open_lottie_json(&json);
+        assert_ne!(id, 0, "{name} is refused: {:?}", loom_media_refusal());
+        assert_eq!((loom_media_width(id), loom_media_height(id)), (228, 228));
+        assert_eq!((loom_media_frame_count(id), loom_media_duration(id)), (3600, 60.));
+        let shown = |at: f64| frame(id, at).iter().filter(|value| **value != 0).count();
+        assert!(shown(0.5) > 1000 && shown(59.99) > 1000, "{name} is empty");
+        assert!(frame(id, 0.) != frame(id, 0.25), "{name} stands still");
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_lottie_file_opens_without_gzip() {
+    let path = "fixtures/anim_pin.json";
+    let json = std::fs::read(path).unwrap();
+    let ids = [
+        loom_media_open_path(path.as_bytes().into()),
+        loom_media_open_bytes(json.as_slice().into()),
+        loom_media_open_bytes([b" \n".as_slice(), &json].concat().as_slice().into()),
+    ];
+    let same = loom_media_open_lottie_json(&json);
+    let expected = frame(same, 0.25);
+    loom_media_close(same);
+    for id in ids {
+        assert_ne!(id, 0);
+        assert!(frame(id, 0.25) == expected);
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_large_animation_opens_with_as_many_pixels_as_a_sticker_may_have() {
+    for (width, height, size) in [
+        (1024, 1024, (1024, 1024)),
+        (1025, 1023, (1025, 1023)),
+        (1080, 1080, (1024, 1024)),
+        (1920, 1080, (1365, 768)),
+        (1080, 1920, (768, 1365)),
+        (8192, 128, (8192, 128)),
+        (8192, 2048, (2048, 512)),
+        (4000, 4000, (1024, 1024)),
+    ] {
+        let json = lottie(&width.to_string(), &height.to_string(), "30", "0", "10");
+        let id = loom_media_open_lottie_json(json.as_bytes());
+        assert_eq!((loom_media_width(id), loom_media_height(id)), size, "{width}x{height}");
+        assert_eq!(frame(id, 0.1).len(), size.0 as usize * size.1 as usize * 4);
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_refused_animation_says_why() {
+    for ([width, height, rate, first, last], reason) in [
+        (["8192", "2049", "30", "0", "10"], "8192x2049 is too large"),
+        (["8193", "1", "30", "0", "10"], "limit"),
+        (["1e9", "512", "30", "0", "10"], "limit"),
+        (["0", "512", "30", "0", "10"], "limit"),
+        (["-1", "512", "30", "0", "10"], "limit"),
+        (["512", "512", "0", "0", "10"], "frame rate"),
+        (["512", "512", "-30", "0", "10"], "frame rate"),
+        (["512", "512", "0.5", "0", "10"], "0.5 frames per second"),
+        (["512", "512", "1e9", "0", "10"], "frame rate"),
+        (["512", "512", "30", "10", "0"], ""),
+        (["512", "512", "30", "5", "5"], ""),
+        (["512", "512", "60", "0", "18001"], "longer than 300 seconds"),
+        (["512", "512", "60", "0", "1e9"], "longer than 300 seconds"),
+        (["512", "512", "60", "-1e9", "1e9"], "longer than 300 seconds"),
+    ] {
+        let json = lottie(width, height, rate, first, last);
+        assert_eq!(loom_media_open_lottie_json(json.as_bytes()), 0, "{json}");
+        let said = loom_media_refusal().unwrap();
+        println!("{width}x{height}, {rate} fps, {first} to {last}: {said}");
+        assert!(!said.is_empty() && said.contains(reason), "{said}");
+        assert_eq!(loom_media_refusal(), None);
+    }
+    for json in ["", "{", "[]", "{}"] {
+        assert_eq!(loom_media_open_lottie_json(json.as_bytes()), 0);
+        assert!(loom_media_refusal().is_some());
+    }
+    assert_eq!(loom_media_open_bytes(b"\x1f\x8bno gzip".as_slice().into()), 0);
+    assert!(loom_media_refusal().unwrap().contains("gzip"));
+    assert_eq!(loom_media_open_bytes(b"text".as_slice().into()), 0);
+    assert_eq!(loom_media_refusal(), None);
+}
+
+#[test]
+fn the_longest_animation_opens() {
+    for (rate, first, last, frames, seconds) in [
+        ("60", "0", "18000", 18_000, 300.),
+        ("240", "0", "72000", 72_000, 300.),
+    ] {
+        let id = loom_media_open_lottie_json(lottie("64", "64", rate, first, last).as_bytes());
+        assert_eq!(loom_media_frame_count(id), frames, "{rate} fps, {first} to {last}");
+        assert!((loom_media_duration(id) - seconds).abs() < 1e-5);
+        let mut starts = vec![-1.; frames as usize];
+        assert!(loom_media_frame_starts(id, &mut starts));
+        for index in [0, 1, frames / 2, frames - 1] {
+            assert_eq!(starts[index as usize], loom_media_frame_start(id, index));
+        }
+        assert!(starts.is_sorted() && starts[0] == 0.);
+        assert!(!loom_media_frame_starts(id, &mut starts[1..]));
+        for at in [0., seconds / 2., seconds, 1e9] {
+            assert_eq!(frame(id, at).len(), 64 * 64 * 4);
+        }
+        loom_media_close(id);
+        assert!(!loom_media_frame_starts(id, &mut starts));
+    }
+}
+
+#[test]
+fn an_animated_webp_plays_like_the_gif_it_was_made_from() {
+    let open = |name: &str| loom_media_open_path(format!("fixtures/{name}").as_bytes().into());
+    let (gif, webp) = (open("sample.gif"), open("sample-animated.webp"));
+    assert_eq!(loom_media_frame_count(webp), 4);
+    assert_eq!(loom_media_duration(webp), loom_media_duration(gif));
+    for index in [2, 0, 3, 1] {
+        let start = loom_media_frame_start(gif, index);
+        assert_eq!(loom_media_frame_start(webp, index), start);
+        assert!(frame(webp, start) == frame(gif, start), "frame {index}");
+    }
+    let clear = open("clear-animated.webp");
+    assert_eq!((loom_media_frame_count(clear), loom_media_duration(clear)), (5, 0.5));
+    for index in 0..5_u8 {
+        let pixels = frame(clear, f64::from(index) / 10.);
+        let (across, green) = (|x: usize| &pixels[x * 4..x * 4 + 4], index * 50);
+        let half = ((u16::from(green) * 128 + 127) / 255) as u8;
+        assert_eq!(across(0), [0; 4]);
+        assert_eq!(across(8), [128, half, 0, 128]);
+        assert_eq!(across(15), [255, green, 0, 255]);
+    }
+    for id in [gif, webp, clear] {
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_cut_animated_webp_shows_what_is_left() {
+    let data = include_bytes!("../fixtures/sample-animated.webp");
+    let whole = loom_media_open_bytes(data.as_slice().into());
+    let first = frame(whole, 0.);
+    loom_media_close(whole);
+    let mut opened = 0;
+    for length in (0..data.len()).step_by(7) {
+        let id = loom_media_open_bytes(data[..length].into());
+        if id != 0 {
+            assert!(frame(id, 0.) == first, "{length} bytes");
+            opened += 1;
+        }
+        loom_media_close(id);
+    }
+    println!("{opened} cut files open");
+}
+
+#[test]
+fn a_gif_with_an_unknown_extension_opens() {
+    let data = include_bytes!("../fixtures/sample.gif");
+    let table = 13 + if data[10] & 128 != 0 { 6 << (data[10] & 7) } else { 0 };
+    let unknown = [0x21, 0x42, 3, 1, 2, 3, 2, 4, 5, 0];
+    let longer = [&data[..table], &unknown, &data[table..]].concat();
+    let (plain, extended) = (loom_media_open_bytes(data.as_slice().into()), loom_media_open_bytes(longer.as_slice().into()));
+    assert_ne!(extended, 0);
+    assert_eq!(loom_media_frame_count(extended), loom_media_frame_count(plain));
+    for at in [0., 0.15, 0.4, 0.9] {
+        assert!(frame(extended, at) == frame(plain, at));
+    }
+    for id in [plain, extended] {
+        loom_media_close(id);
+    }
 }

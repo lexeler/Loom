@@ -104,24 +104,6 @@ extension LoomView {
             }
         }
     }
-
-    static func orderSublayersByZPosition(_ root: CALayer) -> [(CALayer, [CALayer])] {
-        var changed: [(CALayer, [CALayer])] = []
-        func visit(_ layer: CALayer) {
-            guard let sublayers = layer.sublayers else { return }
-            sublayers.forEach(visit)
-            guard let order = AutomationSnapshotPlan.changedOrder(zPositions: sublayers.map { Double($0.zPosition) }) else { return }
-            changed.append((layer, sublayers))
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.sublayers = order.map { sublayers[$0] }
-            CATransaction.commit()
-        }
-        visit(root)
-        return changed
-    }
-
-
 }
 
 

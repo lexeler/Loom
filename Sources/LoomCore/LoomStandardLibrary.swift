@@ -26,7 +26,7 @@ public enum LoomStandardLibrary {
         LoomFunction("glyphCount", ["text"], parameterTypes: ["string"], returnType: "int?", example: "text.glyphCount(emoji) == 1", summary: "The number of glyphs CoreText draws for text as a plain attributed string (default font with system fallback), as CTLineGetGlyphCount: an emoji sequence the system font joins into one picture is 1, so text.glyphCount(emojiWithSkinTone(e, \"🏻\")) == 1 tells whether e takes a skin tone. nil past 4096 UTF-16 units."),
         LoomFunction("rightToLeft", ["text"], parameterTypes: ["string"], returnType: "bool", example: "text.rightToLeft(l10n(\"PeerInfo.ShowMoreText\")) ? 0 : 10", summary: "Whether CoreText lays text out right to left: its first glyph run (default font, natural direction) is right to left, as legacy code read CTRunGetStatus of a shaped line's first run to mirror an inset. False for empty text, text over 4096 UTF-16 units and text starting with a left-to-right or neutral-only run: text.rightToLeft(\"عرض المزيد\") is true, text.rightToLeft(\"Show more\") false."),
         LoomFunction("drawingSize", ["text", "font"], parameterTypes: ["string", "any"], optional: 1, returnType: "[number]", example: "text.drawingSize(title, 13)", summary: "Unconstrained native drawing bounds [width, height] for a plain string including trailing spaces, with the same font record as text.measure."),
-        LoomFunction("measure", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[number]", example: "text.measure(title, [\"size\": 13, \"weight\": \"medium\"], 300)", summary: "The size of text shaped by CoreText as [width, height, lineCount], equal to TextSystem.shapeAttributedText for the same string and font: lines wrap at maxWidth (default unlimited), the last of lineLimit lines is truncated with an ellipsis, width is the widest line rounded up and height is lines × (floor(ascent + descent) + 12 % spacing). font is a size or a record [\"size\": 13, \"weight\": \"medium\", \"design\": \"rounded\", \"monospaced\": false, \"digits\": false, \"features\": [\"cv09\"], \"name\": \"PostScript name\", \"kern\": 0.9] (system font unless name is set, default 13 regular; kern adds that many points after every character, like CoreText kerning). text may also be a list of spans [[\"text\": \"12\", \"weight\": \"semibold\", \"size\": 15], [\"text\": \".5\", \"size\": 12]] shaped as one paragraph, each span's size, weight, design, monospaced (mono), digits, features, name, kern or font record overriding font; line height then comes from the first span's font, as TextSystem.shapeAttributedText. Empty text is [0, 0, 0]. Works the same in the app, loom shot and test blocks. Font records also take style, the name of a host font style (as .font(\"style\") draws it: the theme's native font for that style, its style.weight variant when weight is given, the theme size otherwise), measured with the font the renderer uses and measured again when the theme's fonts change; markdown (\"medium\", \"bold\" or \"links\"), which measures the text as .markdown(mode) draws it, links as their text and **bold** in that weight; and truncation (\"middle\" or \"start\") for the last of lineLimit lines. In a view, a list of spans measured with a size or a font record without name is laid out by the renderer exactly as Text(spans:) with the matching font modifiers draws it (inline custom emoji, italic, quotes, spoilers; line height from the base font)."),
+        LoomFunction("measure", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[number]", example: "text.measure(title, [\"size\": 13, \"weight\": \"medium\"], 300)", summary: "The size of text shaped by CoreText as [width, height, lineCount], equal to TextSystem.shapeAttributedText for the same string and font: lines wrap at maxWidth (default unlimited), the last of lineLimit lines is truncated with an ellipsis, width is the widest line rounded up and height is lines × (floor(ascent + descent) + 12 % spacing). font is a size or a record [\"size\": 13, \"weight\": \"medium\", \"design\": \"rounded\", \"monospaced\": false, \"digits\": false, \"features\": [\"cv09\"], \"name\": \"PostScript name\", \"kern\": 0.9] (system font unless name is set, default 13 regular; kern adds that many points after every character, like CoreText kerning). text may also be a list of spans [[\"text\": \"12\", \"weight\": \"semibold\", \"size\": 15], [\"text\": \".5\", \"size\": 12]] shaped as one paragraph, each span's size, weight, design, monospaced (mono), digits, features, name, kern or font record overriding font; line height then comes from the first span's font, as TextSystem.shapeAttributedText. Empty text is [0, 0, 0]. Works the same in the app, loom shot and test blocks. Font records also take style, the name of a host font style (as .font(\"style\") draws it: the theme's native font for that style, its style.weight variant when weight is given, the theme size otherwise), measured with the font the renderer uses and measured again when the theme's fonts change; markdown (\"medium\", \"bold\" or \"links\"), which measures the text as .markdown(mode) draws it, links as their text and **bold** in that weight; and truncation (\"middle\" or \"start\") for the last of lineLimit lines. In a view, a list of spans measured with a font record that has \"rendered\": true and no name is laid out by the renderer exactly as Text(spans:) with the matching font modifiers draws it (inline custom emoji, italic, quotes, spoilers; line height from the base font)."),
         LoomFunction("size", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[number]", example: "text.size(\"End-to-end Encrypted\", 13)", summary: "text.measure without rounding the width: [width, height, lineCount] where width is the widest line's fractional typographic width, the width the native string size gives for the same string and font (kern included). For layouts that legacy code computed from the unrounded size, such as floor((size.width + 104) * 1.2)."),
         LoomFunction("clusters", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[record]", example: "text.clusters(name, [\"size\": 15, \"weight\": \"semibold\"], 260, 1)", summary: "Every grapheme cluster of text shaped like text.measure, in visual order per line, as [\"text\", \"index\", \"length\", \"line\", \"x\", \"caret\", \"caretEnd\", \"width\", \"top\", \"baseline\", \"truncation\", \"font\", \"size\", \"glyphs\", \"glyphIndex\", \"lineAscent\", \"lineDescent\"]: x and width are the cluster's pen position and advance, caret the line's caret offset before the cluster (CTLineGetOffsetForStringIndex, which leaves out the kerning between the cluster and the one before it, as legacy code that placed each character at its caret offset did), caretEnd the caret offset after it (on a truncated line the offset where the hidden text starts, before the ellipsis kerning; x + width for the ellipsis), top and baseline its line's offsets from the top, font and size the run's font (a fallback or emoji font where CoreText chose one), glyphs how many glyphs it drew and glyphIndex the visual index of its first glyph on the line. A ligature is one cluster with all its characters; the ellipsis of a truncated last line is a cluster with truncation true. For animating each character on its own track."),
         LoomFunction("frames", ["text", "font", "maxWidth", "lineLimit"], parameterTypes: ["any", "any", "number", "int"], optional: 3, returnType: "[record]?", example: "text.frames(caption, 13, 320, 2)", summary: "Rounded width, baseline y and height of each line, including truncation on the last allowed line. Accepts strings or spans up to 16,384 UTF-16 units."),
@@ -726,35 +726,38 @@ public enum LoomStandardLibrary {
             })
         }
         l.implementSource("theme.key") { _, call, emit in
-            guard let reader = call.origin as? LoomThemeReader else {
+            guard let reader = call.renderer as? LoomThemeReader else {
                 emit(.null)
                 return {}
             }
-            emit(reader.loomThemeKey)
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomThemeKey)
             }
+            emit(reader.loomThemeKey)
+            return cancel
         }
         l.implementSource("theme.scale") { _, call, emit in
-            guard let reader = call.origin as? LoomThemeReader else { return {} }
-            emit(reader.loomBackingScale)
-            return reader.loomObserveTheme { [weak reader] in
+            guard let reader = call.renderer as? LoomThemeReader else { return {} }
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomBackingScale)
             }
+            emit(reader.loomBackingScale)
+            return cancel
         }
         l.implementSource("theme.components") { args, call, emit in
             let color = args.first ?? .null
-            guard let reader = call.origin as? LoomThemeReader else {
+            guard let reader = call.renderer as? LoomThemeReader else {
                 emit(.null)
                 return {}
             }
-            emit(reader.loomColorComponents(color))
-            return reader.loomObserveTheme { [weak reader] in
+            let cancel = reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
                 emit(reader.loomColorComponents(color))
             }
+            emit(reader.loomColorComponents(color))
+            return cancel
         }
         l.implementSource("motion.reduced") { _, _, emit in
             emit(.bool(reduceMotion))
@@ -800,7 +803,7 @@ public enum LoomStandardLibrary {
             var elapsed = resume ? max(0, call.current.asFiniteDouble ?? 0) : 0
             if !resume { emit(.int(0)) }
             let exact = args.count > 3 ? args[3].isTruthy : false
-            guard running, let driver = call.origin as? LoomFrameDriver else { return {} }
+            guard running, let driver = call.renderer as? LoomFrameDriver else { return {} }
             return driver.loomFrames(maxFps: args.first?.asDouble ?? 0) { dt in
                 guard dt > 0 else { return }
                 elapsed += min(dt, 0.25) * 1000

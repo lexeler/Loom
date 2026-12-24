@@ -114,7 +114,7 @@ extension RasterGlyphTriangle3D {
         let uv = grid - cell, across = gradient(dx), down = gradient(dy)
         if level > 0.18 {
             let code = level > 0.55 ? RasterWater3D.doubleDash : RasterWater3D.dash
-            let ink = atlas.ink(g.maskOffset + code, uv, across, down)
+            let ink = RasterGlyph3D.ink(atlas.texels, atlas.start(g.maskOffset + code), uv, across, down)
             color += glow * (ink * (level > 0.55 ? 1.4 : 0.8) / level)
         } else {
             var choice = hash
@@ -123,7 +123,7 @@ extension RasterGlyphTriangle3D {
                 if g.live.z > 0 { phase += atlas.gust(world) * Double(g.live.z) }
                 if let slot = Int64(exactly: floor(phase)) { choice = Self.pick(hash, UInt32(truncatingIfNeeded: slot)) }
             }
-            let ink = atlas.ink(g, choice, uv, across, down)
+            let ink = RasterGlyph3D.ink(atlas.texels, atlas.picked(material, UInt32(g.countSparseInk.x), choice), uv, across, down)
             if ink > 0 {
                 let tint = base * 0.65 + 0.35 + light.sun * 0.15
                 color += tint * (ink * atlas.water.waves(p, g.countSparseInk.z, shadow) * keep)

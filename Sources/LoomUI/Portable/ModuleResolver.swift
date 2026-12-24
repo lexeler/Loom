@@ -6,6 +6,10 @@ public enum LoomModules {
         fileResolver(root: root, fallback: fallback, useLocal: { _ in true }, validate: validate)
     }
 
+    static func isBinaryAsset(_ file: URL) -> Bool {
+        ["ase", "aseprite"].contains(file.pathExtension.lowercased())
+    }
+
     static func fileResolver(root: URL, fallback: LoomModuleResolver?, useLocal: @escaping (String) -> Bool, validate: ((URL, Data) throws -> Void)?) -> LoomModuleResolver {
         let root = root.standardizedFileURL.resolvingSymlinksInPath()
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
@@ -31,16 +35,21 @@ public enum LoomModules {
                 throw LoomOverrideError("module must be a regular file of at most 1 MiB")
             }
             let bytes = try Data(contentsOf: file)
-            guard bytes.count <= 1_048_576, let text = String(data: bytes, encoding: .utf8) else {
+            guard bytes.count <= 1_048_576 else {
+                throw LoomOverrideError("module must be at most 1 MiB")
+            }
+            let binary = isBinaryAsset(file)
+            guard let text = binary ? "" : String(data: bytes, encoding: .utf8) else {
                 throw LoomOverrideError("module must be UTF-8 and at most 1 MiB")
             }
             try validate?(file, bytes)
             let relative = String(file.path.dropFirst(prefix.count))
             if !useLocal(relative) {
                 guard let fallback else { throw LoomOverrideError("no baseline module for \(relative)") }
-                return LoomModuleSource(id: file.path, text: try fallback(relative, nil).text)
+                let baseline = try fallback(relative, nil)
+                return LoomModuleSource(id: file.path, text: baseline.text, bytes: baseline.bytes)
             }
-            return LoomModuleSource(id: file.path, text: text)
+            return LoomModuleSource(id: file.path, text: text, bytes: binary ? Array(bytes) : nil)
         }
     }
 }

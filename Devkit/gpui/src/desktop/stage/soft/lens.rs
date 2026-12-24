@@ -1,4 +1,4 @@
-use super::{Capture, Group, Held, Layer, Part, Pictures, Shape, rect, stage};
+use super::{Capture, Group, Held, Layer, Part, Shape, rect, stage};
 use crate::desktop::{glass::Glass, stage::Stage};
 use gpui::CornerCurve;
 use safer_ffi::prelude::*;
@@ -18,7 +18,6 @@ struct Pending {
     start: usize,
     end: usize,
     key: Vec<u32>,
-    pictures: Pictures,
     map: Option<Pixmap>,
 }
 
@@ -94,7 +93,7 @@ fn prepare(s: &mut Stage, start: usize, x: f32, y: f32, width: u32, height: u32)
         return None;
     }
     let mut group = Group::gather(items, start, &s.frame.stops, &s.layers.drawn)?;
-    if group.parts.is_empty() {
+    if group.parts.is_empty() || group.mixes() {
         return None;
     }
     s.layers.lenses.reserve(&group, pixels)?;
@@ -112,7 +111,7 @@ fn prepare(s: &mut Stage, start: usize, x: f32, y: f32, width: u32, height: u32)
         return None;
     }
     let map = group.draw_sized([width, height], s.scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)?;
-    Some(Pending { start, end: s.frame.items.len(), key, pictures: group.pictures(), map: Some(map) })
+    Some(Pending { start, end: s.frame.items.len(), key, map: Some(map) })
 }
 
 #[ffi_export]
@@ -147,13 +146,13 @@ pub fn loom_glass_content_read(mut rgba: c_slice::Mut<'_, u8>) -> bool {
 #[ffi_export]
 pub fn loom_glass_content_apply(program: c_slice::Ref<'_, u8>) -> bool {
     stage(|s| {
-        let Some(Pending { start, end, key, pictures, .. }) = s.layers.lenses.pending.take() else { return false };
+        let Some(Pending { start, end, key, .. }) = s.layers.lenses.pending.take() else { return false };
         if s.frame.items.len() != end {
             return false;
         }
         let Some(glass) = Glass::with_content(&program) else { return false };
         let Some(Shape::Glass(plain)) = s.frame.items.get(start - 1).map(|item| &item.shape) else { return false };
-        s.layers.lenses.held.insert(key, Held { image: Lens { plain: plain.clone(), lensed: glass.clone() }, pictures, painted: true });
+        s.layers.lenses.held.insert(key, Held { image: Lens { plain: plain.clone(), lensed: glass.clone() }, painted: true });
         replace(s, start, glass);
         true
     })
@@ -270,7 +269,7 @@ mod tests {
             image(media::Draw { bounds, image: bounds, radii: Corners::default(), opacity: 1., data });
         }
         assert!(!loom_glass_content_end(0., 0., 64, 64));
-        assert_eq!(stage(|s| (s.frame.items.len(), s.layers.sources.len())), (4, 0));
+        assert_eq!(stage(|s| (s.frame.items.len(), s.layers.sources.pictures.len())), (4, 0));
         reset();
     }
 

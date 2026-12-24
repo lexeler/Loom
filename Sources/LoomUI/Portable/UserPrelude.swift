@@ -259,6 +259,8 @@ public final class LoomUserPrelude {
     }
 
     public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true) {
+        var resolver = resolver
+        resolver.preludeLookup = nil
         locked {
             host = Host(resolver: resolver, abi: abi, cacheDirectory: cacheDirectory, servedKey: servedKey, screens: screens)
             cacheSigner = nil

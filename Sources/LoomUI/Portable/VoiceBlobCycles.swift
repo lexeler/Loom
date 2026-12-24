@@ -15,7 +15,7 @@ struct VoiceBlobCycles {
     static let segments = 4
 
     private(set) var morph: LoomVoiceBlobMorph
-    private var id = 0
+    private(set) var id = 0
 
     init(_ config: LoomVoiceBlobConfig) { morph = LoomVoiceBlobMorph(config) }
 
@@ -45,7 +45,7 @@ struct VoiceBlobCycles {
         id += 1
         guard let from = morph.from, let to = morph.to, let (begin, duration) = morph.cycle else { return nil }
         let outlines = (0 ... Self.segments).map { step in
-            LoomVoiceBlobGeometry.outline(LoomVoiceBlobGeometry.lerp(from, to, CGFloat(step) / CGFloat(Self.segments)))
+            LoomVoiceBlobGeometry.outline(from: from, to: to, at: CGFloat(step) / CGFloat(Self.segments))
         }
         return Run(id: id, outlines: outlines, begin: begin, duration: duration, continues: continues)
     }

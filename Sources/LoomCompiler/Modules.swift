@@ -380,6 +380,7 @@ extension LoomCompiler {
         var lexer = Lexer(source)
         guard let tokens = try? lexer.tokens() else { return false }
         var parser = Parser(tokens)
+        parser.acceptsModulesOnly = true
         return (try? parser.file().isModule) == true
     }
 }

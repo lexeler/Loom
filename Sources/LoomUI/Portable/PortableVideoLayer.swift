@@ -4,6 +4,7 @@ import LoomCore
 
 public final class LoomVideoLayer: SimpleLayer {
     public var onTransformChange: (() -> Void)?
+    public var preventsCapture = false
 
     public var quarterTurns: Int {
         let turns = Int((atan2(affineTransform.b, affineTransform.a) / (.pi / 2)).rounded())

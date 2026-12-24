@@ -11,19 +11,22 @@ impl Item {
         if shadow.inset || color.a < 1. {
             return None;
         }
-        let Corners { top_left, top_right, bottom_right, bottom_left } = *radii;
         let Edges { top, right, bottom, left } = *edges;
-        let radius = top_left.max(top_right).max(bottom_right).max(bottom_left);
         let border = top.max(right).max(bottom).max(left);
-        let corner = if next.curve == CornerCurve::Circular { radius * ARC_INSET } else { radius };
-        let inner = bounds.dilate(-(corner + border + px(1. / scale))).intersect(&next.clip).intersect(&self.clip);
-        let near = |at: Pixels| px((f32::from(at) * scale).ceil() / scale);
-        let far = |at: Pixels| px((f32::from(at) * scale).floor() / scale);
-        let (left, top, right, bottom) = (near(inner.left()), near(inner.top()), far(inner.right()), far(inner.bottom()));
-        let hidden = (right > left && bottom > top).then(|| Bounds::from_corners(point(left, top), point(right, bottom)))?;
+        let hidden = inside(&bounds.dilate(-border), radii, next.curve, &next.clip.intersect(&self.clip), scale)?;
         let drawn = (*casts + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * REACH).intersect(&self.clip);
         (area(hidden) * 2. >= area(drawn)).then_some(hidden)
     }
+}
+
+pub(super) fn inside(bounds: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, clip: &Bounds<Pixels>, scale: f32) -> Option<Bounds<Pixels>> {
+    let radius = radii.top_left.max(radii.top_right).max(radii.bottom_right).max(radii.bottom_left);
+    let corner = if curve == CornerCurve::Circular { radius * ARC_INSET } else { radius };
+    let inner = bounds.dilate(-(corner + px(1. / scale))).intersect(clip);
+    let near = |at: Pixels| px((f32::from(at) * scale).ceil() / scale);
+    let far = |at: Pixels| px((f32::from(at) * scale).floor() / scale);
+    let (left, top, right, bottom) = (near(inner.left()), near(inner.top()), far(inner.right()), far(inner.bottom()));
+    (right > left && bottom > top).then(|| Bounds::from_corners(point(left, top), point(right, bottom)))
 }
 
 fn area(bounds: Bounds<Pixels>) -> f32 {

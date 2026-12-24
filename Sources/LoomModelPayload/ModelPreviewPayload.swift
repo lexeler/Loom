@@ -29,6 +29,7 @@ public struct ModelPreviewPayload: Equatable {
         public var jointWeights: [Float]
         public var name: String
         public var cards: [Float]
+        public var colors: [UInt8]
 
         public init(
             positions: [Float],
@@ -39,10 +40,12 @@ public struct ModelPreviewPayload: Equatable {
             jointIndices: [UInt16] = [],
             jointWeights: [Float] = [],
             name: String = "",
-            cards: [Float] = []
+            cards: [Float] = [],
+            colors: [UInt8] = []
         ) {
             self.name = name
             self.cards = cards
+            self.colors = colors
             self.positions = positions
             self.normals = normals
             self.texcoords = texcoords
@@ -65,6 +68,47 @@ public struct ModelPreviewPayload: Equatable {
         }
     }
 
+    public enum Coverage: Equatable {
+        case opaque
+        case mask(cutoff: Float)
+        case blend
+    }
+
+    public struct Wrap: Equatable {
+        public enum Mode: UInt32 {
+            case `repeat` = 0
+            case clamp = 1
+            case mirror = 2
+        }
+
+        public var u: Mode
+        public var v: Mode
+
+        public init(u: Mode = .repeat, v: Mode = .repeat) {
+            self.u = u
+            self.v = v
+        }
+
+        fileprivate var code: UInt32 { u.rawValue | v.rawValue << 2 }
+
+        fileprivate init?(code: UInt32) {
+            guard code < 16, let u = Mode(rawValue: code & 3), let v = Mode(rawValue: code >> 2) else { return nil }
+            self.init(u: u, v: v)
+        }
+    }
+
+    public struct Emission: Equatable {
+        public var color: SIMD3<Float>
+        public var texture: Int32
+        public var wrap: Wrap
+
+        public init(color: SIMD3<Float> = .zero, texture: Int32 = -1, wrap: Wrap = Wrap()) {
+            self.color = color
+            self.texture = texture
+            self.wrap = wrap
+        }
+    }
+
     public struct Material: Equatable {
         public var color: SIMD4<Float>
         public var metalness: Float
@@ -73,8 +117,12 @@ public struct ModelPreviewPayload: Equatable {
         public var lighting: Lighting
         public var isDoubleSided: Bool
         public var name: String
+        public var coverage: Coverage
+        public var wrap: Wrap
+        public var emission: Emission
 
-        public init(color: SIMD4<Float>, metalness: Float, roughness: Float, texture: Int32, lighting: Lighting, isDoubleSided: Bool, name: String = "") {
+        public init(color: SIMD4<Float>, metalness: Float, roughness: Float, texture: Int32, lighting: Lighting, isDoubleSided: Bool, name: String = "",
+                    coverage: Coverage = .opaque, wrap: Wrap = Wrap(), emission: Emission = Emission()) {
             self.color = color
             self.metalness = metalness
             self.roughness = roughness
@@ -82,7 +130,12 @@ public struct ModelPreviewPayload: Equatable {
             self.lighting = lighting
             self.isDoubleSided = isDoubleSided
             self.name = name
+            self.coverage = coverage
+            self.wrap = wrap
+            self.emission = emission
         }
+
+        fileprivate var isExtended: Bool { coverage != .opaque || wrap != Wrap() || emission != Emission() }
     }
 
     public struct Texture: Equatable {
@@ -199,20 +252,26 @@ public struct ModelPreviewPayload: Equatable {
     public static let magic: UInt32 = 0x334D_4754
     public static let version: UInt32 = 1
     public static let versionSkinned: UInt32 = 2
+    public static let versionSurfaces: UInt32 = 3
     private static let doubleSidedFlag: UInt32 = 1
     private static let namedFlag: UInt32 = 2
+    private static let extendedFlag: UInt32 = 4
+    private static let extensionBytes = 32
     private static let normalsFlag: UInt32 = 1
     private static let texcoordsFlag: UInt32 = 2
     private static let skinFlag: UInt32 = 4
     private static let meshNamedFlag: UInt32 = 8
     private static let cardsFlag: UInt32 = 16
+    private static let colorsFlag: UInt32 = 32
     public static let maxCardOffset: Float = 30
     private static let trackTranslationFlag: UInt32 = 1
     private static let trackRotationFlag: UInt32 = 2
     private static let trackScaleFlag: UInt32 = 4
 
+    public var requiresVersion3: Bool { materials.contains { $0.isExtended } || meshes.contains { !$0.colors.isEmpty } }
+
     public var requiresVersion2: Bool {
-        if skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty || !$0.cards.isEmpty }) {
+        if requiresVersion3 || skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty || !$0.cards.isEmpty }) {
             return true
         }
         return meshes.contains { !$0.jointIndices.isEmpty || !$0.jointWeights.isEmpty }
@@ -237,6 +296,7 @@ public struct ModelPreviewPayload: Equatable {
         for material in materials where !material.name.isEmpty {
             guard add(4), add(material.name.utf8.count) else { return nil }
         }
+        guard addMul(materials.count { $0.isExtended }, Self.extensionBytes) else { return nil }
         for texture in textures {
             guard add(8), add(texture.pixels.count) else { return nil }
         }
@@ -248,6 +308,7 @@ public struct ModelPreviewPayload: Equatable {
                   addMul(mesh.jointIndices.count, 2),
                   addMul(mesh.jointWeights.count, 4),
                   addMul(mesh.cards.count, 4),
+                  add(mesh.colors.count),
                   addMul(mesh.indices.count, 4) else {
                 return nil
             }
@@ -407,8 +468,13 @@ public struct ModelPreviewPayload: Equatable {
             guard values.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else {
                 throw ModelPreviewPayloadError.malformed
             }
-            guard material.texture >= -1, Int(material.texture) < textures.count else {
+            guard material.texture >= -1, Int(material.texture) < textures.count, material.emission.texture >= -1, Int(material.emission.texture) < textures.count else {
                 throw ModelPreviewPayloadError.malformed
+            }
+            let glow = material.emission.color
+            guard [glow.x, glow.y, glow.z].allSatisfy({ $0 >= 0 && $0 <= 1 }) else { throw ModelPreviewPayloadError.malformed }
+            if case let .mask(cutoff) = material.coverage {
+                guard cutoff >= 0, cutoff <= 1 else { throw ModelPreviewPayloadError.malformed }
             }
         }
 
@@ -429,6 +495,7 @@ public struct ModelPreviewPayload: Equatable {
             guard mesh.cards.isEmpty || mesh.cards.count == vertexCount * 2, mesh.cards.allSatisfy({ abs($0) <= ModelPreviewPayload.maxCardOffset }) else {
                 throw ModelPreviewPayloadError.malformed
             }
+            guard mesh.colors.isEmpty || mesh.colors.count == vertexCount * 4 else { throw ModelPreviewPayloadError.malformed }
             if !mesh.jointIndices.isEmpty {
                 guard jointCount > 0, mesh.jointIndices.count == vertexCount * 4, mesh.jointWeights.count == vertexCount * 4 else {
                     throw ModelPreviewPayloadError.malformed
@@ -559,7 +626,7 @@ public struct ModelPreviewPayload: Equatable {
         let useV2 = forceVersion2 || requiresVersion2
         var writer = ModelPreviewWriter()
         writer.u32(ModelPreviewPayload.magic)
-        writer.u32(useV2 ? ModelPreviewPayload.versionSkinned : ModelPreviewPayload.version)
+        writer.u32(requiresVersion3 ? ModelPreviewPayload.versionSurfaces : (useV2 ? ModelPreviewPayload.versionSkinned : ModelPreviewPayload.version))
         writer.u32(UInt32(materials.count))
         writer.u32(UInt32(textures.count))
         writer.u32(UInt32(meshes.count))
@@ -573,8 +640,10 @@ public struct ModelPreviewPayload: Equatable {
             writer.u32(UInt32(bitPattern: material.texture))
             writer.u32(material.lighting.rawValue)
             let named = useV2 && !material.name.isEmpty
-            writer.u32((material.isDoubleSided ? ModelPreviewPayload.doubleSidedFlag : 0) | (named ? ModelPreviewPayload.namedFlag : 0))
+            writer.u32((material.isDoubleSided ? ModelPreviewPayload.doubleSidedFlag : 0) | (named ? ModelPreviewPayload.namedFlag : 0)
+                | (material.isExtended ? ModelPreviewPayload.extendedFlag : 0))
             if named { writer.string(material.name) }
+            if material.isExtended { writer.surface(material) }
         }
         for texture in textures {
             writer.u32(UInt32(texture.width))
@@ -598,6 +667,7 @@ public struct ModelPreviewPayload: Equatable {
             if useV2 && !mesh.cards.isEmpty {
                 flags |= ModelPreviewPayload.cardsFlag
             }
+            if !mesh.colors.isEmpty { flags |= ModelPreviewPayload.colorsFlag }
             writer.u32(UInt32(mesh.vertexCount))
             writer.u32(UInt32(mesh.triangleCount))
             writer.u32(flags)
@@ -617,6 +687,7 @@ public struct ModelPreviewPayload: Equatable {
             if useV2 && !mesh.cards.isEmpty {
                 writer.floats(mesh.cards)
             }
+            if !mesh.colors.isEmpty { writer.bytes(Data(mesh.colors)) }
             writer.indices(mesh.indices)
         }
         if useV2 {
@@ -672,10 +743,10 @@ public struct ModelPreviewPayload: Equatable {
             throw ModelPreviewPayloadError.malformed
         }
         let version = try reader.u32()
-        guard version == ModelPreviewPayload.version || version == ModelPreviewPayload.versionSkinned else {
+        guard (ModelPreviewPayload.version...ModelPreviewPayload.versionSurfaces).contains(version) else {
             throw ModelPreviewPayloadError.malformed
         }
-        let isV2 = version == ModelPreviewPayload.versionSkinned
+        let isV2 = version >= ModelPreviewPayload.versionSkinned, isV3 = version == ModelPreviewPayload.versionSurfaces
         let materialCount = Int(try reader.u32())
         let textureCount = Int(try reader.u32())
         let meshCount = Int(try reader.u32())
@@ -720,11 +791,13 @@ public struct ModelPreviewPayload: Equatable {
                 throw ModelPreviewPayloadError.malformed
             }
             let flags = try reader.u32()
-            guard flags & ~(isV2 ? doubleSidedFlag | namedFlag : doubleSidedFlag) == 0 else {
+            guard flags & ~(doubleSidedFlag | (isV2 ? namedFlag : 0) | (isV3 ? extendedFlag : 0)) == 0 else {
                 throw ModelPreviewPayloadError.malformed
             }
             let name = flags & namedFlag != 0 ? try reader.string(maxBytes: limits.maxNameBytes) : ""
-            materials.append(Material(color: SIMD4(values[0], values[1], values[2], values[3]), metalness: values[4], roughness: values[5], texture: texture, lighting: lighting, isDoubleSided: flags & doubleSidedFlag != 0, name: name))
+            var material = Material(color: SIMD4(values[0], values[1], values[2], values[3]), metalness: values[4], roughness: values[5], texture: texture, lighting: lighting, isDoubleSided: flags & doubleSidedFlag != 0, name: name)
+            if flags & extendedFlag != 0 { try reader.surface(&material) }
+            materials.append(material)
         }
 
         var textures: [Texture] = []
@@ -753,7 +826,7 @@ public struct ModelPreviewPayload: Equatable {
         meshes.reserveCapacity(meshCount)
         var vertices = 0
         var triangles = 0
-        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag | cardsFlag) : (normalsFlag | texcoordsFlag)
+        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag | cardsFlag | (isV3 ? colorsFlag : 0)) : (normalsFlag | texcoordsFlag)
         for _ in 0 ..< meshCount {
             let vertexCount = Int(try reader.u32())
             let triangleCount = Int(try reader.u32())
@@ -766,7 +839,7 @@ public struct ModelPreviewPayload: Equatable {
             let hasSkin = flags & skinFlag != 0
             let meshName = flags & meshNamedFlag != 0 ? try reader.string(maxBytes: limits.maxNameBytes) : ""
             let vertexStride = 12 + (flags & normalsFlag != 0 ? 12 : 0)
-                + (flags & texcoordsFlag != 0 ? 8 : 0) + (hasSkin ? 24 : 0) + (flags & cardsFlag != 0 ? 8 : 0)
+                + (flags & texcoordsFlag != 0 ? 8 : 0) + (hasSkin ? 24 : 0) + (flags & cardsFlag != 0 ? 8 : 0) + (flags & colorsFlag != 0 ? 4 : 0)
             guard !hasSkin || jointCount > 0 else {
                 throw ModelPreviewPayloadError.malformed
             }
@@ -787,6 +860,7 @@ public struct ModelPreviewPayload: Equatable {
             let jointWeights = hasSkin ? try reader.floats(count: vertexCount * 4) : []
             let cards = flags & cardsFlag != 0 ? try reader.floats(count: vertexCount * 2) : []
             for c in cards where !(abs(c) <= maxCardOffset) { throw ModelPreviewPayloadError.malformed }
+            let colors = flags & colorsFlag != 0 ? [UInt8](try reader.bytes(count: vertexCount * 4)) : []
             let indices = try reader.indices(count: triangleCount * 3)
             meshes.append(Mesh(
                 positions: positions,
@@ -797,7 +871,8 @@ public struct ModelPreviewPayload: Equatable {
                 jointIndices: jointIndices,
                 jointWeights: jointWeights,
                 name: meshName,
-                cards: cards
+                cards: cards,
+                colors: colors
             ))
         }
 
@@ -1032,5 +1107,34 @@ private struct ModelPreviewReader {
     mutating func indices(count: Int) throws -> [UInt32] {
         let range = try take(try byteCount(count, 4))
         return LoomWireBytes.words32(data, in: range)
+    }
+}
+
+private extension ModelPreviewWriter {
+    mutating func surface(_ material: ModelPreviewPayload.Material) {
+        let (mode, cutoff): (UInt32, Float) = switch material.coverage {
+        case .opaque: (0, 0)
+        case let .mask(cutoff): (1, cutoff)
+        case .blend: (2, 0)
+        }
+        u32(mode)
+        u32(cutoff.bitPattern)
+        u32(material.wrap.code)
+        let glow = material.emission
+        floats([glow.color.x, glow.color.y, glow.color.z])
+        u32(UInt32(bitPattern: glow.texture))
+        u32(glow.wrap.code)
+    }
+}
+
+private extension ModelPreviewReader {
+    mutating func surface(_ material: inout ModelPreviewPayload.Material) throws {
+        let mode = try u32(), cutoff = Float(bitPattern: try u32())
+        guard mode <= 2, mode == 1 || cutoff.bitPattern == 0, let wrap = ModelPreviewPayload.Wrap(code: try u32()) else { throw ModelPreviewPayloadError.malformed }
+        let color = try floats(count: 3), texture = Int32(bitPattern: try u32())
+        guard let glowWrap = ModelPreviewPayload.Wrap(code: try u32()) else { throw ModelPreviewPayloadError.malformed }
+        material.coverage = mode == 0 ? .opaque : (mode == 1 ? .mask(cutoff: cutoff) : .blend)
+        material.wrap = wrap
+        material.emission = ModelPreviewPayload.Emission(color: SIMD3(color[0], color[1], color[2]), texture: texture, wrap: glowWrap)
     }
 }

@@ -80,25 +80,61 @@ struct GLTFDDS: GLTFBlockRows {
             switch format {
             case .bc7:
                 guard GLTFBC7.decode(bytes, at: offset, into: &pixels, start: start, stride: stride) else { return false }
-            case .bc4, .bc5:
-                let red = channel(at: offset)
-                let green = format == .bc5 ? channel(at: offset + 8) : .zero
-                for i in 0..<16 {
-                    pixels[start + (i / 4) * stride + i % 4] = red[i] | green[i] << 8 | 0xFF00_0000
+            case .bc4:
+                let rRamp = Self.channelRamp(bytes, at: offset)
+                var rIdx = Self.read6(bytes, offset &+ 2)
+                for y in 0..<4 {
+                    let line = start &+ y &* stride
+                    pixels[line] = rRamp[Int(rIdx & 7)] | 0xFF00_0000; rIdx &>>= 3
+                    pixels[line &+ 1] = rRamp[Int(rIdx & 7)] | 0xFF00_0000; rIdx &>>= 3
+                    pixels[line &+ 2] = rRamp[Int(rIdx & 7)] | 0xFF00_0000; rIdx &>>= 3
+                    pixels[line &+ 3] = rRamp[Int(rIdx & 7)] | 0xFF00_0000; rIdx &>>= 3
                 }
-            case .bc1, .bc2, .bc3:
-                let color = offset + format.size - 8
-                let palette = colors(at: color)
-                let indices = GLTFWebP.number(bytes, color + 4, 4)
-                var alpha = SIMD16<UInt32>(repeating: 255)
-                if format == .bc2 {
-                    for i in 0..<16 { alpha[i] = UInt32(bytes[offset + i / 2] >> ((i % 2) * 4) & 15) * 17 }
-                } else if format == .bc3 {
-                    alpha = channel(at: offset)
+            case .bc5:
+                let rRamp = Self.channelRamp(bytes, at: offset)
+                let gRamp = Self.channelRamp(bytes, at: offset &+ 8)
+                var rIdx = Self.read6(bytes, offset &+ 2)
+                var gIdx = Self.read6(bytes, offset &+ 10)
+                for y in 0..<4 {
+                    let line = start &+ y &* stride
+                    pixels[line] = rRamp[Int(rIdx & 7)] | gRamp[Int(gIdx & 7)] &<< 8 | 0xFF00_0000; rIdx &>>= 3; gIdx &>>= 3
+                    pixels[line &+ 1] = rRamp[Int(rIdx & 7)] | gRamp[Int(gIdx & 7)] &<< 8 | 0xFF00_0000; rIdx &>>= 3; gIdx &>>= 3
+                    pixels[line &+ 2] = rRamp[Int(rIdx & 7)] | gRamp[Int(gIdx & 7)] &<< 8 | 0xFF00_0000; rIdx &>>= 3; gIdx &>>= 3
+                    pixels[line &+ 3] = rRamp[Int(rIdx & 7)] | gRamp[Int(gIdx & 7)] &<< 8 | 0xFF00_0000; rIdx &>>= 3; gIdx &>>= 3
                 }
-                for i in 0..<16 {
-                    let rgba = palette[indices >> (2 * i) & 3]
-                    pixels[start + (i / 4) * stride + i % 4] = rgba & (0x00FF_FFFF | alpha[i] << 24)
+            case .bc1:
+                let palette = Self.colors(bytes, at: offset, isBC1: true)
+                var idx = Self.read4(bytes, offset &+ 4)
+                for y in 0..<4 {
+                    let line = start &+ y &* stride
+                    pixels[line] = palette[Int(idx & 3)]; idx &>>= 2
+                    pixels[line &+ 1] = palette[Int(idx & 3)]; idx &>>= 2
+                    pixels[line &+ 2] = palette[Int(idx & 3)]; idx &>>= 2
+                    pixels[line &+ 3] = palette[Int(idx & 3)]; idx &>>= 2
+                }
+            case .bc2:
+                let palette = Self.colors(bytes, at: offset &+ 8, isBC1: false)
+                var idx = Self.read4(bytes, offset &+ 12)
+                for y in 0..<4 {
+                    let line = start &+ y &* stride
+                    let a01 = UInt32(bytes[offset &+ y &* 2])
+                    let a23 = UInt32(bytes[offset &+ y &* 2 &+ 1])
+                    pixels[line] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | ((a01 & 15) &* 17) &<< 24; idx &>>= 2
+                    pixels[line &+ 1] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | ((a01 &>> 4) &* 17) &<< 24; idx &>>= 2
+                    pixels[line &+ 2] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | ((a23 & 15) &* 17) &<< 24; idx &>>= 2
+                    pixels[line &+ 3] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | ((a23 &>> 4) &* 17) &<< 24; idx &>>= 2
+                }
+            case .bc3:
+                let aRamp = Self.channelRamp(bytes, at: offset)
+                var aIdx = Self.read6(bytes, offset &+ 2)
+                let palette = Self.colors(bytes, at: offset &+ 8, isBC1: false)
+                var idx = Self.read4(bytes, offset &+ 12)
+                for y in 0..<4 {
+                    let line = start &+ y &* stride
+                    pixels[line] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | aRamp[Int(aIdx & 7)] &<< 24; idx &>>= 2; aIdx &>>= 3
+                    pixels[line &+ 1] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | aRamp[Int(aIdx & 7)] &<< 24; idx &>>= 2; aIdx &>>= 3
+                    pixels[line &+ 2] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | aRamp[Int(aIdx & 7)] &<< 24; idx &>>= 2; aIdx &>>= 3
+                    pixels[line &+ 3] = (palette[Int(idx & 3)] & 0x00FF_FFFF) | aRamp[Int(aIdx & 7)] &<< 24; idx &>>= 2; aIdx &>>= 3
                 }
             }
             offset += format.size
@@ -106,39 +142,47 @@ struct GLTFDDS: GLTFBlockRows {
         return true
     }
 
-    private func colors(at start: Int) -> SIMD4<UInt32> {
-        let a = GLTFWebP.number(bytes, start, 2), b = GLTFWebP.number(bytes, start + 2, 2)
-        let transparent = format == .bc1 && a <= b
-        var palette = SIMD4<UInt32>(repeating: 0xFF00_0000)
-        if transparent { palette[3] = 0 }
-        for channel in 0..<3 {
-            let shift = channel == 0 ? 11 : channel == 1 ? 5 : 0
-            let width = channel == 1 ? 6 : 5
-            func expand(_ color: Int) -> UInt32 {
-                let value = color >> shift & ((1 << width) - 1)
-                return UInt32((value << (8 - width)) | (value >> (2 * width - 8)))
-            }
-            let x = expand(a), y = expand(b), bits = channel * 8
-            palette[0] |= x << bits
-            palette[1] |= y << bits
-            if transparent {
-                palette[2] |= ((x + y) / 2) << bits
-            } else {
-                palette[2] |= ((2 * x + y) / 3) << bits
-                palette[3] |= ((x + 2 * y) / 3) << bits
-            }
-        }
-        return palette
+    @inline(__always)
+    private static func div3(_ value: UInt32) -> UInt32 {
+        (value &* 43691) &>> 17
     }
 
-    private func channel(at start: Int) -> SIMD16<UInt32> {
-        let a = UInt32(bytes[start]), b = UInt32(bytes[start + 1])
-        var ramp = SIMD8<UInt32>(a, b, 0, 0, 0, 0, 0, 255)
-        let steps: UInt32 = a > b ? 7 : 5
-        for i in 1..<steps { ramp[Int(i) + 1] = ((steps - i) * a + i * b) / steps }
-        let indices = GLTFWebP.number(bytes, start + 2, 6)
-        var result = SIMD16<UInt32>()
-        for i in 0..<16 { result[i] = ramp[indices >> (i * 3) & 7] }
-        return result
+    @inline(__always)
+    private static func read4(_ bytes: [UInt8], _ start: Int) -> UInt32 {
+        UInt32(bytes[start]) | UInt32(bytes[start &+ 1]) &<< 8 | UInt32(bytes[start &+ 2]) &<< 16 | UInt32(bytes[start &+ 3]) &<< 24
+    }
+
+    @inline(__always)
+    private static func read6(_ bytes: [UInt8], _ start: Int) -> UInt64 {
+        UInt64(bytes[start]) | UInt64(bytes[start &+ 1]) &<< 8 | UInt64(bytes[start &+ 2]) &<< 16 |
+            UInt64(bytes[start &+ 3]) &<< 24 | UInt64(bytes[start &+ 4]) &<< 32 | UInt64(bytes[start &+ 5]) &<< 40
+    }
+
+    @inline(__always)
+    private static func colors(_ bytes: [UInt8], at start: Int, isBC1: Bool) -> SIMD4<UInt32> {
+        let a = UInt32(bytes[start]) | UInt32(bytes[start &+ 1]) &<< 8
+        let b = UInt32(bytes[start &+ 2]) | UInt32(bytes[start &+ 3]) &<< 8
+        let r0 = a &>> 11, g0 = (a &>> 5) & 63, b0 = a & 31
+        let r1 = b &>> 11, g1 = (b &>> 5) & 63, b1 = b & 31
+        let rx = (r0 &<< 3) | (r0 &>> 2), gx = (g0 &<< 2) | (g0 &>> 4), bx = (b0 &<< 3) | (b0 &>> 2)
+        let ry = (r1 &<< 3) | (r1 &>> 2), gy = (g1 &<< 2) | (g1 &>> 4), by = (b1 &<< 3) | (b1 &>> 2)
+        let p0 = 0xFF00_0000 | rx | gx &<< 8 | bx &<< 16
+        let p1 = 0xFF00_0000 | ry | gy &<< 8 | by &<< 16
+        if isBC1 && a <= b {
+            let p2 = 0xFF00_0000 | ((rx &+ ry) &>> 1) | ((gx &+ gy) &>> 1) &<< 8 | ((bx &+ by) &>> 1) &<< 16
+            return SIMD4(p0, p1, p2, 0)
+        }
+        let p2 = 0xFF00_0000 | div3(2 &* rx &+ ry) | div3(2 &* gx &+ gy) &<< 8 | div3(2 &* bx &+ by) &<< 16
+        let p3 = 0xFF00_0000 | div3(rx &+ 2 &* ry) | div3(gx &+ 2 &* gy) &<< 8 | div3(bx &+ 2 &* by) &<< 16
+        return SIMD4(p0, p1, p2, p3)
+    }
+
+    @inline(__always)
+    private static func channelRamp(_ bytes: [UInt8], at start: Int) -> SIMD8<UInt32> {
+        let a = UInt32(bytes[start]), b = UInt32(bytes[start &+ 1])
+        if a > b {
+            return SIMD8(a, b, (6 &* a &+ b) / 7, (5 &* a &+ 2 &* b) / 7, (4 &* a &+ 3 &* b) / 7, (3 &* a &+ 4 &* b) / 7, (2 &* a &+ 5 &* b) / 7, (a &+ 6 &* b) / 7)
+        }
+        return SIMD8(a, b, (4 &* a &+ b) / 5, (3 &* a &+ 2 &* b) / 5, (2 &* a &+ 3 &* b) / 5, (a &+ 4 &* b) / 5, 0, 255)
     }
 }

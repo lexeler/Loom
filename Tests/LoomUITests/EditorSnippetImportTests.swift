@@ -3,6 +3,19 @@ import LoomTools
 import XCTest
 
 final class EditorSnippetImportTests: XCTestCase {
+    func testInsertKeepsTheRequestedImportWhenReplacingTheDocument() throws {
+        let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let scroll = try XCTUnwrap(editor.subviews.compactMap { $0 as? NSScrollView }.first)
+        let view = try XCTUnwrap(scroll.documentView as? NSTextView)
+        let snippet = "Text(format.bytes(1536))"
+        for source in ["import time\nText()", "import format\nText()"] {
+            editor.setText(source, language: .loom)
+            view.setSelectedRange(NSRange(location: 0, length: source.utf16.count))
+            editor.insert(snippet, importing: "format")
+            XCTAssertEqual(editor.text, "import format\n" + snippet)
+        }
+    }
+
     func testInsertAfterFinalImportWithoutTrailingNewline() throws {
         let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let source = "import existing"

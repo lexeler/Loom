@@ -43,6 +43,10 @@ public struct LoomClusterStyle {
     func shapes(like other: Self) -> Bool {
         font === other.font && kern == other.kern && face == other.face && attachment == nil && other.attachment == nil
     }
+
+    func spaces(like other: Self) -> Bool {
+        font === other.font && kern == other.kern && face == other.face && attachment == other.attachment && gap == other.gap
+    }
 }
 
 public final class LoomClusterLine: LoomLineGeometry {
@@ -466,18 +470,24 @@ public struct LoomClusterBreaker {
         let isRightToLeft: Bool
     }
 
-    fileprivate init(_ text: LoomClusterText, lineBreaks: [Int]?) {
+    fileprivate init(_ text: LoomClusterText, lineBreaks: [Int]?, earlier: LoomClusterBreaker?) {
         self.text = text
         let source = text.string as NSString
         self.source = source
-        let units = Array(text.string.utf16)
-        let clusters = text.clusters(in: NSRange(location: 0, length: source.length), source: source, units: units)
-        self.clusters = clusters
         length = source.length
+        let start = lineBreaks == nil ? 0 : earlier.map { text.unchangedLength(since: $0.text) } ?? 0
+        let units = Array(start == 0 ? text.string.utf16 : source.substring(from: start).utf16)
+        var clusters = text.clusters(in: NSRange(location: start, length: source.length - start), source: source, units: units)
         let scalars = lineBreaks == nil ? clusters.map { Self.scalar(in: units, at: NSMaxRange($0.range) - 1) } : []
-        let isHardBreak = lineBreaks == nil ? scalars.map(Self.isHardBreak) : clusters.map {
-            Self.isHardBreak(UInt32(units[NSMaxRange($0.range) - 1]))
+        var isHardBreak = lineBreaks == nil ? scalars.map(Self.isHardBreak) : clusters.map {
+            Self.isHardBreak(UInt32(units[NSMaxRange($0.range) - 1 - start]))
         }
+        if start > 0, let earlier {
+            let kept = earlier.index(at: start)
+            clusters = earlier.clusters[..<kept] + clusters
+            isHardBreak = earlier.isHardBreak[..<kept] + isHardBreak
+        }
+        self.clusters = clusters
         var paragraphs: [(end: Int, isRightToLeft: Bool)] = []
         var direction = LoomClusterLine.Direction.neutral, containsTabs = false
         for index in clusters.indices {
@@ -700,8 +710,21 @@ public struct LoomClusterText {
 
     public var firstFont: LoomFont? { styles.first?.font }
 
-    public func breaker() -> LoomClusterBreaker {
-        LoomClusterBreaker(self, lineBreaks: shaper.lineBreaks(in: string))
+    public func breaker(growing earlier: LoomClusterBreaker? = nil) -> LoomClusterBreaker {
+        LoomClusterBreaker(self, lineBreaks: shaper.lineBreaks(in: string), earlier: earlier)
+    }
+
+    fileprivate func unchangedLength(since earlier: LoomClusterText) -> Int {
+        guard shaper === earlier.shaper else { return 0 }
+        var same = 0
+        while same < min(runs.count, earlier.runs.count), styles[same].spaces(like: earlier.styles[same]),
+              runs[same].text.utf8.elementsEqual(earlier.runs[same].text.utf8) { same += 1 }
+        while same > 0, joinsPrevious(same) || earlier.joinsPrevious(same) { same -= 1 }
+        return same == 0 ? 0 : NSMaxRange(runs[same - 1].range)
+    }
+
+    private func joinsPrevious(_ run: Int) -> Bool {
+        run < runs.count && styles[run].shapes(like: styles[run - 1])
     }
 
     fileprivate func shapesAlike(_ first: Int, _ second: Int) -> Bool {

@@ -498,13 +498,13 @@ extension KCompiler {
             let entry = code
             code = []
             nest = 1
-            memo.append([:])
+            memo.push()
             cost = 0
             let k = try expression(cond, env)
             let (sc, reg) = try condition(k)
             let exit = code.count
             try emit(KI(op: sc ? .jmpF : .jmpFV, a: 0, b: reg))
-            memo[memo.count - 1] = [:]
+            memo.clear()
             later = localReads([.setLocal(index: index, expr: inc), .setLocal(index: index, expr: cond)][...])
             pendingSteps = 5
             var steps = 5 + (try actions(body, &env))
@@ -623,7 +623,7 @@ extension KCompiler {
                 let before = assigned
                 let costBefore = cost
                 cost = 0
-                memo[memo.count - 1] = [:]
+                memo.clear()
                 let stepsT = try actions(t, &env)
                 try flushSteps()
                 let costT = cost
@@ -633,7 +633,7 @@ extension KCompiler {
                 let join = code.count
                 try emit(KI(op: .jmp, a: 0))
                 code[skip].a = Int32(code.count)
-                memo[memo.count - 1] = [:]
+                memo.clear()
                 let stepsO = try actions(o, &env)
                 try flushSteps()
                 code[join].a = Int32(code.count)
@@ -643,7 +643,7 @@ extension KCompiler {
             default:
                 throw KFail()
             }
-            memo[memo.count - 1] = [:]
+            memo.clear()
         }
         return total
     }

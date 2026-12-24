@@ -17,6 +17,9 @@ final class Page {
     meta background = "clear"
     state focuses = true
     state page = nil
+    state query = ""
+
+    on fieldKey(name, id, send, modifiers) { emit("key", name, modifiers) }
 
     ZStack(alignment: .topLeading) {
         if page.moves {
@@ -25,6 +28,21 @@ final class Page {
         ZStack(alignment: .topLeading) {
             Rect().fill(page.surface).fillWidth().fillHeight().pressOpacity(1).accessibility(role: "none").onTap {}.id("backdrop")
             Media("content").fillWidth().frame(height: page.room).margin(top: page.top).takesFocus(focuses)
+            if page.search != nil {
+                ZStack(alignment: .topLeading) {
+                    ZStack(alignment: .bottomLeading) {
+                        Rect().fill(.background).fillWidth().fillHeight().pressOpacity(1).accessibility(role: "none").onTap {}
+                        HStack(spacing: 3, alignment: .center) {
+                            SearchField(page.search.prompt, text: $query).frame(height: 30).fillWidth().onChange { emit("query", newValue) }.id("navigation.search")
+                            ZStack(alignment: .center) {
+                                Path("M0 0L11 11M11 0L0 11").frame(width: 11, height: 11).border(.grayIcon, width: 1.6).lineCap("round")
+                            }.frame(width: 30, height: 30).cornerRadius(15).hoverColor(.highlight)
+                                .onTap { emit("cancel") }.accessibility(page.search.cancel, role: "button").id("navigation.search.cancel")
+                        }.padding(leading: 10, trailing: 2).fillWidth().fillHeight()
+                        Divider()
+                    }.fillWidth().fillHeight().id("navigation.search.band")
+                }.fillWidth().frame(height: page.search.height).clip().margin(top: page.height)
+            }
             if page.edge { Rect().gradient(colors: [page.surface, page.fade], stops: [0.82, 1], angle: 90).fillWidth().frame(height: page.height).pressOpacity(1).accessibility(role: "none").onTap {} }
             ZStack(alignment: .center) {
                 Text(page.bar.title).font(size: 14, weight: .medium).color(.text).lineLimit(1).textAlign(.center).id("navigation.title")
@@ -55,6 +73,7 @@ final class Page {
     let window: Screen
     let goesBack: Bool
     private var bar = PageBar()
+    private var search = PageSearch()
     private var motion = Motion.rest
     private var leaves = false
     private var away: CGFloat = 0
@@ -68,11 +87,18 @@ final class Page {
                             state: ["focuses": .bool(content.meta("acceptsFocus")?.isTruthy ?? true)], rightToLeft: content.rightToLeft, images: content.images)
         window.takeTheme(of: content)
         window.embedded = { [weak self] in $0 == "content" ? content : self.flatMap(Desktop.screen(under:)) }
+        window.hasKeyboard = { [weak content] in content?.hasKeyboard() == true }
+        window.returned = { [weak content] in content?.returned?() }
         window.keyScreen = { [weak self, weak content] in self.flatMap { $0.leaves ? Desktop.screen(under: $0) : nil } ?? content }
         window.emitted = { [weak self] name, args in
             guard let self else { return false }
-            if name == "back" { return Desktop.goBack() }
-            args.first?.asString.map(self.perform)
+            switch name {
+            case "back": return Desktop.goBack()
+            case "query": find(args.first?.asString ?? "")
+            case "cancel": endSearch()
+            case "key": if !takesKey(args) { window.passEvent() }
+            default: args.first?.asString.map(perform)
+            }
             return true
         }
     }
@@ -89,6 +115,49 @@ final class Page {
     private func perform(_ id: String) {
         guard let action = bar.actions.first(where: { $0.button.id == id }), action.runs, let button = window.elementFrame("navigation.action." + id) else { return }
         content.openMenus(under: button) { content.send(action.event, action.arguments) }
+    }
+
+    private func find(_ text: String) {
+        if search.isShown, search.finds(text) { content.send("search", [.string(text)]) }
+    }
+
+    @discardableResult
+    fileprivate func endSearch() -> Bool {
+        guard search.isShown, let slot = PageSearch.slot(of: content) else { return false }
+        content.runtime.set(slot, .bool(false))
+        _ = search.finds("")
+        content.send("search", [.string("")])
+        return true
+    }
+
+    private func takesKey(_ arguments: [Value]) -> Bool {
+        guard let name = arguments.first?.asString, let modifiers = arguments.last else { return false }
+        if PageSearch.offers(name, to: content), content.offers("key", [.string(name), modifiers, .bool(false)]) { return true }
+        switch name {
+        case "escape": return endSearch()
+        case "tab":
+            window.unfocus()
+            content.key(name, modifiers: modifiers.asList?.contains(.string("shift")) == true ? 1 : 0)
+        default: return false
+        }
+        return true
+    }
+
+    private func followSearch(at time: Double) {
+        guard let slot = PageSearch.slot(of: content) else { return }
+        let shown = content.runtime.value(of: slot)?.isTruthy == true
+        if shown != search.isShown {
+            if !shown {
+                window.unfocus()
+                find("")
+            }
+            search.show(shown, slides: moves && !look.isEmpty, at: time)
+            window.show(["query": .string("")])
+            if shown { window.wantFocus(PageSearch.field, selectAll: false) }
+        }
+        guard shown else { return }
+        let isIdle = !leaves && content.hasKeyboard() && !window.holdsKeyboard && !window.showsMenu && window.selectedText == nil
+        if search.takesKeyboard(whenIdle: isIdle) { window.wantFocus(PageSearch.field, selectAll: false) }
     }
 
     func takesReturn() -> Bool {
@@ -139,6 +208,7 @@ final class Page {
     func rests(in size: CGSize, scale: Double, time: Double) -> Bool {
         let list = content.fitList(in: size, inset: PageBar.inset, scale: scale, time: time).list, top = list == nil ? PageBar.height : 0
         bar.update(from: content)
+        followSearch(at: time)
         if !isUnseen, size.width != window.viewport.width { rest() }
         switch motion {
         case .opens: motion = moves ? .turns(LoomPageTurn(isPush: true, width: size.width, duration: PageBar.motion), since: time) : .rest
@@ -149,10 +219,13 @@ final class Page {
         default: break
         }
         let shown = frame(at: time), forward: CGFloat = window.rightToLeft ? -1 : 1
-        window.painter.poses = shown.map { shown in
+        var poses = shown.map { shown in
             ["below": CardMotion.Pose(x: Double(shown.lowerX * forward)), "backdrop": CardMotion.Pose(opacity: shown.backdrop),
              "page": CardMotion.Pose(x: Double((shown.upperX - away) * forward), opacity: shown.opacity)]
         } ?? [:]
+        let hidden = search.hidden(at: time)
+        if let hidden, hidden > 0 { poses[PageSearch.band] = CardMotion.Pose(y: -hidden * PageSearch.height) }
+        window.painter.poses = poses
         var look = bar.content(of: content, back: goesBack, in: size.width) { [type = window.type] title, weight in
             type.block(Typesetter.Key(spans: [Span(text: title, face: type.palette.face(FontSpec(size: 14, weight: weight)), ink: Ink(0, 0, 0))], width: .infinity, limit: 1)).size.width.rounded(.up)
         }
@@ -163,6 +236,10 @@ final class Page {
             "padding": .double(Double(PageBar.padding)),
         ]
         look.merge(values) { $1 }
+        if hidden != nil {
+            let words = content.environment.strings
+            look["search"] = .record(["height": .double(PageSearch.height), "prompt": .string(words["SearchField.Search"] ?? "Search"), "cancel": .string(words["VoiceOver.Common.Close"] ?? "Close")])
+        }
         if look != self.look {
             self.look = look
             window.show(["page": .record(look)])
@@ -195,6 +272,8 @@ extension Desktop {
     }
 
     static func goBack() -> Bool { isTurning || close() }
+
+    static func endSearch() -> Bool { layers.last?.page?.endSearch() == true }
 
     static func turnBack(from page: Page) -> Bool {
         dropSwipe()

@@ -27,7 +27,7 @@ struct PageBar {
     private(set) var actions: [Action] = []
     private var doneTitle: String?
 
-    static func isDeclared(by content: Screen) -> Bool { ["done", "rightButton", "barButtons"].contains { content.meta($0)?.asString != nil } }
+    static func isDeclared(by content: Screen) -> Bool { ["done", "rightButton", "barButtons", "search"].contains { content.meta($0)?.asString != nil } }
 
     private static func slot(_ key: String, of content: Screen) -> Value? { content.meta(key)?.asString.flatMap { content.runtime.value(of: $0) } }
 

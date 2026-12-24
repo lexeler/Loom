@@ -887,12 +887,25 @@ public final class P3World {
         while s != -1 {
             let e = shapeExtent(s, sim.localCenter)
             sim.minExtent = min(sim.minExtent, e.0)
+            if shapes[s].kind == .poly { sim.minExtent = min(sim.minExtent, halfThickness(polys[shapes[s].poly])) }
             sim.maxExtent = max(sim.maxExtent, e.1)
             refreshBounds(s, transform)
             s = shapes[s].next
         }
         if sim.minExtent == p3Huge { sim.minExtent = 0 }
         sims[body] = sim
+    }
+
+    private func halfThickness(_ hull: P3PolyData) -> Float {
+        var thickness = Float.infinity
+        for face in 0..<Int(hull.fCount) {
+            let plane = polyPlanes[Int(hull.planeStart) + face]
+            let normal = V3(plane.x, plane.y, plane.z)
+            var depth: Float = 0
+            for corner in 0..<Int(hull.vCount) { depth = max(depth, plane.w - dot3(normal, polyVerts[Int(hull.vStart) + corner])) }
+            thickness = min(thickness, depth)
+        }
+        return thickness / 2
     }
 
     func shapeExtent(_ s: Int32, _ center: V3) -> (Float, Float) {

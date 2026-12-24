@@ -136,7 +136,7 @@ final class FieldAffixTests: XCTestCase {
         let opened = try open(#".prefix("https://example.com/").lineLimit(4)"#, name: "one two three four five six", width: 120)
         let layout = opened.layout
         XCTAssertGreaterThan(layout.block.lines, 2)
-        XCTAssertEqual(Double(opened.element.frame.height), Double(layout.block.lines) * layout.block.height + Field.margin * 2, accuracy: 0.5)
+        XCTAssertEqual(Double(opened.element.frame.height), Double(layout.block.lines) * layout.block.height + 12, accuracy: 0.5)
         var caret = opened.field.edit.length
         XCTAssertEqual(layout.edge(caret, end: true).offset, caret)
         for _ in 0..<layout.block.lines { caret = layout.step(caret, lines: -1).offset }
@@ -146,7 +146,8 @@ final class FieldAffixTests: XCTestCase {
 
     func testAPasswordAndALineBreakKeepTheTextOnItsLine() throws {
         let secret = try open(#".prefix("@").suffix("bot").secure()"#, name: "news")
-        XCTAssertEqual(Double(secret.layout.block.size.width), width("••••", in: secret), accuracy: 1)
+        XCTAssertEqual(secret.layout.block.end(0), "••••".utf8.count)
+        XCTAssertEqual(secret.layout.dots.count, 4)
         let broken = try open(#".prefix("a\nb").suffix("c\nd")"#, name: "news")
         XCTAssertEqual(Double(broken.layout.block.size.width), width("a bnewsc d", in: broken), accuracy: 1)
     }

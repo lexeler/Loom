@@ -164,7 +164,6 @@ struct ChartPlot {
             shapes = []
             return
         }
-        xTicks = ChartMath.horizontalTicks(x: data.x, plotWidth: area.width, sideInset: area.minX, xFormat: options.xFormat, stepInterval: data.stepInterval, range: viewport.range, type: type)
         shapes = data.isEmpty ? [] : plane.shapes(layout)
     }
 
@@ -203,6 +202,7 @@ final class ChartState {
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
     private(set) var outlines = ChartOutlines()
+    private var labels = ChartXLabels()
     private var jumps = false
     private var stepped = 0.0
     private var leaving: (state: ChartState, fade: ChartFade)?
@@ -290,7 +290,11 @@ final class ChartState {
         let key = ChartPlot.Key(size: size, scale: scale, type: shownType, range: shownRange, weights: motion.weights, left: motion.left, right: motion.right, mask: mask, options: options)
         if let drawn, drawn.key == key { return drawn.plot }
         if shownType == .pie { _ = interaction.cutPie() } else { interaction.dropPie() }
-        let plot = ChartPlot(interaction, scale: scale, size: size)
+        var plot = ChartPlot(interaction, scale: scale, size: size)
+        if shownType != .pie {
+            plot.xTicks = labels.ticks(x: data.x, plotWidth: plot.area.width, sideInset: plot.area.minX, xFormat: options.xFormat,
+                                       stepInterval: data.stepInterval, range: plot.plane.range, type: shownType)
+        }
         drawn = (key, plot)
         interaction.markRendered()
         return plot

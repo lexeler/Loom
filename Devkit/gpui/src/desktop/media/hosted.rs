@@ -3,6 +3,8 @@ use safer_ffi::{prelude::*, slice};
 
 pub const HANDLE: u64 = u64::MAX;
 pub const MAX_SIDE: u32 = 2048;
+#[cfg(target_os = "linux")]
+pub const MAX_PAGE_SIDE: u32 = 8192;
 const SHARED_MIN_BYTES: usize = 4096;
 
 fn hosted(items: &mut [Media], id: u32) -> Option<&mut Media> {
@@ -29,14 +31,24 @@ pub fn loom_image_push(id: u32, width: u32, height: u32, rgba: Option<slice::Ref
     if !sides.contains(&width) || !sides.contains(&height) || rgba.len() != width as usize * height as usize * 4 {
         return false;
     }
+    show(id, width, height, swap_red_blue(&rgba))
+}
+
+#[cfg(target_os = "linux")]
+pub fn show_page(id: u32, (width, height): (u32, u32), bgra: Vec<u8>) -> bool {
+    show(id, width, height, bgra)
+}
+
+fn show(id: u32, width: u32, height: u32, bgra: Vec<u8>) -> bool {
     STORE.with_borrow_mut(|s| {
         let Some(media) = hosted(&mut s.items, id) else { return false };
         let Some(ticket) = s.last_ticket.checked_add(1) else { return false };
-        let Some(pixels) = Pixmap::from_bgra(width, height, swap_red_blue(&rgba)) else { return false };
+        let shares = media.tick == 0 && bgra.len() > SHARED_MIN_BYTES;
+        let Some(pixels) = Pixmap::from_bgra(width, height, bgra) else { return false };
         s.last_ticket = ticket;
         media.host_ticket = ticket;
         media.size = (width, height);
-        media.pixels = Some(if media.tick == 0 && rgba.len() > SHARED_MIN_BYTES { s.still_images.intern(pixels) } else { pixels });
+        media.pixels = Some(if shares { s.still_images.intern(pixels) } else { pixels });
         media.tick += 1;
         media.stamp = super::next_stamp();
         media.reduced = None;

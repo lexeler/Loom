@@ -20,13 +20,15 @@ extension CGSize: Blended {
     }
 }
 
+extension Array: Blended where Element: Blended {
+    func blended(_ to: [Element], _ t: Double) -> [Element] { zip(self, to).map { $0.blended($1, t) } }
+}
+
 extension Insets: Blended {
     func blended(_ to: Insets, _ t: Double) -> Insets {
         func side(_ from: CGFloat, _ to: CGFloat) -> CGFloat { max(0, CGFloat(Double(from).blended(Double(to), t))) }
         return Insets(top: side(top, to.top), leading: side(leading, to.leading), bottom: side(bottom, to.bottom), trailing: side(trailing, to.trailing))
     }
-
-    fileprivate var shownSides: [Bool] { [top > 0, leading > 0, bottom > 0, trailing > 0] }
 }
 
 extension Radii: Blended {
@@ -59,7 +61,7 @@ struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
     var spin = LoomRotation3D()
     var matrix: LoomTransform3D?
-    let anchor: CGPoint, inset: Insets
+    let anchor: CGPoint
 
     init(_ e: Element) {
         let s = e.style
@@ -71,16 +73,12 @@ struct Turn: Blended {
         if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
         if !s.transform.isNull { matrix = LoomTransform3D(e) }
         anchor = s.transformAnchor
-        switch e.kind {
-        case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
-        default: inset = Insets()
-        }
     }
 
     init(_ card: LoomChildSwap.Card) {
         (sx, sy) = (card.scale, card.scale)
         (spin.degrees.y, spin.depth) = (card.degrees, -1 / LoomChildSwap.perspective)
-        (anchor, inset) = (CGPoint(x: 0.5, y: 0.5), Insets())
+        anchor = CGPoint(x: 0.5, y: 0.5)
     }
 
     func blended(_ to: Turn, _ t: Double) -> Turn {
@@ -100,13 +98,12 @@ struct Turn: Blended {
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
         guard matrix != nil || sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
-        let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
-        let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
+        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
         var pose = Affine.translation(-w, -h)
         if let matrix {
-            pose = pose.then(matrix.flat(spin, size: CGSize(width: width, height: height), anchor: anchor))
+            pose = pose.then(matrix.flat(spin, size: frame.size, anchor: anchor))
         } else if !spin.isZero {
-            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y)))))
+            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: frame.width * (0.5 - anchor.x), y: frame.height * (0.5 - anchor.y)))))
         }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
@@ -206,14 +203,13 @@ final class PathMaskFrame {
 
 struct Shown {
     var frame: CGRect
-    var padding: Insets
     var opacity: Double
     var turn: Turn
     var radii: Radii
     var fill: Tone
     var border: Double
     var edge: Tone
-    var sides: Insets
+    var sides: [CGRect]?
     var shadow: LoomShadowPlan?
     var dividerInk: Ink?
     var gradientColors: [Ink]?
@@ -661,8 +657,7 @@ private final class DesktopKeyframes {
         let isBorder = BoxEdge.hasStrokeBorder(e)
         if isPath || isSvg || isBorder {
             if let value = sample("lineWidth") {
-                if isPath || isBorder { look.border = max(0, value) }
-                if isSvg { look.strokeWidth = max(0, value) }
+                if isPath { look.border = max(0, value) } else { look.strokeWidth = max(0, value) }
             }
             look.dashPhase = sample("lineDashPhase")
             let start = sample("strokeStart"), end = sample("strokeEnd")
@@ -721,16 +716,15 @@ final class Animations {
         var lent = false
         var played: Rest?
         var arrival: Int?
-        var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
+        var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
-        var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<Insets>, shadow: MovingShadow
+        var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<[CGRect]>, shadow: MovingShadow
 
         init(_ e: Element, _ look: Shown) {
             link = e.link
             host = e.layoutParent.map(ObjectIdentifier.init)
             center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
             size = Track(look.frame.size)
-            padding = Track(look.padding)
             opacity = Track(look.opacity)
             turn = Track(look.turn)
             radii = Track(look.radii)
@@ -740,7 +734,7 @@ final class Animations {
             blur = Track(Look.blur(e))
             path = MorphingPath(e.style.pathData)
             stroke = Track(StrokeTrim(e.style.stroke))
-            sides = Track(look.sides)
+            sides = Track(Insets(borderSides: e.style.borderSides).borderRects(in: look.frame.size))
             shadow = MovingShadow(look.shadow)
         }
 
@@ -752,7 +746,6 @@ final class Animations {
                 let size = size.value(at: time), middle = center.value(at: time)
                 out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
             }
-            out.padding = padding.value(at: time)
             out.opacity = max(0, min(1, opacity.value(at: time)))
             out.turn = turn.value(at: time)
             out.radii = radii.value(at: time)
@@ -761,7 +754,7 @@ final class Animations {
             out.edge = edge.value(at: time)
             if blur.running { out.blur = max(0, blur.value(at: time)) }
             out.pathFrame = path.value(at: time)
-            out.sides = sides.value(at: time)
+            if sides.running { out.sides = sides.value(at: time) }
             out.shadow = shadow.value(at: time)
             if stroke.running { out.pathStroke = stroke.value(at: time) }
             return out
@@ -774,7 +767,7 @@ final class Animations {
         var running: Bool { center.running || size.running || dressing }
 
         var dressing: Bool {
-            padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
+            opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
         }
     }
 
@@ -1109,7 +1102,6 @@ final class Animations {
         let recolor = lands ? nil : s.colorCurve ?? dress
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
-        out.padding = motion.padding.aim(look.padding, curve, at: time, keeps: keeps, tail: tail)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
         if motion.turn.running || motion.turn.target != look.turn { out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail) }
         out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)
@@ -1119,8 +1111,12 @@ final class Animations {
         let blur = motion.blur.aim(Look.blur(e), dress, at: time, keeps: keeps, tail: tail)
         if motion.blur.running { out.blur = max(0, blur) }
         out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps, tail: tail)
-        let grows = LoomPathMorph.start(from: motion.sides.target, to: look.sides, commands: \.shownSides) != nil
-        out.sides = motion.sides.aim(look.sides, grows ? dress : nil, at: time, keeps: keeps && grows, tail: tail)
+        if s.borderSides != .null || !motion.sides.target.isEmpty {
+            let sides = Insets(borderSides: s.borderSides).borderRects(in: look.frame.size)
+            let morphs = LoomPathMorph.start(from: motion.sides.target, to: sides, commands: \.count) != nil
+            let moved = motion.sides.aim(sides, morphs ? dress : nil, at: time, keeps: keeps && morphs, tail: tail)
+            if motion.sides.running { out.sides = moved }
+        }
         out.shadow = motion.shadow.aim(look.shadow, dress, fading: recolor, at: time, keeps: keeps, tail: tail)
         if e.kind == .svg || !s.pathData.isEmpty {
             let trim = motion.stroke.aim(StrokeTrim(s.stroke), dress, at: time, keeps: keeps, tail: tail)

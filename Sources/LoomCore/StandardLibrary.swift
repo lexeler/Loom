@@ -158,9 +158,7 @@ extension VM {
             guard let template = first.asString, let result = fill(template, args.dropFirst().map(\.text)) else { return .null }
             return .string(result)
         case .clamp:
-            guard args.count == 3, let low = compare(first, second), let high = compare(first, args[2]),
-                  let bounds = compare(second, args[2]), bounds <= 0 else { return .null }
-            return low < 0 ? second : high > 0 ? args[2] : first
+            return args.count == 3 ? clamp(first, second, args[2]) : .null
         case .regexMatches:
             guard let text = first.asString, let pattern = second.asString,
                   let result = LoomRegex.matches(text, pattern: pattern, cache: (env as? HostEnvironment)?.regexPrograms) else { return .null }

@@ -484,7 +484,7 @@ final class AccessTests: XCTestCase {
         ScrollView { VStack(spacing: 0) { Text(spans: [["text": "Read the "], ["text": "rules", "link": "https://example.com/rules"]]).frame(width: 300, height: 200); Rect().frame(width: 10, height: 500) } }.contentInsets(top: 130).fillWidth().fillHeight()
         """)
         func link() throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.label == "rules" }).frame }
-        XCTAssertGreaterThan(try link().maxY, 210)
+        XCTAssertEqual(try link(), .zero)
         try perform(screen, "rules", .reveal)
         XCTAssertEqual(try link().maxY, 200, accuracy: 0.01)
     }

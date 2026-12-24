@@ -45,6 +45,24 @@ final class PortableLayerTests: XCTestCase {
         return view
     }
 
+    func testALayerAddedToTheLayerOfAViewLivesInTheWindowOfThatView() throws {
+        let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), overlay = SimpleLayer(frame: view.bounds)
+        var log: [String] = []
+        overlay.didEnterHierarchy = { log.append("in") }
+        overlay.didExitHierarchy = { log.append("out") }
+        try XCTUnwrap(view.layer).addSublayer(overlay)
+        XCTAssertTrue(view.paintedOverlays.first === overlay)
+        XCTAssertTrue(log.isEmpty)
+        window.root.addSubview(view)
+        XCTAssertTrue(overlay.isInHierarchy)
+        view.removeFromSuperview()
+        XCTAssertFalse(overlay.isInHierarchy)
+        window.root.addSubview(view)
+        overlay.removeFromSuperlayer()
+        XCTAssertEqual(log, ["in", "out", "in", "out"])
+        XCTAssertTrue(view.paintedOverlays.isEmpty)
+    }
+
     func testFrameFollowsPositionAndAnchor() {
         let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 20))
         XCTAssertEqual(layer.position, CGPoint(x: 30, y: 30))
@@ -59,6 +77,32 @@ final class PortableLayerTests: XCTestCase {
         child.addSublayer(layer)
         XCTAssertNil(layer.superlayer)
         XCTAssertEqual(SimpleLayer(layer: layer).frame, layer.frame)
+    }
+
+    func testASlotHoldsTheLayersOfAnotherDocument() throws {
+        let host = LoomLayerHost(document: try LoomCompiler.compile("Rect()"), trust: .app)
+        let content = LoomLayerHostSlot(plane: .content, name: "row"), front = LoomLayerHostSlot(plane: .foreground, name: "row")
+        var changes = 0
+        content.onChange = { changes += 1 }
+        content.host = host
+        front.host = host
+        content.hostFrame = CGRect(x: 4, y: 6, width: 30, height: 10)
+        content.resize(to: CGSize(width: 60, height: 20), curve: nil)
+        XCTAssertTrue(host.layer.superlayer === content.layer)
+        XCTAssertTrue(host.foreground.superlayer === front.layer)
+        XCTAssertEqual(host.layer.frame, CGRect(x: 4, y: 6, width: 30, height: 10))
+        XCTAssertNil(content.hostPoint(CGPoint(x: 6, y: 7)))
+        let page = SimpleLayer()
+        page.addSublayer(content.layer)
+        XCTAssertEqual(content.hostPoint(CGPoint(x: 6, y: 7)), CGPoint(x: 2, y: 1))
+        content.probe = "at"
+        XCTAssertFalse(content.takesPointer(at: CGPoint(x: 6, y: 7)))
+        XCTAssertEqual(changes, 1)
+        content.host = nil
+        XCTAssertNil(host.layer.superlayer)
+        front.host = nil
+        XCTAssertNil(host.foreground.superlayer)
+        XCTAssertNil(host.foregroundSlot)
     }
 
     func testPicturesKeepTheirShape() {

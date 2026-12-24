@@ -17,6 +17,7 @@ final class GamePictures {
         var tiles = (change: 0, atlases: 0)
         var asked = (width: 0, height: 0)
         var turn = 0
+        var waitingSince = Int.max
         var bytes: Int { image == nil ? 0 : width * height * 4 }
 
         func show(_ pixels: LoomGamePixels?, width: Int, height: Int) {
@@ -111,8 +112,16 @@ final class GamePictures {
 
     private func paint(_ map: LoomTilemapPicture, _ id: ObjectIdentifier, _ canvas: Canvas, turn: Int, visible: Area) -> Bool {
         isDrawn = true
-        var left = LoomTilemapPicture.chunkDrawsPerFrame, isDone = true
+        var limit = LoomTilemapPicture.chunkDrawsPerFrame, isDone = true
         let sheets = map.atlases.map(pixels), loaded = sheets.count { $0 != nil }
+        var pending: [(raster: Raster, chunk: LoomTilemapPicture.Chunk, part: LoomPixelRect, place: Place)] = []
+        var paint: [(Raster, CGRect)] = []
+        func update(_ raster: Raster, _ chunk: LoomTilemapPicture.Chunk, _ part: LoomPixelRect, _ place: Place) {
+            drawn += 1
+            raster.show(map.pixels(of: chunk, part, width: place.width, height: place.height, atlases: sheets), width: place.width, height: place.height)
+            raster.tiles = (chunk.change, loaded)
+            raster.waitingSince = .max
+        }
         for chunk in map.chunks {
             for (part, rect) in parts(of: chunk, map, canvas) {
                 guard let place = place(rect, canvas, visible: visible) else { continue }
@@ -120,20 +129,30 @@ final class GamePictures {
                 if known == nil || raster.tiles != (chunk.change, loaded) || (raster.width, raster.height) != (place.width, place.height) {
                     let rests = raster.tiles != (chunk.change, loaded) || raster.asked == (place.width, place.height)
                     raster.asked = (place.width, place.height)
-                    if known == nil || GlassHost.capturing || rests && left > 0 {
-                        left -= 1
-                        drawn += 1
-                        raster.show(map.pixels(of: chunk, part, width: place.width, height: place.height, atlases: sheets), width: place.width, height: place.height)
-                        raster.tiles = (chunk.change, loaded)
+                    if known == nil || GlassHost.capturing {
+                        if limit > pending.count { limit -= 1 }
+                        update(raster, chunk, part, place)
+                    } else if rests {
+                        raster.waitingSince = min(raster.waitingSince, turn)
+                        let position = pending.firstIndex { $0.raster.waitingSince > raster.waitingSince } ?? pending.count
+                        if pending.count == limit { isDone = false }
+                        if position < limit {
+                            if pending.count == limit { pending.removeLast() }
+                            pending.insert((raster, chunk, part, place), at: position)
+                        }
                     } else {
                         isDone = false
                     }
+                } else {
+                    raster.waitingSince = .max
                 }
                 rasters[key] = raster
                 raster.turn = turn
-                raster.paint(canvas, place.rect)
+                if pending.isEmpty { raster.paint(canvas, place.rect) } else { paint.append((raster, place.rect)) }
             }
         }
+        for item in pending { update(item.raster, item.chunk, item.part, item.place) }
+        for (raster, rect) in paint { raster.paint(canvas, rect) }
         return isDone
     }
 

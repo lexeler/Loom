@@ -309,6 +309,29 @@ final class PathfindingTests: XCTestCase {
         return cells
     }
 
+    func testPathHeapPopsByScoreThenCostThenNode() {
+        var random = Random(state: 11)
+        for round in 1...60 {
+            var heap = LoomPathHeap()
+            var waiting: [(score: Float, cost: Float, node: Int32)] = []
+            for _ in 0..<(round * 12) {
+                if waiting.isEmpty || random.next() % 5 < 3 {
+                    let score = Float(random.next() % 9) * 0.5, cost = Float(random.next() % 7) * 0.25, node = Int32(random.next() % 40)
+                    heap.push(node: node, score: score, cost: cost)
+                    let index = waiting.firstIndex { ($0.score, cost, $0.node) > (score, $0.cost, node) } ?? waiting.count
+                    waiting.insert((score, cost, node), at: index)
+                } else {
+                    let expected = waiting.removeFirst(), entry = heap.pop()
+                    XCTAssertEqual(entry.node, expected.node)
+                    XCTAssertEqual(entry.cost, expected.cost)
+                }
+                XCTAssertEqual(heap.isEmpty, waiting.isEmpty)
+            }
+            heap.removeAll()
+            XCTAssertTrue(heap.isEmpty)
+        }
+    }
+
     func testGridDeterminism() {
         let cells = maze(size: 64, seed: 7)
         let first = LoomGridPathfinder(), second = LoomGridPathfinder()
