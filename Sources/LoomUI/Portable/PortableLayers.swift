@@ -322,7 +322,9 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     public func animationKeys() -> [String]? {
-        let keys = (runs?.keys ?? []) + (slides > 0 ? ["position"] : []) + (fades > 0 ? ["opacity"] : [])
+        var keys = runs?.keys ?? []
+        if slides > 0 { keys.append("position") }
+        if fades > 0 { keys.append("opacity") }
         return keys.isEmpty ? nil : keys
     }
 

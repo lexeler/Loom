@@ -18,8 +18,11 @@ public enum LoomAssets {
         return try? Data(contentsOf: folder.appendingPathComponent(file))
     }
 
+    private static let separators: Set<Unicode.Scalar> = ["/", "\\", ":", "\0"]
+
     static func isPlain(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && !name.unicodeScalars.contains { $0 == "/" || $0 == "\\" || $0 == ":" || $0 == "\0" }
+        guard !name.isEmpty, name != ".", name != ".." else { return false }
+        return !name.unicodeScalars.contains(where: separators.contains)
     }
 }
 #endif

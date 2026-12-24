@@ -132,8 +132,9 @@ enum LoomLayerRaster {
         var result = CGRect.null
         if layer.shownBackground != nil || layer.borderWidth > 0 || layer is LoomGradientLayer { result = bounds }
         if let shape = layer as? LoomShapeLayer, let path = shape.shownPath {
-            let reach = shape.strokeColor == nil ? 0 : shape.lineWidth / 2 * max(1, shape.lineJoin == .miter ? shape.miterLimit : 1.5)
-            result = result.union(path.boundingBoxOfPath.insetBy(dx: -reach, dy: -reach))
+            let width = shape.strokeColor == nil ? 0 : shape.lineWidth
+            let grown = reach(width: width, join: shape.lineJoin, miterLimit: shape.miterLimit)
+            result = result.union(path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown))
         }
         if let frame = layer.pictureFrame { result = result.union(frame) }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { result = result.union(CGRect(origin: .zero, size: host.view.frame.size)) }
@@ -142,6 +143,11 @@ enum LoomLayerRaster {
         if let fade = layer.runs?.pose.transition { result = result.union(fade.frame) }
         if let mask = layer.mask { result = result.intersection(box(extent(mask, depth: depth + 1), placement(mask))) }
         return result
+    }
+
+    private static func reach(width: CGFloat, join: LoomStrokeJoin, miterLimit: CGFloat) -> CGFloat {
+        let widest = join == .miter ? miterLimit : 1.5
+        return width / 2 * max(1, widest)
     }
 
     static func flattened(_ layer: SimpleLayer, scale: CGFloat, visible: CGRect) -> (image: LoomPixelImage, frame: CGRect)? {
@@ -165,7 +171,8 @@ enum LoomLayerRaster {
         let alpha = opacity * Float(max(0, min(1, layer.shownOpacity)))
         guard depth < deepest, !layer.isHidden, alpha > 0 else { return }
         let fade = layer.runs?.pose.transition
-        guard layer.mask != nil || fade != nil || (alpha < 1 && layer.sublayers?.isEmpty == false) else {
+        let fadesAsOne = alpha < 1 && layer.sublayers?.isEmpty == false
+        guard layer.mask != nil || fade != nil || fadesAsOne else {
             if alpha == 1 { return content(layer, into: &canvas, transform, depth: depth) }
             var group = canvas.empty()
             content(layer, into: &group, transform, depth: depth)
@@ -282,9 +289,11 @@ enum LoomLayerRaster {
             let part: CGFloat
             switch look.type {
             case .axial:
-                part = length > 0 ? (x * along.x + y * along.y) / length : 0
+                let projection = x * along.x + y * along.y
+                part = length > 0 ? projection / length : 0
             case .radial:
-                part = along.x != 0 && along.y != 0 ? hypot(x / along.x, y / along.y) : 1
+                let spreads = along.x != 0 && along.y != 0
+                part = spreads ? hypot(x / along.x, y / along.y) : 1
             case .conic:
                 let angle = (atan2(y, x) - turn) / (2 * .pi)
                 part = angle - angle.rounded(.down)
@@ -325,8 +334,9 @@ enum LoomLayerRaster {
 
     static func shape(_ look: LoomShapeLayer.Look) -> (image: LoomPixelImage, frame: CGRect)? {
         let device = LoomTransform(scaleX: look.scale, y: look.scale)
-        let reach = look.stroke == nil ? 0 : look.lineWidth / 2 * max(1, look.join == .miter ? look.miterLimit : 1.5)
-        let area = box(look.path.boundingBoxOfPath.insetBy(dx: -reach, dy: -reach), device)
+        let width = look.stroke == nil ? 0 : look.lineWidth
+        let grown = reach(width: width, join: look.join, miterLimit: look.miterLimit)
+        let area = box(look.path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown), device)
         guard var canvas = LoomLayerCanvas(covering: area) else { return nil }
         draw(look, into: &canvas, device)
         let frame = canvas.frame, scale = look.scale
@@ -353,6 +363,8 @@ enum LoomLayerRaster {
         var closed = false
     }
 
+    private static func span(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
+
     private static func polylines(_ path: LoomShapePath, unit: CGFloat) -> [Line] {
         var lines: [Line] = [], current = Line(points: [])
         func finish() {
@@ -368,14 +380,14 @@ enum LoomLayerRaster {
                 current.points.append(point)
             case let .curve(first, second, end):
                 guard let start = current.points.last else { continue }
-                let bend = hypot(first.x - start.x, first.y - start.y) + hypot(second.x - first.x, second.y - first.y) + hypot(end.x - second.x, end.y - second.y)
+                let bend = span(start, first) + span(first, second) + span(second, end)
                 let steps = bend.isFinite ? Int(max(4, min(96, (bend * unit).squareRoot() * 2))) : 4
                 for step in 1 ... steps {
                     let t = CGFloat(step) / CGFloat(steps), u = 1 - t
                     let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-                    let x = a * start.x + b * first.x + c * second.x + d * end.x
-                    let y = a * start.y + b * first.y + c * second.y + d * end.y
-                    current.points.append(CGPoint(x: x, y: y))
+                    let near = CGPoint(x: a * start.x + b * first.x, y: a * start.y + b * first.y)
+                    let far = CGPoint(x: c * second.x + d * end.x, y: c * second.y + d * end.y)
+                    current.points.append(CGPoint(x: near.x + far.x, y: near.y + far.y))
                 }
             case .close:
                 guard let start = current.points.first else { continue }
@@ -570,7 +582,11 @@ enum LoomLayerRaster {
 }
 
 public extension SimpleLayer {
-    var needsFlattening: Bool { runs?.pose.transition != nil || (mask != nil && (stencil == nil || sublayers?.isEmpty == false)) }
+    var needsFlattening: Bool {
+        if runs?.pose.transition != nil { return true }
+        guard mask != nil else { return false }
+        return stencil == nil || sublayers?.isEmpty == false
+    }
 
     var paintedBorder: (image: LoomPixelImage, frame: CGRect)? { LoomLayerRaster.border(self, scale: Self.screenScale) }
 
