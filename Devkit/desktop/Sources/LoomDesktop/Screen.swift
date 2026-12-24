@@ -739,7 +739,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         awaitsFrame = false
-        let wake = painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas)
+        let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }

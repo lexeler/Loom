@@ -132,22 +132,24 @@ final class Renderer {
         }
     }
     weak var liftHost: CALayer?
-    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:]
+    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:] { didSet { noteRoutes() } }
     var presentationRoutesChanged = false
     private var activePresentation: LoomPresentationHost?
-    var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
+    var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var raisedHost: (() -> CALayer?)?
     var raisedClipsToRoot = true
-    var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:]
+    var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var loweredHost: (() -> CALayer?)?
     var raisedScrollHost: ((Element) -> CALayer?)?
-    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
+    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var scrollRaisedHost: ((Element) -> CALayer?)?
-    var overMedia = LoomOverMediaMarks() { didSet { noteRaisedRoutes() } }
+    var overMedia = LoomOverMediaMarks() { didSet { noteRoutes() } }
     private var routesRaised = false
+    private(set) var hostsLeaveTheirTree = false
 
-    private func noteRaisedRoutes() {
+    private func noteRoutes() {
         routesRaised = !raised.isEmpty || !scrollRaised.isEmpty || !overMedia.isEmpty
+        hostsLeaveTheirTree = !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty
     }
     var liftsOverMedia = false
     let followHub = LoomFollowHub()
@@ -168,7 +170,11 @@ final class Renderer {
     var walkedControls = Set<ObjectIdentifier>()
     private static let defaultNativeKinds: Set<NodeKind> = [.searchField, .tokenField]
     var nativeKinds = Renderer.defaultNativeKinds {
-        didSet { plainViews.host(nativeKinds) }
+        didSet {
+            var views = plainViews
+            views.host(nativeKinds)
+            plainViews = views
+        }
     }
     private var plainViews = LoomPlainViews(hosting: Renderer.defaultNativeKinds)
 
@@ -1762,7 +1768,7 @@ final class Renderer {
     var repaintsTextAlone = true
 
     private var placesTextsAlone: Bool {
-        repaintsTextAlone && !tracking && composer == nil && !routesRaised && lowered.isEmpty && presentations.isEmpty && activePresentation == nil
+        repaintsTextAlone && !tracking && composer == nil && !routesRaised && !hostsLeaveTheirTree && activePresentation == nil
             && rowShifts.isEmpty && pinOffsets.isEmpty && rowMotionOrigins.isEmpty && contentResiduals.isEmpty && slideCurve == nil && !holdsRowPlacement
     }
 
@@ -2120,7 +2126,7 @@ final class Renderer {
                 walk(e, host: foreground, offset: local, forced: forced, visible: nil, revisit: revisit)
                 return
             }
-        } else if !presentations.isEmpty,
+        } else if hostsLeaveTheirTree,
            let presentation = presentations[ObjectIdentifier(e)], presentation.element === e,
            let presentationHost = presentation.host, let target = presentationHost.layer {
             presentation.originalLayer = host
@@ -2137,7 +2143,7 @@ final class Renderer {
         }
         let extended = e.hasExtendedStyle
         if activePresentation == nil,
-           (extended && (e.style.belowNatives || e.style.aboveNatives)) || (!lowered.isEmpty && lowered[ObjectIdentifier(e)] != nil)
+           (extended && (e.style.belowNatives || e.style.aboveNatives)) || (hostsLeaveTheirTree && lowered[ObjectIdentifier(e)] != nil)
             || (routesRaised && (raised[ObjectIdentifier(e)] != nil || scrollRaised[ObjectIdentifier(e)] != nil || overMedia[ObjectIdentifier(e)]?.element === e)),
            routeRaised(e, host: host, offset: offset, forced: forced, visible: visible, revisit: revisit, shallow: shallow) { return }
         if e.style.hidden {
@@ -2570,7 +2576,7 @@ final class Renderer {
                 scrollLift = (childVisible?.minY ?? e.scrollOffset.y) - (pinOffsets.isEmpty ? e.scrollOffset.y : pinOffset(id) ?? e.scrollOffset.y)
                 scrollMoving = compensateShifts && (navigating || s.hasResiduals)
             }
-            if e.kind == .textField || e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry || (nativeKinds.contains(e.kind) && l.hosted == nil) {
+            if e.kind == .textField || e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry || (hostsNative(e.kind) && l.hosted == nil) {
                 let id = ObjectIdentifier(e)
                 controls[id] = e
                 noteWalkedControl(id)
@@ -2655,7 +2661,7 @@ final class Renderer {
     private func skipsRevisit(_ e: Element, forced: Bool, revisit: Bool, cull: Bool) -> Bool {
         revisit && !forced && !cull && e.walkStatic && !e.touched && e.dirty.rawValue == 0 && Renderer.skipsUnchangedRevisits
             && !rowLevel && composer == nil && activePresentation == nil && lifted == nil && !walkingLifted && !walkingPin && !pinning && !pagers
-            && !routesRaised && lowered.isEmpty && presentations.isEmpty
+            && !routesRaised && !hostsLeaveTheirTree
     }
 
     private func rests(_ e: Element) -> Bool {

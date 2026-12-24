@@ -112,14 +112,19 @@ public enum LoomPortableFind {
         let compact = query.lowercased()
         let words = compact.split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }
+        var higherRankedCount = 0
         var hits = table.compactMap { entry -> (rank: Int, length: Int, key: String, value: String)? in
             let key = entry.key.lowercased()
             var value: String?
             for word in words where !key.contains(word) {
-                if value == nil { value = entry.value.lowercased() }
+                if value == nil {
+                    if higherRankedCount >= limit, !key.hasPrefix(compact) { return nil }
+                    value = entry.value.lowercased()
+                }
                 guard value?.contains(word) == true else { return nil }
             }
             let rank = key.hasPrefix(compact) ? 0 : (value == nil ? 1 : 2)
+            if rank < 2 { higherRankedCount += 1 }
             return (rank, entry.key.count, entry.key, entry.value)
         }
         hits.sort { ($0.rank, $0.length, $0.key) < ($1.rank, $1.length, $1.key) }

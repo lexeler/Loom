@@ -3812,6 +3812,13 @@ public final class LoomRuntime {
         localPatchMemoActive = localPatchMemoGeneration
     }
 
+    private func keepLocalPatchAnswer(_ answer: UInt16, at i: Int) {
+        var results: [UInt16] = []
+        swap(&results, &localPatchMemoResults)
+        results[i] = answer
+        swap(&results, &localPatchMemoResults)
+    }
+
     @inline(__always)
     private func localAffected(_ ex: Expr, _ x: Int32) -> Bool {
         guard ex.usesLocals else { return false }
@@ -3825,7 +3832,7 @@ public final class LoomRuntime {
                 let cached = localPatchMemoResults[i]
                 if cached & ~UInt16(1) == stamp { return cached & 1 != 0 }
                 let matches = localPatchMatches(ex)
-                localPatchMemoResults[i] = stamp | (matches ? 1 : 0)
+                keepLocalPatchAnswer(stamp | (matches ? 1 : 0), at: i)
                 return matches
             }
             return localPatchMatches(ex)
@@ -3858,17 +3865,22 @@ public final class LoomRuntime {
     }
 
     private func notePatchedLocal(_ local: Int, old: Value, new: Value) {
-        if !localPatchWhole.contains(local), case let .record(a) = old, case let .record(b) = new {
+        var whole = SlotSet(), records: [LocalRecordChange] = []
+        swap(&whole, &localPatchWhole)
+        swap(&records, &localPatchRecords)
+        if !whole.contains(local), case let .record(a) = old, case let .record(b) = new {
             let keys = LoomRuntime.changedKeys(a, b)
-            if let k = localPatchRecords.firstIndex(where: { $0.local == local }) {
-                for key in keys where !localPatchRecords[k].keys.contains(key) { localPatchRecords[k].keys.append(key) }
+            if let k = records.firstIndex(where: { $0.local == local }) {
+                for key in keys where !records[k].keys.contains(key) { records[k].keys.append(key) }
             } else {
-                localPatchRecords.append(LocalRecordChange(local: local, keys: keys, old: old))
+                records.append(LocalRecordChange(local: local, keys: keys, old: old))
             }
-            return
+        } else {
+            records.removeAll { $0.local == local }
+            whole.insert(local)
         }
-        localPatchRecords.removeAll { $0.local == local }
-        localPatchWhole.insert(local)
+        swap(&whole, &localPatchWhole)
+        swap(&records, &localPatchRecords)
     }
 
     @inline(__always)

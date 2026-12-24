@@ -646,10 +646,17 @@ public enum LoomTextMeasure {
         })
     }
 
+    private static func namesStyle(_ font: Value) -> Bool {
+        guard case let .record(record) = font else { return false }
+        return record["style"] != nil
+    }
+
     static func spanStyleIdentity(_ spans: [Value], base: Value, fonts: LoomTextFontProvider?) -> StyleKey? {
+        guard fonts != nil else { return nil }
+        let isBaseStyled = namesStyle(base)
         var names: [String] = []
-        for item in spans.prefix(spanLimit) {
-            let key = spanFontKey(spanRecord(item), base: base)
+        for span in spans.prefix(spanLimit).lazy.map(spanRecord) where isBaseStyled || span["style"] != nil || span["font"].map(namesStyle) == true {
+            let key = spanFontKey(span, base: base)
             guard let style = styleKey(key, fonts: fonts) else { continue }
             names.append("\(style.name)@\(style.size)")
         }

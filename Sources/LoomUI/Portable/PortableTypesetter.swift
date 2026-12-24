@@ -3,18 +3,11 @@ import Foundation
 import LoomCore
 
 #if canImport(CoreText)
-import CoreGraphics
-
 extension LoomCoreTextBackend {
-    static func color(_ value: Any?) -> LoomColor? {
-        guard let value, CFGetTypeID(value as CFTypeRef) == CGColor.typeID else { return nil }
-        return (value as! CGColor)
-    }
-
     static func shaped(_ input: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: input)
         input.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: input.length)) { value, range, _ in
-            guard let color = color(value) else { return }
+            guard let color = LoomColor.attribute(value) else { return }
             result.removeAttribute(.foregroundColor, range: range)
             result.addAttribute(colorKey, value: color, range: range)
         }
@@ -49,8 +42,6 @@ extension LoomCoreTextBackend {
 }
 #else
 extension LoomCoreTextBackend {
-    static func color(_ value: Any?) -> LoomColor? { value as? LoomColor }
-
     static func shaped(_ input: NSAttributedString) -> NSAttributedString { NSAttributedString(attributedString: input) }
 
     static func truncation(_ truncation: LoomTextTruncation) -> LoomLineTruncation { truncation }
@@ -72,7 +63,7 @@ extension LoomTypesetter {
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { fields, range, _ in
             let current = LoomFont.attribute(fields[.font]) ?? font ?? .systemFont(ofSize: 12)
             font = current
-            var style = LoomClusterStyle(font: current, color: LoomCoreTextBackend.color(fields[LoomCoreTextBackend.colorKey]), kern: number(fields[.kern]),
+            var style = LoomClusterStyle(font: current, color: LoomColor.attribute(fields[LoomCoreTextBackend.colorKey]), kern: number(fields[.kern]),
                                          strikethrough: number(fields[.strikethroughStyle]) != 0, underline: number(fields[.underlineStyle]) != 0)
             style.attachment = fields[spacerKey].map(number)
             runs.append(.init(source.substring(with: range), style: style))
@@ -142,7 +133,7 @@ extension LoomCoreTextBackend {
         LoomTypesetter.truncated(line, width: width, truncation: truncation(key), token: token)
     }
 
-    static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { color(fields[colorKey]) }
+    static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
         TextUnits.word(in: text as NSString, at: index) ?? NSRange(location: index, length: 0)
@@ -210,7 +201,7 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
     public func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { LoomCoreTextBackend.ellipsis(font: font, color: color) }
 
     public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor? {
-        LoomCoreTextBackend.color(storage.attribute(LoomCoreTextBackend.colorKey, at: location, effectiveRange: &effectiveRange))
+        LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: location, effectiveRange: &effectiveRange))
     }
 
     public func forEachDecorationRun(in range: NSRange, _ body: (NSRange, LoomDecorationRun) -> Void) {

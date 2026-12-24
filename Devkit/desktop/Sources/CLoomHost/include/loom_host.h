@@ -366,6 +366,10 @@ void loom_host_text_input(void (*_Nonnull edit)(uint32_t kind, uint32_t session,
 void loom_host_field(uint32_t session, const char *_Nonnull text, bool secure, uint32_t anchor, uint32_t caret, uint32_t marked_start, uint32_t marked_end, float x, float y, float w, float h);
 void loom_host_send_text(uint32_t kind, const char *_Nonnull text, uint32_t start, uint32_t end);
 void loom_host_on_tick(double (*_Nonnull tick)(void));
+void loom_host_on_stage(void (*_Nonnull enter)(uint32_t stage));
+void loom_host_stage(uint32_t stage);
+void loom_host_stage_end(void);
+void loom_host_graphics(void (*_Nonnull report)(const char *_Nonnull device, const char *_Nonnull driver, const char *_Nonnull version, const char *_Nonnull windows, bool software));
 void loom_host_cut(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 void loom_host_send_mouse(uint32_t kind, float x, float y, bool secondary, uint32_t clicks);
 void loom_host_send_scroll(float x, float y, float dx, float dy);

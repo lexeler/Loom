@@ -564,13 +564,13 @@ private extension Element {
     }
 
     func orderRealizedRows() {
-        let count = storedChildren.count
+        let rows = storedChildren, count = rows.count
         guard count > 1 else { return }
-        var previous = storedChildren[0].locals.last?.asInt ?? 0
+        var previous = rows[0].locals.last?.asInt ?? 0
         var sorted = true
         var i = 1
         while i < count {
-            let current = storedChildren[i].locals.last?.asInt ?? 0
+            let current = rows[i].locals.last?.asInt ?? 0
             if previous > current {
                 sorted = false
                 break
@@ -580,7 +580,7 @@ private extension Element {
         }
         guard !sorted else { return }
         revise()
-        storedChildren = storedChildren.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
+        storedChildren = rows.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
         forgetLayoutChildren()
     }
 }

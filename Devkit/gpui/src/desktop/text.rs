@@ -1,3 +1,4 @@
+use super::stages;
 use gpui::{
     App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
@@ -1855,6 +1856,7 @@ pub fn loom_text_attachment(text: char_p::Ref<'_>, size: f32, width: f32, gap: f
 
 #[ffi_export]
 pub fn loom_text_end() -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
@@ -1997,6 +1999,7 @@ pub struct LoomTextExtent {
 
 #[ffi_export]
 pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, kern: f32) -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
     let Some(system) = system() else { return 0 };
     let text = text.to_str();
     if text.is_empty() || text.len() > MAX_TEXT {
@@ -2017,6 +2020,7 @@ pub fn loom_text_cluster(index: u32) -> LoomTextCluster {
 
 #[ffi_export]
 pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
     let text = text.to_str();
     STATE.with_borrow_mut(|s| {
         let same = text.bytes().zip(s.broken.bytes()).take_while(|(a, b)| a == b).count();

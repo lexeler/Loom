@@ -91,8 +91,8 @@ struct P2Masses {
 }
 
 @inline(__always) func solveNormal(_ p: inout P2PointW, _ A: inout P2VelW, _ B: inout P2VelW, _ dA: P2DeltaW, _ dB: P2DeltaW, _ dpx: FW, _ dpy: FW, _ nx: FW, _ ny: FW, _ biasRate: FW, _ massScale: FW, _ impulseScale: FW, _ negMaxBias: FW, _ invH: FW, _ m: P2Masses, _ total: inout FW) {
-    let prAx = nmad(dA.dqs, p.ay, dA.dqc * p.ax), prAy = mad(dA.dqs, p.ax, dA.dqc * p.ay)
-    let prBx = nmad(dB.dqs, p.by, dB.dqc * p.bx), prBy = mad(dB.dqs, p.bx, dB.dqc * p.by)
+    let prAx = nmad(dA.dqs, p.ay, p.ax), prAy = mad(dA.dqs, p.ax, p.ay)
+    let prBx = nmad(dB.dqs, p.by, p.bx), prBy = mad(dB.dqs, p.bx, p.by)
     let s = mad(dpx + prBx - prAx, nx, mad(dpy + prBy - prAy, ny, p.base))
     let zero = FW()
     let one = FW(repeating: 1)

@@ -620,846 +620,6 @@ final class RareBox: StyleValueBox {
         if case .null = f.v.body, case .null = f.v.physics, case .null = f.v.joint, case .null = f.v.panel3d, case .null = f.v.game { return false }
         return true
     }
-
-    private mutating func mutateFx(_ f: (inout RareFx) -> Void) {
-        mutateStyleBox(&fx, f)
-    }
-    private mutating func mutateText(_ f: (inout RareText) -> Void) {
-        mutateStyleBox(&text, f)
-    }
-    private mutating func mutateControl(_ f: (inout RareControl) -> Void) {
-        mutateStyleBox(&control, f)
-    }
-    private mutating func mutateAccess(_ f: (inout RareAccess) -> Void) {
-        mutateStyleBox(&access, f)
-    }
-    private mutating func mutateMotion(_ f: (inout RareMotion) -> Void) {
-        mutateStyleBox(&motion, f)
-    }
-    private mutating func mutateInteract(_ f: (inout RareInteract) -> Void) {
-        mutateStyleBox(&interact, f)
-    }
-    private mutating func mutateLayout(_ f: (inout RareLayout) -> Void) {
-        mutateStyleBox(&layout, f)
-    }
-    var minValue: Double {
-        get { control?.v.minValue ?? 0 }
-        set { mutateControl { $0.minValue = newValue } }
-    }
-    var maxValue: Double {
-        get { control?.v.maxValue ?? 1 }
-        set { mutateControl { $0.maxValue = newValue } }
-    }
-    var placeholder: String {
-        get { text?.v.placeholder ?? "" }
-        set { mutateText { $0.placeholder = newValue } }
-    }
-    var columns: Int {
-        get { control?.v.columns ?? 2 }
-        set { mutateControl { $0.columns = newValue } }
-    }
-    var onChange: Int32? {
-        get { control?.v.onChange ?? nil }
-        set { mutateControl { $0.onChange = newValue } }
-    }
-    var onMenu: Int32? {
-        get { interact?.v.onMenu ?? nil }
-        set { mutateInteract { $0.onMenu = newValue } }
-    }
-    var onLink: Int32? {
-        get { interact?.v.onLink ?? nil }
-        set { mutateInteract { $0.onLink = newValue } }
-    }
-    var markdown: String {
-        get { text?.v.markdown ?? "" }
-        set { mutateText { $0.markdown = newValue } }
-    }
-    var markdownInk: ColorRef? {
-        get { text?.v.markdownInk ?? nil }
-        set { mutateText { $0.markdownInk = newValue } }
-    }
-    var markdownLink: String {
-        get { text?.v.markdownLink ?? "" }
-        set { mutateText { $0.markdownLink = newValue } }
-    }
-    var markdownLinkInk: ColorRef? {
-        get { text?.v.markdownLinkInk ?? nil }
-        set { mutateText { $0.markdownLinkInk = newValue } }
-    }
-    var colorCurve: LoomCurve? {
-        get { motion?.v.colorCurve ?? nil }
-        set { mutateMotion { $0.colorCurve = newValue } }
-    }
-    var contentTransition: String {
-        get { fx?.v.contentTransition ?? "" }
-        set { mutateFx { $0.contentTransition = newValue } }
-    }
-    var placeholderLines: Int {
-        get { text?.v.placeholderLines ?? 1 }
-        set { mutateText { $0.placeholderLines = newValue } }
-    }
-    var accessibilityLabel: String {
-        get { access?.v.accessibilityLabel ?? "" }
-        set { mutateAccess { $0.accessibilityLabel = newValue } }
-    }
-    var accessibilityRole: String {
-        get { access?.v.accessibilityRole ?? "" }
-        set { mutateAccess { $0.accessibilityRole = newValue } }
-    }
-    var accessibilityValue: Value {
-        get { access?.v.accessibilityValue ?? .null }
-        set { mutateAccess { $0.accessibilityValue = newValue } }
-    }
-    var accessibilityHelp: String {
-        get { access?.v.accessibilityHelp ?? "" }
-        set { mutateAccess { $0.accessibilityHelp = newValue } }
-    }
-    var accessibilityUnclippedFrame: Bool {
-        get { access?.v.accessibilityUnclippedFrame ?? false }
-        set { mutateAccess { $0.accessibilityUnclippedFrame = newValue } }
-    }
-    var accessibilitySelected: Bool? {
-        get { access?.v.accessibilitySelected }
-        set { mutateAccess { $0.accessibilitySelected = newValue } }
-    }
-    var animationCurve: LoomCurve? {
-        get { motion?.v.animationCurve ?? nil }
-        set { mutateMotion { $0.animationCurve = newValue } }
-    }
-    var animationAppear: String {
-        get { motion?.v.animationAppear ?? "" }
-        set { mutateMotion { $0.animationAppear = newValue } }
-    }
-    var keyframes: LoomKeyframes? {
-        get { motion?.v.keyframes ?? nil }
-        set { mutateMotion { $0.keyframes = newValue } }
-    }
-    var matchedGeometry: String {
-        get { motion?.v.matchedGeometry ?? "" }
-        set { mutateMotion { $0.matchedGeometry = newValue } }
-    }
-    var onDrag: Int32? {
-        get { control?.v.onDrag ?? nil }
-        set { mutateControl { $0.onDrag = newValue } }
-    }
-    var onMove: Int32? {
-        get { control?.v.onMove ?? nil }
-        set { mutateControl { $0.onMove = newValue } }
-    }
-    var transition: String {
-        get { motion?.v.transition ?? "" }
-        set { mutateMotion { $0.transition = newValue } }
-    }
-    var zIndex: Double {
-        get { motion?.v.zIndex ?? 0 }
-        set { mutateMotion { $0.zIndex = newValue } }
-    }
-    var aspect: CGFloat? {
-        get { layout?.v.aspect ?? nil }
-        set { mutateLayout { $0.aspect = newValue } }
-    }
-    var strikethrough: Bool {
-        get { text?.v.strikethrough ?? false }
-        set { mutateText { $0.strikethrough = newValue } }
-    }
-    var underline: Bool {
-        get { text?.v.underline ?? false }
-        set { mutateText { $0.underline = newValue } }
-    }
-    var legacyStrike: Bool {
-        get { text?.v.legacyStrike ?? false }
-        set { mutateText { $0.legacyStrike = newValue } }
-    }
-    var selectable: Bool {
-        get { text?.v.selectable ?? false }
-        set { mutateText { $0.selectable = newValue } }
-    }
-    var selectWhole: Bool {
-        get { text?.v.selectWhole ?? false }
-        set { mutateText { $0.selectWhole = newValue } }
-    }
-    var priority: CGFloat {
-        get { layout?.v.priority ?? 0 }
-        set { mutateLayout { $0.priority = newValue } }
-    }
-    var pressColor: ColorRef? {
-        get { interact?.v.pressColor ?? nil }
-        set { mutateInteract { $0.pressColor = newValue } }
-    }
-    var tapOnPress: Bool {
-        get { interact?.v.tapOnPress ?? false }
-        set { mutateInteract { $0.tapOnPress = newValue } }
-    }
-    var moveDisabled: Bool {
-        get { interact?.v.moveDisabled ?? false }
-        set { mutateInteract { $0.moveDisabled = newValue } }
-    }
-    var pressScale: CGFloat {
-        get { interact?.v.pressScale ?? 1 }
-        set { mutateInteract { $0.pressScale = newValue } }
-    }
-    var hoverColor: ColorRef? {
-        get { interact?.v.hoverColor ?? nil }
-        set { mutateInteract { $0.hoverColor = newValue } }
-    }
-    var ripple: ColorRef? {
-        get { interact?.v.ripple ?? nil }
-        set { mutateInteract { $0.ripple = newValue } }
-    }
-    var pressOpacity: CGFloat {
-        get { interact?.v.pressOpacity ?? 0.6 }
-        set { mutateInteract { $0.pressOpacity = newValue } }
-    }
-    var onLongPress: Int32? {
-        get { interact?.v.onLongPress ?? nil }
-        set { mutateInteract { $0.onLongPress = newValue } }
-    }
-    var onSwipe: Int32? {
-        get { interact?.v.onSwipe ?? nil }
-        set { mutateInteract { $0.onSwipe = newValue } }
-    }
-    var onHover: Int32? {
-        get { interact?.v.onHover ?? nil }
-        set { mutateInteract { $0.onHover = newValue } }
-    }
-    var onRemove: Int32? {
-        get { interact?.v.onRemove ?? nil }
-        set { mutateInteract { $0.onRemove = newValue } }
-    }
-    var onScrub: Int32? {
-        get { interact?.v.onScrub ?? nil }
-        set { mutateInteract { $0.onScrub = newValue } }
-    }
-    var onPage: Int32? {
-        get { interact?.v.onPage ?? nil }
-        set { mutateInteract { $0.onPage = newValue } }
-    }
-    var hoverImage: String {
-        get { interact?.v.hoverImage ?? "" }
-        set { mutateInteract { $0.hoverImage = newValue } }
-    }
-    var pressImage: String {
-        get { interact?.v.pressImage ?? "" }
-        set { mutateInteract { $0.pressImage = newValue } }
-    }
-    var hoverTint: ColorRef? {
-        get { interact?.v.hoverTint }
-        set { mutateInteract { $0.hoverTint = newValue } }
-    }
-    var pressTint: ColorRef? {
-        get { interact?.v.pressTint }
-        set { mutateInteract { $0.pressTint = newValue } }
-    }
-    var cursor: String {
-        get { interact?.v.cursor ?? "" }
-        set { mutateInteract { $0.cursor = newValue } }
-    }
-    var tooltip: String {
-        get { interact?.v.tooltip ?? "" }
-        set { mutateInteract { $0.tooltip = newValue } }
-    }
-    var onDrop: Int32? {
-        get { interact?.v.onDrop ?? nil }
-        set { mutateInteract { $0.onDrop = newValue } }
-    }
-    var onDropHover: Int32? {
-        get { interact?.v.onDropHover ?? nil }
-        set { mutateInteract { $0.onDropHover = newValue } }
-    }
-    var onDoubleTap: Int32? {
-        get { interact?.v.onDoubleTap ?? nil }
-        set { mutateInteract { $0.onDoubleTap = newValue } }
-    }
-    var onTextAction: Int32? {
-        get { interact?.v.onTextAction ?? nil }
-        set { mutateInteract { $0.onTextAction = newValue } }
-    }
-    var onMagnify: Int32? {
-        get { interact?.v.onMagnify ?? nil }
-        set { mutateInteract { $0.onMagnify = newValue } }
-    }
-    var onRotate: Int32? {
-        get { interact?.v.onRotate ?? nil }
-        set { mutateInteract { $0.onRotate = newValue } }
-    }
-    var onPress: Int32? {
-        get { interact?.v.onPress ?? nil }
-        set { mutateInteract { $0.onPress = newValue } }
-    }
-    var onScroll: Int32? {
-        get { interact?.v.onScroll ?? nil }
-        set { mutateInteract { $0.onScroll = newValue } }
-    }
-    var onLook: Int32? {
-        get { interact?.v.onLook ?? nil }
-        set { mutateInteract { $0.onLook = newValue } }
-    }
-    var onFocus: Int32? {
-        get { interact?.v.onFocus ?? nil }
-        set { mutateInteract { $0.onFocus = newValue } }
-    }
-    var dropKinds: UInt8 {
-        get { interact?.v.dropKinds ?? RareInteract.defaults.dropKinds }
-        set { mutateInteract { $0.dropKinds = newValue } }
-    }
-    var justify: String {
-        get { text?.v.justify ?? "" }
-        set { mutateText { $0.justify = newValue } }
-    }
-    var minWidth: CGFloat? {
-        get { layout?.v.minWidth ?? nil }
-        set { mutateLayout { $0.minWidth = newValue } }
-    }
-    var minHeight: CGFloat? {
-        get { layout?.v.minHeight ?? nil }
-        set { mutateLayout { $0.minHeight = newValue } }
-    }
-    var secure: Bool {
-        get { text?.v.secure ?? false }
-        set { mutateText { $0.secure = newValue } }
-    }
-    var limit: Int {
-        get { text?.v.limit ?? 0 }
-        set { mutateText { $0.limit = newValue } }
-    }
-    var secretField: String {
-        get { text?.v.secretField ?? "" }
-        set { mutateText { $0.secretField = newValue } }
-    }
-    var secretText: String {
-        get { text?.v.secretText ?? "" }
-        set { mutateText { $0.secretText = newValue } }
-    }
-    var secretFormat: String {
-        get { text?.v.secretFormat ?? "" }
-        set { mutateText { $0.secretFormat = newValue } }
-    }
-    var allow: String {
-        get { text?.v.allow ?? "" }
-        set { mutateText { $0.allow = newValue } }
-    }
-    var prefix: String {
-        get { text?.v.prefix ?? "" }
-        set { mutateText { $0.prefix = newValue } }
-    }
-    var suffix: String {
-        get { text?.v.suffix ?? "" }
-        set { mutateText { $0.suffix = newValue } }
-    }
-    var contentType: String {
-        get { text?.v.contentType ?? "" }
-        set { mutateText { $0.contentType = newValue } }
-    }
-    var steps: Value {
-        get { control?.v.steps ?? .null }
-        set { mutateControl { $0.steps = newValue } }
-    }
-    var markers: Value {
-        get { control?.v.markers ?? .null }
-        set { mutateControl { $0.markers = newValue } }
-    }
-    var gradient: Value {
-        get { fx?.v.gradient ?? .null }
-        set { mutateFx { $0.gradient = newValue } }
-    }
-    var shadowStyle: Value {
-        get { fx?.v.shadowStyle ?? .null }
-        set { mutateFx { $0.shadowStyle = newValue } }
-    }
-    var blur: CGFloat {
-        get { fx?.v.blur ?? 0 }
-        set { mutateFx { $0.blur = newValue } }
-    }
-    var rotation3D: Value {
-        get { fx?.v.rotation3D ?? .null }
-        set { mutateFx { $0.rotation3D = newValue } }
-    }
-    var pointerTransform: Value {
-        get { fx?.v.pointerTransform ?? .null }
-        set { mutateFx { $0.pointerTransform = newValue } }
-    }
-    var alphaMorphology: Value {
-        get { fx?.v.alphaMorphology ?? .null }
-        set { mutateFx { $0.alphaMorphology = newValue } }
-    }
-    var mask: Value {
-        get { fx?.v.mask ?? .null }
-        set { mutateFx { $0.mask = newValue } }
-    }
-    var pathData: String {
-        get { fx?.v.pathData ?? "" }
-        set { mutateFx { $0.pathData = newValue } }
-    }
-    var particles: Value {
-        get { fx?.v.particles ?? .null }
-        set { mutateFx { $0.particles = newValue } }
-    }
-    var replicate: Value {
-        get { fx?.v.replicate ?? .null }
-        set { mutateFx { $0.replicate = newValue } }
-    }
-    var transform: Value {
-        get { fx?.v.transform ?? .null }
-        set { mutateFx { $0.transform = newValue } }
-    }
-    var anchor: Value {
-        get { fx?.v.anchor ?? .null }
-        set { mutateFx { $0.anchor = newValue } }
-    }
-    var blend: String {
-        get { fx?.v.blend ?? "" }
-        set { mutateFx { $0.blend = newValue } }
-    }
-    var sampling: String {
-        get { fx?.v.sampling ?? "" }
-        set { mutateFx { $0.sampling = newValue } }
-    }
-    var backdrop: Value {
-        get { fx?.v.backdrop ?? .null }
-        set { mutateFx { $0.backdrop = newValue } }
-    }
-    var stroke: Value {
-        get { fx?.v.stroke ?? .null }
-        set { mutateFx { $0.stroke = newValue } }
-    }
-    var dash: Value {
-        get { fx?.v.dash ?? .null }
-        set { mutateFx { $0.dash = newValue } }
-    }
-    var lineCap: String {
-        get { fx?.v.lineCap ?? "" }
-        set { mutateFx { $0.lineCap = newValue } }
-    }
-    var lineJoin: String {
-        get { fx?.v.lineJoin ?? "" }
-        set { mutateFx { $0.lineJoin = newValue } }
-    }
-    var fillRule: String {
-        get { fx?.v.fillRule ?? "" }
-        set { mutateFx { $0.fillRule = newValue } }
-    }
-    var speed: CGFloat {
-        get { fx?.v.speed ?? 1 }
-        set { mutateFx { $0.speed = newValue } }
-    }
-    var timeOffset: CGFloat {
-        get { fx?.v.timeOffset ?? 0 }
-        set { mutateFx { $0.timeOffset = newValue } }
-    }
-    var beginTime: CGFloat {
-        get { fx?.v.beginTime ?? 0 }
-        set { mutateFx { $0.beginTime = newValue } }
-    }
-    var scrub: CGFloat? {
-        get { fx?.v.scrub ?? nil }
-        set { mutateFx { $0.scrub = newValue } }
-    }
-    var maskContent: Bool {
-        get { fx?.v.maskContent ?? false }
-        set { mutateFx { $0.maskContent = newValue } }
-    }
-    var preventsCapture: Bool {
-        get { fx?.v.preventsCapture ?? false }
-        set { mutateFx { $0.preventsCapture = newValue } }
-    }
-    var hidesBackface: Bool {
-        get { fx?.v.hidesBackface ?? false }
-        set { mutateFx { $0.hidesBackface = newValue } }
-    }
-    var cube: Value {
-        get { fx?.v.cube ?? .null }
-        set { mutateFx { $0.cube = newValue } }
-    }
-    var overlapping: Bool {
-        get { text?.v.overlapping ?? false }
-        set { mutateText { $0.overlapping = newValue } }
-    }
-    var fit: Bool {
-        get { text?.v.fit ?? false }
-        set { mutateText { $0.fit = newValue } }
-    }
-    var glassSize: String {
-        get { text?.v.glassSize ?? "" }
-        set { mutateText { $0.glassSize = newValue } }
-    }
-    var compact: Bool {
-        get { text?.v.compact ?? false }
-        set { mutateText { $0.compact = newValue } }
-    }
-    var margin: Insets? {
-        get { layout?.v.margin ?? nil }
-        set { mutateLayout { $0.margin = newValue } }
-    }
-    var widthPercent: CGFloat? {
-        get { layout?.v.widthPercent ?? nil }
-        set { mutateLayout { $0.widthPercent = newValue } }
-    }
-    var heightPercent: CGFloat? {
-        get { layout?.v.heightPercent ?? nil }
-        set { mutateLayout { $0.heightPercent = newValue } }
-    }
-    var corners: Value {
-        get { layout?.v.corners ?? .null }
-        set { mutateLayout { $0.corners = newValue } }
-    }
-    var borderSides: Value {
-        get { layout?.v.borderSides ?? .null }
-        set { mutateLayout { $0.borderSides = newValue } }
-    }
-    var alignSelf: Value {
-        get { layout?.v.alignSelf ?? .null }
-        set { mutateLayout { $0.alignSelf = newValue } }
-    }
-    var contentInsets: Value {
-        get { layout?.v.contentInsets ?? .null }
-        set { mutateLayout { $0.contentInsets = newValue } }
-    }
-    var scrollerInsets: Value {
-        get { layout?.v.scrollerInsets ?? .null }
-        set { mutateLayout { $0.scrollerInsets = newValue } }
-    }
-    var vector: LoomVector? {
-        get { fx?.v.vector ?? nil }
-        set { mutateFx { $0.vector = newValue } }
-    }
-    var rasterize: Value {
-        get { fx?.v.rasterize ?? .null }
-        set { mutateFx { $0.rasterize = newValue } }
-    }
-    var progress: Double? {
-        get { control?.v.progress ?? nil }
-        set { mutateControl { $0.progress = newValue } }
-    }
-    var progressUpdateID: Int? {
-        get { control?.v.progressUpdateID ?? nil }
-        set { mutateControl { $0.progressUpdateID = newValue } }
-    }
-    var finishRingFadeOnUpdate: Bool {
-        get { control?.v.finishRingFadeOnUpdate ?? false }
-        set { mutateControl { $0.finishRingFadeOnUpdate = newValue } }
-    }
-    var pager: Bool {
-        get { control?.v.pager ?? false }
-        set { mutateControl { $0.pager = newValue } }
-    }
-    var elastic: LoomElastic {
-        get { control?.v.elastic ?? .both }
-        set { mutateControl { $0.elastic = newValue } }
-    }
-    var position: Double? {
-        get { control?.v.position ?? nil }
-        set { mutateControl { $0.position = newValue } }
-    }
-    var lineWidth: CGFloat? {
-        get { control?.v.lineWidth ?? nil }
-        set { mutateControl { $0.lineWidth = newValue } }
-    }
-    var knob: CGFloat? {
-        get { control?.v.knob ?? nil }
-        set { mutateControl { $0.knob = newValue } }
-    }
-    var origin: Double? {
-        get { control?.v.origin ?? nil }
-        set { mutateControl { $0.origin = newValue } }
-    }
-    var twist: Bool {
-        get { control?.v.twist ?? true }
-        set { mutateControl { $0.twist = newValue } }
-    }
-    var clockwise: Bool {
-        get { control?.v.clockwise ?? true }
-        set { mutateControl { $0.clockwise = newValue } }
-    }
-    var vertical: Bool {
-        get { control?.v.vertical ?? false }
-        set { mutateControl { $0.vertical = newValue } }
-    }
-    var cancelIcon: String {
-        get { control?.v.cancelIcon ?? "" }
-        set { mutateControl { $0.cancelIcon = newValue } }
-    }
-    var iconOffset: CGPoint {
-        get { control?.v.iconOffset ?? .zero }
-        set { mutateControl { $0.iconOffset = newValue } }
-    }
-    var inset: CGFloat {
-        get { control?.v.inset ?? 0 }
-        set { mutateControl { $0.inset = newValue } }
-    }
-    var cutout: Bool {
-        get { control?.v.cutout ?? false }
-        set { mutateControl { $0.cutout = newValue } }
-    }
-    var badge: CGRect? {
-        get { control?.v.badge ?? nil }
-        set { mutateControl { $0.badge = newValue } }
-    }
-    var animated: Bool {
-        get { control?.v.animated ?? true }
-        set { mutateControl { $0.animated = newValue } }
-    }
-    var force: Bool {
-        get { control?.v.force ?? false }
-        set { mutateControl { $0.force = newValue } }
-    }
-    var loading: Bool {
-        get { control?.v.loading ?? false }
-        set { mutateControl { $0.loading = newValue } }
-    }
-    var spans: Value {
-        get { text?.v.spans ?? .null }
-        set { mutateText { $0.spans = newValue } }
-    }
-    var contentMode: String {
-        get { text?.v.contentMode ?? "" }
-        set { mutateText { $0.contentMode = newValue } }
-    }
-    var crossfade: Double {
-        get { text?.v.crossfade ?? 0 }
-        set { mutateText { $0.crossfade = newValue } }
-    }
-    var crossfadesHosted: Bool {
-        get { text?.v.crossfadesHosted ?? false }
-        set { mutateText { $0.crossfadesHosted = newValue } }
-    }
-    var step: Double? {
-        get { control?.v.step ?? nil }
-        set { mutateControl { $0.step = newValue } }
-    }
-    var accessibilityAction: String {
-        get { access?.v.accessibilityAction ?? "" }
-        set { mutateAccess { $0.accessibilityAction = newValue } }
-    }
-    var accessibilityActions: [String] {
-        get { access?.v.accessibilityActions ?? [] }
-        set { mutateAccess { $0.accessibilityActions = newValue } }
-    }
-    var onAccessibilityAction: Int32? {
-        get { access?.v.onAccessibilityAction ?? nil }
-        set { mutateAccess { $0.onAccessibilityAction = newValue } }
-    }
-
-    var onAccessibilityPress: Int32? {
-        get { access?.v.onAccessibilityPress }
-        set { mutateAccess { $0.onAccessibilityPress = newValue } }
-    }
-
-    var onAccessibilityAdjust: Int32? {
-        get { access?.v.onAccessibilityAdjust }
-        set { mutateAccess { $0.onAccessibilityAdjust = newValue } }
-    }
-    var counter: String {
-        get { text?.v.counter ?? "" }
-        set { mutateText { $0.counter = newValue } }
-    }
-    var counterCount: String? {
-        get { text?.v.counterCount ?? nil }
-        set { mutateText { $0.counterCount = newValue } }
-    }
-    var counterKerned: Bool {
-        get { text?.v.counterKerned ?? false }
-        set { mutateText { $0.counterKerned = newValue } }
-    }
-    var counterReversed: Bool {
-        get { text?.v.counterReversed ?? false }
-        set { mutateText { $0.counterReversed = newValue } }
-    }
-    var roll: Value {
-        get { text?.v.roll ?? .null }
-        set { mutateText { $0.roll = newValue } }
-    }
-    var alongPath: Value {
-        get { text?.v.alongPath ?? .null }
-        set { mutateText { $0.alongPath = newValue } }
-    }
-    var shader: Value {
-        get { fx?.v.shader ?? .null }
-        set { mutateFx { $0.shader = newValue } }
-    }
-    var reveal: Value {
-        get { control?.v.reveal ?? .null }
-        set { mutateControl { $0.reveal = newValue } }
-    }
-    var loadMore: Value {
-        get { control?.v.loadMore ?? .null }
-        set { mutateControl { $0.loadMore = newValue } }
-    }
-    var scrollBinding: Int32? {
-        get { control?.v.scrollBinding ?? nil }
-        set { mutateControl { $0.scrollBinding = newValue } }
-    }
-    var geometryBinding: Int32? {
-        get { control?.v.geometryBinding ?? nil }
-        set { mutateControl { $0.geometryBinding = newValue } }
-    }
-    var menuPoint: Bool {
-        get { control?.v.menuPoint ?? false }
-        set { mutateControl { $0.menuPoint = newValue } }
-    }
-    var tapPoint: Bool {
-        get { control?.v.tapPoint ?? false }
-        set { mutateControl { $0.tapPoint = newValue } }
-    }
-    var hoverPoint: Bool {
-        get { control?.v.hoverPoint ?? false }
-        set { mutateControl { $0.hoverPoint = newValue } }
-    }
-    var onReveal: Int32? {
-        get { control?.v.onReveal ?? nil }
-        set { mutateControl { $0.onReveal = newValue } }
-    }
-    var firstLineIndent: CGFloat {
-        get { text?.v.firstLineIndent ?? 0 }
-        set { mutateText { $0.firstLineIndent = newValue } }
-    }
-    var kerning: CGFloat {
-        get { text?.v.kerning ?? 0 }
-        set { mutateText { $0.kerning = newValue } }
-    }
-    var glyphRange: Value {
-        get { text?.v.glyphRange ?? .null }
-        set { mutateText { $0.glyphRange = newValue } }
-    }
-    var truncation: UInt8 {
-        get { text?.v.truncation ?? 0 }
-        set { mutateText { $0.truncation = newValue } }
-    }
-    var checkmark: String {
-        get { control?.v.checkmark ?? "" }
-        set { mutateControl { $0.checkmark = newValue } }
-    }
-    var smoothFonts: Bool {
-        get { text?.v.smoothFonts ?? false }
-        set { mutateText { $0.smoothFonts = newValue } }
-    }
-    var physics: Value {
-        get { fx?.v.physics ?? .null }
-        set { mutateFx { $0.physics = newValue } }
-    }
-    var body: Value {
-        get { fx?.v.body ?? .null }
-        set { mutateFx { $0.body = newValue } }
-    }
-    var joint: Value {
-        get { fx?.v.joint ?? .null }
-        set { mutateFx { $0.joint = newValue } }
-    }
-    var scene3d: Value {
-        get { fx?.v.scene3d ?? .null }
-        set { mutateFx { $0.scene3d = newValue } }
-    }
-    var node3d: Value {
-        get { fx?.v.node3d ?? .null }
-        set { mutateFx { $0.node3d = newValue } }
-    }
-    var panel3d: Value {
-        get { fx?.v.panel3d ?? .null }
-        set { mutateFx { $0.panel3d = newValue } }
-    }
-    var game: Value {
-        get { fx?.v.game ?? .null }
-        set { mutateFx { $0.game = newValue } }
-    }
-    var sound: Value {
-        get { fx?.v.sound ?? .null }
-        set { mutateFx { $0.sound = newValue } }
-    }
-    var audio: Value {
-        get { fx?.v.audio ?? .null }
-        set { mutateFx { $0.audio = newValue } }
-    }
-    var snapshotSource: Value {
-        get { fx?.v.snapshotSource ?? .null }
-        set { mutateFx { $0.snapshotSource = newValue } }
-    }
-    var offTint: ColorRef? {
-        get { control?.v.offTint ?? nil }
-        set { mutateControl { $0.offTint = newValue } }
-    }
-    var disabledTint: ColorRef? {
-        get { control?.v.disabledTint ?? nil }
-        set { mutateControl { $0.disabledTint = newValue } }
-    }
-    var gridMode: Bool {
-        get { control?.v.gridMode ?? false }
-        set { mutateControl { $0.gridMode = newValue } }
-    }
-    var rowSpacing: CGFloat? {
-        get { control?.v.rowSpacing }
-        set { mutateControl { $0.rowSpacing = newValue } }
-    }
-    var minCellWidth: CGFloat {
-        get { control?.v.minCellWidth ?? 0 }
-        set { mutateControl { $0.minCellWidth = newValue } }
-    }
-    var cellHeight: CGFloat {
-        get { control?.v.cellHeight ?? 0 }
-        set { mutateControl { $0.cellHeight = newValue } }
-    }
-    var glassWave: Value {
-        get { control?.v.glassWave ?? .null }
-        set { mutateControl { $0.glassWave = newValue } }
-    }
-    var glassGroup: CGFloat {
-        get { control?.v.glassGroup ?? -1 }
-        set { mutateControl { $0.glassGroup = newValue } }
-    }
-    var blobs: Value {
-        get { control?.v.blobs ?? .null }
-        set { mutateControl { $0.blobs = newValue } }
-    }
-    var linear: Value {
-        get { control?.v.linear ?? .null }
-        set { mutateControl { $0.linear = newValue } }
-    }
-    var playback: Value {
-        get { control?.v.playback ?? .null }
-        set { mutateControl { $0.playback = newValue } }
-    }
-    var chartType: String {
-        get { control?.v.chart?.v.chartType ?? "line" }
-        set { mutateControl { $0.mutateChart { $0.chartType = newValue } } }
-    }
-    var series: Value {
-        get { control?.v.chart?.v.series ?? .null }
-        set { mutateControl { $0.mutateChart { $0.series = newValue } } }
-    }
-    var axisX: Value {
-        get { control?.v.chart?.v.axisX ?? .null }
-        set { mutateControl { $0.mutateChart { $0.axisX = newValue } } }
-    }
-    var chartRange: Value {
-        get { control?.v.chart?.v.chartRange ?? .null }
-        set { mutateControl { $0.mutateChart { $0.chartRange = newValue } } }
-    }
-    var chartVisible: Value {
-        get { control?.v.chart?.v.chartVisible ?? .null }
-        set { mutateControl { $0.mutateChart { $0.chartVisible = newValue } } }
-    }
-    var chartOptions: Value {
-        get { control?.v.chart?.v.chartOptions ?? .null }
-        set { mutateControl { $0.mutateChart { $0.chartOptions = newValue } } }
-    }
-    var chartRangeBinding: Int32? {
-        get { control?.v.chart?.v.chartRangeBinding ?? nil }
-        set { mutateControl { $0.mutateChart { $0.chartRangeBinding = newValue } } }
-    }
-    var chartVisibleBinding: Int32? {
-        get { control?.v.chart?.v.chartVisibleBinding ?? nil }
-        set { mutateControl { $0.mutateChart { $0.chartVisibleBinding = newValue } } }
-    }
-    var onZoom: Int32? {
-        get { control?.v.chart?.v.onZoom ?? nil }
-        set { mutateControl { $0.mutateChart { $0.onZoom = newValue } } }
-    }
-    var onZoomOut: Int32? {
-        get { control?.v.chart?.v.onZoomOut ?? nil }
-        set { mutateControl { $0.mutateChart { $0.onZoomOut = newValue } } }
-    }
-    var rich: Value {
-        get { text?.v.rich ?? .null }
-        set { mutateText { $0.rich = newValue } }
-    }
 }
 
 @usableFromInline struct RareFx: Hashable {
@@ -1605,9 +765,6 @@ final class RareBox: StyleValueBox {
     @usableFromInline var origin: Double? = nil
     var chart: RareChartBox?
 
-    mutating func mutateChart(_ f: (inout RareChart) -> Void) {
-        mutateStyleBox(&chart, f)
-    }
     @usableFromInline static let defaults = RareControl()
 }
 
@@ -1709,6 +866,40 @@ public struct Style: Hashable {
     private mutating func mutateRare(_ f: (inout Rare) -> Void) {
         mutateStyleBox(&rare, f)
     }
+    @inline(__always)
+    private mutating func mutateBox<Box: StyleValueBox>(_ part: WritableKeyPath<Rare, Box?>, _ f: (inout Box.Payload) -> Void) {
+        var box: Box?
+        mutateRare { swap(&box, &$0[keyPath: part]) }
+        mutateStyleBox(&box, f)
+        mutateRare { swap(&box, &$0[keyPath: part]) }
+    }
+    private mutating func mutateFx(_ f: (inout RareFx) -> Void) {
+        mutateBox(\.fx, f)
+    }
+    private mutating func mutateText(_ f: (inout RareText) -> Void) {
+        mutateBox(\.text, f)
+    }
+    private mutating func mutateControl(_ f: (inout RareControl) -> Void) {
+        mutateBox(\.control, f)
+    }
+    private mutating func mutateAccess(_ f: (inout RareAccess) -> Void) {
+        mutateBox(\.access, f)
+    }
+    private mutating func mutateMotion(_ f: (inout RareMotion) -> Void) {
+        mutateBox(\.motion, f)
+    }
+    private mutating func mutateInteract(_ f: (inout RareInteract) -> Void) {
+        mutateBox(\.interact, f)
+    }
+    private mutating func mutateLayout(_ f: (inout RareLayout) -> Void) {
+        mutateBox(\.layout, f)
+    }
+    private mutating func mutateChart(_ f: (inout RareChart) -> Void) {
+        var chart: RareChartBox?
+        mutateControl { swap(&chart, &$0.chart) }
+        mutateStyleBox(&chart, f)
+        mutateControl { swap(&chart, &$0.chart) }
+    }
 
     public var tint: ColorRef? {
         get { rare?.v.tint ?? nil }
@@ -1728,91 +919,91 @@ public struct Style: Hashable {
     }
     public var minValue: Double {
         get { rare?.v.control?.v.minValue ?? 0 }
-        set { mutateRare { $0.minValue = newValue } }
+        set { mutateControl { $0.minValue = newValue } }
     }
     public var maxValue: Double {
         get { rare?.v.control?.v.maxValue ?? 1 }
-        set { mutateRare { $0.maxValue = newValue } }
+        set { mutateControl { $0.maxValue = newValue } }
     }
     public var placeholder: String {
         get { rare?.v.text?.v.placeholder ?? "" }
-        set { mutateRare { $0.placeholder = newValue } }
+        set { mutateText { $0.placeholder = newValue } }
     }
     public var columns: Int {
         get { rare?.v.control?.v.columns ?? 2 }
-        set { mutateRare { $0.columns = newValue } }
+        set { mutateControl { $0.columns = newValue } }
     }
     public var onChange: Int32? {
         get { rare?.v.control?.v.onChange ?? nil }
-        set { mutateRare { $0.onChange = newValue } }
+        set { mutateControl { $0.onChange = newValue } }
     }
     public var onMenu: Int32? {
         get { rare?.v.interact?.v.onMenu ?? nil }
-        set { mutateRare { $0.onMenu = newValue } }
+        set { mutateInteract { $0.onMenu = newValue } }
     }
     public var onLink: Int32? {
         get { rare?.v.interact?.v.onLink ?? nil }
-        set { mutateRare { $0.onLink = newValue } }
+        set { mutateInteract { $0.onLink = newValue } }
     }
     public var markdown: String {
         get { rare?.v.text?.v.markdown ?? "" }
-        set { mutateRare { $0.markdown = newValue } }
+        set { mutateText { $0.markdown = newValue } }
     }
     public var spans: Value {
         get { rare?.v.text?.v.spans ?? .null }
-        set { mutateRare { $0.spans = newValue } }
+        set { mutateText { $0.spans = newValue } }
     }
     public var rich: Value {
         get { rare?.v.text?.v.rich ?? .null }
-        set { mutateRare { $0.rich = newValue } }
+        set { mutateText { $0.rich = newValue } }
     }
     public var contentMode: String {
         get { rare?.v.text?.v.contentMode ?? "" }
-        set { mutateRare { $0.contentMode = newValue } }
+        set { mutateText { $0.contentMode = newValue } }
     }
     public var crossfade: Double {
         get { rare?.v.text?.v.crossfade ?? 0 }
-        set { mutateRare { $0.crossfade = newValue } }
+        set { mutateText { $0.crossfade = newValue } }
     }
     public var crossfadesHosted: Bool {
         get { rare?.v.text?.v.crossfadesHosted ?? false }
-        set { mutateRare { $0.crossfadesHosted = newValue } }
+        set { mutateText { $0.crossfadesHosted = newValue } }
     }
     public var counter: String {
         get { rare?.v.text?.v.counter ?? "" }
-        set { mutateRare { $0.counter = newValue } }
+        set { mutateText { $0.counter = newValue } }
     }
     public var counterCount: String? {
         get { rare?.v.text?.v.counterCount }
-        set { mutateRare { $0.counterCount = newValue } }
+        set { mutateText { $0.counterCount = newValue } }
     }
     public var counterKerned: Bool {
         get { rare?.v.text?.v.counterKerned ?? false }
-        set { mutateRare { $0.counterKerned = newValue } }
+        set { mutateText { $0.counterKerned = newValue } }
     }
     public var counterReversed: Bool {
         get { rare?.v.text?.v.counterReversed ?? false }
-        set { mutateRare { $0.counterReversed = newValue } }
+        set { mutateText { $0.counterReversed = newValue } }
     }
     public var roll: Value {
         get { rare?.v.text?.v.roll ?? .null }
-        set { mutateRare { $0.roll = newValue } }
+        set { mutateText { $0.roll = newValue } }
     }
     public var alongPath: Value {
         get { rare?.v.text?.v.alongPath ?? .null }
-        set { mutateRare { $0.alongPath = newValue } }
+        set { mutateText { $0.alongPath = newValue } }
     }
     public var markdownInk: ColorRef? {
         get { rare?.v.text?.v.markdownInk ?? nil }
-        set { mutateRare { $0.markdownInk = newValue } }
+        set { mutateText { $0.markdownInk = newValue } }
     }
     public var markdownLink: String {
         get { rare?.v.text?.v.markdownLink ?? "" }
-        set { mutateRare { $0.markdownLink = newValue } }
+        set { mutateText { $0.markdownLink = newValue } }
     }
     public var markdownLinkInk: ColorRef? {
         get { rare?.v.text?.v.markdownLinkInk ?? nil }
-        set { mutateRare { $0.markdownLinkInk = newValue } }
+        set { mutateText { $0.markdownLinkInk = newValue } }
     }
     public var animation: Double {
         get { rare?.v.animation ?? 0 }
@@ -1840,11 +1031,11 @@ public struct Style: Hashable {
     }
     public var colorCurve: LoomCurve? {
         get { rare?.v.motion?.v.colorCurve ?? nil }
-        set { mutateRare { $0.colorCurve = newValue } }
+        set { mutateMotion { $0.colorCurve = newValue } }
     }
     public var contentTransition: String {
         get { rare?.v.fx?.v.contentTransition ?? "" }
-        set { mutateRare { $0.contentTransition = newValue } }
+        set { mutateFx { $0.contentTransition = newValue } }
     }
 
     public var pushesContent: Bool {
@@ -1868,7 +1059,7 @@ public struct Style: Hashable {
 
     public var placeholderLines: Int {
         get { rare?.v.text?.v.placeholderLines ?? 1 }
-        set { mutateRare { $0.placeholderLines = newValue } }
+        set { mutateText { $0.placeholderLines = newValue } }
     }
     public var rotation: CGFloat {
         get { rare?.v.rotation ?? 0 }
@@ -1880,69 +1071,69 @@ public struct Style: Hashable {
     }
     public var accessibilityLabel: String {
         get { rare?.v.access?.v.accessibilityLabel ?? "" }
-        set { mutateRare { $0.accessibilityLabel = newValue } }
+        set { mutateAccess { $0.accessibilityLabel = newValue } }
     }
     public var accessibilityRole: String {
         get { rare?.v.access?.v.accessibilityRole ?? "" }
-        set { mutateRare { $0.accessibilityRole = newValue } }
+        set { mutateAccess { $0.accessibilityRole = newValue } }
     }
     public var accessibilityValue: Value {
         get { rare?.v.access?.v.accessibilityValue ?? .null }
-        set { mutateRare { $0.accessibilityValue = newValue } }
+        set { mutateAccess { $0.accessibilityValue = newValue } }
     }
     public var accessibilityHelp: String {
         get { rare?.v.access?.v.accessibilityHelp ?? "" }
-        set { mutateRare { $0.accessibilityHelp = newValue } }
+        set { mutateAccess { $0.accessibilityHelp = newValue } }
     }
     public var accessibilityUnclippedFrame: Bool {
         get { rare?.v.access?.v.accessibilityUnclippedFrame ?? false }
-        set { mutateRare { $0.accessibilityUnclippedFrame = newValue } }
+        set { mutateAccess { $0.accessibilityUnclippedFrame = newValue } }
     }
     public var accessibilitySelected: Bool? {
         get { rare?.v.access?.v.accessibilitySelected }
-        set { mutateRare { $0.accessibilitySelected = newValue } }
+        set { mutateAccess { $0.accessibilitySelected = newValue } }
     }
     public var animationCurve: LoomCurve? {
         get { rare?.v.motion?.v.animationCurve ?? nil }
-        set { mutateRare { $0.animationCurve = newValue } }
+        set { mutateMotion { $0.animationCurve = newValue } }
     }
     public var animationAppear: String {
         get { rare?.v.motion?.v.animationAppear ?? "" }
-        set { mutateRare { $0.animationAppear = newValue } }
+        set { mutateMotion { $0.animationAppear = newValue } }
     }
     var hasKeyframes: Bool { rare?.v.motion?.v.keyframes != nil }
     var hasColorCurve: Bool { rare?.v.motion?.v.colorCurve != nil }
     public var keyframes: LoomKeyframes? {
         get { rare?.v.motion?.v.keyframes ?? nil }
-        set { mutateRare { $0.keyframes = newValue } }
+        set { mutateMotion { $0.keyframes = newValue } }
     }
     public var matchedGeometry: String {
         get { rare?.v.motion?.v.matchedGeometry ?? "" }
-        set { mutateRare { $0.matchedGeometry = newValue } }
+        set { mutateMotion { $0.matchedGeometry = newValue } }
     }
     public var onDrag: Int32? {
         get { rare?.v.control?.v.onDrag ?? nil }
-        set { mutateRare { $0.onDrag = newValue } }
+        set { mutateControl { $0.onDrag = newValue } }
     }
     public var firstLineIndent: CGFloat {
         get { rare?.v.text?.v.firstLineIndent ?? 0 }
-        set { mutateRare { $0.firstLineIndent = newValue } }
+        set { mutateText { $0.firstLineIndent = newValue } }
     }
     public var kerning: CGFloat {
         get { rare?.v.text?.v.kerning ?? 0 }
-        set { mutateRare { $0.kerning = newValue } }
+        set { mutateText { $0.kerning = newValue } }
     }
     public var glyphRange: Value {
         get { rare?.v.text?.v.glyphRange ?? .null }
-        set { mutateRare { $0.glyphRange = newValue } }
+        set { mutateText { $0.glyphRange = newValue } }
     }
     public var truncation: UInt8 {
         get { rare?.v.text?.v.truncation ?? 0 }
-        set { mutateRare { $0.truncation = newValue } }
+        set { mutateText { $0.truncation = newValue } }
     }
     public var checkmark: String {
         get { rare?.v.control?.v.checkmark ?? "" }
-        set { mutateRare { $0.checkmark = newValue } }
+        set { mutateControl { $0.checkmark = newValue } }
     }
     public var hardEdges: Bool {
         get { rare?.v.hardEdges ?? false }
@@ -1954,199 +1145,199 @@ public struct Style: Hashable {
     }
     public var smoothFonts: Bool {
         get { rare?.v.text?.v.smoothFonts ?? false }
-        set { mutateRare { $0.smoothFonts = newValue } }
+        set { mutateText { $0.smoothFonts = newValue } }
     }
     public var gridMode: Bool {
         get { rare?.v.control?.v.gridMode ?? false }
-        set { if !newValue && rare?.v.control == nil { return }; mutateRare { $0.gridMode = newValue } }
+        set { if !newValue && rare?.v.control == nil { return }; mutateControl { $0.gridMode = newValue } }
     }
     public var rowSpacing: CGFloat? {
         get { rare?.v.control?.v.rowSpacing }
-        set { if newValue == nil && rare?.v.control == nil { return }; mutateRare { $0.rowSpacing = newValue } }
+        set { if newValue == nil && rare?.v.control == nil { return }; mutateControl { $0.rowSpacing = newValue } }
     }
     public var minCellWidth: CGFloat {
         get { rare?.v.control?.v.minCellWidth ?? 0 }
-        set { if newValue == 0 && rare?.v.control == nil { return }; mutateRare { $0.minCellWidth = newValue } }
+        set { if newValue == 0 && rare?.v.control == nil { return }; mutateControl { $0.minCellWidth = newValue } }
     }
     public var cellHeight: CGFloat {
         get { rare?.v.control?.v.cellHeight ?? 0 }
-        set { if newValue == 0 && rare?.v.control == nil { return }; mutateRare { $0.cellHeight = newValue } }
+        set { if newValue == 0 && rare?.v.control == nil { return }; mutateControl { $0.cellHeight = newValue } }
     }
     public var glassWave: Value {
         get { rare?.v.control?.v.glassWave ?? .null }
-        set { if newValue == .null && rare?.v.control == nil { return }; mutateRare { $0.glassWave = newValue } }
+        set { if newValue == .null && rare?.v.control == nil { return }; mutateControl { $0.glassWave = newValue } }
     }
     public var glassGroup: CGFloat {
         get { rare?.v.control?.v.glassGroup ?? -1 }
-        set { if newValue < 0 && rare?.v.control == nil { return }; mutateRare { $0.glassGroup = newValue } }
+        set { if newValue < 0 && rare?.v.control == nil { return }; mutateControl { $0.glassGroup = newValue } }
     }
     public var blobs: Value {
         get { rare?.v.control?.v.blobs ?? .null }
-        set { mutateRare { $0.blobs = newValue } }
+        set { mutateControl { $0.blobs = newValue } }
     }
     public var linear: Value {
         get { rare?.v.control?.v.linear ?? .null }
-        set { mutateRare { $0.linear = newValue } }
+        set { mutateControl { $0.linear = newValue } }
     }
     public var playback: Value {
         get { rare?.v.control?.v.playback ?? .null }
-        set { mutateRare { $0.playback = newValue } }
+        set { mutateControl { $0.playback = newValue } }
     }
     public var offTint: ColorRef? {
         get { rare?.v.control?.v.offTint ?? nil }
-        set { mutateRare { $0.offTint = newValue } }
+        set { mutateControl { $0.offTint = newValue } }
     }
     public var disabledTint: ColorRef? {
         get { rare?.v.control?.v.disabledTint ?? nil }
-        set { mutateRare { $0.disabledTint = newValue } }
+        set { mutateControl { $0.disabledTint = newValue } }
     }
     public var reveal: Value {
         get { rare?.v.control?.v.reveal ?? .null }
-        set { mutateRare { $0.reveal = newValue } }
+        set { mutateControl { $0.reveal = newValue } }
     }
     public var loadMore: Value {
         get { rare?.v.control?.v.loadMore ?? .null }
-        set { mutateRare { $0.loadMore = newValue } }
+        set { mutateControl { $0.loadMore = newValue } }
     }
     public var scrollBinding: Int32? {
         get { rare?.v.control?.v.scrollBinding }
-        set { mutateRare { $0.scrollBinding = newValue } }
+        set { mutateControl { $0.scrollBinding = newValue } }
     }
     public var geometryBinding: Int32? {
         get { rare?.v.control?.v.geometryBinding }
-        set { mutateRare { $0.geometryBinding = newValue } }
+        set { mutateControl { $0.geometryBinding = newValue } }
     }
     public var menuPoint: Bool {
         get { rare?.v.control?.v.menuPoint ?? false }
-        set { mutateRare { $0.menuPoint = newValue } }
+        set { mutateControl { $0.menuPoint = newValue } }
     }
     public var tapPoint: Bool {
         get { rare?.v.control?.v.tapPoint ?? false }
-        set { mutateRare { $0.tapPoint = newValue } }
+        set { mutateControl { $0.tapPoint = newValue } }
     }
     public var hoverPoint: Bool {
         get { rare?.v.control?.v.hoverPoint ?? false }
-        set { mutateRare { $0.hoverPoint = newValue } }
+        set { mutateControl { $0.hoverPoint = newValue } }
     }
     public var onReveal: Int32? {
         get { rare?.v.control?.v.onReveal }
-        set { mutateRare { $0.onReveal = newValue } }
+        set { mutateControl { $0.onReveal = newValue } }
     }
     public var onMove: Int32? {
         get { rare?.v.control?.v.onMove ?? nil }
-        set { mutateRare { $0.onMove = newValue } }
+        set { mutateControl { $0.onMove = newValue } }
     }
     public var transition: String {
         get { rare?.v.motion?.v.transition ?? "" }
-        set { mutateRare { $0.transition = newValue } }
+        set { mutateMotion { $0.transition = newValue } }
     }
     public var zIndex: Double {
         get { rare?.v.motion?.v.zIndex ?? 0 }
-        set { mutateRare { $0.zIndex = newValue } }
+        set { mutateMotion { $0.zIndex = newValue } }
     }
     public var aspect: CGFloat? {
         get { rare?.v.layout?.v.aspect ?? nil }
-        set { mutateRare { $0.aspect = newValue } }
+        set { mutateLayout { $0.aspect = newValue } }
     }
     public var strikethrough: Bool {
         get { rare?.v.text?.v.strikethrough ?? false }
-        set { mutateRare { $0.strikethrough = newValue } }
+        set { mutateText { $0.strikethrough = newValue } }
     }
     public var underline: Bool {
         get { rare?.v.text?.v.underline ?? false }
-        set { mutateRare { $0.underline = newValue } }
+        set { mutateText { $0.underline = newValue } }
     }
     public var legacyStrike: Bool {
         get { rare?.v.text?.v.legacyStrike ?? false }
-        set { if !newValue && rare?.v.text == nil { return }; mutateRare { $0.legacyStrike = newValue } }
+        set { if !newValue && rare?.v.text == nil { return }; mutateText { $0.legacyStrike = newValue } }
     }
     public var selectable: Bool {
         get { rare?.v.text?.v.selectable ?? false }
-        set { mutateRare { $0.selectable = newValue } }
+        set { mutateText { $0.selectable = newValue } }
     }
     public var selectWhole: Bool {
         get { rare?.v.text?.v.selectWhole ?? false }
-        set { mutateRare { $0.selectWhole = newValue } }
+        set { mutateText { $0.selectWhole = newValue } }
     }
     public var priority: CGFloat {
         get { rare?.v.layout?.v.priority ?? 0 }
-        set { mutateRare { $0.priority = newValue } }
+        set { mutateLayout { $0.priority = newValue } }
     }
     public var pressColor: ColorRef? {
         get { rare?.v.interact?.v.pressColor ?? nil }
-        set { mutateRare { $0.pressColor = newValue } }
+        set { mutateInteract { $0.pressColor = newValue } }
     }
     public var tapOnPress: Bool {
         get { rare?.v.interact?.v.tapOnPress ?? false }
-        set { mutateRare { $0.tapOnPress = newValue } }
+        set { mutateInteract { $0.tapOnPress = newValue } }
     }
     public var moveDisabled: Bool {
         get { rare?.v.interact?.v.moveDisabled ?? false }
-        set { mutateRare { $0.moveDisabled = newValue } }
+        set { mutateInteract { $0.moveDisabled = newValue } }
     }
     public var pressScale: CGFloat {
         get { rare?.v.interact?.v.pressScale ?? 1 }
-        set { mutateRare { $0.pressScale = newValue } }
+        set { mutateInteract { $0.pressScale = newValue } }
     }
     public var hoverColor: ColorRef? {
         get { rare?.v.interact?.v.hoverColor ?? nil }
-        set { mutateRare { $0.hoverColor = newValue } }
+        set { mutateInteract { $0.hoverColor = newValue } }
     }
     public var ripple: ColorRef? {
         get { rare?.v.interact?.v.ripple ?? nil }
-        set { mutateRare { $0.ripple = newValue } }
+        set { mutateInteract { $0.ripple = newValue } }
     }
     public var pressOpacity: CGFloat {
         get { rare?.v.interact?.v.pressOpacity ?? 0.6 }
-        set { mutateRare { $0.pressOpacity = newValue } }
+        set { mutateInteract { $0.pressOpacity = newValue } }
     }
     public var onLongPress: Int32? {
         get { rare?.v.interact?.v.onLongPress ?? nil }
-        set { mutateRare { $0.onLongPress = newValue } }
+        set { mutateInteract { $0.onLongPress = newValue } }
     }
     public var onSwipe: Int32? {
         get { rare?.v.interact?.v.onSwipe ?? nil }
-        set { mutateRare { $0.onSwipe = newValue } }
+        set { mutateInteract { $0.onSwipe = newValue } }
     }
     public var onHover: Int32? {
         get { rare?.v.interact?.v.onHover ?? nil }
-        set { mutateRare { $0.onHover = newValue } }
+        set { mutateInteract { $0.onHover = newValue } }
     }
     public var onRemove: Int32? {
         get { rare?.v.interact?.v.onRemove ?? nil }
-        set { mutateRare { $0.onRemove = newValue } }
+        set { mutateInteract { $0.onRemove = newValue } }
     }
     public var onScrub: Int32? {
         get { rare?.v.interact?.v.onScrub ?? nil }
-        set { mutateRare { $0.onScrub = newValue } }
+        set { mutateInteract { $0.onScrub = newValue } }
     }
     public var onPage: Int32? {
         get { rare?.v.interact?.v.onPage ?? nil }
-        set { mutateRare { $0.onPage = newValue } }
+        set { mutateInteract { $0.onPage = newValue } }
     }
     public var hoverImage: String {
         get { rare?.v.interact?.v.hoverImage ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateRare { $0.hoverImage = newValue } }
+        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.hoverImage = newValue } }
     }
     public var pressImage: String {
         get { rare?.v.interact?.v.pressImage ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateRare { $0.pressImage = newValue } }
+        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.pressImage = newValue } }
     }
     public var hoverTint: ColorRef? {
         get { rare?.v.interact?.v.hoverTint }
-        set { if newValue == nil && rare?.v.interact == nil { return }; mutateRare { $0.hoverTint = newValue } }
+        set { if newValue == nil && rare?.v.interact == nil { return }; mutateInteract { $0.hoverTint = newValue } }
     }
     public var pressTint: ColorRef? {
         get { rare?.v.interact?.v.pressTint }
-        set { if newValue == nil && rare?.v.interact == nil { return }; mutateRare { $0.pressTint = newValue } }
+        set { if newValue == nil && rare?.v.interact == nil { return }; mutateInteract { $0.pressTint = newValue } }
     }
     public var cursor: String {
         get { rare?.v.interact?.v.cursor ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateRare { $0.cursor = newValue } }
+        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.cursor = newValue } }
     }
     public var tooltip: String {
         get { rare?.v.interact?.v.tooltip ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateRare { $0.tooltip = newValue } }
+        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.tooltip = newValue } }
     }
     public var hasStateContent: Bool {
         guard let i = rare?.v.interact else { return false }
@@ -2154,215 +1345,215 @@ public struct Style: Hashable {
     }
     public var onDrop: Int32? {
         get { rare?.v.interact?.v.onDrop ?? nil }
-        set { mutateRare { $0.onDrop = newValue } }
+        set { mutateInteract { $0.onDrop = newValue } }
     }
     public var onDropHover: Int32? {
         get { rare?.v.interact?.v.onDropHover ?? nil }
-        set { mutateRare { $0.onDropHover = newValue } }
+        set { mutateInteract { $0.onDropHover = newValue } }
     }
     public var onDoubleTap: Int32? {
         get { rare?.v.interact?.v.onDoubleTap ?? nil }
-        set { mutateRare { $0.onDoubleTap = newValue } }
+        set { mutateInteract { $0.onDoubleTap = newValue } }
     }
     public var onTextAction: Int32? {
         get { rare?.v.interact?.v.onTextAction ?? nil }
-        set { mutateRare { $0.onTextAction = newValue } }
+        set { mutateInteract { $0.onTextAction = newValue } }
     }
     public var onMagnify: Int32? {
         get { rare?.v.interact?.v.onMagnify ?? nil }
-        set { mutateRare { $0.onMagnify = newValue } }
+        set { mutateInteract { $0.onMagnify = newValue } }
     }
     public var onRotate: Int32? {
         get { rare?.v.interact?.v.onRotate ?? nil }
-        set { mutateRare { $0.onRotate = newValue } }
+        set { mutateInteract { $0.onRotate = newValue } }
     }
     public var onPress: Int32? {
         get { rare?.v.interact?.v.onPress ?? nil }
-        set { mutateRare { $0.onPress = newValue } }
+        set { mutateInteract { $0.onPress = newValue } }
     }
     public var onScroll: Int32? {
         get { rare?.v.interact?.v.onScroll ?? nil }
-        set { mutateRare { $0.onScroll = newValue } }
+        set { mutateInteract { $0.onScroll = newValue } }
     }
     public var onLook: Int32? {
         get { rare?.v.interact?.v.onLook ?? nil }
-        set { mutateRare { $0.onLook = newValue } }
+        set { mutateInteract { $0.onLook = newValue } }
     }
     public var onFocus: Int32? {
         get { rare?.v.interact?.v.onFocus ?? nil }
-        set { mutateRare { $0.onFocus = newValue } }
+        set { mutateInteract { $0.onFocus = newValue } }
     }
     public var dropKinds: UInt8 {
         get { rare?.v.interact?.v.dropKinds ?? RareInteract.defaults.dropKinds }
-        set { mutateRare { $0.dropKinds = newValue } }
+        set { mutateInteract { $0.dropKinds = newValue } }
     }
     public var justify: String {
         get { rare?.v.text?.v.justify ?? "" }
-        set { mutateRare { $0.justify = newValue } }
+        set { mutateText { $0.justify = newValue } }
     }
     public var minWidth: CGFloat? {
         get { rare?.v.layout?.v.minWidth ?? nil }
-        set { mutateRare { $0.minWidth = newValue } }
+        set { mutateLayout { $0.minWidth = newValue } }
     }
     public var minHeight: CGFloat? {
         get { rare?.v.layout?.v.minHeight ?? nil }
-        set { mutateRare { $0.minHeight = newValue } }
+        set { mutateLayout { $0.minHeight = newValue } }
     }
     public var steps: Value {
         get { rare?.v.control?.v.steps ?? .null }
-        set { mutateRare { $0.steps = newValue } }
+        set { mutateControl { $0.steps = newValue } }
     }
     public var markers: Value {
         get { rare?.v.control?.v.markers ?? .null }
-        set { mutateRare { $0.markers = newValue } }
+        set { mutateControl { $0.markers = newValue } }
     }
     public var gradient: Value {
         get { rare?.v.fx?.v.gradient ?? .null }
-        set { mutateRare { $0.gradient = newValue } }
+        set { mutateFx { $0.gradient = newValue } }
     }
     public var shadowStyle: Value {
         get { rare?.v.fx?.v.shadowStyle ?? .null }
-        set { mutateRare { $0.shadowStyle = newValue } }
+        set { mutateFx { $0.shadowStyle = newValue } }
     }
     public var blur: CGFloat {
         get { rare?.v.fx?.v.blur ?? 0 }
-        set { mutateRare { $0.blur = newValue } }
+        set { mutateFx { $0.blur = newValue } }
     }
     public var rotation3D: Value {
         get { rare?.v.fx?.v.rotation3D ?? .null }
-        set { mutateRare { $0.rotation3D = newValue } }
+        set { mutateFx { $0.rotation3D = newValue } }
     }
     public var pointerTransform: Value {
         get { rare?.v.fx?.v.pointerTransform ?? .null }
-        set { mutateRare { $0.pointerTransform = newValue } }
+        set { mutateFx { $0.pointerTransform = newValue } }
     }
     public var alphaMorphology: Value {
         get { rare?.v.fx?.v.alphaMorphology ?? .null }
-        set { mutateRare { $0.alphaMorphology = newValue } }
+        set { mutateFx { $0.alphaMorphology = newValue } }
     }
     public var mask: Value {
         get { rare?.v.fx?.v.mask ?? .null }
-        set { mutateRare { $0.mask = newValue } }
+        set { mutateFx { $0.mask = newValue } }
     }
     public var pathData: String {
         get { rare?.v.fx?.v.pathData ?? "" }
-        set { mutateRare { $0.pathData = newValue } }
+        set { mutateFx { $0.pathData = newValue } }
     }
     public var shader: Value {
         get { rare?.v.fx?.v.shader ?? .null }
-        set { mutateRare { $0.shader = newValue } }
+        set { mutateFx { $0.shader = newValue } }
     }
     public var physics: Value {
         get { rare?.v.fx?.v.physics ?? .null }
-        set { mutateRare { $0.physics = newValue } }
+        set { mutateFx { $0.physics = newValue } }
     }
     public var body: Value {
         get { rare?.v.fx?.v.body ?? .null }
-        set { mutateRare { $0.body = newValue } }
+        set { mutateFx { $0.body = newValue } }
     }
     public var joint: Value {
         get { rare?.v.fx?.v.joint ?? .null }
-        set { mutateRare { $0.joint = newValue } }
+        set { mutateFx { $0.joint = newValue } }
     }
     public var scene3d: Value {
         get { rare?.v.fx?.v.scene3d ?? .null }
-        set { mutateRare { $0.scene3d = newValue } }
+        set { mutateFx { $0.scene3d = newValue } }
     }
     public var node3d: Value {
         get { rare?.v.fx?.v.node3d ?? .null }
-        set { mutateRare { $0.node3d = newValue } }
+        set { mutateFx { $0.node3d = newValue } }
     }
     public var panel3d: Value {
         get { rare?.v.fx?.v.panel3d ?? .null }
-        set { mutateRare { $0.panel3d = newValue } }
+        set { mutateFx { $0.panel3d = newValue } }
     }
     public var game: Value {
         get { rare?.v.fx?.v.game ?? .null }
-        set { mutateRare { $0.game = newValue } }
+        set { mutateFx { $0.game = newValue } }
     }
     public var sound: Value {
         get { rare?.v.fx?.v.sound ?? .null }
-        set { mutateRare { $0.sound = newValue } }
+        set { mutateFx { $0.sound = newValue } }
     }
     public var audio: Value {
         get { rare?.v.fx?.v.audio ?? .null }
-        set { mutateRare { $0.audio = newValue } }
+        set { mutateFx { $0.audio = newValue } }
     }
     public var snapshotSource: Value {
         get { rare?.v.fx?.v.snapshotSource ?? .null }
-        set { mutateRare { $0.snapshotSource = newValue } }
+        set { mutateFx { $0.snapshotSource = newValue } }
     }
     public var particles: Value {
         get { rare?.v.fx?.v.particles ?? .null }
-        set { mutateRare { $0.particles = newValue } }
+        set { mutateFx { $0.particles = newValue } }
     }
     public var replicate: Value {
         get { rare?.v.fx?.v.replicate ?? .null }
-        set { mutateRare { $0.replicate = newValue } }
+        set { mutateFx { $0.replicate = newValue } }
     }
     public var transform: Value {
         get { rare?.v.fx?.v.transform ?? .null }
-        set { mutateRare { $0.transform = newValue } }
+        set { mutateFx { $0.transform = newValue } }
     }
     public var anchor: Value {
         get { rare?.v.fx?.v.anchor ?? .null }
-        set { mutateRare { $0.anchor = newValue } }
+        set { mutateFx { $0.anchor = newValue } }
     }
     public var blend: String {
         get { rare?.v.fx?.v.blend ?? "" }
-        set { mutateRare { $0.blend = newValue } }
+        set { mutateFx { $0.blend = newValue } }
     }
     public var sampling: String {
         get { rare?.v.fx?.v.sampling ?? "" }
-        set { mutateRare { $0.sampling = newValue } }
+        set { mutateFx { $0.sampling = newValue } }
     }
     public var backdrop: Value {
         get { rare?.v.fx?.v.backdrop ?? .null }
-        set { mutateRare { $0.backdrop = newValue } }
+        set { mutateFx { $0.backdrop = newValue } }
     }
     public var stroke: Value {
         get { rare?.v.fx?.v.stroke ?? .null }
-        set { mutateRare { $0.stroke = newValue } }
+        set { mutateFx { $0.stroke = newValue } }
     }
     public var dash: Value {
         get { rare?.v.fx?.v.dash ?? .null }
-        set { mutateRare { $0.dash = newValue } }
+        set { mutateFx { $0.dash = newValue } }
     }
     public var lineCap: String {
         get { rare?.v.fx?.v.lineCap ?? "" }
-        set { mutateRare { $0.lineCap = newValue } }
+        set { mutateFx { $0.lineCap = newValue } }
     }
     public var lineJoin: String {
         get { rare?.v.fx?.v.lineJoin ?? "" }
-        set { mutateRare { $0.lineJoin = newValue } }
+        set { mutateFx { $0.lineJoin = newValue } }
     }
     public var fillRule: String {
         get { rare?.v.fx?.v.fillRule ?? "" }
-        set { mutateRare { $0.fillRule = newValue } }
+        set { mutateFx { $0.fillRule = newValue } }
     }
     public var speed: CGFloat {
         get { rare?.v.fx?.v.speed ?? 1 }
-        set { mutateRare { $0.speed = newValue } }
+        set { mutateFx { $0.speed = newValue } }
     }
     public var timeOffset: CGFloat {
         get { rare?.v.fx?.v.timeOffset ?? 0 }
-        set { mutateRare { $0.timeOffset = newValue } }
+        set { mutateFx { $0.timeOffset = newValue } }
     }
     public var beginTime: CGFloat {
         get { rare?.v.fx?.v.beginTime ?? 0 }
-        set { mutateRare { $0.beginTime = newValue } }
+        set { mutateFx { $0.beginTime = newValue } }
     }
     public var scrub: CGFloat? {
         get { rare?.v.fx?.v.scrub }
-        set { mutateRare { $0.scrub = newValue } }
+        set { mutateFx { $0.scrub = newValue } }
     }
     public var vector: LoomVector? {
         get { rare?.v.fx?.v.vector }
-        set { mutateRare { $0.vector = newValue } }
+        set { mutateFx { $0.vector = newValue } }
     }
     public var rasterize: Value {
         get { rare?.v.fx?.v.rasterize ?? .null }
-        set { mutateRare { $0.rasterize = newValue } }
+        set { mutateFx { $0.rasterize = newValue } }
     }
     public var pixelCenter: Bool {
         get { rare?.v.pixelCenter ?? false }
@@ -2556,51 +1747,51 @@ public struct Style: Hashable {
     }
     public var overlapping: Bool {
         get { rare?.v.text?.v.overlapping ?? false }
-        set { mutateRare { $0.overlapping = newValue } }
+        set { mutateText { $0.overlapping = newValue } }
     }
     public var fit: Bool {
         get { rare?.v.text?.v.fit ?? false }
-        set { mutateRare { $0.fit = newValue } }
+        set { mutateText { $0.fit = newValue } }
     }
     public var glassSize: String {
         get { rare?.v.text?.v.glassSize ?? "" }
-        set { mutateRare { $0.glassSize = newValue } }
+        set { mutateText { $0.glassSize = newValue } }
     }
     public var compact: Bool {
         get { rare?.v.text?.v.compact ?? false }
-        set { mutateRare { $0.compact = newValue } }
+        set { mutateText { $0.compact = newValue } }
     }
     public var margin: Insets? {
         get { rare?.v.layout?.v.margin }
-        set { mutateRare { $0.margin = newValue } }
+        set { mutateLayout { $0.margin = newValue } }
     }
     public var widthPercent: CGFloat? {
         get { rare?.v.layout?.v.widthPercent }
-        set { mutateRare { $0.widthPercent = newValue } }
+        set { mutateLayout { $0.widthPercent = newValue } }
     }
     public var heightPercent: CGFloat? {
         get { rare?.v.layout?.v.heightPercent }
-        set { mutateRare { $0.heightPercent = newValue } }
+        set { mutateLayout { $0.heightPercent = newValue } }
     }
     public var corners: Value {
         get { rare?.v.layout?.v.corners ?? .null }
-        set { mutateRare { $0.corners = newValue } }
+        set { mutateLayout { $0.corners = newValue } }
     }
     public var borderSides: Value {
         get { rare?.v.layout?.v.borderSides ?? .null }
-        set { mutateRare { $0.borderSides = newValue } }
+        set { mutateLayout { $0.borderSides = newValue } }
     }
     public var contentInsets: Value {
         get { rare?.v.layout?.v.contentInsets ?? .null }
-        set { mutateRare { $0.contentInsets = newValue } }
+        set { mutateLayout { $0.contentInsets = newValue } }
     }
     public var scrollerInsets: Value {
         get { rare?.v.layout?.v.scrollerInsets ?? .null }
-        set { mutateRare { $0.scrollerInsets = newValue } }
+        set { mutateLayout { $0.scrollerInsets = newValue } }
     }
     public var alignSelf: Value {
         get { rare?.v.layout?.v.alignSelf ?? .null }
-        set { mutateRare { $0.alignSelf = newValue } }
+        set { mutateLayout { $0.alignSelf = newValue } }
     }
     public var layoutBox: (margin: Insets?, width: CGFloat?, height: CGFloat?)? {
         guard let l = rare?.v.layout else { return nil }
@@ -2621,165 +1812,165 @@ public struct Style: Hashable {
     }
     public var progress: Double? {
         get { rare?.v.control?.v.progress }
-        set { mutateRare { $0.progress = newValue } }
+        set { mutateControl { $0.progress = newValue } }
     }
     public var progressUpdateID: Int? {
         get { rare?.v.control?.v.progressUpdateID }
-        set { mutateRare { $0.progressUpdateID = newValue } }
+        set { mutateControl { $0.progressUpdateID = newValue } }
     }
     public var finishRingFadeOnUpdate: Bool {
         get { rare?.v.control?.v.finishRingFadeOnUpdate ?? false }
-        set { mutateRare { $0.finishRingFadeOnUpdate = newValue } }
+        set { mutateControl { $0.finishRingFadeOnUpdate = newValue } }
     }
     public var pager: Bool {
         get { rare?.v.control?.v.pager ?? false }
-        set { mutateRare { $0.pager = newValue } }
+        set { mutateControl { $0.pager = newValue } }
     }
     public var elastic: LoomElastic {
         get { rare?.v.control?.v.elastic ?? .both }
-        set { mutateRare { $0.elastic = newValue } }
+        set { mutateControl { $0.elastic = newValue } }
     }
     public var position: Double? {
         get { rare?.v.control?.v.position }
-        set { mutateRare { $0.position = newValue } }
+        set { mutateControl { $0.position = newValue } }
     }
     public var lineWidth: CGFloat? {
         get { rare?.v.control?.v.lineWidth }
-        set { mutateRare { $0.lineWidth = newValue } }
+        set { mutateControl { $0.lineWidth = newValue } }
     }
     public var knob: CGFloat? {
         get { rare?.v.control?.v.knob }
-        set { if newValue == nil && rare?.v.control == nil { return }; mutateRare { $0.knob = newValue } }
+        set { if newValue == nil && rare?.v.control == nil { return }; mutateControl { $0.knob = newValue } }
     }
     public var origin: Double? {
         get { rare?.v.control?.v.origin }
-        set { if newValue == nil && rare?.v.control == nil { return }; mutateRare { $0.origin = newValue } }
+        set { if newValue == nil && rare?.v.control == nil { return }; mutateControl { $0.origin = newValue } }
     }
     public var step: Double? {
         get { rare?.v.control?.v.step }
-        set { mutateRare { $0.step = newValue } }
+        set { mutateControl { $0.step = newValue } }
     }
     public var accessibilityAction: String {
         get { rare?.v.access?.v.accessibilityAction ?? "" }
-        set { mutateRare { $0.accessibilityAction = newValue } }
+        set { mutateAccess { $0.accessibilityAction = newValue } }
     }
     public var accessibilityActions: [String] {
         get { rare?.v.access?.v.accessibilityActions ?? [] }
-        set { mutateRare { $0.accessibilityActions = newValue } }
+        set { mutateAccess { $0.accessibilityActions = newValue } }
     }
     public var onAccessibilityAction: Int32? {
         get { rare?.v.access?.v.onAccessibilityAction }
-        set { mutateRare { $0.onAccessibilityAction = newValue } }
+        set { mutateAccess { $0.onAccessibilityAction = newValue } }
     }
 
     public var onAccessibilityPress: Int32? {
         get { rare?.v.access?.v.onAccessibilityPress }
-        set { mutateRare { $0.onAccessibilityPress = newValue } }
+        set { mutateAccess { $0.onAccessibilityPress = newValue } }
     }
 
     public var onAccessibilityAdjust: Int32? {
         get { rare?.v.access?.v.onAccessibilityAdjust }
-        set { mutateRare { $0.onAccessibilityAdjust = newValue } }
+        set { mutateAccess { $0.onAccessibilityAdjust = newValue } }
     }
     public var twist: Bool {
         get { rare?.v.control?.v.twist ?? true }
-        set { mutateRare { $0.twist = newValue } }
+        set { mutateControl { $0.twist = newValue } }
     }
     public var clockwise: Bool {
         get { rare?.v.control?.v.clockwise ?? true }
-        set { mutateRare { $0.clockwise = newValue } }
+        set { mutateControl { $0.clockwise = newValue } }
     }
     public var vertical: Bool {
         get { rare?.v.control?.v.vertical ?? false }
-        set { mutateRare { $0.vertical = newValue } }
+        set { mutateControl { $0.vertical = newValue } }
     }
     public var cancelIcon: String {
         get { rare?.v.control?.v.cancelIcon ?? "" }
-        set { mutateRare { $0.cancelIcon = newValue } }
+        set { mutateControl { $0.cancelIcon = newValue } }
     }
     public var iconOffset: CGPoint {
         get { rare?.v.control?.v.iconOffset ?? .zero }
-        set { mutateRare { $0.iconOffset = newValue } }
+        set { mutateControl { $0.iconOffset = newValue } }
     }
     public var inset: CGFloat {
         get { rare?.v.control?.v.inset ?? 0 }
-        set { mutateRare { $0.inset = newValue } }
+        set { mutateControl { $0.inset = newValue } }
     }
     public var cutout: Bool {
         get { rare?.v.control?.v.cutout ?? false }
-        set { mutateRare { $0.cutout = newValue } }
+        set { mutateControl { $0.cutout = newValue } }
     }
     public var badge: CGRect? {
         get { rare?.v.control?.v.badge }
-        set { mutateRare { $0.badge = newValue } }
+        set { mutateControl { $0.badge = newValue } }
     }
     public var animated: Bool {
         get { rare?.v.control?.v.animated ?? true }
-        set { mutateRare { $0.animated = newValue } }
+        set { mutateControl { $0.animated = newValue } }
     }
     public var force: Bool {
         get { rare?.v.control?.v.force ?? false }
-        set { mutateRare { $0.force = newValue } }
+        set { mutateControl { $0.force = newValue } }
     }
     public var loading: Bool {
         get { rare?.v.control?.v.loading ?? false }
-        set { mutateRare { $0.loading = newValue } }
+        set { mutateControl { $0.loading = newValue } }
     }
     public var chartType: String {
         get { rare?.v.control?.v.chart?.v.chartType ?? "line" }
-        set { mutateRare { $0.chartType = newValue } }
+        set { mutateChart { $0.chartType = newValue } }
     }
     public var series: Value {
         get { rare?.v.control?.v.chart?.v.series ?? .null }
-        set { mutateRare { $0.series = newValue } }
+        set { mutateChart { $0.series = newValue } }
     }
     public var axisX: Value {
         get { rare?.v.control?.v.chart?.v.axisX ?? .null }
-        set { mutateRare { $0.axisX = newValue } }
+        set { mutateChart { $0.axisX = newValue } }
     }
     public var chartRange: Value {
         get { rare?.v.control?.v.chart?.v.chartRange ?? .null }
-        set { mutateRare { $0.chartRange = newValue } }
+        set { mutateChart { $0.chartRange = newValue } }
     }
     public var chartVisible: Value {
         get { rare?.v.control?.v.chart?.v.chartVisible ?? .null }
-        set { mutateRare { $0.chartVisible = newValue } }
+        set { mutateChart { $0.chartVisible = newValue } }
     }
     public var chartOptions: Value {
         get { rare?.v.control?.v.chart?.v.chartOptions ?? .null }
-        set { mutateRare { $0.chartOptions = newValue } }
+        set { mutateChart { $0.chartOptions = newValue } }
     }
     public var chartRangeBinding: Int32? {
         get { rare?.v.control?.v.chart?.v.chartRangeBinding }
-        set { mutateRare { $0.chartRangeBinding = newValue } }
+        set { mutateChart { $0.chartRangeBinding = newValue } }
     }
     public var chartVisibleBinding: Int32? {
         get { rare?.v.control?.v.chart?.v.chartVisibleBinding }
-        set { mutateRare { $0.chartVisibleBinding = newValue } }
+        set { mutateChart { $0.chartVisibleBinding = newValue } }
     }
     public var onZoom: Int32? {
         get { rare?.v.control?.v.chart?.v.onZoom }
-        set { mutateRare { $0.onZoom = newValue } }
+        set { mutateChart { $0.onZoom = newValue } }
     }
     public var onZoomOut: Int32? {
         get { rare?.v.control?.v.chart?.v.onZoomOut }
-        set { mutateRare { $0.onZoomOut = newValue } }
+        set { mutateChart { $0.onZoomOut = newValue } }
     }
     public var maskContent: Bool {
         get { rare?.v.fx?.v.maskContent ?? false }
-        set { mutateRare { $0.maskContent = newValue } }
+        set { mutateFx { $0.maskContent = newValue } }
     }
     public var preventsCapture: Bool {
         get { rare?.v.fx?.v.preventsCapture ?? false }
-        set { mutateRare { $0.preventsCapture = newValue } }
+        set { mutateFx { $0.preventsCapture = newValue } }
     }
     public var hidesBackface: Bool {
         get { rare?.v.fx?.v.hidesBackface ?? false }
-        set { mutateRare { $0.hidesBackface = newValue } }
+        set { mutateFx { $0.hidesBackface = newValue } }
     }
     public var cube: Value {
         get { rare?.v.fx?.v.cube ?? .null }
-        set { mutateRare { $0.cube = newValue } }
+        set { mutateFx { $0.cube = newValue } }
     }
     public var hasEffects: Bool {
         guard rare != nil else { return false }
@@ -2832,39 +2023,39 @@ public struct Style: Hashable {
 
     public var secure: Bool {
         get { rare?.v.text?.v.secure ?? false }
-        set { mutateRare { $0.secure = newValue } }
+        set { mutateText { $0.secure = newValue } }
     }
     public var limit: Int {
         get { rare?.v.text?.v.limit ?? 0 }
-        set { mutateRare { $0.limit = newValue } }
+        set { mutateText { $0.limit = newValue } }
     }
     public var secretField: String {
         get { rare?.v.text?.v.secretField ?? "" }
-        set { mutateRare { $0.secretField = newValue } }
+        set { mutateText { $0.secretField = newValue } }
     }
     public var secretText: String {
         get { rare?.v.text?.v.secretText ?? "" }
-        set { mutateRare { $0.secretText = newValue } }
+        set { mutateText { $0.secretText = newValue } }
     }
     public var secretFormat: String {
         get { rare?.v.text?.v.secretFormat ?? "" }
-        set { mutateRare { $0.secretFormat = newValue } }
+        set { mutateText { $0.secretFormat = newValue } }
     }
     public var allow: String {
         get { rare?.v.text?.v.allow ?? "" }
-        set { mutateRare { $0.allow = newValue } }
+        set { mutateText { $0.allow = newValue } }
     }
     public var prefix: String {
         get { rare?.v.text?.v.prefix ?? "" }
-        set { mutateRare { $0.prefix = newValue } }
+        set { mutateText { $0.prefix = newValue } }
     }
     public var suffix: String {
         get { rare?.v.text?.v.suffix ?? "" }
-        set { mutateRare { $0.suffix = newValue } }
+        set { mutateText { $0.suffix = newValue } }
     }
     public var contentType: String {
         get { rare?.v.text?.v.contentType ?? "" }
-        set { mutateRare { $0.contentType = newValue } }
+        set { mutateText { $0.contentType = newValue } }
     }
 
     public var rawText = ""

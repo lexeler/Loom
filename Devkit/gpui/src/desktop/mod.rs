@@ -111,6 +111,7 @@ mod sounds;
 #[cfg(target_os = "windows")]
 mod speech;
 mod stage;
+mod stages;
 mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
