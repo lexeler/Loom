@@ -107,7 +107,7 @@ let package = Package(
         .testTarget(name: "LoomNavigationTests", dependencies: ["LoomNavigation", "LoomGeometry"]),
         .testTarget(name: "LoomFuzzTests", dependencies: ["LoomFuzz", "LoomCompiler", "LoomCore"]),
         .testTarget(name: "LoomToolsPortableTests", dependencies: ["LoomTools", "LoomCore", "LoomCompiler"]),
-        .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation"]),
+        .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation", "LoomTools"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "LoomFuzz"]),
     ]
 )

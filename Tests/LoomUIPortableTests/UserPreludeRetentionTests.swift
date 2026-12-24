@@ -2,6 +2,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
+@testable import LoomTools
 
 extension UserPreludeTests {
     var componentsFile: URL { directory.appendingPathComponent("components.loom") }
@@ -140,6 +141,21 @@ extension UserPreludeTests {
         XCTAssertEqual(small.retainedDocuments.count, 0, "a document over the byte budget is shown but not kept")
     }
 
+    func testAnInstalledStoreIsFreedWithTheResolverThatUsesIt() throws {
+        try writeComponents("let pageInset = 40")
+        weak var kept: LoomUserPrelude?
+        try {
+            let store = LoomUserPrelude()
+            kept = store
+            let resolver = install(store)
+            XCTAssertTrue(resolver.userPrelude === store)
+            XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "40")
+        }()
+        let deadline = Date().addingTimeInterval(10)
+        while kept != nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertNil(kept)
+    }
+
     func testMemoryPressureDropsRetainedDocuments() throws {
         try writeComponents("let pageInset = 40")
         let store = LoomUserPrelude()
@@ -147,7 +163,7 @@ extension UserPreludeTests {
         let main = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "40")
         XCTAssertEqual(store.retainedDocuments.count, 1)
-        LoomCaches.purge()
+        LoomUserPrelude.purgeRetained()
         XCTAssertEqual(store.retainedDocuments.count, 0)
         XCTAssertEqual(store.retainedDocuments.cost, 0)
         let counts = try counted(store) { XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "40") }

@@ -270,8 +270,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
+        var registry = fixture?.registry ?? prelude.libraries
         do {
-            document = try fixture?.document ?? Self.compile(screenURL, prelude: prelude, cache: cache)
+            var document = try fixture?.document ?? Self.compile(screenURL, prelude: prelude, cache: cache)
+            #if os(Linux) || os(Windows)
+            if fixture == nil, let folder = options.overrides {
+                let served = UserScreens.serve(screenURL.deletingPathExtension().lastPathComponent, bundled: document, from: screenURL, prelude: prelude, in: folder)
+                (document, registry) = (served.document, served.libraries)
+            }
+            #endif
+            self.document = document
         } catch let error as CompileError {
             throw Failure("\(error.file ?? screenURL.standardizedFileURL.resolvingSymlinksInPath().path):\(error.line):\(error.column): \(error.message)")
         }
@@ -286,7 +294,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment.symbols = { images.drawsSymbol($0) }
         images.prepare(document.constantImageNames)
         state = scenario.state.merging(extra) { $1 }
-        let registry = clock.install(in: fixture?.registry ?? prelude.libraries, for: document)
+        registry = clock.install(in: registry, for: document)
         libraries = fixture == nil ? (host ?? mock).libraries(registry, for: document) : registry
         rightToLeft = scenario.rightToLeft
         updates = options.isFixture ? [:] : scenario.update
