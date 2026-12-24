@@ -294,6 +294,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
     public var mouseLocationOutsideOfEventStream = CGPoint(x: -1, y: -1)
+    package weak var dragTarget: LoomHostView?
     public let windowNumber: Int
     public var origin = CGPoint.zero
     public var backingScaleFactor: CGFloat = 1

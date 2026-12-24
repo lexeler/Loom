@@ -51,17 +51,28 @@ extension LoomViewWindow: LoomRoutedWindow {
 
     private static let longestChain = 8
 
+    private var heldMagnifyView: LoomMagnifyView? {
+        (dragTarget as? LoomMagnifyView).flatMap { $0.window === self ? $0 : nil }
+    }
+
     private func route(_ event: LoomInputEvent) -> Bool {
         guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked }
         guard event.eventKind != .keyUp else { return false }
         mouseLocationOutsideOfEventStream = event.locationInWindow
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
+        if event.eventKind == .primaryDown { dragTarget = nil }
         if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
+        if event.eventKind == .primaryDragged || event.eventKind == .primaryUp, let held = heldMagnifyView {
+            if event.eventKind == .primaryUp { dragTarget = nil }
+            return held.takesPointer(event)
+        }
         let hit = root.hitTest(event.locationInWindow)
         if sequence(first: hit, next: { $0?.chosenResponder.map(Optional.some) }).prefix(Self.longestChain).contains(where: { ($0 as? LoomView)?.takesPointer(event) == true }) { return true }
         guard let hit else { return false }
-        return sequence(first: hit, next: \.superview).contains { ($0 as? LoomMagnifyView)?.takesPointer(event) == true }
+        let taker = sequence(first: hit, next: \.superview).first { ($0 as? LoomMagnifyView)?.takesPointer(event) == true }
+        if event.eventKind == .primaryDown { dragTarget = taker }
+        return taker != nil
     }
 }
 #endif

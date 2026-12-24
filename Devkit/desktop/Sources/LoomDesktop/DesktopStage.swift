@@ -572,7 +572,7 @@ final class DesktopStage {
         guard !inner.isNull else { return }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in layer.paintedSublayers { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        if let border = layer.paintedBorder, !own.isNull, own.width > 0, own.height > 0 {
+        if !own.isNull, own.width > 0, own.height > 0, let border = layer.paintedBorder {
             let ring = (image: border.image, frame: scaled(border.frame, scale), tint: LoomColor?.none)
             placed.append(Placed(id: Self.id(layer) + "-border", fill: .clear, document: nil, picture: ring, frame: frame, clip: own, radius: 0, opacity: opacity, turn: layer.shownTurn))
         }

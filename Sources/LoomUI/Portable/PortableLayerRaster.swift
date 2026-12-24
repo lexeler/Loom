@@ -15,6 +15,15 @@ struct LoomLayerCanvas {
 
     private static let largestSide: CGFloat = 8192
     private static let largestArea = 16 << 20
+    private static let largestLayer: CGFloat = 65_536
+
+    static func scale(_ scale: CGFloat, fitting size: CGSize) -> CGFloat? {
+        let side = max(size.width, size.height), area = size.width * size.height
+        guard scale > 0, side.isFinite, area.isFinite, side > 0, side <= largestLayer else { return nil }
+        let bySide = (largestSide - 2) / side
+        let byArea = area > 0 ? (CGFloat(largestArea) / area).squareRoot() * 0.99 : bySide
+        return min(scale, bySide, byArea)
+    }
 
     init?(covering device: CGRect) {
         guard !device.isNull, device.minX.isFinite, device.minY.isFinite, device.maxX.isFinite, device.maxY.isFinite else { return nil }
@@ -150,13 +159,32 @@ enum LoomLayerRaster {
         return width / 2 * max(1, widest)
     }
 
-    static func flattened(_ layer: SimpleLayer, scale: CGFloat, visible: CGRect) -> (image: LoomPixelImage, frame: CGRect)? {
-        let place = placement(layer), device = LoomTransform(scaleX: scale, y: scale)
-        let area = box(extent(layer), place).intersection(visible)
-        guard scale > 0, var canvas = LoomLayerCanvas(covering: box(area, device)) else { return nil }
-        render(layer, into: &canvas, place.concatenating(device), opacity: 1, depth: 0)
+    static func area(_ layer: SimpleLayer, scale: CGFloat, visible: CGRect) -> CGRect {
+        let whole = box(extent(layer), placement(layer))
+        guard !whole.isNull, whole.intersects(visible) else { return .null }
+        let near = whole.width <= visible.width * 2 && whole.height <= visible.height * 2
+        let fits = LoomLayerCanvas.scale(scale, fitting: whole.size) == scale
+        return near && fits ? whole : whole.intersection(visible)
+    }
+
+    static func flattened(_ layer: SimpleLayer, area: CGRect, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
+        guard !area.isNull, let used = LoomLayerCanvas.scale(scale, fitting: area.size) else { return nil }
+        let device = LoomTransform(scaleX: used, y: used)
+        guard var canvas = LoomLayerCanvas(covering: box(area, device)) else { return nil }
+        render(layer, into: &canvas, placement(layer).concatenating(device), opacity: 1, depth: 0)
+        return picture(canvas, scale: used)
+    }
+
+    private static func picture(_ canvas: LoomLayerCanvas, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
         let frame = canvas.frame
         return canvas.image().map { ($0, CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
+    }
+
+    static func isMoving(_ layer: SimpleLayer, depth: Int = 0) -> Bool {
+        guard depth < deepest else { return false }
+        if layer.hasStageMotion { return true }
+        if let mask = layer.mask, isMoving(mask, depth: depth + 1) { return true }
+        return layer.sublayers?.contains { isMoving($0, depth: depth + 1) } == true
     }
 
     static func snapshot(_ layer: SimpleLayer) -> LoomLayerStill? {
@@ -326,21 +354,22 @@ enum LoomLayerRaster {
     }
 
     static func gradient(_ look: LoomGradientLayer.Look) -> LoomPixelImage? {
-        let device = LoomTransform(scaleX: look.scale, y: look.scale), bounds = CGRect(origin: .zero, size: look.size)
+        guard let scale = LoomLayerCanvas.scale(look.scale, fitting: look.size) else { return nil }
+        let device = LoomTransform(scaleX: scale, y: scale), bounds = CGRect(origin: .zero, size: look.size)
         guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
         draw(look, round: Round(bounds, radius: look.radius, device), into: &canvas, device)
         return canvas.image()
     }
 
     static func shape(_ look: LoomShapeLayer.Look) -> (image: LoomPixelImage, frame: CGRect)? {
-        let device = LoomTransform(scaleX: look.scale, y: look.scale)
         let width = look.stroke == nil ? 0 : look.lineWidth
         let grown = reach(width: width, join: look.join, miterLimit: look.miterLimit)
-        let area = box(look.path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown), device)
-        guard var canvas = LoomLayerCanvas(covering: area) else { return nil }
+        let area = look.path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown)
+        guard !area.isNull, let scale = LoomLayerCanvas.scale(look.scale, fitting: area.size) else { return nil }
+        let device = LoomTransform(scaleX: scale, y: scale)
+        guard var canvas = LoomLayerCanvas(covering: box(area, device)) else { return nil }
         draw(look, into: &canvas, device)
-        let frame = canvas.frame, scale = look.scale
-        return canvas.image().map { ($0, CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
+        return picture(canvas, scale: scale)
     }
 
     private static func draw(_ look: LoomShapeLayer.Look, into canvas: inout LoomLayerCanvas, _ transform: LoomTransform) {
@@ -554,14 +583,14 @@ enum LoomLayerRaster {
         }
     }
 
-    static func border(_ layer: SimpleLayer, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
-        let size = layer.runFrame.size, width = layer.borderWidth, radius = layer.shownCornerRadius
-        let device = LoomTransform(scaleX: scale, y: scale), bounds = CGRect(origin: .zero, size: size)
-        guard width > 0, let color = layer.borderColor, var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
-        let ink = premultiplied(color), outer = Round(bounds, radius: radius, device)
-        let inner = Round(bounds.insetBy(dx: width, dy: width), radius: max(0, radius - width), device)
+    static func border(_ look: LoomBorderLook) -> LoomPixelImage? {
+        guard let scale = LoomLayerCanvas.scale(look.scale, fitting: look.size) else { return nil }
+        let device = LoomTransform(scaleX: scale, y: scale), bounds = CGRect(origin: .zero, size: look.size)
+        guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
+        let ink = premultiplied(look.color), outer = Round(bounds, radius: look.radius, device)
+        let inner = Round(bounds.insetBy(dx: look.width, dy: look.width), radius: max(0, look.radius - look.width), device)
         paint(&canvas, bounds, device) { _, point in ink * (outer.coverage(point) * (1 - inner.coverage(point).x)) }
-        return canvas.image().map { ($0, bounds) }
+        return canvas.image()
     }
 
     static func holdsDocument(_ layer: SimpleLayer, depth: Int = 0) -> Bool {
@@ -571,10 +600,9 @@ enum LoomLayerRaster {
         return layer.sublayers?.contains { holdsDocument($0, depth: depth + 1) } == true
     }
 
-    static func magnified(_ picture: LoomPixelImage, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
-        let size = CGSize(width: frame.width * scale, height: frame.height * scale)
-        guard size.width > CGFloat(picture.width), size.height > 0 else { return nil }
-        let device = LoomTransform(scaleX: scale, y: scale), bounds = CGRect(origin: .zero, size: frame.size)
+    static func magnified(_ picture: LoomPixelImage, size: CGSize, scale: CGFloat) -> LoomPixelImage? {
+        guard size.width * scale > CGFloat(picture.width), let used = LoomLayerCanvas.scale(scale, fitting: size) else { return nil }
+        let device = LoomTransform(scaleX: used, y: used), bounds = CGRect(origin: .zero, size: size)
         guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
         draw(picture, in: bounds, into: &canvas, device, nearest: true, tint: nil, clip: nil)
         return canvas.image()
@@ -582,26 +610,40 @@ enum LoomLayerRaster {
 }
 
 public extension SimpleLayer {
-    var needsFlattening: Bool {
-        if runs?.pose.transition != nil { return true }
-        guard mask != nil else { return false }
-        return stencil == nil || sublayers?.isEmpty == false
+    var needsFlattening: Bool { runs?.pose.transition != nil || (mask != nil && stencil == nil) }
+
+    var paintedBorder: (image: LoomPixelImage, frame: CGRect)? {
+        guard borderWidth > 0, let color = borderColor else {
+            ring = nil
+            return nil
+        }
+        let look = LoomBorderLook(size: runFrame.size, width: borderWidth, radius: shownCornerRadius, color: color, scale: Self.screenScale)
+        if ring?.look != look { ring = LoomLayerRaster.border(look).map { (look, $0) } }
+        return ring.map { ($0.image, CGRect(origin: .zero, size: look.size)) }
     }
 
-    var paintedBorder: (image: LoomPixelImage, frame: CGRect)? { LoomLayerRaster.border(self, scale: Self.screenScale) }
-
     func flattened(scale: CGFloat, visible: CGRect) -> (image: LoomPixelImage, frame: CGRect)? {
-        if let flat, flat.revision == revision, flat.scale == scale, flat.visible == visible, !LoomHostMotion.timeline.hasAnimations { return flat.content }
-        let content = LoomLayerRaster.flattened(self, scale: scale, visible: visible)
-        flat = LoomLayerRaster.holdsDocument(self) ? nil : LoomFlatLayer(revision: revision, scale: scale, visible: visible, content: content)
+        let area = LoomLayerRaster.area(self, scale: scale, visible: visible)
+        guard !area.isNull else { return nil }
+        let moving = LoomLayerRaster.isMoving(self)
+        if !moving, let flat, flat.scale == scale, flat.area == area { return flat.content }
+        let content = LoomLayerRaster.flattened(self, area: area, scale: scale)
+        flat = moving || LoomLayerRaster.holdsDocument(self) ? nil : LoomFlatLayer(scale: scale, area: area, content: content)
         return content
     }
 }
 
-struct LoomFlatLayer {
-    let revision: Int
+struct LoomBorderLook: Equatable {
+    let size: CGSize
+    let width: CGFloat
+    let radius: CGFloat
+    let color: LoomColor
     let scale: CGFloat
-    let visible: CGRect
+}
+
+struct LoomFlatLayer {
+    let scale: CGFloat
+    let area: CGRect
     let content: (image: LoomPixelImage, frame: CGRect)?
 }
 #endif

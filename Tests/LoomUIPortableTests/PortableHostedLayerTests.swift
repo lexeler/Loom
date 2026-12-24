@@ -260,6 +260,102 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertNil(layer.picture)
     }
 
+    func testABorderAndAnEnlargedPictureAreDrawnOnce() throws {
+        let framed = box(), film = box()
+        framed.borderWidth = 2
+        framed.borderColor = red
+        film.contents = try solid([255, 0, 0, 255])
+        film.magnificationFilter = .nearest
+        let border = try XCTUnwrap(framed.paintedBorder?.image), sharp = try XCTUnwrap(film.paintedPicture?.image)
+        XCTAssertEqual(sharp.width, Int(20 * SimpleLayer.screenScale))
+        XCTAssertTrue(framed.paintedBorder?.image === border)
+        XCTAssertTrue(film.paintedPicture?.image === sharp)
+        framed.borderColor = blue
+        film.contents = try solid([0, 255, 0, 255])
+        XCTAssertFalse(framed.paintedBorder?.image === border)
+        XCTAssertFalse(film.paintedPicture?.image === sharp)
+    }
+
+    func testAMaskedLayerIsNotDrawnAgainWhenItScrollsOrSomethingElseMoves() throws {
+        let layer = try placed(box()), child = box(at: .zero), mask = LoomEffects.shapeLayer(scale: 1), elsewhere = try placed(box())
+        child.backgroundColor = red
+        layer.addSublayer(child)
+        mask.path = LoomEffects.ellipsesPath([layer.bounds])
+        layer.mask = mask
+        let area = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let first = try XCTUnwrap(layer.flattened(scale: 1, visible: area)?.image)
+        XCTAssertTrue(layer.flattened(scale: 1, visible: area.offsetBy(dx: 0, dy: 15))?.image === first)
+        XCTAssertNil(layer.flattened(scale: 1, visible: area.offsetBy(dx: 0, dy: 500)))
+        elsewhere.animateAlpha(from: 0, to: 1, duration: 1)
+        XCTAssertTrue(layer.flattened(scale: 1, visible: area)?.image === first)
+        child.animateAlpha(from: 0, to: 1, duration: 1)
+        pass(0.25)
+        let early = try pixel(layer, 20, 20)[3]
+        pass(0.5)
+        XCTAssertGreaterThan(try pixel(layer, 20, 20)[3], early)
+    }
+
+    func testAFinishedFadeKeepsNoRaster() throws {
+        let layer = try placed(box())
+        layer.backgroundColor = red
+        LoomHostedKeyframes.transition(["transition": "fade", "duration": 1], on: layer, key: "fade")
+        XCTAssertNotNil(layer.flattened(scale: 1, visible: CGRect(x: 0, y: 0, width: 100, height: 100)))
+        XCTAssertNotNil(layer.flat)
+        pass(2)
+        XCTAssertNil(layer.flat)
+    }
+
+    func testAPictureMaskCutsAGradientAndAShapeAndShowsNothingByItself() throws {
+        let half = try XCTUnwrap(LoomBitmap.image((0 ..< 4).flatMap { _ in [UInt8](repeating: 255, count: 8) + [UInt8](repeating: 0, count: 8) }, width: 4, height: 4, bytesPerRow: 16, space: LoomRasterSpace.sRGB))
+        let gradient = LoomEffects.gradientLayer(scale: 1), shape = LoomEffects.shapeLayer(scale: 1), bare = SimpleLayer()
+        gradient.colors = [red, red]
+        shape.fillColor = blue
+        shape.path = LoomEffects.polygonPath([.zero, CGPoint(x: 20, y: 0), CGPoint(x: 20, y: 20), CGPoint(x: 0, y: 20)])
+        for layer in [gradient, shape, bare] {
+            layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+            let mask = box(20, at: .zero)
+            mask.contents = half
+            layer.mask = mask
+            XCTAssertTrue(layer.needsFlattening)
+        }
+        XCTAssertEqual(try pixel(gradient, 4, 10), [255, 0, 0, 255])
+        XCTAssertEqual(try pixel(gradient, 16, 10)[3], 0)
+        XCTAssertEqual(try pixel(shape, 4, 10), [0, 0, 255, 255])
+        XCTAssertEqual(try pixel(shape, 16, 10)[3], 0)
+        XCTAssertNil(bare.flattened(scale: 1, visible: CGRect(x: 0, y: 0, width: 20, height: 20)))
+        bare.backgroundColor = red
+        XCTAssertFalse(bare.needsFlattening)
+    }
+
+    func testABorderWithoutAColorIsBlackAsOnTheMac() throws {
+        let layer = try placed(box())
+        layer.borderWidth = 2
+        let ring = try XCTUnwrap(layer.paintedBorder?.image), grid = try XCTUnwrap(LoomPixelGrid(ring))
+        let edge = grid.bytes(0, ring.height / 2)
+        XCTAssertEqual([Int(edge.x), Int(edge.y), Int(edge.z), Int(edge.w)], [0, 0, 0, 255])
+    }
+
+    func testARepeatingFilmOnAMaskSetAFrameLaterPlays() throws {
+        let mask = box(), frames = [try solid([255, 0, 0, 255]), try solid([0, 255, 0, 255])]
+        LoomHostedKeyframes.sequence(["duration": 2, "repeat": true], frames: frames, on: mask, key: "film")
+        pass(0.1)
+        let layer = try placed(box())
+        layer.mask = mask
+        pass(0.1)
+        pass(1.2)
+        XCTAssertTrue(mask.picture === frames[1])
+    }
+
+    func testAVeryTallGradientIsDrawnAtALowerResolution() throws {
+        let gradient = LoomEffects.gradientLayer(scale: 2)
+        gradient.frame = CGRect(x: 0, y: 0, width: 100, height: 5000)
+        gradient.colors = [red, blue]
+        let shown = try XCTUnwrap(gradient.paintedPicture)
+        XCTAssertEqual(shown.frame, CGRect(x: 0, y: 0, width: 100, height: 5000))
+        XCTAssertLessThanOrEqual(shown.image.height, 8192)
+        XCTAssertGreaterThan(shown.image.height, 8000)
+    }
+
     func testARepeatingFilmAsksForNoFramesWhileItsLayerIsOutOfTheWindow() throws {
         let layer = box(), frames = [try solid([255, 0, 0, 255]), try solid([0, 255, 0, 255])]
         LoomHostedKeyframes.sequence(["duration": 2, "repeat": true], frames: frames, on: layer, key: "film")

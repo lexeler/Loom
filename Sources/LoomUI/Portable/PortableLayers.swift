@@ -81,20 +81,28 @@ open class SimpleLayer: LoomHostLayer {
             guard mask !== oldValue else { return }
             oldValue?.masked = nil
             mask?.masked = self
+            if isAttached { mask?.playRuns() }
             changed()
         }
     }
     private weak var masked: SimpleLayer?
     public var borderWidth: CGFloat = 0 { didSet { if borderWidth != oldValue { changed() } } }
-    public var borderColor: LoomColor? { didSet { changed() } }
-    public var magnificationFilter = LoomLayerFilter.linear { didSet { if magnificationFilter != oldValue { changed() } } }
+    public var borderColor: LoomColor? = .black { didSet { changed() } }
+    public var magnificationFilter = LoomLayerFilter.linear {
+        didSet {
+            guard magnificationFilter != oldValue else { return }
+            enlarged = nil
+            changed()
+        }
+    }
     public var isGeometryFlipped = false { didSet { if isGeometryFlipped != oldValue { changed() } } }
     public var autoresizingMask: LoomLayerAutoresizingMask = []
     public var actions: [String: Any]?
     public var name: String?
     var runs: LoomLayerRuns?
     var flat: LoomFlatLayer?
-    private(set) var revision = 0
+    var ring: (look: LoomBorderLook, image: LoomPixelImage)?
+    private var enlarged: (source: LoomPixelImage, size: CGSize, scale: CGFloat, image: LoomPixelImage)?
     public var isOpaque = false
     public var cornerCurve = CornerCurve.continuous
     public var compositingFilter: String?
@@ -165,8 +173,14 @@ open class SimpleLayer: LoomHostLayer {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: runFrame.size) }
     }
 
+    var drawsItself: Bool { false }
+
+    var hasStageMotion: Bool { slides > 0 || fades > 0 }
+
     var stencil: (image: LoomPixelImage, layer: SimpleLayer)? {
-        guard contents == nil, let mask, let image = mask.picture else { return nil }
+        guard contents == nil, !drawsItself, shownBackground != nil, borderWidth == 0, sublayers?.isEmpty != false else { return nil }
+        guard let mask, mask.mask == nil, mask.sublayers?.isEmpty != false, mask.shownOpacity == 1, mask.placedTransform.isIdentity,
+              let image = mask.picture else { return nil }
         return (image, mask)
     }
 
@@ -178,11 +192,18 @@ open class SimpleLayer: LoomHostLayer {
         }
         if let drawn = drawnContent { return (drawn.image, drawn.frame, nil) }
         guard let picture, let frame = pictureFrame else { return nil }
-        if magnificationFilter == .nearest, let sharp = LoomLayerRaster.magnified(picture, in: frame, scale: Self.screenScale) { return (sharp, frame, contentsTint) }
+        if magnificationFilter == .nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }
         return (picture, frame, contentsTint)
     }
 
     public var paintedFill: LoomColor? { stencil == nil ? shownBackground : nil }
+
+    private func sharpened(_ picture: LoomPixelImage, to size: CGSize) -> LoomPixelImage? {
+        let scale = Self.screenScale
+        if let known = enlarged, known.source === picture, known.size == size, known.scale == scale { return known.image }
+        enlarged = LoomLayerRaster.magnified(picture, size: size, scale: scale).map { (picture, size, scale, $0) }
+        return enlarged?.image
+    }
 
     var keyframes: LoomLayerKeyframes?
 
@@ -395,7 +416,7 @@ open class SimpleLayer: LoomHostLayer {
         var next: SimpleLayer? = self
         for _ in 0 ..< Self.longestChain {
             guard let layer = next else { return }
-            layer.revision &+= 1
+            layer.flat = nil
             next = layer.superlayer ?? layer.masked
         }
     }
@@ -409,12 +430,20 @@ open class SimpleLayer: LoomHostLayer {
         if isInHierarchy { LoomHostMotion.requestFrame() } else { masked?.redraw() }
     }
 
+    private func playRuns(depth: Int = 0) {
+        guard depth < Self.longestChain else { return }
+        runs.map(LoomHostMotion.play)
+        mask?.playRuns(depth: depth + 1)
+        for layer in sublayers ?? [] { layer.playRuns(depth: depth + 1) }
+    }
+
     private func hierarchyChanged() {
         let inside = superlayer?.isInHierarchy ?? (hostView != nil)
         guard inside != isInHierarchy else { return }
         isInHierarchy = inside
         if inside {
-            for runs in [runs, mask?.runs].compactMap({ $0 }) { LoomHostMotion.play(runs) }
+            runs.map(LoomHostMotion.play)
+            mask?.playRuns()
         }
         hierarchyDidChange()
         (inside ? didEnterHierarchy : didExitHierarchy)?()

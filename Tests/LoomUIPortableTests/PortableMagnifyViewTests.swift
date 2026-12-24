@@ -83,6 +83,18 @@ final class PortableMagnifyViewTests: XCTestCase {
         XCTAssertEqual(released, 1)
     }
 
+    func testADragThatLeavesTheViewStillEndsWithItsRelease() {
+        var released = 0
+        zoom.onRelease = { _ in released += 1 }
+        zoom.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let inside = window.root.convert(CGPoint(x: 50, y: 50), to: nil), outside = window.root.convert(CGPoint(x: 150, y: 150), to: nil)
+        XCTAssertTrue(send(.primaryDown, at: inside))
+        XCTAssertTrue(send(.primaryDragged, at: outside))
+        XCTAssertTrue(send(.primaryUp, at: outside))
+        XCTAssertEqual(released, 1)
+        XCTAssertFalse(send(.primaryDragged, at: outside))
+    }
+
     func testAScrollPansAZoomedPictureAndCommandScrollZooms() {
         XCTAssertTrue(send(.scroll, at: CGPoint(x: 100, y: 100)) { $0.eventModifiers = .command; $0.scrollingDeltaY = 40 })
         XCTAssertNotEqual(zoom.magnify, 1)

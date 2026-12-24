@@ -24,6 +24,8 @@ public final class LoomGradientLayer: SimpleLayer {
     public var endPoint = CGPoint(x: 0.5, y: 1) { didSet { if endPoint != oldValue { changed() } } }
     private var drawn: (look: Look, image: LoomPixelImage?)?
 
+    override var drawsItself: Bool { true }
+
     var look: Look {
         let stops = runs?.pose.locations ?? locations?.map(\.doubleValue)
         let end = runs?.pose.endPoint ?? endPoint
@@ -64,6 +66,8 @@ public final class LoomShapeLayer: SimpleLayer {
     public var strokeStart: CGFloat = 0 { didSet { if strokeStart != oldValue { changed() } } }
     public var strokeEnd: CGFloat = 1 { didSet { if strokeEnd != oldValue { changed() } } }
     private var drawn: (look: Look, content: (image: LoomPixelImage, frame: CGRect)?)?
+
+    override var drawsItself: Bool { true }
 
     var shownPath: LoomShapePath? { runs?.pose.path ?? path }
 
