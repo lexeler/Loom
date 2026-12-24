@@ -6,7 +6,7 @@ import PlatformServices
 
 public final class LinuxPlatform: PlatformServicing {
     private static var idle: LinuxIdleTime?
-    private let base: PlatformServicing
+    let base: PlatformServicing
     private let fprintVerification: FprintUserVerification?
     private let host: HostApplication
     private let linux: LinuxApplication
