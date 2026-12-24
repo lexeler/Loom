@@ -133,7 +133,10 @@ final class ShaderTextures {
                 guard ShaderInput.accepts(width, height) else { return 0 }
                 var bgra = [UInt8](repeating: 0, count: width * height * 4)
                 isRead = loom_image_copy(image, &bgra, bgra.count)
-                return isRead ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0) : nil
+                guard isRead else { return nil }
+                let made = loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0)
+                HDump.texture(made, width, height, bgra, [])
+                return made
             }
             if !isRead {
                 painter.spoil()
@@ -154,7 +157,9 @@ final class ShaderTextures {
     }
 
     private func load(_ numbers: [Float], _ width: Int, _ height: Int) -> UInt32 {
-        loom_texture_load(UInt32(width), UInt32(height), [], 0, numbers, numbers.count)
+        let made = loom_texture_load(UInt32(width), UInt32(height), [], 0, numbers, numbers.count)
+        HDump.texture(made, width, height, [], numbers)
+        return made
     }
 
     private func keep(_ key: Key, _ turn: Int, _ make: () -> UInt32?) -> UInt32 {

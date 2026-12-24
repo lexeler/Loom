@@ -10,6 +10,7 @@ struct ShaderPicture {
         let band = pass.within ?? .zero, values = [pass.radius, pass.radiusY, Float(pass.blurFlags), band.x, band.y, band.z, band.w]
         var out = [UInt8](repeating: 0, count: width * height * 4)
         guard loom_program_soften(Float(size.width), Float(size.height), values, values.count, UInt32(width), bgra, bgra.count, UInt32(self.width), &out, out.count) else { return nil }
+        HDump.step("blur", "-", width, height, size, 0, values, [], self, out)
         return ShaderPicture(bgra: out, width: width)
     }
 }
@@ -19,6 +20,7 @@ final class DocumentShader {
 
     let id: UInt32
     let kind: LoomShaderKind
+    let name: String
     let cost: Double
 
     var isEffect: Bool { [.color, .distortion, .layer].contains(kind) }
@@ -29,6 +31,8 @@ final class DocumentShader {
             return nil
         }
         kind = program.kind
+        name = info.name
+        HDump.text(info.name, info.source)
         do {
             let words = try ShaderCode(program).words
             id = loom_program_load(words, words.count)
@@ -50,6 +54,7 @@ final class DocumentShader {
         var bgra = [UInt8](repeating: 0, count: width * rows.count * 4)
         let below = before?.bgra ?? []
         guard loom_program_draw(id, time, Float(size.width), Float(size.height), UInt32(width), UInt32(height), UInt32(rows.lowerBound), below, below.count, UInt32(before?.width ?? 0), &bgra, bgra.count) else { return nil }
+        if rows.count == height { HDump.step("\(kind)", name, width, height, size, time, arguments.flatMap { [$0.x, $0.y, $0.z, $0.w] }, inputs, before, bgra) }
         return ShaderPicture(bgra: bgra, width: width)
     }
 

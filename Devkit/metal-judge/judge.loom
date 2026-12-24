@@ -1,0 +1,81 @@
+shader wash """
+LOOM_FILL(wash) { return half4(half3(position.x / u.size.x, 0.35h, position.y / u.size.y), 1.0h); }
+"""
+shader disc """
+LOOM_FILL(disc) { float d = length(position / u.size - 0.5); return half4(half3(position.x / u.size.x, 0.35h, 0.9h), 1.0h) * half(1.0 - smoothstep(0.34, 0.36, d)); }
+"""
+shader flip """
+LOOM_LAYER_EFFECT(flip) { return layer.sample(float2(u.size.x - position.x, position.y)); }
+"""
+shader tone """
+LOOM_COLOR_EFFECT(tone) { return half4(color.g, color.r * 0.8h, color.b, color.a); }
+"""
+shader bend """
+LOOM_DISTORTION_EFFECT(bend) { return position + float2(sin(position.y * 0.2) * 5.0, 0.0); }
+"""
+shader art """
+LOOM_FILL(art) { half4 c = half4(inputs.sample0(position / u.size * 3.0 - 1.0)); return half4(half3(c.rgb), 1.0h); }
+"""
+shader math """
+LOOM_FILL(math) {
+    float2 p = position / u.size * 6.0 - 3.0;
+    int row = int(position.y / u.size.y * 8.0);
+    float v = row == 0 ? sin(p.x) : row == 1 ? pow(abs(p.x), 1.7) * 0.2 : row == 2 ? exp(p.x) * 0.05 : row == 3 ? atan2(p.x, 0.7) : row == 4 ? log(abs(p.x) + 0.1) : row == 5 ? tan(p.x * 0.4) : row == 6 ? fmod(p.x, 0.7) : fract(sin(dot(floor(p * 4.0), float2(12.9898, 78.233))) * 43758.5453);
+    return half4(half3(v * 0.5 + 0.5, fract(v), v * v), 1.0h);
+}
+"""
+VStack(spacing: 4, alignment: .leading) {
+    HStack(spacing: 4) {
+        MetalView("wash").frame(width: 90, height: 80)
+        MetalView("disc").frame(width: 90, height: 80)
+        MetalView("math").frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 1], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 1], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 4], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 4], ["shader": "flip"]]).frame(width: 90, height: 80)
+    }
+    HStack(spacing: 4) {
+        MetalView("disc", passes: [["blur": 12, "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 12, "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 40, "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 40, "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 40], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 40], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": [20, 0], "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+    }
+    HStack(spacing: 4) {
+        MetalView("math", passes: [["blur": [20, 0], "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 3, "linear": true], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 3, "linear": true], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 30, "linear": true, "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 30, "linear": true, "edge": "extend"], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 6, "within": [20, 25, 40, 30]], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 6, "within": [20, 25, 40, 30]], ["shader": "flip"]]).frame(width: 90, height: 80)
+    }
+    HStack(spacing: 4) {
+        MetalView("disc", passes: [["blur": 30, "within": [20, 25, 40, 30], "linear": true], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 30, "within": [20, 25, 40, 30], "linear": true], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["blur": 6, "scale": 0.5], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["blur": 6, "scale": 0.5], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("disc", passes: [["shader": "tone"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["shader": "bend"]]).frame(width: 90, height: 80)
+        MetalView("math", passes: [["shader": "flip", "scale": 0.5], ["shader": "tone"]]).frame(width: 90, height: 80)
+    }
+    HStack(spacing: 4) {
+        MetalView("disc", passes: [["shader": "bend", "scale": 0.25], ["shader": "flip"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "clamp", "filter": "linear"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "clamp", "filter": "nearest"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["values": [0, 1, 0.5, 0.25, 0.75, 0.1], "width": 3, "height": 2, "wrap": "clamp"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "repeat", "filter": "linear"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "repeat", "filter": "nearest"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["values": [0, 1, 0.5, 0.25, 0.75, 0.1], "width": 3, "height": 2, "wrap": "repeat"]]).frame(width: 90, height: 80)
+    }
+    HStack(spacing: 4) {
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "mirror", "filter": "linear"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "mirror", "filter": "nearest"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["values": [0, 1, 0.5, 0.25, 0.75, 0.1], "width": 3, "height": 2, "wrap": "mirror"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "zero", "filter": "linear"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["noise": 5, "width": 16, "height": 9, "wrap": "zero", "filter": "nearest"]]).frame(width: 90, height: 80)
+        MetalView("art", textures: [["values": [0, 1, 0.5, 0.25, 0.75, 0.1], "width": 3, "height": 2, "wrap": "zero"]]).frame(width: 90, height: 80)
+    }
+}.fillWidth().fillHeight(alignment: .top)
