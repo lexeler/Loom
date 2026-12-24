@@ -37,7 +37,7 @@ final class MediaPlayers {
         guard let source = own ?? (loom_image_frame_count(id) > 1 ? Self.loop : nil) else { return nil }
         let key = ObjectIdentifier(e), timeline = timeline(id, revision: revision)
         if players[key] == nil { players = players.filter { $0.value.element != nil } }
-        var player = players[key].flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
+        var player = players.removeValue(forKey: key).flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
         if timeline.isAnimated { PictureCopy.show(shown.phase, of: id, revision: revision, in: &player.copy) }
         players[key] = player
