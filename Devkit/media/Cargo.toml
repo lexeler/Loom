@@ -13,6 +13,7 @@ ffmpeg-sidecar = { version = "2.7.1", default-features = false }
 flate2 = "1"
 gif = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+moxcms = "0.8"
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
 tempfile = "3"
 tlottie = { git = "https://github.com/dkaraush/tlottie", rev = "92df98dc209bc39b1e567ec74a8c86a0af5239de" }

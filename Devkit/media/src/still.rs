@@ -1,4 +1,4 @@
-use super::{Size, Source};
+use super::{Size, Source, colors::Colors};
 use image::{ImageDecoder, metadata::Orientation};
 use std::array::from_fn;
 
@@ -211,16 +211,20 @@ fn transpose<const N: usize>(packed: &[[u8; N]], across: usize, flips: [bool; 2]
 }
 
 pub(super) fn opaque<const N: usize>(
-    decoder: impl ImageDecoder,
+    mut decoder: impl ImageDecoder,
     size: Size,
     orientation: Orientation,
 ) -> Option<(Size, Source)> {
     let count = size.bytes / 4;
+    let colors = Colors::of::<N>(&mut decoder);
     let (turned, flips) = match orientation {
         Orientation::NoTransforms => {
             let mut pixels = vec![[0; 4]; count];
             let packed = &mut pixels.as_flattened_mut()[..count * N];
             decoder.read_image(packed).ok()?;
+            if let Some(colors) = colors {
+                colors.apply::<N>(packed);
+            }
             return Some((
                 size,
                 Source::Packed(Packed {
@@ -239,6 +243,9 @@ pub(super) fn opaque<const N: usize>(
     };
     let mut packed = vec![[0; N]; count];
     decoder.read_image(packed.as_flattened_mut()).ok()?;
+    if let Some(colors) = colors {
+        colors.apply::<N>(packed.as_flattened_mut());
+    }
     let across = size.width as usize;
     let (size, pixels) = if turned {
         let size = Size::new(size.height, size.width)?;
