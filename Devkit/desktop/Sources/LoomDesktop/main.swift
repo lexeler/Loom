@@ -39,17 +39,23 @@ extension Desktop {
         let base = screenURL.deletingLastPathComponent().deletingLastPathComponent()
         let screens = try DemoScreens.list(base)
         let made = try Screen(options, state: ["screens": DemoScreens.value(screens)])
-        let cache = Screen.Cache()
-        made.emitted = { [weak made] name, args in
-            guard let made, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
-            do {
-                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made, asPage: false)
-            } catch {
-                Log.warn("\(error)")
-                made.show(["problem": .string("\(error)")])
+        let cache = options.watch ? nil : Screen.Cache()
+        func serve(_ home: Screen) {
+            home.served = serve
+            home.emitted = { [weak home] name, args in
+                guard let home, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
+                do {
+                    var next = try Options([screens[index].file.path])
+                    next.watch = options.watch
+                    try show(Screen(next, cache: cache), from: home, asPage: false)
+                } catch {
+                    Log.warn("\(error)")
+                    home.show(["problem": .string("\(error)")])
+                }
+                return true
             }
-            return true
         }
+        serve(made)
         begin(with: Layer(document: made, card: nil))
         return made
     }
@@ -217,6 +223,9 @@ do {
     } else {
         screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
     }
+    #if os(Linux) || os(Windows)
+    if options.watch { Desktop.follow(screen) }
+    #endif
     let finished = try Desktop.run(screen, options)
     exit(finished ? 0 : 1)
 } catch is Options.HelpRequested {

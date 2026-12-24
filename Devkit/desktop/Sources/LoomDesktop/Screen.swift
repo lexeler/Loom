@@ -30,6 +30,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     let document: Document
     let options: Options?
+    let cache: Cache?
+    private let scenario: Scenario?
     private var state: [String: Value]
     private let libraries: LoomLibraries
     let rightToLeft: Bool
@@ -50,6 +52,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var themeIdentity = theme.identity
     var keepsTheme = false
     private var chosenTheme: (() throws -> Palette)?
+    private(set) var wearsOpenerTheme = false
     private var tokenState: Value?
     private lazy var openingMeta = document.openingMeta(state: state, environment: environment)
     private let shade: String?
@@ -141,6 +144,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
     private var pendingFieldText: [String: String] = [:]
+    #if os(Linux) || os(Windows)
+    private var carried: Carried?
+    #endif
     private var shown = false
     private var drawing = false
     private weak var frameRoot: Screen?
@@ -184,6 +190,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     var emitted: ((String, [Value]) -> Bool)?
     var needsFlush: (() -> Void)?
+    var served: ((Screen) -> Void)?
     var onFieldSync: ((Field?, Bool) -> Void)?
     var typed: ((String, String, Int) -> Void)?
     var pressed: ((String, String, Range<Int>) -> Bool)?
@@ -213,11 +220,27 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let libraries: LoomLibraries
         let modules: [(String, String?, LoomModuleSource)]
         let resources: [(String, String?)]
+        let files: Set<String>
         let document: Document
     }
 
     final class Cache {
         fileprivate var last: Compiled?
+        var files: Set<String> = []
+
+        init(_ other: Cache? = nil) { (last, files) = (other?.last, other?.files ?? []) }
+    }
+
+    static func load(_ options: Options, prelude: Prelude, cache: Cache?) throws -> Document {
+        guard let url = options.screen else { throw Failure(Options.usage) }
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        do {
+            return try compile(url, prelude: prelude, cache: cache)
+        } catch let error as CompileError {
+            throw Failure("\(error.file ?? path):\(error.line):\(error.column): \(error.message)")
+        } catch {
+            throw Failure("\(path): \(error.localizedDescription)")
+        }
     }
 
     static func compile(_ url: URL, prelude: Prelude, source text: String? = nil, registry: LoomLibraries? = nil, cache: Cache? = nil) throws -> Document {
@@ -226,7 +249,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let folder = file.deletingLastPathComponent()
         let libraries = registry ?? prelude.libraries
         let svg = LoomSVG.fileResolver(base: folder)
-        let files = LoomScreenBuild.moduleFiles(root: LoomScreenBuild.moduleRoot(from: folder))
+        let root = LoomScreenBuild.moduleRoot(from: folder)
+        let files = LoomScreenBuild.moduleFiles(root: root)
         if let hit = cache?.last, hit.path.utf8.elementsEqual(file.path.utf8),
            hit.source.utf8.elementsEqual(source.utf8), hit.prelude.utf8.elementsEqual(prelude.text.utf8),
            hit.libraries === libraries, hit.host.utf8.elementsEqual(LoomHostModules.source.utf8),
@@ -238,22 +262,27 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                if let old, let now { return old.utf8.elementsEqual(now.utf8) }
                return old == nil && now == nil
            }) {
+            cache?.files = hit.files
             return hit.document
         }
         var modules: [(String, String?, LoomModuleSource)] = []
         var resources: [(String, String?)] = []
+        var read: Set<String> = []
+        defer { cache?.files = read }
         let document = try LoomCompiler.compile(source, prelude: prelude.source.prepared.get(), libraries: libraries,
                                                  resources: { name in
             let value = svg(name)
+            read.insert(folder.appendingPathComponent(name).path)
             resources.append((name, value))
             return value
         }, modules: { path, importer in
+            read.insert(LoomScreenBuild.moduleFile(path, importedBy: importer, root: root).path)
             let value = try files(path, importer)
             modules.append((path, importer, value))
             return value
         }, sourceID: file.path)
         cache?.last = Compiled(path: file.path, source: source, prelude: prelude.text, host: LoomHostModules.source,
-                               libraries: libraries, modules: modules, resources: resources,
+                               libraries: libraries, modules: modules, resources: resources, files: read,
                                document: document)
         return document
     }
@@ -262,27 +291,26 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let screenURL = options.screen else { throw Failure(Options.usage) }
         self.options = options
         trust = .app
+        let cache = cache ?? (options.watch ? Cache() : nil)
+        self.cache = cache
         let prelude = try Prelude.cached(options.prelude, refresh: cache != nil)
         self.fixture = fixture
         let scenario = try fixture?.scenario ?? Scenario(options.mock, name: options.scenario)
+        self.scenario = options.watch ? scenario : nil
         chosenTheme = { try Self.palette(options, mockTheme: scenario.theme) }
         theme = try Self.palette(options, mockTheme: scenario.theme)
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
+        var loaded = try fixture?.document ?? Self.load(options, prelude: prelude, cache: cache)
         var registry = fixture?.registry ?? prelude.libraries
-        do {
-            var document = try fixture?.document ?? Self.compile(screenURL, prelude: prelude, cache: cache)
-            #if os(Linux) || os(Windows)
-            if fixture == nil, let folder = options.overrides {
-                let served = UserScreens.serve(screenURL.deletingPathExtension().lastPathComponent, bundled: document, from: screenURL, prelude: prelude, in: folder)
-                (document, registry) = (served.document, served.libraries)
-            }
-            #endif
-            self.document = document
-        } catch let error as CompileError {
-            throw Failure("\(error.file ?? screenURL.standardizedFileURL.resolvingSymlinksInPath().path):\(error.line):\(error.column): \(error.message)")
+        #if os(Linux) || os(Windows)
+        if fixture == nil, let folder = options.overrides {
+            let served = UserScreens.serve(screenURL.deletingPathExtension().lastPathComponent, bundled: loaded, from: screenURL, prelude: prelude, in: folder)
+            (loaded, registry) = (served.document, served.libraries)
         }
+        #endif
+        document = loaded
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
@@ -311,7 +339,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false, palette: Palette? = nil, images shared: Images? = nil, libraries: LoomLibraries = .standard, trust: LoomTrust = .app, fallback: LoomEnvironment? = nil) throws {
-        options = nil
+        (options, cache, scenario) = (nil, nil, nil)
         self.trust = trust
         theme = try palette ?? Palette(file: nil, name: "Day")
         let images = try shared ?? Images(icons: nil, media: nil)
@@ -370,9 +398,28 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func takeTheme(of other: Screen) {
-        (theme, chosenTheme) = (other.theme, other.chosenTheme)
+        (theme, chosenTheme, wearsOpenerTheme) = (other.theme, other.chosenTheme, true)
         dress(tokenState)
     }
+
+    #if os(Linux) || os(Windows)
+    func keepOpenerTheme(of old: Screen) {
+        takeTheme(of: old)
+        if let edited = try? chosenTheme?() { wear(edited) }
+    }
+
+    func shows(_ other: Screen) -> Bool {
+        document == other.document && themeIdentity == other.themeIdentity && environment.strings == other.environment.strings && scenario == other.scenario
+    }
+
+    func continues(_ old: Screen) {
+        let edited = scenario?.edits(since: old.scenario ?? Scenario()) ?? [], carried = Carried(old)
+        state.merge(carried.slots.filter { !edited.contains($0.key) }) { $1 }
+        state["$focusedField"] = nil
+        updates = updates.filter { edited.contains($0.key) }
+        self.carried = carried
+    }
+    #endif
 
     func repaint(dark: Bool) {
         guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
@@ -541,6 +588,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         stepSlides(at: time)
         stepEdge()
         var root = layout(in: size)
+        #if os(Linux) || os(Windows)
+        if let carried {
+            self.carried = nil
+            restore(carried)
+            root = layout(in: size)
+        }
+        #endif
         let scrolling = scrollActions.update(self, session: session, time: time)
         if followBar() { root = layout(in: size) }
         if let e = unrevealed {

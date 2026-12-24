@@ -1146,36 +1146,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let field = focusedFieldId
         let selection = field == nil ? nil : (window?.firstResponder as? NSText)?.selectedRange
-        let first = firstScroll()
-        let position = first.flatMap { scrollPosition(of: $0) }
-        let offset = first?.scrollOffset
-        let others = renderer.scrolls.values.compactMap { scroll -> (String, CGPoint)? in
-            guard scroll !== first, !scroll.style.id.isEmpty, scroll.scrollOffset != .zero else { return nil }
-            return (scroll.style.id, scroll.scrollOffset)
-        }
-        var strips: [(String, CGFloat)] = []
-        runtime.root.forEachDescendant { strip in
-            guard strip.kind == .hscroll, !strip.isPager, !strip.style.id.isEmpty, !strip.isInactiveAlternative else { return }
-            let offset = strip.leadingScrollOffset(strip.scrollOffset.x)
-            if offset != 0 { strips.append((strip.style.id, offset)) }
-        }
-        if let position { setScrollPosition(position, updateImmediately: false) }
+        let state = LoomReloadState(runtime)
+        if let row = state.row { setScrollPosition(LoomScrollPosition(key: row.key, offset: row.offset), updateImmediately: false) }
         update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         updateNow()
-        if position != nil {
-            setScrollPosition(nil)
-        } else if let offset, let scroll = firstScroll() {
+        if state.row != nil { setScrollPosition(nil) }
+        state.restoreScrolls(in: runtime) { scroll, offset in
             self.scroll(scroll, byX: offset.x - scroll.scrollOffset.x)
-            self.scroll(scroll, by: offset.y - scroll.scrollOffset.y)
-        }
-        for (id, offset) in others {
-            guard let scroll = scrollElement(id: id) else { continue }
-            self.scroll(scroll, byX: offset.x - scroll.scrollOffset.x)
-            self.scroll(scroll, by: offset.y - scroll.scrollOffset.y)
-        }
-        for (id, offset) in strips {
-            guard let strip = element(id: id), strip.kind == .hscroll else { continue }
-            self.scroll(strip, byX: strip.leadingScrollOffset(offset) - strip.scrollOffset.x)
+            if scroll.kind == .scroll { self.scroll(scroll, by: offset.y - scroll.scrollOffset.y) }
         }
         if let field, focusField(id: field), let selection, let editor = window?.firstResponder as? NSText,
            NSMaxRange(selection) <= editor.string.utf16.count { editor.selectedRange = selection }
@@ -1197,9 +1175,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         cancelReorder(revert: false)
-        var state: [String: Value] = [:]
-        let secrets = runtime.secretSlotNames
-        for s in runtime.document.state where !secrets.contains(s.name) { if let v = runtime.value(of: s.name) { state[s.name] = v } }
+        let state = LoomReloadState.slots(of: runtime)
         recycleNatives()
         nativeAppearSuppressed = true
         let retired = runtime
@@ -5003,13 +4979,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func scrollPosition(of s: Element) -> LoomScrollPosition? {
-        for fe in runtime.lazyForEaches {
-            guard let (sc, top) = verticalListTop(fe), sc === s else { continue }
-            if let (key, offset) = LoomRowSearch.firstShown(in: fe, from: s.scrollOffset.y - top, height: s.frame.height, key: { runtime.rowKey(of: $0) }) {
-                return LoomScrollPosition(key: key, offset: top + offset - s.scrollOffset.y)
-            }
-        }
-        return nil
+        LoomHeldRow(firstShownIn: s, of: runtime).map { LoomScrollPosition(key: $0.key, offset: $0.offset) }
     }
 
     public func scrollPosition(id: String) -> LoomScrollPosition? {
