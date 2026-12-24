@@ -32,6 +32,7 @@ extension LoomPhysicsSimulation {
         }
         let keys = parsed.map.tilesets.map { registerAtlas($0.image, pixels: parsed.pixels[$0.image]) }
         var t = LoomGameRules2D.Tilemap(element: e, mapValue: r["map"] ?? .null, map: parsed.map, origin: o, atlasKeys: keys, drawing: tilemapDrawing())
+        for name in parsed.map.singlePictures where parsed.pixels[name] != nil { t.pictureKeys[name] = registerAtlas(name, pixels: parsed.pixels[name]) }
         let chunks = t.columns * t.rows
         t.bodies = Array(repeating: -1, count: chunks)
         t.dirty = Array(repeating: true, count: chunks)
@@ -177,6 +178,17 @@ extension LoomPhysicsSimulation {
         })
     }
 
+    private func outline(_ object: LoomMapObject, origin: CGPoint, scale: CGFloat) -> [(String, Value)] {
+        var pairs: [(String, Value)] = object.shape == .rectangle ? [] : [("shape", .string(object.shape.rawValue))]
+        if object.rotation != 0 { pairs.append(("rotation", .double(Double(object.rotation)))) }
+        guard !object.points.isEmpty else { return pairs }
+        let angle = CGFloat(object.rotation) * .pi / 180, c = cos(angle), s = sin(angle)
+        return pairs + [("points", .list(object.points.map { p in
+            let x = CGFloat(p.x), y = CGFloat(p.y)
+            return .list([.double(Double(origin.x + (CGFloat(object.x) + x * c - y * s) * scale)), .double(Double(origin.y + (CGFloat(object.y) + x * s + y * c) * scale))])
+        }))]
+    }
+
     func mapObjects(_ type: String?) -> Value {
         var out: [Value] = []
         for t in game.tilemaps {
@@ -188,7 +200,7 @@ extension LoomPhysicsSimulation {
                     ("x", .double(Double(t.origin.x + CGFloat(o.x) * s))), ("y", .double(Double(t.origin.y + CGFloat(o.y) * s))),
                     ("w", .double(Double(CGFloat(o.width) * s))), ("h", .double(Double(CGFloat(o.height) * s))),
                     ("props", .record(LoomRecord(o.properties.mapValues { .string($0) }))),
-                ])))
+                ] + outline(o, origin: t.origin, scale: s))))
             }
         }
         return .list(out)

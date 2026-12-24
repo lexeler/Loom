@@ -645,7 +645,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.bodies = physics
             painter.confetti = { [unowned self] e, canvas in paintConfetti(in: e, canvas) }
             painter.physicsLetters = { [unowned self] e, placed, canvas, visible in paintPhysicsLetters(e, placed, canvas, visible) }
-            if let gamePictures { painter.game = { [unowned self] in gamePictures.paint($0, $1, $2, turn: painter.turn, visible: $3) } }
+            if let gamePictures { painter.game = { [unowned self] in gamePictures.paint($0, $1, $2, turn: painter.turn, time: painter.time, visible: $3) } }
         }
         #endif
         painter.settleToggles()

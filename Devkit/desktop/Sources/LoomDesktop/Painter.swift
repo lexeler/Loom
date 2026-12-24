@@ -141,7 +141,7 @@ final class Painter {
     let rowPins: RowPins?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
-    var game: ((Element, Canvas, CGRect, Area) -> Bool)?
+    var game: ((Element, Canvas, CGRect, Area) -> Double?)?
     var confetti: ((Element, Canvas) -> Void)?
     var physicsLetters: ((Element, Typesetter.Placed, Canvas, Area) -> Bool)?
     private(set) var wake: Double?
@@ -1298,7 +1298,7 @@ final class Painter {
             if let scene { scene(e, c, bounds, s.clip ? radii : Radii(), visible) } else { Log.note("no drawing for \(e.kind)") }
         default: break
         }
-        if look.isGame, game?(e, c, bounds, visible) == false { again(0) }
+        if look.isGame, let wait = game?(e, c, bounds, visible) ?? nil { again(wait) }
     }
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area = .everywhere) {
