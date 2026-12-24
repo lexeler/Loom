@@ -245,6 +245,73 @@ final class DocumentShaderTests: XCTestCase {
         }
     }
 
+    private static let plain = """
+    shader plain \"""
+    LOOM_FILL(plain) { return loom_color(u.args[0]); }
+    \"""
+    shader stamp \"""
+    LOOM_INSTANCE(stamp) { return loom_color(u.args[0]); }
+    \"""
+    shader middle \"""
+    LOOM_PLACE(middle) { return float4x4(float4(u.size * 0.5, u.size.x, 0), float4(1), float4(0), float4(1, 0, 0, 0)); }
+    \"""
+    shader cover \"""
+    LOOM_COLOR_EFFECT(cover) { return loom_color(u.args[0]); }
+    \"""
+
+    """
+
+    func testATranslucentColorIsMultipliedByItsOpacityOnce() throws {
+        let red = "\"#FF000080\"", side = 40
+        let views = [
+            "Rect().fill(\(red))",
+            "MetalView(\"plain\", \(red))",
+            "MetalView(\"stamp\", \(red), instances: 1, place: \"middle\")",
+            "Rect().fill(\"#0000FF\").colorEffect(\"cover\", \(red))",
+            "MetalView(\"plain\", \(red)).cornerRadius(8).clip()",
+            "MetalView(\"plain\", \(red)).rotation(90)"
+        ]
+        let width = views.count * side
+        let bytes = try picture(Self.plain + """
+        HStack(spacing: 0) {
+            \(views.map { "\($0).frame(width: \(side), height: \(side))" }.joined(separator: "\n    "))
+        }.fillWidth().fillHeight().background("#FFFFFF")
+        """, CGSize(width: width, height: side))
+        for (i, view) in views.enumerated() {
+            let at = (side * width * 2 + (i * side + side / 2) * 2) * 4
+            XCTAssertEqual(Array(bytes[at..<at + 4]), [255, 127, 127, 255], view)
+        }
+    }
+
+    func testAGlowOnlyMixesItsColorWithThePictureBelow() throws {
+        let light: [Int] = [255, 230, 153], size = CGSize(width: 60, height: 60)
+        let glow = "half4(half3(1.0, 0.902, 0.6), 1) * half(saturate(1 - length(PLACE - 0.5) * 2))"
+        let shaders = """
+        shader glow \"""
+        LOOM_FILL(glow) { return \(glow.replacingOccurrences(of: "PLACE", with: "position / u.size")); }
+        \"""
+        shader spark \"""
+        LOOM_INSTANCE(spark) { return \(glow.replacingOccurrences(of: "PLACE", with: "instance.uv")); }
+        \"""
+
+        """
+        func page(_ view: String) throws -> [UInt8] {
+            try picture(Self.plain + shaders + "ZStack { Rect().gradient(colors: [\"#1030A0\", \"#E05010\"], angle: 0).fillWidth().fillHeight()\n\(view) }", size)
+        }
+        let below = try page("")
+        for view in ["MetalView(\"glow\")", "MetalView(\"spark\", instances: 1, place: \"middle\")"] {
+            let shown = try page("\(view).frame(width: 60, height: 60)")
+            var outside = 0, changed = 0
+            for at in shown.indices where at % 4 < 3 {
+                let low = min(Int(below[at]), light[at % 4]), high = max(Int(below[at]), light[at % 4])
+                if !(low - 1...high + 1).contains(Int(shown[at])) { outside += 1 }
+                if shown[at] != below[at] { changed += 1 }
+            }
+            XCTAssertEqual(outside, 0, view)
+            XCTAssertGreaterThan(changed, 10_000, view)
+        }
+    }
+
     private func frames(_ source: String, reducesMotion: Bool = false) throws -> [Bool] {
         let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
         let session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: .untrusted), measurer: type)
