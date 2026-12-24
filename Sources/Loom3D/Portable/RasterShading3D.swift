@@ -22,7 +22,8 @@ struct RasterSurface3D {
     var flipsBack = false
     var casts = true
     var receives = true
-    var custom = false
+    var shader = -1
+    static let shadedAtVertices = -2
     enum Side { case both, front, back }
     var side = Side.both
     var finish = -1
@@ -83,7 +84,7 @@ struct RasterLight3D {
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {
-        guard surface.texture < 0, surface.finish < 0 else { return false }
+        guard surface.texture < 0, surface.shader < 0, surface.finish < 0 else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
         return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
