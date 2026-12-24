@@ -7,14 +7,7 @@ final class MediaDust {
         let rect: CGRect
         let radii: Radii
 
-        func contains(_ point: CGPoint) -> Bool {
-            guard rect.contains(point) else { return false }
-            let left = point.x < rect.midX, top = point.y < rect.midY
-            let radius = top ? (left ? radii.tl : radii.tr) : (left ? radii.bl : radii.br)
-            let x = max(0, radius - Double(left ? point.x - rect.minX : rect.maxX - point.x))
-            let y = max(0, radius - Double(top ? point.y - rect.minY : rect.maxY - point.y))
-            return x * x + y * y <= radius * radius
-        }
+        func contains(_ point: CGPoint) -> Bool { radii.contains(point, in: rect) }
     }
 
     private var target: Double?

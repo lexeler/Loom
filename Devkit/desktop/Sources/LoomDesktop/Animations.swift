@@ -36,7 +36,7 @@ extension Radii: Blended {
         out.tr = max(0, tr.blended(to.tr, t))
         out.br = max(0, br.blended(to.br, t))
         out.bl = max(0, bl.blended(to.bl, t))
-        return out
+        return out.blending(self, to)
     }
 }
 
