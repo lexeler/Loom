@@ -909,6 +909,8 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            super::gamepad::watch(cx);
             let first = options(0, title, extent, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));

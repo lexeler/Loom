@@ -95,6 +95,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Desktop.arrange(in: size, scale: Double(scale), time: now)
     guard let screen = Desktop.screen else { return }
     screen.frame(size, scale: Double(scale), time: now)
+    Desktop.hearGamepads()
     _ = PointerLock.active
     if Desktop.screen === screen { Desktop.followPopoverAnchors(in: size, at: now) }
 }

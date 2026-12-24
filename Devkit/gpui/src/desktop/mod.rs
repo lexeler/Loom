@@ -31,6 +31,8 @@ mod field;
 mod files;
 #[cfg(target_os = "linux")]
 mod fprint;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod gamepad;
 mod glass;
 mod glide;
 mod group;

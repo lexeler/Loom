@@ -293,6 +293,8 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 
 Games hear held keys by the [rules](../../Sources/LoomCompiler/Docs/physics.md) of LoomUI. Unlike LoomUI, LoomDesktop lets go of them when the window loses focus, when a field or a card takes the keyboard, and when an embedded document leaves the screen. A key with Ctrl, Alt or Command stays a shortcut.
 
+A gamepad plays the same games. The cross and the left stick hold `left`, `right`, `up` and `down`, A is `space`, B is `escape`, X and Y are `x` and `y`, and Start (Menu) is `return`. A PlayStation pad has them in the same places, except that the triangle is `x` and the square is `y`. The stick presses at half of its way and lets go at 35 %. Only the active window hears it, and only while a `Physics` or `Scene3D` runs and no field has the keyboard. Pads that are pulled out let go of their keys, and with several pads a key stays down until all of them let go. The first game starts the thread that listens. On Linux it reads `/dev/input` and sleeps until something is pressed or plugged in. On Windows it asks `Windows.Gaming.Input` every 8 ms while a pad is connected, and sleeps without one. The right stick, the triggers and rumble are not used. `--shot` ignores gamepads.
+
 `--preedit text[@start,end]` sets marked text the way an input method does and `--commit text` commits it. A trailing `@start,end` with two numbers sets the selection in UTF-16 units. Other `@` characters stay in the marked text.
 
 A step that starts an `.animation` is drawn at its first frame. `--wait 0.1` after it shows the view on its way, and a longer wait shows where it ends.

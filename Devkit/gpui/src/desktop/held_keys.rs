@@ -50,6 +50,10 @@ pub fn press(event: &KeyDownEvent, name: &str) {
     });
 }
 
+pub fn holds(key: &str) -> bool {
+    HELD.with_borrow(|held| held.iter().any(|h| h.key == key))
+}
+
 pub fn release(key: &str) -> bool {
     report(take(key))
 }

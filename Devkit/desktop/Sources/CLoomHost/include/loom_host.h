@@ -728,6 +728,9 @@ bool loom_host_drag_file(const char *_Nonnull path);
 bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
+#if defined(__linux__) || defined(_WIN32)
+void loom_host_on_gamepad(bool (*_Nonnull plays)(void));
+#endif
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));

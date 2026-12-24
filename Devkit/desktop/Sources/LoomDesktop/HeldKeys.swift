@@ -5,7 +5,18 @@ extension Screen {
 }
 
 #if os(Linux) || os(Windows)
+import CLoomHost
 import Loom2D
+
+extension Desktop {
+    private static var hearsGamepads = false
+
+    static func hearGamepads() {
+        guard !hearsGamepads, !GlassHost.capturing, reader?.playsGame == true else { return }
+        hearsGamepads = true
+        loom_host_on_gamepad { Desktop.reader?.playsGame == true }
+    }
+}
 
 extension Screen {
     var playsGame: Bool { physicsSimulation?.isRunning == true || scenes?.isRunning == true || nestedScreens.contains(where: \.playsGame) }
@@ -32,6 +43,10 @@ extension Screen {
     }
 }
 #else
+extension Desktop {
+    static func hearGamepads() {}
+}
+
 extension Screen {
     var playsGame: Bool { false }
     func playKey(_ name: String, modifiers: UInt32) -> Bool? { nil }
