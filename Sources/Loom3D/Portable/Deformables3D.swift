@@ -145,13 +145,13 @@ extension ScenePhysics {
                 other !== model && surface.category & mask != 0 && surface.mask & category != 0 &&
                     surface.overlaps(lower: bounds.lower, upper: bounds.upper, radius: model.body.radius + 0.3)
             }.map { $0.1 }
-            let visible = colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }
+            let obstacles = ParticleObstacles(colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }, radius: model.body.radius)
             for _ in 0..<steps {
                 model.body.step(gravity: gravity, acceleration: { p, v in
                     self.fieldAcceleration(p, velocity: v, gravity: gravity * scale, category: category)
                 }, project: { p, previous, radius in
                     let separated = neighbors.reduce(p) { $1.project($0, radius: radius) }
-                    return visible.reduce(separated) { $1.project($0, previous: previous, radius: radius) }
+                    return obstacles.project(separated, previous: previous)
                 })
                 if tracksSensors {
                     model.sensors.track(model.body, sensors: sensors) { sensor, entered in

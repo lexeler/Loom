@@ -41,6 +41,17 @@ final class CodeFieldRulesTests: XCTestCase {
         XCTAssertEqual(key(18, "1", .option), .digit(1))
     }
 
+    func testAHostMayNameItsKeys() {
+        func named(_ name: String, _ modifiers: LoomModifierFlags = [], locked: Bool = false) -> LoomCodeFieldKey {
+            LoomCodeFieldKey(name, modifiers: modifiers, locked: locked, busy: false)
+        }
+        XCTAssertEqual(["tab", "right", "left", "delete", "return", "forwardDelete", "home"].map { named($0) },
+                       [.move(right: true), .move(right: true), .move(right: false), .delete, .submit, .refuse, .refuse])
+        XCTAssertEqual(named("tab", .shift), .move(right: false))
+        XCTAssertEqual(named("tab", .command), .pass)
+        XCTAssertEqual(named("tab", .shift, locked: true), .leave(forward: false))
+    }
+
     func testALockedFieldOnlyLetsTabLeave() {
         XCTAssertEqual(key(48, "\t", locked: true), .leave(forward: true))
         XCTAssertEqual(key(48, "\t", .shift, locked: true), .leave(forward: false))

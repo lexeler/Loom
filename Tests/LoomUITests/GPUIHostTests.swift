@@ -220,6 +220,120 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertNil(content.layer?.mask)
     }
 
+    private func mirroredBox() -> (target: GPUIWindowMirror.Target, box: CALayer) {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 80), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let frame = CALayer(), root = CALayer(), box = CALayer()
+        for layer in [frame, root, box] { layer.frame = CGRect(x: 0, y: 0, width: 80, height: 80) }
+        box.delegate = LoomActionlessDelegate.shared
+        box.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        root.addSublayer(box)
+        frame.addSublayer(root)
+        return (GPUIWindowMirror.Target(window: window, root: root, frame: frame), box)
+    }
+
+    func testARestingMirrorKeepsItsLayerAndMakesANewSurfaceForTheNextFrame() throws {
+        let before = LoomGPUIRenderer.shared
+        let renderer = RecordingRenderer()
+        LoomGPUIRenderer.shared = renderer
+        defer { LoomGPUIRenderer.shared = before }
+        let target = mirroredBox().target
+        let mirror = GPUIWindowMirror()
+        _ = mirror.present(target, at: 0, ticking: false, stop: {})
+        let layer = try XCTUnwrap(target.frame.sublayers?.first { $0 is LoomGPUISurfaceLayer })
+        let mask = try XCTUnwrap(target.root.mask)
+        let calls = renderer.calls.count
+        mirror.rest()
+        mirror.rest()
+        XCTAssertEqual(renderer.calls.dropFirst(calls).map { $0.first as? String }, ["resize", "destroy"])
+        XCTAssertFalse(mirror.showsFrames)
+        XCTAssertTrue(layer.superlayer === target.frame)
+        XCTAssertTrue(target.root.mask === mask)
+        guard case .presented(changed: true, animates: false) = mirror.present(target, at: 1, ticking: false, stop: {}) else { return XCTFail("The mirror did not draw again") }
+        XCTAssertEqual(renderer.count("create"), 2)
+        XCTAssertEqual(renderer.count("submit"), 2)
+        XCTAssertEqual(target.frame.sublayers?.filter { $0 is LoomGPUISurfaceLayer }.count, 1)
+        mirror.release()
+    }
+
+    func testARestingMirrorShowsItsLastFrameUntilTheNextOne() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
+        try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "needs Metal")
+        let (target, box) = mirroredBox()
+        let mirror = GPUIWindowMirror()
+        let red: [UInt8] = [255, 0, 0, 255], blue: [UInt8] = [0, 0, 255, 255]
+        let deadline = Date().addingTimeInterval(10)
+        var shown: [UInt8] = []
+        _ = mirror.present(target, at: 0, ticking: false, stop: {})
+        while shown != red, Date() < deadline { shown = Array(try pixels(target.frame, side: 80).prefix(4)) }
+        XCTAssertEqual(shown, red)
+        mirror.rest()
+        let barrier = try XCTUnwrap(LoomGPUIRenderer.call(["create", LoomGPUISurfaceLayer(), 1, 1, 1.0]) as? NSNumber)
+        XCTAssertTrue(LoomGPUIRenderer.succeeds(["destroy", barrier]))
+        box.backgroundColor = CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
+        XCTAssertEqual(Array(try pixels(target.frame, side: 80).prefix(4)), red)
+        _ = mirror.present(target, at: 1, ticking: false, stop: {})
+        while shown == red, Date() < deadline { shown = Array(try pixels(target.frame, side: 80).prefix(4)) }
+        XCTAssertEqual(shown, blue)
+        mirror.release()
+    }
+
+    func testAHiddenWindowFreesItsSurfaceByItselfAndDrawsAgainWhenItComesBack() throws {
+        _ = NSApplication.shared
+        let renderer = RecordingRenderer()
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomGPUIHost.driven, LoomFrameClock.assumeVisible)
+        LoomGPUIRenderer.shared = renderer
+        LoomGPUIHost.enabled = true
+        LoomGPUIHost.driven = false
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomGPUIHost.driven, LoomFrameClock.assumeVisible) = before }
+        func run(until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.25)) } while !done() && Date() < deadline
+        }
+        func calls(_ name: String, of handle: UInt64) -> Int {
+            renderer.calls.filter { $0.first as? String == name && ($0[1] as? NSNumber)?.uint64Value == handle }.count
+        }
+        func open(as handle: UInt64) throws -> (window: NSWindow, surface: LoomGPUIWindowSurface) {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            try XCTUnwrap(window.contentView).wantsLayer = true
+            renderer.handle = handle
+            window.orderFrontRegardless()
+            LoomGPUIHost.attach(window)
+            let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+            run { surface.showsFrames && calls("submit", of: handle) > 0 }
+            return (window, surface)
+        }
+        let hidden = try open(as: 7), visible = try open(as: 8)
+        defer {
+            hidden.window.close()
+            visible.window.close()
+        }
+        let frame = try XCTUnwrap(hidden.window.contentView?.layer?.superlayer)
+        let layer = try XCTUnwrap(frame.sublayers?.first { $0 is LoomGPUISurfaceLayer })
+        XCTAssertTrue(hidden.surface.showsFrames)
+        XCTAssertTrue(visible.surface.showsFrames)
+
+        hidden.window.orderOut(nil)
+        run { !hidden.surface.showsFrames }
+        XCTAssertFalse(hidden.surface.showsFrames)
+        XCTAssertEqual(calls("destroy", of: 7), 1)
+        XCTAssertTrue(layer.superlayer === frame)
+        XCTAssertTrue(visible.surface.showsFrames)
+        XCTAssertEqual(calls("destroy", of: 8), 0)
+
+        renderer.handle = 9
+        hidden.window.orderFrontRegardless()
+        run { calls("submit", of: 9) > 0 }
+        XCTAssertTrue(hidden.surface.showsFrames)
+        XCTAssertGreaterThan(calls("submit", of: 9), 0)
+        XCTAssertTrue(layer.superlayer === frame)
+        XCTAssertEqual(calls("destroy", of: 8), 0)
+        XCTAssertEqual(renderer.count("create"), 3)
+    }
+
     func testAStillWindowSubmitsNothingAndStopsItsClock() throws {
         let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
         LoomGPUIRenderer.shared = RecordingRenderer()
@@ -368,6 +482,36 @@ final class GPUIHostTests: XCTestCase {
         let image = try XCTUnwrap(LoomHeadless.image(of: window))
         let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
         XCTAssertEqual(Array(bytes.prefix(4)), [0, 255, 0, 255])
+    }
+
+    func testReleasingAWindowMirrorCommitsTheRemovalOfItsSurfaceLayer() throws {
+        _ = NSApplication.shared
+        let before = LoomGPUIRenderer.shared
+        let renderer = RecordingRenderer()
+        LoomGPUIRenderer.shared = renderer
+        defer { LoomGPUIRenderer.shared = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let frame = CALayer()
+        let root = CALayer()
+        root.frame = CGRect(x: 0, y: 0, width: 80, height: 60)
+        frame.addSublayer(root)
+        let mirror = GPUIWindowMirror()
+        _ = mirror.present(GPUIWindowMirror.Target(window: window, root: root, frame: frame), at: 0, ticking: false, stop: {})
+        XCTAssertEqual(renderer.count("create"), 1)
+        XCTAssertEqual(frame.sublayers?.contains { $0 is LoomGPUISurfaceLayer }, true)
+        CATransaction.flush()
+        let pending = "LoomPendingTransaction"
+        CATransaction.setValue(true, forKey: pending)
+        GPUIWindowMirror().release()
+        XCTAssertNotNil(CATransaction.value(forKey: pending))
+        mirror.release()
+        XCTAssertNil(CATransaction.value(forKey: pending))
+        XCTAssertEqual(frame.sublayers?.contains { $0 is LoomGPUISurfaceLayer }, false)
+        XCTAssertEqual(renderer.count("destroy"), 1)
+        let calls = renderer.calls.count
+        mirror.release()
+        XCTAssertEqual(renderer.calls.count, calls)
     }
 
     func testAClosedWindowReleasesItsSurfaceLayer() throws {

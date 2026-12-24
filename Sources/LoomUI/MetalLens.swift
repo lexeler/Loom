@@ -19,7 +19,12 @@ final class LoomMetalLens {
     let raised = LoomMetalGlassLayer()
     var sources: [LoomLensSource] = []
     var ink: LoomTabInk?
-    var restShown = true
+    var restShown = true {
+        didSet {
+            guard restShown != oldValue else { return }
+            DispatchQueue.main.async { [weak self] in self?.draw() }
+        }
+    }
     var redraws: () -> Void = {}
     private weak var items: CALayer?
     private var picked = false
@@ -196,7 +201,7 @@ final class LoomMetalLens {
                 l.frame = everything
                 l.bounds.origin = everything.origin
             }
-            fill.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+            fill.backgroundColor = CGColor(colorSpace: LoomRasterSpace.sRGB, components: [1, 1, 1, 1])
             for layer in layers { shape.addSublayer(layer) }
             fill.mask = shape
             return fill

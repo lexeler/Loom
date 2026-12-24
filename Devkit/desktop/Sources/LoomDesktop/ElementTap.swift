@@ -34,8 +34,12 @@ extension Screen {
     func tapPoint(_ id: String) throws -> CGPoint {
         let reach = try reach(id, to: "tap")
         if let problem = reach.tapProblem(Self.tapAdvice, responds: Self.interactive) { throw Failure("cannot tap #\(id): \(problem)") }
-        let shown = reach.visibleFrame
-        return placement.apply(CGPoint(x: shown.midX, y: shown.midY))
+        let shown = reach.visibleFrame, e = reach.element
+        var p = CGPoint(x: shown.midX, y: shown.midY)
+        if e.kind == .codeField, let local = window(e).inverse?.apply(p), Self.codeCell(of: e, at: local) == nil {
+            p = window(e).apply(CGPoint(x: local.x + LoomCodeCells.gap, y: local.y))
+        }
+        return placement.apply(p)
     }
 
     func fill(_ id: String, _ text: String) -> Bool {

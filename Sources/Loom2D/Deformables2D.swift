@@ -121,7 +121,7 @@ extension LoomPhysicsPlugin {
                 other !== model && surface.category & mask != 0 && surface.mask & category != 0 &&
                     surface.overlaps(lower: bounds.lower, upper: bounds.upper, radius: model.body.radius + 16)
             }.map { $0.1 }
-            let visibleColliders = colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }
+            let obstacles = ParticleObstacles(colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }, radius: model.body.radius)
             let id = Value.string(model.element?.style.id ?? "")
             let applyBounds = config.bounds
             for _ in 0..<steps {
@@ -131,7 +131,7 @@ extension LoomPhysicsPlugin {
                 }, project: { p, previous, radius in
                     var result = p
                     for surface in neighbors { result = surface.project(result, radius: radius) }
-                    for collider in visibleColliders { result = collider.project(result, previous: previous, radius: radius) }
+                    result = obstacles.project(result, previous: previous)
                     if applyBounds {
                         result.x = min(max(result.x, radius), max(radius, xmax - radius))
                         result.y = min(max(result.y, radius), max(radius, ymax - radius))

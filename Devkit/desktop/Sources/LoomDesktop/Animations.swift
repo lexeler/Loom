@@ -203,6 +203,7 @@ struct Shown {
     var blur: Double?
     var shadowOpacity: Double?
     var revealMask: KeyframeMask?
+    var rectMask: KeyframeMask?
     var pathFrame: PathFrame?
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
@@ -421,8 +422,30 @@ private struct PathTrack {
     }
 }
 
+private struct RectMaskTrack {
+    let frames: [CGRect]
+    let segments: LoomKeyframeSegments
+
+    init?(_ keyframes: LoomKeyframes) {
+        guard let frames = LoomKeyframeGeometryMath.maskRects(keyframes) else { return nil }
+        self.frames = frames
+        segments = LoomKeyframeSegments(count: frames.count, in: keyframes, named: "maskRect")
+    }
+
+    func sample(_ progress: Double?) -> KeyframeMask? {
+        guard let progress else { return frames.last.map { KeyframeMask(rect: $0, radius: 0, inverted: false) } }
+        guard let part = segments.sample(at: progress), part.fraction.isFinite else { return nil }
+        let from = frames[part.from], to = frames[part.to], share = CGFloat(part.fraction)
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * share }
+        let rect = CGRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
+                          width: mix(from.width, to.width), height: mix(from.height, to.height))
+        return KeyframeMask(rect: rect, radius: 0, inverted: false)
+    }
+}
+
 private final class DesktopKeyframes {
     let hasMask: Bool
+    let rectMask: RectMaskTrack?
     let path: PathTrack?
     let source: LoomKeyframes
     let clock: LoomKeyframeClock
@@ -433,6 +456,7 @@ private final class DesktopKeyframes {
     let gradientAngle: LoomKeyframeTrack?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
+        rectMask = RectMaskTrack(k)
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
@@ -495,7 +519,9 @@ private final class DesktopKeyframes {
 
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }
-        guard let u = scrub ?? clock.progress(at: now) else {
+        let progress = scrub ?? clock.progress(at: now)
+        look.rectMask = rectMask?.sample(progress)
+        guard let u = progress else {
             if hasMask, e.style.mask.isNull {
                 look.revealMask = revealMask(in: look.frame) { name in
                     guard let value = source.values[name]?.last, value.isFinite else { return nil }
@@ -518,7 +544,7 @@ private final class DesktopKeyframes {
         }
         let shape = path?.sample(u)
         if let shape { look.pathFrame = shape }
-        guard shape != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
+        guard look.rectMask != nil || shape != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value

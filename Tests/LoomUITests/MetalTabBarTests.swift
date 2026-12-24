@@ -305,4 +305,44 @@ final class MetalTabBarTests: XCTestCase {
         spin()
         XCTAssertNil(overlay.contents)
     }
+
+    func testTheHighlightReturnsAfterATabIsMoved() throws {
+        LoomMetalGlass.stills = false
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        let view = try view(tabs, state: """
+        meta tabGroup = "tabs"
+        meta tabGroupState = "group"
+        meta tabGroupElasticSelection = true
+        state group = ["selected": 0, "reorder": true, "hidden": false]
+        """, height: 200)
+        show(view)
+        view.updateNow()
+        spin()
+        let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self))
+        func glass() -> LoomMetalGlass? { (plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass }
+        let resting = try XCTUnwrap(glass()?.highlight)
+        plugin.beginSelection(at: CGPoint(x: 249, y: 24), timestamp: 1)
+        for _ in 0..<4 { spin() }
+        for x in [240.0, 210, 200] {
+            plugin.updateSelection(at: CGPoint(x: x, y: 24), timestamp: 100)
+            spin()
+        }
+        XCTAssertNotNil(plugin.gesture.flatMap { $0.reordersTabs ? $0 : nil })
+        XCTAssertNil(glass()?.highlight)
+        plugin.endSelection(at: CGPoint(x: 249, y: 24))
+        for _ in 0..<8 { spin() }
+        let returned = try XCTUnwrap(glass()?.highlight)
+        XCTAssertEqual(returned.minX, resting.minX, accuracy: 0.01)
+        XCTAssertEqual(returned.width, resting.width, accuracy: 0.01)
+        XCTAssertNotNil(glass()?.shownHighlight)
+    }
 }

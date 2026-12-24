@@ -97,6 +97,29 @@ final class ParticleColliderSweepTests: XCTestCase {
         XCTAssertEqual(platform.project(start, previous: end, radius: 0.25), start)
     }
 
+    func testObstaclesProjectLikeEachColliderInTurn() {
+        let turned = simd_quatf(angle: 0.6, axis: SIMD3(0, 0, 1))
+        let colliders = [
+            ParticleCollider(center: SIMD3(0, 2, 0), half: SIMD3(3, 0.25, 0), rotation: turned),
+            ParticleCollider(center: SIMD3(-1, 0, 0), half: SIMD3(0.5, 0.5, 0), rotation: identity, rounded: 0.5),
+            ParticleCollider(center: SIMD3(1, -1, 0), half: SIMD3(1, 0.1, 0), rotation: identity, oneWay: true),
+        ]
+        let obstacles = ParticleObstacles(colliders, radius: 0.25)
+        var touched = 0
+        for x in -8...8 {
+            for y in -8...8 {
+                let point = SIMD3(Float(x), Float(y), 0) * 0.5
+                for previous in [point, SIMD3(-3, -3, 0), SIMD3(2, 4, 0)] {
+                    let expected = colliders.reduce(point) { $1.project($0, previous: previous, radius: 0.25) }
+                    XCTAssertEqual(obstacles.project(point, previous: previous), expected)
+                    if expected != point { touched += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(touched, 50)
+        XCTAssertEqual(ParticleObstacles([], radius: 0.25).project(.zero, previous: SIMD3(1, 1, 0)), .zero)
+    }
+
     func testParticleBodyDoesNotCrossThinFloorOrLoseHorizontalMotion() {
         let floor = ParticleCollider(center: .zero, half: SIMD3(2, 0.01, 0), rotation: identity)
         var rope = ParticleBody(kind: .rope, center: SIMD3(0, -1, 0), size: SIMD3(1, 0.1, 0), count: 4,

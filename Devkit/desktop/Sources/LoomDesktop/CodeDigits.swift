@@ -1,6 +1,23 @@
 import Foundation
 import LoomCore
 
+extension LoomCodeEntry {
+    var caret: Int { digits.prefix(focused ?? restingFocus).reduce(0) { $1 == nil ? $0 : $0 + 1 } }
+
+    func cell(at offset: Int) -> Int {
+        if let focused, offset == caret { return focused }
+        let filled = digits.indices.filter { digits[$0] != nil }
+        return filled.indices.contains(offset) ? filled[offset] : restingFocus
+    }
+
+    mutating func show(_ code: String) {
+        let incoming = Array(Self.digits(in: code).prefix(digits.count))
+        guard incoming != digits.compactMap({ $0 }) else { return }
+        for i in digits.indices { _ = set(i < incoming.count ? incoming[i] : nil, at: i) }
+        if focused != nil { focused = restingFocus }
+    }
+}
+
 final class CodeDigits {
     struct Digit {
         let text: Character
@@ -32,17 +49,24 @@ final class CodeDigits {
 
     private var link: ElementLink
     private var cells: [Cell] = []
+    var entry = LoomCodeEntry()
 
     init(_ e: Element) { link = e.link }
 
     private static func isMoving(since start: Double, at time: Double) -> Bool { time - start < LoomCodeDigitMotion.ease.duration }
 
-    func show(_ digits: [Character], in e: Element, count: Int, at time: Double) {
-        if link !== e.link { (link, cells) = (e.link, []) }
-        let isNew = cells.isEmpty
+    func follow(_ e: Element, text: String, caret: Int?) {
+        if link !== e.link { (link, cells, entry) = (e.link, [], LoomCodeEntry()) }
+        entry.resize(to: Field.limit(e))
+        entry.show(text)
+        entry.focused = caret.map(entry.cell)
+    }
+
+    func show(at time: Double) {
+        let isNew = cells.isEmpty, count = entry.digits.count
         cells = Array(cells.prefix(count)) + Array(repeating: Cell(), count: max(0, count - cells.count))
         for i in cells.indices {
-            let next = digits.indices.contains(i) ? digits[i] : nil
+            let next = entry.text(at: i).first
             if isNew { cells[i].text = next } else { cells[i].show(next, at: time) }
         }
     }
@@ -57,18 +81,36 @@ final class CodeDigits {
     }
 }
 
+extension Access {
+    func codeCells(_ e: Element) -> [Node] {
+        let s = e.style, entry = screen.painter.digits(e).entry, count = entry.digits.count, pose = place(e), names = LoomCodeFieldNames { strings[$0] }
+        let cells = LoomCodeCells(count: count, in: e.frame.size)
+        let group = Node(element: e, screen: screen, role: .group, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: s.accessibilityLabel,
+                         value: entry.code, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)
+        return [group] + (0..<count).map { index in
+            Node(element: e, screen: screen, part: UInt32(index + 1), role: .field, frame: pose.bounds(cells.frame(index)), label: names.cell(index, of: count),
+                 value: entry.text(at: index), enabled: !s.disabled, focused: index == entry.focused, allowed: s.disabled ? .reveal : [.focus, .reveal])
+        }
+    }
+}
+
 extension Painter {
+    func digits(_ e: Element) -> CodeDigits {
+        let digits = look(e).digits ?? CodeDigits(e), edit = field?.element === e ? field?.edit : nil
+        digits.follow(e, text: edit?.text ?? texts.text(e), caret: edit?.selection.lowerBound)
+        return digits
+    }
+
     func code(_ e: Element, _ canvas: Canvas) {
-        let active = field?.element === e ? field : nil, cells = FieldLayout(e, type, field: active, texts: texts).cells
-        let digits = look(e).digits ?? CodeDigits(e)
-        digits.show(Array(active?.edit.text ?? texts.text(e)), in: e, count: cells.count, at: time)
+        let digits = digits(e), outlined = digits.entry.outlined(isFocused: field?.element === e, locked: e.style.disabled)
+        let cells = LoomCodeCells(count: digits.entry.digits.count, in: e.frame.size)
+        digits.show(at: time)
         if digits.isMoving(at: time) { again(1.0 / 60) }
         let face = Face(family: Palette.monospaced, size: 24, weight: Palette.weight("medium"))
         let ink = palette.ink(.token(e.style.disabled ? "secondary" : "text"), "text")
-        for (index, cell) in cells.enumerated() {
-            let c = shaken(e, cell: index, canvas)
-            let current = !e.style.disabled && index == active.map { min($0.edit.caret, Field.limit(e) - 1) }
-            c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: current ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
+        for index in 0..<cells.count {
+            let c = shaken(e, cell: index, canvas), cell = cells.frame(index)
+            c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: index == outlined ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             for digit in digits.digits(in: index, at: time) where digit.pose.opacity > 0 {
                 let block = type.line(String(digit.text), face, ink), pose = digit.pose
                 var c = c

@@ -139,6 +139,7 @@ struct Access {
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
+        if e.kind == .codeField { return found.append(contentsOf: codeCells(e)) }
         if e.kind == .tokenField { found.append(contentsOf: tokens(e)) }
         if let role = shownRole(e) {
             var node = describe(e, role)
@@ -212,8 +213,8 @@ struct Access {
         case .image where s.checkmark.isEmpty && s.onTap != nil: return .button
         case .textField: return Field.secret(e) ? .secret : Field.multiline(e) ? .area : .field
         case .searchField: return .search
-        case .tokenField, .codeField: return Field.secret(e) ? .secret : .field
-        case .keyEntry: return .field
+        case .tokenField: return Field.secret(e) ? .secret : .field
+        case .keyEntry, .codeField: return .field
         default: return role(of: e).map(Role.init)
         }
     }
@@ -244,7 +245,7 @@ struct Access {
             node.range = (Double(index), 0, Double(max(0, s.stepCount - 1)))
             if node.label.isEmpty { node.label = [options.first, options.last].compactMap { $0?.label }.joined(separator: " \u{2013} ") }
             if node.value.isEmpty, options.indices.contains(index) { node.value = options[index].label }
-        case .textField, .searchField, .tokenField, .codeField:
+        case .textField, .searchField, .tokenField:
             if node.label.isEmpty { node.label = s.placeholder }
             if !Field.secret(e) { node.value = field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
         case .keyEntry:

@@ -77,6 +77,8 @@ final class GPUIWindowMirror: GPUIWindowBackend {
         return Target(window: window, root: root, frame: frame)
     }
 
+    static func isOrderedOut(_ window: NSWindow) -> Bool { !window.isVisible && !window.isMiniaturized }
+
     private static func makeSurfaceLayer() -> LoomGPUISurfaceLayer {
         let layer = LoomGPUISurfaceLayer()
         layer.isOpaque = false
@@ -88,10 +90,26 @@ final class GPUIWindowMirror: GPUIWindowBackend {
     func release() {
         clock = nil
         mask.remove()
-        surfaceLayer.removeFromSuperlayer()
+        if surfaceLayer.superlayer != nil {
+            surfaceLayer.removeFromSuperlayer()
+            CATransaction.flush()
+        }
         if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
         handle = nil
         surfaceLayer.drawableSize = CGSize(width: 1, height: 1)
+    }
+
+    func rest() {
+        guard let handle else { return }
+        _ = LoomGPUIRenderer.call(["resize", handle, 1, 1, 1.0])
+        dropSurface()
+    }
+
+    private func dropSurface() {
+        if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
+        handle = nil
+        isShown = false
+        mirror.reset()
     }
 
     func startClock(_ tick: @escaping () -> Void) -> (() -> Void)? {
@@ -125,10 +143,7 @@ final class GPUIWindowMirror: GPUIWindowBackend {
             submitSeconds = CACurrentMediaTime() - started
             guard accepted else {
                 NSLog("Loom GPUI: the renderer refused a frame of %d bytes", frame.byteCount)
-                _ = LoomGPUIRenderer.call(["destroy", handle])
-                self.handle = nil
-                isShown = false
-                mirror.reset()
+                dropSurface()
                 return .refused
             }
             isShown = true
