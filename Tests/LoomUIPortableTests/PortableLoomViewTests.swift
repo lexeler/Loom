@@ -17,6 +17,8 @@ final class PortableLoomViewTests: XCTestCase {
         var inputCaptureHint: String?
         var textFieldInset: CGFloat = 8
         var events: [String] = []
+        var takesPinch = false
+        var secretTexts: [String: String] = [:]
 
         init(_ request: LoomViewSurfaceRequest) {
             session = LoomLayoutSession(document: request.document, state: request.state, measurer: Measurer(), environment: request.environment,
@@ -24,10 +26,12 @@ final class PortableLoomViewTests: XCTestCase {
         }
 
         func wear(_ theme: LoomTheme) {}
+        func setSecretText(_ text: String?, for name: String) { secretTexts[name] = text; events.append("secret \(name)") }
         func focusInput(_ element: Element) -> Bool { events.append("focus \(element.style.id)"); return true }
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
+        func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("magnify \(Int(point.x)) \(Int(point.y))"); return takesPinch }
         func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
@@ -56,6 +60,15 @@ final class PortableLoomViewTests: XCTestCase {
     override func tearDown() { LoomView.makeSurface = nil }
 
     private func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x + 10, y: y + 10)) }
+
+    func testAPinchReachesTheDocumentBeforeItsHost() {
+        view.onHostMagnify = { [unowned self] _ in surface.events.append("host"); return true }
+        for takes in [false, true] {
+            surface.takesPinch = takes
+            view.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 15, y: 30), phase: .began))
+        }
+        XCTAssertEqual(surface.events, ["magnify 5 20", "host", "magnify 5 20"])
+    }
 
     func testElementsAreFoundWhereTheyAreDrawn() throws {
         let button = try XCTUnwrap(view.element(id: "button")), field = try XCTUnwrap(view.element(id: "field"))
@@ -125,6 +138,12 @@ final class PortableLoomViewTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(updates, 2)
         XCTAssertFalse(view.needsLayout)
+        let root = LoomHostView(frame: view.bounds), middle = LoomHostView(frame: view.bounds)
+        root.addSubview(middle)
+        middle.addSubview(view)
+        view.needsLayout = true
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(updates, 3)
     }
 
     func testTextInputResponderFollowsTheMountedControl() throws {
@@ -408,6 +427,22 @@ final class PortableLoomViewTests: XCTestCase {
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
         XCTAssertFalse(surface === first)
         XCTAssertEqual(surface.textFieldInset, 0)
+    }
+
+    func testASecretTextStaysWithTheSurfaceAndOutOfTheDocument() throws {
+        view.updateNow()
+        view.setSecretText("abandon", for: "phrase.0")
+        view.setSecretText("abandon", for: "phrase.0")
+        view.setSecretText("lost", for: "")
+        XCTAssertEqual(surface.events, ["secret phrase.0"])
+        XCTAssertTrue(view.hasPendingUpdate)
+        let first = surface
+        view.update(context: view.context, document: try LoomCompiler.compile("state word = \"\"\nText(word).secretText(\"phrase.0\")"))
+        XCTAssertFalse(surface === first)
+        XCTAssertEqual(surface.secretTexts, ["phrase.0": "abandon"])
+        XCTAssertEqual(view.runtime.value(of: "word"), "")
+        view.setSecretText(nil, for: "phrase.0")
+        XCTAssertEqual(surface.secretTexts, [:])
     }
 
     func testPlaybackAndTheCaptureHintReachTheSurface() {

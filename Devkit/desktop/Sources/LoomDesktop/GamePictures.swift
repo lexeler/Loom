@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import CLoomHost
 import Foundation
 import Loom2D

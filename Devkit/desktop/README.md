@@ -109,15 +109,13 @@ A shadow has the shape of the view's box. With `path: false`, and for a `Path`, 
 
 ## Physics
 
-On Linux and Windows a `Physics` container runs its rigid bodies and joints, with the solver and the rules of [Loom2D](../../docs/loom2d.md): `.body(...)`, `.joint(...)`, force fields, dragging and throwing, the events, `p2d` actions, queries and sources, and `.body(.platformer)` driven by `p2d.input`. Children are drawn and hit where their bodies are. A paused world asks for no frames, neither does a world at rest unless the document has `.platformer`, `on tick` or `on fixedTick`, and a document without `Physics` has no world.
+A `Physics` container runs its rigid bodies and joints, with the solver and the rules of [Loom2D](../../docs/loom2d.md): `.body(...)`, `.joint(...)`, force fields, dragging and throwing, the events, `p2d` actions, queries and sources, and `.body(.platformer)` driven by `p2d.input`. Children are drawn and hit where their bodies are. A paused world asks for no frames, neither does a world at rest unless the document has `.platformer`, `on tick` or `on fixedTick`, and a document without `Physics` has no world.
 
-`.body(.soft)`, `.rope`, `.chain`, `.cloth`, `.fluid` and `.particles` run there too, by the same rules as in LoomUI. A soft body cuts its view to its outline. Without window effects the outline is filled with the background color, and the content is drawn over it uncut. The others are drawn instead of their view, in its background color, behind the other children of the container.
+`.body(.soft)`, `.rope`, `.chain`, `.cloth`, `.fluid` and `.particles` run too, by the same rules as in LoomUI. A soft body cuts its view to its outline. Without window effects the outline is filled with the background color, and the content is drawn over it uncut. The others are drawn instead of their view, in its background color, behind the other children of the container.
 
 [2D games](../../docs/game-core.md) run too: the `camera:` of a container moves and zooms its views, and presses land where the views are shown. `Sprite` plays its sheet with its events, on its own or on a body. `Tilemap` shows its layers, collides, reports triggers and follows `p2d.setTile`. Pixels are enlarged to whole device pixels without smoothing. While a zoom moves, the last picture of a map is stretched, and the sharp one follows when the zoom rests. Pictures that left the screen are kept up to 32 MB, and a game that is no longer shown gives all of them back.
 
 `p2d.burst` and `p2d.confetti` throw the same pieces as LoomUI, and `p2d.jump`, `push`, `velocity`, `spin` and `toss` move the letters of a `Text` with `.letters()`. The letters are cut from the text as it was laid out, so ligatures and joined forms stay whole, and the plain text returns when they are back.
-
-On macOS LoomDesktop has no physics yet.
 
 ## Rounded clips
 
@@ -143,7 +141,7 @@ All other particles use the emitter, as in LoomUI, also `.particles(engine: "spr
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
+`Scene3D` is drawn on the CPU on every system, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
@@ -155,7 +153,7 @@ For `Model("hero.glb")`, pass `--models models.json` with `{"hero.glb":"hero.tgm
 
 `Scene3D(linear: true)` lights `.gloss(...)` and every other surface in linear light. For `Emitter3D` and the pictures of `.gloss` in an app document, supply the image through the host or map its name to a local file in the `--media` file. A paused scene redraws when the host supplies a new image. Reusing the same image leaves the scene idle. [Image and draw limits](../../docs/loom3d.md) apply per scene.
 
-`Scene3D` runs rigid bodies, joints and motors on the same fixed steps as on macOS. In [Pebble Mill](../../Tests/Fixtures/demos/games/pebblemill.loom), press Space to throw the ball and R to reset the bodies. The options of the follow camera, `g3d.setCamera`, `g3d.cameraShake` and navigation with `on arrive3d` work as well. See [Loom3D](../../docs/loom3d.md#loomdesktop) for the available events and `g3d` operations.
+`Scene3D` runs rigid bodies, joints and motors on the same fixed steps as in LoomUI. In [Pebble Mill](../../Tests/Fixtures/demos/games/pebblemill.loom), press Space to throw the ball and R to reset the bodies. The options of the follow camera, `g3d.setCamera`, `g3d.cameraShake` and navigation with `on arrive3d` work as well. See [Loom3D](../../docs/loom3d.md#loomdesktop) for the available events and `g3d` operations.
 
 ## Mouse look
 
@@ -250,7 +248,7 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
-Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
+Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
 ## Backdrops
 
@@ -583,6 +581,12 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 `LOOM_SOUND_SMOKE=1` makes `swift test --filter SoundTests` play the beep and `Glass` on the default audio device. It needs `ffmpeg` and the theme.
 
+## Linux video files
+
+`Platform.current.makeVideoEncoder` writes an MP4 with the `ffmpeg` program, H.264 through libx264 or libopenh264 and HEVC through libx265. The host writes two black pictures to a temporary file first. The encoder is `nil` if that takes more than 10 seconds or fails, because `ffmpeg` or the encoder is missing or doesn't take the size, or because `ffmpeg` is older than 6.1 and gives the last picture a wrong length. Width and height must be even.
+
+Each picture keeps the time that `next` gives it, also when the steps differ, and the last one stays until the time of `finished`. `next` is called on the queue of the caller, one picture ahead of the encoder, and the answer comes on the same queue once the file is closed. A cancelled or failed export ends `ffmpeg` and removes its file. A file that is already at the path stays as it is, and the export fails. The export also fails if `ffmpeg` takes nothing for 15 to 30 seconds or needs more than two minutes after the last picture. `swift test --filter VideoEncoderTests` needs `ffmpeg` with libx264 and libx265.
+
 ## Windows links, files and sleep
 
 `Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. Showing files in Explorer does not wait for it, and if they are gone their folder opens. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. Locking the session and turning the display off are not reported. `WindowsPlatform.install(program:)` with the path of the program lets `becomeDefaultApplication(toOpenURLsWithScheme:)` register it for a link scheme. A packaged program is registered by its manifest instead.
@@ -733,6 +737,8 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 ## Windows camera
 
 The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a camera session resolves the selection to its original device link and opens a shared, video-only MediaCapture reader. The UI thread starts initialization. A worker waits for the result and reads CPU NV12 frames. Both desktop hosts deliver I420 planes, colour information, rotation and a monotonic timestamp to the session. Stopping a session drops its subscription even when called inside a frame callback.
+
+`Platform.current.makeStoryCamera` and `cameraVideoRecorder` take photos and record stories from these sessions, with the rules of `PortableStoryCamera` and `PortableCameraRecorder`. `HostMovieWriter` writes an MP4 with the H.264 and AAC encoders of Windows. Every frame keeps its time, its color matrix and its range, and a turned camera gives an upright film. Width and height must be even. While 128 MB of frames wait for the encoder, further ones are skipped. A cancelled or failed film leaves no file. `videoMessageMovies` records round video messages through the same writer, and `HostMovieJoin` joins and trims their parts. LoomDesktop has no microphone reader of its own: `WindowsPlatform.install(microphone:)` takes a `WindowsMicrophoneHost`, and films are silent without one. `CameraLayer` shows the live picture as the `previewLayer`.
 
 ## Windows video files
 

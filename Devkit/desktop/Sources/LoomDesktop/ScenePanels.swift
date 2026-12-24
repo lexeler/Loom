@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import CLoomHost
 import Foundation
 import Loom3D
@@ -98,12 +98,15 @@ final class ScenePanels: ElementBodies {
         return driver.letsPointerThrough(panel)
     }
 
-    func placement(of element: Element) -> BodyPlacement? {
+    func placement(of element: Element) -> BodyPlacement? { placement(of: element, stableAnchor: nil) }
+
+    func placement(of element: Element, stableAnchor: CGPoint?) -> BodyPlacement? {
         guard element.style.panel3d != .null else { return bodies?.placement(of: element) }
         if element === painted { return BodyPlacement(pose: Affine()) }
         guard let projection = driver?.panelProjection(of: element) else { return nil }
         let middle = CGPoint(x: element.frame.width / 2, y: element.frame.height / 2)
-        guard let tangent = pointer.flatMap(projection.unproject).flatMap(projection.tangent) ?? projection.tangent(at: middle) else { return nil }
+        let anchor = stableAnchor ?? pointer.flatMap(projection.unproject)
+        guard let tangent = anchor.flatMap(projection.tangent) ?? projection.tangent(at: middle) else { return nil }
         return BodyPlacement(pose: Affine(a: tangent.a, b: tangent.b, c: tangent.c, d: tangent.d, tx: tangent.tx, ty: tangent.ty))
     }
 

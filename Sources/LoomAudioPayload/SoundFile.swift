@@ -6,6 +6,7 @@ extension LoomAudioPayload {
         let bytes = [UInt8](data)
         guard let container = LoomAudioContainer.sniff(data) else {
             if FLACFile.starts(bytes) { return try FLACFile(bytes).decode(limits: limits) }
+            if InterchangeFile.starts(bytes) { return try InterchangeFile(bytes).decode(limits: limits) }
             if MP3File.starts(bytes) { return try SoundTrack(mp3: bytes).decode(bytes, limits: limits) }
             throw LoomAudioPayloadError.badMagic
         }

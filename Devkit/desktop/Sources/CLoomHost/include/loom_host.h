@@ -81,7 +81,7 @@ uint32_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t t
 float loom_text_extent_edge(uint32_t id, uint32_t line, uint32_t from, uint32_t to, uint32_t index, bool end);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
-typedef struct { uint32_t start; uint32_t end; bool whole; } LoomStretch;
+typedef struct { uint32_t start; uint32_t end; bool whole; bool cut; } LoomStretch;
 uint32_t loom_replay_number(void);
 void loom_record_begin(void);
 LoomStretch loom_record_end(void);
@@ -551,6 +551,7 @@ int64_t loom_protection_run(bool opens, LoomClipboardBytes data, LoomClipboardBy
 bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
+void loom_time_zone(void (*_Nonnull found)(const char *_Nonnull name));
 bool loom_assistive_screen_reader(void);
 bool loom_assistive_observe(void (*_Nonnull changed)(void));
 void loom_assistive_stop(void);
@@ -636,6 +637,24 @@ double loom_video_cut_progress(uint32_t id);
 void loom_video_cut_stop(uint32_t id);
 static inline bool loom_video_still_pixels(const char *_Nonnull path, int64_t time, LoomVideoView view, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_video_still(path, time, view, (LoomVideoPicture){data, length});
+}
+typedef struct { uint32_t width, height, turn, sound_rate, bit_rate; bool bt601, full_range; } LoomMovieFormat;
+bool loom_movie_start(uint32_t id, const char *_Nonnull path, LoomMovieFormat format, void (*_Nonnull finished)(uint32_t id, bool done));
+uint32_t loom_movie_frame(uint32_t id, LoomVideoPixels planes, int64_t time);
+uint32_t loom_movie_sound(uint32_t id, LoomVideoPixels samples);
+void loom_movie_finish(uint32_t id, int64_t end);
+void loom_movie_cancel(uint32_t id);
+bool loom_movie_join(uint32_t id, const char *_Nonnull paths, const char *_Nonnull output, int64_t start, int64_t end, void (*_Nonnull finished)(uint32_t id, int64_t length));
+void loom_movie_join_stop(uint32_t id);
+bool loom_movie_pixels(LoomVideoPixels planes, LoomMovieFormat format, LoomMaskBuffer rgba);
+static inline uint32_t loom_movie_add_frame(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time) {
+    return length > 0 ? loom_movie_frame(id, (LoomVideoPixels){data, length}, time) : 2;
+}
+static inline uint32_t loom_movie_add_sound(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
+    return length > 0 ? loom_movie_sound(id, (LoomVideoPixels){data, length}) : 2;
+}
+static inline bool loom_movie_still(const uint8_t *_Nonnull planes, size_t count, LoomMovieFormat format, uint8_t *_Nonnull rgba, size_t length) {
+    return count > 0 && length > 0 && loom_movie_pixels((LoomVideoPixels){planes, count}, format, (LoomMaskBuffer){rgba, length});
 }
 static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time, int64_t duration) {
     if (length > 0) { loom_video_frame(id, (LoomVideoPixels){data, length}, time, duration); }
@@ -752,6 +771,14 @@ bool loom_thumbnails_queue(uint32_t id, const char *_Nonnull uri, const char *_N
 void loom_thumbnails_cancel(uint32_t id);
 bool loom_previewer_connect(void (*_Nonnull changed)(bool visible));
 bool loom_previewer_show(const char *_Nonnull uri);
+typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomMoviePixels;
+uint32_t loom_movie_open(const char *_Nonnull path, uint32_t width, uint32_t height, uint32_t bit_rate, uint32_t key_interval, bool hevc);
+bool loom_movie_add(uint32_t id, LoomMoviePixels rgba, int64_t ticks, int32_t scale);
+bool loom_movie_finish(uint32_t id, int64_t ticks, int32_t scale);
+void loom_movie_close(uint32_t id);
+static inline bool loom_movie_put(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t ticks, int32_t scale) {
+    return length > 0 && loom_movie_add(id, (LoomMoviePixels){data, length}, ticks, scale);
+}
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;

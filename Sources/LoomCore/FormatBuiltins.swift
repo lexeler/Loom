@@ -49,9 +49,14 @@ public enum LoomLocaleFormatters {
 
     static func temperature(_ celsius: Double, locale: Locale, fahrenheit: Bool) -> String {
         let degrees = (fahrenheit ? celsius * 9 / 5 + 32 : celsius).rounded(.toNearestOrEven) + 0
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.maximumFractionDigits = 0
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter = cached(&temperatureFormatters, locale) {
+            let f = NumberFormatter()
+            f.locale = locale
+            f.maximumFractionDigits = 0
+            return f
+        }
         let number = formatter.string(from: NSNumber(value: degrees)) ?? String(format: "%.0f", degrees)
         return number + (fahrenheit ? "°F" : "°C")
     }
@@ -85,6 +90,7 @@ public enum LoomLocaleFormatters {
     private static var patterns: [ZoneLocaleKey: String] = [:]
     private static var clocks: [Locale: Bool] = [:]
     private static var percentFormatters: [PercentKey: NumberFormatter] = [:]
+    private static var temperatureFormatters: [Locale: NumberFormatter] = [:]
     private static var separators: [Locale: Separators] = [:]
     private static var calendars: [TimeZone: Calendar] = [:]
     #if os(Linux)

@@ -9,10 +9,15 @@ mod sound;
 mod stickers;
 mod still;
 mod video;
+mod vp8;
 mod webp;
+#[cfg(unix)]
+mod writer;
 
 pub use sound::{SOUND_RATE, decode_sound};
 pub use stickers::{STICKER_REST, loom_media_rest};
+#[cfg(unix)]
+pub use writer::{VideoFormat, VideoTime, VideoWriter};
 
 use colors::Colors;
 use flate2::read::GzDecoder;
@@ -164,7 +169,12 @@ impl Media {
         }
         match format {
             ImageFormat::Gif => gif::decode(data),
-            ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
+            ImageFormat::WebP => {
+                let mut decoder = vp8::Webp::new(data).ok()?;
+                decoder.set_limits(limits).ok()?;
+                Self::photo(decoder)
+            }
+            ImageFormat::Png | ImageFormat::Jpeg => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
                 let decoder = reader.into_decoder().ok().filter(|decoder| {

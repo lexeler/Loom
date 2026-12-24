@@ -133,6 +133,10 @@ public final class LoomNativeSlotRegistry {
         return host
     }
 
+    func hitPolicy(for host: LoomHost) -> LoomNativeHitPolicy {
+        owners[ObjectIdentifier(host)]?.control?.hitPolicy ?? .view
+    }
+
     private func detach(_ slot: Slot) {
         guard let host = slot.host else { return }
         slot.host = nil

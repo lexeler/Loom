@@ -39,7 +39,7 @@ on key(code, down) { if code == "space" && down { jumps += 1; audio.play("builti
 - Every voice and music deck streams its clip through a `LoomAudioStream`: three preallocated 4096-frame buffers in the voice's format (stereo, or mono for positional voices) and one `AVAudioConverter` that resamples to 48 kHz and maps channels as it goes (a mono clip plays on both sides, a stereo clip on a positional voice is downmixed). A buffer is refilled when the player has consumed it, on a serial queue outside the render thread, so a loop wraps on the exact sample and a crossfade plays both tracks from their own streams. A session's buffers take about 100 KiB per stereo voice; the farm-shaped test (two 60 s stereo tracks, 30 short sounds, 15 playing at once) holds 1.9 MB of stream buffers and no clip copies.
 - Voices are pooled `AVAudioPlayerNode`s whose first buffers are scheduled at the engine's next render time, so a sound starts within one IO buffer. Mono voices go through the environment node (pitch via the voice's rate, position in 2D or 3D); stereo voices through the effects mixer (pan via the player's pan). When the session is at its voice limit the oldest voice of the same sound, then the oldest voice overall, is stolen; per-sound limits (`voices:`) are applied first.
 - Music: two decks alternate; a new track starts on the idle deck and both ramp over the crossfade. Ramps, fades, emitter positions and the listener are applied by the session's per-frame `update()`, which runs on the view's frame clock only while something plays, fades or moves, and allocates nothing (the test measures 8000 updates with moving voices). The built-in tracks resolve their notes per eighth-note block at 120 BPM. Each block contains 12,000 frames at 48 kHz, and the oscillators and envelopes use the original sample clock.
-- Positional sound: in 2D views (`Physics`, ordinary views) the listener is the `listener:` element or the view's centre; a voice is panned by its horizontal offset and attenuated with a smoothstep curve to `range` (the view's larger side by default). In `Scene3D` the listener is the camera (its eye, forward and up), or the `listener:` node, and voices use the environment node's 3D position with inverse-distance rolloff (`spatial: .hrtf` switches to HRTF rendering).
+- Positional sound: in 2D views (`Physics`, ordinary views) the listener is the `listener:` element or the view's centre; a voice is panned by its horizontal offset and attenuated with a smoothstep curve to `range` (the view's larger side by default). In `Scene3D` the listener is the camera (its eye, forward and up), or the `listener:` node, and voices use the environment node's 3D position with inverse-distance rolloff (`spatial: .hrtf` switches to HRTF rendering, for headphones).
 - Pause: `.audio(paused: true)`, `audio.pause()`, a paused `Physics` / `Scene3D`, and the view being hidden or off screen all pause the session's players; one-shot end times and fades are shifted so they resume where they were. The engine stops itself 4 s after no session needs it (idle, paused and closed sessions do not) and restarts on demand or after a configuration change (a device switch). Loops and music that cannot start yet, because the output does not render or the engine cannot run, stay wanted and are retried every second; one-shots are dropped after 2 s. `audio.stop`, `audio.stopAll`, `audio.set` and a newer `audio.start` of the same key also apply to a sound that is still loading.
 - `LoomAudio.muted` silences every session (the editor and screenshot tools set it).
 
@@ -52,7 +52,20 @@ The portable build has the same session, voices, music, limits and plugin. `Loom
 - `LoomAudioTimers.shared` supplies timers and main-thread calls. Replace it when the host does not run the main dispatch queue.
 - The view implements `LoomAudioHost`, owns a `LoomAudioPlugin` and calls `didRender()` after each layout. LoomDesktop does this in `DocumentAudio.swift` and plays through `cpal`. Its option `--sounds` gives a document its own sounds ([README](../Devkit/desktop/README.md)).
 - Bodies of a `Physics` container, views its camera moves and nodes of the first `Scene3D` are heard from their place, as on macOS. `LoomPhysicsSimulation` and `SceneDriver3D` are the `LoomSpatialAudioSource`s of such a host, which returns them from `spatialAudioSources`.
-- Differences from macOS: `spatial: .hrtf` uses the same panning as `.panning`, and pitch is limited only by the session.
+- `spatial: .hrtf` renders the voices of a `Scene3D` for headphones ([below](#binaural-sound-on-linux-and-windows)). Everything else keeps the panning.
+- Differences from macOS: `.hrtf` follows a formula instead of measured ears and has no cue for height, and pitch is limited only by the session.
+
+### Binaural sound on Linux and Windows
+
+`LoomAudioBinaural` gives each ear its own delay and filter from the angle between the source and that ear. It contains no measured data.
+
+- Delay and head shadow are equations 2 to 5 of C. P. Brown and R. O. Duda, "A Structural Model for Binaural Sound Synthesis", IEEE Transactions on Speech and Audio Processing 6(5), 1998, with the values given there: a sphere of 8.75 cm radius, 343 m/s, αmin 0.1 and θmin 150°. The ears sit at ±90°. The pinna echoes of the paper are left out.
+- A sphere sounds the same in front and behind. So a sound behind the ears loses high frequencies on both sides: a first-order shelf at 4 kHz, from 0 dB beside the head to −6 dB straight behind. These two numbers are our own choice, not a measurement.
+- Every voice is heard 14 frames (0.3 ms) later than with panning, so that the nearer ear can be early. Direction changes glide over 2048 frames (43 ms), a change between `.panning` and `.hrtf` fades over 256 frames. Distance, rolloff and volumes work as with panning, and a sound in front is about as loud.
+- What it can't do: above, below and in front sound alike, nothing is fitted to the ears of the listener, and there is no room. It is meant for headphones. On loudspeakers both ears hear both sides, so use `.panning` there.
+- High sounds are up to 6 dB louder at the ear that faces the source, as around a real head. A loud sound beside the head can so peak 3 dB above panning and reach the ±1 limit of the output.
+- The delay is interpolated between frames, which costs up to 0.3 dB at 8 kHz, 1.1 dB at 12 kHz and 3.3 dB at 16 kHz.
+- A voice that never uses `.hrtf` runs the same code as before. One that does keeps 2.3 KB for its delay line.
 
 ## Limits
 
@@ -85,7 +98,7 @@ The file must have one `fmt ` chunk before a single nonempty, frame-aligned `dat
 
 This is an explicit import API, not fallback detection in `decode` or `LoomAudioClip(name:data:limits:)`. Keep plugin file decoding in the sandbox; only validated TGA1 crosses into playback.
 
-## Importing M4A, AAC, CAF, FLAC and MP3
+## Importing M4A, AAC, CAF, FLAC, MP3 and AIFF
 
 `LoomAudioPayload.decodeFile(_:limits:)` recognises the container by its bytes and decodes a complete file to planar Float32 in Swift, on every platform. `LoomAudioClip(name:file:limits:)` makes a clip of it. WAVE files go through `decodeWave`.
 
@@ -96,6 +109,7 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 | CAF | AAC-LC, Apple Lossless, signed 8/16/24/32-bit PCM and Float32/64 in either byte order |
 | FLAC (`.flac`) | 4 to 24 bits per sample, with an ID3v2 tag in front of it or without |
 | MP3 | Layer III of MPEG-1, MPEG-2 and MPEG-2.5 at 8 to 48 kHz, with a constant, variable or free bit rate and every stereo mode |
+| AIFF and AIFF-C (`.aiff`, `.aif`, `.aifc`) | signed PCM of 1 to 32 bits in either byte order, unsigned 8-bit PCM, Float32/64, A-law and µ-law |
 
 - Mono and stereo only, at the rate of the file. There is no resampling or downmixing, so a rate or channel count outside the limits is refused.
 - The silence that an encoder adds before and after the sound is cut as the edit list, `iTunSMPB`, the CAF packet table or the `Info`/`Xing` frame of an MP3 says. ADTS and an MP3 without that frame keep it.
@@ -105,6 +119,7 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 - One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC and MP3 samples past ±4 are cut there.
 - An MP3 begins with an ID3v2 tag or a frame, zero bytes before it are skipped. One valid frame at the start is enough, so other data that begins with the same bytes can give a short noise. Layers I and II are refused, with `badMagic` or, behind an ID3 tag, with `badFormat`. ID3 and APE tags are skipped, checksums are not compared.
 - Damage does not refuse an MP3: bytes between frames are skipped, the part of a frame that needs data from before a gap or before the start is silent, and a damaged frame plays what its bits say. A file cut out of a longer one therefore starts with silence. When mono and stereo frames follow each other, the mono ones play on both sides.
+- AIFF: a rate that isn't a whole number, such as the 22254.5 Hz of old Mac sounds, is rounded. If the file ends early, the whole frames that are there are kept, and a damaged chunk behind the sound is ignored. Refused with `badFormat`: IMA 4:1, MACE, QDesign and other compressed types.
 
 Decoding stops at the end that the container names. The limits also apply to the silence before the sound, so at most twice the allowed length is decoded and only the sound is kept. This is still a parser of foreign bytes: decode the files of plugins in the sandbox, as below.
 
@@ -118,9 +133,9 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 
 ## Tests and benchmark
 
-- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC, CAF, FLAC and MP3, format and sample validation, damaged files, and budget boundaries.
+- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC, CAF, FLAC, MP3 and AIFF, format and sample validation, damaged files, and budget boundaries.
 - `swift test --filter LoomTests.Audio`: the portable part on macOS, Linux and Windows: clip validation and reads, the cache (scopes, budgets, eviction order, shared loads), placement, configuration parsing and the built-in sounds.
-- `swift test --filter LoomAudioMixerTests`: the portable mixer rendered offline.
+- `swift test --filter LoomAudioMixerTests`: the portable mixer rendered offline, and binaural voices against the exact solution for a plane wave around a rigid sphere (from 250 Hz to 2 kHz within 4.2 dB and 50 µs up to 60° to the side, looser straight beside the head and at 4 kHz, where the simple filter is too dark at the far ear).
 - `swift test --filter LoomAudioTests` at the repository root on macOS: payload format and fuzzing, the engine in offline manual rendering (voices, limits, stealing, pan, pitch, 3D attenuation, crossfades, pause and hide, allocation-free updates, sessions created while the engine runs), the plugin (emitters, triggers, trust, listener, pause with the game loop), the compiler and the gallery pages.
 - `swift run -c release loomaudiobench` at the repository root renders an offline engine with N voices and reports the per-frame `update()` cost, the render cost and steady-state allocations.
 - Demo gallery ([tools/demo.md](tools/demo.md)), Audio section: **Sound effects**, **Music and crossfades**, **Positional sound in 2D**, **Positional sound in 3D**, **Pause with the game**.

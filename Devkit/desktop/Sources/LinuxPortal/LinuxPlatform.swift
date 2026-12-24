@@ -92,6 +92,8 @@ public final class LinuxPlatform: PlatformServicing {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
 
+    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
+
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
     public func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }

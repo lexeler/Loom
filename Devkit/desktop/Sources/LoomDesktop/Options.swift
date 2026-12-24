@@ -1,7 +1,7 @@
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import protocol LoomUI.LoomModelAssetSource
 #endif
 
@@ -37,22 +37,28 @@ struct Options {
     static let testUsage = ""
     #endif
 
+    #if os(Android)
+    private static let modelsUsage = ""
+    #else
+    private static let modelsUsage = " [--models file.json]"
+    #endif
+
     #if os(Linux) || os(Windows)
-    private static let modelsUsage = " [--models file.json] [--sounds file.json|folder] [--overrides folder]"
+    private static let filesUsage = " [--sounds file.json|folder] [--overrides folder]"
     private static let watchUsage = " [--watch]"
     private static let spellUsage = """
 
            LoomDesktop --spell text
     """
     #else
-    private static let modelsUsage = ""
+    private static let filesUsage = ""
     private static let watchUsage = ""
     private static let spellUsage = ""
     #endif
 
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
-                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage) [--size WxH] [--min-size WxH] [--place file.json] [--scale n] [--verbose] [--fixture]\(watchUsage)
+                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage)\(filesUsage) [--size WxH] [--min-size WxH] [--place file.json] [--scale n] [--verbose] [--fixture]\(watchUsage)
                        [--shot out.png] [--element id] [--tree out.json] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--key-down name] [--key-up name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
@@ -93,8 +99,10 @@ struct Options {
     var icons: URL?
     var strings: URL?
     var media: URL?
-    #if os(Linux) || os(Windows)
+    #if !os(Android)
     var models: LoomModelAssetSource?
+    #endif
+    #if os(Linux) || os(Windows)
     var sounds: SoundFiles?
     var overrides: URL?
     #endif
@@ -287,8 +295,10 @@ struct Options {
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
-            #if os(Linux) || os(Windows)
+            #if !os(Android)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
+            #endif
+            #if os(Linux) || os(Windows)
             case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
             case "--overrides":
                 var isFolder: ObjCBool = false
@@ -502,8 +512,10 @@ struct Options {
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         next.models = models
+        #endif
+        #if os(Linux) || os(Windows)
         next.sounds = sounds
         next.overrides = overrides
         #endif

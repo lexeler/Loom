@@ -490,7 +490,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private var olderStarts: [Int: Split] = [:]
     private var splitLength = 0
     static let splitCapacity = 1 << 15
-    private var secrets: [String: String] = [:]
+    private(set) var secrets: [String: String] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 

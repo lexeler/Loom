@@ -292,6 +292,8 @@ public enum LoomStandardLibrary {
         return calendar
     }()
 
+    private static let groupedIntegers = LocaleIntegerText(grouping)
+
     static let grouping: NumberFormatter = {
         let f = NumberFormatter()
         f.locale = LoomEnvironmentDefaults.locale
@@ -471,6 +473,7 @@ public enum LoomStandardLibrary {
     private static func formatNumber(_ value: Int64) -> String {
         formatLock.lock()
         defer { formatLock.unlock() }
+        if value.magnitude <= LocaleIntegerText.largest, let text = groupedIntegers?.text(Int(value)) { return text }
         return grouping.string(from: LoomFormatters.exactNumber(value)) ?? String(value)
     }
 
@@ -634,6 +637,7 @@ public enum LoomStandardLibrary {
     static func isOnlyEmoji(_ character: Character) -> Bool {
         var needsVariationSelector = false
         var takesSkinTone = false
+        var isJoined = false
         for scalar in character.unicodeScalars {
             if needsVariationSelector {
                 guard scalar.value == 0xFE0F || takesSkinTone && scalar.properties.isEmojiModifier else { return false }
@@ -642,10 +646,11 @@ public enum LoomStandardLibrary {
             }
             takesSkinTone = scalar.properties.isEmojiModifierBase
             if !isEmojiScalar(scalar) && mayBeEmojiScalar(scalar) {
-                needsVariationSelector = true
+                needsVariationSelector = !isJoined
             } else if !isEmojiScalar(scalar) && scalar.value != 0x200D {
                 return false
             }
+            isJoined = scalar.value == 0x200D
         }
         return !needsVariationSelector
     }
@@ -653,7 +658,7 @@ public enum LoomStandardLibrary {
     static func isEmojiScalar(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isEmoji && scalar.properties.isEmojiPresentation { return true }
         switch scalar.value {
-        case 0x1F600...0x1F64F, 0x1F300...0x1F5FF, 0x1F680...0x1F6FF, 0x1F1E6...0x1F1FF, 0xE0020...0xE007F, 0xFE00...0xFE0F, 0x1F900...0x1F9FF, 0x1F018...0x1F0F5, 0x1F200...0x1F270, 9100...9300, 8400...8447, 0x1F004, 0x1F18E, 0x1F191...0x1F19A, 0x1F5E8, 0x1FA70...0x1FA73, 0x1FA78...0x1FA7A, 0x1FA80...0x1FA82, 0x1FA90...0x1FA95, 0x1F382, 0x1FAF1, 0x1FAF2:
+        case 0x1F600...0x1F64F, 0x1F300...0x1F5FF, 0x1F680...0x1F6FF, 0x1F1E6...0x1F1FF, 0xE0020...0xE007F, 0xFE00...0xFE0F, 0x1F900...0x1F9FF, 0x1F018...0x1F0F5, 0x1F200...0x1F270, 9100...9300, 8400...8447, 0x1F004, 0x1F18E, 0x1F191...0x1F19A, 0x1F5E8, 0x1FA70...0x1FAFF, 0x1F382:
             return true
         case 0x2603, 0x265F, 0x267E, 0x2692, 0x26C4, 0x26C8, 0x26CE, 0x26CF, 0x26D1...0x26D3, 0x26E9, 0x26F0...0x26F9, 0x2705, 0x270A, 0x270B, 0x2728, 0x274E, 0x2753...0x2755, 0x274C, 0x2795...0x2797, 0x27B0, 0x27BF:
             return true
@@ -666,7 +671,7 @@ public enum LoomStandardLibrary {
         switch scalar.value {
         case 0x2A, 0x23, 0x30...0x39, 0xA9, 0xAE, 0x2600...0x26FF, 0x2700...0x27BF, 0x1F100...0x1F1FF:
             return true
-        case 0x203C, 0x2049, 0x2122, 0x2194...0x2199, 0x21A9, 0x21AA, 0x2139, 0x2328, 0x231A, 0x231B, 0x24C2, 0x25AA, 0x25AB, 0x25B6, 0x25FB...0x25FE, 0x25C0, 0x2934, 0x2935, 0x2B05...0x2B07, 0x2B1B...0x2B1E, 0x2B50, 0x2B55, 0x3030, 0x3297, 0x3299:
+        case 0x203C, 0x2049, 0x2122, 0x2194...0x2199, 0x21A9, 0x21AA, 0x2139, 0x2328, 0x231A, 0x231B, 0x24C2, 0x25AA, 0x25AB, 0x25B6, 0x25FB...0x25FE, 0x25C0, 0x2934, 0x2935, 0x2B05...0x2B07, 0x2B1B...0x2B1E, 0x2B50, 0x2B55, 0x3030, 0x303D, 0x3297, 0x3299:
             return true
         default:
             return false

@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 import Loom3D
 import LoomCore
 @testable import LoomDesktop
@@ -139,4 +138,3 @@ final class SceneModelTests: XCTestCase {
         XCTAssertNil(screen.clock.next)
     }
 }
-#endif

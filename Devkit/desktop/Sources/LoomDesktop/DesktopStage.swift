@@ -36,6 +36,10 @@ extension Images {
     }
 }
 
+struct PinchedView {
+    weak var view: LoomHostView?
+}
+
 extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
@@ -58,6 +62,7 @@ extension Screen: LoomViewSurface {
     }
 
     var measuresText: Bool { Desktop.drawsFrames }
+    var secretTexts: [String: String] { type.secrets }
 
     func focusInput(_ element: Element) -> Bool { !element.style.disabled && focus(element, selectAll: false) }
 
@@ -202,9 +207,43 @@ extension Screen: LoomViewSurface {
         scroll(point, dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas)
     }
 
+    func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        let phase: Pinch = switch event.eventPhase {
+        case .began: .began
+        case .ended: .ended
+        case .cancelled: .cancelled
+        default: .changed
+        }
+        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
+        return magnify(point, by: Double(event.magnification), phase)
+    }
+
+    private func pinchHost(at p: CGPoint, by magnification: Double, _ phase: Pinch) {
+        guard let view = hostingView else {
+            magnify(p, by: magnification, phase)
+            return
+        }
+        let location = view.convert(p, to: nil)
+        if phase == .began {
+            let hit = view.window?.root.hitTest(location)
+            let first = hit.flatMap { $0.isDescendant(of: view) ? $0 : nil } ?? view
+            pinchPath = [PinchedView(view: first)]
+        }
+        let path = pinchPath.compactMap(\.view)
+        if phase.isLast { pinchPath = [] }
+        guard let first = path.first else { return }
+        let event = DesktopStage.pinch(in: view.window, at: location, by: magnification, phase) { [weak self] in
+            if phase == .began { self?.pinchPath.append(PinchedView(view: $0)) }
+        }
+        let connected = Array(sequence(first: first, next: \.nextResponder))
+        first.magnify(with: event)
+        path.first { view in !connected.contains { $0 === view } }?.magnify(with: event)
+    }
+
     func report(to view: LoomRuntimeDelegate) {
         host = view
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
+        hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
@@ -241,7 +280,7 @@ private final class FlightDeck: LoomFlightHost {
 }
 
 final class DesktopStage {
-    private final class Input: LoomInputEvent {
+    private final class Input: LoomTrackedEvent {
         var eventKind: LoomEventKind
         weak var eventWindow: LoomHostWindow?
         var eventPhase: LoomEventPhase = []
@@ -254,13 +293,17 @@ final class DesktopStage {
         let deltaX: CGFloat = 0, deltaY: CGFloat = 0
         var scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
         let hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
-        let magnification: CGFloat = 0, rotation: Float = 0
+        var magnification: CGFloat = 0
+        let rotation: Float = 0
         var keyCode: UInt16 = 0
         let isARepeat = false
         var characters: String?
         var charactersIgnoringModifiers: String? { characters }
+        var onReach: ((LoomHostView) -> Void)?
 
-        init(_ kind: LoomEventKind, in window: LoomViewWindow, at point: CGPoint) {
+        func reached(_ view: LoomHostView) { onReach?(view) }
+
+        init(_ kind: LoomEventKind, in window: LoomViewWindow?, at point: CGPoint) {
             (eventKind, eventWindow, locationInWindow) = (kind, window, point)
         }
     }
@@ -591,14 +634,8 @@ final class DesktopStage {
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
-        event.eventModifiers = Self.modifiers(modifiers)
+        event.eventModifiers = Screen.flags(name == "tab" ? modifiers & ~16 : modifiers)
         return window.send(event)
-    }
-
-    private static func modifiers(_ flags: UInt32) -> LoomModifierFlags {
-        var result: LoomModifierFlags = []
-        for (bit, flag) in [(1, .shift), (2, .control), (4, .option), (8, .command)] as [(UInt32, LoomModifierFlags)] where flags & bit != 0 { result.insert(flag) }
-        return result
     }
 
     private func pane(at p: CGPoint) -> PaintedPane? {
@@ -712,6 +749,19 @@ final class DesktopStage {
         event.eventPhase = phase
         (event.scrollingDeltaX, event.scrollingDeltaY) = (CGFloat(dx), CGFloat(dy))
         return window.send(event)
+    }
+
+    fileprivate static func pinch(in window: LoomViewWindow?, at p: CGPoint, by magnification: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
+        let event = Input(.magnify, in: window, at: p)
+        event.onReach = reached
+        event.eventPhase = switch phase {
+        case .began: .began
+        case .changed: .changed
+        case .ended: .ended
+        case .cancelled: .cancelled
+        }
+        event.magnification = CGFloat(magnification)
+        return event
     }
 }
 #else

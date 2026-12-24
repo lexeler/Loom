@@ -3222,6 +3222,7 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "image",
+ "jiff",
  "linuxvideo",
  "log",
  "loom_media",

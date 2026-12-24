@@ -33,6 +33,9 @@ public final class LoomHostProgram {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
         self.size = options.size ?? size
+        #if os(Windows)
+        SystemTimeZone.use()
+        #endif
         Log.verbose = options.verbose
         GlassSetting.requested = options.glass
         Desktop.installPlatform(followsSystem: options.followsSystem)

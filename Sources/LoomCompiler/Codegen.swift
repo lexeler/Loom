@@ -79,6 +79,19 @@ public enum LoomCompiler {
         #endif
     }
 
+    static func identicalLiteral(_ a: Value, _ b: Value) -> Bool {
+        switch (a, b) {
+        case let (.string(x), .string(y)):
+            return identicalSource(x, y)
+        case let (.list(x), .list(y)):
+            return x.elementsEqual(y, by: identicalLiteral)
+        case let (.record(x), .record(y)):
+            return x.keys == y.keys && x.values.elementsEqual(y.values, by: identicalLiteral)
+        default:
+            return a == b
+        }
+    }
+
     public final class PreludeCache {
         private let lock = NSLock()
         private let capacity: Int
@@ -336,6 +349,8 @@ final class Scope {
     var params: [String: (ExprAST, Scope)] = [:]
     var emittedParams: [String: EmittedParam] = [:]
     var keptInstructions = 0
+    var valueNumbers: [String: Int32] = [:]
+    var knownLocals: [String: Int32]?
     var componentSlots: ComponentSlots?
     var componentCall: (name: String, loc: Location, module: Int)?
     var caller: Scope?
@@ -485,9 +500,7 @@ struct Codegen {
     var focusSlot: Int32?
     var expansionDepth = 0
     var expansions = 0
-    var branchParameters: [ViewBranch: Set<String>] = [:]
-    var branchNames = BranchNames()
-    var checkedNames: Set<SourcePlace> = []
+    @Boxed var branches = BuiltBranches()
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -536,6 +549,7 @@ struct Codegen {
     var lintedTheme: Set<ThemeLintSite> = []
     var lintedInput: Set<ThemeLintSite> = []
     var recorder = SymbolRecorder()
+    @Boxed var repeats = RepeatedComponents()
     let work = CompileWork()
     var preludeFamilies: [String] = []
 
@@ -1050,7 +1064,7 @@ struct Codegen {
                     inner.bindLocal(name)
                 }
                 inner.lets.insert(name)
-                if !branchNames.open.isEmpty { inner.letValues[name] = e }
+                if !branches.open.isEmpty { inner.letValues[name] = e }
                 inner.localTypes[name] = inferred
                 i += 1
             }
@@ -1110,11 +1124,12 @@ struct Codegen {
     }
 
     mutating func modifierTarget(_ index: Int32) -> Int32 {
-        let node = nodes[Int(index)]
+        var node = nodes[Int(index)]
         guard node.kind == .bind else { return index }
         if node.children.count == 1 { return modifierTarget(node.children[0]) }
         let stack = add(Node(kind: .vstack, children: node.children))
-        nodes[Int(index)].children = [stack]
+        node.children = [stack]
+        replaceNode(index, with: node)
         return stack
     }
 
@@ -1681,7 +1696,7 @@ struct Codegen {
         if module == 0 { inner.caller = scope }
         guard positionalIndex == positional.count else { throw error("too many arguments for \(comp.name)", positional[positionalIndex].loc ?? loc) }
         if let children { inner.componentSlots = try ComponentSlots(children, scope: scope, loc: loc, work: work) }
-        var out = try views(comp.body, inner)
+        var out = try componentViews(comp, inner)
         if let slots = inner.componentSlots, let name = slots.unused.sorted().first(where: { unrolling == 0 || !Codegen.declaresSlot($0, in: comp.body, work) }) {
             throw error("unknown slot \(name) for \(comp.name)", slots.bindings[name]?.loc ?? loc)
         }
@@ -1720,10 +1735,10 @@ struct Codegen {
             }
             if !added.isEmpty { lintTransparentModifiers(added, all: node.props, component: comp.name, kind: node.kind, scope: scope, loc: loc) }
             node.props = try Codegen.checkedProps(node.props, for: node.kind, at: loc)
-            nodes[Int(target)] = node
+            replaceNode(target, with: node)
             if let field, var routed = fieldNode {
                 routed.props = try Codegen.checkedProps(routed.props, for: routed.kind, at: loc)
-                nodes[Int(field.index)] = routed
+                replaceNode(field.index, with: routed)
             }
             if split < modifiers.count { out = [try masked(out[0], Array(modifiers[split...]), scope: scope)] }
         }
@@ -2994,25 +3009,12 @@ struct Codegen {
             guard lhs.code.count == rhs.code.count else { return false }
             for i in lhs.code.indices {
                 if case let .push(x) = lhs.code[i], case let .push(y) = rhs.code[i] {
-                    if !sameLiteral(x, y) { return false }
+                    if !LoomCompiler.identicalLiteral(x, y) { return false }
                 } else if lhs.code[i] != rhs.code[i] {
                     return false
                 }
             }
             return true
-        }
-
-        private static func sameLiteral(_ a: Value, _ b: Value) -> Bool {
-            switch (a, b) {
-            case let (.string(x), .string(y)):
-                return LoomCompiler.identicalSource(x, y)
-            case let (.list(x), .list(y)):
-                return x.elementsEqual(y, by: sameLiteral)
-            case let (.record(x), .record(y)):
-                return x.keys == y.keys && x.values.elementsEqual(y.values, by: sameLiteral)
-            default:
-                return a == b
-            }
         }
     }
 

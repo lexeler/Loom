@@ -52,6 +52,8 @@ mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
 mod monitors;
+#[cfg(target_os = "linux")]
+mod movies;
 #[cfg(target_os = "windows")]
 mod network;
 mod panes;
@@ -66,6 +68,8 @@ mod pinch;
 mod place;
 mod pointer;
 mod pointer_lock;
+#[cfg(target_os = "windows")]
+mod movie;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "windows")]
@@ -120,6 +124,8 @@ mod taskbar;
 mod text;
 #[cfg(target_os = "linux")]
 mod thumbnails;
+#[cfg(target_os = "windows")]
+mod time_zone;
 #[cfg(target_os = "windows")]
 mod toasts;
 #[cfg(target_os = "windows")]

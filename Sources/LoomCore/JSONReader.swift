@@ -11,6 +11,13 @@ struct LoomJSONReader {
         var nextSibling: Int?
     }
 
+    private static let powers: [Double] = [
+        1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000,
+        1_000_000_000, 10_000_000_000, 100_000_000_000, 1_000_000_000_000,
+        10_000_000_000_000, 100_000_000_000_000, 1_000_000_000_000_000,
+        10_000_000_000_000_000, 100_000_000_000_000_000, 1_000_000_000_000_000_000
+    ]
+
     private static let maxLayouts = 1024
     private static let maxLayoutWidth = 64
     private static let maxSiblings = 16
@@ -245,15 +252,45 @@ struct LoomJSONReader {
             }
         }
         guard whole > 0 else { throw Failure.invalid }
-        var fraction = 0
         if take(46) {
-            fraction = digits()
-            guard fraction > 0 else { throw Failure.invalid }
+            return try decimal(start: start, negative: negative, significandStart: significandStart, whole: whole, magnitude: magnitude)
         }
+        if byte != 101, byte != 69, whole <= 19 {
+            if negative, magnitude == UInt64(Int.max) + 1 { return .int(Int.min) }
+            if let integer = Int(exactly: magnitude) { return .int(negative ? -integer : integer) }
+        }
+        return try finishNumber(start: start, negative: negative, significandStart: significandStart, whole: whole, fraction: 0)
+    }
+
+    @inline(never)
+    private mutating func decimal(start: Int, negative: Bool, significandStart: Int, whole: Int, magnitude: UInt64) throws -> Value {
+        var mantissa = magnitude
+        var fraction = 0
+        while let byte, (48...57).contains(byte) {
+            if whole + fraction < 19 { mantissa = mantissa * 10 + UInt64(byte - 48) }
+            fraction += 1
+            next()
+        }
+        guard fraction > 0 else { throw Failure.invalid }
+        if byte != 101, byte != 69, whole + fraction <= 19, mantissa <= 1 << 53 {
+            let value = Double(mantissa) / Self.powers[fraction]
+            let scalar = negative ? -value : value
+            if strict { return .double(scalar) }
+            if scalar == 0 { return .int(0) }
+            if scalar.rounded(.towardZero) == scalar,
+               let integer = exactInteger(bytes[significandStart..<cursor], negative: negative, digits: whole + fraction, shift: -fraction) {
+                return .int(integer)
+            }
+            return .double(scalar)
+        }
+        return try finishNumber(start: start, negative: negative, significandStart: significandStart, whole: whole, fraction: fraction)
+    }
+
+    @inline(never)
+    private mutating func finishNumber(start: Int, negative: Bool, significandStart: Int, whole: Int, fraction: Int) throws -> Value {
         let significandEnd = cursor
         var exponent = 0
-        let hasExponent = take(101) || take(69)
-        if hasExponent {
+        if take(101) || take(69) {
             let negExponent = take(45)
             if !negExponent { _ = take(43) }
             let exponentStart = cursor
@@ -261,12 +298,7 @@ struct LoomJSONReader {
             exponent = Int(String(decoding: bytes[exponentStart..<cursor], as: UTF8.self)) ?? 100_000
             exponent = min(exponent, 100_000) * (negExponent ? -1 : 1)
         }
-        if fraction == 0, !hasExponent, whole <= 19 {
-            if negative, magnitude == UInt64(Int.max) + 1 { return .int(Int.min) }
-            if let integer = Int(exactly: magnitude) { return .int(negative ? -integer : integer) }
-        }
-        var index = start
-        guard let scalar = LoomNumberText.read(bytes, at: &index) else { throw Failure.invalid }
+        guard let scalar = Double(String(decoding: bytes[start..<cursor], as: UTF8.self)), scalar.isFinite else { throw Failure.invalid }
         if strict { return .double(scalar) }
         if scalar == 0 { return .int(0) }
         if scalar.rounded(.towardZero) == scalar,

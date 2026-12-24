@@ -12,6 +12,108 @@ public enum LoomText {
 
     static func lower(_ value: Value) -> Value {
         guard case let .string(text) = value else { return VM.string(value.text.lowercased()) }
+        if #available(macOS 26, *) {
+            #if compiler(>=6.3)
+            let input = text.utf8Span
+            let bytes = input.span
+            if input.isKnownASCII {
+                var first = -1
+                for i in bytes.indices {
+                    if bytes[i] &- 65 < 26 {
+                        first = i
+                        break
+                    }
+                }
+                if first < 0 { return same(value, text) }
+                guard bytes.count <= VM.stringLimit else { return .null }
+                var out = Array(text.utf8)
+                for i in first ..< out.count {
+                    let byte = out[i]
+                    if byte &- 65 < 26 { out[i] = byte | 0x20 }
+                }
+                return .string(String(decoding: out, as: UTF8.self))
+            }
+            #else
+            let bytes = text.utf8.span
+            #endif
+            var i = 0
+            var first = -1
+            let count = bytes.count
+            while i < count {
+                let lead = bytes[i]
+                if lead < 0x80 {
+                    if lead &- 65 < 26 {
+                        first = i
+                        break
+                    }
+                    i += 1
+                    continue
+                }
+                guard i + 1 < count else { return VM.string(text.lowercased()) }
+                let next = bytes[i + 1]
+                switch lead {
+                case 0xC2:
+                    guard next >= 0x80, next < 0xC0 else { return VM.string(text.lowercased()) }
+                    i += 2
+                case 0xC3:
+                    guard next >= 0x80, next < 0xC0 else { return VM.string(text.lowercased()) }
+                    if latinCapital(next) {
+                        first = i
+                        break
+                    }
+                    i += 2
+                case 0xD0:
+                    if next < 0xB0 {
+                        first = i
+                        break
+                    }
+                    i += 2
+                default:
+                    let width = unchangedWidth(lead, next)
+                    guard width > 0 else { return VM.string(text.lowercased()) }
+                    i += width
+                }
+                if first >= 0 { break }
+            }
+            if first < 0 { return same(value, text) }
+            guard count <= VM.stringLimit else { return .null }
+            var out = Array(text.utf8)
+            var j = first
+            while j < count {
+                let lead = out[j]
+                if lead < 0x80 {
+                    if lead &- 65 < 26 { out[j] = lead | 0x20 }
+                    j += 1
+                    continue
+                }
+                let next = j + 1 < count ? out[j + 1] : 0
+                switch lead {
+                case 0xD0:
+                    if next < 0x90 {
+                        out[j] = 0xD1
+                        out[j + 1] = next + 0x10
+                    } else if next < 0xA0 {
+                        out[j + 1] = next + 0x20
+                    } else if next < 0xB0 {
+                        out[j] = 0xD1
+                        out[j + 1] = next - 0x20
+                    }
+                    j += 2
+                case 0xC2:
+                    guard next >= 0x80, next < 0xC0 else { return VM.string(text.lowercased()) }
+                    j += 2
+                case 0xC3:
+                    guard next >= 0x80, next < 0xC0 else { return VM.string(text.lowercased()) }
+                    if latinCapital(next) { out[j + 1] = next + 0x20 }
+                    j += 2
+                default:
+                    let width = unchangedWidth(lead, next)
+                    guard width > 0 else { return VM.string(text.lowercased()) }
+                    j += width
+                }
+            }
+            return .string(String(decoding: out, as: UTF8.self))
+        }
         if keeps(text, from: 65) { return same(value, text) }
         if isASCII(text) {
             guard text.utf8.count <= VM.stringLimit else { return .null }
@@ -22,7 +124,6 @@ public enum LoomText {
             }
             return .string(String(decoding: bytes, as: UTF8.self))
         }
-        if #available(macOS 26, *), keepsLowerScripts(text) { return same(value, text) }
         guard let (lowered, changed) = lowerScriptsResult(text) else { return VM.string(text.lowercased()) }
         return changed ? VM.string(lowered) : same(value, text)
     }
@@ -435,19 +536,338 @@ public enum LoomText {
         let first = part[0]
         var i = start
         let last = text.count - length
+        if length == 1 {
+            let unrollEnd = last - 3
+            while i <= unrollEnd {
+                if text[i] == first { return i }
+                if text[i + 1] == first { return i + 1 }
+                if text[i + 2] == first { return i + 2 }
+                if text[i + 3] == first { return i + 3 }
+                i += 4
+            }
+            while i <= last {
+                if text[i] == first { return i }
+                i += 1
+            }
+            return nil
+        }
+        let lastOff = length - 1
+        let lastByte = part[lastOff]
         let spanCount = text.count - start
         var remaining = spanCount <= Int.max / 2 ? max(spanCount * 2, 256) : Int.max
         while i <= last {
-            if text[i] == first {
+            if text[i] == first, text[i + lastOff] == lastByte {
                 var k = 1
-                while k < length, text[i + k] == part[k] { k += 1 }
-                if k == length { return i }
+                while k < lastOff, text[i + k] == part[k] { k += 1 }
+                if k == lastOff { return i }
                 remaining -= k
                 if remaining < 0 { return i < last ? kmpSearch(text, part, from: i + 1) : nil }
             }
             i += 1
         }
         return nil
+    }
+
+    @available(macOS 26, *)
+    private static func findLowerASCII(_ text: Span<UInt8>, _ part: Span<UInt8>, knownASCII: Bool) -> Int? {
+        let length = part.count
+        guard length <= text.count else { return nil }
+        guard length > 0 else { return 0 }
+        let first = part[0]
+        let firstMask: UInt8 = first &- 97 < 26 ? 0x20 : 0x00
+        let last = text.count - length
+        var i = 0
+        if knownASCII {
+            if length == 1 {
+                let unrollEnd = last - 3
+                while i <= unrollEnd {
+                    if (text[i] | firstMask) == first { return i }
+                    if (text[i + 1] | firstMask) == first { return i + 1 }
+                    if (text[i + 2] | firstMask) == first { return i + 2 }
+                    if (text[i + 3] | firstMask) == first { return i + 3 }
+                    i += 4
+                }
+                while i <= last {
+                    if (text[i] | firstMask) == first { return i }
+                    i += 1
+                }
+                return nil
+            }
+            let lastOff = length - 1
+            let lastByte = part[lastOff]
+            let lastMask: UInt8 = lastByte &- 97 < 26 ? 0x20 : 0x00
+            while i <= last {
+                if (text[i] | firstMask) == first, (text[i + lastOff] | lastMask) == lastByte {
+                    var k = 1
+                    while k < lastOff {
+                        let p = part[k]
+                        let m: UInt8 = p &- 97 < 26 ? 0x20 : 0x00
+                        if (text[i + k] | m) != p { break }
+                        k += 1
+                    }
+                    if k == lastOff { return i }
+                }
+                i += 1
+            }
+            return nil
+        }
+        let total = text.count
+        if length == 1 {
+            while i <= last {
+                let b0 = text[i]
+                if b0 >= 0x80 {
+                    if b0 == 0xC4, i + 1 < total, text[i + 1] == 0xB0 { return -2 }
+                    if b0 == 0xE2, i + 1 < total, text[i + 1] == 0x84 { return -2 }
+                } else if (b0 | firstMask) == first {
+                    return i
+                }
+                i += 1
+            }
+            return nil
+        }
+        let lastOff = length - 1
+        let lastByte = part[lastOff]
+        let lastMask: UInt8 = lastByte &- 97 < 26 ? 0x20 : 0x00
+        while i <= last {
+            let b0 = text[i]
+            if b0 >= 0x80 {
+                if b0 == 0xC4, i + 1 < total, text[i + 1] == 0xB0 { return -2 }
+                if b0 == 0xE2, i + 1 < total, text[i + 1] == 0x84 { return -2 }
+                i += 1
+                continue
+            }
+            if (b0 | firstMask) == first, (text[i + lastOff] | lastMask) == lastByte {
+                var k = 1
+                while k < lastOff {
+                    let p = part[k]
+                    let m: UInt8 = p &- 97 < 26 ? 0x20 : 0x00
+                    if (text[i + k] | m) != p { break }
+                    k += 1
+                }
+                if k == lastOff { return i }
+            }
+            i += 1
+        }
+        while i < total {
+            let b0 = text[i]
+            if b0 == 0xC4, i + 1 < total, text[i + 1] == 0xB0 { return -2 }
+            if b0 == 0xE2, i + 1 < total, text[i + 1] == 0x84 { return -2 }
+            i += 1
+        }
+        return nil
+    }
+
+    @available(macOS 26, *)
+    private static func findLowerCyrillic(_ text: Span<UInt8>, _ part: Span<UInt8>) -> Int? {
+        let length = part.count
+        guard length <= text.count else { return nil }
+        guard length > 0 else { return 0 }
+        let last = text.count - length
+        let p0 = part[0]
+        let p1 = part[1]
+        var i = 0
+        while i <= last {
+            let h0 = text[i]
+            let match0: Bool
+            if p0 == 0xD0 {
+                match0 = h0 == 0xD0 && (text[i + 1] | 0x20) == p1
+            } else {
+                let h1 = text[i + 1]
+                match0 = (h0 == 0xD1 && h1 == p1) || (h0 == 0xD0 && h1 == p1 &+ 0x20)
+            }
+            if match0 {
+                var k = 2
+                var ok = true
+                while k < length {
+                    let q0 = part[k]
+                    let t0 = text[i + k]
+                    if q0 < 0x80 {
+                        if (q0 &- 97 < 26) ? ((t0 | 0x20) != q0) : (t0 != q0) {
+                            ok = false
+                            break
+                        }
+                        k += 1
+                    } else if q0 == 0xD0 {
+                        if t0 != 0xD0 || (text[i + k + 1] | 0x20) != part[k + 1] {
+                            ok = false
+                            break
+                        }
+                        k += 2
+                    } else {
+                        let q1 = part[k + 1]
+                        let t1 = text[i + k + 1]
+                        if !((t0 == 0xD1 && t1 == q1) || (t0 == 0xD0 && t1 == q1 &+ 0x20)) {
+                            ok = false
+                            break
+                        }
+                        k += 2
+                    }
+                }
+                if ok { return i }
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    @available(macOS 26, *)
+    private static func classifyLowerNeedle(_ bytes: Span<UInt8>) -> Int {
+        if bytes.count == 0 { return 0 }
+        var hasCyrillic = false
+        var hasKelvinLetter = false
+        var i = 0
+        let n = bytes.count
+        while i < n {
+            let lead = bytes[i]
+            if lead < 0x80 {
+                if lead &- 65 < 26 || lead == 10 || lead == 13 || lead == 59 || lead == 75 || lead == 96 { return -1 }
+                if lead == 107 { hasKelvinLetter = true }
+                i += 1
+                continue
+            }
+            guard i + 1 < n else { return -1 }
+            let next = bytes[i + 1]
+            if lead == 0xD0 {
+                guard next >= 0xB0, next <= 0xBF, next != 0xB9 else { return -1 }
+                hasCyrillic = true
+                i += 2
+            } else if lead == 0xD1 {
+                guard next >= 0x80, next <= 0x8F else { return -1 }
+                hasCyrillic = true
+                i += 2
+            } else {
+                return -1
+            }
+        }
+        if !hasCyrillic { return 1 }
+        return bytes[0] >= 0x80 && !hasKelvinLetter ? 2 : -1
+    }
+
+    static func containsLower(_ text: String, _ part: String) -> Bool {
+        if part.isEmpty { return true }
+        if #available(macOS 26, *) {
+            #if compiler(>=6.3)
+            let query = part.utf8Span
+            let input = text.utf8Span
+            let needle = query.span
+            let bytes = input.span
+            let knownASCII = input.isKnownASCII
+            #else
+            let needle = part.utf8.span
+            let bytes = text.utf8.span
+            let knownASCII = false
+            #endif
+            let kind = classifyLowerNeedle(needle)
+            if kind == 1 {
+                if knownASCII {
+                    return findLowerASCII(bytes, needle, knownASCII: true) != nil
+                }
+                if let at = findLowerASCII(bytes, needle, knownASCII: false) {
+                    if at == -2 {
+                        guard case let .string(lowered) = lower(.string(text)) else { return false }
+                        return contains(lowered, part)
+                    }
+                    if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
+                } else {
+                    return false
+                }
+            } else if kind == 2 {
+                if knownASCII { return false }
+                if let at = findLowerCyrillic(bytes, needle) {
+                    if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
+                } else {
+                    return false
+                }
+            }
+        }
+        guard case let .string(lowered) = lower(.string(text)) else { return false }
+        return contains(lowered, part)
+    }
+
+    static func indexOfLower(_ text: String, _ part: String) -> Int {
+        if part.isEmpty { return 0 }
+        if #available(macOS 26, *) {
+            #if compiler(>=6.3)
+            let query = part.utf8Span
+            let input = text.utf8Span
+            let needle = query.span
+            let bytes = input.span
+            let knownASCII = input.isKnownASCII
+            #else
+            let needle = part.utf8.span
+            let bytes = text.utf8.span
+            let knownASCII = false
+            #endif
+            let kind = classifyLowerNeedle(needle)
+            if kind == 1 {
+                if knownASCII, isPlain(bytes) {
+                    return findLowerASCII(bytes, needle, knownASCII: true) ?? -1
+                }
+                if let at = findLowerASCII(bytes, needle, knownASCII: knownASCII) {
+                    if at >= 0, isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) {
+                        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: at)
+                        if wholeMatch(in: text, at: idx, length: needle.count) {
+                            return text.distance(from: text.startIndex, to: idx)
+                        }
+                    }
+                } else {
+                    return -1
+                }
+            } else if kind == 2 {
+                if knownASCII { return -1 }
+                if let at = findLowerCyrillic(bytes, needle) {
+                    if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) {
+                        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: at)
+                        if wholeMatch(in: text, at: idx, length: needle.count) {
+                            return text.distance(from: text.startIndex, to: idx)
+                        }
+                    }
+                } else {
+                    return -1
+                }
+            }
+        }
+        guard case let .string(lowered) = lower(.string(text)) else { return -1 }
+        return VM.characterIndex(of: part, in: lowered, from: 0)
+    }
+
+    @available(macOS 26, *)
+    private static func simpleUTF8Bounds(_ bytes: Span<UInt8>, from: Int, to: Int?) -> (start: Int, end: Int)? {
+        let total = bytes.count
+        let targetEnd = to.map { Swift.max(from, $0) }
+        var i = 0
+        var charIndex = 0
+        var startByte = -1
+        var endByte = -1
+        if from == 0 { startByte = 0 }
+        if let targetEnd, targetEnd == 0 { endByte = 0 }
+        while i < total {
+            let b = bytes[i]
+            let step: Int
+            if b < 0x80 {
+                if b == 13 { return nil }
+                step = 1
+            } else if b == 0xC2 || b == 0xC3 || b == 0xD0 || b == 0xD1, i + 1 < total {
+                let next = bytes[i + 1]
+                if next < 0x80 || next >= 0xC0 { return nil }
+                step = 2
+            } else if b == 0xE2, i + 2 < total, bytes[i + 1] == 0x80 {
+                let b2 = bytes[i + 2]
+                if b2 < 0x90 || b2 > 0xA7 { return nil }
+                step = 3
+            } else {
+                return nil
+            }
+            if endByte >= 0 {
+                return (startByte, endByte)
+            }
+            i += step
+            charIndex += 1
+            if startByte < 0, charIndex == from { startByte = i }
+            if let targetEnd, endByte < 0, charIndex == targetEnd { endByte = i }
+        }
+        if startByte < 0 { return (total, total) }
+        return (startByte, endByte >= 0 ? endByte : total)
     }
 
     static func substring(_ text: String, from: Int, to: Int?) -> String {
@@ -463,7 +883,41 @@ public enum LoomText {
                 }
             }
         }
-        if isPlain(text) {
+        if #available(macOS 26, *) {
+            #if compiler(>=6.3)
+            let utf8Span = text.utf8Span
+            let span = utf8Span.span
+            if utf8Span.isKnownASCII {
+                let count = span.count
+                guard from < count else { return "" }
+                let stop = to.map { Swift.min(count, Swift.max(from, $0)) } ?? count
+                if stop == from { return "" }
+                var hasCR = false
+                let checkEnd = Swift.min(count, stop + 1)
+                for i in 0 ..< checkEnd {
+                    if span[i] == 13 {
+                        hasCR = true
+                        break
+                    }
+                }
+                if !hasCR {
+                    if from == 0, stop == count { return text }
+                    let start = bytes.index(bytes.startIndex, offsetBy: from)
+                    let end = bytes.index(start, offsetBy: stop - from)
+                    return String(text[start..<end])
+                }
+            }
+            #else
+            let span = text.utf8.span
+            #endif
+            if let bounds = simpleUTF8Bounds(span, from: from, to: to) {
+                if bounds.start >= bounds.end { return "" }
+                if bounds.start == 0, bounds.end == span.count { return text }
+                let start = bytes.index(bytes.startIndex, offsetBy: bounds.start)
+                let end = bytes.index(start, offsetBy: bounds.end - bounds.start)
+                return String(text[start..<end])
+            }
+        } else if isPlain(text) {
             let count = bytes.count
             guard from < count else { return "" }
             let stop = to.map { Swift.min(count, Swift.max(from, $0)) } ?? count

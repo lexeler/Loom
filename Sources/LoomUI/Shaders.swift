@@ -1311,6 +1311,7 @@ final class LoomShaderState {
                 return
             }
             framesInFlight += 1
+            LoomShaderTicker.shared.wake()
             let layer = metal
             let counts = shown == 0
             LoomShaderState.renderQueue.async { [weak self] in

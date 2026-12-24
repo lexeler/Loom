@@ -35,6 +35,9 @@ extension Desktop {
 
 public enum LoomDesktopProgram {
     public static func run() -> Never {
+        #if os(Windows)
+        SystemTimeZone.use()
+        #endif
         do {
             let options = try Options(Array(CommandLine.arguments.dropFirst()))
             Log.verbose = options.verbose

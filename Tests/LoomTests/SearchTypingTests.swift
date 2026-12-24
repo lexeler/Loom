@@ -292,4 +292,55 @@ final class SearchTypingTests: XCTestCase {
         XCTAssertEqual(Array(LoomText.lower(.string("ÀÉÎ")).text.utf8), Array("àéî".utf8))
         XCTAssertNil(LoomText.lowerScripts("İstanbul"))
     }
+
+    func testFusedLowerContainsAndIndexOfMatchLowercasedReference() {
+        let texts = [
+            "",
+            "a",
+            "Station Hall",
+            "the meeting near STATION",
+            "already lowercase text",
+            "ПРИВЕТ мир",
+            "Привет, Станислав! Ёлка и йод",
+            "Chloé Dubois — Café",
+            "Cafe\u{301} Station",
+            "s\u{301}tation",
+            "İstanbul bridge",
+            "Kelvin \u{212A} scale",
+            "Привет \u{212A}",
+            "👍🏽 Station Привет",
+            "line1\r\nStation",
+            "abracadabra",
+        ]
+        let needles = [
+            "",
+            "s",
+            "st",
+            "station",
+            "STATION",
+            "a",
+            "meet",
+            "п",
+            "при",
+            "привет",
+            "привет k",
+            "ёлка",
+            "йод",
+            "i",
+            "k",
+            "café",
+            "bra",
+            "xyz",
+        ]
+        for text in texts {
+            let lowered = LoomText.lower(.string(text)).text
+            XCTAssertEqual(lowered, text.lowercased(), text)
+            for needle in needles {
+                let refContains = LoomText.contains(lowered, needle)
+                let refIndex = VM.characterIndex(of: needle, in: lowered, from: 0)
+                XCTAssertEqual(LoomText.containsLower(text, needle), refContains, "containsLower(\(text), \(needle))")
+                XCTAssertEqual(LoomText.indexOfLower(text, needle), refIndex, "indexOfLower(\(text), \(needle))")
+            }
+        }
+    }
 }

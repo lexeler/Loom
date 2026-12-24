@@ -105,6 +105,27 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(red.allSatisfy { picture.pixels[$0 + 2] > 200 && picture.pixels[$0] < 40 })
     }
 
+    func testAViewDrawsTheSecretTextOfItsHostAndKeepsItForItsNextDocument() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 40)), source = "HStack { Text(\"\").secretText(\"phrase.0\").id(\"word\") }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let stage = try DesktopStage(window, title: "Secret")
+        func width() throws -> CGFloat {
+            view.updateIfPending()
+            stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+            return try XCTUnwrap(view.element(id: "word")).frame.width
+        }
+        let empty = try width()
+        view.setSecretText("abandon", for: "phrase.0")
+        let shown = try width()
+        XCTAssertGreaterThan(shown, empty)
+        XCTAssertEqual(try XCTUnwrap(view.element(id: "word")).style.text, "")
+        view.update(context: view.context, document: try LoomCompiler.compile(source.replacingOccurrences(of: "HStack", with: "VStack")))
+        XCTAssertEqual(try width(), shown)
+        view.setSecretText(nil, for: "phrase.0")
+        XCTAssertEqual(try width(), empty)
+    }
+
     func testAnElementHasItsOwnPicture() throws {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 40)), source = "HStack(spacing: 0) { Rect().fill(\"#0000ff\").frame(width: 20, height: 40) VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 5) Rect().fill(\"#00ff00\").frame(width: 10, height: 5) }.id(\"part\") }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
@@ -460,7 +481,9 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(stage.takesKey("tab", modifiers: 1))
         XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
         XCTAssertFalse(stage.takesKey("q", modifiers: 2))
-        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -"])
+        XCTAssertTrue(stage.takesKey("w", modifiers: 2 | 16))
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 2 | 16))
+        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -", "w 8 w", "tab 2 -"], "Ctrl is Command off the Mac, except in Ctrl+Tab")
     }
 
     func testAClickOpensAPageThatSlidesInAndTheBarGoesBack() throws {
@@ -521,6 +544,168 @@ final class DesktopStageTests: XCTestCase {
         stage = try DesktopStage(window, title: "Loom")
         stage.show()
         settle()
+    }
+
+    private final class Zoom: LoomHostView {
+        var takes = true, forwards = false, heard: [String] = []
+        override func magnify(with event: LoomInputEvent) {
+            heard.append(DesktopStageTests.text(event))
+            if forwards { nextResponder?.magnify(with: event) } else if !takes { super.magnify(with: event) }
+        }
+    }
+
+    private static func text(_ event: LoomInputEvent) -> String {
+        "\(event.eventPhase.rawValue) \(event.magnification) at \(Int(event.locationInWindow.x)),\(Int(event.locationInWindow.y))"
+    }
+
+    private func pinch(from start: CGPoint, to end: CGPoint, _ last: Screen.Pinch = .ended) {
+        stage.screen.pinch(start, by: 0, .began)
+        stage.screen.pinch(end, by: 0.5, .changed)
+        stage.screen.pinch(end, by: 0, last)
+    }
+
+    private func pinched() throws -> (outer: LoomView, inner: LoomView) {
+        func view(_ name: String, _ frame: CGRect) throws -> LoomView {
+            let source = #"VStack(spacing: 0) { Rect().frame(width: 200, height: 100).onMagnify { emit("\#(name)", magnification, ended, x, y, cancelled) }; Rect().frame(width: 200, height: 100) }"#
+            return LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: frame, trust: .app)
+        }
+        let outer = try view("outer", CGRect(x: 0, y: 0, width: 200, height: 200)), inner = try view("inner", CGRect(x: 0, y: 50, width: 200, height: 200))
+        try show(outer)
+        outer.addSubview(inner)
+        draw()
+        return (outer, inner)
+    }
+
+    func testAPinchReachesTheElementThenTheHostAndThenTheViewAround() throws {
+        let (outer, inner) = try pinched()
+        var heard: [String] = [], takes = true
+        for view in [outer, inner] { view.onEmit = { name, arguments in heard.append(([name] + arguments.map(\.text)).joined(separator: " ")) } }
+        inner.onHostMagnify = { heard.append("inner host " + Self.text($0)); return takes }
+        outer.onHostMagnify = { heard.append("outer host " + Self.text($0)); return true }
+        pinch(from: CGPoint(x: 20, y: 60), to: CGPoint(x: 30, y: 180))
+        XCTAssertEqual(heard, ["inner 0 false 20 10 false", "inner 0.5 false 30 130 false", "inner 0 true 30 130 false"])
+        heard = []
+        pinch(from: CGPoint(x: 20, y: 160), to: CGPoint(x: 30, y: 60), .cancelled)
+        XCTAssertEqual(heard, ["inner host 1 0.0 at 20,160", "inner host 4 0.5 at 30,60", "inner host 16 0.0 at 30,60"])
+        (heard, takes) = ([], false)
+        pinch(from: CGPoint(x: 20, y: 160), to: CGPoint(x: 30, y: 170))
+        XCTAssertEqual(heard, ["1 0.0 at 20,160", "4 0.5 at 30,170", "8 0.0 at 30,170"].flatMap { ["inner host " + $0, "outer host " + $0] })
+        heard = []
+        inner.frame.origin.y = -60
+        draw()
+        pinch(from: CGPoint(x: 20, y: 70), to: CGPoint(x: 20, y: 80))
+        XCTAssertEqual(heard, ["inner host 1 0.0 at 20,70", "outer 0 false 20 70 false", "inner host 4 0.5 at 20,80", "outer 0.5 false 20 80 false", "inner host 8 0.0 at 20,80", "outer 0 true 20 80 false"])
+        stage.screen.pinch(CGPoint(x: 20, y: 70), by: 0.5, .changed)
+        XCTAssertEqual(heard.count, 6)
+    }
+
+    func testAPinchOfARemovedViewIsCancelledOnceForItAndTheViewAround() throws {
+        for (chosen, between) in [(false, false), (true, false), (false, true)] { try cancelByRemoving(chosen: chosen, between: between) }
+    }
+
+    private func cancelByRemoving(chosen: Bool, between: Bool) throws {
+        let (outer, inner) = try pinched(), holder = LoomHostView(frame: outer.bounds)
+        if between {
+            inner.removeFromSuperview()
+            outer.addSubview(holder)
+            holder.addSubview(inner)
+            draw()
+        }
+        if chosen { inner.nextResponder = outer }
+        var heard: [String] = []
+        inner.onHostMagnify = { heard.append("inner " + Self.text($0)); return false }
+        outer.onHostMagnify = { heard.append("outer " + Self.text($0)); return true }
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        XCTAssertEqual(heard.map { $0.prefix(7) }, ["inner 1", "outer 1"])
+        heard = []
+        (between ? holder : inner).removeFromSuperview()
+        draw()
+        XCTAssertEqual(heard.map { $0.prefix(8) }, ["inner 16", "outer 16"], "chosen \(chosen), between \(between)")
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0.5, .changed)
+        XCTAssertEqual(heard.count, 2)
+    }
+
+    func testARemovedViewThatTookThePinchIsTheOnlyOneToHearItsEnd() throws {
+        let (outer, inner) = try pinched()
+        var heard: [String] = []
+        inner.onHostMagnify = { heard.append("inner " + Self.text($0)); return true }
+        outer.onHostMagnify = { heard.append("outer " + Self.text($0)); return true }
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0.5, .changed)
+        XCTAssertEqual(heard.map { $0.prefix(7) }, ["inner 1", "inner 4"])
+        heard = []
+        inner.removeFromSuperview()
+        draw()
+        XCTAssertEqual(heard.map { $0.prefix(8) }, ["inner 16"])
+    }
+
+    func testARemovedHostViewThatTookThePinchKeepsItToItself() throws {
+        let (outer, inner) = try pinched(), zoom = Zoom(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        inner.addSubview(zoom)
+        draw()
+        var heard: [String] = []
+        for view in [outer, inner] { view.onHostMagnify = { heard.append(Self.text($0)); return true } }
+        for last in [Screen.Pinch.ended, .cancelled] {
+            inner.addSubview(zoom)
+            draw()
+            stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+            zoom.removeFromSuperview()
+            stage.screen.pinch(CGPoint(x: 20, y: 170), by: 0.5, .changed)
+            stage.screen.pinch(CGPoint(x: 20, y: 170), by: 0, last)
+        }
+        XCTAssertEqual(zoom.heard, ["1 0.0 at 20,160", "4 0.5 at 20,170", "8 0.0 at 20,170", "1 0.0 at 20,160", "4 0.5 at 20,170", "16 0.0 at 20,170"])
+        XCTAssertEqual(heard, [])
+    }
+
+    func testAHostViewAroundThatTookThePinchHearsItsEndWhenTheViewInsideIsRemoved() throws {
+        let (outer, inner) = try pinched(), zoom = Zoom(frame: outer.bounds)
+        inner.removeFromSuperview()
+        outer.addSubview(zoom)
+        zoom.addSubview(inner)
+        draw()
+        var heard: [String] = []
+        outer.onHostMagnify = { heard.append(Self.text($0)); return true }
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        inner.removeFromSuperview()
+        draw()
+        XCTAssertEqual(zoom.heard.map { $0.prefix(2) }, ["1 ", "16"])
+        XCTAssertEqual(heard, [])
+    }
+
+    func testAPinchAHostViewForwardsByItselfStillEndsForTheViewAround() throws {
+        let (_, inner) = try pinched(), zoom = Zoom(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        inner.addSubview(zoom)
+        draw()
+        zoom.forwards = true
+        var heard: [String] = []
+        inner.onHostMagnify = { heard.append(Self.text($0)); return true }
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        zoom.removeFromSuperview()
+        stage.screen.pinch(CGPoint(x: 20, y: 170), by: 0, .ended)
+        XCTAssertEqual(heard, ["1 0.0 at 20,160", "8 0.0 at 20,170"])
+    }
+
+    func testAPinchStartsAtTheHostViewUnderIt() throws {
+        let (_, inner) = try pinched(), zoom = Zoom(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        inner.addSubview(zoom)
+        draw()
+        var heard: [String] = []
+        inner.onHostMagnify = { heard.append(Self.text($0)); return true }
+        let phases = ["1 0.0 at 20,160", "4 0.5 at 20,170", "8 0.0 at 20,170"]
+        pinch(from: CGPoint(x: 20, y: 160), to: CGPoint(x: 20, y: 170))
+        XCTAssertEqual(zoom.heard, phases)
+        XCTAssertEqual(heard, [])
+        zoom.takes = false
+        pinch(from: CGPoint(x: 20, y: 160), to: CGPoint(x: 20, y: 170))
+        XCTAssertEqual(zoom.heard, phases + phases)
+        XCTAssertEqual(heard, phases)
+        (zoom.heard, heard) = ([], [])
+        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        zoom.removeFromSuperview()
+        stage.screen.pinch(CGPoint(x: 20, y: 170), by: 0.5, .changed)
+        stage.screen.pinch(CGPoint(x: 20, y: 170), by: 0, .ended)
+        XCTAssertEqual(zoom.heard, phases)
+        XCTAssertEqual(heard, phases)
     }
 
     func testAHostedViewHearsWhenTheUserScrollsAndGlides() throws {

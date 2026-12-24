@@ -31,12 +31,12 @@ extension Screen {
 
     var focusRing: KeyboardFocus.Ring? {
         guard let e = focused else { return nil }
-        let frame = window(e).bounds(CGRect(origin: .zero, size: e.frame.size))
+        let frame = stableWindow(e).bounds(CGRect(origin: .zero, size: e.frame.size))
         var ring = frame.insetBy(dx: -3, dy: -3), parent = e.parent
         let radius = max(4, min(Double(e.style.cornerRadius) + 3, Double(ring.height) / 2))
         while let x = parent {
             if x.kind.isScroll {
-                let port = window(x).bounds(CGRect(origin: .zero, size: x.frame.size))
+                let port = stableWindow(x).bounds(CGRect(origin: .zero, size: x.frame.size))
                 guard port.intersects(frame) else { return nil }
                 ring = ring.intersection(port.insetBy(dx: -3, dy: -3))
             }

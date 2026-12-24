@@ -40,6 +40,7 @@ extension Desktop {
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #else
+        WindowsPlatform.makeCameraLayer = { CameraLayer() }
         WindowsPlatform.install()
         running = WindowsPlatform.run
         loom_host_attend { WindowsPlatform.drain() }

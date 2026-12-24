@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 import XCTest
 
@@ -35,4 +34,3 @@ final class ScenePictureTests: XCTestCase {
         XCTAssertEqual(try shot(scene("\"#ffffff\", texture: \"lost\"")), try shot("Rect().fill(\"#336699\")"))
     }
 }
-#endif

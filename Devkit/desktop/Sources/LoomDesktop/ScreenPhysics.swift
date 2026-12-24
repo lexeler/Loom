@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import CLoomHost
 import Foundation
 import Loom2D
@@ -13,7 +13,11 @@ struct BodySyncStamp: Equatable {
 }
 
 extension Screen: LoomPhysicsHost {
+    #if os(macOS)
+    var effectBudget: LoomEffectBudget? { nil }
+    #else
     var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }
+    #endif
     var pixelsPerPoint: CGFloat { scale }
     var usesPortableEffects: Bool { true }
     var physicsTheme: LoomTheme { painter.palette.loomTheme }

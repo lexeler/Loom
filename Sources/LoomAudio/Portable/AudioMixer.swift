@@ -182,6 +182,7 @@ struct LoomAudioRamp {
     }
 
     var framesLeft: Int { left }
+    var isSilent: Bool { left == 0 && current == 0 }
     var isFinite: Bool { current.isFinite && target.isFinite && step.isFinite }
 
     mutating func skip(_ frames: Int) {
@@ -258,7 +259,8 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
         block.clear(count)
         var used = false
         for player in players where player.isAudible && (player.kind == .music) == music {
-            if player.mix(into: &block, count, voice: &voice, gains: music ? SIMD2(1, 1) : gains(for: player)) { used = true }
+            if player.mix(into: &block, count, voice: &voice, gains: music ? SIMD2(1, 1) : gains(for: player),
+                          bearing: player.isBinaural ? bearing(for: player) : nil) { used = true }
         }
         return used
     }
@@ -271,8 +273,19 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
         let right = simd_cross(listener.forward, listener.up)
         let length = simd_length(right)
         let side = length > 1e-6 ? simd_dot(offset, right) / (distance * length) : 0
+        return Self.equalPower(side) / falloff(distance)
+    }
+
+    private func falloff(_ distance: Float) -> Float {
         let reach = min(max(distance, 1), max(1, maximumDistance))
-        return Self.equalPower(side) / (1 + rolloff * (reach - 1))
+        return 1 + rolloff * (reach - 1)
+    }
+
+    private func bearing(for player: LoomAudioMixerPlayer) -> LoomAudioBearing {
+        var bearing = LoomAudioBearing(to: player.placed - listener.position, from: listener)
+        let gain = Self.equalPower(0).x / falloff(bearing.distance)
+        bearing.gain = gain.isFinite ? gain : 0
+        return bearing
     }
 
     static func balance(_ pan: Float) -> SIMD2<Float> { SIMD2(min(1, 1 - pan), min(1, 1 + pan)) }
@@ -294,6 +307,10 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
     private var left = LoomAudioRamp(0)
     private var right = LoomAudioRamp(0)
     private var fresh = true
+    fileprivate private(set) var isBinaural = false
+    private var head: LoomAudioBinaural?
+    private var presence = LoomAudioRamp(0)
+    private var headTurns = false
     fileprivate private(set) var panned: Float = 0
     fileprivate private(set) var placed = SIMD3<Float>.zero
 
@@ -322,9 +339,20 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
         set { graph.locked { placed = newValue } }
     }
 
-    var usesHRTF = false
+    var usesHRTF: Bool {
+        get { graph.locked { isBinaural } }
+        set {
+            guard kind == .spatial, newValue != usesHRTF else { return }
+            var made = newValue ? LoomAudioBinaural() : nil
+            graph.locked {
+                isBinaural = newValue
+                if head == nil { swap(&head, &made) }
+            }
+        }
+    }
+
     var isPlaying: Bool { graph.locked { playing } }
-    var bufferBytes: Int { graph.locked { reader?.bufferBytes ?? 0 } }
+    var bufferBytes: Int { graph.locked { (reader?.bufferBytes ?? 0) + (head == nil ? 0 : LoomAudioBinaural.bytes) } }
 
     func load(_ clip: LoomAudioClip, loop: Bool, from offset: Double) {
         let made = LoomAudioReader(clip, loop: loop, from: offset, mono: kind == .spatial)
@@ -349,11 +377,13 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
 
     fileprivate var isAudible: Bool { playing && reader != nil }
 
-    fileprivate func mix(into block: inout LoomAudioBlock, _ count: Int, voice: inout LoomAudioBlock, gains: SIMD2<Float>) -> Bool {
+    fileprivate func mix(into block: inout LoomAudioBlock, _ count: Int, voice: inout LoomAudioBlock, gains: SIMD2<Float>,
+                         bearing: LoomAudioBearing?) -> Bool {
         guard playing, var reader = self.reader else { return false }
         self.reader = nil
         defer { self.reader = reader }
-        let target = gains * level
+        if bearing != nil || headTurns { turnHead(bearing) }
+        let target = bearing != nil ? .zero : gains * level
         if fresh {
             left.jump(to: target.x)
             right.jump(to: target.y)
@@ -364,8 +394,36 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
         }
         let step = Double(kind == .spatial ? speed : 1)
         let read = reader.read(count, rate: step, into: &voice)
-        block.add(voice, read, left: &left, right: &right)
-        return read > 0
+        guard headTurns else {
+            block.add(voice, read, left: &left, right: &right)
+            return read > 0
+        }
+        if !(left.isSilent && right.isSilent) { block.add(voice, read, left: &left, right: &right) }
+        return hear(voice.left, read, count, into: &block) || read > 0
+    }
+
+    private func turnHead(_ bearing: LoomAudioBearing?) {
+        if let bearing, fresh || !headTurns {
+            head?.reset(to: bearing, midway: !fresh)
+            presence.jump(to: 0)
+            headTurns = true
+        } else if let bearing {
+            head?.glide(to: bearing)
+        }
+        let target = (bearing?.gain ?? 0) * level
+        if fresh { presence.jump(to: target) } else { presence.move(to: target) }
+    }
+
+    private func hear(_ voice: [Float], _ read: Int, _ count: Int, into block: inout LoomAudioBlock) -> Bool {
+        guard var head else { return false }
+        self.head = nil
+        defer {
+            self.head = head
+            headTurns = isBinaural || !presence.isSilent
+        }
+        guard read > 0 || head.isRinging else { return false }
+        head.mix(voice, read, count, gain: &presence, into: &block)
+        return true
     }
 }
 
