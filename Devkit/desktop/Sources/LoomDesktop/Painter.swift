@@ -282,9 +282,9 @@ final class Painter {
         isGuarded = sequence(first: e, next: \.parent).contains { $0.style.preventsCapture }
         defer { isGuarded = false }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        if isStretched, canvas.turned(visible, { draw(e, look(e), $0, $1, raised: true) }) { return }
+        if isStretched || !canvas.t.isPlain, canvas.turned(visible, over: e.frame, { draw(e, look(e), $0, $1, raised: true) }) { return }
         rewind(seen, scrolled)
-        draw(e, look(e), canvas, visible, raised: true)
+        draw(e, look(e), canvas.upright(over: e.frame), visible, raised: true)
     }
 
     func betweenFrames(embed inner: ((String, Element, Canvas, CGRect, Radii) -> Bool)?, _ draw: () -> Void) {
@@ -443,8 +443,13 @@ final class Painter {
     }
 
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        guard bodies != nil else { return drawViewed(e, canvas, visible) }
         let canvas = viewed(e, canvas)
         chains(in: e, canvas)
+        drawViewed(e, canvas, visible)
+    }
+
+    private func drawViewed(_ e: Element, _ canvas: Canvas, _ visible: Area) {
         defer { confetti?(e, canvas) }
         if isCalm, !usesBlend, showsPlainly(e) {
             for child in e.children {
@@ -538,7 +543,10 @@ final class Painter {
         if look.holdsBody, isUnseen(e) { return }
         if let flights, flights.holdsBack(e) { return }
         if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
-        let canvas = shaken(e, canvas)
+        if shakes.isEmpty { drawStill(e, look, canvas, visible, raised: raised) } else { drawStill(e, look, shaken(e, canvas), visible, raised: raised) }
+    }
+
+    private func drawStill(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool) {
         var c = canvas
         if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
             let frame = e.frame, leaf = !e.hasChildren
@@ -583,7 +591,7 @@ final class Painter {
         if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
             let own = turned ?? pose(e, shown?.turn, frame)
             c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
-            if shown?.turn.matrix != nil || look.hasMatrix, own.inverse == nil { return }
+            if shown?.turn.matrix != nil || look.hasMatrix || !own.isPlain, own.inverse == nil { return }
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
@@ -641,8 +649,9 @@ final class Painter {
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
         if !c.t.isEven, look.blend == nil || !c.t.isStraight {
-            if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
+            if c.turned(visible, over: bounds, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
             rewind(seen, scrolled)
+            c = c.upright(over: bounds)
         }
         let fadesView = c.alpha < canvas.alpha * 0.999
         if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
@@ -952,6 +961,7 @@ final class Painter {
         var canvas = canvas
         canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
+        canvas = canvas.upright(over: slot)
         func body(_ canvas: Canvas) {
             if reorder.hasPlate { canvas.fill(slot, palette.ink(Self.background(of: reorder.container)?.color ?? .token("background"), "background")) }
             hidesDividers = true

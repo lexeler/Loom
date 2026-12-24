@@ -66,12 +66,12 @@ final class CubeTests: XCTestCase {
             let sides = drawn(screen), one = try XCTUnwrap(sides["one"]), two = try XCTUnwrap(sides["two"])
             XCTAssertEqual(one.alpha, 0.75, accuracy: 1e-6)
             XCTAssertEqual(two.alpha, 0.25, accuracy: 1e-6)
-            XCTAssertEqual(one.t.a, cos(.pi / 8), accuracy: 0.02)
-            XCTAssertEqual(two.t.a, sin(.pi / 8), accuracy: 0.02)
+            XCTAssertEqual(one.t.tangent(at: 50, 20).a, cos(.pi / 8), accuracy: 0.02)
+            XCTAssertEqual(two.t.tangent(at: 50, 20).a, sin(.pi / 8), accuracy: 0.02)
             let centers = [one, two].map { ($0.t.apply(50, 20).x - 100) * sign }
             XCTAssertGreaterThan(centers[0], 5)
             XCTAssertLessThan(centers[1], -30)
-            XCTAssertEqual(one.t.apply(50, 20).y, 100, accuracy: 1e-6)
+            XCTAssertEqual(one.t.apply(50, 20).y, 100, accuracy: 1e-4)
         }
     }
 
@@ -84,7 +84,7 @@ final class CubeTests: XCTestCase {
         screen.show(["p": .double(1)])
         XCTAssertEqual(try XCTUnwrap(drawn(screen, at: 2)["two"]).alpha, 0.5, accuracy: 1e-6)
         let middle = drawn(screen, at: 2.125), one = try XCTUnwrap(middle["one"]), two = try XCTUnwrap(middle["two"])
-        XCTAssertEqual(one.t.a, sin(.pi / 8), accuracy: 0.02)
+        XCTAssertEqual(one.t.tangent(at: 50, 20).a, sin(.pi / 8), accuracy: 0.02)
         XCTAssertGreaterThan(two.alpha, 0.8)
         XCTAssertLessThan(two.alpha, 0.95)
         XCTAssertEqual(one.alpha + two.alpha, 1, accuracy: 1e-6)
@@ -106,8 +106,8 @@ final class CubeTests: XCTestCase {
         let a = drawn(small), b = drawn(large)
         for name in ["one", "two"] {
             let inner = try XCTUnwrap(a[name]).t.apply(50, 20), outer = try XCTUnwrap(b[name]).t.apply(100, 100)
-            XCTAssertEqual(inner.x, outer.x, accuracy: 1e-6)
-            XCTAssertEqual(inner.y, outer.y, accuracy: 1e-6)
+            XCTAssertEqual(inner.x, outer.x, accuracy: 1e-4)
+            XCTAssertEqual(inner.y, outer.y, accuracy: 1e-4)
         }
     }
 

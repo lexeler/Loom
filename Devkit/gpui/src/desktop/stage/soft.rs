@@ -1,3 +1,4 @@
+mod depth;
 mod flat;
 mod lens;
 mod stretch;
@@ -11,7 +12,7 @@ use crate::desktop::{
     shade::{Content, Kind, Shade},
     shader,
     text::{self, Mark, finite},
-    turn::{MAX_CLIPS, Turned},
+    turn::{MAX_CLIPS, Place, Turned},
     window::loom_host_redraw,
 };
 use gpui::{BgraImage, Bounds, Corners, DevicePixels, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
@@ -125,6 +126,7 @@ pub(super) struct Layers {
     fill_pixels: usize,
     flat_pixels: usize,
     turns: [bool; 2],
+    depth: Option<[f32; 3]>,
     scratch_key: Vec<u32>,
 }
 
@@ -174,6 +176,7 @@ impl Layers {
         self.turns = [false, self.turns[0]];
         self.drawn.clear();
         self.clips.clear();
+        self.depth = None;
     }
 
     pub(super) fn record(&mut self, holds: bool, item: usize, style: PathStyleKey, steps: &[Step], dash: &[Pixels]) {
@@ -485,9 +488,9 @@ impl Group {
                     place(bounds, key);
                 }
                 Part::Turned(turned) => {
-                    let (address, t) = (Rc::as_ptr(&turned.picture) as usize as u64, turned.place);
+                    let (address, t) = (Rc::as_ptr(&turned.picture) as usize as u64, turned.place.post_translate(-left, -top));
                     key.extend([7, address as u32, (address >> 32) as u32]);
-                    key.extend([t.sx, t.kx, t.ky, t.sy, t.tx - left, t.ty - top].map(f32::to_bits));
+                    t.sign(key);
                     key.extend([turned.opacity.to_bits(), turned.clips.len() as u32]);
                     for (clip, radii) in &turned.clips {
                         place(clip, key);
@@ -593,9 +596,7 @@ impl Group {
                 }
                 Part::Turned(turned) => {
                     let (EffectContents::Pixels(pixels), [width, height]) = (&turned.picture.contents, turned.picture.texture.size) else { return None };
-                    let shader = Pattern::new(PixmapRef::from_bytes(pixels, width, height)?, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, turned.place);
-                    let paint = Paint { shader, anti_alias: true, ..Paint::default() };
-                    let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place)?;
+                    let picture = PixmapRef::from_bytes(pixels, width, height)?;
                     let mut rounds: Option<Mask> = None;
                     for (clip, radii) in &turned.clips {
                         let mut path = PathBuilder::new();
@@ -609,7 +610,15 @@ impl Group {
                             rounds.insert(Mask::new(size[0], size[1])?).fill_path(&path, FillRule::Winding, true, view);
                         }
                     }
-                    map.fill_path(&path, &paint, FillRule::Winding, view, rounds.as_ref().or(mask));
+                    let mask = rounds.as_ref().or(mask);
+                    if !turned.place.is_flat() {
+                        depth::project(&mut map, picture, turned.place.post_translate(-left, -top).post_scale(sx, sy), turned.opacity, mask);
+                        continue;
+                    }
+                    let shader = Pattern::new(picture, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, turned.place.flat);
+                    let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+                    let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place.flat)?;
+                    map.fill_path(&path, &paint, FillRule::Winding, view, mask);
                 }
                 Part::Glyph { origin, params, color } => {
                     let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
@@ -1218,10 +1227,9 @@ fn boundless() -> Bounds<Pixels> {
     rect(-BOUNDLESS, -BOUNDLESS, 2. * BOUNDLESS, 2. * BOUNDLESS)
 }
 
-fn seen(t: Transform, clip: &Bounds<Pixels>) -> Option<Bounds<Pixels>> {
-    let ([l, t, r, b], back) = (edges(clip), t.invert()?);
-    let area = Rect::from_ltrb(l, t, r, b)?.transform(back)?;
-    Some(rect(area.x(), area.y(), area.width(), area.height()))
+fn seen(t: Place, clip: &Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    let [l, t, r, b] = t.invert()?.area(edges(clip))?;
+    Some(rect(l, t, r - l, b - t))
 }
 
 fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color: Hsla) -> Option<media::Draw> {
@@ -1306,9 +1314,9 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
     })
 }
 
-fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
+fn turn_layer(s: &mut super::Stage, start: usize, t: Place, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.draws_exactly(t, &s.conics, &s.layers) {
+    if t.is_flat() && group.draws_exactly(t.flat, &s.conics, &s.layers) {
         return false;
     }
     if !loom_glass_supported() {
@@ -1350,7 +1358,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat:
     };
     s.layers.put_scratch_key(key);
     s.frame.items.truncate(start);
-    let place = t.pre_translate(left, top).pre_scale(1. / scale, 1. / scale);
+    let place = t.pre_translate(left, top).pre_scale(1. / scale);
     let turned = Turned { place, picture, clips, opacity };
     s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
     true
@@ -1369,14 +1377,20 @@ pub fn loom_turn_clip(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 }
 
 #[ffi_export]
+pub fn loom_turn_depth(u: f32, v: f32, w: f32) {
+    stage(|s| s.layers.depth = Some([u, v, w]));
+}
+
+#[ffi_export]
 pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: f32) -> bool {
     stage(|s| {
+        let depth = s.layers.depth.take();
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return false;
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return false };
         s.clips = outer;
-        let t = Transform::from_row(a, b, c, d, tx, ty);
+        let t = Place { flat: Transform::from_row(a, b, c, d, tx, ty), depth: depth.unwrap_or(Place::FLAT) };
         let clips = std::mem::take(&mut s.layers.clips);
         let done = start >= s.frame.items.len() || t.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS && turn_layer(s, start, t, clips, opacity);
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
@@ -2310,7 +2324,7 @@ mod tests {
         assert!(loom_turn_end(-1., 0., 0., 1., 200., 0., 1.));
         let outer = turned().pop().unwrap();
         assert_eq!(turned().len(), 1);
-        let [left, top] = [outer.place.tx, outer.place.ty];
+        let [left, top] = [outer.place.flat.tx, outer.place.flat.ty];
         let pixel = |x: f32, y: f32| texel(&outer, (left - x) as u32, (y - top) as u32);
         assert_eq!((pixel(20., 20.), pixel(120., 120.), pixel(60., 60.)), ([255, 0, 0, 255], [200, 0, 0, 255], [0; 4]));
         reset();

@@ -10,10 +10,8 @@ extension LoomTransform3D {
 
     func turned(by spin: LoomRotation3D) -> LoomTransform3D { spin.isZero ? self : concatenating(spin.transform) }
 
-    func flat(_ spin: LoomRotation3D, size: CGSize, anchor: CGPoint) -> Affine {
+    func flat(_ spin: LoomRotation3D, size: CGSize) -> Affine {
         let t = turned(by: spin)
-        guard t.m14 != 0 || t.m24 != 0, size.width > 0, size.height > 0 else { return Affine(flat: t.flattened(around: .zero)) }
-        let x = Double(size.width * anchor.x), y = Double(size.height * anchor.y)
-        return Affine.translation(x, y).then(PointerTilts.flat(t, size: size, anchor: anchor, turns: true)).then(.translation(-x, -y))
+        return Affine(leaning: t, over: size) ?? Affine(flat: t.flattened(around: .zero))
     }
 }

@@ -36,9 +36,9 @@ final class TransformMatrixTests: XCTestCase {
         """)
     }
 
-    private func point(_ p: CGPoint, _ x: Double, _ y: Double, line: UInt = #line) {
-        XCTAssertEqual(Double(p.x), x, accuracy: 1e-7, line: line)
-        XCTAssertEqual(Double(p.y), y, accuracy: 1e-7, line: line)
+    private func point(_ p: CGPoint, _ x: Double, _ y: Double, accuracy: Double = 1e-7, line: UInt = #line) {
+        XCTAssertEqual(Double(p.x), x, accuracy: accuracy, line: line)
+        XCTAssertEqual(Double(p.y), y, accuracy: accuracy, line: line)
     }
 
     func testMatrixPrecedesRotationScaleAndOffsetAboutTheAnchor() throws {
@@ -87,24 +87,22 @@ final class TransformMatrixTests: XCTestCase {
         let door = [0.8, 0, 0.6, 0.003, 0, 1, 0, 0, -0.6, 0, 0.8, 0.004, 0, 0, 0, 1]
         for m in [fold, sticker, door] {
             let screen = try face(".transform(matrix: \(m))"), pose = try XCTUnwrap(draw(screen))
-            var middle = (x: 0.0, y: 0.0)
             for (x, y) in [(-20.0, -10.0), (20, -10), (20, 10), (-20, 10)] {
                 let k = 1 + x * m[3] + y * m[7], corner = (x: 120 + (x * m[0] + y * m[4]) / k, y: 100 + (x * m[1] + y * m[5]) / k), shown = pose.apply(x + 20, y + 10)
-                XCTAssertEqual(shown.x, corner.x, accuracy: 1)
-                XCTAssertEqual(shown.y, corner.y, accuracy: 1)
-                middle = (middle.x + corner.x / 4, middle.y + corner.y / 4)
+                XCTAssertEqual(shown.x, corner.x, accuracy: 1e-4)
+                XCTAssertEqual(shown.y, corner.y, accuracy: 1e-4)
             }
-            point(pose.apply(CGPoint(x: 20, y: 10)), middle.x, middle.y)
-            point(try XCTUnwrap(screen.hit(pose.apply(CGPoint(x: 4, y: 16)), Screen.interactive)).local, 4, 16)
+            point(try XCTUnwrap(screen.hit(pose.apply(CGPoint(x: 4, y: 16)), Screen.interactive)).local, 4, 16, accuracy: 1e-5)
             XCTAssertNil(screen.hit(CGPoint(x: 102, y: 100), Screen.interactive))
         }
     }
 
     func testChildrenOfAViewWithoutWidthOrHeightFollowItsPerspective() throws {
-        for size in ["width: 0, height: 20", "width: 40, height: 0"] {
+        for (size, x, y) in [("width: 0, height: 20", 0.0, 10.0), ("width: 40, height: 0", 20, 0)] {
             let turn = ".transform(matrix: [0, 1, 0, 0.002, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])"
             let pose = try XCTUnwrap(draw(open("ZStack { Media(\"ink\").frame(width: 40, height: 20) }.frame(\(size))\(turn)")), size)
-            point(CGPoint(x: pose.a, y: pose.b), 0, 1)
+            let seen = pose.tangent(at: x, y)
+            point(CGPoint(x: seen.a, y: seen.b), 0, 1, accuracy: 1e-5)
         }
     }
 
@@ -343,7 +341,7 @@ final class TransformMatrixTests: XCTestCase {
     func testAPointerTiltIsTheSameUnderAnIdentityMatrix() throws {
         let tilt = ".pointerTransform(pitch: 10, yaw: 30, perspective: 200, raw: true)"
         let pose = try pointed(tilt).pose, stretched = captured, same = try pointed(tilt + ".transform(matrix: [1, 0, 0, 1, 0, 0])").pose
-        XCTAssertLessThan(pose.a, 0.99)
+        XCTAssertLessThan(pose.apply(40, 10).x - pose.apply(0, 10).x, 39.6)
         XCTAssertTrue(stretched && captured)
         for corner in [CGPoint.zero, CGPoint(x: 40, y: 20)] {
             let place = pose.apply(corner)

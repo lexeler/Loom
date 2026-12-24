@@ -3,14 +3,17 @@ use gpui::{
     BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectImage, EffectShader, EffectStep, EffectTarget, Pixels, Window, px,
 };
 use std::rc::Rc;
-use tiny_skia::Transform;
+
+mod place;
+
+pub use place::Place;
 
 pub const MAX_CLIPS: usize = 4;
 
 const SHADER: EffectShader = EffectShader { label: "turn", source: include_str!("turn.wgsl"), half_source: None };
 
 pub struct Turned {
-    pub place: Transform,
+    pub place: Place,
     pub picture: Rc<EffectImage>,
     pub clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     pub opacity: f32,
@@ -23,37 +26,31 @@ impl PartialEq for Turned {
 }
 
 impl Turned {
-    pub fn corners(&self) -> [[f32; 2]; 4] {
-        let [w, h] = self.picture.texture.size.map(|side| side as f32);
-        let t = self.place;
-        [[0., 0.], [w, 0.], [w, h], [0., h]].map(|[x, y]| [t.sx * x + t.kx * y + t.tx, t.ky * x + t.sy * y + t.ty])
-    }
-
     pub fn bounds(&self) -> Bounds<Pixels> {
-        let corners = self.corners();
-        let span = |axis: usize| corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), p| (low.min(p[axis]), high.max(p[axis])));
-        let ((left, right), (top, bottom)) = (span(0), span(1));
-        rect(left, top, right - left, bottom - top)
+        let [w, h] = self.picture.texture.size.map(|side| side as f32);
+        self.place.area([0., 0., w, h]).map_or(Bounds::default(), |[left, top, right, bottom]| rect(left, top, right - left, bottom - top))
     }
 
     pub fn paint(&self, window: &mut Window) {
         let scale = window.scale_factor();
         let [w, h] = self.picture.texture.size.map(|side| side as f32);
-        let Some(back) = self.place.post_scale(scale, scale).invert().map(|t| t.post_scale(1. / w, 1. / h)) else { return };
+        let Some(back) = self.place.post_scale(scale, scale).invert().map(|t| Place { flat: t.flat.post_scale(1. / w, 1. / h), ..t }) else { return };
         let Some(area) = area(self.bounds().dilate(px(1. / scale)), scale) else { return };
-        let mut params = vec![back.sx, back.kx, back.tx, self.clips.len() as f32, back.ky, back.sy, back.ty, self.opacity];
+        let Place { flat, depth: [u, v, rest] } = back;
+        let mut params = vec![flat.sx, flat.kx, flat.tx, self.clips.len() as f32, flat.ky, flat.sy, flat.ty, self.opacity];
         for (clip, radii) in &self.clips {
             params.extend([clip.left(), clip.top(), clip.right(), clip.bottom()].map(|edge| f32::from(edge) * scale));
             params.extend(radii.map(|radius| radius * scale));
         }
         params.resize(8 + 8 * MAX_CLIPS, 0.);
+        params.extend([u, v, rest, 0.]);
         window.paint_backdrop_effect(Rc::new(BackdropEffect {
             bounds: area,
             textures: Vec::new(),
             steps: vec![EffectStep::Draw {
                 shader: SHADER,
                 vertex: "turn_vert",
-                fragment: "turn_frag",
+                fragment: if back.is_flat() { "turn_frag" } else { "turn_deep_frag" },
                 bindings: vec![EffectBinding::Uniform(params.into()), EffectBinding::Image(Rc::clone(&self.picture)), EffectBinding::LinearSampler],
                 target: EffectTarget::Frame,
                 blend: EffectBlend::SourceOver,
@@ -68,8 +65,10 @@ impl Turned {
 mod tests {
     use super::super::{
         blend::capture::{near, quad, shot},
-        stage::{loom_clip_pop, loom_clip_push, soft::{loom_turn_begin, loom_turn_clip, loom_turn_end}},
+        stage::{loom_clip_pop, loom_clip_push, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end}},
+        turn::Place,
     };
+    use tiny_skia::Transform;
 
     fn corner(turn: fn() -> bool) {
         quad(0., 0., 60., 0xffffffff);
@@ -137,5 +136,102 @@ mod tests {
         near(&slanted, 18., 15., 0xff0000, 1).unwrap();
         let mixed = slanted.pixels().filter(|p| p[0] == 255 && (20..235).contains(&p[1])).count();
         assert!(mixed > 20, "{mixed}");
+    }
+
+    const DOOR: Place = Place { flat: Transform { sx: 0.9, ky: -0.1, kx: 0.05, sy: 0.9, tx: 4., ty: 8. }, depth: [0.006, 0.002, 1.] };
+
+    fn lean(place: Place) -> bool {
+        let (t, [u, v, w]) = (place.flat, place.depth);
+        loom_turn_depth(u, v, w);
+        loom_turn_end(t.sx, t.ky, t.kx, t.sy, t.tx, t.ty, 1.)
+    }
+
+    fn halves() {
+        assert!(loom_turn_begin());
+        loom_clip_push(0., 0., 60., 60.);
+        quad(0., 0., 60., 0xff0000ff);
+        quad(30., 0., 30., 0x0000ffff);
+        quad(30., 30., 30., 0x0000ffff);
+        loom_clip_pop();
+    }
+
+    fn follows(name: &str, picture: &image::RgbaImage, place: Place) {
+        let back = place.invert().unwrap();
+        let mut seen = [0; 3];
+        for y in 0..60 {
+            for x in 0..60 {
+                let [u, v] = back.point([x as f32 + 0.5, y as f32 + 0.5]).unwrap_or([-100.; 2]);
+                let edge = [u, u - 30., u - 60., v, v - 60.].into_iter().fold(f32::MAX, |least, side| least.min(side.abs()));
+                if edge < 2. * back.steps([x as f32 + 0.5, y as f32 + 0.5], [u, v]).into_iter().fold(1., f32::max) {
+                    continue;
+                }
+                let is_inside = (0. ..60.).contains(&u) && (0. ..60.).contains(&v);
+                let kind = if !is_inside { 0 } else if u < 30. { 1 } else { 2 };
+                seen[kind] += 1;
+                near(picture, x as f32, y as f32, [0xffffff, 0xff0000, 0x0000ff][kind], 2).unwrap_or_else(|error| panic!("{name}: {error}"));
+            }
+        }
+        assert!(seen.iter().all(|count| *count > 100), "{name} {seen:?}");
+    }
+
+    #[test]
+    fn a_leaning_picture_is_a_trapezoid_alone_and_inside_another() {
+        let alone = shot("door", 60., || {
+            quad(0., 0., 60., 0xffffffff);
+            halves();
+            assert!(lean(DOOR));
+        });
+        follows("alone", &alone, DOOR);
+        let nested = shot("doors", 60., || {
+            quad(0., 0., 60., 0xffffffff);
+            assert!(loom_turn_begin());
+            halves();
+            assert!(lean(DOOR));
+            assert!(loom_turn_end(0., 1., -1., 0., 60., 0., 1.));
+        });
+        let quarter = Place { flat: DOOR.flat.post_concat(Transform::from_row(0., 1., -1., 0., 0., 0.)), ..DOOR }.post_translate(60., 0.);
+        follows("nested", &nested, quarter);
+        let mixed = alone.pixels().filter(|p| p[0] == 255 && (20..235).contains(&p[1])).count();
+        assert!(mixed > 20, "{mixed}");
+    }
+
+    #[test]
+    fn a_leaning_picture_is_cut_by_the_clip_around_it() {
+        let cut = shot("cut", 60., || {
+            quad(0., 0., 60., 0xffffffff);
+            halves();
+            loom_turn_clip(0., 0., 60., 60., 0., 0., 0., 30.);
+            loom_turn_clip(0., 0., 60., 30., 0., 0., 0., 0.);
+            assert!(lean(DOOR));
+        });
+        near(&cut, 12., 20., 0xff0000, 2).unwrap();
+        near(&cut, 12., 34., 0xffffff, 2).unwrap();
+    }
+
+    fn stripes<const NESTED: bool>() {
+        quad(0., 0., 60., 0xffffffff);
+        assert!(!NESTED || loom_turn_begin());
+        assert!(loom_turn_begin());
+        loom_clip_push(0., 0., 240., 60.);
+        for i in 0..4 {
+            quad(60. * i as f32, 0., 60., 0xffffffff);
+        }
+        for i in 0..120 {
+            loom_clip_push(2. * i as f32, 0., 1., 60.);
+            quad(2. * i as f32, 0., 60., 0x000000ff);
+            loom_clip_pop();
+        }
+        loom_clip_pop();
+        assert!(lean(Place { flat: Transform::from_row(0.25, 0., 0., 1., 0., 0.), depth: [0., 0.0001, 1.] }));
+        assert!(!NESTED || loom_turn_end(0., 1., -1., 0., 60., 0., 1.));
+    }
+
+    #[test]
+    fn a_shrinking_picture_mixes_all_its_pixels() {
+        let (alone, nested) = (shot("stripes", 60., stripes::<false>), shot("inner-stripes", 60., stripes::<true>));
+        for at in 5..50 {
+            near(&alone, 20., at as f32, 0x808080, 12).unwrap();
+            near(&nested, at as f32, 20., 0x808080, 12).unwrap();
+        }
     }
 }

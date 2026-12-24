@@ -104,9 +104,10 @@ struct Turn: Blended {
         let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
         var pose = Affine.translation(-w, -h)
         if let matrix {
-            pose = pose.then(matrix.flat(spin, size: CGSize(width: width, height: height), anchor: anchor))
+            pose = pose.then(matrix.flat(spin, size: CGSize(width: width, height: height)))
         } else if !spin.isZero {
-            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y)))))
+            let turned = spin.transform, middle = CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))
+            pose = pose.then(Affine(leaning: turned, over: CGSize(width: width, height: height)) ?? Affine(flat: turned.flattened(around: middle)))
         }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }

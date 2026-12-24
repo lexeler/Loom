@@ -5,7 +5,7 @@ import LoomCore
 extension Affine {
     var isUniform: Bool {
         let across = hypot(a, b), down = hypot(c, d)
-        return across > 0 && abs(across - down) <= across * 1e-4 && abs(a * c + b * d) <= across * down * 1e-4
+        return isPlain && across > 0 && abs(across - down) <= across * 1e-4 && abs(a * c + b * d) <= across * down * 1e-4
     }
 
     fileprivate var matrix: LoomMatrix { LoomMatrix(a: Float(a), b: Float(b), c: Float(c), d: Float(d), tx: Float(tx), ty: Float(ty)) }
