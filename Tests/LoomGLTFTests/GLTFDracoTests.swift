@@ -66,33 +66,77 @@ final class GLTFDracoTests: XCTestCase {
         return try JSONSerialization.data(withJSONObject: root)
     }
 
-    func testReadsTheSameMeshesAsTheReferenceDecoder() throws {
-        for sample in samples {
-            let mesh = try sample.decode()
-            var bytes: [UInt8] = []
-            func append(_ value: UInt32) { for shift in [0, 8, 16, 24] as [UInt32] { bytes.append(UInt8(truncatingIfNeeded: value >> shift)) } }
-            mesh.indices.forEach { append(UInt32(bitPattern: $0)) }
-            for attribute in mesh.attributes {
-                for entry in attribute.entries {
-                    for index in Int(entry) * attribute.components..<(Int(entry) + 1) * attribute.components {
-                        switch attribute.values {
-                        case let .floats(values): append(values[index].bitPattern)
-                        case let .integers(values): append(UInt32(bitPattern: values[index]))
-                        }
+    private func checksum(_ mesh: GLTFDraco) -> UInt32 {
+        var bytes: [UInt8] = []
+        func append(_ value: UInt32) { for shift in [0, 8, 16, 24] as [UInt32] { bytes.append(UInt8(truncatingIfNeeded: value >> shift)) } }
+        mesh.indices.forEach { append(UInt32(bitPattern: $0)) }
+        for attribute in mesh.attributes {
+            for entry in attribute.entries {
+                for index in Int(entry) * attribute.components..<(Int(entry) + 1) * attribute.components {
+                    switch attribute.values {
+                    case let .floats(values): append(values[index].bitPattern)
+                    case let .integers(values): append(UInt32(bitPattern: values[index]))
                     }
                 }
             }
-            XCTAssertEqual(LoomInflater.crc32(bytes[...]), sample.checksum, sample.name)
         }
+        return LoomInflater.crc32(bytes[...])
     }
 
-    private let extremes = Sample(name: "extremes", faces: 1, points: 3, checksum: 0, draco: "RFJBQ08CAgEBAAAAAwEAAQAAAQf/AQUB/wAAAgAFAwAAAwkCAAEBAv4ABP///////////////4ku1l+MLgcYXHSWjd9tdTc0K7YoE8EY2AUBAAEGCBICBAQBAAAAgAEFnP///2QAAAAAAAAAAAAAAAAAgD8I")
+    func testReadsTheSameMeshesAsTheReferenceDecoder() throws {
+        for sample in samples { XCTAssertEqual(checksum(try sample.decode()), sample.checksum, sample.name) }
+    }
+
+    func testLargeNumbersKeepTheirSign() throws {
+        let numbers: [UInt8] = [255, 255, 255, 255, 0, 0, 0, 128, 7, 0, 0, 0]
+        func decode(type: UInt8, as component: GLTFComponent) throws -> Data {
+            let bytes: [UInt8] = Array("DRACO".utf8) + [2, 2, 1, 0, 0, 0, 1, 3, 1, 0, 1, 2, 1, 1, 4, type, 1, 0, 0, 0] + numbers
+            let accessor = GLTFAccessor(view: nil, offset: 0, component: component, normalized: false, count: 3, element: .scalar, sparse: nil)
+            return try GLTFDraco(bytes, faces: 1, points: 3, maxValues: 16).data(of: 0, as: accessor)
+        }
+        XCTAssertEqual(try decode(type: 6, as: .uint), Data(numbers))
+        XCTAssertThrowsError(try decode(type: 5, as: .uint))
+        XCTAssertEqual(LoomWireBytes.floats(try decode(type: 6, as: .float), in: 0..<12), [4_294_967_295, 2_147_483_648, 7])
+        XCTAssertEqual(LoomWireBytes.floats(try decode(type: 5, as: .float), in: 0..<12), [-1, -2_147_483_648, 7])
+    }
+
+    func testWholeNumbersFillTheTypeOfTheAccessorOrAreRefused() throws {
+        let types: [(component: GLTFComponent, range: ClosedRange<Int>)] = [
+            (.byte, -128...127), (.ubyte, 0...255), (.short, -32_768...32_767), (.ushort, 0...65_535), (.uint, 0...4_294_967_295),
+        ]
+        var written = 0, refused = 0
+        for sample in samples {
+            for attribute in try sample.decode().attributes {
+                guard case let .integers(stored) = attribute.values else { continue }
+                let components = attribute.components, element = try XCTUnwrap([GLTFElement.scalar, .vec2, .vec3, .vec4].first { $0.components == components })
+                let values = attribute.entries.flatMap { entry in
+                    stored[Int(entry) * components..<(Int(entry) + 1) * components].map { attribute.isUnsigned ? Int(UInt32(bitPattern: $0)) : Int($0) }
+                }
+                for (component, range) in types {
+                    let accessor = GLTFAccessor(view: nil, offset: 0, component: component, normalized: false, count: sample.points, element: element, sparse: nil)
+                    if values.allSatisfy(range.contains) {
+                        let bytes = values.flatMap { value in (0..<component.size).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+                        XCTAssertEqual(try sample.decode().data(of: attribute.id, as: accessor), Data(bytes), "\(sample.name) \(component)")
+                        written += 1
+                    } else {
+                        XCTAssertThrowsError(try sample.decode().data(of: attribute.id, as: accessor), "\(sample.name) \(component)")
+                        refused += 1
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(written, 0)
+        XCTAssertGreaterThan(refused, 0)
+    }
+
+    private let extremes = Sample(name: "extremes", faces: 1, points: 3, checksum: 0x04B94FFE, draco: "RFJBQ08CAgEBAAAAAwEAAQAAAQf/AQUB/wAAAgAFAwAAAwkCAAEBAv4ABP///////////////4ku1l+MLgcYXHSWjd9tdTc0K7YoE8EY2AUBAAEGCBICBAQBAAAAgAEFnP///2QAAAAAAAAAAAAAAAAAgD8I")
 
     func testExtremePositionsWrapAroundLikeTheReferenceDecoder() throws {
         let mesh = try extremes.decode()
         guard case let .floats(values)? = mesh.attributes.first(where: { $0.components == 2 })?.values else { return XCTFail("no texture coordinates") }
         XCTAssertEqual(values.count, 6)
         XCTAssertTrue(values.contains(-0.38431376))
+        XCTAssertEqual(checksum(mesh), extremes.checksum)
     }
 
     func testACompressedModelGivesThePayloadOfThePlainOne() throws {

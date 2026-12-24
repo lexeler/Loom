@@ -25,7 +25,7 @@ struct GLTFDracoTraversal {
         degrees = Array(repeating: 0, count: table.first.count)
     }
 
-    private func isSeen(_ corner: Int) -> Bool { corner < 0 || seenFaces[corner / 3] }
+    private func isSeen(_ corner: Int) -> Bool { corner < 0 || seenFaces[Int(UInt32(truncatingIfNeeded: corner) / 3)] }
 
     @discardableResult
     private mutating func visit(_ corner: Int) -> Bool {

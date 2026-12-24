@@ -117,6 +117,7 @@ struct GLTFDracoPositions {
     let surface: GLTFDracoSurface
     let values: [Int32]
 
+    @inline(__always)
     func at(_ corner: Int) -> (Int, Int, Int) {
         let start = surface.entry(corner) * 3
         return (Int(values[start]), Int(values[start + 1]), Int(values[start + 2]))
@@ -128,10 +129,15 @@ struct GLTFDracoPredictor {
     let components: Int
 
     func parallelogram(_ values: inout [Int32], _ wrap: GLTFDracoWrap) {
-        var predicted = Array(repeating: Int32(0), count: components)
-        for entry in 0..<surface.sequence.corners.count {
-            if !add(entry, Int(surface.sequence.corners[entry]), values, &predicted) { copyPrevious(entry, values, &predicted) }
-            apply(entry, wrap, &values, &predicted)
+        for (entry, corner) in surface.sequence.corners.enumerated() {
+            let start = entry * components
+            if let (far, next, previous) = parents(entry, Int(corner)) {
+                for index in 0..<components {
+                    values[start + index] = wrap.value(values[next + index] &+ values[previous + index] &- values[far + index], values[start + index])
+                }
+            } else {
+                for index in start..<start + components { values[index] = wrap.value(entry > 0 ? values[index - components] : 0, values[index]) }
+            }
         }
     }
 
@@ -142,12 +148,13 @@ struct GLTFDracoPredictor {
             creases.append((count, count > 0 ? try GLTFDracoFlags(&reader) : nil))
         }
         let wrap = try GLTFDracoWrap(&reader)
-        var predicted = Array(repeating: Int32(0), count: components)
+        var predicted = Array(repeating: Int32(0), count: components), found: [(far: Int, next: Int, previous: Int)] = []
         for entry in 0..<surface.sequence.corners.count {
             let start = Int(surface.sequence.corners[entry])
-            var found: [Int] = [], corner = start, turnsLeft = true
+            var corner = start, turnsLeft = true
+            found.removeAll(keepingCapacity: true)
             while corner >= 0, found.count < 4 {
-                if reaches(entry, corner) { found.append(corner) }
+                if let parents = parents(entry, corner) { found.append(parents) }
                 corner = turnsLeft ? surface.table.left(corner) : surface.table.right(corner)
                 if corner == start { break }
                 if corner < 0, turnsLeft {
@@ -156,18 +163,20 @@ struct GLTFDracoPredictor {
                 }
             }
             var used: Int32 = 0
-            for corner in found {
+            for (far, next, previous) in found {
                 let context = found.count - 1
                 guard creases[context].left > 0, let isCrease = creases[context].flags?.next() else { throw GLTFDraco.damaged }
                 creases[context].left -= 1
-                if !isCrease, add(entry, corner, values, &predicted) { used += 1 }
+                guard !isCrease else { continue }
+                used += 1
+                for index in 0..<components { predicted[index] = predicted[index] &+ values[next + index] &+ values[previous + index] &- values[far + index] }
             }
-            if used == 0 {
-                copyPrevious(entry, values, &predicted)
-            } else if used > 1 {
-                for index in 0..<components { predicted[index] /= used }
+            for index in 0..<components {
+                let slot = entry * components + index
+                let value = used > 1 ? predicted[index] / used : used == 1 ? predicted[index] : entry > 0 ? values[slot - components] : 0
+                values[slot] = wrap.value(value, values[slot])
+                predicted[index] = 0
             }
-            apply(entry, wrap, &values, &predicted)
         }
     }
 
@@ -181,35 +190,37 @@ struct GLTFDracoPredictor {
             orientations.append(last)
         }
         let wrap = try GLTFDracoWrap(&reader)
-        var predicted: [Int32] = [0, 0]
         for entry in 0..<surface.sequence.corners.count {
             let corner = Int(surface.sequence.corners[entry])
             let nextCorner = GLTFDracoCorners.next(corner), previousCorner = GLTFDracoCorners.previous(corner)
             let next = surface.entry(nextCorner), previous = surface.entry(previousCorner)
+            var predicted: (Int32, Int32) = (0, 0)
             if next < entry, previous < entry {
                 let n = (u: Int(values[next * 2]), v: Int(values[next * 2 + 1])), p = (u: Int(values[previous * 2]), v: Int(values[previous * 2 + 1]))
                 if n != p, let turn = Self.projection(positions.at(corner), positions.at(nextCorner), positions.at(previousCorner)) {
                     guard let orientation = orientations.popLast() else { throw GLTFDraco.damaged }
                     let u = p.u - n.u, v = p.v - n.v, height = orientation ? turn.height : 0 &- turn.height
-                    predicted[0] = Int32(truncatingIfNeeded: (n.u &* turn.length &+ u &* turn.along &+ v &* height) / turn.length)
-                    predicted[1] = Int32(truncatingIfNeeded: (n.v &* turn.length &+ v &* turn.along &- u &* height) / turn.length)
+                    predicted.0 = Int32(truncatingIfNeeded: (n.u &* turn.length &+ u &* turn.along &+ v &* height) / turn.length)
+                    predicted.1 = Int32(truncatingIfNeeded: (n.v &* turn.length &+ v &* turn.along &- u &* height) / turn.length)
                 } else {
-                    predicted = [Int32(n.u), Int32(n.v)]
+                    predicted = (Int32(n.u), Int32(n.v))
                 }
             } else if next < entry {
-                predicted = [values[next * 2], values[next * 2 + 1]]
-            } else {
-                copyPrevious(entry, values, &predicted)
+                predicted = (values[next * 2], values[next * 2 + 1])
+            } else if entry > 0 {
+                predicted = (values[entry * 2 - 2], values[entry * 2 - 1])
             }
-            apply(entry, wrap, &values, &predicted)
+            values[entry * 2] = wrap.value(predicted.0, values[entry * 2])
+            values[entry * 2 + 1] = wrap.value(predicted.1, values[entry * 2 + 1])
         }
     }
 
     func normals(_ values: inout [Int32], _ reader: inout GLTFDracoReader, positions: GLTFDracoPositions) throws {
         let octahedron = try GLTFDracoOctahedron(&reader)
         var flips = try GLTFDracoFlags(&reader)
+        let areas = areas(positions)
         for entry in 0..<surface.sequence.corners.count {
-            var normal = area(around: Int(surface.sequence.corners[entry]), positions)
+            var normal = (areas[entry * 3], areas[entry * 3 + 1], areas[entry * 3 + 2])
             let sum = Int(truncatingIfNeeded: normal.0.magnitude &+ normal.1.magnitude &+ normal.2.magnitude)
             if sum > 1 << 29 {
                 let part = sum >> 29
@@ -223,34 +234,12 @@ struct GLTFDracoPredictor {
         }
     }
 
-    private func reaches(_ entry: Int, _ corner: Int) -> Bool {
+    @inline(__always)
+    private func parents(_ entry: Int, _ corner: Int) -> (far: Int, next: Int, previous: Int)? {
         let opposite = surface.table.opposite(corner)
-        return opposite >= 0 && surface.entry(opposite) < entry && surface.entry(GLTFDracoCorners.next(opposite)) < entry
-            && surface.entry(GLTFDracoCorners.previous(opposite)) < entry
-    }
-
-    private func add(_ entry: Int, _ corner: Int, _ values: [Int32], _ predicted: inout [Int32]) -> Bool {
-        guard reaches(entry, corner) else { return false }
-        let opposite = surface.table.opposite(corner)
-        let far = surface.entry(opposite) * components
-        let next = surface.entry(GLTFDracoCorners.next(opposite)) * components
-        let previous = surface.entry(GLTFDracoCorners.previous(opposite)) * components
-        for index in 0..<components {
-            predicted[index] = predicted[index] &+ values[next + index] &+ values[previous + index] &- values[far + index]
-        }
-        return true
-    }
-
-    private func copyPrevious(_ entry: Int, _ values: [Int32], _ predicted: inout [Int32]) {
-        guard entry > 0 else { return }
-        for index in 0..<components { predicted[index] = values[(entry - 1) * components + index] }
-    }
-
-    private func apply(_ entry: Int, _ wrap: GLTFDracoWrap, _ values: inout [Int32], _ predicted: inout [Int32]) {
-        for index in 0..<components {
-            values[entry * components + index] = wrap.value(predicted[index], values[entry * components + index])
-            predicted[index] = 0
-        }
+        guard opposite >= 0 else { return nil }
+        let far = surface.entry(opposite), next = surface.entry(GLTFDracoCorners.next(opposite)), previous = surface.entry(GLTFDracoCorners.previous(opposite))
+        return far < entry && next < entry && previous < entry ? (far * components, next * components, previous * components) : nil
     }
 
     private static func projection(_ tip: (Int, Int, Int), _ next: (Int, Int, Int), _ previous: (Int, Int, Int)) -> (length: Int, along: Int, height: Int)? {
@@ -267,32 +256,32 @@ struct GLTFDracoPredictor {
 
     private static func root(_ value: UInt64) -> UInt64 {
         guard value > 0 else { return 0 }
-        var rest = value, root: UInt64 = 1
-        while rest >= 2 {
-            root *= 2
-            rest /= 4
-        }
+        var root: UInt64 = 1 << UInt64((64 - value.leadingZeroBitCount) / 2)
         repeat { root = (root + value / root) / 2 } while root &* root > value
         return root
     }
 
-    private func area(around start: Int, _ positions: GLTFDracoPositions) -> (Int, Int, Int) {
-        let center = positions.at(start)
-        var normal = (0, 0, 0), corner = start, turnsLeft = true
-        while corner >= 0 {
-            let next = positions.at(GLTFDracoCorners.next(corner)), previous = positions.at(GLTFDracoCorners.previous(corner))
-            let a = (next.0 - center.0, next.1 - center.1, next.2 - center.2), b = (previous.0 - center.0, previous.1 - center.1, previous.2 - center.2)
-            normal.0 = normal.0 &+ a.1 &* b.2 &- a.2 &* b.1
-            normal.1 = normal.1 &+ a.2 &* b.0 &- a.0 &* b.2
-            normal.2 = normal.2 &+ a.0 &* b.1 &- a.1 &* b.0
-            corner = turnsLeft ? surface.table.left(corner) : surface.table.right(corner)
-            if corner == start { break }
-            if corner < 0, turnsLeft {
-                turnsLeft = false
-                corner = surface.table.right(start)
-            }
+    private func areas(_ positions: GLTFDracoPositions) -> [Int] {
+        var areas = Array(repeating: 0, count: surface.sequence.corners.count * 3)
+        for corner in stride(from: 0, to: surface.table.vertices.count, by: 3) {
+            let a = positions.at(corner), b = positions.at(corner + 1), c = positions.at(corner + 2), area = Self.area(a, b, c)
+            add(area, corner, b, c)
+            add(area, corner + 1, c, a)
+            add(area, corner + 2, a, b)
         }
-        return normal
+        func add(_ whole: (Int, Int, Int), _ corner: Int, _ next: (Int, Int, Int), _ previous: (Int, Int, Int)) {
+            let entry = surface.entry(corner), start = entry * 3
+            let area = positions.surface.table.isSplit ? Self.area(positions.at(Int(surface.sequence.corners[entry])), next, previous) : whole
+            areas[start] &+= area.0
+            areas[start + 1] &+= area.1
+            areas[start + 2] &+= area.2
+        }
+        return areas
+    }
+
+    private static func area(_ center: (Int, Int, Int), _ next: (Int, Int, Int), _ previous: (Int, Int, Int)) -> (Int, Int, Int) {
+        let a = (next.0 - center.0, next.1 - center.1, next.2 - center.2), b = (previous.0 - center.0, previous.1 - center.1, previous.2 - center.2)
+        return (a.1 &* b.2 &- a.2 &* b.1, a.2 &* b.0 &- a.0 &* b.2, a.0 &* b.1 &- a.1 &* b.0)
     }
 
     private func canonical(_ normal: (Int, Int, Int), center: Int) -> (Int, Int, Int) {

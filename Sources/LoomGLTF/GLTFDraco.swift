@@ -1,4 +1,5 @@
 import Foundation
+import LoomWireBytes
 
 struct GLTFDraco {
     static let damaged = GLTFError.malformed("Draco data is damaged")
@@ -57,17 +58,23 @@ struct GLTFDraco {
             let layouts = try (0..<count).map { _ in (table: Int(Int8(truncatingIfNeeded: try reader.byte())), kind: try reader.byte(), order: try reader.byte()) }
             let groups = try (0..<count).map { _ in try Self.descriptions(&reader) }
             let tables = connectivity.attributeTables()
-            let (cornerPoints, total) = connectivity.points(tables)
+            let (cornerPoints, total) = connectivity.points(tables.filter(\.isSplit))
             guard total == points else { throw Self.mismatch }
             indices = cornerPoints
+            var known: [Int: (surface: GLTFDracoSurface, entries: [Int32])] = [:]
             for (layout, group) in zip(layouts, groups) {
                 guard layout.table < tables.count, layout.kind < 2, layout.order < 2 else { throw Self.damaged }
                 let table = layout.table < 0 || layout.kind == 0 ? connectivity.corners : tables[layout.table]
-                let surface = GLTFDracoSurface(table: table, sequence: GLTFDracoTraversal.sequence(over: table, byDegree: layout.order == 1))
+                let same = table.isSplit ? nil : known[layout.order]
+                let surface = same?.surface ?? GLTFDracoSurface(table: table, sequence: GLTFDracoTraversal.sequence(over: table, byDegree: layout.order == 1))
                 let first = attributes.count
                 try read(group, &reader, entries: surface.sequence.corners.count, surface: surface, &left)
-                var entries = Array(repeating: Int32(0), count: points)
-                for corner in cornerPoints.indices { entries[Int(cornerPoints[corner])] = Int32(surface.entry(corner)) }
+                var entries = same?.entries ?? []
+                if entries.isEmpty {
+                    entries = Array(repeating: 0, count: points)
+                    for corner in cornerPoints.indices { entries[Int(cornerPoints[corner])] = Int32(surface.entry(corner)) }
+                }
+                if !table.isSplit { known[layout.order] = (surface, entries) }
                 for index in first..<attributes.count { attributes[index].entries = entries }
             }
         default:
@@ -144,15 +151,16 @@ struct GLTFDraco {
                 guard (1...30).contains(bits) else { throw Self.damaged }
                 let step = range / Float(1 << bits - 1)
                 var values = Array(repeating: Float(0), count: item.values.count)
-                for slot in values.indices { values[slot] = Float(item.values[slot]) * step + low[slot % components] }
+                for start in stride(from: 0, to: values.count, by: components) {
+                    for index in 0..<components { values[start + index] = Float(item.values[start + index]) * step + low[index] }
+                }
                 attributes[first + index].values = .floats(values)
             case .normals:
                 let octahedron = try GLTFDracoOctahedron(bits: try reader.byte())
-                var values: [Float] = []
-                values.reserveCapacity(entries * 3)
+                var values = Array(repeating: Float(0), count: entries * 3)
                 for entry in 0..<entries {
                     let normal = octahedron.normal((Int(item.values[entry * 2]), Int(item.values[entry * 2 + 1])))
-                    values += [normal.0, normal.1, normal.2]
+                    (values[entry * 3], values[entry * 3 + 1], values[entry * 3 + 2]) = normal
                 }
                 attributes[first + index].values = .floats(values)
             }
@@ -250,53 +258,59 @@ extension GLTFDraco {
 
     func indexData(as accessor: GLTFAccessor) throws -> Data {
         guard accessor.element == .scalar, accessor.count == indices.count else { throw Self.mismatch }
-        return try Self.data(indices.lazy.map { Int($0) }, as: accessor.component)
+        return try Self.data(indices, isUnsigned: false, as: accessor.component)
     }
 
     func data(of id: Int, as accessor: GLTFAccessor) throws -> Data {
         guard let attribute = attributes.first(where: { $0.id == id }), attribute.components == accessor.element.components,
               attribute.entries.count == accessor.count else { throw Self.mismatch }
-        let components = attribute.components
         switch attribute.values {
         case let .floats(values):
             guard accessor.component == .float else { throw Self.mismatch }
-            return Self.floats(attribute.entries.lazy.flatMap { entry in (0..<components).lazy.map { values[Int(entry) * components + $0] } })
+            return Self.data(attribute.spread(values))
         case let .integers(values):
-            let numbers = attribute.entries.lazy.flatMap { entry in
-                (0..<components).lazy.map { index -> Int in
-                    let value = values[Int(entry) * components + index]
-                    return attribute.isUnsigned ? Int(UInt32(bitPattern: value)) : Int(value)
-                }
-            }
-            return accessor.component == .float ? Self.floats(numbers.map { Float($0) }) : try Self.data(numbers, as: accessor.component)
+            let numbers = attribute.spread(values)
+            guard accessor.component == .float else { return try Self.data(numbers, isUnsigned: attribute.isUnsigned, as: accessor.component) }
+            return Self.data(numbers.map { attribute.isUnsigned ? Float(UInt32(bitPattern: $0)) : Float($0) })
         }
     }
 
-    private static func floats(_ values: some Sequence<Float>) -> Data {
-        var bytes: [UInt8] = []
-        for value in values { append(value.bitPattern, 4, to: &bytes) }
-        return Data(bytes)
+    private static func data(_ values: [Float]) -> Data {
+        var data = Data()
+        LoomWireBytes.appendWords(values, to: &data)
+        return data
     }
 
-    private static func data(_ values: some Sequence<Int>, as component: GLTFComponent) throws -> Data {
-        let range: ClosedRange<Int>
+    private static func data(_ values: [Int32], isUnsigned: Bool, as component: GLTFComponent) throws -> Data {
+        func fitted<Number: FixedWidthInteger>(_: Number.Type) throws -> [Number] {
+            try values.map { value in
+                guard let number = isUnsigned ? Number(exactly: UInt32(bitPattern: value)) : Number(exactly: value) else { throw mismatch }
+                return number
+            }
+        }
+        var data = Data()
         switch component {
-        case .byte: range = -128...127
-        case .ubyte: range = 0...255
-        case .short: range = -32768...32767
-        case .ushort: range = 0...65535
-        case .uint: range = 0...4_294_967_295
+        case .byte: data = Data(try fitted(Int8.self).map { UInt8(bitPattern: $0) })
+        case .ubyte: data = Data(try fitted(UInt8.self))
+        case .short: LoomWireBytes.appendWords(try fitted(Int16.self).map { UInt16(bitPattern: $0) }, to: &data)
+        case .ushort: LoomWireBytes.appendWords(try fitted(UInt16.self), to: &data)
+        case .uint: LoomWireBytes.appendWords(try fitted(UInt32.self), to: &data)
         case .float: throw mismatch
         }
-        var bytes: [UInt8] = []
-        for value in values {
-            guard range.contains(value) else { throw mismatch }
-            append(UInt32(truncatingIfNeeded: value), component.size, to: &bytes)
-        }
-        return Data(bytes)
+        return data
     }
+}
 
-    private static func append(_ value: UInt32, _ size: Int, to bytes: inout [UInt8]) {
-        for index in 0..<size { bytes.append(UInt8(truncatingIfNeeded: value >> UInt32(8 * index))) }
+private extension GLTFDraco.Attribute {
+    func spread<Value: Numeric>(_ values: [Value]) -> [Value] {
+        var spread = Array(repeating: Value.zero, count: entries.count * components), slot = 0
+        for entry in entries {
+            let start = Int(entry) * components
+            for index in start..<start + components {
+                spread[slot] = values[index]
+                slot += 1
+            }
+        }
+        return spread
     }
 }
