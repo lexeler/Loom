@@ -79,11 +79,16 @@ final class RasterShadow3D {
             let initial = Double(first.z) + down * (line - p.y) + across * (Double(start) + 0.5 - p.x)
             if let cutout {
                 let origin = F3(1, 0, 0) + dy * Float(line - p.y)
-                for x in start..<end {
-                    let z = initial + Double(x - start) * across, i = row * Self.side + x
-                    guard z >= 0, Float(z + slopeBias) < depth[i] else { continue }
-                    let share = origin + dx * Float(Double(x) + 0.5 - p.x)
-                    if cutout.sample(share, dx, dy).ink >= cutout.g.extra.x { depth[i] = Float(z + slopeBias) }
+                for first in stride(from: start, to: end, by: 4) {
+                    var values = F4.zero, steps = F4.zero, open = SIMDMask<SIMD4<Int32>>(repeating: false)
+                    for x in first..<min(first + 4, end) {
+                        let z = initial + Double(x - start) * across, value = Float(z + slopeBias)
+                        guard z >= 0, value < depth[row * Self.side + x] else { continue }
+                        (values[x - first], steps[x - first], open[x - first]) = (value, Float(Double(x) + 0.5 - p.x), true)
+                    }
+                    guard any(open) else { continue }
+                    open = cutout.covers(origin, dx, dy, steps: steps, seen: open)
+                    for i in 0..<4 where open[i] { depth[row * Self.side + first + i] = values[i] }
                 }
             } else {
                 Self.write(&depth, row * Self.side + start, end - start, initial, across, slopeBias)
