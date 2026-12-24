@@ -153,7 +153,7 @@ final class Painter {
     var trusted = true
     var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
-    var wall: () -> Double = { Date().timeIntervalSince1970 }
+    var wall: () -> Double = { GlassHost.capturing ? Shot.date : Date().timeIntervalSince1970 }
     var fireTimerEvents: [(Element, Int32, FireTimerEvent)] = []
     let mediaPlayers = MediaPlayers()
 

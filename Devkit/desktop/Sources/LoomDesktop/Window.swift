@@ -19,6 +19,7 @@ enum Desktop {
     static var problem: Error?
 
     static func now(at hostTime: Double) -> Double {
+        let hostTime = GlassHost.capturing ? 0 : hostTime
         if let nextFrame { ahead = nextFrame - hostTime }
         nextFrame = nil
         shownAt = hostTime + ahead
@@ -44,9 +45,12 @@ enum Desktop {
         tree = options.tree
         let width = Float(screen.initialSize.width), height = Float(screen.initialSize.height)
         listen()
-        GlassHost.capturing = options.shot != nil
+        if options.shot == nil { Shot.end() } else if !GlassHost.capturing { Shot.begin() }
         PressFades.areInstant = options.shot != nil
-        defer { PressFades.areInstant = false }
+        defer {
+            Shot.end()
+            PressFades.areInstant = false
+        }
         if let shot = options.shot {
             #if LOOM_CAPTURE
             problem = nil
@@ -89,6 +93,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Desktop.size = size
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
+    if GlassHost.capturing { Shot.clock.advance(to: now) }
     Desktop.drawsFrames = true
     PointerLock.frame(scale: Double(scale))
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
