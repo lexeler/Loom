@@ -116,7 +116,7 @@ public struct LoomGameAtlas {
     public func adjusted(_ pixels: LoomGamePixels) -> LoomGamePixels {
         guard clear != nil || tint != LoomTilemap.untinted else { return pixels }
         var bytes = pixels.bytes
-        let clear = clear.map { [24, 16, 8].map { shift in UInt8(truncatingIfNeeded: $0 >> shift) } } ?? []
+        let clear = clear.map { color in [24, 16, 8].map { UInt8(truncatingIfNeeded: color >> $0) } } ?? []
         let opacity = Int(tint & 255), tints = [24, 16, 8].map { Int(tint >> $0 & 255) * opacity } + [opacity * 255]
         for at in stride(from: 0, to: bytes.count, by: 4) {
             if !clear.isEmpty, bytes[at + 3] == 255, bytes[at..<at + 3].elementsEqual(clear) {
