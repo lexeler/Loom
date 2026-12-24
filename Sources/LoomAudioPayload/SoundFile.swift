@@ -3,8 +3,11 @@ import Foundation
 extension LoomAudioPayload {
     public static func decodeFile(_ data: Data, limits: LoomAudioLimits) throws -> LoomAudioPayload {
         guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
-        guard let container = LoomAudioContainer.sniff(data) else { throw LoomAudioPayloadError.badMagic }
         let bytes = [UInt8](data)
+        guard let container = LoomAudioContainer.sniff(data) else {
+            if FLACFile.starts(bytes) { return try FLACFile(bytes).decode(limits: limits) }
+            throw LoomAudioPayloadError.badMagic
+        }
         switch container {
         case .wav: return try decodeWave(data, limits: limits)
         case .aac: return try SoundTrack(adts: bytes).decode(bytes, limits: limits)
