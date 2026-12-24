@@ -654,7 +654,7 @@ final class Painter {
             c = c.upright(over: bounds)
         }
         let fadesView = c.alpha < canvas.alpha * 0.999
-        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
+        if let blend = look.blend, !leaf || look.draws || radii.isPath || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
             let mixed = c.mixed(e, blend) { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }

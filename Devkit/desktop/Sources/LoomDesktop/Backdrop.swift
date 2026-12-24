@@ -57,6 +57,11 @@ struct Backdrop {
 extension Canvas {
     func backdrop(_ look: Backdrop, _ rect: CGRect, _ radii: Radii) -> Bool {
         guard t.isStraight, !isFlat else { return false }
+        guard !radii.isPath else {
+            var drawn = false
+            clipping(rect, radii) { drawn = $0.backdrop(look, rect, Radii()) }
+            return drawn
+        }
         let (r, c) = shaped(rect, radii), size = Double(rect.height)
         guard r.width > 0, r.height > 0, alpha > 0 else { return true }
         let edge = look.edge.map { min(size, max(1, $0)) * t.magnitude * (look.fadesUp ? -1 : 1) } ?? 0

@@ -250,6 +250,11 @@ struct ShaderBlob {
 
 extension Canvas {
     fileprivate func shader(_ kind: UInt32?, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii, passes: [LoomShaderPass] = []) -> Bool {
+        guard !radii.isPath else {
+            var ready = true
+            clipping(rect, radii) { ready = $0.shader(kind, arguments, at: time, rect, Radii(), passes: passes) }
+            return ready
+        }
         let whole = t.area(rect), scaled = radii.isZero ? radii : radii.map { $0 * t.magnitude }
         guard whole.width > 0, whole.height > 0 else { return true }
         func paint(_ shown: Area, _ corners: Radii, opacity: Double) -> Bool {

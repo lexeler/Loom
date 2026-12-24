@@ -247,4 +247,27 @@ final class TurnedTests: XCTestCase {
             XCTAssertGreaterThan(counts.min() ?? 0, 500)
         }
     }
+
+    func testALargeCornerIsSeenInPerspective() throws {
+        let seen = try leaned("Rect().fill(\"#ff0000\").frame(width: 200, height: 130).cornerRadius(topLeading: 110, curve: \"path\").rotation3D(-50, perspective: 300)")
+        var lens = LoomTransform3D.identity
+        lens.m34 = -1 / 300
+        let turn = LoomTransform3D(rotationAngle: -50 * .pi / 180, x: 0, y: 1, z: 0).concatenating(lens)
+        let leaning = try XCTUnwrap(Affine(leaning: turn, over: CGSize(width: 200, height: 130)))
+        let back = try XCTUnwrap(Affine.translation(-100, -65).then(leaning).then(.translation(160, 120)).inverse)
+        var counts = [0, 0, 0]
+        for y in stride(from: 1, to: 480, by: 3) {
+            for x in stride(from: 1, to: 640, by: 3) {
+                let p = back.apply((Double(x) + 0.5) / 2, (Double(y) + 0.5) / 2), away = hypot(p.x - 110, p.y - 110) - 110
+                let side = max(abs(p.x - 100) - 100, abs(p.y - 65) - 65), inCorner = p.x < 110 && p.y < 110
+                let edge = inCorner ? max(side, away) : side
+                guard abs(edge) > 4 else { continue }
+                let kind = edge < 0 ? 0 : side < 0 ? 1 : 2, at = (y * 640 + x) * 4
+                counts[kind] += 1
+                let right: [UInt8] = kind == 0 ? [0, 0, 255] : [255, 255, 255]
+                for i in 0..<3 where abs(Int(seen[at + i]) - Int(right[i])) > 3 { return XCTFail("\(x) \(y): \(seen[at..<at + 3])") }
+            }
+        }
+        XCTAssertGreaterThan(counts.min() ?? 0, 100)
+    }
 }
