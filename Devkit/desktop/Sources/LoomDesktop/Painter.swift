@@ -94,8 +94,11 @@ final class Painter {
     private var liftedCanvas: Canvas?
     private var hidesDividers = false
     private var isCalm = false
+    private var skipsContainers = false
     private var replays = false
     var reusesRows = true
+    var reusesChildren = true
+    private(set) var listed = 0
     var rows: [ObjectIdentifier: RowRecording] = [:]
     var recording: RowRecording?
     var spoils = 0
@@ -176,6 +179,7 @@ final class Painter {
     let clock: Clock
     let document: Document
     private let stacks: Bool
+    private let pinsHeaders: Bool
     private let blendPaths: [Bool]
     private var usesBlend: Bool { !blendPaths.isEmpty }
     private let usesMask: Bool
@@ -195,6 +199,7 @@ final class Painter {
         tabs = TabGroup(document)
         rowPins = document.uses(.rowPin) ? RowPins() : nil
         stacks = document.uses(.zIndex)
+        pinsHeaders = document.uses(.sticky)
         blendPaths = document.uses(.blend) ? document.memoized("blendPaths") { document.paths(to: document.nodes.map { $0.prop(.blend) != nil }) } : []
         usesMask = document.uses(.mask)
         repeats = document.uses(.replicate)
@@ -239,6 +244,7 @@ final class Painter {
             isCalm = false
             again(1.0 / 60)
         }
+        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil
         replays = reusesRows && isCalm && swells.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
         startRows()
         fireTimerEvents.removeAll(keepingCapacity: true)
@@ -288,10 +294,10 @@ final class Painter {
     }
 
     func betweenFrames(embed inner: ((String, Element, Canvas, CGRect, Radii) -> Bool)?, _ draw: () -> Void) {
-        let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, isBetweenFrames)
-        (flights, embed, replays, isBetweenFrames) = (nil, inner, false, true)
+        let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames)
+        (flights, embed, replays, skipsContainers, isBetweenFrames) = (nil, inner, false, false, true)
         draw()
-        (wake, paced, showsGuarded, strips, flights, embed, replays, isBetweenFrames) = kept
+        (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames) = kept
     }
 
     func look(_ e: Element) -> Look {
@@ -443,6 +449,15 @@ final class Painter {
     }
 
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        if skipsContainers, showsPlainly(e) {
+            listed += 1
+            for child in e.layoutChildren {
+                let look = look(child)
+                if !look.skipped { draw(child, look, canvas, visible) }
+            }
+            for child in e.unplacedChildren { _ = look(child) }
+            return
+        }
         let canvas = viewed(e, canvas)
         chains(in: e, canvas)
         defer { confetti?(e, canvas) }
