@@ -152,10 +152,8 @@ extension LoomView {
         }
     }
 
-    private var hostedScale: CGFloat { documentLayer?.contentsScale ?? window?.backingScaleFactor ?? SimpleLayer.screenScale }
-
     func rescaleHostedLayers() {
-        let scale = hostedScale
+        let scale = themeScale
         for mounted in mountedLayers where mounted.isCurrent && mounted.view.hosted.contentsScale != scale { place(mounted) }
     }
 
@@ -193,7 +191,7 @@ extension LoomView {
         if motion == nil { layer.frame = CGRect(origin: .zero, size: frame.size) }
         if let motion, mounted.size != frame.size { motion.resize(to: frame.size, curve: nil) }
         mounted.size = frame.size
-        let scale = hostedScale
+        let scale = themeScale
         layer.contentsScale = scale
         mounted.hosted.update(element, size: frame.size, scale: scale, space: LoomRasterSpace.sRGB, theme: theme)
     }

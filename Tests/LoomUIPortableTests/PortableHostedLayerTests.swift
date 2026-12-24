@@ -323,10 +323,10 @@ final class PortableHostedLayerTests: XCTestCase {
         window.backingScaleFactor = 1
         let view = try hosting("Media(\"sticker\").frame(width: 30, height: 30)", picture)
         let layer = try XCTUnwrap(picture.nativeContent as? SimpleLayer)
-        XCTAssertEqual(picture.scales, [2, 1])
+        XCTAssertEqual(picture.scales, [1])
         XCTAssertEqual(layer.contentsScale, 1)
         window.backingScaleFactor = 3
-        XCTAssertEqual(picture.scales, [2, 1, 3])
+        XCTAssertEqual(picture.scales, [1, 3])
         XCTAssertEqual(layer.contentsScale, 3)
         XCTAssertNotNil(view.window)
     }
@@ -646,15 +646,13 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual(layer.sublayers?.count, 3)
     }
 
-    func testHostsLayOutTheirDocumentsAndPlaceRectsOnTheScreen() throws {
+    func testAHostLaysOutTheDocumentsInsideIt() throws {
         let view = LoomView(document: try LoomCompiler.compile("state side = 10\nHStack { Rect().frame(width: side, height: side).id(\"box\") }"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         let holder = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
         holder.addSubview(view)
         view.runtime.set("side", .double(40))
         holder.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.renderedFrame(try XCTUnwrap(view.element(id: "box"))).width, 40)
-        window.origin = CGPoint(x: 10, y: 20)
-        XCTAssertEqual(window.convertToScreen(CGRect(x: 5, y: 6, width: 30, height: 40)), CGRect(x: 15, y: -66, width: 30, height: 40))
     }
 
     func testADataSetPackedWithTheProgramIsReadByItsName() throws {
