@@ -228,16 +228,16 @@ struct RasterGlyphTriangle3D {
     }
 
     @inline(never)
-    func sample(_ shares: RasterQuad3D, _ t: RasterTriangle3D, _ sum: F4, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D,
+    func sample(_ shares: RasterQuad3D, _ weightX: F3, _ weightY: F3, _ sum: F4, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D,
                 seen: SIMDMask<SIMD4<Int32>>) -> (ink: F4, grain: F4) {
         if let i = seen.only {
             let inverse: Float = sum[i] > 0 ? 1 / sum[i] : 0
             var marks = (ink: F4.zero, grain: F4.zero)
-            (marks.ink[i], marks.grain[i]) = one(shares[i], t.weightX * inverse, t.weightY * inverse, world[i], normal[i], light)
+            (marks.ink[i], marks.grain[i]) = one(shares[i], weightX * inverse, weightY * inverse, world[i], normal[i], light)
             return marks
         }
         let inverse = F4.zero.replacing(with: 1 / sum, where: sum .> 0)
-        return four(shares, RasterQuad3D(F4(t.weightX, 0)) * inverse, RasterQuad3D(F4(t.weightY, 0)) * inverse, world, normal, light, seen: seen)
+        return four(shares, RasterQuad3D(F4(weightX, 0)) * inverse, RasterQuad3D(F4(weightY, 0)) * inverse, world, normal, light, seen: seen)
     }
 
     private func ink(_ shares: RasterQuad3D, _ dx: RasterQuad3D, _ dy: RasterQuad3D, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D?,

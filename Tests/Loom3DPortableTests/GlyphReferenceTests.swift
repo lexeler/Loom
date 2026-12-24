@@ -110,9 +110,7 @@ final class GlyphReferenceTests: XCTestCase {
                 return v
             }
             let triangle = try XCTUnwrap(atlas.triangle(vertices[0], vertices[1], vertices[2], surface)), size = pow(10, random.number(-4...0))
-            let dx = random.corner(size), dy = random.corner(size), edge = RasterEdge3D(.zero, .zero), sum = F4(1, 2, 0.5, step % 5 == 0 ? 0 : 1)
-            let t = RasterTriangle3D(a: 0, b: 1, c: 2, surface: 0, turned: false, isEven: false, even: .zero, minX: 0, maxX: 0, minY: 0, maxY: 0,
-                                     edges: (edge, edge, edge), depth: .zero, weight: .zero, weightX: dx, weightY: dy)
+            let dx = random.corner(size), dy = random.corner(size), sum = F4(1, 2, 0.5, step % 5 == 0 ? 0 : 1)
             func marks(_ share: F3, _ dx: F3, _ dy: F3) -> (ink: Float, grain: Float) {
                 func mixed(_ part: KeyPath<RasterGlyphs3D.Vertex, F3>, _ share: F3) -> F3 {
                     corners[0][keyPath: part] * share.x + corners[1][keyPath: part] * share.y + corners[2][keyPath: part] * share.z
@@ -141,7 +139,7 @@ final class GlyphReferenceTests: XCTestCase {
                 let share = seen[i] ? random.corner(1) : F3(.nan, .infinity, 1e30)
                 (shares.x[i], shares.y[i], shares.z[i]) = (share.x, share.y, share.z)
             }
-            let four = triangle.sample(shares, t, sum, world: shares, normal: shares, light: RasterLight3D(), seen: seen)
+            let four = triangle.sample(shares, dx, dy, sum, world: shares, normal: shares, light: RasterLight3D(), seen: seen)
             for i in 0..<4 where seen[i] {
                 let inverse = sum[i] > 0 ? 1 / sum[i] : 0, one = marks(shares[i], dx * inverse, dy * inverse)
                 guard four.ink[i] == one.ink, four.grain[i] == one.grain else { return XCTFail("\(step) \(i): \(four) instead of \(one)") }
