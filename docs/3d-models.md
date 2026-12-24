@@ -159,10 +159,8 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 
 ### Cut-outs and blending
 
-LoomDesktop draws cut-outs, blending, glow, wrap modes and vertex colours. The Metal renderer reads the same payloads, but draws these models as before: solid, without glow and vertex colours, and with repeating textures.
-
 - Blended surfaces are drawn after the solid ones, back to front by the distance of the camera to the middle of each mesh. They test the depth and don't write it. A double-sided one draws its back faces first. Surfaces that cut through each other can mix in the wrong order.
-- The nearest surfaces are blended up to 16 times the area of the picture. What is farther away is left out.
+- LoomDesktop blends the nearest surfaces up to 16 times the area of the picture. What is farther away is left out.
 - Blended surfaces cast no shadow. In an `.ascii` scene cut-outs and blended surfaces are solid.
 
 ### Shared assets and GPU skinning
