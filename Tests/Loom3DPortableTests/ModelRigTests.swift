@@ -34,6 +34,81 @@ final class ModelRigTests: XCTestCase {
         XCTAssertThrowsError(try Model3DAsset(id: "broken", data: Data([1, 2, 3])))
     }
 
+    private func box(_ points: [F3]) -> [F3] {
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        for point in points { (lo, hi) = (simd_min(lo, point), simd_max(hi, point)) }
+        return [lo, hi]
+    }
+
+    func testBoundsOfASkinnedModelMatchItsVertices() throws {
+        var seed: UInt32 = 182
+        func next(_ limit: Int) -> Int {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return Int(seed >> 16) % limit
+        }
+        let shares: [[Float]] = [[1, 0, 0, 0], [0.4, 0.6, 0, 0], [0.2, 0.3, 0.5, 0], [0.1, 0.2, 0.3, 0.4]]
+        var points: [F3] = [], positions: [Float] = [], weights: [Float] = [], joints: [UInt16] = [], strongest: [Int] = [], held: [[F3]] = [[], [], [], []]
+        for i in 0 ..< 80 {
+            let point = F3(Float(next(400) - 200) / 8, Float(next(400) - 200) / 8, Float(next(400) - 200) / 8), turn = next(4)
+            points.append(point)
+            positions += [point.x, point.y, point.z]
+            weights += shares[i % 4]
+            for k in 0 ..< 4 {
+                let bone = (k + turn) % 4
+                joints.append(UInt16(bone))
+                if k <= i % 4 { held[bone].append(point) }
+            }
+            strongest.append((i % 4 + turn) % 4)
+        }
+        var indices: [UInt32] = [], owned: [[UInt32]] = [[], [], [], []]
+        for _ in 0 ..< 60 {
+            let first = next(80)
+            let triangle: [UInt32] = [UInt32(first), UInt32(next(80)), UInt32(next(80))]
+            indices += triangle
+            owned[strongest[first]] += triangle
+        }
+        let origins: [F3] = [F3(0, 0, 0), F3(1, 0, 0), F3(0, 2, 0), F3(0, 0, -3)]
+        var skeleton: [ModelPreviewPayload.Joint] = []
+        for (i, origin) in origins.enumerated() {
+            var inverse = M3D.identity
+            inverse.columns.3 = F4(-origin, 1)
+            skeleton.append(.init(name: "j\(i)", parentIndex: -1, bindTranslation: origin, inverseBindMatrix: inverse))
+        }
+        let mesh = ModelPreviewPayload.Mesh(positions: positions, normals: [], texcoords: [], indices: indices, material: -1, jointIndices: joints, jointWeights: weights)
+        let asset = try Model3DAsset(id: "bounds", payload: .init(
+            meshes: [mesh], materials: [], textures: [], skeleton: .init(joints: skeleton),
+            animations: [.init(name: "still", duration: 1, tracks: [])]
+        ))
+        let built = asset.submeshes[0]
+        XCTAssertEqual([built.lo, built.hi], box(points))
+        var reach = points
+        for (joint, origin) in origins.enumerated() {
+            let rank = Int(asset.jointRank[joint])
+            let range = Int(built.rankOffsets[rank]) * 3 ..< Int(built.rankOffsets[rank + 1]) * 3
+            XCTAssertEqual(Array(built.indices[range]), owned[joint])
+            XCTAssertEqual([built.rankBounds[rank * 2], built.rankBounds[rank * 2 + 1]], box(owned[joint].map { points[Int($0)] }))
+            var radius: Float = 0
+            for point in held[joint] { radius = max(radius, simd_length(point - origin)) }
+            reach += [origin - F3(repeating: radius), origin + F3(repeating: radius)]
+        }
+        XCTAssertEqual([asset.lo, asset.hi], box(reach))
+    }
+
+    func testAModelWithAPositionOutOfRangeIsRefused() throws {
+        let limit = ModelPreviewPayload.maxPositionMagnitude
+        for cards: [Float] in [[], [0.5, 0, 0, 0.5, 0, 0]] {
+            for axis in 0 ..< 3 {
+                for (value, accepted) in [(limit, true), (-limit, true), (limit.nextUp, false), (-limit.nextUp, false)] {
+                    var positions: [Float] = [0, 0, 0, 1, 0, 0, 0, 1, 0]
+                    positions[axis] = value
+                    let mesh = ModelPreviewPayload.Mesh(positions: positions, normals: [], texcoords: [], indices: [0, 1, 2], material: -1, cards: cards)
+                    let asset = try? Model3DAsset(id: "far", payload: .init(meshes: [mesh], materials: [], textures: []))
+                    XCTAssertEqual(asset != nil, accepted, "\(value) \(axis)")
+                }
+            }
+        }
+    }
+
     private func trianglePlayer(
         positions: [Float] = [-1, -1, 0, 1, -1, 0, 1, 1, 0],
         joints: [ModelPreviewPayload.Joint], indices: [UInt16], weights: [Float],
