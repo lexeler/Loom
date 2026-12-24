@@ -3354,7 +3354,12 @@ struct Codegen {
             return
         }
         if let message = Codegen.builtinArityProblem(fn, name: name, count: args.count) { throw Self.compileError(message, l) }
-        for a in args { try emitExpression(a, scope, &code) }
+        let takesPattern = fn == .regexMatches || fn == .regexExtract || fn == .regexFindAll
+        for (index, a) in args.enumerated() {
+            let start = code.count
+            try emitExpression(a, scope, &code)
+            if takesPattern, index == 1 { lintPattern(name, a, code[start...], scope: scope, loc: l) }
+        }
         code.append(.call(fn, UInt8(clamping: args.count)))
     }
 

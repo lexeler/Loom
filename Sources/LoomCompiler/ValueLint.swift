@@ -23,6 +23,20 @@ extension Codegen {
         }
     }
 
+    mutating func lintPattern(_ name: String, _ e: ExprAST, _ code: ArraySlice<Instr>, scope: Scope, loc: Location) {
+        guard collectsWarnings else { return }
+        var patterns: [String] = []
+        if code.count == 1, case let .push(.string(pattern))? = code.first {
+            patterns = [pattern]
+        } else {
+            for case let .literal(.string(pattern)) in Codegen.valueLeaves(e) { patterns.append(pattern) }
+        }
+        for pattern in patterns {
+            guard let problem = LoomRegex.problem(in: pattern) else { continue }
+            reportLostInput("\(name) can't read this pattern and always returns nil: \(problem)", at: loc, scope: scope)
+        }
+    }
+
     private static func valueLeaves(_ e: ExprAST) -> [ExprAST] {
         switch e {
         case let .ternary(_, a, b), let .binary(.coalesce, a, b): return valueLeaves(a) + valueLeaves(b)
