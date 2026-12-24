@@ -259,45 +259,95 @@ public struct Expr: Hashable {
         }
     }
 
-    public init(code: [Instr]) {
-        self.code = code
-        var deps = SlotSet()
-        var whole = SlotSet()
-        var fields: [SlotField] = []
-        var usesLocals = false
-        var calls = false
-        var compiles = false
-        var iterates = false
-        var applies = false
-        for (n, i) in code.enumerated() {
-            switch i {
-            case let .slot(s):
-                deps.insert(Int(s))
-                if n + 1 < code.count, case let .field(f) = code[n + 1] {
-                    let field = SlotField(slot: Int(s), name: f.name)
-                    if !fields.contains(field) { fields.append(field) }
-                } else {
-                    whole.insert(Int(s))
-                }
-            case .local: usesLocals = true
-            case .apply:
-                calls = true
-                applies = true
-            case .each:
-                calls = true
-                iterates = true
-            case .makeRecord, .makeList, .index: compiles = true
+    struct Facts {
+        fileprivate private(set) var usesLocals = false
+        fileprivate private(set) var builds = false
+        fileprivate private(set) var iterates = false
+        fileprivate private(set) var applies = false
+        fileprivate private(set) var deps = SlotSet()
+        fileprivate private(set) var whole = SlotSet()
+        fileprivate private(set) var fields: [SlotField] = []
+        fileprivate private(set) var callers: [(index: Int, end: Int, lowest: Int)] = []
+        fileprivate private(set) var edges: [(index: Int32, base: UInt8?)] = []
+        fileprivate private(set) var callsLater = false
+        private var openSlot: Int?
+        private var lowestLocal = Int.max
+        private var expression = 0
+
+        mutating func add(_ instruction: Instr) {
+            if case let .field(site) = instruction { return add(field: site.name) }
+            finishSlot()
+            switch instruction {
+            case let .slot(slot): add(slot: slot)
+            case let .local(local): add(local: local)
+            case let .apply(f, _): add(apply: f)
+            case let .each(_, f, base): add(each: f, base)
+            case .makeRecord, .makeList, .index: addBuilding()
             default: break
             }
         }
-        self.depSet = deps
-        self.fieldInfo = whole == deps && fields.isEmpty ? nil : ExprFieldDeps(whole: whole, fields: fields)
-        self.usesLocals = usesLocals
-        self.calls = calls
-        self.iterates = iterates
-        self.compiles = calls || (compiles && code.count >= 6)
-        self.refinable = applies && !whole.isEmpty
-        self.fast = Expr.fastPath(code)
+
+        @inline(__always)
+        mutating func finishSlot() {
+            guard let slot = openSlot else { return }
+            whole.insert(slot)
+            openSlot = nil
+        }
+
+        mutating func add(slot: Int32) {
+            deps.insert(Int(slot))
+            openSlot = Int(slot)
+        }
+
+        @inline(__always)
+        mutating func add(field name: String) {
+            if let slot = openSlot { add(slot: slot, field: name) }
+        }
+
+        @inline(never)
+        private mutating func add(slot: Int, field name: String) {
+            let field = SlotField(slot: slot, name: name)
+            if !fields.contains(field) { fields.append(field) }
+            openSlot = nil
+        }
+
+        mutating func add(local: Int32) {
+            usesLocals = true
+            lowestLocal = Swift.min(lowestLocal, Int(local))
+        }
+
+        mutating func add(apply f: Int32) {
+            applies = true
+            add(call: f, nil)
+        }
+
+        mutating func add(each f: Int32, _ base: UInt8) {
+            iterates = true
+            add(call: f, base)
+        }
+
+        private mutating func add(call f: Int32, _ base: UInt8?) {
+            edges.append((f, base))
+            if Int(f) > expression { callsLater = true }
+        }
+
+        mutating func addBuilding() { builds = true }
+
+        fileprivate mutating func finish(calls: Bool) {
+            if calls { callers.append((expression, edges.count, lowestLocal)) }
+            expression += 1
+            if !deps.isEmpty {
+                deps = SlotSet()
+                whole = SlotSet()
+            }
+            if !fields.isEmpty { fields = [] }
+            usesLocals = false
+            builds = false
+            iterates = false
+            applies = false
+            lowestLocal = Int.max
+            openSlot = nil
+        }
     }
 
     func fusing() -> Expr {
@@ -399,10 +449,18 @@ public struct Expr: Hashable {
     public var lowestLocal: Int { Expr.scanCalls(code) { _, _ in } }
 
     public static func link(_ exprs: inout [Expr]) {
-        guard let first = exprs.indices.first(where: { exprs[$0].calls }) else { return }
-        linkCallers(&exprs, from: first)
+        guard exprs.contains(where: \.calls) else { return }
+        var facts = Facts()
+        for expr in exprs {
+            if expr.calls { for instruction in expr.code { facts.add(instruction) } }
+            facts.finish(calls: expr.calls)
+        }
+        link(&exprs, facts)
+    }
+
+    private static func markReduceBodies(_ exprs: inout [Expr]) {
         var bodies = Set<Int32>()
-        for i in first..<exprs.count where exprs[i].iterates {
+        for i in exprs.indices where exprs[i].iterates {
             for case let .each(.reduce, f, _) in exprs[i].code where exprs.indices.contains(Int(f)) && bodies.insert(f).inserted {
                 exprs[Int(f)].extendsLocal = extendsLocal(exprs[Int(f)].code)
             }
@@ -446,56 +504,67 @@ public struct Expr: Hashable {
         return heights[end] == 1
     }
 
-    private static func linkCallers(_ exprs: inout [Expr], from first: Int) {
-        var callers: [(index: Int, end: Int, lowest: Int)] = []
-        var edges: [(index: Int32, base: UInt8?)] = []
-        var readsLaterCaller = false
-        for i in first..<exprs.count where exprs[i].calls {
-            let lowest = scanCalls(exprs[i].code) { index, base in
-                let f = Int(index)
-                guard exprs.indices.contains(f) else { return }
-                if f > i && exprs[f].calls { readsLaterCaller = true }
-                edges.append((index, base))
-            }
-            callers.append((i, edges.count, lowest))
-        }
+    static func link(_ exprs: inout [Expr], _ facts: Facts) {
+        let callers = facts.callers, edges = facts.edges
+        guard !callers.isEmpty else { return }
+        defer { markReduceBodies(&exprs) }
         var captured: [Int: Int] = [:]
-        for _ in 0...VM.callDepthLimit {
+        var visits: [Int] = [], changes: [Int] = []
+        if facts.callsLater {
+            visits = [Int](repeating: 0, count: callers.count)
+            changes = [Int](repeating: 0, count: exprs.count)
+        }
+        var time = 0
+        for pass in 0...VM.callDepthLimit {
             var changed = false
             var start = 0
-            for (i, end, direct) in callers {
-                var deps = exprs[i].deps
+            for caller in callers.indices {
+                let (i, end, direct) = callers[caller]
+                let calls = start..<end
+                start = end
+                if pass > 0, !calls.contains(where: { exprs.indices.contains(Int(edges[$0].index)) && changes[Int(edges[$0].index)] > visits[caller] }) { continue }
+                time += 1
+                if facts.callsLater { visits[caller] = time }
+                var deps = exprs[i].depSet
                 var whole = exprs[i].wholeDeps
                 var fields = exprs[i].fieldDeps
-                let previous = captured[i] ?? direct
+                let previous = pass == 0 ? direct : captured[i] ?? direct
                 var lowest = previous
                 var refinable = exprs[i].refinable
-                for (index, base) in edges[start..<end] {
-                    let f = Int(index)
-                    deps.formUnion(exprs[f].deps)
-                    whole.formUnion(exprs[f].wholeDeps)
-                    for field in exprs[f].fieldDeps where !fields.contains(field) { fields.append(field) }
+                for call in calls {
+                    let (index, base) = edges[call], f = Int(index)
+                    guard exprs.indices.contains(f) else { continue }
+                    deps.formUnion(exprs[f].depSet)
+                    if let info = exprs[f].fieldInfo {
+                        whole.formUnion(info.whole)
+                        for field in info.fields where !fields.contains(field) { fields.append(field) }
+                    } else {
+                        whole.formUnion(exprs[f].depSet)
+                    }
                     if let base {
                         let local = captured[f] ?? exprs[f].lowestLocal
                         if local < Int(base) { lowest = Swift.min(lowest, local) }
                     }
                     if exprs[f].refinable { refinable = true }
                 }
-                start = end
-                if deps != exprs[i].deps || whole != exprs[i].wholeDeps || fields.count != exprs[i].fieldDeps.count || refinable != exprs[i].refinable {
-                    exprs[i].depSet = deps
-                    exprs[i].setFieldInfo(whole: whole, fields: fields)
-                    exprs[i].refinable = refinable
-                    changed = true
-                }
-                if lowest != previous {
-                    captured[i] = lowest
+                let widened = exprs[i].widen(deps, whole, fields, refinable)
+                if lowest != previous { captured[i] = lowest }
+                if widened || lowest != previous {
+                    if facts.callsLater { changes[i] = time }
                     changed = true
                 }
                 if lowest != Int.max && !exprs[i].usesLocals { exprs[i].usesLocals = true }
             }
-            if !changed || !readsLaterCaller { break }
+            if !changed || !facts.callsLater { break }
         }
+    }
+
+    private mutating func widen(_ deps: SlotSet, _ whole: SlotSet, _ fields: [SlotField], _ refinable: Bool) -> Bool {
+        guard deps != depSet || refinable != self.refinable || fields.count != (fieldInfo?.fields.count ?? 0) || whole != wholeDeps else { return false }
+        depSet = deps
+        setFieldInfo(whole: whole, fields: fields)
+        self.refinable = refinable
+        return true
     }
 
     static func operand(_ code: [Instr], _ i: inout Int, _ end: Int) -> Operand? {
@@ -522,6 +591,24 @@ public struct Expr: Hashable {
         i = 0
         guard let a = operand(code, &i, end), let b = operand(code, &i, end), i == end else { return .none }
         return .binary(a, b, op)
+    }
+}
+
+extension Expr {
+    public init(code: [Instr]) {
+        var facts = Facts()
+        for instruction in code { facts.add(instruction) }
+        self = Expr.make(code, &facts)
+    }
+
+    static func make(_ code: [Instr], _ facts: inout Facts) -> Expr {
+        facts.finishSlot()
+        let calls = facts.applies || facts.iterates
+        let fieldInfo = facts.fields.isEmpty && facts.whole == facts.deps ? nil : ExprFieldDeps(whole: facts.whole, fields: facts.fields)
+        let deps = facts.deps, usesLocals = facts.usesLocals, iterates = facts.iterates
+        let compiles = calls || (facts.builds && code.count >= 6), refinable = facts.applies && !facts.whole.isEmpty
+        facts.finish(calls: calls)
+        return Expr(fast: fastPath(code), usesLocals: usesLocals, calls: calls, compiles: compiles, iterates: iterates, refinable: refinable, code: code, depSet: deps, fieldInfo: fieldInfo)
     }
 }
 

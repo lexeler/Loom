@@ -888,6 +888,12 @@ public struct Document: Hashable {
     }
 
     public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
+        var linked = exprs
+        Expr.link(&linked)
+        self.init(title: title, state: state, linked: linked, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+    }
+
+    init(title: String, state: [StateSlot], linked exprs: [Expr], actions: [Action], nodes: [Node], root: Int32, functions: [String], handlers: [Handler], sources: [Source], meta: LoomRecord, vectors: [LoomVector]) {
         self.vectors = vectors
         self.sources = sources
         self.meta = meta
@@ -897,7 +903,6 @@ public struct Document: Hashable {
         self.state = state
         self.slotIndex = LoomSlotIndex(state)
         self.exprs = exprs
-        Expr.link(&self.exprs)
         self.actions = actions
         self.hasAsyncActions = actions.contains(where: \.isAsync)
         self.nodes = nodes
