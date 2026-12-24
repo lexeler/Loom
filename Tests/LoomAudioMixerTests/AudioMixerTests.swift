@@ -257,6 +257,52 @@ final class AudioMixerTests: XCTestCase {
         }
     }
 
+    func testShortLoopsFastPitchesAndLongBlocksReadTheSameFrames() {
+        var random = Seeded(state: 7)
+        for frames in [1, 2, 3, 5, 1021, 1022, 1023, 1024, 1025, 2047, 5000] {
+            for (sourceRate, rate) in [(48000, 1.0), (44100, 1), (96000, 1), (96000, 4), (24000, 2), (22050, 0.25)] {
+                for loop in [false, true] {
+                    let mixer = LoomAudioMixer(offline: true), graph = mixer.makeGraph(), player = graph.makePlayer(.spatial)
+                    graph.attach()
+                    let samples = (0..<(frames * 2)).map { _ in Float.random(in: -0.4...0.4, using: &random) }
+                    let clip = LoomAudioClip(name: "clip", samples: samples, channels: 2, sourceRate: sourceRate)
+                    player.load(clip, loop: loop, from: 0)
+                    player.rate = Float(rate)
+                    player.play()
+                    let gain = LoomAudioMixerGraph.equalPower(0)
+                    var voice = ReferenceVoice(clip: clip, kind: .spatial, loop: loop, start: 0, rate: rate, player: player,
+                                               gain: gain, left: LoomAudioRamp(gain.x), right: LoomAudioRamp(gain.y))
+                    for count in [700, 1, 3000] {
+                        let expected = (0..<count).flatMap { _ -> [Float] in
+                            let frame = voice.next()
+                            return [frame.x, frame.y]
+                        }
+                        _ = mixer.renderOffline(count)
+                        XCTAssertEqual(mixer.rendered, expected, "\(frames) frames at \(sourceRate), rate \(rate), loop \(loop)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testVolumesKeepMovingWhileNothingPlays() {
+        let mixer = LoomAudioMixer(offline: true), graph = mixer.makeGraph()
+        graph.attach()
+        graph.setVolumes(master: 0.5, effects: 0.25, music: 0)
+        _ = mixer.renderOffline(100)
+        XCTAssertEqual(mixer.rendered, [Float](repeating: 0, count: 200))
+        let player = graph.makePlayer(.stereo)
+        player.load(LoomAudioClip(name: "one", samples: [Float](repeating: 1, count: 400), channels: 1, sourceRate: 48000), loop: false, from: 0)
+        player.play()
+        _ = mixer.renderOffline(200)
+        var (master, effects) = (LoomAudioRamp(1), LoomAudioRamp(1))
+        master.move(to: 0.5)
+        effects.move(to: 0.25)
+        let levels = (0..<300).map { _ in effects.next() * master.next() }
+        XCTAssertEqual(stride(from: 0, to: 400, by: 2).map { mixer.rendered[$0] }, Array(levels[100...]))
+        XCTAssertEqual(mixer.rendered.last, 0.125)
+    }
+
     private func withSlowOutput(_ body: (SlowOutput, LoomAudioSession) -> Void) {
         let output = SlowOutput()
         LoomAudioMixer.makeDevice = { _ in output }
