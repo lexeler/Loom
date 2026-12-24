@@ -180,6 +180,19 @@ enum LoomLayerRaster {
         return canvas.image().map { ($0, CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
     }
 
+    static func composed(_ hosted: [(layer: SimpleLayer, frame: CGRect, opacity: Float)], over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage? {
+        let bounds = CGRect(x: 0, y: 0, width: document.width, height: document.height)
+        guard var canvas = LoomLayerCanvas(covering: bounds) else { return nil }
+        draw(document, in: bounds, into: &canvas, .identity, nearest: true, tint: nil, clip: nil)
+        let device = LoomTransform(scaleX: scale, y: scale)
+        for item in hosted {
+            let shift = LoomTransform(translationX: item.frame.minX, y: item.frame.minY)
+            let place = placement(item.layer).concatenating(shift).concatenating(device)
+            render(item.layer, into: &canvas, place, opacity: item.opacity, depth: 0)
+        }
+        return canvas.image()
+    }
+
     static func isMoving(_ layer: SimpleLayer, depth: Int = 0) -> Bool {
         guard depth < deepest else { return false }
         if layer.hasStageMotion { return true }
