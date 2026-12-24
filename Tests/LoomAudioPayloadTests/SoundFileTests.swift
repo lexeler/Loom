@@ -439,6 +439,7 @@ final class SoundFileTests: XCTestCase {
     func testDamagedFilesEndQuicklyOnASmallStack() throws {
         let packet = mono { $0.channel(lines: [8: 1], pulses: [(0, 3)]) }
         let files = [SoundSamples.stereoLossless, SoundSamples.deepLossless, SoundSamples.rawLossless, SoundSamples.clicks, SoundSamples.noise, SoundSamples.sweep,
+                     SoundSamples.lowLayer3, SoundSamples.intensityLayer3,
                      SoundBuilder.movie(SoundBuilder.setup(channels: 1), packets: [packet, packet], gaps: " 00000000 00000840 000001CA 00000000000005F6")]
         let done = expectation(description: "done"), limits = limits
         let thread = Thread {

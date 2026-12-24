@@ -63,10 +63,29 @@ extension LoomFuzz {
         UQAAxCCDt7lmfOnjbVLwXNRD47HIRDwKSAGZgMWg0Tg0NhUAjAD00//4aRgCVzcU///8iwzSkcffKeqIBCIETwAGeicMiUXhUNQ0y+azL/KIKxAIPCofGojGI7DANaAlZnnOf8nF0xSE3oNmHVFalmYh
         UZlEbABQDRRKDwuLR9Hk5Ib0+KHdMCgAA/eMGarYJZzRDYhAAXICxQ6PyCDweMReBJhc4r+K3i5KsR+UAAGtKTAIxH5RMY5DkKiRe0Kc3H1Ik8WeYAARaMwaKx6Jw6Im5CcNEKFnLJiPQCOg6YAIfGID
         CIZDY+DckA==
+        """,
+        """
+        /+M4wAAAAAAAAAAAAEluZm8AAAAPAAAABAAAAxgAdHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0oqKioqKioqKioqKioqKioqKioqKioqKiotHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dH///////////////////
+        //////////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQDPAAAAAAAAAMY895uawAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/+MoxAAdeHrpv0MAA7kHdtt/+AA7
+        u7m7uiIiJ//XfiAYG4//+AZ/5h4//wEfh//of/+GO/4Af/9DDP+AH//Uhn/IH//pDPAAAPDw8PDAAAAAAPDw8PDAAAAAAPDw8PDAAAAAAPDw8PDAAAAAAPDw8PDAAAABAeHh4ekAAAA9sPD//xBAKwEoCAMCAU
+        CgPszp/+MoxA0gUmLCWZpoAkycH/////WFLqp7FmsqqqIWUf7MwAWIDBhRDLn+Ks47QBmtoAlAfpnMw5IWkLSO4YYYb/8NkE5A9RJgtQT4YojP//j1Mi8SRiXS6ZF4vf//5iPUepkXi8Yl0upF42////MS6XTI
+        vF5EuhIGhL//uPWLhUqIqgIwyzzzzz///jFDD8Tr/+MoxA4g+f65kZloAFqrvfbcYjTXHibNDrxTCxga+ZAsPYjPJshKWQ2Fiy8q4F3N8MoWs2GWOwoDuLRwmJqSX+OQrHmTzYlDI8kbGK0VUv/L5qboHy5NDN
+        3UtFdJTo//pqNEETdYEBgLjEt/6D4EABMLBBy7F2f8uTBIIgNIYCIHZ9UAyS7fgAeqqt8zvmZn/+MoxA0QIH4kf8YYANVMscSJaRAOmkUQEDR4GjwlOrBXq8q7/6/I/lv//4K1PLHol///63FTsRQaes6s7///
+        wVVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV
+        """,
+        """
+        //NScAAG4FccaSlWK4EYAlwUsr+lwzJLB+BEREZOPzB6PwaB4IMelw/HpEPipEODwej8ekJFHg+LgVpqHnL4rUug2LFsDFJeBsECMz33rhGAgFCTZ0oXMiuWmENxpqWmplZrtPfpUc24U5dKcpKakFAA8sshYy
+        WnpaelpaSlRzXZNuT/81JwMgn0fXlar/QLk/E62U1FYANXXgsLNIxUqDBaqkttVpqakoVxrNpVDS5CVX0lJSKCUel95EJY4PDh8WCY5x4DB0AUDyhYgOiggOAQTEwHXLVgkADrliyNhe7CHA5xkVkGy5YK17S5
+        BXlhdq1YtbQwfBNasEF0AeV8IXlmIP1sIP/zUHAABshvPKfDFA0HyAKaC5bf4FFTlDqSvsbJkGEAmFJlkuiRAtD2McTuCFjCuMASHUHhyJjhgdDFChdhoWJh0QFwdrg28yHhE/t89GBXWoj1Wmz7vVK1J5gwwa
+        WNLCqGIcs2Cb1B1K0g8YTW4ecQ3CyYuivl8viVhfQ1SMAbB8b/81JwFwUUFzVq6g4GBBgC8ZnMuKIgIF2MAxo8Eijzws4eAwsFIOsN6zAMc2xKCYIGAmFWhgsfLn9zVHZWWlpqeBKl6pYpEYqa1pKUtpSqepqR
+        tFiUtPSs9SB3kBbA0owXxqq9+5e2H+VD8jgnEvhcQumhfLgXmdOhbgMiCEpwuF8eof/zUnBMBGmFW7avAwCAwAJO71RIAvAcawDDhyjDD7x4dGuOFgIOHh0OiIkNcwuH1MLAGOCI4CC0ODxofAQOGhU844ghJG
+        AmgNoGJQdQ6QAiPxud3AXkBAgEthCOg8QVNTUlJjTI/BWoUcpz211SafV1GuAaTTssP1wQE3H/H305aGkR//NScJMLsIl6nsiUXglIKldJnWADVUuSzpHLbFTJ70ywFPBtNTUyqtIgRL4U1LTPLdpkk6anpaWk
+        eimprNMSgC9PK6eGaWwhuXbQKpaSUU7h0y2mc3IDUVpaSkVWQJU18GgGrZ6WkpKVdFLS09M4vfYNcpKW9epi56K1NV1fZWBABxP/81BwfgCoAUm6zbQAp5nO91+f+CE2npS6tPIaVZRapAjS09SkpAwBWs0tII
+        3hNLbQozlQwtAZn+BXQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         """
     ].compactMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
 
-    private static let soundFields = ["moov", "mvhd", "mdhd", "elst", "stsd", "stts", "stsc", "stsz", "stco", "esds", "alac", "desc", "kuki", "pakt", "data"]
+    private static let soundFields = ["moov", "mvhd", "mdhd", "elst", "stsd", "stts", "stsc", "stsz", "stco", "esds", "alac", "desc", "kuki", "pakt", "data", "Info", "Lavc"]
 
     static func soundInput(_ rng: inout LoomFuzzRng, iteration: Int) -> Data {
         var file = rng.pick(soundCorpus)
