@@ -6516,6 +6516,7 @@ public final class LoomRuntime {
                         }
                     }
                 }
+                refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
                 recomputeUp(e)
                 return true
             }
@@ -6567,6 +6568,7 @@ public final class LoomRuntime {
                     }
                 }
             }
+            refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
             recomputeUp(e)
             return true
         }
@@ -6842,6 +6844,7 @@ public final class LoomRuntime {
         }
         applyStickyOps(e, node: node, items: items, batch: batch, changed: changed)
         mark(e, .children)
+        refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
         recomputeUp(e)
         return true
     }

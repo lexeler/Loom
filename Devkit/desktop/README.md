@@ -97,7 +97,9 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md). The renderer skips `.ascii`, glyph materials, grass, `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md). The renderer skips glyph materials, grass, `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+
+For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
 For `Model("hero.glb")`, pass `--models models.json` with `{"hero.glb":"hero.tgm3"}`. The keys are exact model names. File paths are relative to the manifest. Each file contains a [LoomModelPayload](../../docs/3d-models.md#pipeline) prepared by the host's importer outside the renderer. The manifest can list up to 64 models with a combined budget of 128 MiB, counting the larger of each file and its decoded asset. Sibling screens share the manifest. A clip can send markers to `on animationEvent(name, id, clip)`. The last two parameters are optional.
 
@@ -130,6 +132,10 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 ## Legacy strikethrough
 
 `.strikeStyle("legacy")` draws the strikethrough of a text as a line of one point in the color of each run, half a cap height above the baseline and rounded outwards to whole points, by the rule LoomUI uses. In a shortened line it stops at the visible text and leaves out the ellipsis.
+
+## Keyframes
+
+`.keyframes(text:)` draws each string in the laid-out box of the `Text`, without a new layout, and the text itself again when the timeline ends. `sampled: true` with a `timeline:` above it, `copies:` and `fall:` show the strings, offsets and opacities LoomUI shows. With Reduce Motion the text stands still.
 
 ## Transitions
 
@@ -418,6 +424,12 @@ Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in th
 ## Windows location, camera and microphone
 
 `Platform.current.location` finds one place through `Geolocator`. A request asks Windows for access first, and cancelling it stops the search. An altitude, heading or speed that Windows doesn't know is left out. `Platform.current.capturePermissions` reads and asks for access to the camera and the microphone through `AppCapability`. When this Windows can't answer, the access counts as granted, as `WindowsCapturePermissions` decides. LoomDesktop doesn't open the camera itself.
+
+## Windows dictation
+
+`Platform.current.speech` turns speech into text with the desktop dictation engines installed in Windows, so the audio stays on the computer. `supportedLocales` lists their languages. Without such an engine dictation is not supported. Dictation does not train the speech profile of the user. Every recognition runs its own SAPI recognizer on a thread of its own. It hears only the samples that the caller appends, and the host never opens the microphone. Words arrive on the main thread while the audio comes in, and a pause ends the phrase and makes it final. At most 64 MiB of audio wait for the engine, about 11 minutes at 48 kHz. More than that ends the recognition with an error after the words before it.
+
+`cargo test --features capture speech -- --ignored` in `Devkit/gpui` lets a voice of Windows say a sentence into memory and recognizes it. `LOOM_SPEECH_SMOKE` names a file with raw 16-bit mono samples at 16 kHz in which someone says "good morning", and `SpeechTests` sends it through the whole platform. `cargo test -p loom_win32_shell -- --include-ignored` checks the audio stream and that the recognizer does not adapt to the speaker. None of these tests makes a sound.
 
 ## Windows notifications
 

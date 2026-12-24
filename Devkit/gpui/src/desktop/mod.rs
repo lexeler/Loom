@@ -86,6 +86,8 @@ mod silhouette;
 mod sound_player;
 #[cfg(target_os = "windows")]
 mod sounds;
+#[cfg(target_os = "windows")]
+mod speech;
 mod stage;
 mod surface;
 #[cfg(target_os = "windows")]

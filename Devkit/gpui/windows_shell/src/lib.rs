@@ -2,6 +2,7 @@
 
 mod pictures;
 pub mod resources;
+pub mod speech;
 
 pub use pictures::{Picture, icon, thumbnail};
 use std::ffi::{c_void, OsStr};

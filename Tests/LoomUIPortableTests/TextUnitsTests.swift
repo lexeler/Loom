@@ -22,6 +22,20 @@ final class TextUnitsTests: XCTestCase {
         }
     }
 
+    func testParagraphExcludesLeadingAndTrailingLineFeeds() {
+        let text: NSString = "\nабзац\n"
+        for index in 1...5 {
+            XCTAssertEqual(TextUnits.paragraph(in: text, at: index), NSRange(location: 1, length: 5))
+        }
+        XCTAssertEqual(TextUnits.paragraph(in: text, at: 0), NSRange(location: 1, length: 0))
+        XCTAssertEqual(TextUnits.paragraph(in: text, at: 6), NSRange(location: 7, length: 0))
+    }
+
+    func testEmptyParagraphAfterTheFinalLineFeed() {
+        XCTAssertEqual(TextUnits.paragraph(in: "\n", at: 0), NSRange(location: 1, length: 0))
+        XCTAssertEqual(TextUnits.paragraph(in: "text\n", at: 5), NSRange(location: 5, length: 0))
+    }
+
     func testParagraphStopsAtLineFeedsAndKeepsCarriageReturns() {
         let text: NSString = "a\n漢字🙂\r\nlast"
         for index in 2...6 {

@@ -433,6 +433,17 @@ bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
 void loom_sound_beep(void);
+typedef struct { const int16_t *_Nonnull data; size_t length; } LoomSpeechSamples;
+void loom_speech_engines(void (*_Nonnull attribute)(const char *_Nonnull engine, const char *_Nonnull name, const char *_Nonnull value));
+void loom_speech_locale(uint32_t language, void (*_Nonnull found)(const char *_Nonnull name));
+bool loom_speech_open(uint32_t id, const char *_Nonnull engine, uint32_t rate,
+                      void (*_Nonnull event)(uint32_t id, int32_t kind, int32_t status, const char *_Nonnull words));
+void loom_speech_write(uint32_t id, LoomSpeechSamples samples);
+void loom_speech_finish(uint32_t id);
+void loom_speech_close(uint32_t id);
+static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data, size_t length) {
+    if (length > 0) { loom_speech_write(id, (LoomSpeechSamples){data, length}); }
+}
 bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);

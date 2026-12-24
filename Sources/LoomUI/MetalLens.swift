@@ -3,8 +3,12 @@ import LoomCore
 
 struct LoomTabInk {
     var icons: [CALayer]
-    var neutral: [Double]
-    var selected: [Double]
+    var neutral: CGColor
+    var selected: CGColor
+
+    static func components(_ color: CGColor, in space: CGColorSpace) -> [Double] {
+        (color.converted(to: space, intent: .relativeColorimetric, options: nil)?.components ?? [0, 0, 0]).map(Double.init)
+    }
 }
 
 final class LoomMetalLens {
@@ -327,8 +331,9 @@ final class LoomMetalLens {
             }
             if let ink, let selected = made.selected, let neutral = made.neutral {
                 guard let marked = picture(selected, owner: pictures[1]), let plain = picture(neutral, owner: pictures[2]) else { return }
-                drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(ink.selected, dark: isDark), from: ink.selected, by: tabs.iconOpacity))
-                drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: ink.neutral, by: tabs.iconOpacity))
+                let accent = LoomTabInk.components(ink.selected, in: space.cgSpace), text = LoomTabInk.components(ink.neutral, in: space.cgSpace)
+                drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(accent, dark: isDark), from: accent, by: tabs.iconOpacity))
+                drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: tabs.iconOpacity))
             }
             drawn.clean = glass?.group?.clean
             drawn.press = glass?.pressed(in: root, live: !LoomMetalGlass.stills)

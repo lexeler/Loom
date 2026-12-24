@@ -28,6 +28,7 @@ public final class WindowsPlatform: PlatformServicing {
     public let memoryPressure: PlatformMemoryPressure
     public let application: PlatformApplication
     public let sounds: PlatformSounds
+    public let speech: PlatformSpeech
     public let processUsage: PlatformProcessUsage
     public let accessibility: PlatformAccessibility
     public let secrets: PlatformSecrets
@@ -85,6 +86,7 @@ public final class WindowsPlatform: PlatformServicing {
         processUsage = WindowsProcessUsage(times: HostProcessUsage.times, privateBytes: HostProcessUsage.privateBytes)
         let feedback = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
         sounds = feedback
+        speech = WindowsSpeech(host: HostSpeech(), onMain: Self.onMain)
         cursor = HostCursor(over: feedback)
         #else
         workspace = base.workspace
@@ -99,6 +101,7 @@ public final class WindowsPlatform: PlatformServicing {
         capturePermissions = base.capturePermissions
         location = base.location
         sounds = base.sounds
+        speech = base.speech
         processUsage = base.processUsage
         cursor = HostCursor(over: base.cursor)
         #endif
