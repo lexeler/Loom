@@ -139,7 +139,6 @@ public extension LoomHostedArtwork {
         return !exposed || window.root.hitTest(location)?.isDescendant(of: host) == true
     }
 
-    var colorSpace: LoomColorSpace { LoomRasterSpace.sRGB }
     func hosted(in host: LoomHostView?) { mount(in: host) }
 }
 
