@@ -412,3 +412,124 @@ fn gif_keeps_transparency_and_delays_when_seeking_backwards() {
     assert_eq!(frame(id, 0.039999), [[0; 4], red].concat());
     loom_media_close(id);
 }
+
+fn lottie(width: &str, height: &str, rate: &str, first: &str, last: &str) -> String {
+    let rect = r#"{"ty":"rc","p":{"k":[8,8]},"s":{"k":[16,16]},"r":{"k":0}},{"ty":"fl","c":{"k":[1,0,0]},"o":{"k":100}},{"ty":"tr"}"#;
+    let turn = r#"{"a":1,"k":[{"t":0,"s":[0],"o":{"x":0,"y":0},"i":{"x":1,"y":1}},{"t":9,"s":[90]}]}"#;
+    format!(
+        r#"{{"w":{width},"h":{height},"fr":{rate},"ip":{first},"op":{last},"layers":[{{"ty":4,"ip":{first},"op":{last},"ks":{{"r":{turn}}},"shapes":[{{"ty":"gr","it":[{rect}]}}]}}]}}"#
+    )
+}
+
+#[test]
+fn the_swipe_icons_of_the_chat_list_play() {
+    for name in ["pin", "unpin", "mute", "unmute", "delete"] {
+        let json = std::fs::read(format!("fixtures/anim_{name}.json")).unwrap();
+        let id = loom_media_open_lottie_json(&json);
+        assert_ne!(id, 0, "{name} is refused: {:?}", loom_media_refusal());
+        assert_eq!((loom_media_width(id), loom_media_height(id)), (228, 228));
+        assert_eq!((loom_media_frame_count(id), loom_media_duration(id)), (3600, 60.));
+        let shown = |at: f64| frame(id, at).iter().filter(|value| **value != 0).count();
+        assert!(shown(0.5) > 1000 && shown(59.99) > 1000, "{name} is empty");
+        assert!(frame(id, 0.) != frame(id, 0.25), "{name} stands still");
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_lottie_file_opens_without_gzip() {
+    let path = "fixtures/anim_pin.json";
+    let json = std::fs::read(path).unwrap();
+    let ids = [
+        loom_media_open_path(path.as_bytes().into()),
+        loom_media_open_bytes(json.as_slice().into()),
+        loom_media_open_bytes([b" \n".as_slice(), &json].concat().as_slice().into()),
+    ];
+    let same = loom_media_open_lottie_json(&json);
+    let expected = frame(same, 0.25);
+    loom_media_close(same);
+    for id in ids {
+        assert_ne!(id, 0);
+        assert!(frame(id, 0.25) == expected);
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_large_animation_opens_with_as_many_pixels_as_a_sticker_may_have() {
+    for (width, height, size) in [
+        (1024, 1024, (1024, 1024)),
+        (1025, 1023, (1025, 1023)),
+        (1080, 1080, (1024, 1024)),
+        (1920, 1080, (1365, 768)),
+        (1080, 1920, (768, 1365)),
+        (8192, 128, (8192, 128)),
+        (8192, 2048, (2048, 512)),
+        (4000, 4000, (1024, 1024)),
+    ] {
+        let json = lottie(&width.to_string(), &height.to_string(), "30", "0", "10");
+        let id = loom_media_open_lottie_json(json.as_bytes());
+        assert_eq!((loom_media_width(id), loom_media_height(id)), size, "{width}x{height}");
+        assert_eq!(frame(id, 0.1).len(), size.0 as usize * size.1 as usize * 4);
+        loom_media_close(id);
+    }
+}
+
+#[test]
+fn a_refused_animation_says_why() {
+    for ([width, height, rate, first, last], reason) in [
+        (["8192", "2049", "30", "0", "10"], "8192x2049 is too large"),
+        (["8193", "1", "30", "0", "10"], "limit"),
+        (["1e9", "512", "30", "0", "10"], "limit"),
+        (["0", "512", "30", "0", "10"], "limit"),
+        (["-1", "512", "30", "0", "10"], "limit"),
+        (["512", "512", "0", "0", "10"], "frame rate"),
+        (["512", "512", "-30", "0", "10"], "frame rate"),
+        (["512", "512", "0.5", "0", "10"], "0.5 frames per second"),
+        (["512", "512", "1e9", "0", "10"], "frame rate"),
+        (["512", "512", "30", "10", "0"], ""),
+        (["512", "512", "30", "5", "5"], ""),
+        (["512", "512", "60", "0", "18001"], "longer than 300 seconds"),
+        (["512", "512", "60", "0", "1e9"], "longer than 300 seconds"),
+        (["512", "512", "60", "-1e9", "1e9"], "longer than 300 seconds"),
+    ] {
+        let json = lottie(width, height, rate, first, last);
+        assert_eq!(loom_media_open_lottie_json(json.as_bytes()), 0, "{json}");
+        let said = loom_media_refusal().unwrap();
+        println!("{width}x{height}, {rate} fps, {first} to {last}: {said}");
+        assert!(!said.is_empty() && said.contains(reason), "{said}");
+        assert_eq!(loom_media_refusal(), None);
+    }
+    for json in ["", "{", "[]", "{}"] {
+        assert_eq!(loom_media_open_lottie_json(json.as_bytes()), 0);
+        assert!(loom_media_refusal().is_some());
+    }
+    assert_eq!(loom_media_open_bytes(b"\x1f\x8bno gzip".as_slice().into()), 0);
+    assert!(loom_media_refusal().unwrap().contains("gzip"));
+    assert_eq!(loom_media_open_bytes(b"text".as_slice().into()), 0);
+    assert_eq!(loom_media_refusal(), None);
+}
+
+#[test]
+fn the_longest_animation_opens() {
+    for (rate, first, last, frames, seconds) in [
+        ("60", "0", "18000", 18_000, 300.),
+        ("240", "0", "72000", 72_000, 300.),
+    ] {
+        let id = loom_media_open_lottie_json(lottie("64", "64", rate, first, last).as_bytes());
+        assert_eq!(loom_media_frame_count(id), frames, "{rate} fps, {first} to {last}");
+        assert!((loom_media_duration(id) - seconds).abs() < 1e-5);
+        let mut starts = vec![-1.; frames as usize];
+        assert!(loom_media_frame_starts(id, &mut starts));
+        for index in [0, 1, frames / 2, frames - 1] {
+            assert_eq!(starts[index as usize], loom_media_frame_start(id, index));
+        }
+        assert!(starts.is_sorted() && starts[0] == 0.);
+        assert!(!loom_media_frame_starts(id, &mut starts[1..]));
+        for at in [0., seconds / 2., seconds, 1e9] {
+            assert_eq!(frame(id, at).len(), 64 * 64 * 4);
+        }
+        loom_media_close(id);
+        assert!(!loom_media_frame_starts(id, &mut starts));
+    }
+}
