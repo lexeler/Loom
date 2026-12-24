@@ -202,16 +202,30 @@ extension Codegen {
         return LoomGameValues.spriteSheet(sheet, pixels: pixels)
     }
 
-    mutating func tiledText(_ source: String, _ loc: Location) throws -> String {
+    mutating func tiledText(_ source: String, _ loc: Location) throws -> LoomModuleSource {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("{") { return trimmed }
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("<") { return LoomModuleSource(id: sourceID ?? "", text: trimmed) }
         guard let resolve = moduleResolver else { throw error("tilemap tiled: \"\(source)\" needs a file resolver; pass the map's JSON inline or compile with modules", loc) }
         let lower = trimmed.lowercased()
-        guard lower.hasSuffix(".tmj") || lower.hasSuffix(".json") else { throw error("tilemap tiled: is Tiled JSON or a path to a .tmj file", loc) }
+        guard [".tmx", ".tmj", ".json"].contains(where: lower.hasSuffix) else { throw error("tilemap tiled: is a Tiled map or a path to a .tmx or .tmj file", loc) }
         do {
-            return try resolve(trimmed, sourceID).text
+            return try resolve(trimmed, sourceID)
         } catch {
-            throw self.error("tilemap tiled: \(error)", loc)
+            throw self.error("tilemap tiled: \(Self.reason(error))", loc)
+        }
+    }
+
+    private static func reason(_ error: Error) -> String { (error as? CocoaError)?.localizedDescription ?? "\(error)" }
+
+    private func parsed(_ map: LoomModuleSource) throws -> LoomTilemap {
+        guard let resolve = moduleResolver else { return try LoomTiled.parse(map.text) }
+        return try LoomTiled.parse(map.text) { path in
+            guard [".tsx", ".tsj", ".tx", ".tj", ".json"].contains(where: path.lowercased().hasSuffix) else { throw LoomTilemapError("\(path) is not a Tiled tileset or template") }
+            do {
+                return try resolve(path, map.id.isEmpty ? nil : map.id).text
+            } catch {
+                throw LoomTilemapError("\(path): \(Self.reason(error))")
+            }
         }
     }
 
@@ -223,6 +237,11 @@ extension Codegen {
         try check("tileheight", map.tileHeight)
         for tileset in map.tilesets {
             let owner = "tileset at firstgid \(tileset.firstGid):"
+            for (id, info) in tileset.tiles.sorted(by: { $0.key < $1.key }) {
+                guard let picture = info.picture else { continue }
+                try check("\(owner) picture of tile \(id): width", picture.width)
+                try check("\(owner) picture of tile \(id): height", picture.height)
+            }
             let hasPolygons = tileset.tiles.values.contains { $0.collision == .slopeRight || $0.collision == .slopeLeft || $0.collision == .custom && !$0.shapes.isEmpty }
             if !tileset.image.isEmpty || hasPolygons {
                 try check("\(owner) tilewidth", tileset.tileWidth)
@@ -242,12 +261,13 @@ extension Codegen {
     mutating func tilemap(_ values: [String: Value], _ loc: Location) throws -> Value {
         var pixels: [String: Value] = [:]
         if let tiled = values["tiled"] {
-            guard values.count == 1, let text = tiled.asString else { throw error("tilemap tiled: takes the map alone (Tiled JSON or a .tmj path)", loc) }
+            guard values.count == 1, let text = tiled.asString else { throw error("tilemap tiled: takes the map alone (its text or a path to a .tmx or .tmj file)", loc) }
             let source = try tiledText(text, loc)
-            guard source.utf8.count <= LoomTiled.maxBytes else { throw error("tilemap tiled: map is larger than \(LoomTiled.maxBytes >> 20) MB", loc) }
-            let map = try LoomTiled.parse(source)
+            guard source.text.utf8.count <= LoomTiled.maxBytes else { throw error("tilemap tiled: map is larger than \(LoomTiled.maxBytes >> 20) MB", loc) }
+            let map = try parsed(source)
             try checkRuntimeLimits(map)
             for ts in map.tilesets { if let art = try pixelsValue(named: ts.image, loc) { pixels[ts.image] = art } }
+            for image in map.singlePictures.sorted() where pixels[image] == nil { pixels[image] = try pixelsValue(named: image, loc) }
             return LoomGameValues.tilemap(map, pixels: pixels)
         }
         guard let image = values["tileset"]?.asString, !image.isEmpty else { throw error("tilemap tileset: names a pixels declaration or an image", loc) }
