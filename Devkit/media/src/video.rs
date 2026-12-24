@@ -22,6 +22,8 @@ const MIN_SHOWN: usize = 16;
 const MAX_REORDERED: usize = 16;
 const DISCARDED: u32 = 4;
 const IDLE: Duration = Duration::from_secs(2);
+const SCALED: &str = "scale=round(iw*sar):ih";
+const EDGES: [&str; 4] = ["-map", "[row]", "-map", "[column]"];
 
 struct Input {
     file: NamedTempFile,
@@ -62,7 +64,7 @@ impl Input {
         })
     }
 
-    fn source(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
+    fn input(&self, from: Option<i64>) -> FfmpegCommand {
         let mut command = process::command();
         command
             .args(["-max_pixels", &MAX_PIXELS.to_string()])
@@ -71,20 +73,26 @@ impl Input {
         if let Some(from) = from {
             command.args(["-ss", &format!("{from}us")]);
         }
-        command
-            .arg("-i")
-            .arg(self.file.path())
-            .args(["-map", "0:v:0", "-map_metadata", "-1", "-threads", "1"])
-            .args(["-frames:v", &frames.to_string()]);
+        command.arg("-i").arg(self.file.path());
         command
     }
 
     fn command(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
-        let mut command = self.source(from, frames);
+        let mut command = self.input(from);
+        pictures(command.args(["-map", "0:v:0", "-vf", SCALED]), frames);
         command
-            .args(["-vf", "scale=round(iw*sar):ih"])
-            .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
-            .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"]);
+    }
+
+    fn edges(&self, pictures: &str) -> FfmpegCommand {
+        let mut command = self.input(None);
+        let copies = if pictures.is_empty() { 2 } else { 3 };
+        command.args([
+            "-filter_complex",
+            &format!(
+                "[0:v:0]{SCALED},format=rgba,split={copies}[wide][tall]{pictures};\
+                 [wide]crop=iw:1:0:0[row];[tall]crop=1:ih:0:0[column]"
+            ),
+        ]);
         command
     }
 
@@ -115,12 +123,11 @@ impl Input {
     }
 
     fn whole(&self, count: Arc<OnceLock<usize>>) -> Option<(Option<Frames>, String)> {
-        let mut command = self.command(None, MAX_FRAMES + 1);
-        command.args([
-            "-f",
-            "tee",
-            "[f=framecrc:flush_packets=1]pipe:2|[f=rawvideo]pipe:1",
-        ]);
+        let mut command = self.edges("[whole]");
+        pictures(command.args(EDGES), MAX_FRAMES + 1);
+        command.args(["-flush_packets", "1", "-f", "framecrc", "pipe:2"]);
+        pictures(command.args(["-map", "[whole]"]), MAX_FRAMES + 1);
+        command.args(["-f", "rawvideo", "pipe:1"]);
         let (send, size) = channel();
         let (frames, info) = process::run(
             command,
@@ -131,13 +138,15 @@ impl Input {
     }
 
     fn packets(&self) -> Option<String> {
-        let mut command = self.source(None, MAX_CLIP_FRAMES + 1);
-        command.args(["-c:v", "copy"]);
+        let mut command = self.input(None);
+        limited(command.args(["-map", "0:v:0"]), MAX_CLIP_FRAMES + 1).args(["-c:v", "copy"]);
         listed(command)
     }
 
     fn decoded(&self) -> Option<String> {
-        listed(self.command(None, MAX_CLIP_FRAMES + 1))
+        let mut command = self.edges("");
+        pictures(command.args(EDGES), MAX_CLIP_FRAMES + 1);
+        listed(command)
     }
 
     fn streamed(self, timeline: Timeline) -> Option<Media> {
@@ -158,6 +167,18 @@ impl Input {
             }),
         })
     }
+}
+
+fn limited(command: &mut FfmpegCommand, frames: usize) -> &mut FfmpegCommand {
+    command
+        .args(["-map_metadata", "-1", "-threads", "1"])
+        .args(["-frames:v", &frames.to_string()])
+}
+
+fn pictures(command: &mut FfmpegCommand, frames: usize) {
+    limited(command, frames)
+        .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
+        .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"]);
 }
 
 fn listed(mut command: FfmpegCommand) -> Option<String> {
@@ -308,12 +329,11 @@ fn read_info(info: ChildStderr, size: Sender<Size>) -> Option<Vec<u8>> {
     let mut info = BufReader::new(info);
     let mut header = Vec::new();
     loop {
-        let start = header.len();
-        let mut line = info.by_ref().take((MAX_INFO - start) as u64);
+        let mut line = info.by_ref().take((MAX_INFO - header.len()) as u64);
         if line.read_until(b'\n', &mut header).ok()? == 0 {
             break;
         }
-        if let Some(found) = dimensions(std::str::from_utf8(&header[start..]).ok()?) {
+        if let Some(found) = dimensions(std::str::from_utf8(&header).ok()?) {
             size.send(found).ok()?;
             break;
         }
@@ -348,10 +368,9 @@ fn read_frames(
 }
 
 fn dimensions(info: &str) -> Option<Size> {
-    let dimensions = info
-        .lines()
-        .find_map(|line| line.strip_prefix("#dimensions 0: "))?;
-    let (w, h) = dimensions.split_once('x')?;
+    let edge = |name| info.lines().find_map(|line: &str| line.strip_prefix(name));
+    let w = edge("#dimensions 0: ")?.strip_suffix("x1")?;
+    let h = edge("#dimensions 1: ")?.strip_prefix("1x")?;
     Size::new(w.parse().ok()?, h.parse().ok()?)
 }
 
@@ -368,15 +387,19 @@ fn timeline(info: &str, limit: usize) -> Option<Timeline> {
     let mut times = Vec::new();
     for line in info.lines().filter(|s| !s.starts_with('#')) {
         let mut fields = line.split(',').map(str::trim);
-        if fields.next()? != "0" || times.len() >= limit {
-            return None;
-        }
+        let is_row = fields.next()? == "0";
         let start = fields.nth(1)?.parse().ok()?;
         let delay = fields.next()?.parse().ok()?;
-        if fields.next()?.parse::<usize>().ok()? != size.bytes {
+        let edge = if is_row { size.width } else { size.height };
+        if fields.next()?.parse::<usize>().ok()? != edge as usize * 4 {
             return None;
         }
-        times.push((start, delay));
+        if is_row {
+            if times.len() >= limit {
+                return None;
+            }
+            times.push((start, delay));
+        }
     }
     Timeline::new(size, &times)
 }
@@ -433,8 +456,8 @@ mod tests {
 
     #[test]
     fn variable_pts_and_malformed_output() {
-        let header = "#dimensions 0: 1x1\n#tb 0: 1/1000000\n";
-        let valid = format!("{header}0,0,90,10,4,0\n0,0,100,35,4,0\n0,0,135,25,4,0");
+        let header = "#tb 0: 1/1000000\n#dimensions 0: 1x1\n#dimensions 1: 1x1\n";
+        let valid = format!("{header}0,0,90,10,4,0\n1,0,90,10,4,0\n0,0,100,35,4,0\n0,0,135,25,4,0");
         let media = from_streams(&valid, black(3)).unwrap();
         assert_eq!(media.starts, [0, 10, 45]);
         assert_eq!(media.duration, 70);
@@ -443,10 +466,20 @@ mod tests {
             "",
             "0,0,0,10,4,0\n0,0,-1,10,4,0",
             "0,0,0,10,7,0",
+            "0,0,0,10,4,0\n1,0,0,10,8,0\n0,0,10,10,4,0",
             "0,0,-1,10,4,0\n0,0,9223372036854775807,10,4,0",
             "0,0,0,10,4,0\n0,0,5,18446744073709551615,4,0",
         ] {
             assert!(from_streams(&format!("{header}{bad}"), black(2)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_row_and_a_column_give_the_size() {
+        let size = |info| dimensions(info).map(|size| (size.width, size.height));
+        assert_eq!(size("#dimensions 0: 512x1\n#dimensions 1: 1x100\n"), Some((512, 100)));
+        for bad in ["#dimensions 0: 512x1\n", "#dimensions 0: 512x100\n#dimensions 1: 1x100\n", "#dimensions 0: 0x1\n#dimensions 1: 1x9\n"] {
+            assert_eq!(size(bad), None, "{bad}");
         }
     }
 
