@@ -323,10 +323,10 @@ final class PortableHostedLayerTests: XCTestCase {
         window.backingScaleFactor = 1
         let view = try hosting("Media(\"sticker\").frame(width: 30, height: 30)", picture)
         let layer = try XCTUnwrap(picture.nativeContent as? SimpleLayer)
-        XCTAssertEqual(picture.scales.last, 1)
+        XCTAssertEqual(picture.scales, [1])
         XCTAssertEqual(layer.contentsScale, 1)
         window.backingScaleFactor = 3
-        XCTAssertEqual(picture.scales.last, 3)
+        XCTAssertEqual(picture.scales, [1, 3])
         XCTAssertEqual(layer.contentsScale, 3)
         XCTAssertNotNil(view.window)
     }
