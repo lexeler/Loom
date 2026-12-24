@@ -451,6 +451,7 @@ extension Desktop {
     static func takesReturn() -> Bool { reader.map(accept) == true }
 
     static func holder(of id: String) -> Screen? {
+        if let stage, layers.last?.document === stage.screen, let held = stage.holder(of: id) { return held }
         for layer in layers.reversed() where layer.card?.isModal != false || layer.document.hasElement(id) {
             return layer.page.flatMap { !layer.document.hasElement(id) && $0.window.hasElement(id) ? $0.window : nil } ?? layer.document
         }

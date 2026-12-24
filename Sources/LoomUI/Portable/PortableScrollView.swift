@@ -8,6 +8,7 @@ open class ScrollView: LoomHostView {
 
     public final class ClipView: LoomHostView {
         fileprivate let plane = LoomHostView()
+        fileprivate var insets = NSEdgeInsets()
 
         fileprivate var document: LoomHostView? {
             didSet {
@@ -29,13 +30,23 @@ open class ScrollView: LoomHostView {
         public func scroll(to point: CGPoint) {
             let area = documentRect
             func kept(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { value.isFinite ? max(low, min(value, max(low, high))) : low }
-            plane.setFrameOrigin(CGPoint(x: -kept(point.x, area.minX, area.maxX - bounds.width), y: -kept(point.y, area.minY, area.maxY - bounds.height)))
+            plane.setFrameOrigin(CGPoint(x: -kept(point.x, area.minX - insets.left, area.maxX + insets.right - bounds.width), y: -kept(point.y, area.minY - insets.top, area.maxY + insets.bottom - bounds.height)))
         }
     }
 
     public let contentView = ClipView()
     public var applyExternalScroll: ((LoomInputEvent) -> Bool)?
     public var onScroll: (() -> Void)?
+    public var contentInsets: NSEdgeInsets {
+        get { contentView.insets }
+        set {
+            let isAtTop = offset.y <= -contentInsets.top
+            contentView.insets = newValue
+            offset = CGPoint(x: offset.x, y: isAtTop ? -newValue.top : offset.y)
+        }
+    }
+
+    public func adoptOverlayScroller() { verticalScrollElasticity = .allowed }
     public var hitTestRedirect: ((LoomHostView, CGPoint) -> LoomHostView?)?
     public var verticalScrollElasticity = Elasticity.automatic
     public var clips = true { didSet { (masksToBounds, contentView.masksToBounds) = (clips, clips) } }

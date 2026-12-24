@@ -50,4 +50,35 @@ final class ElementBackingTests: XCTestCase {
         view.updateNow()
         XCTAssertFalse(backing.isAttached)
     }
+
+    func testAnElementShowsAndHidesTheViewsHostedInside() throws {
+        let native = NSView(frame: .zero), window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 60, height: 40), styleMask: .borderless, backing: .buffered, defer: false)
+        native.wantsLayer = true
+        native.layer?.backgroundColor = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let control = LoomHostedControl(native)
+        let view = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Media(\"card\").frame(width: 60, height: 20) Rect().fill(\"#00ff00\").frame(width: 60, height: 20) }.id(\"row\")"),
+                            context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 60, height: 40), trust: .app, rendersInitially: false)
+        view.media = { _, _ in control }
+        window.contentView = view
+        view.updateNow()
+        window.displayIfNeeded()
+        CATransaction.flush()
+        XCTAssertTrue(native.isDescendant(of: view))
+        let row = try XCTUnwrap(view.element(id: "row")), layer = try XCTUnwrap(native.layer)
+        XCTAssertNotNil(layer.superlayer)
+        func isHidden() -> Bool { (layer.animationKeys() ?? []).contains { $0.hasPrefix("loom.elementBacking.") } }
+        let plain = LoomElementBacking(row, in: view), whole = LoomElementBacking(row, in: view, withHosted: true)
+        plain.hide()
+        XCTAssertFalse(isHidden())
+        plain.show()
+        let shown = try XCTUnwrap(whole.displayed(in: CGRect(x: 0, y: 0, width: 60, height: 100)))
+        XCTAssertEqual(shown.frame, CGRect(x: 0, y: 0, width: 60, height: 40))
+        let scale = shown.image.height / 40
+        XCTAssertGreaterThan(try pixel(shown.image, 10, 10 * scale)[0], 200)
+        XCTAssertGreaterThan(try pixel(shown.image, 10, 30 * scale)[1], 200)
+        whole.hide(for: 4)
+        XCTAssertTrue(isHidden())
+        whole.show()
+        XCTAssertFalse(isHidden())
+    }
 }

@@ -24,6 +24,8 @@ extension LoomTypesetter {
             label = .init(string, font: font ?? .systemFont(ofSize: 12), kern: kern == 0 ? nil : kern)
         }
 
+        public var layoutSize: CGSize { containerSize(width: .greatestFiniteMagnitude) }
+
         public func containerSize(width: CGFloat) -> CGSize {
             let padding = Self.linePadding * 2
             guard label.length > 0, width > padding else { return CGSize(width: padding, height: 0) }

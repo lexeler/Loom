@@ -129,7 +129,7 @@ public final class LoomElementBacking {
     private weak var element: Element?
     private var isHidden = false
 
-    public init(_ element: Element, in view: LoomView) { (self.view, self.element) = (view, element) }
+    public init(_ element: Element, in view: LoomView, withHosted: Bool = false) { (self.view, self.element) = (view, element) }
     deinit { show() }
 
     public var isAttached: Bool {
@@ -143,7 +143,18 @@ public final class LoomElementBacking {
         return LoomElementPicturePlan.fits(element.frame.size, scale: scale) ? view.surface.picture(of: element, scale: scale) : nil
     }
 
-    public func hide() { conceal(true) }
+    public func displayed(in frame: CGRect) -> (frame: CGRect, image: LoomPixelImage)? {
+        guard let view, let element, view.window != nil else { return nil }
+        let shown = view.surface.shownFrame(of: element).frame, area = frame.offsetBy(dx: shown.minX - view.rect(of: element).minX, dy: shown.minY - view.rect(of: element).minY).intersection(view.visibleRect)
+        guard !area.isEmpty, let image = view.snapshotPicture(in: area) else { return nil }
+        return (area, image)
+    }
+
+    public func hide(for seconds: TimeInterval? = nil) {
+        conceal(true)
+        if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.show() } }
+    }
+
     public func show() { conceal(false) }
 
     private func conceal(_ hidden: Bool) {
@@ -214,5 +225,12 @@ public final class LoomTextGhost {
     }
 
     public func motion(_ carrier: String, in host: LoomHost) -> LoomKeyframePlayer.Target { .play(carrier, on: layer) }
+}
+
+public enum LoomLayerSnapshot {
+    public static func image(of layer: LoomHostLayer, native: (scale: CGFloat, space: LoomColorSpace)? = nil) -> LoomPixelImage? {
+        guard let layer = layer as? SimpleLayer else { return nil }
+        return layer.contents as? LoomPixelImage ?? layer.sublayers?.lazy.compactMap { image(of: $0, native: native) }.first
+    }
 }
 #endif

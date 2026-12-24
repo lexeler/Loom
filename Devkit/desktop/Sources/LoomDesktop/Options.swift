@@ -148,7 +148,7 @@ struct Options {
         let height: Double?
     }
 
-    init(_ arguments: [String]) throws {
+    init(_ arguments: [String], opensScreen: Bool = true) throws {
         var screen: String?
         var seenOptions: [String] = []
         var rest = arguments[...]
@@ -436,6 +436,12 @@ struct Options {
         if element != nil, shot == nil, !inspect, !record { throw Failure("--element needs --shot") }
         if tree != nil, shot == nil { throw Failure("--tree needs --shot") }
         if watch, let other = shot != nil ? "--shot" : bench != nil ? "--bench" : nil { throw Failure("--watch cannot be combined with \(other)") }
+        guard opensScreen else {
+            guard screen == nil else { throw Failure("this program opens its own screens") }
+            home = false
+            self.screen = nil
+            return
+        }
         home = screen == nil && bench == nil
         if let screen {
             self.screen = URL(fileURLWithPath: screen)

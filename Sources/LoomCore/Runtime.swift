@@ -221,6 +221,7 @@ struct UnownedElement {
 
 public final class ElementLink {
     fileprivate var target: UnownedElement?
+    fileprivate var unplaced: [Element] = []
 
     fileprivate init(_ element: Element) {
         target = UnownedElement(element: element)
@@ -885,6 +886,7 @@ public final class Element {
 
     deinit {
         storedLink?.target = nil
+        storedLink?.unplaced = []
         var i = 0
         while i < children.count {
             children[i].parent = nil
@@ -901,6 +903,20 @@ public final class Element {
     }
 
     fileprivate(set) var cachedLayoutChildren: [Element]?
+    private func dropLayoutChildren() {
+        cachedLayoutChildren = nil
+        storedLink?.unplaced = []
+    }
+
+    func forgetLayoutChildren() {
+        dropLayoutChildren()
+        var next = parent
+        while let e = next {
+            e.dropLayoutChildren()
+            if !e.kind.isTransparent { break }
+            next = e.parent
+        }
+    }
     public var isLazy: Bool { lazyRows != nil }
     package var hasDynamicRows: Bool {
         guard let scroll else { return false }
@@ -922,6 +938,7 @@ public final class Element {
     func resetSingleForReuse() {
         scroll?.resetForReuse()
         storedLink?.target = nil
+        storedLink?.unplaced = []
         storedLink = nil
         storedHitFlags = 0
         storedPaintKinds = 0
@@ -978,16 +995,25 @@ public final class Element {
             cachedLayoutChildren = storedChildren
             return storedChildren
         }
-        var r: [Element] = []
+        var r: [Element] = [], unplaced: [Element] = []
         r.reserveCapacity(children.count)
-        appendLayoutChildren(into: &r)
+        appendLayoutChildren(into: &r, unplaced: &unplaced)
         cachedLayoutChildren = r
+        if !unplaced.isEmpty { link.unplaced = unplaced }
         return r
     }
 
-    private func appendLayoutChildren(into r: inout [Element]) {
-        for c in children where !c.storedStyle.hidden {
-            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else { r.append(c) }
+    public var unplacedChildren: [Element] { storedLink?.unplaced ?? [] }
+
+    private func appendLayoutChildren(into r: inout [Element], unplaced: inout [Element]) {
+        for c in children {
+            let hidden = c.storedStyle.hidden
+            if !hidden, !c.kind.isTransparent {
+                r.append(c)
+                continue
+            }
+            unplaced.append(c)
+            if !hidden { c.appendLayoutChildren(into: &r, unplaced: &unplaced) }
         }
     }
 
@@ -4854,13 +4880,7 @@ public final class LoomRuntime {
             if d.contains(.children) || parentChange == .visibility {
                 if d.contains(.children) || e.layoutParentKind == .fits { hierarchyGeneration &+= 1 }
                 if d.contains(.children), scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
-                e.cachedLayoutChildren = nil
-                var q = e.parent
-                while let x = q {
-                    x.cachedLayoutChildren = nil
-                    if !x.kind.isTransparent { break }
-                    q = x.parent
-                }
+                e.forgetLayoutChildren()
             }
         }
         let epoch = markEpoch

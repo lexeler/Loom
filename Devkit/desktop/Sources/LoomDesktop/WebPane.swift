@@ -44,7 +44,7 @@ import LinuxPortal
 #else
 import WindowsClipboard
 #endif
-#if canImport(LoomSignalBridge)
+#if LOOM_SIGNAL_BRIDGE
 import LoomSignalBridge
 #endif
 
@@ -76,7 +76,7 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         page?.sizeChanged()
     }
 
-    #if !canImport(LoomSignalBridge)
+    #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 
     var exposedBounds: CGRect {

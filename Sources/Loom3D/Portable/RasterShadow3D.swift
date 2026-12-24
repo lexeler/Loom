@@ -88,9 +88,7 @@ final class RasterShadow3D {
                     }
                     guard any(open) else { continue }
                     if let cutout { open = cutout.covers(origin, dx, dy, steps: steps, seen: open) }
-                    if let opacity {
-                        for i in 0..<4 where open[i] { open[i] = opacity.covers(origin + dx * steps[i]) }
-                    }
+                    if let opacity { for i in 0..<4 where open[i] { open[i] = opacity.covers(origin + dx * steps[i]) } }
                     for i in 0..<4 where open[i] { depth[row * Self.side + first + i] = values[i] }
                 }
             } else {

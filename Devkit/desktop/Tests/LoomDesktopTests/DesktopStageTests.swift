@@ -115,6 +115,13 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual([picture.width, picture.height], [20, 20])
         func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
         XCTAssertEqual([pixel(picture, 10, 4), pixel(picture, 10, 15)], [[0, 0, 255, 255], [0, 255, 0, 255]])
+        let backing = LoomElementBacking(part, in: view, withHosted: true), displayed = try XCTUnwrap(backing.displayed(in: view.rect(of: part)))
+        XCTAssertEqual(displayed.frame, view.rect(of: part))
+        XCTAssertEqual([displayed.image.width, displayed.image.height], [10, 10])
+        backing.hide(for: 0.01)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+        XCTAssertEqual(pixel(try XCTUnwrap(view.snapshotImage(scale: 1)), Int(view.rect(of: part).midX), Int(view.rect(of: part).minY) + 2), [0, 0, 255, 255])
         let whole = try XCTUnwrap(view.snapshotImage(scale: 1))
         XCTAssertEqual([whole.width, whole.height], [60, 40])
         let first = view.rect(of: try XCTUnwrap(view.runtime.root.children.first))
@@ -325,6 +332,24 @@ final class DesktopStageTests: XCTestCase {
         let root = Page("Chats", try LoomCompiler.compile(Self.list, libraries: libraries), context)
         try start(root)
         return root
+    }
+
+    func testAnElementOfAHostedViewIsTappedByItsName() throws {
+        let root = try startList()
+        let holder = try XCTUnwrap(Desktop.holder(of: "second"))
+        XCTAssertTrue(holder === root.document.surface as? Screen)
+        let p = try holder.tapPoint("second")
+        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
+        settle()
+        XCTAssertEqual(navigation.controller.barTitle, "second")
+        XCTAssertTrue(Desktop.holder(of: "nothing.has.this.name") === stage.screen)
+    }
+
+    func testTheSavedTreeHasTheElementsOfTheHostedViews() throws {
+        let root = try startList()
+        XCTAssertTrue(stage.embeddedScreens.contains { $0 === root.document.surface as? Screen })
+        XCTAssertFalse(String(decoding: try stage.screen.elementTree(), as: UTF8.self).contains("\"second\""))
+        XCTAssertTrue(String(decoding: try stage.screen.elementTree(with: stage.embeddedScreens), as: UTF8.self).contains("\"second\""))
     }
 
     private final class Card: LoomDocumentModalContent {
@@ -686,6 +711,143 @@ final class DesktopStageTests: XCTestCase {
         let stranger = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans()],
                                 frame: CGRect(x: 0, y: 0, width: 200, height: 100), hostTextRegistry: registry)
         XCTAssertNil(stranger.hostText(spans()))
+    }
+
+    func testAHostSelectsTextAndDecidesWhatIsCopied() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
+        let label = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: font, color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 8, length: 4), "loom:open")], paletteIdentity: 0).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\").selectable() Text(\"plain words\").id(\"plain\").selectable() Text(\"fixed\").id(\"fixed\") }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
+                            frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        let hosted = try XCTUnwrap(view.element(id: "hosted")), plain = try XCTUnwrap(view.element(id: "plain")), screen = try XCTUnwrap(view.surface as? Screen)
+        view.setTextSelection(hosted, NSRange(location: 5, length: 2))
+        XCTAssertEqual(view.selectedTextRange, NSRange(location: 5, length: 2))
+        XCTAssertEqual(view.selectedText, "\u{1F600}")
+        XCTAssertTrue(view.hasTextSelection(in: hosted))
+        view.setTextSelection(hosted, NSRange(location: 5, length: 40))
+        XCTAssertEqual(view.selectedText, "\u{1F600}")
+        view.setTextSelection(plain, NSRange(location: 6, length: 5))
+        XCTAssertEqual(view.selectedText, "words")
+        XCTAssertFalse(view.hasTextSelection(in: hosted))
+        view.clearTextSelection(in: hosted)
+        XCTAssertEqual(view.selectedText, "words")
+        view.clearTextSelection()
+        XCTAssertNil(view.selectedTextRange)
+
+        let place = view.rect(of: hosted), link = try XCTUnwrap(screen.type.links(hosted).first).frame
+        let middle = CGPoint(x: place.minX + link.midX, y: place.minY + link.midY)
+        XCTAssertNil(view.nativeParagraphLink(at: middle))
+        view.nativeParagraphText = label
+        XCTAssertEqual(view.nativeParagraphLink(at: middle)?.target, "loom:open")
+        XCTAssertEqual(try XCTUnwrap(view.nativeParagraphLink(at: middle)).frame.midX, middle.x, accuracy: 0.5)
+        XCTAssertEqual(view.nativeParagraphWordRange(at: middle), NSRange(location: 8, length: 4))
+        screen.down(CGPoint(x: place.maxX - 3, y: place.midY), button: 0, clicks: 2, modifiers: 0)
+        screen.up(CGPoint(x: place.maxX - 3, y: place.midY), button: 0, clicks: 2, modifiers: 0)
+        XCTAssertEqual(view.selectedText, "it")
+
+        var copied: [String] = []
+        view.copyText = {
+            copied.append($0)
+            return true
+        }
+        screen.key("c", modifiers: 4)
+        XCTAssertEqual(copied, ["it"])
+        var permits = true
+        view.permitsTextSelection = { permits }
+        permits = false
+        XCTAssertNil(view.selectedText)
+        view.setTextSelection(plain, NSRange(location: 0, length: 5))
+        permits = true
+        XCTAssertEqual(view.selectedText, "it")
+        view.permitsTextSelection = { false }
+        view.permitsTextSelection = nil
+        XCTAssertNil(view.selectedText)
+    }
+
+    func testRowsTheHostChangesMoveToTheirPlaces() throws {
+        let source = "state rows = [1, 2, 3]\nVStack(spacing: 0) { for row in rows key row { Rect().fill(\"#ff0000\").frame(width: 40, height: 20).id(\"row-\\(row)\") } }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 40, height: 60), trust: .app)
+        try show(view)
+        let screen = try XCTUnwrap(view.surface as? Screen), policy = LoomRowMotionPolicy(document: try LoomCompiler.compile("""
+        meta duration = 0.4
+        meta curve = "linear"
+        state entryDirectives = map(range(128), n => (floor(n / 4) % 2 == 1 ? 1 : 0) + (floor(n / 32) % 2 == 1 ? 4 : 0))
+        Spacer()
+        """))
+        XCTAssertEqual(policy.duration, 0.4)
+        let start = screen.clock.now + 1
+        for clock in [screen.clock, stage.screen.clock] { clock.uptime = { 0 } }
+        stage.screen.frame(size, scale: 1, time: start)
+        let motion = LoomRowMotion(policy: policy)
+        func rows() -> [AnyHashable: Element] { Dictionary(uniqueKeysWithValues: (1...4).compactMap { row in view.element(id: "row-\(row)").map { (AnyHashable(row), $0) } }) }
+        motion.begin(view: view, removing: [2], rows: rows)
+        XCTAssertTrue(motion.isActive)
+        view.runtime.set("rows", .list([.int(4), .int(1), .int(3)]))
+        view.updateNow()
+        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [4], fadeOut: [2]), view: view, rows: rows)
+        XCTAssertFalse(motion.isActive)
+        func top(_ row: Int) throws -> CGFloat { screen.shownFrame(of: try XCTUnwrap(view.element(id: "row-\(row)"))).frame.minY }
+        func arrange(_ time: Double) { stage.screen.frame(size, scale: 1, time: start + time) }
+        arrange(0)
+        XCTAssertEqual([try top(1), try top(3), try top(4)], [0, 40, 0])
+        XCTAssertFalse(screen.painter.rowMoves.isEmpty)
+        arrange(0.2)
+        XCTAssertEqual(try top(1), 10, accuracy: 0.5)
+        XCTAssertEqual(screen.painter.rowMoves.pose(of: try XCTUnwrap(view.element(id: "row-4")), at: screen.clock.now)?.opacity ?? 0, 0.6, accuracy: 0.3)
+        motion.begin(view: view, rows: rows)
+        view.runtime.set("rows", .list([.int(1), .int(3)]))
+        view.updateNow()
+        motion.end(LoomRowMotionPlan(slides: true), view: view, rows: rows)
+        XCTAssertEqual(try top(1), 10, accuracy: 0.5)
+        arrange(0.7)
+        arrange(0.8)
+        XCTAssertEqual([try top(1), try top(3)], [10, 30])
+        XCTAssertTrue(screen.painter.rowMoves.isEmpty)
+    }
+
+    func testAPictureOfTheHostFliesToItsPlace() throws {
+        let source = "state shown = false\nVStack(spacing: 0) { if shown { Rect().frame(width: 40, height: 40).flightTarget(\"photo\", hold: 0.2).id(\"photo\") } }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        try show(view)
+        let window = try XCTUnwrap(view.window), layer = SimpleLayer()
+        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        XCTAssertFalse(LoomFlights.launch(LoomFlightLaunch(id: "photo", frame: .zero), in: window))
+        XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "photo", frame: CGRect(x: 50, y: 50, width: 20, height: 20), snapshot: image, conceals: layer), in: window))
+        XCTAssertTrue(LoomFlights.isPending("photo", in: window))
+        XCTAssertTrue(layer.isHidden)
+        LoomFlights.cancel("photo", in: window, animated: false)
+        XCTAssertFalse(LoomFlights.isActive("photo", in: window))
+        XCTAssertFalse(layer.isHidden)
+    }
+
+    func testTheHostHearsActionsInsideItsText() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("at 1:30 stop", font: LoomFont.systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 3, length: 4), id: "time", payload: .int(90))]).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"text\").onTextAction { emit(\"text\", phase, id, payload) } }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), initialState: ["text": spans], frame: CGRect(x: 0, y: 0, width: 200, height: 60), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        var heard: [String] = []
+        view.onEmit = { _, arguments in heard.append(arguments.map { $0.asString ?? String($0.asInt ?? 0) }.joined(separator: " ")) }
+        let place = view.rect(of: try XCTUnwrap(view.element(id: "text"))), screen = try XCTUnwrap(view.surface as? Screen)
+        let time = CGPoint(x: place.midX, y: place.midY), far = CGPoint(x: place.minX + 2, y: place.midY)
+        XCTAssertEqual(view.textAction(at: time)?.id, "time")
+        XCTAssertEqual(view.textAction(at: time)?.cursor, "pointingHand")
+        XCTAssertNil(view.textAction(at: far))
+        screen.move(time, held: false)
+        screen.down(time, button: 0, clicks: 1, modifiers: 0)
+        screen.up(time, button: 0, clicks: 1, modifiers: 0)
+        screen.down(time, button: 1, clicks: 1, modifiers: 0)
+        screen.up(time, button: 1, clicks: 1, modifiers: 0)
+        screen.move(far, held: false)
+        XCTAssertEqual(heard, ["enter time 90", "tap time 90", "menu time 90", "exit time 90"])
+        XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 0, y: 0, width: 20, height: 10))?.width, 20)
+        XCTAssertEqual(view.renderedImage(ofElement: "text", scale: 2)?.frame, place)
     }
 
     func testAHostScrollsItsDocumentAndHearsAboutIt() throws {

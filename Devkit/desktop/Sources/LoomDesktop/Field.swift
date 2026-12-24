@@ -158,7 +158,27 @@ final class Field {
 
     private var hidesWords: Bool { element?.style.secure == true }
 
-    func word(at offset: Int) -> Range<Int> { hidesWords ? 0..<edit.length : edit.word(at: offset) }
+    func word(at offset: Int) -> Range<Int> {
+        if hidesWords { return 0..<edit.length }
+        let run = edit.word(at: offset), words = Self.words(in: edit, run)
+        return words.first { offset < $0.upperBound } ?? words.last ?? run
+    }
+
+    private static func words(in edit: LoomTextEdit, _ run: Range<Int>) -> [Range<Int>] {
+        let text = edit[run], units = Array(text.utf16)
+        guard isWrittenWithoutSpaces(text), !units.contains(where: { (0xAC00...0xD7A3).contains($0) }) else { return [run] }
+        let ends = HostTextShaper.breaks(in: text).filter { end in end == units.count || !(units[end - 1...end].allSatisfy { (0x30A0...0x30FF).contains($0) }) }
+        return zip([0] + ends, ends).map { run.lowerBound + $0..<run.lowerBound + $1 }
+    }
+
+    private static func isWrittenWithoutSpaces(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0xE00...0xEFF, 0x1000...0x109F, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF: return true
+            default: return false
+            }
+        }
+    }
 
     func unit(_ clicks: Int, at offset: Int) -> Range<Int> {
         guard clicks > 2 else { return word(at: offset) }
@@ -169,7 +189,10 @@ final class Field {
 
     func word(from offset: Int, forward: Bool) -> Int {
         if hidesWords { return forward ? edit.length : 0 }
-        return edit.word(from: offset, forward: forward)
+        let edge = edit.word(from: offset, forward: forward)
+        guard Self.isWrittenWithoutSpaces(edit.text) else { return edge }
+        let words = Self.words(in: edit, edit.word(at: forward ? max(offset, edge - 1) : edge))
+        return (forward ? words.first { $0.upperBound > offset }?.upperBound : words.last { $0.lowerBound < offset }?.lowerBound) ?? edge
     }
 
     func place(_ spot: FieldSpot, extending: Bool = false) {

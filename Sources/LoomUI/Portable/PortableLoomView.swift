@@ -34,6 +34,46 @@ public protocol LoomViewSurface: AnyObject {
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func textLink(at point: CGPoint) -> (element: Element, target: String)?
+    func pinRows(of source: LoomViewSurface?)
+    func holdRowPins()
+    func releaseRowPins(duration: Double, timing: LoomTiming)
+    func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool)
+    func moveRow(_ row: Element, by offset: CGFloat, fades: Bool, from height: CGFloat?, duration: Double, curve: String)
+    func ghost(of row: Element) -> AnyObject?
+    func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double)
+    func removeGhosts(_ ids: Set<AnyHashable>)
+    var textSelection: LoomSurfaceSelection? { get set }
+    var textRules: LoomSurfaceTextRules { get set }
+    func text(of element: Element) -> String?
+    func text(at point: CGPoint) -> LoomSurfaceText?
+    func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)?
+    func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage?
+    var keepsFocus: ((CGPoint) -> Bool)? { get set }
+    var pointerCursor: ((CGPoint) -> String?)? { get set }
+    func isLifted(_ element: Element) -> Bool
+}
+
+public struct LoomSurfaceSelection {
+    public let element: Element
+    public let range: NSRange
+    public init(_ element: Element, _ range: NSRange) { (self.element, self.range) = (element, range) }
+}
+
+public struct LoomSurfaceText {
+    public let element: Element
+    public let word: NSRange
+    public let link: (target: String, frame: CGRect)?
+    public let isConcealed: Bool
+    public init(_ element: Element, word: NSRange, link: (target: String, frame: CGRect)?, isConcealed: Bool) {
+        (self.element, self.word, self.link, self.isConcealed) = (element, word, link, isConcealed)
+    }
+}
+
+public struct LoomSurfaceTextRules {
+    public var permits: (() -> Bool)?
+    public var color: ((Element) -> LoomColor?)?
+    public var copies: ((String) -> Bool)?
+    public init() {}
 }
 
 public extension LoomViewSurface {
@@ -73,6 +113,35 @@ public extension LoomViewSurface {
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func textLink(at point: CGPoint) -> (element: Element, target: String)? { nil }
+    func pinRows(of source: LoomViewSurface?) {}
+    func holdRowPins() {}
+    func releaseRowPins(duration: Double, timing: LoomTiming) {}
+    func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool) { (RenderedInspection.frame(row) { _ in nil }, false) }
+    func moveRow(_ row: Element, by offset: CGFloat, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {}
+    func ghost(of row: Element) -> AnyObject? { nil }
+    func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {}
+    func removeGhosts(_ ids: Set<AnyHashable>) {}
+    var textSelection: LoomSurfaceSelection? {
+        get { nil }
+        set {}
+    }
+    var textRules: LoomSurfaceTextRules {
+        get { LoomSurfaceTextRules() }
+        set {}
+    }
+    func text(of element: Element) -> String? { nil }
+    func text(at point: CGPoint) -> LoomSurfaceText? { nil }
+    func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? { nil }
+    func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
+    var keepsFocus: ((CGPoint) -> Bool)? {
+        get { nil }
+        set {}
+    }
+    var pointerCursor: ((CGPoint) -> String?)? {
+        get { nil }
+        set {}
+    }
+    func isLifted(_ element: Element) -> Bool { false }
 }
 
 public struct LoomViewSurfaceRequest {
@@ -175,6 +244,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onUpdate: ((LoomMetrics) -> Void)?
     public private(set) var metrics = LoomMetrics()
     public var onGlidePath: ((Element) -> Void)?
+    public var nativeParagraphText: LoomCoreTextBackend.Label?
+    public var renderMargins: (create: CGFloat, keep: CGFloat) = (0, 0)
+    weak var scrollContentHost: LoomHostView?
+    var viewportFollowers = LoomWeakSet<LoomHostView>()
+    var viewportSlide: (end: Double, timing: LoomTiming)?
     public var needsLayout = false { didSet { if needsLayout { enqueue() } } }
     public private(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
@@ -251,7 +325,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private var changesPresentation = false
     private var changedPresentation = false
     private(set) var committed = false
-    private var updating = false
+    public private(set) var isUpdating = false
+    public private(set) var renderPasses = 0
     private var queued = false
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
@@ -355,8 +430,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public func updateNow() {
         guard !changesPresentation else { return changedPresentation = true }
-        guard !updating, surface.measuresText else { return }
-        updating = true
+        guard !isUpdating, surface.measuresText else { return }
+        isUpdating = true
         needsLayout = false
         syncThemeSources()
         if imageSourceChanged || measuredImageScale != imageScale {
@@ -379,7 +454,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         mountHostedLayers()
         for id in concealed { element(id: id).map { surface.conceal($0, true) } }
         syncKeyframeMirrors()
-        updating = false
+        isUpdating = false
+        renderPasses += 1
         LoomHostMotion.requestFrame()
         onHostLayout?()
         plugins.forEach { $0.didRender(self) }

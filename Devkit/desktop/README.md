@@ -238,6 +238,18 @@ navigation.viewDidAppear(false)
 try DesktopStage(window, title: "App").show()
 ```
 
+A program on Linux or Windows links the kit as the library product `LoomDesktopHost` of this package and `libloom_gpui` beside it, instead of copying these files. `LoomHostProgram` reads the window options, installs the platform services, the sounds and the speller, and keeps the main queue running while the window waits:
+
+```swift
+import LoomDesktop
+
+let program = try LoomHostProgram(Array(CommandLine.arguments.dropFirst()), size: CGSize(width: 900, height: 640))
+let window = LoomViewWindow(size: program.size)
+exit(try program.run(window, title: "App") ? 0 : 1)
+```
+
+It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
+
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
 ## Backdrops
@@ -327,7 +339,7 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 
 `--element id` cuts the picture of `--shot` to the visible part of one element, as it looks after the last step. If it can't be seen, LoomDesktop says why, saves nothing and exits with an error.
 
-`--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. It needs `--shot`.
+`--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. In a window of `LoomHostProgram` the list also has the elements of its views. It needs `--shot`.
 
 `--mouse-down x,y`, `--mouse-drag x,y` and `--mouse-up x,y` hold the button across steps, so a picture can be taken with a control held.
 

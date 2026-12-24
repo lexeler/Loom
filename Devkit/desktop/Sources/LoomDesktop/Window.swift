@@ -204,7 +204,8 @@ private func deliverReplies() {
 
 func saveTree() {
     guard let file = Desktop.tree, let screen = Desktop.layers.last?.document ?? Desktop.screen else { return }
-    do { try screen.elementTree().write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
+    let hosted = Desktop.stage?.screen === screen ? Desktop.stage?.embeddedScreens ?? [] : []
+    do { try screen.elementTree(with: hosted).write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
 }
 
 func cutPicture() {

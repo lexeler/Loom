@@ -55,6 +55,16 @@ final class TypesetterTests: XCTestCase {
         }
     }
 
+    func testThaiLinesEndBetweenWords() {
+        let words = ["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], text = words.joined()
+        let ends = Set(words.indices.map { words[...$0].joined().utf8.count }), longest = words.map { block($0).widths[0] }.max()!
+        for width in stride(from: longest + 1, through: block(text).widths[0], by: 3) {
+            let made = block(text, width: width)
+            XCTAssertGreaterThan(made.lines, 1)
+            for line in 0..<made.lines { XCTAssertTrue(ends.contains(made.end(line)), "\(lines(made, text)) \(width)") }
+        }
+    }
+
     func testLegacyStrikeUsesTheRunsInkAndCapHeight() throws {
         let large = Face(family: Palette.system, size: 26, weight: 700)
         let red = Ink(1, 0, 0), blue = Ink(0, 0, 1)

@@ -36,6 +36,7 @@ final class LoomViewScrolling {
     var generation = -1
     var observers: [LoomScrollObserverRegistry.Entry] = []
     var nextObserver = 0
+    var isNotifying = false
     var ids = LoomScrollIndex()
     weak var live: Element?
     var liveObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
@@ -215,6 +216,9 @@ public extension LoomView {
         for index in scrolling.watched.indices {
             guard let element = scrolling.watched[index].element, element.scrollOffset != scrolling.watched[index].offset else { continue }
             scrolling.watched[index].offset = element.scrollOffset
+            let outer = scrolling.isNotifying
+            scrolling.isNotifying = true
+            defer { scrolling.isNotifying = outer }
             for observer in scrolling.observers where element.kind == .scroll || observer.strips && !element.style.pager { observer.observer(element) }
         }
     }
