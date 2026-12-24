@@ -3156,7 +3156,7 @@ final class ToggleLayer: LoomLayer {
         slider.addSublayer(knob)
     }
 
-    var unit: CGFloat { max(0, min(bounds.width / 44, bounds.height / 24)) }
+    var unit: CGFloat { LoomToggleDrag.unit(bounds.size) }
     var travel: CGFloat { 14 * unit }
 
     private var trackFrame: CGRect {

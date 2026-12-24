@@ -8,16 +8,6 @@ extension CGRect {
     }
 }
 
-extension Element {
-    var insetsLayer: Bool {
-        switch kind {
-        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
-        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
-        default: return false
-        }
-    }
-}
-
 protocol LoomHitPoseHost: AnyObject {
     static func localPose(_ e: Element) -> LoomTransform3D?
     func pluginPose(_ e: Element) -> LoomTransform3D?

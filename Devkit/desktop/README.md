@@ -105,6 +105,8 @@ On macOS LoomDesktop has no physics yet.
 
 A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. If a path, text, glass, a shadow or a radial gradient reaches into a corner, the renderer masks the whole view. Without effects only the rows with the corners are masked, in software.
 
+A `clip()` also cuts the view's own drawing or text. The cut follows the corner radius where LoomUI rounds the view. A slider, a divider, a toggle, a color picker, progress and charts keep square corners unless single corners are set, and so does the own drawing of a view with `.shadow(radius:)`.
+
 ## Blur
 
 `.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains an inner shadow, glass or a `.blend(...)` is drawn sharp. A changed radius follows `.animation(...)`.

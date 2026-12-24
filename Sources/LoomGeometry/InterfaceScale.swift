@@ -24,7 +24,7 @@ public struct LoomInterfaceScale: Equatable {
         return factor == 1 ? width : (width * density).rounded() / density
     }
 
-    package func divider(_ frame: CGRect, slot: CGSize, vertical: Bool) -> CGRect {
+    public func divider(_ frame: CGRect, slot: CGSize, vertical: Bool) -> CGRect {
         var ink = frame
         if vertical {
             if slot.width > 0 && slot.width <= 1 / backing { ink.size.width = pixel }

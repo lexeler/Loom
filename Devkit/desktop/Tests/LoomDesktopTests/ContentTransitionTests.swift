@@ -53,6 +53,24 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(stage.painter.contentSteps, steps)
     }
 
+    func testACounterStaysOnOneWholeLine() throws {
+        prepareDesktopText()
+        func size(_ modifiers: String, width: Int = 40) throws -> CGSize {
+            let stage = try Stage("ZStack { VStack { Text(\"1234 5678 9012 3456\")\(modifiers) }.frame(width: \(width)) }")
+            XCTAssertNil(stage.paint(at: 0))
+            var text: Element?
+            stage.session.runtime.root.forEachDescendant { if $0.kind == .text { text = $0 } }
+            let placed = stage.painter.type.placed(try XCTUnwrap(text))
+            XCTAssertEqual(placed.string, "1234 5678 9012 3456")
+            return placed.block.size
+        }
+        let line = try size(".counter()", width: 200)
+        for modifiers in [".counter()", ".counter().lineLimit(1)", ".counter().lineLimit(3)"] {
+            XCTAssertEqual(try size(modifiers), line, modifiers)
+        }
+        XCTAssertGreaterThan(try size("").height, line.height)
+    }
+
     func testAnEmptyCounterIsEmpty() throws {
         let stage = try Stage("VStack { Text(\"\").counter() }")
         XCTAssertNil(stage.paint(at: 0))

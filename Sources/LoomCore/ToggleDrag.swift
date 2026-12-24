@@ -5,6 +5,8 @@ public struct LoomToggleDrag {
     public static let travel: CGFloat = 14
     public static let stretch: CGFloat = 3
 
+    public static func unit(_ size: CGSize) -> CGFloat { max(0, min(size.width / 44, size.height / 24)) }
+
     private let start: CGPoint
     private let initial: Bool
     private let asked: Bool?

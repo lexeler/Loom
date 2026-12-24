@@ -41,6 +41,13 @@ final class ToggleDragTests: XCTestCase {
         }
     }
 
+    func testAPaddedSwitchTurnsHalfwayAlongItsOwnTrack() throws {
+        let source = "Toggle(value: false).onChange { emit(\"on\", newValue) }.padding(10).frame(width: 108, height: 68)", size = CGSize(width: 108, height: 68)
+        XCTAssertEqual(drag(try open(source, size: size), from: 40, by: 13), [])
+        XCTAssertEqual(drag(try open(source, size: size), from: 40, by: 16), ["on true"])
+        XCTAssertEqual(drag(try open(source, size: size), from: 4, by: 16), ["on true"])
+    }
+
     func testADragWritesTheBindingBeforeTheTapSeesIt() throws {
         let screen = try open("state on = false\nToggle(isOn: $on).onTap { emit(\"tap\", on) }")
         XCTAssertEqual(drag(screen, from: 10, by: 12), ["tap true"])

@@ -209,19 +209,19 @@ public final class LoomUserPrelude {
     private var storedLaunchIndex: Data?
 
     private static let instancesLock = NSLock()
-    private static let instances = NSHashTable<LoomUserPrelude>.weakObjects()
+    private static var instances = LoomWeakSet<LoomUserPrelude>()
 
     public init() {
         let key = Data((0..<LoomOverrideSigner.keyLength).map { _ in UInt8.random(in: 0...255) })
         sessionSigner = LoomOverrideSigner { key }
         Self.instancesLock.lock()
-        Self.instances.add(self)
+        Self.instances.insert(self)
         Self.instancesLock.unlock()
     }
 
     static func purgeRetained() {
         instancesLock.lock()
-        let all = instances.allObjects
+        let all = instances.live
         instancesLock.unlock()
         for prelude in all { prelude.locked { prelude.dropAllRetained() } }
     }
