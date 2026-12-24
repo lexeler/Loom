@@ -3721,7 +3721,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let steps = selection.isEmpty || extending || word || far
         var name = name
-        if name == "left" || name == "right", !far, layout.isRightToLeft(at: edit.caret) { name = name == "left" ? "right" : "left" }
+        if name == "left" || name == "right", !far {
+            if steps, !word, let spot = layout.beside(edit.caret, right: name == "right") { return move(to: spot) }
+            if layout.isRightToLeft(at: edit.caret) { name = name == "left" ? "right" : "left" }
+        }
         switch name {
         case "enter" where addsLine(e): edited(field) { $0.replace(with: "\n", as: .typing) }
         case "enter":

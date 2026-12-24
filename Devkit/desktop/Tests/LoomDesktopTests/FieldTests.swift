@@ -657,6 +657,79 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(field.edit.caret, 5)
     }
 
+    private func directionScreen(_ text: String, _ kind: String = "TextField", _ modifiers: String = "", width: Double = 300) throws -> (Screen, Field) {
+        try startTextSystem()
+        let document = try LoomCompiler.compile("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note)\(modifiers).id(\"note\").frame(width: \(width)) }")
+        let size = CGSize(width: width + 40, height: 240), screen = try Screen(document: document, title: "", size: size, state: ["note": .string(text)])
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "note"))
+        screen.frame(size, scale: 1, time: 0.1)
+        return (screen, try XCTUnwrap(screen.painter.field))
+    }
+
+    private func caret(_ screen: Screen, _ field: Field) throws -> CGRect {
+        FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret)
+    }
+
+    func testTheArrowsFollowWhatIsSeenInATextOfTwoDirections() throws {
+        for kind in ["TextField", "SearchField"] {
+            for (text, startsRight) in [("Meet שלום כהן at 10:30 ok", false), ("שלום לכולם", true), ("سلام دوستان", true), ("שלום David, 10:30 (חדר 5)", true), ("Hello שלום", false), ("a 👨‍👩‍👧 ב", false), ("plain text", false)] {
+                let (screen, field) = try directionScreen(text, kind)
+                func press(_ name: String, _ modifiers: UInt32 = 0) throws -> CGFloat {
+                    screen.key(name, modifiers: modifiers)
+                    return try caret(screen, field).minX
+                }
+                field.edit.place(startsRight ? field.edit.length : 0)
+                var places = [try caret(screen, field).minX], offsets = [field.edit.caret]
+                while places.count < 60 {
+                    let x = try press("right")
+                    guard field.edit.caret != offsets.last else { break }
+                    places.append(x)
+                    offsets.append(field.edit.caret)
+                }
+                XCTAssertEqual(field.edit.caret, startsRight ? 0 : field.edit.length, text)
+                XCTAssertTrue(zip(places, places.dropFirst()).allSatisfy { $0 < $1 }, "\(text) \(places)")
+                XCTAssertEqual(places.count, text.count + 1, text)
+                for x in places.dropLast().reversed() { XCTAssertEqual(try press("left"), x, accuracy: 0.6, text) }
+                XCTAssertEqual(field.edit.caret, offsets[0], text)
+                _ = try press("right", 1)
+                XCTAssertEqual(field.edit.selection, min(offsets[0], offsets[1])..<max(offsets[0], offsets[1]), text)
+                _ = try press("right")
+                XCTAssertEqual(field.edit.caret, startsRight ? field.edit.selection.lowerBound : field.edit.selection.upperBound, text)
+            }
+        }
+    }
+
+    func testTheArrowsGoOnInTheNextLineOfATextOfTwoDirections() throws {
+        for (text, forward) in [("שלום לכולם זו הודעה ארוכה with English inside שנמשכת", "left"), ("A long message שלום לכולם זו הודעה that goes on", "right")] {
+            let (screen, field) = try directionScreen(text, "TextField", ".lineLimit(8)", width: 130)
+            field.edit.place(0)
+            var seen: [(line: CGFloat, x: CGFloat)] = [], last = -1
+            while field.edit.caret != last, seen.count < 90 {
+                let place = try caret(screen, field)
+                seen.append((place.minY, place.minX))
+                last = field.edit.caret
+                screen.key(forward, modifiers: 0)
+            }
+            XCTAssertEqual(field.edit.caret, field.edit.length, text)
+            XCTAssertGreaterThan(Set(seen.map(\.line)).count, 2, text)
+            for (a, b) in zip(seen, seen.dropFirst().dropLast()) {
+                XCTAssertTrue(b.line > a.line || b.line == a.line && (forward == "right" ? b.x > a.x : b.x < a.x), "\(text) \(a) \(b)")
+            }
+            screen.key(forward == "right" ? "left" : "right", modifiers: 0)
+            XCTAssertLessThan(field.edit.caret, field.edit.length, text)
+        }
+    }
+
+    func testWordStepsFollowTheDirectionOfAOneLineField() throws {
+        let (screen, field) = try directionScreen("שלום לכולם")
+        field.edit.place(0)
+        screen.key("left", modifiers: 18)
+        XCTAssertEqual(field.edit.caret, 4)
+        screen.key("right", modifiers: 18)
+        XCTAssertEqual(field.edit.caret, 0)
+    }
+
     func testDraggingAfterADoubleClickSelectsWholeWords() throws {
         let (screen, field) = try noteScreen("one two three four")
         let start = try point(screen, field, on: 5)

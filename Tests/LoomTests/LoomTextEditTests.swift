@@ -392,6 +392,16 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(LoomTextEdit("end. Next").word(at: 0), 0..<3)
         XCTAssertEqual(LoomTextEdit("'quoted'").word(at: 3), 1..<7)
         XCTAssertEqual(LoomTextEdit("x..y").word(at: 0), 0..<1)
+        for word in ["צה\"ל", "צה\u{5F4}ל", "ג'ירפה", "רח'", "רח\u{5F3}", "\u{661}\u{662}\u{66B}\u{663}", "\u{661}\u{66C}\u{662}\u{663}\u{664}", "co\u{AD}operate", "col\u{B7}legi"] {
+            let edit = LoomTextEdit("\(word) x"), length = word.utf16.count
+            XCTAssertEqual((0..<length).map(edit.word(at:)), Array(repeating: 0..<length, count: length), word)
+            XCTAssertEqual(edit.word(from: 0, forward: true), length, word)
+            XCTAssertEqual(edit.word(from: length, forward: false), 0, word)
+        }
+        XCTAssertEqual(LoomTextEdit("a\"b").word(at: 0), 0..<1)
+        XCTAssertEqual(LoomTextEdit("\"של\"").word(at: 1), 1..<3)
+        XCTAssertEqual(LoomTextEdit("a' b").word(at: 0), 0..<1)
+        XCTAssertEqual(LoomTextEdit("\u{661}\u{66B} ").word(at: 0), 0..<1)
     }
 
     func testARunOfTypingOrDeletingIsOneUndoStep() {
