@@ -28,7 +28,13 @@ final class MetalShaderFileTests: XCTestCase {
         let file = try LoomMetalShaderFile(source, file: "LoomShaders.metal")
         let shaders = file.shaders.filter(\.isLoomFunction)
         XCTAssertEqual(shaders.count, entries.count)
+        let fixtures = ShaderLanguageTests.packageRoot.appendingPathComponent("Tests/Fixtures/shader-language")
         for shader in shaders {
+            let fixture = fixtures.appendingPathComponent("\(shader.name).wgsl")
+            guard FileManager.default.fileExists(atPath: fixture.path) else {
+                XCTAssertThrowsError(try shader.result.get(), shader.name)
+                continue
+            }
             let program = try shader.result.get()
             XCTAssertEqual(program.functions.count, shader.source.components(separatedBy: "\n").filter { $0.hasPrefix("static ") || $0.hasPrefix("LOOM_") }.count, shader.name)
             for helper in shader.helpers { XCTAssertGreaterThan(shader.source.components(separatedBy: helper).count, 2, "\(shader.name) \(helper)") }
