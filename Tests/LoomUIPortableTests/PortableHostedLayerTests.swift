@@ -257,6 +257,40 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertNil(layer.picture)
     }
 
+    func testARepeatingFilmAsksForNoFramesWhileItsLayerIsOutOfTheWindow() throws {
+        let layer = box(), frames = [try solid([255, 0, 0, 255]), try solid([0, 255, 0, 255])]
+        LoomHostedKeyframes.sequence(["duration": 2, "repeat": true], frames: frames, on: layer, key: "film")
+        let runs = try XCTUnwrap(layer.runs)
+        XCTAssertFalse(runs.advance(to: now))
+        _ = try placed(layer)
+        XCTAssertTrue(runs.advance(to: now))
+        pass(1.5)
+        XCTAssertTrue(layer.picture === frames[1])
+    }
+
+    func testARasterisedLayerIsDrawnAgainOnlyWhenItChanges() throws {
+        let gradient = LoomEffects.gradientLayer(scale: 1), shape = LoomEffects.shapeLayer(scale: 1)
+        gradient.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
+        gradient.colors = [red, blue]
+        shape.path = LoomEffects.polygonPath([.zero, CGPoint(x: 16, y: 0), CGPoint(x: 0, y: 16)])
+        for layer in [gradient, shape] {
+            let first = try XCTUnwrap(layer.paintedPicture?.image)
+            XCTAssertTrue(layer.paintedPicture?.image === first)
+            layer.frame = layer.frame.offsetBy(dx: 1, dy: 0)
+            XCTAssertTrue(layer.paintedPicture?.image === first)
+            layer.contentsScale = 2
+            XCTAssertFalse(layer.paintedPicture?.image === first)
+        }
+        let masked = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+        masked.backgroundColor = red
+        masked.mask = shape
+        let area = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let first = try XCTUnwrap(masked.flattened(scale: 1, visible: area)?.image)
+        XCTAssertTrue(masked.flattened(scale: 1, visible: area)?.image === first)
+        shape.path = LoomEffects.polygonPath([.zero, CGPoint(x: 8, y: 0), CGPoint(x: 0, y: 8)])
+        XCTAssertFalse(masked.flattened(scale: 1, visible: area)?.image === first)
+    }
+
     func testAClipRoundsALayerAndMorphsToNewCorners() throws {
         let layer = try placed(SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40))), size = CGSize(width: 40, height: 40)
         layer.backgroundColor = red

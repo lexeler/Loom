@@ -411,6 +411,9 @@ open class SimpleLayer: LoomHostLayer {
         let inside = superlayer?.isInHierarchy ?? (hostView != nil)
         guard inside != isInHierarchy else { return }
         isInHierarchy = inside
+        if inside {
+            for runs in [runs, mask?.runs].compactMap({ $0 }) { LoomHostMotion.play(runs) }
+        }
         hierarchyDidChange()
         (inside ? didEnterHierarchy : didExitHierarchy)?()
         for layer in sublayers ?? [] { layer.hierarchyChanged() }

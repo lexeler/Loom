@@ -209,7 +209,7 @@ final class LoomLayerRuns: LoomHostMotionPlayer {
         discardIfIdle()
         done.forEach { $0() }
         let later = LoomHostMotion.now()
-        return runs.contains { !$0.hasEnded(at: later) }
+        return runs.contains { !$0.hasEnded(at: later) && (inside || !$0.repeats) }
     }
 
     private func take(_ matches: (LoomLayerRun) -> Bool) -> [() -> Void] {
