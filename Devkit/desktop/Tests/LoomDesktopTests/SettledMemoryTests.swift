@@ -15,9 +15,15 @@ final class SettledMemoryTests: XCTestCase {
     private func picture(_ index: Int) -> [UInt8] { [UInt8](repeating: UInt8(index % 251 + 1), count: 1 << 18) }
 
     func testASceneThatKeepsEveryPictureGrows() throws {
-        var kept: [[UInt8]] = []
+        var filler: [[UInt8]] = [], kept: [[UInt8]] = [], fresh = 0
+        while ProcessMemory.isReadable, fresh < 40, filler.count < 2_000 {
+            let before = ProcessMemory.megabytes
+            filler.append(picture(filler.count))
+            fresh = ProcessMemory.megabytes - before < 0.2 ? 0 : fresh + 1
+        }
         let memory = try play { kept.append(picture($0)) }
         XCTAssertEqual(kept.count, SettledMemory.frames)
+        XCTAssertFalse(filler.isEmpty)
         XCTAssertGreaterThan(memory.grownMegabytes, 100)
         XCTAssertGreaterThan(memory.peakMegabytes, memory.grownMegabytes)
     }

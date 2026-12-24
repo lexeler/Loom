@@ -245,7 +245,7 @@ final class DesktopStage {
         }
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
-        LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
+        LoomHostMotion.now = { (GlassHost.capturing ? 0 : LoomHostClock.now) + Desktop.ahead }
         LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
         LoomView.releasePointerLocks = { PointerLock.end() }
     }

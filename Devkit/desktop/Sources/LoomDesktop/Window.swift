@@ -19,6 +19,7 @@ enum Desktop {
     static var problem: Error?
 
     static func now(at hostTime: Double) -> Double {
+        let hostTime = GlassHost.capturing ? 0 : hostTime
         if let nextFrame { ahead = nextFrame - hostTime }
         nextFrame = nil
         shownAt = hostTime + ahead
@@ -46,7 +47,7 @@ enum Desktop {
         listen()
         GlassHost.capturing = options.shot != nil
         PressFades.areInstant = options.shot != nil
-        defer { PressFades.areInstant = false }
+        defer { (GlassHost.capturing, PressFades.areInstant) = (false, false) }
         if let shot = options.shot {
             #if LOOM_CAPTURE
             problem = nil

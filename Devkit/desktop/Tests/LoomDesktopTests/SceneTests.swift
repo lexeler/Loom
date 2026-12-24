@@ -8,6 +8,13 @@ final class SceneTests: XCTestCase {
     private let size = CGSize(width: 200, height: 200)
     private var events: [String] = []
 
+    override func setUp() {
+        super.setUp()
+        let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
+        (Scenes.drawTime, GlassHost.capturing) = ({ _ in 1 }, false)
+        addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
+    }
+
     private func open(_ source: String) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         screen.emitted = { name, args in
@@ -158,6 +165,45 @@ final class SceneTests: XCTestCase {
         """)
         for time in [0, 0.05, 0.1] { screen.frame(size, scale: 1, time: time) }
         XCTAssertEqual(try XCTUnwrap(screen.runtime.value(of: "total")?.asDouble), 0.1, accuracy: 0.001)
+    }
+
+    func testAShotDoesNotDependOnHowLongASceneTakesToDraw() throws {
+        let falling = scene("Mesh(.box).position([0, 1.5, 0]).body3d(.dynamic).material(.unlit(\"#ff0000\"))") + whole
+        let steps = Array(repeating: ["--wait", "0.0167"], count: 24).flatMap { $0 }
+        let fast = try shot(falling, steps)
+        XCTAssertNotEqual(fast, try shot(falling))
+        Scenes.drawTime = { _ in 400 }
+        XCTAssertEqual(try shot(falling, steps), fast)
+    }
+
+    func testTheTimeOfAShotOnlyMovesWithItsWaits() {
+        let ahead = Desktop.ahead
+        defer { Desktop.ahead = ahead }
+        GlassHost.capturing = true
+        let start = Desktop.now(at: 4)
+        XCTAssertEqual(Desktop.now(at: 9), start)
+        Desktop.wait(0.25, at: 0)
+        XCTAssertEqual(Desktop.now(at: 20), start + 0.25)
+        XCTAssertEqual(Desktop.now(at: 30), start + 0.25)
+        GlassHost.capturing = false
+        XCTAssertEqual(Desktop.now(at: 31), start + 31.25)
+        XCTAssertEqual(Desktop.now(at: 32), start + 32.25)
+    }
+
+    func testASceneThatIsSlowToDrawTicksLessOften() throws {
+        func ticks(_ drawMs: Double) throws -> Int? {
+            Scenes.drawTime = { _ in drawMs }
+            let screen = try open("""
+            state ticks = 0
+            on tick(dt) { ticks += 1 }
+            \(scene("Mesh(.box)")).frame(width: 200, height: 200)
+            """)
+            for step in 0...60 { screen.frame(size, scale: 1, time: Double(step) / 60) }
+            return screen.runtime.value(of: "ticks")?.asInt
+        }
+        XCTAssertEqual(try ticks(1), 60)
+        XCTAssertEqual(try ticks(20), 20)
+        XCTAssertEqual(try ticks(2_000), 0)
     }
 
     private func click(_ screen: Screen, _ from: CGPoint, to: CGPoint? = nil) {

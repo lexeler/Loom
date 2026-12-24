@@ -211,6 +211,7 @@ do {
         throw Failure("this build cannot measure \(name)")
         #endif
     } else {
+        GlassHost.capturing = options.shot != nil
         screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
     }
     let finished = try Desktop.run(screen, options)
