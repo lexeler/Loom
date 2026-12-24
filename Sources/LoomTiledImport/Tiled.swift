@@ -8,6 +8,7 @@ public enum LoomTiled {
     static let maxString = 256
     static let maxProperties = 64
     static let maxGroupDepth = 8
+    static let maxFiles = 128
     static let maxTileEntries = 1 << 16
     static let maxShapePoints = 256
     static let maxShapeVertices = 8
@@ -20,6 +21,10 @@ public enum LoomTiled {
         try parse(data, resources: nil)
     }
 
+    public static func parse(_ text: String, load: @escaping (String) throws -> String) throws -> LoomTilemap {
+        try parse(mapData(text), resources: nil, load: load)
+    }
+
     public static func parse(_ data: Data, mapPath: String, externalTilesets: [String: Data]) throws -> LoomTilemap {
         try parse(data, resources: TiledResources(mapPath: mapPath, tilesets: externalTilesets))
     }
@@ -28,10 +33,10 @@ public enum LoomTiled {
         try parse(mapData(text), mapPath: mapPath, externalTilesets: externalTilesets)
     }
 
-    private static func parse(_ data: Data, resources: TiledResources?) throws -> LoomTilemap {
+    private static func parse(_ data: Data, resources: TiledResources?, load: ((String) throws -> String)? = nil) throws -> LoomTilemap {
         guard data.count <= maxBytes else { throw LoomTilemapError("map is \(data.count) bytes, limit \(maxBytes)") }
-        let map = try jsonObject(data, name: "map")
-        var parser = LoomTiledParser(resources: resources, remainingBytes: maxBytes - data.count)
+        let map = try TiledDocument.object(data, root: "map", name: "map")
+        var parser = LoomTiledParser(resources: resources, load: load, remainingBytes: maxBytes - data.count)
         return try parser.parseMap(map)
     }
 
@@ -60,7 +65,14 @@ struct LoomTiledParser {
     typealias Object = [String: Any]
 
     let resources: TiledResources?
+    let load: ((String) throws -> String)?
     var remainingBytes: Int
+    var files: [String: Object] = [:]
+    var firstGids: [String: Int] = [:]
+    var pictures: [LoomMapPicture] = []
+    var placed: [LoomPlacedTiles] = []
+    var steps: [LoomMapStep] = []
+    var pointCount = 0
     var width = 0
     var height = 0
     var tileWidth = 0
@@ -92,14 +104,21 @@ struct LoomTiledParser {
         }
 
         let layerEntries = try Self.array(map, "layers") ?? []
-        try parseLayers(layerEntries, depth: 1, prefix: "", offset: .zero, visible: true, opacity: 1, parallax: SIMD2(1, 1), inheritedCollides: nil)
+        try parseLayers(layerEntries, depth: 1, prefix: "", offset: .zero, visible: true, opacity: 1, parallax: SIMD2(1, 1), tint: LoomTilemap.untinted, inheritedCollides: nil)
         if !layers.contains(where: \.collides) {
             for index in layers.indices where !explicitCollides[index] { layers[index].collides = true }
         }
-        return LoomTilemap(width: width, height: height, tileWidth: tileWidth, tileHeight: tileHeight, tilesets: tilesets, layers: layers, objects: objects)
+        var result = LoomTilemap(width: width, height: height, tileWidth: tileWidth, tileHeight: tileHeight, tilesets: tilesets, layers: layers, objects: objects)
+        result.pictures = pictures
+        result.placed = placed
+        result.steps = steps == layers.indices.map(LoomMapStep.layer) ? [] : steps
+        result.parallaxOrigin = SIMD2(try Self.float(map, "parallaxoriginx") ?? 0, try Self.float(map, "parallaxoriginy") ?? 0)
+        let order = try Self.string(map, "renderorder") ?? "right-down"
+        (result.drawsLeftwards, result.drawsUpwards) = (order.hasPrefix("left"), order.hasSuffix("up"))
+        return result
     }
 
-    mutating func parseLayers(_ entries: [Any], depth: Int, prefix: String, offset: SIMD2<Float>, visible: Bool, opacity: Float, parallax: SIMD2<Float>, inheritedCollides: Bool?) throws {
+    mutating func parseLayers(_ entries: [Any], depth: Int, prefix: String, offset: SIMD2<Float>, visible: Bool, opacity: Float, parallax: SIMD2<Float>, tint: UInt32, inheritedCollides: Bool?) throws {
         guard depth <= LoomTiled.maxGroupDepth else { throw LoomTilemapError("layer groups nest deeper than \(LoomTiled.maxGroupDepth)") }
         for entry in entries {
             guard let layer = entry as? Object else { throw LoomTilemapError("layer must be an object") }
@@ -120,6 +139,7 @@ struct LoomTiledParser {
                   abs(layerParallax.y) <= Float(LoomTiled.maxCoordinate) else {
                 throw LoomTilemapError("Combined parallax exceeds the coordinate range for layer \(fullName)")
             }
+            let layerTint = Self.product(tint, try Self.colorNumber(layer, "tintcolor") ?? LoomTilemap.untinted)
             let properties = try Self.properties(layer)
             let collides = try Self.boolValue(properties["collides"], "collides") ?? inheritedCollides
             switch type {
@@ -131,21 +151,47 @@ struct LoomTiledParser {
                 let cells = layerWidth * layerHeight
                 guard totalCells + cells <= LoomTilemap.maxCells else { throw LoomTilemapError("tile layers have more than \(LoomTilemap.maxCells) cells in total") }
                 totalCells += cells
-                let gids = try Self.gids(layer, count: cells)
+                let gids = try (layer["data"] as? TiledCells)?.checked(cells) ?? Self.gids(layer, count: cells)
                 layers.append(LoomTileLayer(name: fullName, width: layerWidth, height: layerHeight, gids: gids, visible: layerVisible, opacity: layerOpacity, collides: collides ?? false, offset: layerOffset, parallax: layerParallax))
+                layers[layers.count - 1].tint = layerTint
+                steps.append(.layer(layers.count - 1))
                 explicitCollides.append(collides != nil)
             case "group":
                 let children = try Self.array(layer, "layers") ?? []
-                try parseLayers(children, depth: depth + 1, prefix: fullName, offset: layerOffset, visible: layerVisible, opacity: layerOpacity, parallax: layerParallax, inheritedCollides: collides)
+                try parseLayers(children, depth: depth + 1, prefix: fullName, offset: layerOffset, visible: layerVisible, opacity: layerOpacity, parallax: layerParallax, tint: layerTint, inheritedCollides: collides)
+            case "imagelayer":
+                guard let image = try Self.string(layer, "image"), !image.isEmpty else { continue }
+                guard pictures.count < LoomTilemap.maxPictures else { throw LoomTilemapError("map has more than \(LoomTilemap.maxPictures) image layers") }
+                var picture = LoomMapPicture(name: fullName, image: try imageName(image, path: resources?.mapPath), offset: layerOffset)
+                picture.transparentColor = try Self.transparentColor(layer)
+                picture.parallax = layerParallax
+                picture.repeatsX = try Self.bool(layer, "repeatx") ?? false
+                picture.repeatsY = try Self.bool(layer, "repeaty") ?? false
+                picture.visible = layerVisible
+                picture.opacity = layerOpacity
+                picture.tint = layerTint
+                pictures.append(picture)
+                steps.append(.picture(pictures.count - 1))
             case "objectgroup":
+                var tiles: [LoomPlacedTile] = []
                 for item in try Self.array(layer, "objects") ?? [] {
-                    guard let object = item as? Object else { throw LoomTilemapError("object must be an object") }
+                    guard let own = item as? Object else { throw LoomTilemapError("object must be an object") }
+                    let object = try withTemplate(own)
                     guard objects.count < LoomTilemap.maxObjects else { throw LoomTilemapError("map has more than \(LoomTilemap.maxObjects) objects") }
                     var parsed = try Self.mapObject(object, anchors: objectAnchors)
                     parsed.x += layerOffset.x
                     parsed.y += layerOffset.y
+                    pointCount += parsed.points.count
+                    guard pointCount <= LoomTilemap.maxPoints else { throw LoomTilemapError("objects have more than \(LoomTilemap.maxPoints) points") }
                     objects.append(parsed)
+                    if let tile = try placedTile(object, offset: layerOffset) { tiles.append(tile) }
                 }
+                if try Self.string(layer, "draworder") != "index" { tiles = Self.fromTop(tiles) }
+                guard layerVisible, !tiles.isEmpty else { continue }
+                var group = LoomPlacedTiles(name: fullName, tiles: tiles)
+                (group.parallax, group.opacity, group.tint) = (layerParallax, layerOpacity, layerTint)
+                placed.append(group)
+                steps.append(.placed(placed.count - 1))
             default:
                 continue
             }
@@ -153,11 +199,16 @@ struct LoomTiledParser {
     }
 
     mutating func parseTileset(_ entry: Object) throws -> LoomTileset {
-        if let source = entry["source"], resources == nil {
+        if let source = entry["source"], resources == nil, load == nil {
             let name = (source as? String).map(Self.lastPathComponent) ?? "?"
             throw LoomTilemapError("external tileset \(name.prefix(LoomTiled.maxString)); embed it in the map")
         }
         let firstGid = try Self.requiredInt(entry, "firstgid", 1...Int(LoomTilemap.gidMask), strict: resources != nil)
+        if load != nil, let source = try Self.string(entry, "source") {
+            let path = try Self.joined(source, to: "")
+            guard firstGids.updateValue(firstGid, forKey: path) == nil else { throw LoomTilemapError("tileset \(path) is used twice") }
+            return try tileset(file(path, root: "tileset"), firstGid: firstGid, path: nil)
+        }
         guard let resources, entry["source"] != nil else {
             return try tileset(entry, firstGid: firstGid, path: resources?.mapPath)
         }
@@ -191,7 +242,7 @@ struct LoomTiledParser {
         let fittedColumns = imageWidth > 0 ? max(0, (imageWidth - 2 * margin + spacing) / (width + spacing)) : 0
         let fittedRows = imageHeight > 0 ? max(0, (imageHeight - 2 * margin + spacing) / (height + spacing)) : 0
         let columns = try field("columns", 0...LoomTiled.maxImageSize) ?? fittedColumns
-        let tileCount = try field("tilecount", 0...LoomTilemap.maxCells) ?? columns * fittedRows
+        var tileCount = try field("tilecount", 0...LoomTilemap.maxCells) ?? columns * fittedRows
         guard tileCount <= LoomTilemap.maxCells, firstGid + tileCount <= Int(LoomTilemap.gidMask) + 1 else { throw LoomTilemapError("tileset at firstgid \(firstGid) has too many tiles") }
 
         var tiles: [UInt32: LoomTileInfo] = [:]
@@ -201,18 +252,29 @@ struct LoomTiledParser {
         for entry in entries {
             guard let tile = entry as? Object else { throw LoomTilemapError("tile entry must be an object") }
             let id = try Self.requiredInt(tile, "id", 0...LoomTilemap.maxCells, strict: resources != nil)
+            if tile["image"] != nil { tileCount = max(tileCount, id + 1) }
             if resources != nil {
                 guard firstGid + id <= Int(LoomTilemap.gidMask) else { throw LoomTilemapError("tile id \(id) exceeds the gid range") }
                 guard seenIDs.insert(id).inserted else { throw LoomTilemapError("duplicate tile id \(id)") }
-                guard tile["image"] == nil else { throw LoomTilemapError("per-tile images are not supported; use an atlas") }
             }
             guard tileCount == 0 || id < tileCount else { throw LoomTilemapError("tile id \(id) is outside the tileset (\(tileCount) tiles)") }
-            if let info = try Self.tileInfo(tile, tileWidth: width, tileHeight: height) {
-                tiles[UInt32(id)] = info
-            }
+            var info = try Self.tileInfo(tile, tileWidth: width, tileHeight: height) ?? LoomTileInfo()
+            info.picture = try tilePicture(tile, path: path)
+            info.frames = try Self.frames(tile)
+            if info != LoomTileInfo() { tiles[UInt32(id)] = info }
+        }
+        guard firstGid + tileCount <= Int(LoomTilemap.gidMask) + 1 else { throw LoomTilemapError("tileset at firstgid \(firstGid) has too many tiles") }
+        for (id, info) in tiles {
+            guard info.frames.allSatisfy({ tileCount == 0 || Int($0.tile) < tileCount }) else { throw LoomTilemapError("the animation of tile \(id) uses a tile outside the tileset (\(tileCount) tiles)") }
         }
         objectAnchors[firstGid] = try Self.objectAnchor(object)
-        return LoomTileset(firstGid: UInt32(firstGid), image: image, imageWidth: imageWidth, imageHeight: imageHeight, tileWidth: width, tileHeight: height, columns: columns, tileCount: tileCount, margin: margin, spacing: spacing, tiles: tiles)
+        var result = LoomTileset(firstGid: UInt32(firstGid), image: image, imageWidth: imageWidth, imageHeight: imageHeight, tileWidth: width, tileHeight: height, columns: columns, tileCount: tileCount, margin: margin, spacing: spacing, tiles: tiles)
+        result.transparentColor = try Self.transparentColor(object)
+        if let offset = object["tileoffset"] as? Object {
+            let limit = LoomTiled.maxPixelSize
+            result.offset = SIMD2(try Self.int(offset, "x", -limit...limit) ?? 0, try Self.int(offset, "y", -limit...limit) ?? 0)
+        }
+        return result
     }
 
     static func tileInfo(_ tile: Object, tileWidth: Int, tileHeight: Int) throws -> LoomTileInfo? {
@@ -388,7 +450,10 @@ struct LoomTiledParser {
         for (key, value) in try Self.properties(object) {
             if let text = propertyText(value) { properties[key] = text }
         }
-        return LoomMapObject(id: id, name: name, type: type, x: x, y: y, width: width, height: height, properties: properties)
+        var result = LoomMapObject(id: id, name: name, type: type, x: x, y: y, width: width, height: height, properties: properties)
+        result.rotation = try float(object, "rotation") ?? 0
+        (result.shape, result.points) = try shape(object)
+        return result
     }
 
     static func propertyText(_ value: Any) -> String? {

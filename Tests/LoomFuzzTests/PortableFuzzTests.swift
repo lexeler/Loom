@@ -35,6 +35,7 @@ final class PortableFuzzTests: XCTestCase {
             (.shader, 400),
             (.spelling, 200),
             (.zstandard, 2000),
+            (.tiled, 3000),
             (.soundFile, 400),
         ]
         for (target, count) in counts {
