@@ -6,6 +6,7 @@ extension LoomAudioPayload {
         let bytes = [UInt8](data)
         guard let container = LoomAudioContainer.sniff(data) else {
             if FLACFile.starts(bytes) { return try FLACFile(bytes).decode(limits: limits) }
+            if MP3File.starts(bytes) { return try SoundTrack(mp3: bytes).decode(bytes, limits: limits) }
             throw LoomAudioPayloadError.badMagic
         }
         switch container {
@@ -21,11 +22,13 @@ struct SoundTrack {
     enum Codec {
         case aac(AACConfiguration)
         case alac(ALACDecoder)
+        case mp3(MP3Header, channels: Int)
 
         var rate: Int {
             switch self {
             case .aac(let configuration): configuration.rate
             case .alac(let decoder): decoder.rate
+            case .mp3(let header, _): header.rate
             }
         }
 
@@ -33,6 +36,7 @@ struct SoundTrack {
             switch self {
             case .aac(let configuration): configuration.channels
             case .alac(let decoder): decoder.channels
+            case .mp3(_, let channels): channels
             }
         }
     }
@@ -71,14 +75,21 @@ struct SoundTrack {
             }
         case .alac(var decoder):
             for packet in packets where try collect({ try decoder.decode(bytes, packet, into: &$0) }) { break }
+        case .mp3(let header, let channels):
+            var decoder = MP3Decoder(header, channels: channels)
+            for packet in packets where try collect({ decoder.decode(bytes, packet, into: &$0) }) { break }
         }
         let frames = min(planes[0].count, end - skipped)
         guard frames > 0 else { throw LoomAudioPayloadError.badFormat }
         var samples: [Float] = []
         samples.reserveCapacity(frames * channels)
         for index in planes.indices {
-            guard planes[index][..<frames].allSatisfy(\.isFinite) else { throw LoomAudioPayloadError.badSamples }
-            samples += planes[index][..<frames].lazy.map { min(max($0, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude) }
+            planes[index].removeLast(planes[index].count - frames)
+            if !planes[index].stays(within: LoomAudioPayload.maxAmplitude) {
+                guard planes[index].allSatisfy(\.isFinite) else { throw LoomAudioPayloadError.badSamples }
+                planes[index] = planes[index].map { min(max($0, -LoomAudioPayload.maxAmplitude), LoomAudioPayload.maxAmplitude) }
+            }
+            samples += planes[index]
             planes[index] = []
         }
         return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
@@ -86,6 +97,11 @@ struct SoundTrack {
 }
 
 extension SoundTrack {
+    init(mp3 bytes: [UInt8]) throws {
+        let file = try MP3File(bytes)
+        self.init(codec: .mp3(file.header, channels: file.channels), packets: file.packets, skipped: file.skipped, end: file.end)
+    }
+
     init(adts bytes: [UInt8]) throws {
         var packets: [Range<Int>] = [], configuration: AACConfiguration?, offset = 0
         while offset < bytes.count {
