@@ -204,7 +204,10 @@ final class PluginHooksTests: XCTestCase {
             var emitted: [String] = []
             view.onEmit = { name, _ in emitted.append(name) }
             let image = try XCTUnwrap(view.snapshotImage(scale: CGFloat(scale)))
-            func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * scale * image.bytesPerRow + x * scale * 4 ..< y * scale * image.bytesPerRow + x * scale * 4 + 4]) }
+            func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+                let start: Int = y * scale * image.bytesPerRow + x * scale * 4
+                return Array(image.pixels[start ..< start + 4])
+            }
             XCTAssertTrue(pixel(70, 80)[1] > 200 && pixel(70, 80)[0] < 60 && pixel(70, 80)[2] < 60 && pixel(70, 80)[3] == 255)
             XCTAssertEqual(pixel(70, 20)[3], 0)
             for point in [CGPoint(x: 70, y: 20), CGPoint(x: 70, y: 80)] {
