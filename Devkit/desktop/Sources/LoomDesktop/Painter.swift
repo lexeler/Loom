@@ -1799,9 +1799,10 @@ final class Painter {
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
-        let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode, tint = palette.ink(e.style.tint)
+        let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         if embed != nil { spoil() }
         if embed?(name, e, c, rect, radii) == true { return }
+        let tint = palette.ink(e.style.tint) ?? (mediaPlayers.source(name)?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
         guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, useRegistry: true) else {
             return
         }

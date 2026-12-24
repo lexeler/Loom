@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod colors;
 mod frames;
 mod gif;
 mod process;
@@ -11,6 +12,7 @@ mod video;
 pub use sound::{SOUND_RATE, decode_sound};
 pub use stickers::{STICKER_REST, loom_media_rest};
 
+use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
@@ -172,12 +174,16 @@ impl Media {
         })
     }
 
-    fn blended(decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+    fn blended(mut decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+        let colors = Colors::of::<4>(&mut decoder);
         let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
         image.apply_orientation(orientation);
         let pixels = image.into_rgba8();
         let size = Size::new(pixels.width(), pixels.height())?;
         let mut pixels = pixels.into_raw();
+        if let Some(colors) = colors {
+            colors.apply::<4>(&mut pixels);
+        }
         premultiply(&mut pixels);
         Self::still(size, pixels)
     }

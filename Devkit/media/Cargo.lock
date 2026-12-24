@@ -242,6 +242,7 @@ dependencies = [
  "flate2",
  "gif",
  "image",
+ "moxcms",
  "safer-ffi",
  "tempfile",
  "tlottie",
