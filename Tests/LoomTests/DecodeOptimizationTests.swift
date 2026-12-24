@@ -195,6 +195,225 @@ final class DecodeOptimizationTests: XCTestCase {
         }
     }
 
+    func testPropertyListsThatDifferInOneByteStayApart() throws {
+        for count in [1, 2, 3, 5, 8, 11] {
+            let base = (0..<count).map { Prop(.width, .constant(.int($0))) }
+            var lists = [base]
+            for place in 0..<count {
+                var list = base
+                list[place] = Prop(.width, .constant(.int(60)))
+                lists.append(list)
+                list[place] = Prop(.height, .constant(.int(place)))
+                lists.append(list)
+            }
+            let source = document(lists + lists.reversed() + lists)
+            let decoded = try Document(data: source.encoded())
+            XCTAssertEqual(decoded, source)
+            XCTAssertEqual(arrays(decoded), lists.count, "\(count)")
+        }
+    }
+
+    func testTextsOfEveryLengthAreReadWithTheirLettersAtEveryPlace() throws {
+        for length in 0..<20 {
+            var texts = [String(repeating: "a", count: length)]
+            for place in 0..<length {
+                texts.append(String(repeating: "a", count: place) + "é" + String(repeating: "b", count: length - place - 1))
+            }
+            let source = document(texts.map { [Prop(.text, .constant(.string($0)))] })
+            let data = source.encoded(), decoded = try Document(data: data)
+            XCTAssertEqual(decoded.encoded(), data)
+            XCTAssertEqual(decoded, source)
+        }
+        let data = document([[Prop(.text, .constant(.string("abcdefghé")))]]).encoded()
+        let last = try XCTUnwrap(data.lastIndex(of: 0xA9))
+        var damaged = data
+        damaged[last] = 0x41
+        XCTAssertThrowsError(try Document(data: damaged)) { XCTAssertEqual(($0 as? DecodeError)?.message, "bad utf8") }
+    }
+
+    func testNumbersWrittenLongerThanNeededAreReadTheSame() throws {
+        let numbers: [([UInt8], Int, Int)] = [
+            ([5], 5, 1), ([0x85, 0], 5, 2), ([0x85, 0x80, 0], 5, 3), ([0x80, 1], 128, 2), ([0xFF, 0x7F], 16_383, 2), ([0x80, 0x80, 1], 16_384, 3), ([0x80, 0], 0, 2),
+        ]
+        for (bytes, value, length) in numbers {
+            for rest in [[], [9]] as [[UInt8]] {
+                var reader = Reader(bytes + rest, limits: DecodeLimits())
+                XCTAssertEqual(try reader.uint(), value)
+                XCTAssertEqual(reader.pos, length)
+            }
+        }
+        for bytes in [[], [0x80], [0x80, 0x80], [0xFF, 0xFF]] as [[UInt8]] {
+            var reader = Reader(bytes, limits: DecodeLimits())
+            XCTAssertThrowsError(try reader.uint()) { error in
+                XCTAssertEqual((error as? DecodeError)?.message, "unexpected end")
+                XCTAssertEqual((error as? DecodeError)?.offset, bytes.count)
+            }
+        }
+        var limited = Reader([0x80, 1], limits: DecodeLimits())
+        XCTAssertThrowsError(try limited.uint(max: 127)) { XCTAssertEqual(($0 as? DecodeError)?.offset, 2) }
+    }
+
+    func testRecordsWithTheSameKeysShareOneLiteralAndKeepTheirSpelling() throws {
+        let keys: [[String]] = [["a", "b"], ["b", "a"], ["a"], [], ["a", "a"], ["é", "b"], ["a", "b"], ["b", "a"]]
+        let source = Document(exprs: keys.map { names in Expr(code: names.map { .push(.string($0)) } + [.makeRecord(names)]) }, nodes: [Node(kind: .spacer)])
+        let decoded = try Document(data: source.encoded())
+        XCTAssertEqual(decoded, source)
+        let literals = decoded.exprs.map { expression -> LoomRecordLiteral? in
+            if case let .makeRecord(literal)? = expression.code.last { return literal }
+            return nil
+        }
+        XCTAssertEqual(literals.map { $0?.keys }, keys)
+        XCTAssertTrue(literals[0] === literals[6])
+        XCTAssertTrue(literals[1] === literals[7])
+        XCTAssertFalse(literals[0] === literals[1])
+    }
+
+    func testFactsOfAnExpressionEqualASecondLookAtItsCode() throws {
+        var seed: UInt64 = 5
+        func below(_ limit: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % limit
+        }
+        let count = 400
+        let sources: [Expr] = (0..<count).map { _ in
+            Expr(code: (0..<below(9)).map { _ -> Instr in
+                switch below(10) {
+                case 0, 1, 2: return .slot(Int32(below(4) == 0 ? 60 + below(80) : below(5)))
+                case 3, 4: return .field(["a", "b", "c"][below(3)])
+                case 5: return .local(Int32(below(3)))
+                case 6: return .index
+                case 7: return .makeList(UInt16(below(3)))
+                case 8: return .apply(Int32(below(count)), 0)
+                default: return .each(.map, Int32(below(count)), UInt8(below(3)))
+                }
+            })
+        }
+        for expression in sources {
+            var deps = SlotSet(), whole = SlotSet(), fields: [SlotField] = []
+            for (place, instruction) in expression.code.enumerated() {
+                guard case let .slot(slot) = instruction else { continue }
+                deps.insert(Int(slot))
+                if place + 1 < expression.code.count, case let .field(site) = expression.code[place + 1] {
+                    let field = SlotField(slot: Int(slot), name: site.name)
+                    if !fields.contains(field) { fields.append(field) }
+                } else {
+                    whole.insert(Int(slot))
+                }
+            }
+            XCTAssertEqual(expression.deps, deps)
+            XCTAssertEqual(expression.wholeDeps, whole)
+            XCTAssertEqual(expression.fieldDeps, fields)
+        }
+    }
+
+    private struct LinkedFacts: Equatable {
+        var deps: SlotSet
+        var whole: SlotSet
+        var fields: [SlotField]
+        var usesLocals: Bool
+        var refinable: Bool
+
+        init(_ expression: Expr) {
+            deps = expression.deps
+            whole = expression.wholeDeps
+            fields = expression.fieldDeps
+            usesLocals = expression.usesLocals
+            refinable = expression.refinable
+        }
+    }
+
+    private func linkedByVisitingEveryCallerInEveryPass(_ exprs: [Expr]) -> [LinkedFacts] {
+        var facts = exprs.map(LinkedFacts.init)
+        let callers = exprs.indices.filter { exprs[$0].calls }
+        let readsLaterCaller = callers.contains { i in exprs[i].callees().contains { $0.index > i && exprs[$0.index].calls } }
+        var captured: [Int: Int] = [:]
+        for _ in 0...VM.callDepthLimit {
+            var changed = false
+            for i in callers {
+                var merged = facts[i]
+                let previous = captured[i] ?? exprs[i].lowestLocal
+                var lowest = previous
+                for (f, base) in exprs[i].callees() {
+                    merged.deps.formUnion(facts[f].deps)
+                    merged.whole.formUnion(facts[f].whole)
+                    for field in facts[f].fields where !merged.fields.contains(field) { merged.fields.append(field) }
+                    if let base {
+                        let local = captured[f] ?? exprs[f].lowestLocal
+                        if local < base { lowest = min(lowest, local) }
+                    }
+                    if facts[f].refinable { merged.refinable = true }
+                }
+                if merged != facts[i] || lowest != previous { changed = true }
+                if lowest != previous { captured[i] = lowest }
+                if lowest != Int.max { merged.usesLocals = true }
+                facts[i] = merged
+            }
+            if !changed || !readsLaterCaller { break }
+        }
+        return facts
+    }
+
+    func testCallersThatAreSkippedInALaterPassKeepTheSameFacts() throws {
+        var seed: UInt64 = 9
+        func below(_ limit: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % limit
+        }
+        var graphs: [[[Instr]]] = [
+            (0..<40).map { [.slot(Int32($0)), .apply(Int32(($0 + 1) % 40), 0)] },
+            (0..<40).map { $0 < 39 ? [.slot(Int32($0)), .apply(Int32($0 + 1), 0)] : [.slot(39)] },
+            (0..<40).map { $0 > 0 ? [.slot(Int32($0)), .apply(Int32($0 - 1), 0)] : [.slot(0)] },
+            (0..<40).map { $0 < 39 ? [.each(.map, Int32($0 + 1), 3)] : [.local(1), .slot(70), .field("a")] },
+        ]
+        for _ in 0..<400 {
+            let count = 1 + below(24)
+            graphs.append((0..<count).map { _ in
+                (0..<below(6)).map { _ -> Instr in
+                    switch below(8) {
+                    case 0, 1: return .slot(Int32(below(4) == 0 ? 60 + below(80) : below(5)))
+                    case 2: return .field(["a", "b", "c"][below(3)])
+                    case 3: return .local(Int32(below(4)))
+                    case 4, 5, 6: return .apply(Int32(below(count)), 0)
+                    default: return .each(.map, Int32(below(count)), UInt8(below(4)))
+                    }
+                }
+            })
+        }
+        let state = (0..<140).map { StateSlot(name: "s\($0)", initial: .null) }
+        for (place, codes) in graphs.enumerated() {
+            let sources = codes.map { Expr(code: $0) }, expected = linkedByVisitingEveryCallerInEveryPass(sources)
+            let built = Document(state: state, exprs: sources, nodes: [Node(kind: .spacer)])
+            XCTAssertEqual(built.exprs.map(LinkedFacts.init), expected, "graph \(place)")
+            XCTAssertEqual(try Document(data: built.encoded()).exprs.map(LinkedFacts.init), expected, "graph \(place)")
+        }
+        let chain = Document(state: state, exprs: graphs[1].map { Expr(code: $0) }, nodes: [Node(kind: .spacer)])
+        XCTAssertTrue(chain.exprs[0].deps.contains(33))
+        XCTAssertFalse(chain.exprs[0].deps.contains(34))
+    }
+
+    func testTheDeepestValuesAreReadOnAThreadWithASmallStack() {
+        let finished = expectation(description: "finished")
+        let thread = Thread {
+            for (name, level) in [("list", [6, 1]), ("record", [7, 1, 0]), ("shaped record", [8, 0])] as [(String, [UInt8])] {
+                func read(_ levels: Int) -> String {
+                    var reader = Reader([UInt8](repeatElement(level, count: levels - 1).joined()) + [1], limits: .bundled)
+                    reader.strings = ["a"]
+                    reader.shapes = [LoomShape.of(sorted: ["a"])]
+                    do {
+                        _ = try reader.value()
+                        return "read"
+                    } catch { return (error as? DecodeError)?.message ?? "\(error)" }
+                }
+                XCTAssertEqual(read(128), "read", name)
+                XCTAssertEqual(read(129), "value too deep", name)
+            }
+            finished.fulfill()
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        wait(for: [finished], timeout: 60)
+    }
+
     func testNodeChildrenKeepElementsAcrossRunAndListForms() throws {
         var run = NodeChildren([4, 5, 6])
         let list = NodeChildren([4, 9, 6])

@@ -170,6 +170,7 @@ final class TextBlock {
     let quotes: [QuoteBox]
     let mirrored: [Bool]
     var speech: (text: String, turned: Bool, runs: LoomFieldTextRuns)?
+    var caretPlaces: [[Int]: LoomCaretPlaces] = [:]
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
 
@@ -182,6 +183,7 @@ final class TextBlock {
     var descent: Double { layout.descent }
     var lineMetrics: [LoomLineMetrics] { layout.lineMetrics }
     var runsRightToLeft: Bool { layout.runsRightToLeft }
+    var isTwoWay: Bool { runsRightToLeft || mirrored.contains(true) }
     var cut: Range<Int>? { layout.cuts.last ?? nil }
     private var insets: [Double] { layout.insets }
     private var middles: [Double] { layout.middles }
@@ -490,7 +492,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private var olderStarts: [Int: Split] = [:]
     private var splitLength = 0
     static let splitCapacity = 1 << 15
-    private var secrets: [String: String] = [:]
+    private(set) var secrets: [String: String] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 

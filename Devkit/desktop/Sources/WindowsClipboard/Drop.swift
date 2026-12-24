@@ -116,16 +116,9 @@ extension WindowsFormat {
         guard validPath(path) else { return nil }
         var parts = URLComponents()
         parts.scheme = "file"
+        parts.host = ""
         let normalized = path.replacingOccurrences(of: "\\", with: "/", options: .literal)
-        if normalized.utf8.starts(with: "//".utf8) {
-            let unc = normalized.utf8.dropFirst(2).split(separator: UInt8(ascii: "/"), maxSplits: 1)
-            guard unc.count == 2 else { return nil }
-            parts.host = String(decoding: unc[0], as: UTF8.self)
-            parts.path = "/" + String(decoding: unc[1], as: UTF8.self)
-        } else {
-            parts.host = ""
-            parts.path = "/" + normalized
-        }
+        parts.path = normalized.utf8.starts(with: "//".utf8) ? normalized : "/" + normalized
         return parts.url
     }
 }

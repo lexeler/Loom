@@ -1,6 +1,9 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+#if os(Linux) || os(Windows)
+import LoomUI
+#endif
 import XCTest
 
 final class SwipeTests: XCTestCase {
@@ -89,6 +92,36 @@ final class SwipeTests: XCTestCase {
         swipe(screen, by: 160)
         XCTAssertTrue(screen.holdsSwipedRow)
         XCTAssertEqual(Set(asked), [-1, 1])
+    }
+
+    func testAHostHearsWhichRowIsOpenAndDrawsItsOwnIcons() throws {
+        let screen = try list()
+        var shown: [String?] = [], playing: [String] = [], sides: [CGFloat] = []
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        screen.onSwipedRowChange = { shown.append($0) }
+        screen.makeSwipeIcon = { action, color, side, _ in
+            guard action == "pin" else { return nil }
+            sides.append(side)
+            XCTAssertEqual(color.components?.count, 4)
+            return LoomRevealIcon(layer: layer, size: CGSize(width: 20, height: 20), verticalOffset: 0) { playing.append("\(action) \($0)") }
+        }
+        swipe(screen, by: -100, lift: false)
+        XCTAssertEqual(screen.swipedRow.map { [$0.isOpen, $0.isTracked] }, [true, true])
+        XCTAssertEqual(screen.swipedRow?.id, "row0")
+        XCTAssertTrue(screen.lift())
+        pass(screen, 1)
+        XCTAssertEqual(screen.swipedRow.map { [$0.isOpen, $0.isTracked] }, [true, false])
+        XCTAssertEqual(shown, ["row0"])
+        XCTAssertEqual(playing, ["pin true"])
+        XCTAssertGreaterThan(try XCTUnwrap(sides.first), 0)
+        let icons = try XCTUnwrap(screen.painter.swipes.open).icons
+        XCTAssertEqual(icons.map { $0 == nil }, [false, true])
+        XCTAssertNotNil(screen.painter.swipes.picture(named: try XCTUnwrap(icons[0]).name))
+        screen.closeSwipedRow()
+        pass(screen, 2)
+        XCTAssertNil(screen.swipedRow)
+        XCTAssertEqual(shown, ["row0", nil])
+        XCTAssertEqual(playing, ["pin true", "pin false"])
     }
     #endif
 

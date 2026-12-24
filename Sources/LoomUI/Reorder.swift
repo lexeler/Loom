@@ -167,6 +167,7 @@ extension LoomView {
         lift.plateFrame = rect
         r.lift = lift
         r.order = fe.displayOrder
+        runtime.holdDisplayOrder(of: fe)
         addSubview(lift.host)
         r.drag.lift(at: lift.plate.position)
         renderer.lifted = group
@@ -298,6 +299,7 @@ extension LoomView {
         if let group = r.group { touch(group) }
         CATransaction.commit()
         updateForReorder(animation: 0, curve: nil)
+        runtime.releaseDisplayOrder()
         r.lift?.host.removeFromSuperview()
         r.lift = nil
         guard emit, let fe = r.forEach, r.drag.hasMoved else { return }

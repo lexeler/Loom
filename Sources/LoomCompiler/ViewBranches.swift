@@ -27,15 +27,18 @@ final class ParameterReads {
     func noteUnknownViewName() { viewNames.formUnion(names) }
 }
 
-struct BranchNames {
-    struct Use: Hashable {
+struct BuiltBranches {
+    struct NameUse: Hashable {
         let branch: ViewBranch
         let values: [String]
     }
 
+    var parameters: [ViewBranch: Set<String>] = [:]
+    var checkedNames: Set<SourcePlace> = []
     var open: [ParameterReads] = []
-    var parameters: [ViewBranch: [String]] = [:]
-    var built: Set<Use> = []
+    var viewNames: [ViewBranch: [String]] = [:]
+    var nameUses: Set<NameUse> = []
+    var viewNameCount = 0
 }
 
 extension ExprAST {
@@ -89,19 +92,19 @@ extension Codegen {
     }
 
     private mutating func branchViews(_ body: [ViewAST], _ branch: ViewBranch, _ scope: Scope) throws -> [Int32] {
-        guard !body.isEmpty, branchParameters[branch] == nil else { return try views(body, scope) }
-        branchParameters[branch] = []
+        guard !body.isEmpty, branches.parameters[branch] == nil else { return try views(body, scope) }
+        branches.parameters[branch] = []
         let reads = ParameterReads()
-        branchNames.open.append(reads)
-        defer { branchNames.open.removeLast() }
+        branches.open.append(reads)
+        defer { branches.open.removeLast() }
         let out = try views(body, Scope(parent: scope, reads: reads))
-        branchParameters[branch] = reads.names
-        if !reads.viewNames.isEmpty { branchNames.parameters[branch] = reads.viewNames.sorted() }
+        branches.parameters[branch] = reads.names
+        if !reads.viewNames.isEmpty { branches.viewNames[branch] = reads.viewNames.sorted() }
         return out
     }
 
     private mutating func needsCheck(_ body: [ViewAST], _ branch: ViewBranch, _ scope: Scope) -> Bool {
-        guard let parameters = branchParameters[branch] else { return true }
+        guard let parameters = branches.parameters[branch] else { return true }
         var isNeeded = scope.slotsInScope?.hasUnexpandedSlot(in: body, work) == true || hasNewName(branch, scope)
         var budget = Self.argumentWalkLimit
         for name in parameters {
@@ -119,22 +122,31 @@ extension Codegen {
         default:
             break
         }
-        var isFound = e.nameLocation.map { checkedNames.insert(SourcePlace(module: scope.module, offset: $0.offset)).inserted } ?? false
+        var isFound = e.nameLocation.map { branches.checkedNames.insert(SourcePlace(module: scope.module, offset: $0.offset)).inserted } ?? false
         for part in e.parts where readsUncheckedName(part, scope, &budget) { isFound = true }
         return isFound
     }
 
     mutating func noteViewName(_ m: Modifier, _ scope: Scope) {
-        guard !branchNames.open.isEmpty, m.name == "id" || m.name == "accessibility" else { return }
+        guard m.name == "id" || m.name == "accessibility" else { return }
         for argument in m.args where m.name == "id" || argument.label == "role" {
-            if case let .expr(e) = argument.value { followViewName(e, scope) }
+            if case let .expr(e) = argument.value { noteViewName(e, scope) }
         }
     }
 
+    mutating func noteViewNames(ofCopied component: ComponentAST, _ scope: Scope) {
+        for (name, _) in component.params { noteViewName(.ident(name, component.loc), scope) }
+    }
+
+    private mutating func noteViewName(_ e: ExprAST, _ scope: Scope) {
+        branches.viewNameCount += 1
+        followViewName(e, scope)
+    }
+
     private func followViewName(_ e: ExprAST, _ scope: Scope) {
-        guard !branchNames.open.isEmpty else { return }
-        for reads in branchNames.open { reads.readsViewName = true }
-        defer { for reads in branchNames.open { reads.readsViewName = false } }
+        guard !branches.open.isEmpty else { return }
+        for reads in branches.open { reads.readsViewName = true }
+        defer { for reads in branches.open { reads.readsViewName = false } }
         var budget = Self.argumentWalkLimit
         func follow(_ e: ExprAST, _ scope: Scope) {
             budget -= 1
@@ -150,29 +162,29 @@ extension Codegen {
             for part in e.parts { follow(part, scope) }
         }
         follow(e, scope)
-        work.add(Self.argumentWalkLimit - max(0, budget) + branchNames.open.count)
-        if budget < 0 { for reads in branchNames.open { reads.noteUnknownViewName() } }
+        work.add(Self.argumentWalkLimit - max(0, budget) + branches.open.count)
+        if budget < 0 { for reads in branches.open { reads.noteUnknownViewName() } }
     }
 
-    private func hasNewName(_ branch: ViewBranch, _ scope: Scope) -> Bool {
-        guard let parameters = branchNames.parameters[branch] else { return false }
-        for name in parameters { followViewName(.ident(name, Location(line: 0, column: 0)), scope) }
+    private mutating func hasNewName(_ branch: ViewBranch, _ scope: Scope) -> Bool {
+        guard let parameters = branches.viewNames[branch] else { return false }
+        for name in parameters { noteViewName(.ident(name, Location(line: 0, column: 0)), scope) }
         guard let use = nameUse(of: branch, scope) else { return true }
-        return !branchNames.built.contains(use)
+        return !branches.nameUses.contains(use)
     }
 
     private mutating func noteNames(of branch: ViewBranch, _ scope: Scope) {
-        if let use = nameUse(of: branch, scope) { branchNames.built.insert(use) }
+        if let use = nameUse(of: branch, scope) { branches.nameUses.insert(use) }
     }
 
-    private func nameUse(of branch: ViewBranch, _ scope: Scope) -> BranchNames.Use? {
-        guard let parameters = branchNames.parameters[branch] else { return nil }
+    private func nameUse(of branch: ViewBranch, _ scope: Scope) -> BuiltBranches.NameUse? {
+        guard let parameters = branches.viewNames[branch] else { return nil }
         var values: [String] = []
         for name in parameters {
             guard let value = Self.fixedName(.ident(name, Location(line: 0, column: 0)), scope) else { return nil }
             values.append(value)
         }
-        return BranchNames.Use(branch: branch, values: values)
+        return BuiltBranches.NameUse(branch: branch, values: values)
     }
 
     private static func fixedName(_ e: ExprAST, _ scope: Scope) -> String? {

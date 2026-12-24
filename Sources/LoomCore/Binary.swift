@@ -165,6 +165,45 @@ struct Reader {
 
     func fail(_ m: String) -> DecodeError { DecodeError(message: m, offset: pos) }
 
+    @inline(__always)
+    static func word(_ bytes: [UInt8], _ start: Int) -> UInt64 {
+        precondition(start >= 0 && start < bytes.count - 7)
+        return UInt64(bytes[start])
+            | UInt64(bytes[start &+ 1]) << 8
+            | UInt64(bytes[start &+ 2]) << 16
+            | UInt64(bytes[start &+ 3]) << 24
+            | UInt64(bytes[start &+ 4]) << 32
+            | UInt64(bytes[start &+ 5]) << 40
+            | UInt64(bytes[start &+ 6]) << 48
+            | UInt64(bytes[start &+ 7]) << 56
+    }
+
+    static func equalEnd(_ bytes: [UInt8], _ a: Int, _ b: Int, _ length: Int) -> Int {
+        var left = length
+        while left >= 8 {
+            let difference = word(bytes, a + left - 8) ^ word(bytes, b + left - 8)
+            guard difference == 0 else { return length - left + difference.leadingZeroBitCount / 8 }
+            left -= 8
+        }
+        while left > 0, bytes[a + left - 1] == bytes[b + left - 1] { left -= 1 }
+        return length - left
+    }
+
+    static func hash(_ bytes: [UInt8], from start: Int, to end: Int) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        var place = start
+        while place + 8 <= end {
+            hash = (hash ^ word(bytes, place)) &* 0x9e3779b97f4a7c15
+            hash ^= hash >> 32
+            place += 8
+        }
+        while place < end {
+            hash = (hash ^ UInt64(bytes[place])) &* 0x100000001b3
+            place += 1
+        }
+        return hash
+    }
+
     static func isASCII(_ bytes: [UInt8], _ start: Int, _ end: Int) -> Bool {
         var bits: UInt8 = 0
         for i in start..<end { bits |= bytes[i] }
@@ -182,6 +221,7 @@ struct Reader {
         return bytes[pos]
     }
 
+    @inline(__always)
     mutating func varint() throws -> UInt64 {
         if pos < bytes.count {
             let b = bytes[pos]
@@ -195,6 +235,10 @@ struct Reader {
 
     @inline(never)
     private mutating func readVarintSlow() throws -> UInt64 {
+        if pos + 1 < bytes.count, bytes[pos + 1] < 0x80 {
+            defer { pos += 2 }
+            return UInt64(bytes[pos] & 0x7f) | UInt64(bytes[pos + 1]) << 7
+        }
         var result: UInt64 = 0
         var shift: UInt64 = 0
         while true {
@@ -224,25 +268,43 @@ struct Reader {
         return Int(Int64(bitPattern: (v >> 1) ^ (0 &- (v & 1))))
     }
 
+    @inline(never)
+    private func outOfRange(_ index: Int, _ count: Int) -> DecodeError { fail("index \(index) out of range \(count)") }
+
+    @inline(never)
+    private func noString(_ index: Int) -> DecodeError { fail("string index \(index)") }
+
+    @inline(__always)
     mutating func index32(below count: Int) throws -> Int32 {
         let v = try uint()
-        guard v < count else { throw fail("index \(v) out of range \(count)") }
-        return Int32(v)
+        guard v < count else { throw outOfRange(v, count) }
+        return Int32(truncatingIfNeeded: v)
     }
 
     mutating func string() throws -> String {
         let i = try uint()
-        guard i < strings.count else { throw fail("string index \(i)") }
+        guard i < strings.count else { throw noString(i) }
         return strings[i]
     }
 
-    var literals: [[String]: LoomRecordLiteral] = [:]
+    private var literals: [UInt64: (start: Int, length: Int, literal: LoomRecordLiteral)] = [:]
 
-    mutating func literal(_ keys: [String]) -> LoomRecordLiteral {
-        if let l = literals[keys] { return l }
-        let l = LoomRecordLiteral(keys)
-        literals[keys] = l
-        return l
+    mutating func literal(count: Int) throws -> LoomRecordLiteral {
+        let start = pos
+        for _ in 0..<count {
+            let i = try uint()
+            guard i < strings.count else { throw noString(i) }
+        }
+        let length = pos - start, hash = Reader.hash(bytes, from: start, to: pos)
+        let known = literals[hash]
+        if let known, known.length == length, Reader.equalEnd(bytes, known.start, start, length) == length { return known.literal }
+        var keys: [String] = []
+        keys.reserveCapacity(count)
+        pos = start
+        for _ in 0..<count { keys.append(try string()) }
+        let literal = LoomRecordLiteral(keys)
+        if known == nil { literals[hash] = (start, length, literal) }
+        return literal
     }
 
     mutating func shape() throws -> LoomShape {
@@ -272,25 +334,30 @@ struct Reader {
 
     mutating func double() throws -> Double {
         guard pos + 8 <= bytes.count else { throw fail("unexpected end") }
-        var bits: UInt64 = 0
-        for i in 0..<8 { bits |= UInt64(bytes[pos + i]) << (UInt64(i) * 8) }
-        pos += 8
-        return Double(bitPattern: bits)
+        defer { pos += 8 }
+        return Double(bitPattern: Reader.word(bytes, pos))
     }
 
     mutating func value() throws -> Value {
         guard remainingValues > 0 else { throw fail("too many constant values") }
         remainingValues -= 1
-        depth += 1
-        defer { depth -= 1 }
-        guard depth <= limits.maxDepth else { throw fail("value too deep") }
-        switch try u8() {
+        guard depth < limits.maxDepth else { throw fail("value too deep") }
+        let tag = try u8()
+        if tag > 5 { return try collection(tag) }
+        switch tag {
         case 0: return .null
         case 1: return .bool(false)
         case 2: return .bool(true)
         case 3: return .int(try sint())
         case 4: return .double(try double())
-        case 5: return .string(try string())
+        default: return .string(try string())
+        }
+    }
+
+    private mutating func collection(_ tag: UInt8) throws -> Value {
+        depth += 1
+        defer { depth -= 1 }
+        switch tag {
         case 6:
             let n = try uint(max: limits.maxCollection)
             var l: [Value] = []
@@ -369,20 +436,18 @@ struct PropListPool {
     private mutating func matches(_ index: Int, _ bytes: [UInt8], from start: Int, budget: Int) -> Bool {
         let length = entries[index].length
         guard length <= bytes.count - start, entries[index].constantValues <= budget else { return false }
-        let equal = PropListPool.equalEnd(bytes, entries[index].start, start, length)
+        let equal = Reader.equalEnd(bytes, entries[index].start, start, length)
         if equal < length { wasted += equal }
         return equal == length
     }
 
     mutating func share(_ bytes: [UInt8], from start: Int, to end: Int, beginning: Int, constantValues: Int, _ props: inout [Prop]) {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for i in start..<end { hash = (hash ^ UInt64(bytes[i])) &* 0x100000001b3 }
-        let length = end - start
+        let hash = Reader.hash(bytes, from: start, to: end), length = end - start
         var slot = Int(truncatingIfNeeded: hash ^ (hash >> 29)) & mask
         var probes = 0, known = entries.count
         while probes < PropListPool.probeLimit, table[slot] != 0 {
             let index = Int(table[slot]) - 1
-            if entries[index].hash == hash, entries[index].length == length, PropListPool.equalEnd(bytes, entries[index].start, start, length) == length {
+            if entries[index].hash == hash, entries[index].length == length, Reader.equalEnd(bytes, entries[index].start, start, length) == length {
                 known = index
                 break
             }
@@ -396,12 +461,6 @@ struct PropListPool {
             if probes < PropListPool.probeLimit { table[slot] = Int32(entries.count) }
         }
         recent[beginning] = (Int32(known + 1), recent[beginning].newest)
-    }
-
-    private static func equalEnd(_ bytes: [UInt8], _ a: Int, _ b: Int, _ length: Int) -> Int {
-        var left = length
-        while left > 0, bytes[a + left - 1] == bytes[b + left - 1] { left -= 1 }
-        return length - left
     }
 }
 
@@ -679,23 +738,16 @@ extension Document {
         let exprCount = try r.uint(max: limits.maxExprs)
         var exprs: [Expr] = []
         exprs.reserveCapacity(min(exprCount, r.bytes.count - r.pos))
+        var facts = Expr.Facts()
         for _ in 0..<exprCount {
             let n = try r.uint(max: 4096)
             try r.chargeInstructions(n)
             var code: [Instr] = []
             code.reserveCapacity(min(n, r.bytes.count - r.pos))
             var invalidJump = false
-            for pc in 0..<n {
-                let instruction = try Self.decodeInstr(&r, stateCount: stateCount, functionCount: functions.count, exprCount: exprCount)
-                switch instruction {
-                case let .jump(target), let .jumpIfFalse(target), let .shortCircuit(_, target):
-                    if Int(target) <= pc || Int(target) > n { invalidJump = true }
-                default: break
-                }
-                code.append(instruction)
-            }
+            for pc in 0..<n { code.append(try Self.decodeInstr(&r, &facts, at: pc, of: n, &invalidJump, stateCount: stateCount, functionCount: functions.count, exprCount: exprCount)) }
             guard !invalidJump else { throw r.fail("bad jump target") }
-            exprs.append(Expr(code: code))
+            exprs.append(Expr.make(code, &facts))
         }
 
         let actionCount = try r.uint(max: limits.maxExprs)
@@ -729,15 +781,13 @@ extension Document {
                     let keyHigh = tag >> PropKey.valueTagBits
                     guard keyHigh == 0 || version >= 9 else { throw r.fail("bad prop tag") }
                     guard let key = PropKey(rawValue: UInt16(keyHigh) << 8 | UInt16(keyLow)) else { throw r.fail("bad prop key") }
-                    let value: PropValue
                     switch tag & PropKey.valueTagMask {
-                    case 0: value = .constant(try r.value())
-                    case 1: value = .expr(try r.index32(below: exprCount))
-                    case 2: value = .binding(try r.index32(below: stateCount))
-                    case 3: value = .action(try r.index32(below: actionCount))
+                    case 0: props.append(Prop(key, .constant(try r.value())))
+                    case 1: props.append(Prop(key, .expr(try r.index32(below: exprCount))))
+                    case 2: props.append(Prop(key, .binding(try r.index32(below: stateCount))))
+                    case 3: props.append(Prop(key, .action(try r.index32(below: actionCount))))
                     default: throw r.fail("bad prop tag")
                     }
-                    props.append(Prop(key, value))
                 }
                 propertyLists.share(r.bytes, from: propsStart, to: r.pos, beginning: beginning, constantValues: remainingValues - r.remainingValues, &props)
             }
@@ -821,7 +871,8 @@ extension Document {
         guard nodeCount > 0 else { throw r.fail("no nodes") }
         guard r.pos == r.bytes.count else { throw r.fail("trailing bytes") }
         try Self.validateTree(nodes, root: root, maxDepth: limits.maxDepth)
-        self.init(title: title, state: state, exprs: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+        Expr.link(&exprs, facts)
+        self.init(title: title, state: state, linked: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 
     static func validName(_ name: String, limit: Int, dot: Bool) -> Bool {
@@ -849,38 +900,50 @@ extension Document {
                 guard !seen[Int(c)] else { throw DecodeError(message: "node graph is not a tree", offset: Int(c)) }
                 guard depth + 1 <= maxDepth else { throw DecodeError(message: "tree too deep", offset: Int(c)) }
                 seen[Int(c)] = true
-                stack.append((c, depth + 1))
+                if !nodes[Int(c)].children.isEmpty { stack.append((c, depth + 1)) }
             }
         }
     }
 
-    static func decodeInstr(_ r: inout Reader, stateCount: Int, functionCount: Int, exprCount: Int) throws -> Instr {
-        switch try r.u8() {
+    static func decodeInstr(_ r: inout Reader, _ facts: inout Expr.Facts, at pc: Int, of count: Int, _ invalidJump: inout Bool, stateCount: Int, functionCount: Int, exprCount: Int) throws -> Instr {
+        let tag = try r.u8()
+        if tag != 3 { facts.finishSlot() }
+        switch tag {
         case 0: return .push(try r.value())
-        case 1: return .slot(try r.index32(below: stateCount))
-        case 2: return .local(Int32(try r.uint(max: 255)))
-        case 3: return .field(try r.string())
-        case 4: return .index
+        case 1:
+            let slot = try r.index32(below: stateCount)
+            facts.add(slot: slot)
+            return .slot(slot)
+        case 2:
+            let local = Int32(try r.uint(max: 255))
+            facts.add(local: local)
+            return .local(local)
+        case 3:
+            let name = try r.string()
+            facts.add(field: name)
+            return .field(name)
+        case 4:
+            facts.addBuilding()
+            return .index
         case 5:
             guard let op = UnaryOp(rawValue: try r.u8()) else { throw r.fail("bad unary") }
             return .unary(op)
         case 6:
             guard let op = BinaryOp(rawValue: try r.u8()) else { throw r.fail("bad binary") }
             return .binary(op)
-        case 7: return .jump(Int32(try r.uint(max: 4096)))
-        case 8: return .jumpIfFalse(Int32(try r.uint(max: 4096)))
+        case 7: return .jump(try jump(&r, from: pc, within: count, &invalidJump))
+        case 8: return .jumpIfFalse(try jump(&r, from: pc, within: count, &invalidJump))
         case 9:
             guard let fn = Builtin(rawValue: try r.u8()), r.version >= 7 || !fn.requiresVersion7,
                   r.version >= 8 || !fn.requiresVersion8 else { throw r.fail("bad builtin") }
             return .call(fn, try r.u8())
         case 10: return .concat(UInt16(try r.uint(max: 4096)))
-        case 11: return .makeList(UInt16(try r.uint(max: 4096)))
+        case 11:
+            facts.addBuilding()
+            return .makeList(UInt16(try r.uint(max: 4096)))
         case 12:
-            let n = try r.uint(max: 256)
-            var keys: [String] = []
-            keys.reserveCapacity(min(n, r.bytes.count - r.pos))
-            for _ in 0..<n { keys.append(try r.string()) }
-            return .makeRecord(r.literal(keys))
+            facts.addBuilding()
+            return .makeRecord(try r.literal(count: try r.uint(max: 256)))
         case 13:
             let index = try r.index32(below: functionCount)
             let argc = try r.u8()
@@ -890,10 +953,13 @@ extension Document {
             let f = try r.index32(below: exprCount)
             let argc = try r.u8()
             guard argc <= 64 else { throw r.fail("too many arguments") }
+            facts.add(apply: f)
             return .apply(f, argc)
         case 15:
             guard let op = EachOp(rawValue: try r.u8()), r.version >= 7 || op != .groupBy else { throw r.fail("bad each op") }
-            return .each(op, try r.index32(below: exprCount), try r.u8())
+            let f = try r.index32(below: exprCount), base = try r.u8()
+            facts.add(each: f, base)
+            return .each(op, f, base)
         case 16 where r.version >= 8:
             let n = try r.u8()
             guard n <= 64 else { throw r.fail("frame too large") }
@@ -904,9 +970,16 @@ extension Document {
             return .store(l)
         case 18 where r.version >= 10:
             guard let op = BinaryOp(rawValue: try r.u8()), op.shortCircuits else { throw r.fail("bad short circuit") }
-            return .shortCircuit(op, Int32(try r.uint(max: 4096)))
+            return .shortCircuit(op, try jump(&r, from: pc, within: count, &invalidJump))
         default: throw r.fail("bad instr")
         }
+    }
+
+    @inline(__always)
+    private static func jump(_ r: inout Reader, from pc: Int, within count: Int, _ invalid: inout Bool) throws -> Int32 {
+        let target = try r.uint(max: 4096)
+        if target <= pc || target > count { invalid = true }
+        return Int32(target)
     }
 
     static func decodeOps(_ r: inout Reader, stateCount: Int, exprCount: Int, functionCount: Int, actionCount: Int, version: UInt16, depth: Int, sawV7: inout Bool) throws -> [ActionOp] {

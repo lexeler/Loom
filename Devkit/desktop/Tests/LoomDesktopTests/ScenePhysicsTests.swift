@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -187,4 +186,3 @@ final class ScenePhysicsTests: XCTestCase {
         XCTAssertEqual(screen.runtime.value(of: "shots"), .list([]))
     }
 }
-#endif

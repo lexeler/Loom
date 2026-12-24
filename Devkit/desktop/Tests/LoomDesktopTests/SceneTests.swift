@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -327,4 +326,3 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(events, ["tapped"])
     }
 }
-#endif

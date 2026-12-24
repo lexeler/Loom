@@ -206,7 +206,7 @@ fn encode(
     }
 }
 
-fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) -> Result<()>) -> Result<()> {
+pub(super) fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) -> Result<()>) -> Result<()> {
     ensure_apartment();
     let stream = FileRandomAccessStream::OpenWithOptionsAsync(
         &HSTRING::from(path),

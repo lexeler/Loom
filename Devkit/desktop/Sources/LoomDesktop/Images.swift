@@ -1,6 +1,6 @@
 import CLoomHost
 import Foundation
-import LoomCompiler
+@_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 
 final class PathShape {
@@ -216,8 +216,8 @@ final class Images {
     private func icon(_ name: String) -> (file: URL, entry: Icon)? {
         guard let folder else { return nil }
         let entry = icons[name] ?? Self.named(name)
-        let file = folder.appendingPathComponent(entry.file).standardizedFileURL
-        guard file.path.hasPrefix(folder.standardizedFileURL.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let root = LoomScreenBuild.sourceFile(folder, followingLinks: false), file = LoomScreenBuild.sourceFile(folder.appendingPathComponent(entry.file), followingLinks: false)
+        guard file.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return nil }
         return (file, entry)
     }
 

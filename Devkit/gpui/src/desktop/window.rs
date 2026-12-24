@@ -1,4 +1,4 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -173,6 +173,8 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         PACED.set(None);
         #[cfg(feature = "capture")]
         DUE.set(None);
+        #[cfg(feature = "capture")]
+        stages::note(window, cx);
         access::begin(window, time);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
         media::read_asked();
@@ -224,6 +226,7 @@ fn idles() -> bool {
 }
 
 fn advance(window: &mut Window, cx: &mut App) {
+    let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
         surface::unchanged();

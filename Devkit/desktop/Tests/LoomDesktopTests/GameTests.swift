@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import Loom2D
 import CLoomHost
@@ -266,4 +265,3 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(screen.gamePictures?.count, 0)
     }
 }
-#endif

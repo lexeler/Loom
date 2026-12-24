@@ -136,7 +136,7 @@ fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &Strea
     device.build_output_stream(config, write, lost, None).ok()
 }
 
-fn device() -> Option<(cpal::Device, SupportedStreamConfig)> {
+pub(super) fn device() -> Option<(cpal::Device, SupportedStreamConfig)> {
     let device = cpal::default_host().default_output_device()?;
     let supported = device.default_output_config().ok()?;
     Some((device, supported))
@@ -148,7 +148,7 @@ pub(super) fn has_device() -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn moved(device: &cpal::Device) -> bool {
+pub(super) fn moved(device: &cpal::Device) -> bool {
     use cpal::platform::DeviceInner::Wasapi;
     cpal::default_host().default_output_device().is_none_or(|now| {
         let (Wasapi(now), Wasapi(device)) = (now.as_inner(), device.as_inner());

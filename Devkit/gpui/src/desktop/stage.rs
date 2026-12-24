@@ -759,6 +759,14 @@ fn on_pixels(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 impl Item {
+    fn is_outside(&self) -> bool {
+        match &self.shape {
+            Shape::Quad(bounds, ..) => !bounds.intersects(&self.clip),
+            Shape::Image(draw) => !draw.bounds.intersects(&self.clip),
+            _ => false,
+        }
+    }
+
     fn covers(&self, background: &Item) -> bool {
         let Shape::Quad(base, _, Fill::Solid(_), _, _) = &background.shape else { return false };
         let Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) = &self.shape else { return false };
@@ -787,16 +795,17 @@ impl Scene {
         let stops = self.stops();
         group::begin_frame();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
+        let mut letters = text::Letters::default();
         let mut i = 0;
         while i < items.len() {
             let end = clip_run_end(items, i);
             let clip = items[i].clip;
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                for (at, item) in (i..).zip(run) {
+                for (at, item) in (i..).zip(run).filter(|(_, item)| !item.is_outside()) {
                     let mut paint = |window: &mut Window| match item.curve {
-                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text),
-                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text)),
+                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, &mut letters),
+                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, &mut letters)),
                     };
                     match items.get(at + 1).and_then(|next| item.hidden_by(next, window.scale_factor())) {
                         Some(hidden) => hidden::around(clip, hidden).for_each(|bounds| window.with_content_mask(Some(ContentMask { bounds }), &mut paint)),
@@ -810,12 +819,12 @@ impl Scene {
 }
 
 impl Shape {
-    fn paint(&self, stops: &[Stop], window: &mut Window, cx: &mut gpui::App, last_text: &mut Option<(u32, Rc<text::Block>)>) {
+    fn paint(&self, stops: &[Stop], window: &mut Window, cx: &mut gpui::App, last_text: &mut Option<(u32, Rc<text::Block>)>, letters: &mut text::Letters) {
         match self {
             Shape::Masked(shape, bands) => {
                 let clip = window.content_mask().bounds;
                 for band in bands.iter().filter(|b| b.intersects(&clip)) {
-                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text));
+                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text, letters));
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
@@ -864,7 +873,7 @@ impl Shape {
                     *last_text = text::block(*id).map(|block| (*id, block));
                 }
                 if let Some((_, block)) = last_text.as_ref() {
-                    block.paint(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, window, cx);
+                    block.paint_with(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, letters, window, cx);
                 }
             }
             Shape::Image(draw) => draw.paint(window),

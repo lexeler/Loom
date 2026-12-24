@@ -40,10 +40,26 @@ public final class WindowsPlatform: PlatformServicing {
     public let capturePermissions: PlatformCapturePermissions
     #if os(Windows)
     private let devices: WindowsCaptureDevices
+    public static var makeCameraLayer: () -> PlatformVideoSurface = { HiddenPreview() }
     public var captureDevices: PlatformCaptureDevices { devices }
 
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
+    }
+
+    public func makeStoryCamera() -> PlatformStoryCamera? {
+        let layer = Self.makeCameraLayer()
+        return PortableStoryCamera(previewLayer: layer, surface: layer, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession,
+                                   makePhoto: { [base] in CameraStill($0)?.jpeg(base) })
+    }
+
+    public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
+        PortableCameraRecorder(queue: queue, makeWriter: HostMovieWriter.init)
+    }
+
+    public var videoMessageMovies: PlatformVideoMessageMovies? {
+        PortableVideoMessageMovies(makeLayer: Self.makeCameraLayer, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession,
+                                   makeWriter: HostMovieWriter.init, join: HostMovieJoin.start)
     }
 
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }

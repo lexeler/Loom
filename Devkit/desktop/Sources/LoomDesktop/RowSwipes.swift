@@ -18,6 +18,27 @@ extension LoomSwipeOptionFields {
     }
 }
 
+final class SwipeIcon {
+    let name: String
+    let picture = loom_image_create()
+    let icon: LoomSwipeLayout.Icon
+    let isFlipped: Bool
+    private let play: (Bool) -> Void
+    private(set) var isPlaying = false
+
+    init(_ id: String, size: CGSize, offset: CGFloat, isFlipped: Bool, play: @escaping (Bool) -> Void) {
+        (name, icon, self.isFlipped, self.play) = ("swipe:\(picture):" + id, LoomSwipeLayout.Icon(size: size, offset: offset, fits: false), isFlipped, play)
+    }
+
+    deinit { loom_image_close(picture) }
+
+    func setPlaying(_ playing: Bool) {
+        guard isPlaying != playing else { return }
+        isPlaying = playing
+        play(playing)
+    }
+}
+
 final class RowSwipe {
     private(set) weak var element: Element?
     let id: String
@@ -25,6 +46,7 @@ final class RowSwipe {
     var lists: LoomSwipeOptionLists
     var options: [SwipeOption]
     var layout: LoomSwipeLayout
+    var icons: [SwipeIcon?] = []
     var run: LoomSwipeRun
     var pressed: Int?
     var aimed = false
@@ -50,6 +72,12 @@ final class RowSwipe {
         run.configure(layout.parameters(isDestructive: primary?.destructive ?? false), animated: animated)
     }
 
+    func playIcons() {
+        for (index, icon) in icons.enumerated() { icon.map { $0.setPlaying(motion.playsIcon(index, in: layout, playing: $0.isPlaying)) } }
+    }
+
+    func stopIcons() { icons.forEach { $0?.setPlaying(false) } }
+
     func button(at p: CGPoint) -> Int? { layout.button(at: p, in: motion) }
 }
 
@@ -66,8 +94,11 @@ final class RowSwipes {
     var perform: (Int32, Element, [Value]) -> Void = { _, _, _ in }
     var reducesMotion: () -> Bool = { false }
     var allows: ((CGFloat) -> Bool)?
-    private(set) var open: RowSwipe?
-    private var closing: [RowSwipe] = []
+    var makeIcon: ((SwipeOption, CGFloat) -> SwipeIcon?)?
+    var onChange: ((String?) -> Void)?
+    private var shownId: String?
+    private(set) var open: RowSwipe? { didSet { noteChange() } }
+    private var closing: [RowSwipe] = [] { didSet { noteChange() } }
     private var gesture: Gesture?
 
     init(type: Typesetter, images: Images, clock: Clock) {
@@ -75,9 +106,22 @@ final class RowSwipes {
     }
 
     var tracks: Bool { gesture != nil }
+    var tracksRow: Bool { if case .row = gesture { true } else { false } }
     var elements: [Element] { ([open] + closing).compactMap { $0?.element } }
 
     var isEmpty: Bool { open == nil && closing.isEmpty }
+
+    private func noteChange() {
+        let id = (open ?? closing.last)?.id
+        guard id != shownId else { return }
+        shownId = id
+        onChange?(id)
+    }
+
+    func picture(named name: String) -> UInt32? {
+        guard name.hasPrefix("swipe:") else { return nil }
+        return ([open] + closing).lazy.compactMap { $0?.icons.lazy.compactMap { $0 }.first { $0.name == name } }.first?.picture
+    }
 
     func swipe(_ e: Element) -> RowSwipe? {
         guard open != nil || !closing.isEmpty else { return nil }
@@ -204,12 +248,14 @@ final class RowSwipes {
             if options != swipe.options {
                 swipe.run.catchUp(to: now)
                 (swipe.options, swipe.pressed) = (options, nil)
-                swipe.layout = layout(options, swipe.direction, size: swipe.layout.size, pills: fields["style"]?.asString == "pills")
+                swipe.stopIcons()
+                (swipe.layout, swipe.icons) = layout(options, swipe.direction, size: swipe.layout.size, pills: fields["style"]?.asString == "pills")
                 swipe.configure(animated: !reducesMotion())
             }
             if swipe.run.awaitsUpdate { settle(swipe) }
         }
         swipe.run.catchUp(to: now)
+        swipe.playIcons()
         guard swipe.motion.isAtRest else { return true }
         if swipe.filling, !swipe.refills {
             swipe.refills = true
@@ -234,8 +280,10 @@ final class RowSwipes {
             let lists = LoomSwipeOptionLists(fields), options = lists.options(direction: direction, rightToLeft: e.rightToLeft)
             guard !options.isEmpty else { return nil }
             let size = CGSize(width: max(0, e.frame.width - CGFloat(max(0, fields["trailingInset"]?.asDouble ?? 0))), height: e.frame.height)
-            open = RowSwipe(e, direction: direction, lists: lists, options: options,
-                            layout: layout(options, direction, size: size, pills: fields["style"]?.asString == "pills"), time: now)
+            let (layout, icons) = layout(options, direction, size: size, pills: fields["style"]?.asString == "pills")
+            let swipe = RowSwipe(e, direction: direction, lists: lists, options: options, layout: layout, time: now)
+            swipe.icons = icons
+            open = swipe
         }
         return open
     }
@@ -248,6 +296,7 @@ final class RowSwipes {
     }
 
     private func drop(_ swipe: RowSwipe) {
+        swipe.stopIcons()
         if open === swipe {
             open = nil
             if case .row = gesture { gesture = nil }
@@ -288,15 +337,17 @@ final class RowSwipes {
         return type.line(option.title, face, inside ? type.palette.ink(option.iconColor, "white") : type.palette.ink(option.textColor, "secondary"))
     }
 
-    private func layout(_ options: [SwipeOption], _ direction: CGFloat, size: CGSize, pills: Bool) -> LoomSwipeLayout {
-        let buttons = options.map { option -> LoomSwipeLayout.Button in
-            let icon = option.icon.isEmpty ? nil : images.size(option.icon).map { LoomSwipeLayout.Icon(size: $0) }
+    private func layout(_ options: [SwipeOption], _ direction: CGFloat, size: CGSize, pills: Bool) -> (LoomSwipeLayout, [SwipeIcon?]) {
+        let sample = type.line("", type.palette.face(FontSpec(size: 11, weight: "medium")), .clear), titleHeight = CGFloat((sample.ascent + sample.descent).rounded(.up))
+        let side = LoomSwipeMetrics.metrics(for: size.height, hasVisualIcons: true, scale: 0.8, titleLineHeight: titleHeight).iconMaxSide
+        let icons = options.map { makeIcon?($0, side) }
+        let buttons = zip(options, icons).map { option, own -> LoomSwipeLayout.Button in
+            let icon = own?.icon ?? (option.icon.isEmpty ? nil : images.size(option.icon).map { LoomSwipeLayout.Icon(size: $0) })
             let title = title(option, inside: icon == nil)
             return LoomSwipeLayout.Button(titleSize: CGSize(width: (title.widths.first ?? 0).rounded(.up), height: (title.ascent + title.descent).rounded(.up)), icon: icon)
         }
-        let sample = type.line("", type.palette.face(FontSpec(size: 11, weight: "medium")), .clear)
-        let metrics = LoomSwipeMetrics.fitting(height: size.height, buttons: buttons, pills: pills, titleLineHeight: CGFloat((sample.ascent + sample.descent).rounded(.up)))
-        return LoomSwipeLayout(metrics: metrics, buttons: buttons, direction: direction, size: size, scale: 2)
+        let metrics = LoomSwipeMetrics.fitting(height: size.height, buttons: buttons, pills: pills, titleLineHeight: titleHeight)
+        return (LoomSwipeLayout(metrics: metrics, buttons: buttons, direction: direction, size: size, scale: 2), icons)
     }
 }
 
@@ -327,7 +378,12 @@ extension Painter {
                     .then(.translation(middle.x + Double(header.strip.minX + frame.slot.minX), middle.y)).then(strip.t)
                 let color = palette.ink(option.color, "accent")
                 c.fill(frame.background, Radii(Double(frame.radius)).clamped(frame.background.size), swipe.pressed == index && swipe.aimed ? color.shaded(0.9) : color)
-                if !inside {
+                if let own = swipe.icons[index] {
+                    let place = frame.icon.offsetBy(dx: frame.background.minX, dy: frame.background.minY)
+                    var turned = c
+                    if own.isFlipped { turned.t = Affine.translation(0, -Double(place.midY)).then(.scale(1, -1)).then(.translation(0, Double(place.midY))).then(c.t) }
+                    draw(own.name, turned, place, Radii(), mode: "fit", current: palette.ink(option.iconColor, "white"), tint: nil)
+                } else if !inside {
                     draw(option.icon, c, frame.icon.offsetBy(dx: frame.background.minX, dy: frame.background.minY), Radii(), mode: "fit",
                          current: palette.ink(option.iconColor, "white"), tint: nil)
                 }

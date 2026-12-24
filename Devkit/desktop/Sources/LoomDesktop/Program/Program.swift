@@ -35,6 +35,9 @@ extension Desktop {
 
 public enum LoomDesktopProgram {
     public static func run() -> Never {
+        #if os(Windows)
+        SystemTimeZone.use()
+        #endif
         do {
             let options = try Options(Array(CommandLine.arguments.dropFirst()))
             Log.verbose = options.verbose
@@ -163,7 +166,7 @@ public enum LoomDesktopProgram {
             if let name = options.bench {
                 #if LOOM_CAPTURE
                 guard let report = options.report else { throw Failure("--bench needs --json") }
-                let bench = try Bench(name, frames: options.frames, output: report)
+                let bench = try Bench(name, frames: options.frames, output: report, limit: options.size)
                 Desktop.draw = bench.frame
                 Desktop.tick = bench.tick
                 loom_host_on_tick { Desktop.tick?() ?? 0 }

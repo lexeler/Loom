@@ -144,11 +144,23 @@ def peer_preview(text):
     return json.dumps(mock, ensure_ascii=False, indent=1) + "\n"
 
 
-def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
+def closure(root: pathlib.Path, screens: dict[str, str], replacing=()) -> dict[str, str]:
+    checked = set()
+
+    def keep(file):
+        while replacing and file not in checked:
+            checked.add(file)
+            entry = file.parent.resolve() / file.name
+            for folder in replacing:
+                if entry.is_relative_to(folder):
+                    raise ValueError(f"Cannot replace {folder}: it contains fixture source {entry}")
+            file = file.parent
+
     found: dict[str, str] = {}
     sources: dict[str, pathlib.Path] = {}
     queue = []
     for name, folder in screens.items():
+        keep(pathlib.Path(normpath(root / folder)))
         base = (root / folder).resolve()
         path = pathlib.PurePosixPath(f"{name}.loom")
         queue.append((base, path, path))
@@ -157,6 +169,8 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
         file = (folder / source).resolve()
         if not file.is_relative_to(folder) or file == folder:
             continue
+        keep(folder / source)
+        keep(file)
         name = path.as_posix()
         if path.is_absolute() or ".." in path.parts:
             raise ValueError(f"Импорт {name} выходит за каталог фикстур")
@@ -181,6 +195,8 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
         path = screen.with_suffix(".mock.json")
         mock = root / folder / path
         if mock.exists():
+            keep(pathlib.Path(normpath(mock)))
+            keep(mock.resolve())
             found[path.as_posix()] = mock.read_text(encoding="utf-8")
     return found
 
@@ -294,7 +310,13 @@ def main():
     root = pathlib.Path(sys.argv[1]).resolve()
     output = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else HERE
     custom = dict(item.split("=", 1) for item in sys.argv[3:])
-    screens = closure(root, custom or SCREENS)
+    assets = output / "assets"
+    folders = {name: assets / name for name in ("prelude", "theme", "icons", "media")}
+    replacing = {folder.resolve() for folder in folders.values() if not folder.is_symlink()}
+    try:
+        screens = closure(root, custom or SCREENS, replacing)
+    except ValueError as error:
+        sys.exit(str(error))
     peer = "peer.info.page.mock.json"
     if not custom and peer in screens:
         screens[peer] = peer_preview(screens[peer])
@@ -304,8 +326,7 @@ def main():
         target = fixtures / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    assets = output / "assets"
-    prelude = fresh(assets / "prelude")
+    prelude = fresh(folders["prelude"])
     resources = root / RESOURCES
     for file in [*resources.glob("*.loom"), *resources.glob("*.json"), *resources.glob("families/*.loom"), *resources.glob("modules/*.loom")]:
         if file.name.endswith(".test.loom"):
@@ -314,9 +335,9 @@ def main():
         target.parent.mkdir(exist_ok=True)
         shutil.copy(file, target)
     text = "\n".join([*screens.values(), *(f.read_text(encoding="utf-8") for f in prelude.rglob("*.loom")), *(f.read_text(encoding="utf-8") for f in fixtures.glob("*.json"))])
-    (fresh(assets / "theme") / "themes.json").write_text(json.dumps(themes(root), indent=1), encoding="utf-8")
+    (fresh(folders["theme"]) / "themes.json").write_text(json.dumps(themes(root), indent=1), encoding="utf-8")
 
-    icons = fresh(assets / "icons")
+    icons = fresh(folders["icons"])
     index = mapping(root)
     files = {entry["file"] for entry in index.values()} | {name + ".svg" for name in re.findall(r"theme:(\w+)", text)}
     files |= {name + ".svg" for name in re.findall(r"\b((?:Icon|Wallet)_\w+)", text)}
@@ -331,7 +352,7 @@ def main():
     kept = localized_lines(lines, text)
     (assets / "Localizable.strings").write_text("\n".join(kept) + "\n", encoding="utf-8")
 
-    media = fresh(assets / "media")
+    media = fresh(folders["media"])
     for file in set(MEDIA.values()):
         shutil.copy(HERE.parent / "media/fixtures" / file, media / file)
     landscape(media / "landscape.png")

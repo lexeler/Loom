@@ -172,8 +172,9 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("format.percent", [.double(.infinity)]), .null)
 
         let expectedGrouping = NumberFormatter()
-        expectedGrouping.locale = Locale.current
+        expectedGrouping.locale = SystemLocale.numbers
         expectedGrouping.numberStyle = .decimal
+        LoomLocaleFormatters.applyGrouping(to: expectedGrouping, locale: SystemLocale.numbers)
         for sample in [0.0, -1_234_567.0, 42.4, 42.5, -42.5, 987_654_321_012.0] {
             let expected = expectedGrouping.string(from: NSNumber(value: Int64(sample.rounded()))) ?? String(Int64(sample.rounded()))
             XCTAssertEqual(libs.callPure("format.number", [.double(sample)]), .string(expected))
@@ -242,6 +243,16 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("1\u{1F3FD}")]), .string("1\u{1F3FD}"))
     }
 
+    func testWithoutEmojiRemovesThePartAlternationMarkAndNewEmoji() {
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{303D}\u{FE0F}B\u{1FAEB}C\u{1FAF9}\u{1F3FD}D")]), .string("ABCD"))
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{303D}B")]), .string("A\u{303D}B"))
+    }
+
+    func testWithoutEmojiRemovesJoinedEmojiWithoutVariationSelectors() {
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{1F9D4}\u{200D}\u{2642}B\u{1F469}\u{1F3FD}\u{200D}\u{2695}C")]), .string("ABC"))
+        XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("A\u{2642}B\u{2764}C")]), .string("A\u{2642}B\u{2764}C"))
+    }
+
     func testTimeAndDateFormattingHelpersAndThreadSafety() {
         let ts = 1_700_000_000.0
         let utcParts = libs.callPure("time.dateParts", [.double(ts), .bool(true)])
@@ -274,7 +285,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
 
         let expectedDateTime = {
             let f = DateFormatter()
-            f.locale = .autoupdatingCurrent
+            f.locale = SystemLocale.dates
             f.timeZone = .autoupdatingCurrent
             f.doesRelativeDateFormatting = true
             f.dateStyle = .medium
@@ -283,7 +294,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
         }()
         let expectedTime = {
             let f = DateFormatter()
-            f.locale = .autoupdatingCurrent
+            f.locale = SystemLocale.dates
             f.timeZone = .autoupdatingCurrent
             f.dateStyle = .none
             f.timeStyle = .short

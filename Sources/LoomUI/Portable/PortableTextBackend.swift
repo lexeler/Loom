@@ -91,7 +91,7 @@ public final class LoomCoreTextBackend {
         public var line: LoomShapedLine { LoomTypesetter.line(storage) }
 
         public func foreground(at index: Int) -> LoomColor? {
-            index >= 0 && index < length ? LoomCoreTextBackend.color(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
+            index >= 0 && index < length ? LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
         }
 
         public func replacingForeground(_ color: LoomColor) -> Self {

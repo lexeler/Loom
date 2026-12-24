@@ -6,6 +6,13 @@ public typealias LoomColor = CGColor
 public typealias LoomPixelImage = CGImage
 public typealias LoomColorSpace = CGColorSpace
 
+public extension LoomColor {
+    static func attribute(_ value: Any?) -> LoomColor? {
+        guard let value, CFGetTypeID(value as CFTypeRef) == typeID else { return nil }
+        return (value as! LoomColor)
+    }
+}
+
 package extension LoomPixelImage {
     static let packsBGRARows = true
 }
@@ -27,6 +34,7 @@ public final class LoomColor: LoomAttributeValue {
     public static let black = LoomColor(red: 0, green: 0, blue: 0)
     public static let white = LoomColor(red: 1, green: 1, blue: 1)
     public static let clear = LoomColor(red: 0, green: 0, blue: 0, alpha: 0)
+    public static func attribute(_ value: Any?) -> LoomColor? { value as? LoomColor }
 
     public var numberOfComponents: Int { 4 }
     public var components: [CGFloat]? { [red, green, blue, alpha] }

@@ -556,24 +556,7 @@ public extension LoomSplitSidebarSide {
     }
 }
 
-public extension LoomSplitPane {
-    var splitPaneView: NSView { splitPaneSlot.view }
-}
-
-public protocol LoomSplitDelegate: AnyObject {
-    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
-    func splitViewIsCanMinimisize() -> Bool
-    func splitViewShouldResize(at point: NSPoint)
-    func splitResizeCursor(at point: NSPoint) -> NSCursor?
-    func splitViewDidEndResize()
-}
-
-public extension LoomSplitDelegate {
-    func splitViewIsCanMinimisize() -> Bool { false }
-    func splitViewShouldResize(at point: NSPoint) {}
-    func splitResizeCursor(at point: NSPoint) -> NSCursor? { nil }
-    func splitViewDidEndResize() {}
-}
+public typealias LoomSplitCursor = NSCursor
 
 extension LoomSplit {
     final class Host {
@@ -604,6 +587,28 @@ extension LoomSplit {
             handleLiveResize = nil
             for entry in views { entry.view?.viewDidEndLiveResize() }
         }
+
+        static let leftCursor = NSCursor.resizeLeft, rightCursor = NSCursor.resizeRight
+        static var reducesMotion: Bool { LoomAccessibilityDisplay.reduceMotion() }
+
+        static func position(_ view: NSView) -> CGPoint? { view.layer?.position }
+        static func movingPosition(_ view: NSView) -> CGPoint? { view.layer?.presentation()?.position }
+        static func layout(_ view: NSView) { view.layoutSubtreeIfNeeded() }
+        func roundTrailing(_ radius: CGFloat) { trailingContainer.layer?.cornerRadius = radius }
+
+        func slide(_ view: NSView, from previous: CGPoint, _ metrics: LoomRecord) {
+            guard let layer = view.layer else { return }
+            guard layer.position != previous else {
+                layer.removeAnimation(forKey: "loomSidebarSide")
+                return
+            }
+            let motion = CABasicAnimation(keyPath: "position")
+            motion.fromValue = NSValue(point: previous)
+            motion.toValue = NSValue(point: layer.position)
+            motion.duration = metrics.dimension("slide")
+            motion.timingFunction = CAMediaTimingFunction(name: .init(rawValue: metrics.layoutName("sidebarCurve")))
+            layer.add(motion, forKey: "loomSidebarSide")
+        }
     }
 
     public var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
@@ -619,10 +624,6 @@ extension LoomSplit {
     public var isHidden: Bool {
         get { view.isHidden }
         set { view.isHidden = newValue }
-    }
-
-    public func setFrameSize(_ newSize: NSSize) {
-        view.setFrameSize(NSSize(width: Swift.max(0, newSize.width), height: Swift.max(0, newSize.height)))
     }
 
     public func layoutSubtreeIfNeeded() {
@@ -653,11 +654,6 @@ extension LoomSplit {
         trailingContainer.autoresizingMask = [.minXMargin, .height]
     }
 
-    public static func owning(_ pane: LoomSplitPane) -> LoomSplit? {
-        guard pane.splitPaneIsLoaded, let host = pane.splitPaneView.superview, let split = hosting(host), split.contains(pane: pane) else { return nil }
-        return split
-    }
-
     private func accessibilityChildren() -> [Any]? {
         let panes = entries.compactMap { entry -> NSView? in
             guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
@@ -668,114 +664,23 @@ extension LoomSplit {
         return NSAccessibility.unignoredChildren(from: panes + rest)
     }
 
-    public static func hosting(_ view: NSView) -> LoomSplit? {
-        LoomView.liveSplits.live.first { $0.view === view }
-    }
-
-    public var contentViews: [NSView] {
-        var result = mounted.compactMap { $0.pane?.splitPaneView }.filter { $0.superview === view }
-        if host.trailingContainer.superview?.isDescendant(of: view) == true { result.append(contentsOf: host.trailingContainer.subviews) }
-        return result
-    }
-
-    func slot(_ name: String) -> LoomNativeControl? {
-        if name == "trailing" { return LoomSplitSlot(host.trailingContainer) }
-        guard let entry = mounted.first(where: { $0.slot == name }), let pane = entry.pane else { return nil }
-        return pane.splitPaneSlot
-    }
-
-    func placeSlots() {
-        for entry in mounted {
-            guard let pane = entry.pane, pane.splitPaneIsLoaded else { continue }
-            let paneView = pane.splitPaneView
-            if paneView.superview === view { place(paneView, entry.rect) }
-        }
-        if let trailingSlot, host.trailingContainer.superview?.isDescendant(of: view) == true { place(host.trailingContainer, trailingSlot) }
-    }
-
-    func inTrailing(_ pane: LoomSplitPane) -> Bool {
-        guard pane.splitPaneIsLoaded else { return false }
-        return pane.splitPaneView.superview === host.trailingContainer
-    }
-
-    var sidebarViews: [NSView] {
-        entries.dropLast().compactMap { entry -> NSView? in
-            guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
-            return pane.splitPaneView
-        }
-    }
-
     private func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         guard let event else { return false }
         let point = view.convert(event.locationInWindow, from: nil)
         return inHandle(point) || backdropFrame?.contains(point) == true
     }
 
+    func showResizeCursor() { resizeCursor.set() }
+
     private func hoverCursor(at point: NSPoint) -> NSCursor? {
         guard inHandle(point), delegate?.splitViewIsCanMinimisize() == true else { return nil }
         return resizeCursor
-    }
-
-    var resizeCursor: NSCursor {
-        let point = sidebarResizePoint(NSPoint(x: handleFrame.midX, y: handleFrame.midY))
-        return SplitInteractionPolicy.resize(custom: delegate?.splitResizeCursor(at: point), minimized: state == .minimisize,
-                                              right: sidebarOnRightSide, leftCursor: .resizeLeft, rightCursor: .resizeRight)
     }
 
     var animationsVisible: Bool {
         SplitInteractionPolicy.visible(clock: clockNow != nil, window: window, assumed: LoomFrameClock.assumeVisible,
                                        showing: { $0.occlusionState.contains(.visible) }, minimized: { $0.isMiniaturized },
                                        hidden: view.isHiddenOrHasHiddenAncestor, empty: bounds.isEmpty)
-    }
-
-    func mountTrailing(_ pane: LoomSplitPane, in navigation: LoomView?, frame rect: NSRect) -> Bool {
-        let container = host.trailingContainer
-        container.autoresizingMask = navigation == nil ? [] : rightToLeft ? [.maxXMargin, .height] : [.minXMargin, .height]
-        if let navigation {
-            dockTrailing(nil)
-            place(container, rect)
-            if container.superview !== navigation {
-                container.removeFromSuperview()
-                navigation.addSubview(container)
-            }
-        } else {
-            dockTrailing(rect)
-        }
-        if !pane.splitPaneIsLoaded {
-            pane.splitPanePrepare(frame: rect)
-        }
-        let paneView = pane.splitPaneView
-        if paneView.superview !== container {
-            paneView.frame = container.bounds
-            pane.splitPaneWillAppear(false)
-            container.addSubview(paneView)
-            pane.splitPaneDidAppear(false)
-        }
-        layoutTrailingReplacement()
-        guard let outgoing = trailingOutgoing, replacementTween == nil else { return false }
-        container.addSubview(trailingReplacementIsPop ? outgoing.splitPaneView : paneView, positioned: .above, relativeTo: nil)
-        paneView.layoutSubtreeIfNeeded()
-        return true
-    }
-
-    func place(_ paneView: NSView, _ rect: NSRect) {
-        let current = paneView.frame
-        if current.size == rect.size {
-            if current.origin != rect.origin {
-                paneView.setFrameOrigin(rect.origin)
-            }
-        } else {
-            paneView.frame = rect
-        }
-    }
-
-    func removeEmptyTrailingContainer() {
-        guard host.trailingContainer.subviews.isEmpty else { return }
-        if trailingSlot != nil {
-            dockTrailing(nil)
-        } else {
-            host.trailingContainer.removeFromSuperview()
-        }
     }
 }
 

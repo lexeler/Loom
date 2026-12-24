@@ -168,34 +168,34 @@ struct P3Simplex {
     }
 
     mutating func solve3() {
-        let a = v0.w, b = v1.w, c = v2.w
+        let a = SIMD3<Double>(v0.w), b = SIMD3<Double>(v1.w), c = SIMD3<Double>(v2.w)
         let ab = b - a, ac = c - a, ap = -a
-        let d1 = dot3(ab, ap), d2 = dot3(ac, ap)
+        let d1 = simd_dot(ab, ap), d2 = simd_dot(ac, ap)
         if d1 <= 0 && d2 <= 0 { v0.a = 1; count = 1; return }
         let bp = -b
-        let d3 = dot3(ab, bp), d4 = dot3(ac, bp)
+        let d3 = simd_dot(ab, bp), d4 = simd_dot(ac, bp)
         if d3 >= 0 && d4 <= d3 { v0 = v1; v0.a = 1; count = 1; return }
         let vc = d1 * d4 - d3 * d2
         if vc <= 0 && d1 >= 0 && d3 <= 0 {
             let s = d1 / (d1 - d3)
-            v0.a = 1 - s; v1.a = s; count = 2; return
+            v0.a = Float(1 - s); v1.a = Float(s); count = 2; return
         }
         let cp = -c
-        let d5 = dot3(ab, cp), d6 = dot3(ac, cp)
+        let d5 = simd_dot(ab, cp), d6 = simd_dot(ac, cp)
         if d6 >= 0 && d5 <= d6 { v0 = v2; v0.a = 1; count = 1; return }
         let vb = d5 * d2 - d1 * d6
         if vb <= 0 && d2 >= 0 && d6 <= 0 {
             let s = d2 / (d2 - d6)
-            v1 = v2; v0.a = 1 - s; v1.a = s; count = 2; return
+            v1 = v2; v0.a = Float(1 - s); v1.a = Float(s); count = 2; return
         }
         let va = d3 * d6 - d5 * d4
         if va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 {
             let s = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-            v0 = v1; v1 = v2; v0.a = 1 - s; v1.a = s; count = 2; return
+            v0 = v1; v1 = v2; v0.a = Float(1 - s); v1.a = Float(s); count = 2; return
         }
         let denom = 1 / (va + vb + vc)
         let s = vb * denom, t = vc * denom
-        v0.a = 1 - s - t; v1.a = s; v2.a = t
+        v0.a = Float(1 - s - t); v1.a = Float(s); v2.a = Float(t)
     }
 
     mutating func solve4() -> Bool {

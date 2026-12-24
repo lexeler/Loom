@@ -82,10 +82,11 @@ extension LoomFuzz {
         UQAAxCCDt7lmfOnjbVLwXNRD47HIRDwKSAGZgMWg0Tg0NhUAjAD00//4aRgCVzcU///8iwzSkcffKeqIBCIETwAGeicMiUXhUNQ0y+azL/KIKxAIPCofGojGI7DANaAlZnnOf8nF0xSE3oNmHVFalmYh
         UZlEbABQDRRKDwuLR9Hk5Ib0+KHdMCgAA/eMGarYJZzRDYhAAXICxQ6PyCDweMReBJhc4r+K3i5KsR+UAAGtKTAIxH5RMY5DkKiRe0Kc3H1Ik8WeYAARaMwaKx6Jw6Im5CcNEKFnLJiPQCOg6YAIfGID
         CIZDY+DckA==
-        """
+        """,
+        "Rk9STQAAAGBBSUZDRlZFUgAAAASigFFAQ09NTQAAABgAAgAAAAgAEEANrEQAAAAAAAB0d29zAABTU05EAAAAKAAAAAAAAAAA2PDY8Pff6UEWzvmS550J4waMGjQle9xl9krsthU5/Qc="
     ].compactMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
 
-    private static let soundFields = ["moov", "mvhd", "mdhd", "elst", "stsd", "stts", "stsc", "stsz", "stco", "esds", "alac", "desc", "kuki", "pakt", "data", "Info", "Lavc"]
+    private static let soundFields = ["moov", "mvhd", "mdhd", "elst", "stsd", "stts", "stsc", "stsz", "stco", "esds", "alac", "desc", "kuki", "pakt", "data", "Info", "Lavc", "COMM", "SSND"]
 
     static func soundInput(_ rng: inout LoomFuzzRng, iteration: Int) -> Data {
         var file = rng.pick(soundCorpus)

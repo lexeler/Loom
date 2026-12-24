@@ -62,23 +62,16 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
         let weights: [Double]
     }
 
-    private struct BarPosition {
-        let index: Int
-        let x: Double
-        let width: Double
-    }
-
     private struct BarPlot {
         let key: BarKey
         let paths: [ChartPlotPath]
-        let positions: [BarPosition]
+        let slots: [ChartMath.BarSlot]
         let active: [Int]
     }
 
     private var points: [CGPoint] = []
     private var sampleIndices: [Int] = []
     private var columnRuns: [Range<Int>] = []
-    private var bars: [[CGRect]] = []
     private var barPlot: BarPlot?
 
     public func makePaths(_ input: ChartPlotInput) -> [ChartPlotPath] {
@@ -98,10 +91,7 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
         let window = ChartMath.visibleIndexWindow(x: data.x, range: input.range, leadingInterval: leading)
         let columns = max(1, Int(ceil(size.width * input.scale)))
 
-        func mapX(_ x: Double) -> CGFloat { (x - lo) * xScale }
-        func mapY(_ y: Double, _ range: ClosedRange<Double>) -> CGFloat {
-            size.height - (y - range.lowerBound) * (size.height / max(1e-9, range.upperBound - range.lowerBound))
-        }
+        func map(_ range: ClosedRange<Double>) -> ChartPlotMap { ChartPlotMap(size: size, range: range, left: lo, xScale: xScale) }
 
         switch input.type {
         case .line, .area, .step:
@@ -120,15 +110,7 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
                     ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns,
                                                  preserveColumnEndpoints: step, into: &sampleIndices)
                 }
-                points.removeAll(keepingCapacity: true)
-                var previous = sampleIndices.first.map { data.x[$0] - data.stepInterval } ?? 0
-                for sample in sampleIndices {
-                    let x = data.x[sample]
-                    let y = mapY(series.values[sample], range)
-                    if step { points.append(CGPoint(x: mapX(previous), y: y)) }
-                    points.append(CGPoint(x: mapX(x), y: y))
-                    previous = x
-                }
+                map(range).add(sampleIndices, x: data.x, y: series.values, stepInterval: step ? data.stepInterval : nil, to: &points)
                 guard let first = points.first, let last = points.last, points.count > 1 else { continue }
                 let line = Builder.polyline(points, closed: false)
                 let path = stroke ? line : Builder.outline(line, step: step)
@@ -145,21 +127,16 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
             let (xs, bands) = ChartMath.decimateStacked(x: data.x, series: data.series, weights: input.weights, window: window, maxBuckets: columns, normalized: normalized)
             let range = normalized ? 0.0...100.0 : input.left
             if xs.count >= 2 {
+                let map = map(range), columns = xs.map(map.x)
                 for index in bands.indices where input.weights[index] > 0.005 {
-                    points.removeAll(keepingCapacity: true)
-                    for col in xs.indices {
-                        points.append(CGPoint(x: mapX(xs[col]), y: mapY(bands[index][col], range)))
-                    }
-                    for col in xs.indices.reversed() {
-                        points.append(CGPoint(x: mapX(xs[col]), y: mapY(index > 0 ? bands[index - 1][col] : 0, range)))
-                    }
+                    map.fill(columns, from: index > 0 ? bands[index - 1] : nil, to: bands[index], into: &points)
                     let path = Builder.polyline(points, closed: true)
                     paths.append(ChartPlotPath(seriesIndex: index, path: path))
                 }
             }
 
         case .bars, .stackedBars:
-            return makeBarPaths(input, window: window, columns: columns, mapX: mapX, mapY: mapY)
+            return makeBarPaths(input, window: window, columns: columns, map: map(input.left))
 
         case .pie:
             break
@@ -167,10 +144,7 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
         return paths
     }
 
-    private func makeBarPaths(
-        _ input: ChartPlotInput, window: Range<Int>, columns: Int,
-        mapX: (Double) -> CGFloat, mapY: (Double, ClosedRange<Double>) -> CGFloat
-    ) -> [ChartPlotPath] {
+    private func makeBarPaths(_ input: ChartPlotInput, window: Range<Int>, columns: Int, map: ChartPlotMap) -> [ChartPlotPath] {
         let data = input.data
         let key = BarKey(data: data, type: input.type, size: input.size, columns: columns, range: input.range,
                          left: input.left, weights: input.weights)
@@ -178,81 +152,119 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
         if !input.preview, let barPlot, barPlot.key == key {
             plot = barPlot
         } else {
-            plot = buildBarPlot(input, key: key, window: window, mapX: mapX, mapY: mapY)
+            plot = buildBarPlot(input, key: key, window: window, map: map)
             if !input.preview { barPlot = plot }
         }
         var paths = plot.paths
-        guard let index = input.hoveredIndex, data.x.indices.contains(index), let position = Self.barPosition(holding: data.x[index], at: index, in: plot.positions) else { return paths }
-        addBarRects(input, x: position.x, width: position.width, active: plot.active, mapX: mapX, mapY: mapY,
-                    value: { max(0, data.series[$0].values[position.index]) * input.weights[$0] }) { slot, _, rect in
-            paths[slot].highlight = Builder.rectangle(rect)
+        guard let index = input.hoveredIndex, data.x.indices.contains(index),
+              let slot = Self.barSlot(holding: data.x[index], at: index, in: plot.slots) else { return paths }
+        for (path, rects) in map.barRects(input, slots: [slot], active: plot.active).enumerated() {
+            if let rect = rects.first { paths[path].highlight = Builder.rectangle(rect) }
         }
         return paths
     }
 
-    private func buildBarPlot(
-        _ input: ChartPlotInput, key: BarKey, window: Range<Int>,
-        mapX: (Double) -> CGFloat, mapY: (Double, ClosedRange<Double>) -> CGFloat
-    ) -> BarPlot {
+    private func buildBarPlot(_ input: ChartPlotInput, key: BarKey, window: Range<Int>, map: ChartPlotMap) -> BarPlot {
         let data = input.data
-        let buckets = ChartMath.decimateBars(x: data.x, series: data.series, weights: input.weights, window: window, maxBuckets: key.columns, stepInterval: data.stepInterval)
+        let slots = ChartMath.barSlots(x: data.x, series: data.series, weights: input.weights, window: window, maxBuckets: key.columns, stepInterval: data.stepInterval)
         let active = data.series.indices.filter { input.weights[$0] > 0.005 }
-        while bars.count < data.series.count { bars.append([]) }
-        for index in active { bars[index].removeAll(keepingCapacity: true) }
-        for bucket in buckets {
-            addBarRects(input, x: bucket.x, width: bucket.width, active: active, mapX: mapX, mapY: mapY,
-                        value: { bucket.values[$0] }) { _, index, rect in
-                bars[index].append(rect)
-            }
-        }
-        let paths = active.map { index in
-            let path = Builder.rectangles(bars[index])
-            return ChartPlotPath(seriesIndex: index, path: path)
-        }
-        let positions = !input.preview || input.hoveredIndex != nil
-            ? buckets.map { BarPosition(index: $0.index, x: $0.x, width: $0.width) } : []
-        return BarPlot(key: key, paths: paths, positions: positions, active: active)
+        let paths = zip(active, map.barRects(input, slots: slots, active: active)).map { ChartPlotPath(seriesIndex: $0, path: Builder.rectangles($1)) }
+        return BarPlot(key: key, paths: paths, slots: !input.preview || input.hoveredIndex != nil ? slots : [], active: active)
     }
 
-    private func addBarRects(
-        _ input: ChartPlotInput, x: Double, width: Double, active: [Int],
-        mapX: (Double) -> CGFloat, mapY: (Double, ClosedRange<Double>) -> CGFloat,
-        value: (Int) -> Double, append: (Int, Int, CGRect) -> Void
-    ) {
-        let left = mapX(x - width)
-        let width = max(1, mapX(x) - left)
-        let gap: CGFloat = width > 4 ? 1 : 0
-        let barWidth = max(1, (width - gap * CGFloat(active.count + 1)) / CGFloat(max(1, active.count)))
-        let stacked = input.type == .stackedBars
-        var sum = 0.0
-        for (slot, index) in active.enumerated() {
-            let value = value(index)
-            guard value > 0 else { continue }
-            let rect: CGRect
-            if stacked {
-                let bottom = mapY(sum, input.left)
-                sum += value
-                let top = mapY(sum, input.left)
-                rect = CGRect(x: left, y: top, width: width + (input.preview ? 0.3 : 0.35), height: max(0.5, bottom - top))
-            } else {
-                let top = mapY(value, input.left)
-                let x = left + gap + CGFloat(slot) * (barWidth + gap)
-                rect = CGRect(x: x, y: top, width: barWidth, height: max(0.5, input.size.height - top))
-            }
-            append(slot, index, rect)
-        }
-    }
-
-    private static func barPosition(holding x: Double, at index: Int, in positions: [BarPosition]) -> BarPosition? {
+    private static func barSlot(holding x: Double, at index: Int, in slots: [ChartMath.BarSlot]) -> ChartMath.BarSlot? {
         var lower = 0
-        var upper = positions.count
+        var upper = slots.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if positions[middle].x < x { lower = middle + 1 }
+            if slots[middle].x < x { lower = middle + 1 }
             else { upper = middle }
         }
-        guard lower < positions.count else { return nil }
-        let position = positions[lower]
-        return position.index == index || x > position.x - position.width ? position : nil
+        guard lower < slots.count else { return nil }
+        let slot = slots[lower]
+        return slot.index == index || x > slot.x - slot.width ? slot : nil
+    }
+}
+
+struct ChartPlotMap {
+    let height, bottom, yScale, left, xScale: Double
+
+    init(size: CGSize, range: ClosedRange<Double>, left: Double, xScale: Double) {
+        height = size.height
+        bottom = range.lowerBound
+        yScale = size.height / max(1e-9, range.upperBound - range.lowerBound)
+        self.left = left
+        self.xScale = xScale
+    }
+
+    @inline(__always)
+    func x(_ x: Double) -> Double { (x - left) * xScale }
+
+    @inline(__always)
+    func y(_ y: Double) -> Double { height - (y - bottom) * yScale }
+
+    func add(_ samples: [Int], x xs: [Double], y ys: [Double], stepInterval: Double?, to points: inout [CGPoint]) {
+        guard let first = samples.first else { return points.removeAll(keepingCapacity: true) }
+        guard let stepInterval else {
+            points.resize(to: samples.count, filler: .zero)
+            for (i, sample) in samples.enumerated() { points[i] = CGPoint(x: x(xs[sample]), y: y(ys[sample])) }
+            return
+        }
+        points.resize(to: samples.count * 2, filler: .zero)
+        var previous = x(xs[first] - stepInterval)
+        for (i, sample) in samples.enumerated() {
+            let x = x(xs[sample]), y = y(ys[sample])
+            points[2 * i] = CGPoint(x: previous, y: y)
+            points[2 * i + 1] = CGPoint(x: x, y: y)
+            previous = x
+        }
+    }
+
+    func fill(_ columns: [Double], from low: [Double]?, to high: [Double], into points: inout [CGPoint]) {
+        let count = columns.count
+        points.resize(to: count * 2, filler: .zero)
+        for i in 0..<count { points[i] = CGPoint(x: columns[i], y: y(high[i])) }
+        guard let low else {
+            let base = y(0)
+            for i in 0..<count { points[2 * count - 1 - i] = CGPoint(x: columns[i], y: base) }
+            return
+        }
+        for i in 0..<count { points[2 * count - 1 - i] = CGPoint(x: columns[i], y: y(low[i])) }
+    }
+
+    func barRects(_ input: ChartPlotInput, slots: [ChartMath.BarSlot], active: [Int]) -> [[CGRect]] {
+        let stacked = input.type == .stackedBars, extra = input.preview ? 0.3 : 0.35, count = Double(active.count)
+        let spans = slots.map { slot -> (left: Double, width: Double) in
+            let left = x(slot.x - slot.width)
+            return (left, max(1, x(slot.x) - left))
+        }
+        var tops = [(sum: Double, y: Double)](repeating: (0, y(0)), count: stacked ? slots.count : 0)
+        return active.enumerated().map { order, index in
+            let values = input.data.series[index].values, weight = input.weights[index]
+            var rects: [CGRect] = []
+            rects.reserveCapacity(slots.count)
+            for i in 0..<slots.count {
+                let value = max(0, values[slots[i].index]) * weight
+                guard value > 0 else { continue }
+                let (left, width) = spans[i]
+                if stacked {
+                    let (sum, bottom) = tops[i], top = y(sum + value)
+                    tops[i] = (sum + value, top)
+                    rects.append(CGRect(x: left, y: top, width: width + extra, height: max(0.5, bottom - top)))
+                } else {
+                    let gap: Double = width > 4 ? 1 : 0
+                    let barWidth = max(1, (width - gap * (count + 1)) / max(1, count))
+                    let top = y(value)
+                    rects.append(CGRect(x: left + gap + Double(order) * (barWidth + gap), y: top, width: barWidth, height: max(0.5, height - top)))
+                }
+            }
+            return rects
+        }
+    }
+}
+
+extension Array {
+    mutating func resize(to count: Int, filler: Element) {
+        if self.count > count { removeLast(self.count - count) } else { append(contentsOf: repeatElement(filler, count: count - self.count)) }
     }
 }

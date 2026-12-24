@@ -25,7 +25,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let network: PlatformNetwork
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
-    private let devices = LinuxCaptureDevices()
+    private let devices = LinuxCaptureDevices(microphone: HostMicrophone.bus)
     private let camera: HostCamera
     public var captureDevices: PlatformCaptureDevices { devices }
     public let accessibility: PlatformAccessibility
@@ -43,7 +43,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public var userVerification: PlatformUserVerification { fprintVerification ?? base.userVerification }
-    public var fonts: PlatformFonts { base.fonts }
+    public let fonts: PlatformFonts = LinuxFonts()
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
     public var compositor: PlatformCompositor { base.compositor }
     public var geocoder: PlatformGeocoder { base.geocoder }
@@ -91,6 +91,8 @@ public final class LinuxPlatform: PlatformServicing {
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
+
+    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
 
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }

@@ -17,7 +17,7 @@ if [[ "$name" == *.so ]] && pkg-config --atleast-version=1.0 libpipewire-0.3; th
     features+=,pipewire-camera
 fi
 if [[ "$name" == *.so && "$(getconf GNU_LIBC_VERSION | cut -d. -f2)" -ge 36 ]]; then
-    swift+=(-Xswiftc -use-ld=lld -Xlinker -z -Xlinker pack-relative-relocs)
+    swift+=(-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -z -Xlinker pack-relative-relocs)
 fi
 
 build_library() (

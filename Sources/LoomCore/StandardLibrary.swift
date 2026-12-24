@@ -463,13 +463,12 @@ extension VM {
             if LoomText.isPlain(needle), LoomText.isPlain(bytes) {
                 return LoomText.find(bytes, needle, from: start) ?? -1
             }
-            if start == 0, LoomText.hasOneSpelling(needle) {
-                guard let offset = LoomText.find(bytes, needle) else { return -1 }
-                if LoomText.isBoundary(bytes, before: offset), LoomText.isBoundary(bytes, after: offset + needle.count) {
-                    let at = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
-                    if LoomText.wholeMatch(in: text, at: at, length: needle.count) {
-                        return text.distance(from: text.startIndex, to: at)
-                    }
+            let offset = start == 0 ? LoomText.find(bytes, needle) : nil
+            if start == 0, LoomText.hasOneSpelling(needle) || LoomText.areComposed(part, text, before: offset) {
+                guard let offset else { return -1 }
+                let at = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
+                if LoomText.wholeMatch(in: text, at: at, length: needle.count) {
+                    return text.distance(from: text.startIndex, to: at)
                 }
             }
         } else {
@@ -612,6 +611,8 @@ extension VM {
                 currencyCode = nil
                 maxFractionDigits = option.asInt.map { max(0, min($0, 12)) }
             }
+            if currencyCode == nil, let whole = LoomFormatters.wholeNumber(input),
+               let text = LoomFormatters.formatInteger(whole, locale: locale) { return string(text) }
             let number: NSNumber
             if case let .int(integer) = input { number = LoomFormatters.exactNumber(Int64(integer)) } else { number = NSNumber(value: value) }
             return LoomFormatters.formatNumber(number, locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits).map(string) ?? .null
@@ -644,7 +645,7 @@ extension VM {
             guard value >= 0 else { return .null }
             #if canImport(Darwin)
             if #available(macOS 10.15, *) {
-                return string(LoomFormatters.formatFileSize(value, locale: locale))
+                return LoomFormatters.formatFileSize(value, locale: locale).map(string) ?? .null
             }
             return string(ByteCountFormatter.string(fromByteCount: input.asInt.map(Int64.init) ?? Int64.max, countStyle: .file))
             #else
@@ -736,6 +737,11 @@ enum LoomFormatters {
             entries[key] = created
             return created
         }
+
+        mutating func update<Result>(for key: Key, make: () -> Entry, _ body: (inout Entry) -> Result) -> Result {
+            if entries[key] == nil, entries.count >= limit { entries.removeAll(keepingCapacity: true) }
+            return body(&entries[key, default: make()])
+        }
     }
 
     private struct NumberKey: Hashable {
@@ -762,6 +768,9 @@ enum LoomFormatters {
 
     private static let lock = NSLock()
     private static var numberCache = BoundedCache<NumberKey, NumberFormatter>()
+    private static var integerTexts = BoundedCache<Locale, LocaleIntegerText?>()
+    private static var durationTexts = BoundedCache<Locale, LocaleDurationText>()
+    private static var fileSizeTexts = BoundedCache<Locale, LocaleFileSizeText>()
     private static var dateCache = BoundedCache<DateKey, DateFormatter>()
     private static var fixedDateCache = BoundedCache<FixedDateKey, DateFormatter>()
     #if canImport(Darwin)
@@ -786,10 +795,34 @@ enum LoomFormatters {
     }
 
     static func formatNumber(_ number: NSNumber, locale: Locale, currencyCode: String?, maxFractionDigits: Int?) -> String? {
-        let key = NumberKey(locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits)
         lock.lock()
         defer { lock.unlock() }
-        let formatter = numberCache.value(for: key) {
+        return numberFormatter(locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits).string(from: number)
+    }
+
+    static func wholeNumber(_ value: Value) -> Int? {
+        switch value {
+        case let .int(integer):
+            return integer.magnitude <= LocaleIntegerText.largest ? integer : nil
+        case let .double(number):
+            guard number.magnitude <= Double(LocaleIntegerText.largest), number.rounded() == number,
+                  number != 0 || number.sign == .plus else { return nil }
+            return Int(number)
+        default: return nil
+        }
+    }
+
+    static func formatInteger(_ value: Int, locale: Locale) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return integerTexts.value(for: locale) {
+            LocaleIntegerText(numberFormatter(locale: locale, currencyCode: nil, maxFractionDigits: nil))
+        }?.text(value)
+    }
+
+    private static func numberFormatter(locale: Locale, currencyCode: String?, maxFractionDigits: Int?) -> NumberFormatter {
+        let key = NumberKey(locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits)
+        return numberCache.value(for: key) {
             let f = NumberFormatter()
             f.locale = locale
             if let currencyCode {
@@ -802,7 +835,6 @@ enum LoomFormatters {
             LoomLocaleFormatters.applyGrouping(to: f, locale: locale)
             return f
         }
-        return formatter.string(from: number)
     }
 
     static func formatDate(_ date: Date, locale: Locale, timeZone: TimeZone, style: DateStyle) -> String {
@@ -866,6 +898,24 @@ enum LoomFormatters {
         return (value / Double(fileSizePowers[exponent]), exponent)
     }
 
+    @available(macOS 10.15, *)
+    static func formatFileSize(_ value: Double, locale: Locale) -> String? {
+        guard value.isFinite, value >= 0 else { return nil }
+        let (count, exponent) = scaledFileSize(value)
+        lock.lock()
+        defer { lock.unlock() }
+        return fileSizeTexts.update(for: locale, make: { LocaleFileSizeText() }) {
+            $0.text(count, exponent: exponent) { systemFileSize(count, exponent: exponent, locale: locale) }
+        }
+    }
+
+    static func formatDuration(_ seconds: Double, locale: Locale) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let system = { systemDuration($0, locale: locale) }
+        return durationTexts.update(for: locale, make: { LocaleDurationText(system) }) { $0.text(seconds, system) }
+    }
+
     #if canImport(Darwin)
     @available(macOS 10.15, *)
     static func formatRelativeDate(_ date: Date, relativeTo reference: Date, locale: Locale, timeZone: TimeZone) -> String {
@@ -884,11 +934,8 @@ enum LoomFormatters {
     }
 
     @available(macOS 10.15, *)
-    static func formatFileSize(_ value: Double, locale: Locale) -> String {
-        let scaled = scaledFileSize(value)
-        let measurement = Measurement(value: scaled.count, unit: Modern.units[scaled.exponent])
-        lock.lock()
-        defer { lock.unlock() }
+    static func systemFileSize(_ count: Double, exponent: Int, locale: Locale) -> String? {
+        let measurement = Measurement(value: count, unit: Modern.units[exponent])
         let formatter = Modern.fileSizeCache.value(for: locale) {
             let f = MeasurementFormatter()
             f.locale = locale
@@ -896,13 +943,11 @@ enum LoomFormatters {
             f.numberFormatter.maximumFractionDigits = 1
             return f
         }
-        formatter.unitStyle = scaled.exponent == 0 ? .long : .medium
+        formatter.unitStyle = exponent == 0 ? .long : .medium
         return formatter.string(from: measurement)
     }
 
-    static func formatDuration(_ seconds: Double, locale: Locale) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
+    static func systemDuration(_ seconds: Double, locale: Locale) -> String? {
         let formatter = durationCache.value(for: locale) {
             let f = DateComponentsFormatter()
             var calendar = Calendar(identifier: .gregorian)
@@ -954,15 +999,13 @@ enum LoomFormatters {
         return Date.AnchoredRelativeFormatStyle(anchor: count < 0 ? start : end, allowedFields: [largest.field], presentation: .numeric, unitsStyle: .wide, locale: locale, calendar: calendar).format(count < 0 ? end : start)
     }
 
-    static func formatFileSize(_ value: Double, locale: Locale) -> String? {
-        guard value.isFinite, value >= 0 else { return nil }
+    static func systemFileSize(_ count: Double, exponent: Int, locale: Locale) -> String? {
         let units: [ByteCountFormatStyle.Units] = [.bytes, .kb, .mb, .gb, .tb, .pb]
-        let scaled = scaledFileSize(value)
-        let sampleCount = Int64(min(scaled.count.rounded(), 999))
-        let style = ByteCountFormatStyle(style: .decimal, allowedUnits: units[scaled.exponent], spellsOutZero: false, includesActualByteCount: false, locale: locale)
-        let sample = style.format(sampleCount * fileSizePowers[scaled.exponent])
-        guard let sampleNumber = formatNumber(NSNumber(value: sampleCount), locale: locale, currencyCode: nil, maxFractionDigits: 1),
-              let number = formatNumber(NSNumber(value: scaled.count), locale: locale, currencyCode: nil, maxFractionDigits: 1),
+        let sampleCount = Int64(min(count.rounded(), 999))
+        let style = ByteCountFormatStyle(style: .decimal, allowedUnits: units[exponent], spellsOutZero: false, includesActualByteCount: false, locale: locale)
+        let sample = style.format(sampleCount * fileSizePowers[exponent])
+        let formatter = numberFormatter(locale: locale, currencyCode: nil, maxFractionDigits: 1)
+        guard let sampleNumber = formatter.string(from: NSNumber(value: sampleCount)), let number = formatter.string(from: NSNumber(value: count)),
               let range = sample.range(of: sampleNumber) else { return nil }
         return sample.replacingCharacters(in: range, with: number)
     }
@@ -971,7 +1014,7 @@ enum LoomFormatters {
         Duration.seconds(Int64(seconds)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale))
     }
 
-    static func formatDuration(_ seconds: Double, locale: Locale) -> String? {
+    static func systemDuration(_ seconds: Double, locale: Locale) -> String? {
         let total = Int64(seconds)
         var rest = total
         let shown = [86_400, 3_600, 60, 1].filter { (length: Int64) in

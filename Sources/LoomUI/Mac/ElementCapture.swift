@@ -1,6 +1,7 @@
 import Foundation
 import LoomGeometry
 import LoomCore
+import LoomCoreAnimationCA
 import QuartzCore
 
 extension CALayer: LoomCaptureLayer {}
@@ -114,6 +115,59 @@ private final class LoomCapturedGradient: CAGradientLayer {
 }
 
 enum LoomElementCapture {
+    static func contains(_ layer: LoomHostLayer, in view: LoomView) -> Bool {
+        guard let native = layer.appKitLayer else { return false }
+        return native === view.contentLayer || native.isDescendant(of: view.contentLayer)
+    }
+
+    static func contentsScale(of layer: LoomHostLayer) -> CGFloat? { layer.appKitLayer?.contentsScale }
+
+    struct BackingLayers {
+        private let layers: [CALayer]
+        private let key = "loom.elementBacking." + UUID().uuidString
+
+        init(_ parts: some Sequence<LoomHostLayer>, of element: Element, in view: LoomView, withHosted: Bool) {
+            var layers = parts.compactMap { $0.appKitLayer }
+            if withHosted {
+                let hosted = LoomRowMotion.nativeLayers(in: element, view: view, rowLayers: LoomRowMotion.renderLayers(in: element))
+                layers.append(contentsOf: hosted)
+                if element.kind == .media, let own = view.nativeView(for: element)?.layer, own.superlayer != nil,
+                   !hosted.contains(where: { $0 === own }) { layers.append(own) }
+            }
+            self.layers = layers
+        }
+
+        func displayed(in frame: CGRect, view: LoomView) -> (frame: CGRect, image: LoomPixelImage)? {
+            guard let window = view.window, let root = view.layer,
+                  let reference = layers.first(where: { LoomLayerSnapshot.opacity(of: $0, relativeTo: root) > 0 }) else { return nil }
+            let model = reference.convert(reference.bounds, to: root), shown = LoomLayerSnapshot.frame(of: reference, relativeTo: root)
+            let area = LoomElementPicturePlan.displayedArea(frame, model: model, shown: shown, visible: view.bounds.intersection(view.visibleRect))
+            return LoomLayerSnapshot.image(of: layers, in: area, relativeTo: root, scale: window.backingScaleFactor).map { (area, $0) }
+        }
+
+        func conceal(_ hidden: Bool, for seconds: TimeInterval?) {
+            if hidden { LoomLayerConceal.hide(layers, key: key, safety: seconds) }
+            else { LoomLayerConceal.show(layers, key: key) }
+        }
+    }
+
+    static func picture(of layer: LoomHostLayer, in bounds: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        guard let own = layer.appKitLayer else { return nil }
+        let flipped = own.contentsAreFlipped() || own.isGeometryFlipped || own.superlayer?.contentsAreFlipped() == true
+        return LoomRaster.image(in: bounds, scale: scale, flipped: flipped) { own.render(in: $0) }
+    }
+
+    static func picture(of parts: [(LoomHostLayer, CGRect)], in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        LoomRaster.image(in: frame, scale: scale) { context in
+            for (layer, child) in parts {
+                context.saveGState()
+                context.translateBy(x: child.minX - layer.bounds.minX, y: child.minY - layer.bounds.minY)
+                layer.appKitLayer?.render(in: context)
+                context.restoreGState()
+            }
+        }
+    }
+
     static let idle = LoomCaptureRendererCache<CARenderer>.idle
     private static var cache = LoomCaptureRendererCache<CARenderer>()
     static var renderersMade: Int { cache.renderersMade }

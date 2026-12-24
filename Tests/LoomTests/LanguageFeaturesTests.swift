@@ -232,6 +232,41 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testCaseSortOfAnyAlphabetFollowsTheConvertedStrings() throws {
+        let runtime = LoomRuntime(document: try compile("""
+        state result = []
+        on sortRows(rows, key) { result = sort(rows, key) }
+        Text("")
+        """))
+        let parts = ["анна", "Анна", "АННА", "ё", "Ё", "е\u{308}", "й", "и\u{306}", "Straße", "STRASSE", "İ", "ı", "Σ", "ς", "ﬁ", "é", "E\u{301}", "中", "👍", " ", "b", "B", "\u{0}"]
+        var lists: [[Value]] = (0..<300).map { size in
+            (0..<size % 40).map { _ in
+                switch Int.random(in: 0..<12) {
+                case 0 where size % 3 == 0: return .null
+                case 1 where size % 3 == 0: return .int(size)
+                case 2 where size % 3 == 0: return ["upper": "Б", "lower": "а"]
+                default: return .string((0..<Int.random(in: 0...4)).map { _ in parts.randomElement() ?? "" }.joined())
+                }
+            }
+        }
+        let long = String(repeating: "Ж", count: 300_000)
+        lists.append([.string(long + "б"), .string(long + "А"), "я", .string(long + "а"), "А"])
+        for list in lists {
+            for name in ["upper", "lower"] {
+                func key(_ value: Value) -> Value {
+                    if case let .record(record) = value { return record[name] ?? .null }
+                    guard let text = value.asString else { return .null }
+                    return .string(name == "upper" ? text.uppercased() : text.lowercased())
+                }
+                let expected = list.sorted { VM.sortOrder(key($0), key($1)) < 0 }
+                XCTAssertTrue(runtime.handle("sortRows", [.list(list), .string(name)]))
+                let result = try XCTUnwrap(runtime.value(of: "result")?.asList)
+                XCTAssertEqual(result, expected, name)
+                XCTAssertEqual(result.map { Array($0.text.utf8) }, expected.map { Array($0.text.utf8) }, name)
+            }
+        }
+    }
+
     func testCaseSortKeepsOriginalStringsAndStableTies() throws {
         let runtime = LoomRuntime(document: try compile("""
         state result = []

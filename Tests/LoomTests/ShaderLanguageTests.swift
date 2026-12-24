@@ -7,11 +7,14 @@ final class ShaderLanguageTests: XCTestCase {
     static let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     static func builtInCorpus() throws -> [(name: String, source: String)] {
-        let text = try String(contentsOf: packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8)
+        builtInCorpus(try String(contentsOf: packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8))
+    }
+
+    static func builtInCorpus(_ text: String) -> [(name: String, source: String)] {
         var chunks: [String] = []
         var current = ""
         var depth = 0
-        for line in text.components(separatedBy: "\n") {
+        for line in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             if depth == 0, current.isEmpty, line.hasPrefix("#") || line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             current += line + "\n"
             depth += line.filter { $0 == "{" }.count - line.filter { $0 == "}" }.count
@@ -32,6 +35,16 @@ final class ShaderLanguageTests: XCTestCase {
             }
             return (name, used.joined() + chunk)
         }
+    }
+
+    func testBuiltInCorpusReadsLFAndCRLFIdentically() throws {
+        let text = try String(contentsOf: Self.packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8)
+        let lf = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let expected = Self.builtInCorpus(lf)
+        let actual = Self.builtInCorpus(lf.replacingOccurrences(of: "\n", with: "\r\n"))
+        XCTAssertGreaterThanOrEqual(expected.count, 16)
+        XCTAssertEqual(actual.map(\.name), expected.map(\.name))
+        XCTAssertEqual(actual.map(\.source), expected.map(\.source))
     }
 
     func testBuiltInShadersAreInsideTheSubset() throws {
@@ -97,7 +110,7 @@ final class ShaderLanguageTests: XCTestCase {
             let file = dir.appendingPathComponent("\(name).wgsl")
             expected.insert(file.lastPathComponent)
             if update { try program.wgslSource().write(to: file, atomically: true, encoding: .utf8) }
-            XCTAssertEqual(try? String(contentsOf: file, encoding: .utf8), program.wgslSource(), "\(name): run with LOOM_UPDATE_SHADER_FIXTURES=1")
+            XCTAssertEqual(try? String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n"), program.wgslSource(), "\(name): run with LOOM_UPDATE_SHADER_FIXTURES=1")
         }
         let present = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".wgsl") })
         XCTAssertEqual(present, expected)
@@ -296,6 +309,7 @@ final class ShaderLanguageTests: XCTestCase {
         for (name, source) in try Self.builtInCorpus() {
             if let program = try? LoomShaderLanguage.compile(source, name: name) { seeds.append(program.value) }
         }
+        _ = try XCTUnwrap(seeds.first, "The built-in shader corpus must compile before it can be mutated")
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ n: Int) -> Int {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407

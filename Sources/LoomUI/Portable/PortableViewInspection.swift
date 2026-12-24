@@ -115,6 +115,13 @@ extension LoomView: LoomHitRoutingHost {
     var isHosted: Bool { superview != nil }
 }
 
+public extension LoomHostView {
+    func layoutSubtreeIfNeeded() {
+        (self as? LoomView)?.updateIfPending()
+        for view in subviews { view.layoutSubtreeIfNeeded() }
+    }
+}
+
 public extension LoomView {
     func update(theme context: LoomUIContext) { theme = context.theme }
 
@@ -124,11 +131,6 @@ public extension LoomView {
     }
 
     func startSources() { runtime.activateSources() }
-
-    func layoutSubtreeIfNeeded() {
-        updateIfPending()
-        for case let view as LoomView in subviews { view.layoutSubtreeIfNeeded() }
-    }
 
     func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
 

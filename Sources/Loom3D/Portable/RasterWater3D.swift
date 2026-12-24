@@ -97,7 +97,8 @@ extension RasterGlyphTriangle3D {
         let keep = light.shadows.ambient + (1 - light.shadows.ambient) * shadow
         let view = RasterLight3D.unit(light.eye - world)
         let fresnel = pow(1 - max(0, min(1, view.y)), 4)
-        var color = (base * (light.ambient * 0.5 + 0.08) + light.fogColor * (fresnel * 0.3)) * keep
+        let lit: F4 = base * (light.ambient * 0.5 + 0.08), sky: F4 = light.fogColor * (fresnel * 0.3)
+        var color = (lit + sky) * keep
         let cloud = light.clouds?.sunlight(at: world) ?? 1
         color *= 1 - 0.3 * (1 - cloud)
         let p = SIMD2(world.x, world.z), size = SIMD2(g.cellFillGrain.x, g.cellFillGrain.y)

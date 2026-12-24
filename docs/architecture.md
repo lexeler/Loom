@@ -208,7 +208,7 @@ The cost scales with the change, not the list: the old and new items are compare
 Republishing a list whose items are mostly unchanged costs only the changed rows:
 
 - a realised row whose item is unchanged (the same value, or an equal one) is not evaluated, marked, measured or redrawn;
-- when only values from outside the row change (a `let` above the `for`, such as `let shown = filter(rows, …)`, or the row's index after a move), the row's locals are updated and only the template expressions that read one of them run again; actions read the new values when they run;
+- when only values from outside the row change (a `let` above the `for`, such as `let shown = filter(rows, …)`, or the row's index after a move), the row's locals are updated and only the template expressions that read one of them run again, and a branch without such expressions is skipped; actions read the new values when they run;
 - an update that keeps the number of rows keeps the list's row placement and its record of created rows: only a row whose element was replaced or whose offset moved is placed and revisited.
 
 ### Resources owned by a realised lazy row

@@ -290,6 +290,40 @@ final class PortableCommandLineTests: XCTestCase {
     }
     #endif
 
+    #if os(Windows)
+    func testCommandsReadAndWriteOnAShare() throws {
+        let folder = try makeDirectory()
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "//localhost/C$"), "the drives of this computer are not shared")
+        let share = #"\\localhost\"# + folder.path.prefix(1) + "$" + folder.path.dropFirst(2).replacingOccurrences(of: "/", with: "\\")
+        let here = URL(fileURLWithPath: share, isDirectory: true)
+        func run(_ arguments: String..., in directory: URL = FileManager.default.temporaryDirectory) -> LoomPortableCommandLine.Result {
+            LoomPortableCommandLine.run(["loomc"] + arguments, host: sampleProfile(), currentDirectory: directory)
+        }
+
+        let created = run("new", "component", share + #"\Loom\badge"#)
+        XCTAssertEqual(created.exitCode, 0, created.stderr)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Loom/badge.loom").path), created.stdout)
+
+        try Data("component Tile(text) { Text(text) }\n".utf8).write(to: folder.appendingPathComponent("Loom/parts.loom"))
+        try Data("import parts from \"./parts.loom\"\nparts.Tile(text: \"Ready\").id(\"tile\")\n".utf8).write(to: folder.appendingPathComponent("Loom/home.loom"))
+        for (path, directory) in [(share + #"\Loom\home.loom"#, FileManager.default.temporaryDirectory), (#"Loom\home.loom"#, here)] {
+            let checked = run("check", path, in: directory)
+            XCTAssertEqual(checked.exitCode, 0, checked.stdout + checked.stderr)
+            let compiled = run(path, "-o", path + "b", in: directory)
+            XCTAssertEqual(compiled.exitCode, 0, compiled.stderr)
+            XCTAssertNoThrow(try FileManager.default.removeItem(at: folder.appendingPathComponent("Loom/home.loomb")))
+            let edited = run("ast", path, #"[{"op":"addModifier","element":"tile","value":"padding(8)"}]"#, "--output", path, in: directory)
+            XCTAssertEqual(edited.exitCode, 0, edited.stderr)
+        }
+
+        XCTAssertTrue(try String(contentsOf: folder.appendingPathComponent("Loom/home.loom"), encoding: .utf8).contains(".padding(8).padding(8)"))
+
+        let exported = run("export-profile", share + #"\profile"#)
+        XCTAssertEqual(exported.exitCode, 0, exported.stderr)
+        XCTAssertEqual(try LoomHostProfileFile.load(here.appendingPathComponent("profile")).name, "Shop")
+    }
+    #endif
+
     func testCompileDumpOutputAndSkipModules() throws {
         let folder = try makeDirectory()
         let screen = folder.appendingPathComponent("hello.loom")

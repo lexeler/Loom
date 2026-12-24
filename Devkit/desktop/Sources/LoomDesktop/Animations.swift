@@ -249,7 +249,7 @@ final class Moving {
         return out
     }
 
-    subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look.shown[keyPath: path] }
+    @inline(__always) subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look.shown[keyPath: path] }
 }
 
 private struct KeyframeFill {
@@ -937,6 +937,10 @@ final class Animations {
     func end() {
         (update, left, shifts, carriers) = (nil, [:], [:], [])
     }
+
+    var isChanging: Bool { update != nil }
+
+    func displaces(_ e: Element) -> Bool { lending && (!left.isEmpty && left[ObjectIdentifier(e)] != nil || moves(e)) }
 
     func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
 

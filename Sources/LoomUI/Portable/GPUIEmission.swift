@@ -111,7 +111,7 @@ struct GPUIEmission {
     }
 
     private func fits(_ space: GPUIMirrorSpace, in frame: UInt64) -> Bool {
-        space.projection == nil && self.frame + 1 == frame && flipped == space.flipped
+        space.projection == nil && self.frame + 1 == frame && flipped == space.flipped && (!isSnapped || surface.isIdentity == space.surface.isIdentity)
     }
 
     func move(to space: GPUIMirrorSpace, in frame: UInt64, scale: CGFloat) -> Move? {
@@ -129,7 +129,7 @@ struct GPUIEmission {
         var next = Rewrap(content: items, extent: extent)
         if pushesTransform {
             guard case let .transform(old)? = known[items.lowerBound].wrapper, known[items.upperBound - 1].wrapper == .endTransform,
-                  let new = space.pushed()?.transform else { return nil }
+                  let new = space.pushed()?.transform, !isSnapped || !old.isIdentity || new.isIdentity else { return nil }
             next.extent = extent.isNull ? .null : extent.applying(old.inverted()).applying(new)
             next.transform = new
             next.content = items.lowerBound + 1 ..< items.upperBound - 1

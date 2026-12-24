@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import Loom2D
 import CLoomHost
@@ -249,4 +248,3 @@ final class ConfettiAndLettersTests: XCTestCase {
         XCTAssertNil(screen.clock.next)
     }
 }
-#endif

@@ -33,6 +33,10 @@ public enum LoomHostMotion {
     public static func requestFrame() { onNeedsFrame?() }
 }
 
+public protocol LoomTrackedEvent: LoomInputEvent {
+    func reached(_ view: LoomHostView)
+}
+
 open class LoomHostView: NSObject, LoomFocusHost {
     public enum Order { case above, below }
 
@@ -84,15 +88,28 @@ open class LoomHostView: NSObject, LoomFocusHost {
             if fitted != frame { frame = fitted }
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame()
-            if frame.size != oldValue.size { frameSizeDidChange(from: oldValue.size) }
+            if frame.size != oldValue.size { return frameSizeDidChange(from: oldValue.size) }
+            NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
         }
     }
 
     public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
 
     public var isHidden = false {
-        didSet { if isHidden != oldValue { LoomHostMotion.requestFrame() } }
+        didSet {
+            guard isHidden != oldValue else { return }
+            LoomHostMotion.requestFrame()
+            if superview?.isHiddenOrHasHiddenAncestor != true { report(isHidden) }
+        }
     }
+
+    private func report(_ hidden: Bool) {
+        if hidden { viewDidHide() } else { viewDidUnhide() }
+        for view in subviews where !view.isHidden { view.report(hidden) }
+    }
+
+    open func viewDidHide() {}
+    open func viewDidUnhide() {}
 
     public var alphaValue: CGFloat = 1 {
         didSet {
@@ -152,6 +169,12 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open func layout() {}
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
+    open func magnify(with event: LoomInputEvent) {
+        guard let next = nextResponder else { return }
+        (event as? LoomTrackedEvent)?.reached(next)
+        next.magnify(with: event)
+    }
+
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
     public func setFrameSize(_ size: CGSize) { frame.size = size }
@@ -160,12 +183,16 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
 
     open func hitTest(_ point: CGPoint) -> LoomHostView? {
+        hitTest(point, accepting: { _, _ in true })
+    }
+
+    package final func hitTest(_ point: CGPoint, accepting: (LoomHostView, LoomHostView) -> Bool) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
         let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         let inside = bounds.contains(local)
         guard inside || !masksToBounds else { return nil }
         for view in subviews.reversed() {
-            if let hit = view.hitTest(local) { return hit }
+            if let hit = view.hitTest(local), accepting(view, hit) { return hit }
         }
         return inside && !isEventLess ? self : nil
     }

@@ -1,6 +1,6 @@
 #if os(Linux) || os(Windows)
 import Foundation
-import LoomCompiler
+@_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 import LoomUI
 
@@ -18,7 +18,7 @@ enum UserScreens {
     }()
 
     static func serve(_ id: String, bundled: Document, from url: URL, prelude: Prelude, in folder: URL, with components: LoomUserPrelude = LoomUserPrelude(), patience: TimeInterval = 10) -> Served {
-        let file = url.standardizedFileURL.resolvingSymlinksInPath(), screens = file.deletingLastPathComponent()
+        let file = LoomScreenBuild.sourceFile(url), screens = file.deletingLastPathComponent()
         let own = LoomSVG.fileResolver(base: screens), mine = LoomSVG.fileResolver(base: folder)
         var resolver = LoomScreenResolver(directory: folder, prelude: prelude.text.isEmpty ? nil : prelude.text)
         resolver.libraries = prelude.libraries

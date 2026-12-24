@@ -104,7 +104,7 @@ final class SwipeSceneTests: XCTestCase {
             XCTAssertEqual(hidden.iconChanges.last?.playing, false)
             XCTAssertTrue(hidden.iconChanges.allSatisfy { $0.index == 0 })
         }
-        XCTAssertTrue(LoomSwipeScene.iconShouldPlay(scale: 0.05, opacity: 1, playing: true))
-        XCTAssertFalse(LoomSwipeScene.iconShouldPlay(scale: 0.05, opacity: 1, playing: false))
+        XCTAssertTrue(LoomSwipeMotion.playsIcon(scale: 0.05, opacity: 1, playing: true))
+        XCTAssertFalse(LoomSwipeMotion.playsIcon(scale: 0.05, opacity: 1, playing: false))
     }
 }

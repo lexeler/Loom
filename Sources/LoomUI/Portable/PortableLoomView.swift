@@ -18,6 +18,7 @@ public protocol LoomViewSurface: AnyObject {
     func dragFiles(_ paths: [String]) -> Bool
     var measuresMedia: LoomNativeControlMeasure? { get set }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool
+    func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func shownShaderFrames(of element: Element) -> Int
     func snapshot(scale: CGFloat) -> LoomPixelImage?
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
@@ -25,10 +26,15 @@ public protocol LoomViewSurface: AnyObject {
     func wantShake(_ id: String, silent: Bool)
     func pointerMoved(_ event: LoomInputEvent?)
     func secretField(_ name: String) -> LoomSecretField
+    var secretTexts: [String: String] { get }
+    func setSecretText(_ text: String?, for name: String)
     var holdsSwipedRow: Bool { get }
     var isReordering: Bool { get }
     var allowsSwipe: ((CGFloat) -> Bool)? { get set }
     func closeSwipedRow()
+    var swipedRow: LoomSurfaceSwipe? { get }
+    var onSwipedRowChange: ((String?) -> Void)? { get set }
+    var makeSwipeIcon: LoomRevealIconFactory? { get set }
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func stopGlide(of element: Element)
@@ -52,6 +58,13 @@ public protocol LoomViewSurface: AnyObject {
     var pluginPoses: ((Element) -> LoomPluginPose?)? { get set }
     var pointerCursor: ((CGPoint) -> String?)? { get set }
     func isLifted(_ element: Element) -> Bool
+}
+
+public struct LoomSurfaceSwipe {
+    public let id: String
+    public let isOpen: Bool
+    public let isTracked: Bool
+    public init(_ id: String, isOpen: Bool, isTracked: Bool) { (self.id, self.isOpen, self.isTracked) = (id, isOpen, isTracked) }
 }
 
 public struct LoomSurfaceSelection {
@@ -94,6 +107,7 @@ public extension LoomViewSurface {
         set {}
     }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
+    func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func shownShaderFrames(of element: Element) -> Int { 0 }
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
@@ -101,6 +115,8 @@ public extension LoomViewSurface {
     func wantShake(_ id: String, silent: Bool) {}
     func pointerMoved(_ event: LoomInputEvent?) {}
     func secretField(_ name: String) -> LoomSecretField { LoomSecretField() }
+    var secretTexts: [String: String] { [:] }
+    func setSecretText(_ text: String?, for name: String) {}
     func report(to view: LoomRuntimeDelegate) { session.runtime.delegate = view }
     var holdsSwipedRow: Bool { false }
     var isReordering: Bool { false }
@@ -109,6 +125,15 @@ public extension LoomViewSurface {
         set {}
     }
     func closeSwipedRow() {}
+    var swipedRow: LoomSurfaceSwipe? { nil }
+    var onSwipedRowChange: ((String?) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var makeSwipeIcon: LoomRevealIconFactory? {
+        get { nil }
+        set {}
+    }
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func stopGlide(of element: Element) {}
@@ -257,6 +282,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var needsLayout = false { didSet { if needsLayout { enqueue() } } }
     public private(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
+    public var onRevealChange: ((String?) -> Void)? { didSet { adoptSwipeHooks() } }
+    public var makeRevealIcon: LoomRevealIconFactory? { didSet { adoptSwipeHooks() } }
+    public var onHostHide: (() -> Void)?
+    public var onHostUnhide: (() -> Void)?
+    public var onVisibleRectChange: ((CGRect) -> Void)? { didSet { observeVisibleRect() } }
+    private var visibleRects = LoomVisibleRectObservation()
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
     public var accessibility = LoomHostAccessibility()
     public var accessibilityHitFallback: ((CGPoint) -> Any?)?
@@ -284,8 +315,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
+    public var onHostMagnify: ((LoomInputEvent) -> Bool)?
     var interactionViews: [String: LoomHostView] = [:]
     var concealed: Set<String> = []
+    var backingHides = LoomBackingHides()
     let scrolling = LoomViewScrolling()
     var keyframeMirrors: [LoomKeyframeMirror] = []
     var plugins: [LoomViewPlugin] = []
@@ -367,7 +400,29 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         self.init(document: ContainerLayout.document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame)
     }
 
-    deinit { runtime.stopSources() }
+    deinit {
+        runtime.stopSources()
+        visibleRects.removeObservers()
+    }
+
+    private func adoptSwipeHooks() { (surface.onSwipedRowChange, surface.makeSwipeIcon) = (onRevealChange, makeRevealIcon) }
+
+    private func observeVisibleRect() {
+        guard visibleRects.restart(attached: window != nil, hasCallback: onVisibleRectChange != nil) else { return }
+        for view in sequence(first: self as LoomHostView, next: \.superview) {
+            visibleRects.observers.append(NotificationCenter.default.addObserver(forName: Self.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in self?.reportVisibleRect() })
+        }
+        reportVisibleRect()
+    }
+
+    private func reportVisibleRect() {
+        guard let onVisibleRectChange, window != nil else { return }
+        let rect = visibleRect
+        if visibleRects.update(rect) { onVisibleRectChange(rect) }
+    }
+
+    public override func viewDidHide() { onHostHide?() }
+    public override func viewDidUnhide() { onHostUnhide?() }
 
     private static func surface(for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust) -> LoomViewSurface {
         let request = LoomViewSurfaceRequest(document: document, context: context, state: state, trust: trust, environment: context.makeEnvironment())
@@ -415,6 +470,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func scrollWheel(with event: LoomInputEvent) {
         if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
+    }
+
+    public override func magnify(with event: LoomInputEvent) {
+        if !surface.magnify(event, at: convert(event.locationInWindow, from: nil)), onHostMagnify?(event) != true { super.magnify(with: event) }
     }
 
     public func performPresentationUpdate(_ changes: () -> Void) {
@@ -481,6 +540,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         updateNow(quietAppears: committed && duration > 0)
     }
 
+    public func updateNow(preservingScrollOffsetOf scroll: Element) {
+        scrolling.held.removeAll { $0.scroll === scroll }
+        surface.session.freeScroll = scroll
+        updateNow()
+    }
+
     public func updateIfPending() {
         if hasPendingUpdate { updateNow() }
     }
@@ -530,7 +595,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let retired = runtime, secrets = retired.secretSlotNames
         var state: [String: Value] = [:]
         for slot in retired.document.state where !secrets.contains(slot.name) { state[slot.name] = retired.value(of: slot.name) }
-        let swipe = surface.allowsSwipe
+        let swipe = surface.allowsSwipe, secretTexts = surface.secretTexts
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
@@ -539,12 +604,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         #endif
         surface = Self.surface(for: next, context: context, state: state, trust: trust)
         surface.report(to: self)
+        for (name, text) in secretTexts { surface.setSecretText(text, for: name) }
         retired.replacement = runtime
         dropScrolling()
         adoptHostSettings()
         surface.inputCaptureHint = inputCaptureHint
         surface.textFieldInset = textFieldInset
         surface.allowsSwipe = swipe
+        adoptSwipeHooks()
         attachPlugins()
         rebuildSlots()
         rebuildHostedLayers()
@@ -604,6 +671,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var pressTapEvent: LoomInputEvent? { nil }
 
     public func secretField(_ name: String) -> LoomSecretField { surface.secretField(name) }
+
+    public func setSecretText(_ text: String?, for name: String) {
+        guard !name.isEmpty, surface.secretTexts[name] != text else { return }
+        surface.setSecretText(text, for: name)
+        needsLayout = true
+        enqueue()
+    }
 
     public func element(withId id: String) -> Element? { element(id: id) }
 
@@ -745,6 +819,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if window != nil { updateIfPending() }
         syncHostedLayers()
         followsKeyWindow()
+        observeVisibleRect()
         LoomPluginCalls.tells(plugins) { $0.windowChanged(self) }
         onWindowChange?(.attachment(window))
     }
@@ -755,7 +830,21 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func routedHit(_ point: CGPoint) -> LoomHostView? {
-        routeHit(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), overflowing: { nil }, native: { super.hitTest(point) })
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        return routeHit(at: local, overflowing: { nil }, native: { super.hitTest(point, accepting: acceptsNativeHit) })
+    }
+
+    private func acceptsNativeHit(_ child: LoomHostView, _ hit: LoomHostView) -> Bool {
+        guard let slots else { return true }
+        let policy = slots.hitPolicy(for: child)
+        if policy.passes(isHitItself: child === hit, isClipped: false) { return false }
+        if child === hit { return true }
+        var target = hit
+        while target !== self, let parent = target.superview, parent !== self {
+            if parent === child { return true }
+            target = parent
+        }
+        return policy == .view && !slots.hitPolicy(for: target).passes(isHitItself: target === hit, isClipped: false)
     }
 
     public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { onEmit?(name, args) }

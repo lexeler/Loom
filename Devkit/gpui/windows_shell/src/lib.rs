@@ -13,6 +13,7 @@ pub mod web;
 pub use pictures::{Picture, icon, thumbnail};
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use std::sync::LazyLock;
 use windows::ApplicationModel::DataTransfer::DataTransferManager;
 use windows::Win32::{
@@ -93,16 +94,16 @@ pub fn reveal(folder: &str, files: &[String]) -> bool {
                 items.push(pidl);
             }
         }
-        let result = if items.is_empty() {
-            SHOpenFolderAndSelectItems(folder_pidl, 0, std::ptr::null(), 0)
+        let shown = if items.is_empty() {
+            Path::new(folder).is_dir() && open(folder).is_ok()
         } else {
-            SHOpenFolderAndSelectItems(folder_pidl, items.len() as u32, items.as_ptr(), 0)
+            SHOpenFolderAndSelectItems(folder_pidl, items.len() as u32, items.as_ptr(), 0) >= 0
         };
         for pidl in allocated {
             CoTaskMemFree(pidl);
         }
         CoTaskMemFree(folder_pidl);
-        result >= 0
+        shown
     }
 }
 
