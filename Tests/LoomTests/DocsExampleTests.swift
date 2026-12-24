@@ -14,6 +14,8 @@ final class DocsExampleTests: XCTestCase {
         XCTAssertFalse(page.contains("formatDate(now / 1000"))
     }
 
+    private static let ownNames: Set<String> = ["Page"]
+
     private struct Example {
         let place: String
         let source: String
@@ -64,9 +66,20 @@ final class DocsExampleTests: XCTestCase {
             }
             return (labels, source[source.index(after: end)...].hasPrefix(" {"))
         }
-        if let name = name(after: "unknown name ") ?? name(after: "unknown state ") { return "state \(name) = nil" }
-        if let name = name(after: "unknown function ") { return "func \(name)(\(call(name).labels.joined(separator: ", "))) { }" }
+        func looksLike(_ name: String, _ known: [String]) -> Bool {
+            name.count > 3 && !Self.ownNames.contains(name) && known.contains { $0 != name && (Codegen.editDistance($0, name) <= (name.count < 6 ? 1 : 2) || $0.sorted() == name.sorted()) }
+        }
+        if let name = name(after: "unknown name ") ?? name(after: "unknown state ") {
+            let words = source.split { !$0.isLetter && !$0.isNumber && $0 != "_" }.map(String.init)
+            let declared = zip(words, words.dropFirst()).filter { ["state", "let", "var"].contains($0.0) }.map(\.1)
+            return looksLike(name, declared) ? nil : "state \(name) = nil"
+        }
+        if let name = name(after: "unknown function ") {
+            guard !looksLike(name, LoomSyntax.builtins) else { return nil }
+            return "func \(name)(\(call(name).labels.joined(separator: ", "))) { }"
+        }
         if let name = name(after: "unknown view ") {
+            guard !looksLike(name, LoomSyntax.views) else { return nil }
             let use = call(name)
             return "component \(name)(\(use.labels.map { $0 + " = nil" }.joined(separator: ", "))) { VStack { \(use.hasContent ? "content" : "") } }"
         }
@@ -106,7 +119,11 @@ final class DocsExampleTests: XCTestCase {
 
     func testEveryLoomExampleOfTheDocumentationCompiles() throws {
         let found = try examples().filter { example in !["…", "from \"./"].contains { example.source.contains($0) } && !["test ", "scenario "].contains { example.source.hasPrefix($0) } }
-        for example in found { XCTAssertNil(failure(of: example), example.place) }
+        for example in found {
+            if let failure = failure(of: example) {
+                XCTFail("\(example.place): \(failure) (write <!-- fragment --> above a block that leaves names out; a block with … isn't checked)")
+            }
+        }
         XCTAssertGreaterThan(found.filter { !$0.isPart }.count, 80)
         XCTAssertGreaterThan(found.filter(\.isPart).count, 60)
     }
@@ -115,7 +132,10 @@ final class DocsExampleTests: XCTestCase {
         for (source, message) in [
             ("Circle().onTap { withAnimation(.spring) { size = 2 } }", "expected ')'"),
             ("state focus: String = \"\"\nText(focus)", "unknown type String"),
-            ("Text(title).colour(.red)", "unknown modifier")
+            ("Text(title).colour(.red)", "unknown modifier"),
+            ("Cirle().fill(.red)", "unknown view Cirle"),
+            ("Text(str(rond(size)))", "unknown function rond"),
+            ("state size = 2\nText(str(siez))", "unknown name siez")
         ] {
             let found = failure(of: Example(place: "", source: source, isPart: true))
             XCTAssertTrue(found?.contains(message) == true, "\(source): \(found ?? "nothing")")

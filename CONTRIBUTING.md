@@ -6,6 +6,7 @@ Open pull requests against `main`. Only finished work, no drafts. The [house rul
 - No comments in code; clear names instead.
 - No product views in the engine: new element kinds are generic primitives only, and product visuals go in a host prelude. `Tests/Fixtures/element-kinds.json` only shrinks.
 - A performance change states its measured before and after numbers, in Release.
+- Loom examples in the documentation compile (`DocsExampleTests`). Write `<!-- fragment -->` above a `loom` block that uses names it doesn't declare. A block with `…` isn't checked.
 
 Run the tests with `swift test`.
 
