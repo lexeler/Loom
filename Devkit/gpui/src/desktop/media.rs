@@ -1,11 +1,12 @@
 use super::stage::{self, corners, rect};
+use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
 use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_take_frame, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Condvar, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -280,6 +281,8 @@ struct Media {
     handle: u64,
     ticket: u64,
     host_ticket: u64,
+    owners: u32,
+    path: String,
     failed: bool,
     duration: f64,
     frames: u32,
@@ -320,6 +323,18 @@ impl Media {
         self.handle != hosted::HANDLE && self.wanted.is_none() && !self.failed && (self.pixels.is_none() || !self.shows(tick))
     }
 
+    fn bytes(&self) -> usize {
+        let reduced = self.reduced.as_ref().map_or(0, |pixels| pixels.bytes().len());
+        crate::budget::pixmap_bytes(self.size.0, self.size.1).saturating_mul(self.frames as usize).saturating_add(reduced)
+    }
+
+    fn retire(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
+        retired.extend(self.prepared.drain().map(|(_, image)| image));
+        self.retire_soft(retired);
+        self.retire_soft(retired);
+        self.texture = None;
+    }
+
     fn shows(&self, tick: i64) -> bool {
         let index = |tick: i64| loom_media_frame_index(self.handle, tick as f64 * TICK);
         self.tick == tick || index(self.tick) == index(tick)
@@ -335,6 +350,7 @@ struct Store {
     pending_lottie: HashMap<u32, PendingLottie>,
     items: Vec<Media>,
     paths: HashMap<String, u32>,
+    closed: VecDeque<u32>,
     retired: Vec<Arc<RenderImage>>,
     still_images: StillImages,
 }
@@ -360,9 +376,28 @@ impl Store {
         if media.handle != 0 {
             loom_media_close(media.handle);
         }
-        self.retired.extend(media.prepared.drain().map(|(_, image)| image));
-        media.retire_soft(&mut self.retired);
+        self.paths.remove(&media.path);
+        media.retire(&mut self.retired);
         self.vacant.push(index);
+    }
+
+    fn leave(&mut self, id: u32) -> bool {
+        let index = id.wrapping_sub(1);
+        let Some(media) = self.items.get_mut(index as usize).filter(|media| media.owners > 0) else { return false };
+        media.owners -= 1;
+        if media.owners > 0 { return true }
+        if media.handle == 0 || media.bytes() > CLOSED_PICTURES_BUDGET {
+            self.release(index);
+            return true;
+        }
+        media.retire(&mut self.retired);
+        self.closed.push_back(index);
+        let mut bytes: usize = self.closed.iter().map(|&index| self.items[index as usize].bytes()).sum();
+        while bytes > CLOSED_PICTURES_BUDGET && let Some(oldest) = self.closed.pop_front() {
+            bytes -= self.items[oldest as usize].bytes();
+            self.release(oldest);
+        }
+        true
     }
 }
 
@@ -447,6 +482,7 @@ pub fn reset() {
             if let Ok(mut json) = pending.lock() { json.take(); }
         }
         s.paths.clear();
+        s.closed.clear();
         s.retired.clear();
         s.still_images = StillImages::default();
     });
@@ -598,13 +634,16 @@ fn prepare(pixels: &Pixmap, tint: u32) -> Option<Arc<RenderImage>> {
 
 fn open_path(path: &str) -> u32 {
     STORE.with_borrow_mut(|s| {
-        if let Some(id) = s.paths.get(path) {
+        if let Some(&id) = s.paths.get(path) {
+            s.items[id as usize].owners += 1;
+            s.closed.retain(|&closed| closed != id);
             return id + 1;
         }
-        let id = s.items.len() as u32;
-        s.items.push(Media::default());
+        let Some(ticket) = s.last_ticket.checked_add(1) else { return 0 };
+        s.last_ticket = ticket;
+        let id = s.place(Media { ticket, owners: 1, path: path.to_owned(), ..Media::default() });
         s.paths.insert(path.to_owned(), id);
-        submit(Job::Open(Request { generation: s.generation, id, ticket: 0 }, OpenInput::Path(path.to_owned())));
+        submit(Job::Open(Request { generation: s.generation, id, ticket }, OpenInput::Path(path.to_owned())));
         id + 1
     })
 }
@@ -1136,6 +1175,146 @@ pub mod tests {
 
     fn paint_at(id: u32, time: f64) -> bool {
         loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1.)
+    }
+
+    fn handle_of(id: u32) -> u64 {
+        read(id, |media| media.handle)
+    }
+
+    #[test]
+    fn a_closed_picture_is_painted_at_once_when_it_is_opened_again() {
+        let _guard = exclusive();
+        reset();
+        let (photo, sticker) = (fixture("sample.png"), fixture("plane.tgs"));
+        for _ in 0..20 {
+            let ids = [&photo, &sticker].map(|path| open_path(path));
+            wait_until(|| ids.iter().all(|&id| paint_at(id, 0.)));
+            let handles = ids.map(handle_of);
+            assert!(read(ids[1], Media::bytes) > CLOSED_PICTURES_BUDGET);
+            ids.into_iter().for_each(|id| hosted::loom_image_close(id));
+            stage::reset();
+            let retired = apply(Vec::new());
+            assert_eq!(retired.len(), 2);
+            assert_eq!((loom_image_state(ids[1]), loom_media_width(handles[1])), (0, 0));
+            assert_eq!(open_path(&photo), ids[0]);
+            assert!(paint_at(ids[0], 0.));
+            hosted::loom_image_close(ids[0]);
+            assert_eq!((count(), cpu_bytes()), (2, read(ids[0], Media::bytes)));
+        }
+        reset();
+        stage::reset();
+    }
+
+    #[test]
+    #[cfg(feature = "capture")]
+    fn the_pictures_of_closed_screens_stay_within_their_budget() {
+        let _guard = exclusive();
+        reset();
+        let folder = std::env::temp_dir().join(format!("loom-closed-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut last = [0; 3];
+        for screen in 0..10_u8 {
+            let paths = [0, 1, 2].map(|photo| folder.join(format!("{screen}-{photo}.png")).to_string_lossy().into_owned());
+            for path in &paths {
+                image::save_buffer(path, &[screen; 1024 * 1024], 1024, 1024, image::ColorType::L8).unwrap();
+            }
+            let ids = paths.each_ref().map(|path| open_path(path));
+            wait_until(|| ids.iter().all(|&id| paint_at(id, 0.)));
+            assert!(cpu_bytes() <= CLOSED_PICTURES_BUDGET + 3 * crate::budget::pixmap_bytes(1024, 1024));
+            ids.into_iter().for_each(|id| hosted::loom_image_close(id));
+            assert!(cpu_bytes() <= CLOSED_PICTURES_BUDGET);
+            last = ids;
+        }
+        assert!(last.iter().all(|&id| paint_at(id, 0.)));
+        assert_eq!((cpu_bytes(), count()), (CLOSED_PICTURES_BUDGET, 7));
+        reset();
+        stage::reset();
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_picture_belongs_to_every_screen_that_opened_it() {
+        let _guard = exclusive();
+        reset();
+        let path = fixture("sample.png");
+        let id = open_path(&path);
+        assert_eq!(open_path(&path), id);
+        wait_until(|| paint_at(id, 0.));
+        let closed = || STORE.with_borrow(|s| s.closed.len());
+        hosted::loom_image_close(id);
+        thread::spawn(move || hosted::loom_image_close(id)).join().unwrap();
+        assert_eq!(closed(), 0);
+        hosted::loom_image_close(id);
+        hosted::loom_image_close(id);
+        assert_eq!(closed(), 1);
+        assert_eq!(open_path(&path), id);
+        assert_eq!((closed(), paint_at(id, 0.)), (0, true));
+        let session = hosted::loom_image_session();
+        reset();
+        assert_ne!(hosted::loom_image_session(), session);
+        stage::reset();
+    }
+
+    #[test]
+    fn a_picture_closed_while_it_opens_leaves_nothing_behind() {
+        let _guard = exclusive();
+        reset();
+        let generation = STORE.with_borrow(|s| s.generation);
+        let decoded = || Some(Decoded { pixels: Pixmap::from_rgba(1, 1, vec![255; 4]).unwrap(), reduced: None });
+        let path = fixture("sample.gif");
+        let id = open_path(&path);
+        let closed = read(id, |media| Some(media.request(generation, id - 1))).unwrap();
+        hosted::loom_image_close(id);
+        assert_eq!(STORE.with_borrow(|s| (s.closed.len(), s.paths.len())), (0, 0));
+        let again = open_path(&path);
+        assert_eq!(again, id);
+        wait_until(|| loom_image_state(again) == 1 && POOL.done.lock().unwrap().0 == 0);
+        let (current, late) = (handle_of(again), open_sample());
+        apply(vec![Done::Opened(closed, late), Done::Frame(closed, 0, decoded())]);
+        assert_eq!((handle_of(again), loom_media_width(late), cpu_bytes()), (current, 0, 0));
+        reset();
+    }
+
+    #[test]
+    fn the_first_frame_after_a_screen_closes_lets_its_pictures_go() {
+        let _guard = exclusive();
+        reset();
+        stage::reset();
+        let id = open_path(&fixture("plane.tgs"));
+        wait_until(|| paint_at(id, 0.));
+        let frame = |paint: &dyn Fn()| {
+            stage::begin(rect(0., 0., 64., 48.), 1.);
+            stage::loom_quad(0., 0., 64., 48., 0., 0., 0., 0., 0x101010ff, 0., 0);
+            paint();
+            stage::end()
+        };
+        let mut shown = frame(&|| assert!(paint_at(id, 0.)));
+        let picture = read(id, |media| media.pixels.as_ref().map(|pixels| Arc::downgrade(&pixels.image))).unwrap();
+        hosted::loom_image_close(id);
+        drop(apply(Vec::new()));
+        assert!(picture.upgrade().is_some());
+        shown = frame(&|| {});
+        assert!(picture.upgrade().is_none());
+        drop(shown);
+        reset();
+        stage::reset();
+    }
+
+    #[test]
+    fn a_closed_picture_gives_back_its_blurred_copies() {
+        let _guard = exclusive();
+        reset();
+        for (path, stays) in [(fixture("sample.png"), 1), (fixture("plane.tgs"), 0)] {
+            let id = open_path(&path);
+            wait_until(|| soft::loom_image_blur(id, 0., 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 4., 0, 1.));
+            stage::reset();
+            assert!(apply(Vec::new()).is_empty());
+            hosted::loom_image_close(id);
+            assert_eq!(loom_image_state(id), stays);
+            let retired = apply(Vec::new());
+            assert_eq!((retired.len(), Arc::strong_count(&retired[0])), (1, 1));
+        }
+        reset();
     }
 
     #[test]

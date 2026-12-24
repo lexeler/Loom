@@ -24,23 +24,16 @@ enum TextUnits {
     static func paragraph(in string: NSString, at startIndex: Int) -> NSRange {
         let length = string.length
         let lineFeed: unichar = 0x0A
-        var first = startIndex
-        var last = startIndex
-        var firstFound = false
-        var lastFound = false
-        while (first > 0 && !firstFound) || (last < length - 1 && !lastFound) {
-            if !firstFound {
-                firstFound = string.character(at: first) == lineFeed
-                if first > 0, !firstFound { first -= 1 }
-            }
-            if !lastFound {
-                lastFound = string.character(at: last) == lineFeed
-                if last < length - 1, !lastFound { last += 1 }
-            }
+        let start = min(max(startIndex, 0), length)
+        guard start < length else { return NSRange(location: length, length: 0) }
+        if string.character(at: start) == lineFeed {
+            return NSRange(location: start + 1, length: 0)
         }
-        if lastFound { last = max(min(last, length - 1) - 1, 0) }
-        if firstFound { first = min(first + 1, length - 1) }
-        let location = max(0, min(first, length))
-        return NSRange(location: location, length: max(0, min(last + 1 - first, length - location)))
+
+        var first = start
+        while first > 0, string.character(at: first - 1) != lineFeed { first -= 1 }
+        var end = start + 1
+        while end < length, string.character(at: end) != lineFeed { end += 1 }
+        return NSRange(location: first, length: end - first)
     }
 }

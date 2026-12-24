@@ -208,6 +208,7 @@ struct Shown {
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
     var strokeWidth: Double?
+    var letters: ShownLetters?
 }
 
 final class KeptLook {
@@ -454,9 +455,13 @@ private final class DesktopKeyframes {
     let gradientColors: GradientTrack<ColorRef?>?
     let gradientStops: GradientTrack<Double>?
     let gradientAngle: LoomKeyframeTrack?
+    let letters: LetterTrack?
+    private var retiming: KeyframeRetiming?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         rectMask = RectMaskTrack(k)
+        let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
+        retiming = isSampled && k.followsTimeline ? element.timelineAncestor.map { KeyframeRetiming(by: $0) } : nil
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
@@ -506,7 +511,10 @@ private final class DesktopKeyframes {
             }
         }
         tracks = channels
+        letters = LetterTrack(k, for: element, isSampled: isSampled, y: channels["y"])
     }
+
+    func isPlayed(at now: Double) -> Bool { clock.progress(at: now) == nil && retiming?.isRunning != true }
 
     private func revealMask(in frame: CGRect, value: (String) -> Double?) -> KeyframeMask {
         let width = max(0, value("maskWidth") ?? Double(frame.width))
@@ -517,9 +525,32 @@ private final class DesktopKeyframes {
         return KeyframeMask(rect: CGRect(x: x, y: y, width: width, height: height), radius: radius, inverted: source.maskInverted)
     }
 
-    func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
-        let scrub = e.style.scrub.map { Double($0) }
-        let progress = scrub ?? clock.progress(at: now)
+    func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double, host: Double, ends: Bool) -> Bool {
+        let scrub = e.style.scrub.map { Double($0) }, own = scrub ?? clock.progress(at: now)
+        let plays = play(e, to: &look, palette: palette, at: own)
+        var moment = own.map { KeyframeMoment.own($0) }
+        if var timed = retiming {
+            moment = timed.moment(at: host, duration: clock.duration, ends: ends, own: own)
+            retiming = timed
+        }
+        let moves = move(e, to: &look, palette: palette, at: moment, own: own)
+        return scrub == nil && (plays || moves)
+    }
+
+    private func move(_ e: Element, to look: inout Shown, palette: Palette, at moment: KeyframeMoment?, own: Double?) -> Bool {
+        func sample(_ name: String) -> Double? { tracks[name].flatMap { moment?.value(of: $0) } }
+        if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
+        if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
+        if let value = sample("y") { look.turn.y = value }
+        if let letters, let moment = letters.isSampled ? moment : own.map({ .own($0) }) {
+            look.letters = letters.shown(at: moment, opacity: look.opacity, palette: palette)
+            if look.letters?.copies.isEmpty == false { look.opacity = 1 }
+            return true
+        }
+        return moment != nil && !tracks.isEmpty
+    }
+
+    private func play(_ e: Element, to look: inout Shown, palette: Palette, at progress: Double?) -> Bool {
         look.rectMask = rectMask?.sample(progress)
         guard let u = progress else {
             if hasMask, e.style.mask.isNull {
@@ -567,9 +598,6 @@ private final class DesktopKeyframes {
         }
         if let value = sample("blur") { look.blur = min(200, max(0, value)) }
         if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
-        if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
-        if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
-        if let value = sample("y") { look.turn.y = value }
         if let value = sample("rotation") { look.turn.angle = value }
         let scale = sample("scale")
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
@@ -583,7 +611,7 @@ private final class DesktopKeyframes {
             if e.kind == .divider { look.dividerInk = ink }
             else { look.fill.ink = ink }
         }
-        return scrub == nil
+        return true
     }
 }
 
@@ -888,7 +916,7 @@ final class Animations {
             return
         }
         guard timed.isEmpty, tail == 0 else { return }
-        let played = motion.frames.map { $0.clock.progress(at: time) == nil } ?? (e.style.keyframes == nil)
+        let played = motion.frames.map { $0.isPlayed(at: time) } ?? (e.style.keyframes == nil)
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
     }
 
@@ -910,7 +938,7 @@ final class Animations {
     }
 
     func shown(_ e: Element, _ known: Known, _ rest: Rest, palette: Palette, reduced: Bool, _ model: () -> Shown) -> (look: Moving, running: Bool) {
-        let s = e.style, now = self.time, time = clock(e, at: now)
+        let s = e.style, now = self.time, time = clock(e, at: now), host = now - lag + mediaOffset, ends = lag == 0 && tail == 0
         func present(_ motion: Motion, _ model: Shown, running: Bool) -> (Moving, Bool) {
             guard !reduced else {
                 (motion.frames, motion.settling, motion.stamp) = (nil, nil, nil)
@@ -922,14 +950,14 @@ final class Animations {
             if motion.stamp != rest.stamp, motion.frames?.source != s.keyframes {
                 if let old = motion.frames {
                     var left = output
-                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
+                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time, host: host, ends: false) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
                     output = model
                     _ = motion.settling?.apply(to: &output, at: time)
                 }
                 motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now, mediaOffset: mediaOffset) { local(e, $0) } }
             }
             motion.stamp = rest.stamp
-            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
+            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time, host: host, ends: ends) == true
             return (Moving(output), playing || motion.settling != nil || running)
         }
         guard let motion = known.motion ?? left(e, model()) else {

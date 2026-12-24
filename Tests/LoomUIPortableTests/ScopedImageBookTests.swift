@@ -172,4 +172,14 @@ final class ScopedImageBookTests: XCTestCase {
         XCTAssertTrue(book.isEmpty && !book.contains(picture))
         XCTAssertEqual([book.residentCost, book.parkedCost], [0, 0])
     }
+
+    func testAnImageIsUniqueOnlyWhileTheBookAloneHoldsIt() {
+        var book = makeBook()
+        var held: Picture? = Picture()
+        _ = book.insert(held!, extra: "a", cost: 10, for: 1, now: 0)
+        XCTAssertFalse(book.isUnique(1))
+        held = nil
+        XCTAssertTrue(book.isUnique(1))
+        XCTAssertFalse(book.isUnique(2))
+    }
 }

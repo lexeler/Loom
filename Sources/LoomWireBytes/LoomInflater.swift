@@ -75,9 +75,13 @@ public struct LoomInflater {
     public static func adler32(_ bytes: [UInt8]) -> UInt32 {
         var low: UInt32 = 1
         var high: UInt32 = 0
-        for byte in bytes {
-            low = (low + UInt32(byte)) % 65521
-            high = (high + low) % 65521
+        for start in stride(from: 0, to: bytes.count, by: 5552) {
+            for index in start..<min(start + 5552, bytes.count) {
+                low &+= UInt32(bytes[index])
+                high &+= low
+            }
+            low %= 65521
+            high %= 65521
         }
         return high << 16 | low
     }

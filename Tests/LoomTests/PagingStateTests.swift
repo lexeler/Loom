@@ -129,4 +129,19 @@ final class PagingStateTests: XCTestCase {
         XCTAssertEqual(LoomPagingState.target(selected: 1, offset: -71, width: 200, velocity: 0), 2)
         XCTAssertEqual(LoomPagingState.target(selected: 1, offset: -70, width: 200, velocity: 0), 1)
     }
+
+    func testReleaseRespectsTheCurrentSelectionAndPageCount() {
+        func target(startedAt: Int?, count: Int = 3, disabled: Bool = false) -> Int {
+            LoomPagingState.releaseTarget(
+                startedAt: startedAt, selected: 1, count: count, disabled: disabled,
+                offset: -80, width: 200, velocity: 0
+            )
+        }
+
+        XCTAssertEqual(target(startedAt: 1), 2)
+        XCTAssertEqual(target(startedAt: 0), 1)
+        XCTAssertEqual(target(startedAt: nil), 1)
+        XCTAssertEqual(target(startedAt: 1, count: 2), 1)
+        XCTAssertEqual(target(startedAt: 1, disabled: true), 1)
+    }
 }

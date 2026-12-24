@@ -31,11 +31,19 @@ extension LoomView: PagerStage {
         switch step {
         case .none: break
         case let .begin(delta):
+            paging.selectedAtStart = e.selectedPage
             catchPagerSettle(e)
             trackPager(e, delta * sign)
         case let .track(delta): trackPager(e, delta * sign)
-        case .cancel: settlePager(e, to: e.selectedPage)
-        case let .release(velocity): settlePager(e, to: LoomPaging.target(selected: e.selectedPage, offset: e.pagerOffset, width: e.pageWidth, velocity: velocity * sign))
+        case .cancel:
+            paging.selectedAtStart = nil
+            settlePager(e, to: e.selectedPage)
+        case let .release(velocity):
+            let target = paging.releaseTarget(
+                selected: e.selectedPage, count: e.pageCount, disabled: e.style.disabled,
+                offset: e.pagerOffset, width: e.pageWidth, velocity: velocity * sign
+            )
+            settlePager(e, to: target)
         }
         return consumed
     }

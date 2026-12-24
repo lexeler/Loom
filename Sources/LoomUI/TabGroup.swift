@@ -563,10 +563,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         guard let metal = lens.metal else { return }
         metal.redraws = { [weak view] in view?.renderer.markMetalGlassDirty() }
         guard let view, let inks, !items.isEmpty else { return metal.ink = nil }
-        func color(_ name: String) -> [Double] {
-            (view.theme.color(.token(name), default: name).converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0]).map(Double.init)
-        }
-        metal.ink = LoomTabInk(icons: LoomTabGroupElements.icons(groupId, in: items).compactMap { layer($0) }, neutral: color(inks.neutral), selected: color(inks.selected))
+        metal.ink = LoomTabInk(icons: LoomTabGroupElements.icons(groupId, in: items).compactMap { layer($0) }, neutral: view.theme.color(.token(inks.neutral), default: inks.neutral),
+                               selected: view.theme.color(.token(inks.selected), default: inks.selected))
     }
 
     private func fade(_ l: LoomPluginLayer, to opacity: Float, transition: LoomSegmentsTransition) {

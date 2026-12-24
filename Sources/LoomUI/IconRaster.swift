@@ -1,46 +1,32 @@
 import LoomCore
 
-public struct LoomIconBitmap {
-    public let image: CGImage
-    public let color: CGColor?
+private struct IconPaintContext: LoomIconPaintTarget {
+    let context: CGContext
 
-    public var isMask: Bool { color != nil }
-    public var bytes: Int { LoomIconImagePlan.bitmapBytes(bytesPerRow: image.bytesPerRow, height: image.height) }
+    func save() { context.saveGState() }
+    func restore() { context.restoreGState() }
+    func draw(_ image: CGImage, in rect: CGRect) { context.draw(image, in: rect) }
+    func clip(_ rect: CGRect, mask: CGImage) { context.clip(to: rect, mask: mask) }
+    func beginLayer() { context.beginTransparencyLayer(auxiliaryInfo: nil) }
+    func sourceIn() { context.setBlendMode(.sourceIn) }
+    func fill(_ rect: CGRect, color: CGColor) {
+        context.setFillColor(color)
+        context.fill(rect)
+    }
+    func endLayer() { context.endTransparencyLayer() }
+}
 
+extension LoomIconBitmap {
     public func colored(tint: CGColor? = nil) -> CGImage? {
-        guard let fill = tint ?? color else { return image }
+        guard tint != nil || color != nil else { return image }
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         return LoomBitmap.draw(width: image.width, height: image.height, space: LoomRasterSpace.sRGB) { ctx in
-            paint(in: ctx, rect: rect, fill: fill)
+            paint(on: IconPaintContext(context: ctx), rect: rect, tint: tint)
         }
     }
 
     public func draw(in ctx: CGContext, rect: CGRect, tint: CGColor? = nil) {
-        guard LoomIconDrawPlan.shouldDraw(rect: rect) else { return }
-        let fill = tint ?? color
-        switch LoomIconDrawPlan.paintMode(isMask: isMask, hasFill: fill != nil) {
-        case .direct:
-            ctx.draw(image, in: rect)
-        case .mask, .tintedLayer:
-            guard let fill else { return }
-            paint(in: ctx, rect: rect, fill: fill)
-        }
-    }
-
-    private func paint(in ctx: CGContext, rect: CGRect, fill: CGColor) {
-        let mode = LoomIconDrawPlan.paintMode(isMask: isMask, hasFill: true)
-        ctx.saveGState()
-        if mode == .mask {
-            ctx.clip(to: rect, mask: image)
-        } else {
-            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-            ctx.draw(image, in: rect)
-            ctx.setBlendMode(.sourceIn)
-        }
-        ctx.setFillColor(fill)
-        ctx.fill(rect)
-        if mode == .tintedLayer { ctx.endTransparencyLayer() }
-        ctx.restoreGState()
+        paint(on: IconPaintContext(context: ctx), rect: rect, tint: tint)
     }
 }
 

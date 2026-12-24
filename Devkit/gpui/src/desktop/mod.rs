@@ -81,11 +81,15 @@ mod shader;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;
+#[cfg(target_os = "windows")]
+mod shortcuts;
 mod silhouette;
 #[cfg(target_os = "linux")]
 mod sound_player;
 #[cfg(target_os = "windows")]
 mod sounds;
+#[cfg(target_os = "windows")]
+mod speech;
 mod stage;
 mod surface;
 #[cfg(target_os = "windows")]

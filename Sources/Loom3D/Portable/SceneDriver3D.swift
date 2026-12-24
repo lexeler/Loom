@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 import LoomGame
 import LoomSIMD
+import protocol LoomUI.LoomModelAssetSource
 
 public final class SceneDriver3D {
     public static let maxScenes = 4
@@ -9,10 +10,20 @@ public final class SceneDriver3D {
 
     let scene = Scene3DModel()
     private let raster = SceneRaster3D()
+    private var asciiConfig: Ascii3DConfig?
+    private var asciiPass: AsciiPass3D?
+    private var fogColor: UInt32 = 0
+    public var glyphMask: SceneGlyph3D? {
+        didSet {
+            asciiPass = nil
+            needsDraw = true
+        }
+    }
     private var sprites: [String: SceneSprite3D] = [:]
     private let tick: ((Double) -> Void)?
     private var primary = true
     private var handlers: Set<String> = []
+    private var animationEventParameters: Int?
     private var handle: (String, [Value]) -> Void = { _, _ in }
     private var gravity = F3(0, -9.81, 0)
     private var budget = LoomTickBudget()
@@ -35,17 +46,22 @@ public final class SceneDriver3D {
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
-    public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], tick: ((Double) -> Void)? = nil) {
+    public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil, tick: ((Double) -> Void)? = nil) {
         self.tick = tick
         scene.trust = trust
         scene.portableMaterials = materials
         scene.limits = SceneLimits.forTrust(trust)
+        if let models {
+            scene.allowsPhysics = trust == .app
+            scene.modelResolver = { ModelLibrary.asset(named: $0, from: models, trust: $1) }
+        }
     }
 
-    public convenience init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:],
-                            handlers: Set<String>, handle: @escaping (String, [Value]) -> Void) {
-        self.init(trust: trust, materials: materials, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
+    public convenience init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil,
+                            handlers: Set<String>, animationEventParameters: Int = 1, handle: @escaping (String, [Value]) -> Void) {
+        self.init(trust: trust, materials: materials, models: models, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
         self.handlers = handlers
+        self.animationEventParameters = handlers.contains("animationEvent") ? animationEventParameters : nil
         self.handle = handle
     }
 
@@ -97,7 +113,12 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || asciiAnimating
+    }
+
+    private var asciiAnimating: Bool {
+        guard glyphMask != nil, let asciiConfig, asciiConfig.animate else { return false }
+        return asciiConfig.animatesWithoutNodes || scene.hasAnimatedAsciiNodes
     }
 
     private var animatingSprites: Bool {
@@ -108,9 +129,9 @@ public final class SceneDriver3D {
     }
 
     public var ticks: Bool { primary && tick != nil }
-    public var pixels: [UInt8] { raster.pixels }
-    public var width: Int { raster.width }
-    public var height: Int { raster.height }
+    public var pixels: [UInt8] { asciiPass?.pixels ?? raster.pixels }
+    public var width: Int { asciiPass?.width ?? raster.width }
+    public var height: Int { asciiPass?.height ?? raster.height }
 
     public func sync(_ element: Element, primary: Bool = true) {
         if self.primary != primary {
@@ -134,6 +155,7 @@ public final class SceneDriver3D {
             size = element.frame.size
             needsDraw = true
         }
+        scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
     }
 
     private func configure(_ value: Value) {
@@ -143,12 +165,15 @@ public final class SceneDriver3D {
         camera = SceneCamera3D(fields?["camera"])
         if camera.follow != followed { looksAt = nil }
         view.background = Scene3DModel.color(fields?["background"], 0)
-        view.fogColor = Scene3DModel.rgb(fields?["fogColor"].map { Scene3DModel.color($0, 0xFFFF_FFFF) } ?? view.background)
+        fogColor = fields?["fogColor"].map { Scene3DModel.color($0, 0xFFFF_FFFF) } ?? view.background
+        view.fogColor = Scene3DModel.rgb(fogColor)
         view.fog = nil
         if let fog = fields?["fog"]?.asList, fog.count == 2 { view.fog = (Scene3DModel.float(fog[0], 10), Scene3DModel.float(fog[1], 40)) }
         view.triangles = scene.limits.triangles
         view.shadows = SceneShadows3D(fields)
         view.linear = fields?["linear"]?.isTruthy ?? false
+        asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
+        if asciiConfig == nil { asciiPass = nil }
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
         budget.configure(fields, trust: scene.trust)
@@ -249,10 +274,12 @@ public final class SceneDriver3D {
         }
         scene.update(dt: Float(step))
         if let physics, physics.staticTweens > 0 { physics.placeStaticTweens() }
-        scene.modelEvents.removeAll(keepingCapacity: true)
         needsUpdate = false
         needsDraw = needsDraw || isLively
-        defer { physicsEvents() }
+        defer {
+            scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
+            physicsEvents()
+        }
         guard primary, ticking, let tick else { return }
         let rate = scene.limits.ticksPerSecond, passed = scene.time - lastTick
         guard rate <= 0 || passed >= 1 / rate * 0.999 else { return }
@@ -295,17 +322,27 @@ public final class SceneDriver3D {
 
     @discardableResult
     public func draw(width: Int, height: Int, sprite: (String) -> SceneSprite3D? = { _ in nil }) -> Bool {
-        guard size.width >= 1, size.height >= 1 else { return false }
+        let allowed = 1...SceneRaster3D.maxSide
+        guard size.width >= 1, size.height >= 1, allowed.contains(width), allowed.contains(height) else { return false }
         let start = DispatchTime.now().uptimeNanoseconds
+        defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
         if needsUpdate { scene.update() }
         needsUpdate = false
-        updateSprites(sprite)
-        if width == raster.width, height == raster.height, !raster.pixels.isEmpty, !needsDraw { return false }
+        if asciiConfig != nil && glyphMask != nil { sprites.removeAll() } else { updateSprites(sprite) }
+        if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
         view.lighting = SceneLighting3D(scene.authoredNodes)
         look(after: unseen)
         unseen = 0
+        if let asciiConfig, let glyphMask {
+            let pass = asciiPass ?? AsciiPass3D()
+            let scale = min(Float(width) / Float(size.width), Float(height) / Float(size.height))
+            guard pass.draw(scene, view, raster, config: asciiConfig, fogColor: fogColor,
+                            width: width, height: height, scale: scale, mask: glyphMask) else { return false }
+            asciiPass = pass
+        } else {
+            guard raster.draw(scene, view, width: width, height: height, sprites: sprites) else { return false }
+        }
         needsDraw = false
-        guard raster.draw(scene, view, width: width, height: height, sprites: sprites) else { return false }
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return true
     }
@@ -344,10 +381,11 @@ public final class SceneDriver3D {
     public func release() {
         sprites.removeAll()
         raster.release()
+        asciiPass = nil
         needsDraw = true
     }
 
-    public var bufferBytes: Int { raster.bytes }
+    public var bufferBytes: Int { raster.bytes + (asciiPass?.bytes ?? 0) }
 
     private static func arguments(_ id: String, _ point: F3) -> [Value] {
         [.string(id), Scene3DModel.rounded(point.x), Scene3DModel.rounded(point.y), Scene3DModel.rounded(point.z)]

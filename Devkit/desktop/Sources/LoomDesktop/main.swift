@@ -108,6 +108,11 @@ do {
         print(try DesktopDocumentTests.jsonString(report))
         exit(0)
     }
+    if let variants = options.previews {
+        let report = try DesktopDocumentTests.previews(options.screen, variantsText: variants, options: options)
+        print(try DesktopDocumentTests.jsonString(report))
+        exit(0)
+    }
     #endif
     #if os(macOS)
     ReducedMotion.install()

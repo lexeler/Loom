@@ -16,11 +16,13 @@ struct LoomPaging {
     static let switchFraction: CGFloat = CGFloat(LoomPagingState.switchFraction)
 
     private var state = LoomPagingState()
+    var selectedAtStart: Int?
 
     var isPaging: Bool { state.isPaging }
 
     mutating func reset() {
         state.reset()
+        selectedAtStart = nil
     }
 
     mutating func handle(_ event: LoomInputEvent, inverted: Bool, canBegin: (CGFloat) -> Bool) -> (consumed: Bool, step: Step) {
@@ -61,7 +63,11 @@ struct LoomPaging {
         LoomPagingState.neighbor(of: selected, offset: Double(offset))
     }
 
-    static func target(selected: Int, offset: CGFloat, width: CGFloat, velocity: CGFloat) -> Int {
-        LoomPagingState.target(selected: selected, offset: Double(offset), width: Double(width), velocity: Double(velocity))
+    mutating func releaseTarget(selected: Int, count: Int, disabled: Bool, offset: CGFloat, width: CGFloat, velocity: CGFloat) -> Int {
+        defer { selectedAtStart = nil }
+        return LoomPagingState.releaseTarget(
+            startedAt: selectedAtStart, selected: selected, count: count, disabled: disabled,
+            offset: Double(offset), width: Double(width), velocity: Double(velocity)
+        )
     }
 }

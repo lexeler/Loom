@@ -39,6 +39,14 @@ final class PreviewSheetLayoutTests: XCTestCase {
         }
         XCTAssertEqual(sheet.label(3).minX, sheet.label(0).minX)
         XCTAssertLessThan(sheet.label(3).maxY, sheet.picture(0).minY)
+
+        let topDownFrames = tiles.indices.flatMap { [sheet.topDownLabel($0), sheet.topDownPicture($0)] }
+        for (index, frame) in topDownFrames.enumerated() {
+            XCTAssertTrue(bounds.contains(frame), "\(index)")
+            for other in topDownFrames[..<index] { XCTAssertFalse(frame.intersects(other), "\(index)") }
+        }
+        XCTAssertLessThan(sheet.topDownLabel(0).maxY, sheet.topDownPicture(0).minY)
+        XCTAssertGreaterThan(sheet.topDownLabel(3).minY, sheet.topDownPicture(0).maxY)
     }
 
     func testThePixelBudgetCountsEarlierTiles() {

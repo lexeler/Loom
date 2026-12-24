@@ -57,4 +57,22 @@ public extension LoomVariableBlurMask {
         }
     }
 }
+
+package extension CGImage {
+    private static let bgraLayout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+    static func bgra(width: Int, height: Int, bytesPerRow: Int, pixels: [UInt8], space: CGColorSpace) -> CGImage? {
+        guard pixels.count >= bytesPerRow * height, let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: bgraLayout), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    func bgraPixels(space: CGColorSpace) -> (bytesPerRow: Int, pixels: [UInt8])? {
+        let row = width * 4
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row, space: space, bitmapInfo: Self.bgraLayout) else { return nil }
+        context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.makeImage()?.dataProvider?.data as Data? else { return nil }
+        return (row, [UInt8](data))
+    }
+}
 #endif

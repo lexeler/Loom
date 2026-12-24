@@ -134,4 +134,13 @@ mod tests {
         assert!(media.texture.is_none());
         assert!(Media::default().texture().is_none());
     }
+
+    #[test]
+    fn a_closed_picture_gives_back_its_texture_at_once() {
+        let _guard = exclusive();
+        let mut media = Media { pixels: Pixmap::from_rgba(1, 1, vec![0, 0, 0, 255]), ..Media::default() };
+        assert!(media.texture().is_some());
+        media.retire(&mut Vec::new());
+        assert!(media.texture.is_none());
+    }
 }

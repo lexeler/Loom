@@ -66,7 +66,7 @@ naga = { version = "31.0.1", features = ["wgsl-in"] }
 crate-type = ["staticlib", "rlib"]
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-windows = { version = "0.62", features = ["Media_Control"] }
+windows = { version = "0.62", features = ["Media_Control", "Media_SpeechSynthesis"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 png = "0.18"

@@ -4,11 +4,13 @@ import XCTest
 final class GPUIWindowSurfaceTests: XCTestCase {
     private final class Window {
         var visible = true
+        var orderedOut = false
         var next = GPUIWindowFrame.presented(changed: true, animates: false)
         var calls = 0
         var starts = 0
         var stops = 0
         var releases = 0
+        var rests = 0
         var tick: (() -> Void)?
         var replaceRoot = false
         var onPresent: (() -> Void)?
@@ -21,6 +23,8 @@ final class GPUIWindowSurfaceTests: XCTestCase {
         static func visibleTarget(for window: Window) -> Window? {
             window.visible ? window : nil
         }
+
+        static func isOrderedOut(_ window: Window) -> Bool { window.orderedOut }
 
         func present(_ target: Window, at time: Double?, ticking: Bool, stop: () -> Void) -> GPUIWindowFrame {
             owner = target
@@ -41,6 +45,11 @@ final class GPUIWindowSurfaceTests: XCTestCase {
                 owner?.stops += 1
                 owner?.tick = nil
             }
+        }
+
+        func rest() {
+            owner?.rests += 1
+            owner = nil
         }
 
         func release() {
@@ -144,6 +153,56 @@ final class GPUIWindowSurfaceTests: XCTestCase {
         XCTAssertFalse(surface.keepsClock)
         XCTAssertEqual(window.releases, 1)
         XCTAssertEqual(surface.submissions, 2)
+    }
+
+    func testAWindowRestsOnlyWhenItStaysOrderedOut() {
+        let window = Window()
+        var pending: [() -> Void] = []
+        let surface = GPUIWindowSurface<Backend>(window: window) { delay, work in
+            XCTAssertGreaterThan(delay, 0)
+            pending.append(work)
+        }
+        func fire() {
+            if !pending.isEmpty { pending.removeFirst()() }
+        }
+        func pass(visible: Bool, orderedOut: Bool) {
+            (window.visible, window.orderedOut) = (visible, orderedOut)
+            window.tick?()
+            surface.present(at: nil)
+        }
+        pass(visible: true, orderedOut: false)
+        pass(visible: false, orderedOut: false)
+        XCTAssertTrue(pending.isEmpty)
+        pass(visible: false, orderedOut: true)
+        pass(visible: false, orderedOut: true)
+        XCTAssertEqual(pending.count, 1)
+        pass(visible: true, orderedOut: false)
+        pass(visible: false, orderedOut: true)
+        XCTAssertEqual(pending.count, 2)
+        fire()
+        XCTAssertEqual(window.rests, 0)
+        window.orderedOut = false
+        fire()
+        XCTAssertEqual(window.rests, 0)
+        pass(visible: false, orderedOut: true)
+        XCTAssertEqual(pending.count, 1)
+        let live = surface.backend
+        fire()
+        XCTAssertEqual(window.rests, 1)
+        XCTAssertTrue(surface.backend === live)
+        XCTAssertFalse(surface.keepsClock)
+        pass(visible: false, orderedOut: true)
+        XCTAssertTrue(pending.isEmpty)
+        let calls = window.calls
+        pass(visible: true, orderedOut: false)
+        XCTAssertEqual(window.calls, calls + 1)
+        XCTAssertTrue(surface.showsFrames)
+        XCTAssertEqual(window.releases, 0)
+        pass(visible: false, orderedOut: true)
+        surface.release()
+        fire()
+        XCTAssertEqual(window.rests, 1)
+        XCTAssertEqual(window.releases, 1)
     }
 
     func testClosingDuringPresentationCannotRestartTheClock() {

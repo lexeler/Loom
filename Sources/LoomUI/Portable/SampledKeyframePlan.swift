@@ -15,31 +15,7 @@ extension LoomSampledKeyframeTrack {
     }
 
     static func copyChannels(_ copies: LoomKeyframeCopies, alongside y: LoomKeyframeTrack) -> (offsets: [Channel], fades: [Channel])? {
-        guard copies.count > 0, y.values.count == copies.spacing.count,
-              copies.spacing.count == copies.counts.count, copies.counts.count == copies.alpha.count else { return nil }
-        var offsets: [Channel] = []
-        var fades: [Channel] = []
-        offsets.reserveCapacity(copies.count - 1)
-        fades.reserveCapacity(copies.count - 1)
-        for index in 1 ..< copies.count {
-            let offset = copies.spacing.indices.map { key -> Double in
-                let count = copies.counts[key].rounded()
-                return count > 1 ? -copies.spacing[key] * min(1, Double(index) / (count - 1)) : 0
-            }
-            let fade = copies.alpha.indices.map { key -> Double in
-                let count = copies.counts[key].rounded()
-                guard count > Double(index) else { return 0 }
-                let weight: Double
-                if let row = Int(exactly: count), copies.weights.indices.contains(row), copies.weights[row].indices.contains(index) {
-                    weight = copies.weights[row][index]
-                } else {
-                    weight = 0
-                }
-                return copies.alpha[key] * weight
-            }
-            offsets.append(Channel(name: "copy", track: LoomKeyframeTrack(offset, alongside: y)))
-            fades.append(Channel(name: "copy", track: LoomKeyframeTrack(fade, alongside: y)))
-        }
-        return (offsets, fades)
+        guard let tracks = copies.tracks(alongside: y) else { return nil }
+        return (tracks.map { Channel(name: "copy", track: $0.offset) }, tracks.map { Channel(name: "copy", track: $0.fade) })
     }
 }

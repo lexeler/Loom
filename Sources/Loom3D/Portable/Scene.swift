@@ -79,17 +79,30 @@ public enum MeshLibrary {
     static var custom: [Value: MeshEntry] = [:]
     static var customOrder: [Value] = []
 
+    static var recentCustom: [(Value, MeshEntry)] = []
+
     public static func custom(_ v: Value) -> MeshEntry? {
-        if let m = custom[v] { return m }
-        guard let data = CustomMesh3D.data(v) else { return nil }
-        let m = MeshEntry(data)
+        if let hit = recentCustom.first(where: { $0.0 == v }) { return hit.1 }
+        let m: MeshEntry
+        if let cached = custom[v] {
+            m = cached
+        } else {
+            guard let data = CustomMesh3D.data(v) else { return nil }
+            m = MeshEntry(data)
+            remember(v, m)
+        }
+        recentCustom.insert((v, m), at: 0)
+        if recentCustom.count > 4 { recentCustom.removeLast() }
+        return m
+    }
+
+    private static func remember(_ v: Value, _ m: MeshEntry) {
         if custom.count >= maxCachedModels, let old = customOrder.first {
             custom[old] = nil
             customOrder.removeFirst()
         }
         custom[v] = m
         customOrder.append(v)
-        return m
     }
 
     public static func voxelSource(_ v: Value) -> Value3DSource? {
@@ -119,6 +132,7 @@ public final class Node3D {
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
+    fileprivate weak var owner: Scene3DModel?
     public internal(set) var kind: Kind = .group
     var terrain: TerrainInstance?
     var parent = -1
@@ -440,10 +454,12 @@ public final class Scene3DModel {
 
     func existing(_ c: Element) -> Node3D? {
         if !panelNodes.isEmpty, c.style.panel3d != .null { return panelNodes[ObjectIdentifier(c)] }
-        return c.renderObject as? Node3D
+        guard let node = c.renderObject as? Node3D, node.owner === self else { return nil }
+        return node
     }
 
     func attach(_ n: Node3D, _ c: Element) {
+        n.owner = self
         if c.style.panel3d != .null { panelNodes[ObjectIdentifier(c)] = n } else { c.renderObject = n }
     }
     public internal(set) var time: Double = 0
@@ -482,10 +498,26 @@ public final class Scene3DModel {
     }
 
     private func resolveModelAsset(_ name: String) -> Model3DAsset? {
-        if let resolver = modelResolver {
-            return resolver(name, trust)
-        }
+        guard (1...200).contains(name.utf8.count) else { return nil }
+        if let resolver = modelResolver { return resolver(name, trust) }
+        guard trust == .app else { return nil }
         return ModelLibrary.asset(named: name, trust: trust)
+    }
+
+    func dispatchModelEvents(parameters: Int?, to handle: (String, [Value]) -> Void) {
+        guard !modelEvents.isEmpty else { return }
+        guard let parameters else {
+            modelEvents.removeAll(keepingCapacity: true)
+            return
+        }
+        let queued = modelEvents
+        modelEvents.removeAll(keepingCapacity: true)
+        for event in queued {
+            var args: [Value] = [.string(event.name)]
+            if parameters >= 2 { args.append(.string(event.id)) }
+            if parameters >= 3 { args.append(.string(event.clip)) }
+            handle("animationEvent", args)
+        }
     }
 
     func refreshPendingModels() -> Bool {

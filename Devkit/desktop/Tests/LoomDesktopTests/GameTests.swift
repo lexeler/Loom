@@ -13,7 +13,7 @@ final class GameTests: XCTestCase {
     import p2d
     pixels heroArt(palette: ["r": "#ff0000", "b": "#0000ff", "g": "#00ff00"], size: [4, 2], data: "rbgg rbgg")
     pixels tiles(palette: ["g": "#00ff00", "y": "#ffff00"], size: [4, 2], data: "ggyy ggyy")
-    spritesheet hero(image: "heroArt", frame: 2, clips: ["idle": ["frames": [0], "fps": 0], "walk": ["frames": [0, 1], "fps": 10], "hop": ["frames": [1], "fps": 10, "loop": false]])
+    spritesheet hero(image: "heroArt", frame: 2, clips: ["idle": ["frames": [0], "fps": 0], "walk": ["frames": [0, 1], "fps": 10], "hop": ["frames": [1], "fps": 10, "loop": false], "turn": ["frames": [0, 1], "fps": 2, "loop": false]])
     tilemap level(tileset: "tiles", tile: 2, legend: ["#": 0, "=": 1], collision: ["#": .solid], data: "#=\n..\n##")
 
     """
@@ -69,10 +69,10 @@ final class GameTests: XCTestCase {
 
     func testASpriteInAListKeepsPlaying() throws {
         func list(_ row: String) -> String { "ScrollView { VStack(align: .leading, spacing: 0) { for i in [0, 1, 2, 3] { HStack(spacing: 0) { \(row) } } } }.frame(width: 160, height: 120)" }
-        func frames(_ count: Int) -> [String] { Array(repeating: ["--wait", "0.02"], count: count).flatMap { $0 } }
-        let sprite = list("Sprite(\"hero\", scale: 12, clip: \"walk\")")
-        XCTAssertEqual(try shot(sprite, frames(2)), try shot(list("Rect().fill(\"#ff0000\").frame(width: 12, height: 24); Rect().fill(\"#0000ff\").frame(width: 12, height: 24)")))
-        XCTAssertEqual(try shot(sprite, frames(8)), try shot(list("Rect().fill(\"#00ff00\").frame(width: 24, height: 24)")))
+        func frames(_ count: Int) -> [String] { Array(repeating: ["--wait", "0.1"], count: count).flatMap { $0 } }
+        let sprite = list("Sprite(\"hero\", scale: 12, clip: \"turn\")")
+        XCTAssertEqual(try shot(sprite, frames(1)), try shot(list("Rect().fill(\"#ff0000\").frame(width: 12, height: 24); Rect().fill(\"#0000ff\").frame(width: 12, height: 24)")))
+        XCTAssertEqual(try shot(sprite, frames(24)), try shot(list("Rect().fill(\"#00ff00\").frame(width: 24, height: 24)")))
     }
 
     func testAMapShowsItsTilesUnderTheCamera() throws {

@@ -8,22 +8,34 @@ use std::hash::{BuildHasherDefault, Hasher};
 #[derive(Default)]
 pub(in crate::v2) struct Fast(u64);
 
+fn mix(h: u64, word: u64) -> u64 {
+    (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
 impl Hasher for Fast {
     fn write(&mut self, bytes: &[u8]) {
-        const K: u64 = 0x517c_c1b7_2722_0a95;
         let mut h = self.0;
-        let (words, tail) = bytes.as_chunks::<8>();
+        let (blocks, rest) = bytes.as_chunks::<32>();
+        if !blocks.is_empty() {
+            let mut lanes = [h; 4];
+            for block in blocks {
+                for (lane, word) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+                    *lane = mix(*lane, u64::from_le_bytes(*word));
+                }
+            }
+            h = lanes.into_iter().fold(h, mix);
+        }
+        let (words, tail) = rest.as_chunks::<8>();
         for word in words {
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(K);
+            h = mix(h, u64::from_le_bytes(*word));
         }
         let mut last = [0; 8];
         last[..tail.len()].copy_from_slice(tail);
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(last) ^ (bytes.len() as u64) << 56).wrapping_mul(K);
-        self.0 = h;
+        self.0 = mix(h, u64::from_le_bytes(last) ^ (bytes.len() as u64) << 56);
     }
 
     fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = mix(self.0, n);
     }
 
     fn finish(&self) -> u64 {
@@ -1158,6 +1170,22 @@ mod tests {
         assert_ne!(digest_key(base), digest_key(diff_tag));
         assert_ne!(digest_key(base), digest_key(diff_len));
         assert_ne!(digest_key(base), digest_key(diff_byte));
+    }
+
+    #[test]
+    fn digest_key_sees_every_byte_of_a_long_key_and_the_order_of_its_words() {
+        let key: Vec<u8> = (0..107).collect();
+        let mut seen = std::collections::HashSet::from([digest_key(&key)]);
+        for i in 0..key.len() {
+            let mut changed = key.clone();
+            changed[i] ^= 0x80;
+            assert!(seen.insert(digest_key(&changed)), "byte {i}");
+        }
+        for i in (8..key.len() - 10).step_by(8) {
+            let mut moved = key.clone();
+            moved[..i + 8].rotate_right(8);
+            assert!(seen.insert(digest_key(&moved)), "word {i}");
+        }
     }
 
     #[test]

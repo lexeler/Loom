@@ -52,9 +52,7 @@ final class LoomSampledKeyframeTrack<Layer: LoomSampledLayer> {
     var writesTransform: Bool { channels.contains { $0.name != "opacity" } }
 
     func frameIndex(at u: Double) -> Int {
-        var index = 0
-        while index < frames.count - 1, u >= frameKeys[index + 1] { index += 1 }
-        return index
+        LoomKeyframes.step(at: u, of: frames.count, in: frameKeys)
     }
 
     func apply(at now: Double, timeline: (LoomKeyframeTimeline, Double)?, force: Bool) {

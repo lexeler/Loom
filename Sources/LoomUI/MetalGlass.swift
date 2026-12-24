@@ -2234,16 +2234,20 @@ extension LoomMetalGlassPipelines {
                       self.controlPass(cb, made, "gc_vibrant_off_frag", canvas: size, params: v.parameters(canvas: size, scale: scale, gamma: gamma), texture: mask, texture1: base, clears: true) else { return nil }
                 return made
             }
+            func clean(onto target: MTLTexture) -> Bool {
+                guard let clean = sheets.clean else { return true }
+                let place = MetalGlassPlacement(x: clean.origin[0] - plan.originPixels[0], y: clean.origin[1] - plan.originPixels[1], clip: nil)
+                return self.over(cb, [(clean.texture, place)], onto: target)
+            }
+            if sheets.replacesBar {
+                guard clean(onto: out) else { return false }
+            }
             if let step = tabs.backdrop(canvas: canvas, scale: scale) {
                 guard let snap = self.snapshot(cb, out, role: "control.snap"),
                       self.bend(snap, step, cb, onto: out, inside: snap, plan: plan, canvas: canvas, scale: scale) else { return false }
             }
             if tabs.optics < 1 {
-                guard let base = self.snapshot(cb, out, role: "control.bar") else { return false }
-                if let clean = sheets.clean {
-                    let place = MetalGlassPlacement(x: clean.origin[0] - plan.originPixels[0], y: clean.origin[1] - plan.originPixels[1], clip: nil)
-                    guard self.over(cb, [(clean.texture, place)], onto: base) else { return false }
-                }
+                guard let base = self.snapshot(cb, out, role: "control.bar"), clean(onto: base) else { return false }
                 let pill = MetalGlassVibrant(matrix: GlassTabInk.highlight(dark: dark), clamp: 0, opacity: 1 - tabs.optics, shape: (rect, Double(min(rect.width, rect.height)) / 2))
                 guard self.highlight(cb, out, pill, over: base, canvas: size, scale: scale, gamma: gamma) else { return false }
             }
@@ -2293,6 +2297,7 @@ struct LoomTabSheets {
     var selected: (mask: MTLTexture, matrix: [Double])?
     var neutral: (mask: MTLTexture, matrix: [Double])?
     var clean: (texture: MTLTexture, origin: [Int])?
+    var replacesBar = false
     var press: (state: MetalGlassPress.State, frame: CGRect, radius: Double)?
 }
 

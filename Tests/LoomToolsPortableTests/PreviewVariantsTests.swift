@@ -51,4 +51,38 @@ final class PreviewVariantsTests: XCTestCase {
         }
         XCTAssertEqual(try candidates([["label": String(repeating: "x", count: 60)]]).first?.label, String(repeating: "x", count: 48) + " · builtin · light")
     }
+
+    func testDecodeVariantsLabelReportsAndReply() throws {
+        let parsed = try LoomPreviewSheet.decodeVariants(#"[{"theme":"light","label":"Day"},{"theme":"dark","label":"Night"}]"#)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertThrowsError(try LoomPreviewSheet.decodeVariants(#"{"not":"array"}"#))
+        XCTAssertThrowsError(try LoomPreviewSheet.decodeVariants("not json"))
+
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("preview-variants-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try Data(#"[{"theme":"both"}]"#.utf8).write(to: temp)
+        XCTAssertEqual(try LoomPreviewSheet.decodeVariants(temp.path).count, 1)
+
+        let expanded = try candidates([["theme": "both", "label": "Card"]])
+        XCTAssertEqual(LoomPreviewSheet.tileLabel(for: expanded[0], size: CGSize(width: 360, height: 640)), "Card · builtin · light · 360×640 @1.0x")
+
+        let rowA: [[String: Any]] = [["id": "title", "kind": "text", "text": "Hello", "frame": ["x": 0.0, "y": 0.0, "w": 100.0, "h": 20.0]]]
+        let rowB: [[String: Any]] = [["id": "title", "kind": "text", "text": "Updated", "frame": ["x": 0.0, "y": 0.0, "w": 100.0, "h": 20.0]]]
+        let reports = LoomPreviewSheet.variantReports(for: [("A", rowA), ("B", rowB)])
+        XCTAssertEqual((reports[0]["changes"] as? [[String: Any]])?.count, 0)
+        XCTAssertGreaterThan((reports[1]["changes"] as? [[String: Any]])?.count ?? 0, 0)
+
+        let layout = try XCTUnwrap(PreviewSheetLayout([PreviewSheetLayout.Pixels(width: 300, height: 200)]))
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("preview-out-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let written = try LoomPreviewSheet.reply(reports: reports, layout: layout, output: out, pngData: png)
+        XCTAssertEqual(written["png"] as? String, out.path)
+        XCTAssertEqual(try Data(contentsOf: out), png)
+
+        let inline = try LoomPreviewSheet.reply(reports: reports, layout: layout, output: nil, pngData: png)
+        let images = try XCTUnwrap(inline["images"] as? [[String: Any]])
+        XCTAssertEqual(images.first?["base64"] as? String, png.base64EncodedString())
+        XCTAssertThrowsError(try LoomPreviewSheet.reply(reports: reports, layout: layout, output: nil, pngData: Data(count: (2 << 20) + 1)))
+    }
 }

@@ -24,12 +24,63 @@ public struct ParticleCollider {
     }
 
     public func project(_ point: SIMD3<Float>, previous: SIMD3<Float>, radius: Float) -> SIMD3<Float> {
-        let shell = radius + rounded
-        let extent = half + shell
+        ParticleObstacle(self, radius: radius).project(point, previous: previous)
+    }
+}
+
+public struct ParticleObstacles {
+    private let reaches: [(lower: SIMD4<Float>, upper: SIMD4<Float>)]
+    private let obstacles: [ParticleObstacle]
+
+    public init(_ colliders: [ParticleCollider], radius: Float) {
+        obstacles = colliders.map { ParticleObstacle($0, radius: radius) }
+        reaches = obstacles.map { (SIMD4($0.lower, 0), SIMD4($0.upper, 0)) }
+    }
+
+    public func project(_ point: SIMD3<Float>, previous: SIMD3<Float>) -> SIMD3<Float> {
+        var result = point
+        let before = SIMD4(previous, 0)
+        for i in reaches.indices {
+            let now = SIMD4(result, 0)
+            let outside = (simd_min(now, before) .> reaches[i].upper) .| (simd_max(now, before) .< reaches[i].lower)
+            if !any(outside) { result = obstacles[i].resolve(result, previous: previous) }
+        }
+        return result
+    }
+}
+
+struct ParticleObstacle {
+    let lower: SIMD3<Float>
+    let upper: SIMD3<Float>
+    private let extent: SIMD3<Float>
+    private let center: SIMD3<Float>
+    private let half: SIMD3<Float>
+    private let rotation: simd_quatf
+    private let inverse: simd_quatf
+    private let shell: Float
+    private let oneWay: Bool
+    private let is3D: Bool
+
+    init(_ collider: ParticleCollider, radius: Float) {
+        center = collider.center
+        half = collider.half
+        rotation = collider.rotation
+        inverse = collider.rotation.conjugate
+        shell = radius + collider.rounded
+        extent = collider.half + shell
         let bound = simd_length(extent)
-        guard !any(simd_min(point, previous) .> center + bound),
-              !any(simd_max(point, previous) .< center - bound) else { return point }
-        let inverse = rotation.conjugate
+        lower = collider.center - bound
+        upper = collider.center + bound
+        oneWay = collider.oneWay
+        is3D = collider.is3D
+    }
+
+    @inline(__always) func project(_ point: SIMD3<Float>, previous: SIMD3<Float>) -> SIMD3<Float> {
+        guard !any(simd_min(point, previous) .> upper), !any(simd_max(point, previous) .< lower) else { return point }
+        return resolve(point, previous: previous)
+    }
+
+    func resolve(_ point: SIMD3<Float>, previous: SIMD3<Float>) -> SIMD3<Float> {
         let local = inverse.act(point - center)
         let old = inverse.act(previous - center)
         if oneWay {

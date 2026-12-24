@@ -62,6 +62,8 @@ Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per n
 
 Model names are 1–200 bytes. Below app trust, a view without a `models` source resolves no models.
 
+On Linux and Windows, supply the same `LoomModelAssetSource` to `SceneDriver3D(trust:models:)` or set `Options.models` in LoomDesktop. The [desktop CLI](../Devkit/desktop/README.md) accepts `--models` with a JSON map of names to payload files. A source resolves names within its own scope. If it has no entry, that model stays absent even if an app registered the same name globally.
+
 ## Payload format (`LoomModelPayload`)
 
 `ModelPreviewPayload` uses the little-endian magic `0x334D4754` (`TGM3`) for both versions; the next 32-bit field is the version.

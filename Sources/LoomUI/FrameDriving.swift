@@ -3,28 +3,11 @@ import LoomCore
 import LoomCoreAnimation
 
 extension LoomView {
-    private static var appearanceCompletions: [() -> Void]?
-    public static var isReplacingAppearance: Bool { appearanceCompletions != nil }
+    public static var isReplacingAppearance: Bool { LoomAppearance.isChanging }
 
-    public static func afterAppearanceChange(_ action: @escaping () -> Void) {
-        if isReplacingAppearance { appearanceCompletions?.append(action) } else { action() }
-    }
+    public static func afterAppearanceChange(_ action: @escaping () -> Void) { LoomAppearance.afterChange(action) }
 
-    public static func replaceAppearance(_ changes: () -> Void) {
-        precondition(Thread.isMainThread)
-        guard !isReplacingAppearance else { return changes() }
-        LoomFrameCommit.frame(bracket: true) {
-            LoomLayerTransaction.begin(animated: false)
-            appearanceCompletions = []
-            changes()
-            while let completions = appearanceCompletions, !completions.isEmpty {
-                appearanceCompletions = []
-                completions.forEach { $0() }
-            }
-            appearanceCompletions = nil
-            LoomLayerTransaction.commit()
-        }
-    }
+    public static func replaceAppearance(_ changes: () -> Void) { LoomAppearance.change(changes) }
 
     public static func beginFrameBatching() { LoomFrameCommit.beginFrames() }
 

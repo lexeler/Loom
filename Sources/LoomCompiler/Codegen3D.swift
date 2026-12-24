@@ -452,7 +452,11 @@ extension Codegen {
                     if case let .record(geometry) = e, let key = geometry.map(\.0).first(where: { !Codegen.meshGeometryKeys.contains($0) }) {
                         throw error("Mesh(geometry:) takes \(Codegen.meshGeometryKeys.sorted().joined(separator: ", ")), not \(key)", loc)
                     }
-                    Self.setField("geometry", e, in: &fields)
+                    if let value = try constant(e, scope), let geometry = LoomMeshGeometry(value) {
+                        Self.setField("geometry", .literal(.string(geometry.packed)), in: &fields)
+                    } else {
+                        Self.setField("geometry", e, in: &fields)
+                    }
                 } else {
                     throw error("Mesh takes a shape, then size:, color:, material: and geometry:", loc)
                 }

@@ -28,15 +28,18 @@ protocol GPUIWindowBackend: AnyObject {
     associatedtype Target
 
     static func visibleTarget(for window: Window) -> Target?
+    static func isOrderedOut(_ window: Window) -> Bool
     init()
     var showsFrames: Bool { get }
     func present(_ target: Target, at time: Double?, ticking: Bool, stop: () -> Void) -> GPUIWindowFrame
     func startClock(_ tick: @escaping () -> Void) -> (() -> Void)?
+    func rest()
     func release()
 }
 
 final class GPUIWindowSurface<Backend: GPUIWindowBackend> {
     private static var quietFrames: Int { 20 }
+    private static var restDelay: TimeInterval { 3 }
     private(set) weak var window: Backend.Window?
     private(set) var backend: Backend?
     private(set) var submissions = 0
@@ -44,18 +47,22 @@ final class GPUIWindowSurface<Backend: GPUIWindowBackend> {
     private var ticked = false
     private var quiet = 0
     private var failed = false
+    private var pendingRest: AnyObject?
+    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
 
     var keepsClock: Bool { stopClock != nil }
     var showsFrames: Bool { backend?.showsFrames == true }
 
-    init(window: Backend.Window) {
+    init(window: Backend.Window, schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }) {
         self.window = window
+        self.schedule = schedule
     }
 
     deinit { release() }
 
     func release() {
         stop()
+        pendingRest = nil
         quiet = 0
         let live = backend
         backend = nil
@@ -68,8 +75,25 @@ final class GPUIWindowSurface<Backend: GPUIWindowBackend> {
         ticked = false
     }
 
+    private func restLater() {
+        let token = NSObject()
+        pendingRest = token
+        schedule(Self.restDelay) { [weak self] in
+            guard let self, self.pendingRest === token else { return }
+            self.pendingRest = nil
+            guard let window = self.window, Backend.isOrderedOut(window) else { return }
+            self.stop()
+            self.backend?.rest()
+        }
+    }
+
     func present(at driven: Double?) {
-        guard !failed, let window, let target = Backend.visibleTarget(for: window) else { return }
+        guard !failed, let window else { return }
+        guard let target = Backend.visibleTarget(for: window) else {
+            if pendingRest == nil, showsFrames, Backend.isOrderedOut(window) { restLater() }
+            return
+        }
+        pendingRest = nil
         if driven == nil, keepsClock, !ticked { return }
         ticked = false
         let live: Backend

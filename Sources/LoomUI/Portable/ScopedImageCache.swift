@@ -1,4 +1,8 @@
 import Foundation
+import LoomCore
+#if !LOOM_PORTABLE
+import LoomCoreAnimationCA
+#endif
 
 public final class LoomImageDisplayScope {
     public let id: Int
@@ -12,132 +16,20 @@ public final class LoomImageDisplayScope {
     }
 }
 
-final class LoomPurgeableImages {
-    struct Slice {
-        let offset: Int
-        let length: Int
-        let width: Int
-        let height: Int
-        let bytesPerRow: Int
-        let colorSpace: CGColorSpace
-        let bitmapInfo: CGBitmapInfo
-        let shouldInterpolate: Bool
-        let intent: CGColorRenderingIntent
-    }
-
-    static let sharedRegionLimit = 256 * 1024
-    private static let sliceAlignment = 64
-
-    let slices: [Slice]
-    let regionSize: Int
-    private let storage: NSPurgeableData
-    private let lock = NSLock()
-    private var discarded = false
-
-    static func canStore(_ image: CGImage) -> Bool {
-        guard let colorSpace = image.colorSpace, colorSpace.model == .rgb, !CGColorSpaceUsesExtendedRange(colorSpace) else {
-            return false
-        }
-        if #available(macOS 11.0, *), CGColorSpaceUsesITUR_2100TF(colorSpace) {
-            return false
-        }
-        return image.bitsPerComponent == 8 && image.bitsPerPixel == 32 && image.decode == nil && !image.isMask && image.width > 0 && image.height > 0 && image.bytesPerRow >= image.width * 4
-    }
-
-    static func pixelData(_ image: CGImage) -> Data? {
-        guard canStore(image), let data = image.dataProvider?.data as Data?, data.count >= image.bytesPerRow * image.height else {
-            return nil
-        }
-        return data
-    }
-
-    convenience init?(copying image: CGImage) {
-        guard let data = LoomPurgeableImages.pixelData(image) else {
-            return nil
-        }
-        self.init(copying: [(image, data)])
-    }
-
-    init?(copying images: [(CGImage, Data)]) {
-        guard !images.isEmpty else {
-            return nil
-        }
-        let storage = NSPurgeableData()
-        var slices: [Slice] = []
-        for (image, data) in images {
-            guard let colorSpace = image.colorSpace else {
-                storage.endContentAccess()
-                return nil
-            }
-            let length = image.bytesPerRow * image.height
-            guard data.count >= length else {
-                storage.endContentAccess()
-                return nil
-            }
-            let offset = storage.length
-            slices.append(Slice(offset: offset, length: length, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow, colorSpace: colorSpace, bitmapInfo: image.bitmapInfo, shouldInterpolate: image.shouldInterpolate, intent: image.renderingIntent))
-            storage.append(data.prefix(length))
-            let padding = (LoomPurgeableImages.sliceAlignment - length % LoomPurgeableImages.sliceAlignment) % LoomPurgeableImages.sliceAlignment
-            if padding > 0 {
-                storage.increaseLength(by: padding)
-            }
-        }
-        self.slices = slices
-        self.regionSize = storage.length
-        self.storage = storage
-        storage.endContentAccess()
-    }
-
-    func makeImage(slice index: Int = 0) -> CGImage? {
-        guard index >= 0, index < slices.count else {
-            return nil
-        }
-        let slice = slices[index]
-        lock.lock()
-        guard !discarded, storage.beginContentAccess() else {
-            discarded = true
-            lock.unlock()
-            return nil
-        }
-        let data = storage.subdata(with: NSRange(location: slice.offset, length: slice.length))
-        storage.endContentAccess()
-        lock.unlock()
-        guard let provider = CGDataProvider(data: data as CFData) else {
-            return nil
-        }
-        return CGImage(width: slice.width, height: slice.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: slice.bytesPerRow, space: slice.colorSpace, bitmapInfo: slice.bitmapInfo, provider: provider, decode: nil, shouldInterpolate: slice.shouldInterpolate, intent: slice.intent)
-    }
-
-    var isPurged: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if !discarded, storage.isContentDiscarded() {
-            discarded = true
-        }
-        return discarded
-    }
-
-    func simulatePurge() {
-        lock.lock()
-        storage.discardContentIfPossible()
-        lock.unlock()
-    }
-}
-
 public final class LoomScopedImageCache {
-    private typealias Book = LoomScopedImageBook<CGImage, LoomPurgeableImages, LoomSampleBuffer?>
+    private typealias Book = LoomScopedImageBook<LoomPixelImage, LoomPurgeableImages, LoomSampleBuffer?>
 
     private struct VolatileCandidate {
         let key: Int
         let generation: Int
-        let lastUsed: CFAbsoluteTime
-        let image: CGImage
+        let lastUsed: TimeInterval
+        let image: LoomPixelImage
     }
 
     private struct PreparedStore {
         let key: Int
         let generation: Int
-        let lastUsed: CFAbsoluteTime
+        let lastUsed: TimeInterval
         let store: LoomPurgeableImages
         let slice: Int
     }
@@ -150,6 +42,7 @@ public final class LoomScopedImageCache {
     }
 
     static let volatileMinimumCost = 8 * 1024
+    public static func wallClock() -> TimeInterval { Date().timeIntervalSinceReferenceDate }
 
     public let countLimit: Int
     public let byteLimit: Int
@@ -157,15 +50,15 @@ public final class LoomScopedImageCache {
     public let idleTimeout: TimeInterval
     public let closedScopeGrace: TimeInterval
     public let volatileAfter: TimeInterval
-    private let clock: () -> CFAbsoluteTime
+    private let clock: () -> TimeInterval
 
     private let lock = NSLock()
     private var book: Book
     private var sweepTimer: DispatchSourceTimer?
-    private var sweepScheduledAt: CFAbsoluteTime?
+    private var sweepScheduledAt: TimeInterval?
     private let sweepQueue = DispatchQueue(label: "loom.scopedImageCache.sweep", qos: .utility)
 
-    public init(countLimit: Int, byteLimit: Int, volatileByteLimit: Int? = nil, idleTimeout: TimeInterval, closedScopeGrace: TimeInterval, volatileAfter: TimeInterval = .infinity, sweepInterval: TimeInterval = 60, clock: @escaping () -> CFAbsoluteTime = CFAbsoluteTimeGetCurrent) {
+    public init(countLimit: Int, byteLimit: Int, volatileByteLimit: Int? = nil, idleTimeout: TimeInterval, closedScopeGrace: TimeInterval, volatileAfter: TimeInterval = .infinity, sweepInterval: TimeInterval = 60, clock: @escaping () -> TimeInterval = LoomScopedImageCache.wallClock) {
         let policy = LoomScopedImagePolicy(countLimit: countLimit, byteLimit: byteLimit, volatileByteLimit: volatileByteLimit, idleTimeout: idleTimeout, closedScopeGrace: closedScopeGrace, volatileAfter: volatileAfter, sweepInterval: sweepInterval)
         book = Book(policy: policy)
         self.countLimit = countLimit
@@ -182,7 +75,7 @@ public final class LoomScopedImageCache {
         sweepTimer?.cancel()
     }
 
-    public func setImage(_ image: CGImage, sampleBuffer: LoomSampleBuffer?, forKey key: Int) {
+    public func setImage(_ image: LoomPixelImage, sampleBuffer: LoomSampleBuffer?, forKey key: Int) {
         let cost = image.bytesPerRow * image.height
         lock.lock()
         var released = book.insert(image, extra: sampleBuffer, cost: cost, for: key, now: clock())
@@ -192,7 +85,7 @@ public final class LoomScopedImageCache {
         released.removeAll()
     }
 
-    public func image(forKey key: Int) -> (CGImage, LoomSampleBuffer?)? {
+    public func image(forKey key: Int) -> (LoomPixelImage, LoomSampleBuffer?)? {
         lock.lock()
         guard let entry = book.entries[key] else {
             lock.unlock()
@@ -244,7 +137,7 @@ public final class LoomScopedImageCache {
         var bytes = 0
         lock.lock()
         var unused: [Int] = []
-        for key in book.entries.keys where isSolelyOwned(key) {
+        for key in Array(book.entries.keys) where isSolelyOwned(key) {
             guard let entry = book.entries[key], let image = entry.image else {
                 continue
             }
@@ -324,16 +217,19 @@ public final class LoomScopedImageCache {
     }
 
     func sweep() {
+        #if LOOM_PORTABLE
+        LoomScopedImageCache.closeLostScopes()
+        #endif
         let now = clock()
         var candidates: [VolatileCandidate] = []
 
         lock.lock()
-        if let scheduled = sweepScheduledAt, scheduled <= CFAbsoluteTimeGetCurrent() {
+        if let scheduled = sweepScheduledAt, scheduled <= LoomScopedImageCache.wallClock() {
             sweepScheduledAt = nil
         }
         var released = book.removeExpired(now: now, isPurged: \.isPurged)
         if volatileAfter.isFinite {
-            for key in book.entries.keys where isSolelyOwned(key) {
+            for key in Array(book.entries.keys) where isSolelyOwned(key) {
                 guard let entry = book.entries[key], let image = entry.image, book.policy.isIdleEnoughToPark(lastUsed: entry.lastUsed, now: now), parksWhenIdle(entry) else {
                     continue
                 }
@@ -383,7 +279,7 @@ public final class LoomScopedImageCache {
         }
         small.removeAll()
 
-        var dropped: [CGImage] = []
+        var dropped: [LoomPixelImage] = []
         lock.lock()
         for item in rejected {
             book.rejectParking(item.key, generation: item.generation)
@@ -403,9 +299,14 @@ public final class LoomScopedImageCache {
     }
 
     private func isSolelyOwned(_ key: Int) -> Bool {
+        #if LOOM_PORTABLE
+        return book.isUnique(key)
+        #else
         return LoomScopedImageCache.imageRetainCount(book.entries, key) <= LoomScopedImageCache.soleOwnerRetainCount + book.shares(key) - 1
+        #endif
     }
 
+    #if !LOOM_PORTABLE
     @inline(never)
     private static func imageRetainCount(_ entries: [Int: Book.Entry], _ key: Int) -> Int {
         guard let image = entries[key]?.image else {
@@ -428,14 +329,15 @@ public final class LoomScopedImageCache {
         _ = book.insert(image, extra: nil, cost: 0, for: 0, now: 0)
         return book
     }
+    #endif
 
-    private func contains(_ image: CGImage) -> Bool {
+    private func contains(_ image: LoomPixelImage) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return book.contains(image)
     }
 
-    private func attach(_ image: CGImage, to scope: Int) {
+    private func attach(_ image: LoomPixelImage, to scope: Int) {
         lock.lock()
         book.attach(image, to: scope, now: clock())
         lock.unlock()
@@ -466,22 +368,22 @@ public final class LoomScopedImageCache {
             return
         }
         let delay = book.policy.sweepDelay(candidateDelay)
-        let targetWall = CFAbsoluteTimeGetCurrent() + delay
+        let targetWall = LoomScopedImageCache.wallClock() + delay
         if book.policy.keepsTimer(scheduledAt: sweepTimer == nil ? nil : sweepScheduledAt, target: targetWall) {
             return
         }
         armSweepTimer(delay: delay, targetWall: targetWall)
     }
 
-    private func rescheduleSweepTimer(now: CFAbsoluteTime) {
+    private func rescheduleSweepTimer(now: TimeInterval) {
         guard let delay = book.nextSweepDelay(now: now, isPurged: \.isPurged, canPark: parksWhenIdle) else {
             stopSweepTimer()
             return
         }
-        armSweepTimer(delay: delay, targetWall: CFAbsoluteTimeGetCurrent() + delay)
+        armSweepTimer(delay: delay, targetWall: LoomScopedImageCache.wallClock() + delay)
     }
 
-    private func armSweepTimer(delay: TimeInterval, targetWall: CFAbsoluteTime) {
+    private func armSweepTimer(delay: TimeInterval, targetWall: TimeInterval) {
         let timer: DispatchSourceTimer
         if let existing = sweepTimer {
             timer = existing
@@ -509,7 +411,6 @@ extension LoomScopedImageCache {
     private static let registryLock = NSLock()
     private static var registry: [WeakCache] = []
     private static var nextScopeId: Int = 0
-    private static var scopeKey: UInt8 = 0
 
     private static func register(_ cache: LoomScopedImageCache) {
         registryLock.lock()
@@ -529,7 +430,7 @@ extension LoomScopedImageCache {
         return liveCaches.reduce(0) { $0 + $1.removeUnused() }
     }
 
-    public static func noteDisplayed(_ image: CGImage, in host: LoomHost) {
+    public static func noteDisplayed(_ image: LoomPixelImage, in host: LoomHost) {
         let holders = liveCaches.filter { $0.contains(image) }
         guard !holders.isEmpty, let scope = displayScope(for: host) else {
             return
@@ -539,19 +440,11 @@ extension LoomScopedImageCache {
         }
     }
 
-    static func displayScope(for host: LoomHost) -> LoomImageDisplayScope? {
-        guard let anchor = host.displayScopeAnchor else {
-            return nil
-        }
-        if let scope = objc_getAssociatedObject(anchor, &scopeKey) as? LoomImageDisplayScope {
-            return scope
-        }
+    static func makeScope() -> LoomImageDisplayScope {
         registryLock.lock()
+        defer { registryLock.unlock() }
         nextScopeId += 1
-        let scope = LoomImageDisplayScope(id: nextScopeId)
-        registryLock.unlock()
-        objc_setAssociatedObject(anchor, &scopeKey, scope, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return scope
+        return LoomImageDisplayScope(id: nextScopeId)
     }
 
     fileprivate static func scopeClosed(_ scope: Int) {

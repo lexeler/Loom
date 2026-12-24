@@ -296,13 +296,11 @@ public final class LoomNavigationStage: LoomStageView {
         }
     }
 
-    public static let directionDidChange = Notification.Name("LoomNavigationStageDirectionDidChange")
+    public static var directionDidChange: Notification.Name { LoomInterfaceDirection.didChange }
 
-    public static var rightToLeft = false {
-        didSet {
-            guard rightToLeft != oldValue else { return }
-            NotificationCenter.default.post(name: directionDidChange, object: nil)
-        }
+    public static var rightToLeft: Bool {
+        get { LoomInterfaceDirection.isRightToLeft }
+        set { LoomInterfaceDirection.isRightToLeft = newValue }
     }
 
     public static func pageX(_ x: CGFloat, width: CGFloat, in containerWidth: CGFloat) -> CGFloat {

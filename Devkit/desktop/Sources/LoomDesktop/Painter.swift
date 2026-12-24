@@ -1137,7 +1137,9 @@ final class Painter {
         let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
-        case .text: text(e, look, c, inner, visible)
+        case .text:
+            guard let letters = shown?.letters else { return text(e, look, c, inner, visible) }
+            draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
         case .image:
             let imageRadii = s.clip || (LoomImagePlacement(s.contentMode) ?? .fit).clips ? radii : Radii()
             asking(for: e.frame.size, look.padding) { picture(e, look, c, inner, imageRadii, blur: shown?.blur ?? look.blur) }
@@ -1336,13 +1338,17 @@ final class Painter {
     }
 
     private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double) {
-        let next = face(e, e.style.image), (c, rect, radii) = symbolPlace(e, next.name, c, rect, radii)
-        guard let shown = look.changes else { return image(e, next, c, rect, radii, blur: blur) }
+        func paint(_ face: ShownContent.Face, on canvas: Canvas) {
+            let (placed, target, corners) = symbolPlace(e, face.name, canvas, rect, radii)
+            image(e, face, placed, target, corners, blur: blur)
+        }
+        let next = face(e, e.style.image)
+        guard let shown = look.changes else { return paint(next, on: c) }
         if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
-        guard let swap = shown.fade else { return image(e, shown.face ?? next, c, rect, radii, blur: blur) }
-        for (old, pose) in swap.leaving(at: time) { image(e, old, c.moved(0, 0, opacity: pose.opacity), rect, radii, blur: blur) }
+        guard let swap = shown.fade else { return paint(shown.face ?? next, on: c) }
+        for (old, pose) in swap.leaving(at: time) { paint(old, on: c.moved(0, 0, opacity: pose.opacity)) }
         let entering = swap.entering(at: time).opacity
-        if entering > 0 { image(e, shown.face ?? next, c.moved(0, 0, opacity: entering), rect, radii, blur: blur) }
+        if entering > 0 { paint(shown.face ?? next, on: c.moved(0, 0, opacity: entering)) }
         contentSteps += 1
         again(1.0 / 60)
     }

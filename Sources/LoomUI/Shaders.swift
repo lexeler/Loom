@@ -1729,5 +1729,5 @@ final class LoomShaderTicker: NSObject {
 }
 
 extension LoomView {
-    package var shaderLibraryKey: Int? { renderer.trust == .app ? renderer.shaderLibrary : nil }
+    package var shaderLibraryKey: Int? { renderer.shaderLibrary }
 }

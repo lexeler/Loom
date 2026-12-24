@@ -268,6 +268,44 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(painted(at: 1.5), ["a 1.0"])
     }
 
+    func testCrossfadingSymbolsKeepTheirOwnSize() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (name, width, height) in [("wide", 24, 12), ("tall", 12, 24)] {
+            let svg = "<svg width=\"\(width)\" height=\"\(height)\" viewBox=\"0 0 \(width) \(height)\"><path d=\"M0 0H\(width)V\(height)H0Z\" fill=\"#00aa44\"/></svg>"
+            try Data(svg.utf8).write(to: folder.appendingPathComponent("\(name).svg"))
+        }
+        let page = folder.appendingPathComponent("page.loom")
+        let source = """
+        state tall = false
+        ZStack { Image(tall ? "tall" : "wide").symbol(size: 12).frame(width: 40, height: 40).crossfade(0.3) }
+        """
+        try Data(source.utf8).write(to: page)
+        let screen = try Screen(Options([page.path, "--icons", folder.path, "--size", "60,60"]))
+        struct Layer: Equatable {
+            let name: String
+            let size: CGSize
+            let opacity: Double
+        }
+        func painted(at time: Double) -> [Layer] {
+            var layers: [Layer] = []
+            screen.draw { name, canvas, rect in
+                layers.append(Layer(name: name, size: rect.size, opacity: (canvas.alpha * 100).rounded() / 100))
+                return true
+            }
+            screen.frame(screen.initialSize, scale: 1, time: time)
+            return layers
+        }
+        let wide = CGSize(width: 12, height: 6), tall = CGSize(width: 6, height: 12)
+        let initial = [Layer(name: "wide", size: wide, opacity: 1)]
+        XCTAssertEqual(painted(at: 0), initial)
+        screen.show(["tall": true])
+        XCTAssertEqual(painted(at: 1), initial)
+        XCTAssertEqual(painted(at: 1.15), [Layer(name: "wide", size: wide, opacity: 0.5), Layer(name: "tall", size: tall, opacity: 0.5)])
+        XCTAssertEqual(painted(at: 1.4), [Layer(name: "tall", size: tall, opacity: 1)])
+    }
+
     func testLayoutAndAccessibilityUseTheNewTextAtOnce() throws {
         let size = CGSize(width: 200, height: 100)
         let screen = try Screen(document: LoomCompiler.compile("state text = \"one\"\nVStack { Text(text).contentTransition(\"push\").frame(width: 200, height: 100) }"), title: "", size: size, state: [:])

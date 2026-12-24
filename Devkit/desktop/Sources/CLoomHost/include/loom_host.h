@@ -202,6 +202,7 @@ static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height,
 }
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id);
+uint64_t loom_image_session(void);
 uint32_t loom_image_state(uint32_t id);
 uint32_t loom_image_width(uint32_t id);
 uint32_t loom_image_height(uint32_t id);
@@ -390,6 +391,11 @@ static inline bool loom_copy_picture(uint8_t *_Nonnull data, size_t length) {
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
+bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
+                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
+void loom_shortcuts_stop(uint32_t id);
+uint32_t loom_shortcuts_scan_code(uint32_t key);
+bool loom_shortcuts_key_down(uint32_t key);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
 void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
 void loom_displays_observe(void (*_Nonnull changed)(void));
@@ -433,6 +439,17 @@ bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
 void loom_sound_beep(void);
+typedef struct { const int16_t *_Nonnull data; size_t length; } LoomSpeechSamples;
+void loom_speech_engines(void (*_Nonnull attribute)(const char *_Nonnull engine, const char *_Nonnull name, const char *_Nonnull value));
+void loom_speech_locale(uint32_t language, void (*_Nonnull found)(const char *_Nonnull name));
+bool loom_speech_open(uint32_t id, const char *_Nonnull engine, uint32_t rate,
+                      void (*_Nonnull event)(uint32_t id, int32_t kind, int32_t status, const char *_Nonnull words));
+void loom_speech_write(uint32_t id, LoomSpeechSamples samples);
+void loom_speech_finish(uint32_t id);
+void loom_speech_close(uint32_t id);
+static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data, size_t length) {
+    if (length > 0) { loom_speech_write(id, (LoomSpeechSamples){data, length}); }
+}
 bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);

@@ -138,4 +138,10 @@ public struct LoomPagingState {
         }
         return abs(offset) > width * switchFraction ? neighbor : selected
     }
+
+    public static func releaseTarget(startedAt: Int?, selected: Int, count: Int, disabled: Bool, offset: Double, width: Double, velocity: Double) -> Int {
+        guard !disabled, startedAt == selected, selected >= 0, selected < count, width > 0 else { return selected }
+        let destination = target(selected: selected, offset: offset, width: width, velocity: velocity)
+        return (0..<count).contains(destination) ? destination : selected
+    }
 }

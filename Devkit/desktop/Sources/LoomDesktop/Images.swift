@@ -52,6 +52,8 @@ final class Images {
     let samples = SampledImages()
     let bitmapScale = 2.0
     var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
+    var close: (UInt32) -> Void = loom_image_close
+    private let session = loom_image_session()
 
     init(icons: URL?, media: URL?) throws {
         let isSet = icons?.pathExtension.lowercased() == "lvt"
@@ -76,6 +78,7 @@ final class Images {
     deinit {
         if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }
         for item in registeredImages.values { loom_image_close_lottie(item.image) }
+        if session == loom_image_session() { handles.values.forEach(close) }
     }
 
     private func closeRegisteredImage(_ id: String) {

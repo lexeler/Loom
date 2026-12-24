@@ -363,6 +363,11 @@ extension Codegen {
             return true
         }
         guard let (expression, loc) = modules.constants[key] else { return false }
+        if let value = foldedLiteral(expression) {
+            moduleValues[key] = value
+            code.append(.push(value))
+            return true
+        }
         guard constantStack.count < 64, constantStack.insert(key).inserted else { throw error("module constant cycle at \(name)", loc) }
         defer { constantStack.remove(key) }
         emittedModuleConstant = true

@@ -611,7 +611,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         images.size(picture.name) == picture.size && (picture.size != nil || !images.loading(picture.name))
     }
 
-    private func build(_ e: Element, drawing: Bool, ink: Ink?) -> Content {
+    func content(_ e: Element, showing text: String, ink: Ink?) -> Content { build(e, drawing: true, ink: ink, showing: text) }
+
+    private func build(_ e: Element, drawing: Bool, ink: Ink?, showing shownText: String? = nil) -> Content {
         let s = e.style
         var spec = e.effectiveFont
         if !s.counter.isEmpty, spec.monospaced != true { spec.digits = true }
@@ -621,16 +623,16 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         if s.strikethrough { flags |= 4 }
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
-        let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
-        let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
+        let parsed = shownText != nil || s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
             var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown, for: e)
             rich.lineHeight = lineHeight
             rich.base = face
             return rich
         }
-        let secret = !s.secretText.isEmpty
-        let text = secret ? self.secret(s) : parsed?.string ?? s.rawText
+        let secret = shownText == nil && !s.secretText.isEmpty
+        let text = shownText ?? (secret ? self.secret(s) : parsed?.string ?? s.rawText)
         let span = Span(text: text.isEmpty ? "\u{200b}" : text, face: face, flags: flags, kern: Double(s.kerning), legacyStrike: s.legacyStrike)
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight, secret: secret)
     }

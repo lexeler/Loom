@@ -2819,7 +2819,51 @@ struct Codegen {
         return try constant(e, scope, &code)
     }
 
+    private func literalData(_ e: ExprAST, budget: inout Int) -> Value? {
+        budget -= 1
+        guard budget >= 0 else { return nil }
+        switch e {
+        case let .literal(value): return value
+        case let .unary(.neg, .literal(.int(n))) where n != Int.min: return .int(-n)
+        case let .unary(.neg, .literal(.double(d))): return .double(-d)
+        case let .list(items):
+            guard items.count <= VM.collectionLimit else { return nil }
+            var values: [Value] = []
+            values.reserveCapacity(items.count)
+            for item in items {
+                guard let value = literalData(item, budget: &budget) else { return nil }
+                values.append(value)
+            }
+            return .list(values)
+        case let .record(fields):
+            guard fields.count <= Self.literalChunk * 2, Set(fields.map(\.0)).count == fields.count else { return nil }
+            var code: [Instr] = []
+            for (_, field) in fields {
+                guard let value = literalData(field, budget: &budget) else { return nil }
+                code.append(.push(value))
+            }
+            code.append(.makeRecord(fields.map(\.0)))
+            var work = 0
+            let value = VM.eval(Expr(code: code), slots: [], locals: [], env: nil, program: exprs, work: &work)
+            return value.isNull ? nil : value
+        default: return nil
+        }
+    }
+
+    func foldedLiteral(_ e: ExprAST) -> Value? {
+        switch e {
+        case .list, .record:
+            var budget = VM.collectionLimit * 4
+            return literalData(e, budget: &budget)
+        default: return nil
+        }
+    }
+
     private mutating func constant(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws -> Value? {
+        if let value = foldedLiteral(e) {
+            foldExceeded = false
+            return value
+        }
         switch e {
         case let .literal(value):
             foldExceeded = false

@@ -8,6 +8,7 @@ pub const SHORT_PAGE_HEIGHT: u32 = 256;
 pub const GUTTER: u32 = 2;
 pub const PREPARED_IDLE_SWEEPS: u32 = 1;
 pub const PREPARED_COPY_CAP: usize = 32;
+pub const CLOSED_PICTURES_BUDGET: usize = 16 * 1024 * 1024;
 pub(crate) const MIN_LAYER_BUDGET: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_LAYER_BUDGET: usize = 256 * 1024 * 1024;
 pub(crate) const MIN_POOL_BUDGET: usize = 48 * 1024 * 1024;

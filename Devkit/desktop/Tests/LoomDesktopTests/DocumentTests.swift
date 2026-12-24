@@ -837,5 +837,131 @@ final class DocumentTests: XCTestCase {
         let summary = profile.summary(top: 5, unavailableReason: "n/a", countUnit: "elements")
         XCTAssertTrue(summary.contains(" elements ("), summary)
     }
+
+    func testPreviewsOptionRules() throws {
+        let screen = folder.appendingPathComponent("sample.loom").path
+        let out = folder.appendingPathComponent("sheet.png").path
+        let contracts = folder.appendingPathComponent("contracts.json").path
+        let prelude = folder.appendingPathComponent("prelude.loom").path
+
+        let screenMode = try Options([screen, "--previews", #"[{"theme":"both"}]"#, "--out", out, "--prelude", prelude])
+        XCTAssertEqual(screenMode.screen?.path, screen)
+        XCTAssertEqual(screenMode.previews, #"[{"theme":"both"}]"#)
+        XCTAssertEqual(screenMode.out?.path, out)
+        XCTAssertEqual(screenMode.prelude?.path, prelude)
+        XCTAssertFalse(screenMode.followsSystem)
+
+        let contractMode = try Options(["--previews", #"[{"theme":"light"}]"#, "--component", "Badge", "--contracts", contracts, "--out", out])
+        XCTAssertNil(contractMode.screen)
+        XCTAssertEqual(contractMode.component, "Badge")
+        XCTAssertEqual(contractMode.contracts?.path, contracts)
+
+        XCTAssertThrowsError(try Options(["--previews", #"[{"theme":"light"}]"#]))
+        XCTAssertThrowsError(try Options([screen, "--previews", #"[{"theme":"light"}]"#, "--shot", out]))
+        XCTAssertThrowsError(try Options([screen, "--previews", #"[{"theme":"light"}]"#, "--component", "Badge", "--contracts", contracts]))
+        XCTAssertThrowsError(try Options(["--previews", #"[{"theme":"light"}]"#, "--component", "Badge"]))
+        XCTAssertThrowsError(try Options(["--previews", #"[{"theme":"light"}]"#, "--contracts", contracts]))
+        XCTAssertThrowsError(try Options([screen, "--out", out]))
+        XCTAssertThrowsError(try Options([screen, "--contracts", contracts]))
+    }
+
+    private func pngDimensions(_ data: Data) -> (width: Int, height: Int)? {
+        guard data.count >= 24, data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) else { return nil }
+        func u32(_ offset: Int) -> Int {
+            (Int(data[offset]) << 24) | (Int(data[offset + 1]) << 16) | (Int(data[offset + 2]) << 8) | Int(data[offset + 3])
+        }
+        return (u32(16), u32(20))
+    }
+
+    func testPreviewsRendersContactSheetVariantsEditsAndComponentContract() throws {
+        try write("card.loom", """
+        VStack(spacing: 8) {
+            Text("Primary Title").id("title")
+            Text("Subtitle body").id("subtitle")
+        }.padding(12)
+        """)
+        let screen = folder.appendingPathComponent("card.loom")
+        let out = folder.appendingPathComponent("sheet.png")
+        let variants = #"[{"label":"Base","theme":"both","width":300,"height":180},{"label":"Edited","theme":"light","width":300,"height":180,"edits":[{"old":"Primary Title","new":"Updated Title"}]}]"#
+
+        let options = try Options([screen.path, "--previews", variants, "--out", out.path])
+        let report = try DesktopDocumentTests.previews(screen, variantsText: variants, options: options)
+        XCTAssertEqual(report["png"] as? String, out.path)
+        let width = try XCTUnwrap(report["width"] as? Int)
+        let height = try XCTUnwrap(report["height"] as? Int)
+        let png = try Data(contentsOf: out)
+        let dims = try XCTUnwrap(pngDimensions(png))
+        XCTAssertEqual(dims.width, width)
+        XCTAssertEqual(dims.height, height)
+
+        let entries = try XCTUnwrap(report["variants"] as? [[String: Any]])
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual((entries[0]["changes"] as? [[String: Any]])?.count, 0)
+        XCTAssertFalse((entries[2]["changes"] as? [[String: Any]] ?? []).isEmpty)
+
+        let inlineOptions = try Options([screen.path, "--previews", #"[{"theme":"light","width":240,"height":140}]"#])
+        let inline = try DesktopDocumentTests.previews(screen, variantsText: #"[{"theme":"light","width":240,"height":140}]"#, options: inlineOptions)
+        let images = try XCTUnwrap(inline["images"] as? [[String: Any]])
+        let decoded = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(images.first?["base64"] as? String)))
+        XCTAssertNotNil(pngDimensions(decoded))
+
+        try write("prelude.loom", """
+        component Badge(label = "New") {
+            Text(label).padding(6).id("badge-label")
+        }
+        """)
+        try write("contracts.json", """
+        {
+          "Badge": {
+            "name": "Badge",
+            "family": "test",
+            "version": 1,
+            "summary": "A badge label",
+            "parameters": ["label"],
+            "ids": ["badge-label"],
+            "sample": "label: \\"Live\\""
+          }
+        }
+        """)
+        let prelude = folder.appendingPathComponent("prelude.loom")
+        let contracts = folder.appendingPathComponent("contracts.json")
+        let contractOut = folder.appendingPathComponent("contract-sheet.png")
+        let contractOptions = try Options([
+            "--previews", #"[{"theme":"both","width":260,"height":120}]"#,
+            "--component", "Badge",
+            "--contracts", contracts.path,
+            "--prelude", prelude.path,
+            "--out", contractOut.path,
+        ])
+        let contractReport = try DesktopDocumentTests.previews(nil, variantsText: #"[{"theme":"both","width":260,"height":120}]"#, options: contractOptions)
+        XCTAssertEqual((contractReport["variants"] as? [[String: Any]])?.count, 2)
+        XCTAssertNotNil(pngDimensions(try Data(contentsOf: contractOut)))
+    }
+
+    func testPreviewsEnforcesPixelBudgetAndSupportsRecipes() throws {
+        try write("tiny.loom", #"Text("Budget")"#)
+        let tiny = folder.appendingPathComponent("tiny.loom")
+        let hugeVariants = #"[{"width":2000,"height":2000,"scale":3}]"#
+        let hugeOptions = try Options([tiny.path, "--previews", hugeVariants])
+        XCTAssertThrowsError(try DesktopDocumentTests.previews(tiny, variantsText: hugeVariants, options: hugeOptions))
+
+        let recipes = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
+        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+        let chat = recipes.appendingPathComponent("chat.recipe.loom")
+        let out = folder.appendingPathComponent("chat-sheet.png")
+        let variants = #"[{"label":"Default","scenario":"default","theme":"light","width":340,"height":420},{"label":"Reply","scenario":"reply","theme":"dark","width":340,"height":420}]"#
+        let options = try Options([chat.path, "--previews", variants, "--out", out.path])
+        let report = try DesktopDocumentTests.previews(chat, variantsText: variants, options: options)
+        XCTAssertEqual((report["variants"] as? [[String: Any]])?.count, 2)
+        let dims = try XCTUnwrap(pngDimensions(try Data(contentsOf: out)))
+        XCTAssertEqual(dims.width, report["width"] as? Int)
+        XCTAssertEqual(dims.height, report["height"] as? Int)
+    }
 }
 #endif

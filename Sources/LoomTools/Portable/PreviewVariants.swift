@@ -1,17 +1,45 @@
 import Foundation
+@_spi(LoomTools) import LoomUI
 
-struct LoomPreviewSheet {
-    typealias Row = [String: Any]
-    struct Candidate {
-        let source: String
-        let skin: String
-        let scenario: LoomScenario
-        let label: String
-        let scale: CGFloat
+public struct LoomPreviewSheet {
+    public typealias Row = [String: Any]
+    public struct Candidate {
+        public let source: String
+        public let skin: String
+        public let scenario: LoomScenario
+        public let label: String
+        public let scale: CGFloat
+
+        public init(source: String, skin: String, scenario: LoomScenario, label: String, scale: CGFloat) {
+            self.source = source
+            self.skin = skin
+            self.scenario = scenario
+            self.label = label
+            self.scale = scale
+        }
     }
 
-    static func candidates(_ variants: [Row], source: String, scenarios: LoomScenarioFile?, skins: [String],
-                           edit: ([Row], String) throws -> String) throws -> [Candidate] {
+    public static func decodeVariants(_ text: String) throws -> [Row] {
+        let data: Data
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") {
+            data = Data(text.utf8)
+        } else {
+            let url = URL(fileURLWithPath: text)
+            if FileManager.default.fileExists(atPath: url.path) {
+                data = try Data(contentsOf: url)
+            } else {
+                data = Data(text.utf8)
+            }
+        }
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [Row] else {
+            throw LoomToolError("Expected a JSON array of preview variants")
+        }
+        return rows
+    }
+
+    public static func candidates(_ variants: [Row], source: String, scenarios: LoomScenarioFile?, skins: [String],
+                                  edit: ([Row], String) throws -> String) throws -> [Candidate] {
         guard !variants.isEmpty, variants.count <= 12 else { throw LoomToolError("Expected 1 to 12 variants") }
         var result = [Candidate]()
         for item in variants {
@@ -41,6 +69,29 @@ struct LoomPreviewSheet {
                     result.append(Candidate(source: text, skin: skin, scenario: scenario, label: label, scale: scale))
                 }
             }
+        }
+        return result
+    }
+
+    public static func tileLabel(for candidate: Candidate, size: CGSize) -> String {
+        candidate.label + " · \(Int(size.width))×\(Int(size.height)) @\(candidate.scale)x"
+    }
+
+    public static func variantReports(for tiles: [(label: String, rows: [Row])]) -> [Row] {
+        guard let first = tiles.first else { return [] }
+        return tiles.enumerated().map { index, tile in
+            ["label": tile.label, "changes": index == 0 ? [] : LoomElementDiff.compare(first.rows, tile.rows, limit: 25)]
+        }
+    }
+
+    public static func reply(reports: [Row], layout: PreviewSheetLayout, output: URL?, pngData: Data) throws -> Row {
+        var result: Row = ["variants": reports, "width": layout.width, "height": layout.height]
+        if let output {
+            try pngData.write(to: output, options: .atomic)
+            result["png"] = output.path
+        } else {
+            guard pngData.count <= 2 << 20 else { throw LoomToolError("Reduce the preview size or number of variants") }
+            result["images"] = [["base64": pngData.base64EncodedString()]]
         }
         return result
     }
