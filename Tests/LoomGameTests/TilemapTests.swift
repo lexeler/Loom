@@ -549,8 +549,11 @@ final class TilemapTests: XCTestCase {
         XCTAssertEqual(map.layers[2].gid(0, 0), 3 | LoomTilemap.flipHorizontal)
 
         XCTAssertEqual(map.objects.count, 3)
-        XCTAssertEqual(map.objects[0], LoomMapObject(id: 1, name: "spawn", type: "player", x: 24, y: 40, properties: ["facing": "left", "lives": "3", "boss": "false"]))
-        XCTAssertEqual(map.objects[1], LoomMapObject(id: 2, name: "coin", type: "pickup", x: 32, y: 32, width: 16, height: 16))
+        var spawn = LoomMapObject(id: 1, name: "spawn", type: "player", x: 24, y: 40, properties: ["facing": "left", "lives": "3", "boss": "false"])
+        var coin = LoomMapObject(id: 2, name: "coin", type: "pickup", x: 32, y: 32, width: 16, height: 16)
+        (spawn.shape, coin.shape) = (.point, .tile)
+        XCTAssertEqual(map.objects[0], spawn)
+        XCTAssertEqual(map.objects[1], coin)
         XCTAssertEqual(map.objects[2].width, 20)
 
         XCTAssertEqual(map.collision(0, 0), .slopeLeft)

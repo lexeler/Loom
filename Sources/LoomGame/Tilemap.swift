@@ -22,10 +22,35 @@ public struct LoomTilePolygon: Equatable {
     public init(_ points: [SIMD2<Float>]) { self.points = points }
 }
 
+public struct LoomTileFrame: Equatable {
+    public var tile: UInt32
+    public var milliseconds: Int32
+
+    public init(tile: UInt32, milliseconds: Int32) {
+        self.tile = tile
+        self.milliseconds = milliseconds
+    }
+}
+
+public struct LoomTilePicture: Equatable {
+    public var image: String
+    public var x: Int, y: Int, width: Int, height: Int
+
+    public init(image: String, x: Int = 0, y: Int = 0, width: Int, height: Int) {
+        self.image = image
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
 public struct LoomTileInfo: Equatable {
     public var collision: LoomTileCollision
     public var shapes: [LoomTilePolygon]
     public var trigger: String?
+    public var frames: [LoomTileFrame] = []
+    public var picture: LoomTilePicture?
 
     public init(collision: LoomTileCollision = .none, shapes: [LoomTilePolygon] = [], trigger: String? = nil) {
         self.collision = collision
@@ -42,6 +67,8 @@ public struct LoomTileset: Equatable {
     public var columns: Int, tileCount: Int
     public var margin: Int, spacing: Int
     public var tiles: [UInt32: LoomTileInfo]
+    public var offset = SIMD2<Int>()
+    public var transparentColor: UInt32?
 
     public init(firstGid: UInt32 = 1, image: String, imageWidth: Int = 0, imageHeight: Int = 0, tileWidth: Int, tileHeight: Int, columns: Int, tileCount: Int, margin: Int = 0, spacing: Int = 0, tiles: [UInt32: LoomTileInfo] = [:]) {
         self.firstGid = firstGid
@@ -80,6 +107,7 @@ public struct LoomTileLayer: Equatable {
     public var collides: Bool
     public var offset: SIMD2<Float>
     public var parallax: SIMD2<Float>
+    public var tint = LoomTilemap.untinted
 
     public init(name: String, width: Int, height: Int, gids: [UInt32], visible: Bool = true, opacity: Float = 1, collides: Bool = true, offset: SIMD2<Float> = .zero, parallax: SIMD2<Float> = SIMD2(1, 1)) {
         self.name = name
@@ -111,10 +139,68 @@ public struct LoomTileLayer: Equatable {
     }
 }
 
+public struct LoomMapPicture: Equatable {
+    public var name: String
+    public var image: String
+    public var transparentColor: UInt32?
+    public var offset: SIMD2<Float>
+    public var parallax: SIMD2<Float> = SIMD2(1, 1)
+    public var repeatsX = false, repeatsY = false
+    public var visible = true
+    public var opacity: Float = 1
+    public var tint = LoomTilemap.untinted
+
+    public init(name: String, image: String, offset: SIMD2<Float> = .zero) {
+        self.name = name
+        self.image = image
+        self.offset = offset
+    }
+}
+
+public struct LoomPlacedTile: Equatable {
+    public var gid: UInt32
+    public var x: Float, y: Float, width: Float, height: Float
+    public var anchor: SIMD2<Float>
+    public var rotation: Float = 0
+
+    public init(gid: UInt32, x: Float, y: Float, width: Float, height: Float, anchor: SIMD2<Float> = SIMD2(0, 1)) {
+        self.gid = gid
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.anchor = anchor
+    }
+}
+
+public struct LoomPlacedTiles: Equatable {
+    public var name: String
+    public var tiles: [LoomPlacedTile]
+    public var parallax: SIMD2<Float> = SIMD2(1, 1)
+    public var opacity: Float = 1
+    public var tint = LoomTilemap.untinted
+
+    public init(name: String, tiles: [LoomPlacedTile]) {
+        self.name = name
+        self.tiles = tiles
+    }
+}
+
+public enum LoomMapStep: Equatable {
+    case layer(Int)
+    case picture(Int)
+    case placed(Int)
+}
+
 public struct LoomMapObject: Equatable {
     public var id: Int, name: String, type: String
     public var x: Float, y: Float, width: Float, height: Float
     public var properties: [String: String]
+    public var rotation: Float = 0
+    public var points: [SIMD2<Float>] = []
+    public var shape = Shape.rectangle
+
+    public enum Shape: String { case rectangle, ellipse, point, polygon, polyline, tile, text }
 
     public init(id: Int = 0, name: String = "", type: String = "", x: Float = 0, y: Float = 0, width: Float = 0, height: Float = 0, properties: [String: String] = [:]) {
         self.id = id
@@ -139,12 +225,19 @@ public struct LoomTilemap: Equatable {
     public static let flipVertical: UInt32 = 0x4000_0000
     public static let flipDiagonal: UInt32 = 0x2000_0000
     public static let gidMask: UInt32 = 0x0FFF_FFFF
+    public static let untinted: UInt32 = 0xFFFF_FFFF
+    public static let maxPictures = 32, maxFrames = 256, maxObjectPoints = 256, maxPoints = 1 << 16
     public static let maxSide = 4096, maxCells = 1 << 20, maxLayers = 16, maxTilesets = 32, maxObjects = 4096
 
     public var width: Int, height: Int, tileWidth: Int, tileHeight: Int
     public var tilesets: [LoomTileset]
     public var layers: [LoomTileLayer]
     public var objects: [LoomMapObject]
+    public var pictures: [LoomMapPicture] = []
+    public var placed: [LoomPlacedTiles] = []
+    public var steps: [LoomMapStep] = []
+    public var parallaxOrigin = SIMD2<Float>()
+    public var drawsLeftwards = false, drawsUpwards = false
 
     public init(width: Int, height: Int, tileWidth: Int, tileHeight: Int, tilesets: [LoomTileset] = [], layers: [LoomTileLayer] = [], objects: [LoomMapObject] = []) {
         self.width = width
@@ -170,6 +263,12 @@ public struct LoomTilemap: Equatable {
         guard tilesets[best].contains(local: local) else { return nil }
         return (best, local)
     }
+
+    public var singlePictures: Set<String> {
+        Set(pictures.map(\.image) + tilesets.flatMap { $0.tiles.values.compactMap { $0.picture?.image } })
+    }
+
+    public var drawingOrder: [LoomMapStep] { steps.isEmpty ? layers.indices.map(LoomMapStep.layer) : steps }
 
     public func info(for gid: UInt32) -> LoomTileInfo? {
         guard let found = tileset(for: gid) else { return nil }
