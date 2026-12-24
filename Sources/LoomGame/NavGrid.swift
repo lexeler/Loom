@@ -88,7 +88,7 @@ public struct LoomNavPath: Equatable {
     public var reached: Bool
 }
 
-struct LoomNavCellRect {
+struct LoomNavCellRect: Equatable {
     var i0: Int, j0: Int, i1: Int, j1: Int
     var isEmpty: Bool { i0 > i1 || j0 > j1 }
     var count: Int { isEmpty ? 0 : (i1 - i0 + 1) * (j1 - j0 + 1) }
@@ -99,6 +99,62 @@ struct LoomNavCellRect {
 }
 
 private extension LoomNavShape {
+    func write(to clearance: inout [Float], from corner: Int, columns: Int, _ xs: [Float], _ zs: [Float], _ area: LoomNavCellRect, within reach: Float, opening: Bool) {
+        @inline(__always) func put(_ cell: Int, _ distance: Float) {
+            if opening {
+                if distance <= 0 && -distance > clearance[cell] { clearance[cell] = -distance }
+            } else if distance < clearance[cell] {
+                clearance[cell] = distance
+            }
+        }
+        let dx = max(abs(xs[area.i0] - x), abs(xs[area.i1] - x)), dz = max(abs(zs[area.j0] - z), abs(zs[area.j1] - z))
+        let margin = (dx + dz + halfWidth + halfDepth + reach) * 1e-5
+        let width = halfWidth + reach + margin, depth = halfDepth + reach + margin
+        var low = area.i0, high = area.i1
+        @inline(__always) func keep(from first: Float, to last: Float) {
+            (low, high) = (area.i0, area.i1)
+            while low <= high, xs[low] - x < first { low += 1 }
+            while low <= high, xs[high] - x > last { high -= 1 }
+        }
+        if kind == .circle {
+            for j in area.j0...area.j1 {
+                let row = corner + j * columns, dz = zs[j] - z, square = dz * dz
+                let half = max(0, width * width - square).squareRoot()
+                keep(from: -half, to: half)
+                for i in stride(from: low, through: high, by: 1) {
+                    let dx = xs[i] - x
+                    put(row + i, (dx * dx + square).squareRoot() - halfWidth)
+                }
+            }
+        } else if sine == 0 || cosine == 0 {
+            let halfX = sine == 0 ? halfWidth : halfDepth, halfZ = sine == 0 ? halfDepth : halfWidth
+            for j in area.j0...area.j1 {
+                let row = corner + j * columns, lz = abs(zs[j] - z) - halfZ, oz = max(lz, 0), square = oz * oz
+                for i in area.i0...area.i1 {
+                    let lx = abs(xs[i] - x) - halfX, ox = max(lx, 0)
+                    put(row + i, (ox * ox + square).squareRoot() + min(max(lx, lz), 0))
+                }
+            }
+        } else {
+            let culls = abs(sine) > 1e-3 && abs(cosine) > 1e-3
+            for j in area.j0...area.j1 {
+                let row = corner + j * columns, dz = zs[j] - z, across = dz * sine, along = dz * cosine
+                if culls {
+                    let a = (across - width) / cosine, b = (across + width) / cosine
+                    let c = (-along - depth) / sine, d = (depth - along) / sine
+                    keep(from: max(min(a, b), min(c, d)), to: min(max(a, b), max(c, d)))
+                }
+                for i in stride(from: low, through: high, by: 1) {
+                    let dx = xs[i] - x
+                    let lx = abs(dx * cosine - across) - halfWidth
+                    let lz = abs(dx * sine + along) - halfDepth
+                    let ox = max(lx, 0), oz = max(lz, 0)
+                    put(row + i, (ox * ox + oz * oz).squareRoot() + min(max(lx, lz), 0))
+                }
+            }
+        }
+    }
+
     func interval(from a: SIMD2<Double>, delta: SIMD2<Double>, radius: Double, opening: Bool) -> Range<Double>? {
         let c = Double(cosine), s = Double(sine)
         let x = a.x - Double(self.x), z = a.y - Double(self.z)
@@ -180,11 +236,18 @@ public final class LoomNavGrid {
     public private(set) var clearance: [Float]
     private let bucketColumns: Int
     private let bucketRows: Int
+    private var blockedFootprints: [Footprint] = []
+    private var openFootprints: [Footprint] = []
     private var bucketFirst: [Int32]
     private var bucketItems: [Int32] = []
     private var shapeStamps: [UInt32] = []
     private var shapeGeneration: UInt32 = 0
     private var candidates: [Int32] = []
+
+    private struct Footprint {
+        var area: Int
+        var buckets: LoomNavCellRect
+    }
 
     private struct Visit {
         var cost: Float = 0
@@ -280,24 +343,34 @@ public final class LoomNavGrid {
 
     @discardableResult
     public func update(blocked newBlocked: [LoomNavShape], open newOpen: [LoomNavShape]) -> Int {
+        if version > 0, ignoredShapes == 0, newBlocked == blocked, newOpen == open {
+            lastUpdatedCells = 0
+            return 0
+        }
         var budget = shapeCellBudget
         var ignored = 0
-        func accept(_ shapes: [LoomNavShape], pad: Float) -> [LoomNavShape] {
-            var out: [LoomNavShape] = []
+        var sameBuckets = version > 0
+        func accept(_ shapes: [LoomNavShape], pad: Float, _ known: [LoomNavShape], _ footprints: [Footprint]) -> ([LoomNavShape], [Footprint]) {
+            var out: [LoomNavShape] = [], prints: [Footprint] = []
             out.reserveCapacity(shapes.count)
+            prints.reserveCapacity(shapes.count)
             for s in shapes {
-                let area = cells(s, pad: pad).count
-                if area > budget {
+                let slot = out.count
+                let footprint = slot < known.count && known[slot] == s ? footprints[slot] : self.footprint(s, pad: pad)
+                if footprint.area > budget {
                     ignored += 1
                     continue
                 }
-                budget -= area
+                budget -= footprint.area
+                if sameBuckets, slot >= footprints.count || footprints[slot].buckets != footprint.buckets { sameBuckets = false }
                 out.append(s)
+                prints.append(footprint)
             }
-            return out
+            if out.count != known.count { sameBuckets = false }
+            return (out, prints)
         }
-        let nextBlocked = accept(newBlocked, pad: cap)
-        let nextOpen = accept(newOpen, pad: 0)
+        let (nextBlocked, nextBlockedFootprints) = accept(newBlocked, pad: cap, blocked, blockedFootprints)
+        let (nextOpen, nextOpenFootprints) = accept(newOpen, pad: 0, open, openFootprints)
         ignoredShapes = ignored
         lastUpdatedCells = 0
         if version > 0 && nextBlocked == blocked && nextOpen == open { return 0 }
@@ -318,7 +391,9 @@ public final class LoomNavGrid {
         }
         blocked = nextBlocked
         open = nextOpen
-        rebuildBuckets()
+        blockedFootprints = nextBlockedFootprints
+        openFootprints = nextOpenFootprints
+        if !sameBuckets { rebuildBuckets() }
         if full { dirty = [LoomNavCellRect(i0: 0, j0: 0, i1: columns - 1, j1: rows - 1)] }
         var updated = 0
         for rect in dirty {
@@ -373,37 +448,37 @@ public final class LoomNavGrid {
         return counts.compactMap { $0.value == 0 ? nil : $0.key }
     }
 
+    private func footprint(_ s: LoomNavShape, pad: Float) -> Footprint {
+        let area = cells(s, pad: pad).count, r = cells(s, pad: pad + cell), span = Self.bucketSpan
+        return Footprint(area: area, buckets: r.isEmpty ? r : LoomNavCellRect(i0: r.i0 / span, j0: r.j0 / span, i1: r.i1 / span, j1: r.j1 / span))
+    }
+
     private func rebuildBuckets() {
-        let span = Self.bucketSpan
-        let bucketCount = bucketColumns * bucketRows
-        let total = blocked.count + open.count
-        var ranges: [LoomNavCellRect] = []
-        ranges.reserveCapacity(total)
-        for i in 0..<bucketFirst.count { bucketFirst[i] = 0 }
-        for k in 0..<total {
-            let isBlocked = k < blocked.count
-            let r = cells(isBlocked ? blocked[k] : open[k - blocked.count], pad: isBlocked ? cap + cell : cell)
-            let range = r.isEmpty ? r : LoomNavCellRect(i0: r.i0 / span, j0: r.j0 / span, i1: r.i1 / span, j1: r.j1 / span)
-            ranges.append(range)
-            guard !range.isEmpty else { continue }
+        let bucketCount = bucketColumns * bucketRows, bucketColumns = self.bucketColumns
+        let ranges = (blockedFootprints + openFootprints).map(\.buckets)
+        let total = ranges.count
+        var first = [Int32](repeating: 0, count: bucketCount + 1)
+        for range in ranges where !range.isEmpty {
             for bj in range.j0...range.j1 {
-                for bi in range.i0...range.i1 { bucketFirst[bj * bucketColumns + bi + 1] += 1 }
+                let base = bj * bucketColumns + 1
+                for bi in range.i0...range.i1 { first[base + bi] += 1 }
             }
         }
-        for b in 0..<bucketCount { bucketFirst[b + 1] += bucketFirst[b] }
-        var cursor = Array(bucketFirst.prefix(bucketCount))
-        bucketItems = [Int32](repeating: 0, count: Int(bucketFirst[bucketCount]))
-        for k in 0..<total {
-            let range = ranges[k]
-            guard !range.isEmpty else { continue }
+        for b in 0..<bucketCount { first[b + 1] += first[b] }
+        var cursor = first
+        var items = [Int32](repeating: 0, count: Int(first[bucketCount]))
+        for (k, range) in ranges.enumerated() where !range.isEmpty {
             for bj in range.j0...range.j1 {
+                let base = bj * bucketColumns
                 for bi in range.i0...range.i1 {
-                    let b = bj * bucketColumns + bi
-                    bucketItems[Int(cursor[b])] = Int32(k)
-                    cursor[b] += 1
+                    let next = cursor[base + bi]
+                    items[Int(next)] = Int32(k)
+                    cursor[base + bi] = next + 1
                 }
             }
         }
+        bucketFirst = first
+        bucketItems = items
         if shapeStamps.count < total {
             shapeStamps = [UInt32](repeating: 0, count: total)
             shapeGeneration = 0
@@ -436,40 +511,30 @@ public final class LoomNavGrid {
     }
 
     private func recompute(_ rect: LoomNavCellRect) {
-        for j in rect.j0...rect.j1 {
-            let base = j * columns
-            for i in rect.i0...rect.i1 { clearance[base + i] = cap }
-        }
         beginCandidates()
         collectCandidates(in: rect)
         candidates.sort()
+        let blocked = self.blocked, open = self.open, columns = self.columns, cap = self.cap
+        let xs = (rect.i0...rect.i1).map(centerX), zs = (rect.j0...rect.j1).map(centerZ)
+        var clearance: [Float] = []
+        swap(&clearance, &self.clearance)
+        defer { swap(&clearance, &self.clearance) }
+        if version > 0 {
+            for j in rect.j0...rect.j1 {
+                let base = j * columns
+                for i in rect.i0...rect.i1 { clearance[base + i] = cap }
+            }
+        }
         for item in candidates {
             let k = Int(item)
-            if k < blocked.count {
-                let s = blocked[k]
-                let r = cells(s, pad: cap).intersection(rect)
-                guard !r.isEmpty else { continue }
-                work += r.count
-                for j in r.j0...r.j1 {
-                    let z = centerZ(j), base = j * columns
-                    for i in r.i0...r.i1 {
-                        let d = s.distance(x: centerX(i), z: z)
-                        if d < clearance[base + i] { clearance[base + i] = d }
-                    }
-                }
-            } else {
-                let s = open[k - blocked.count]
-                let r = cells(s, pad: 0).intersection(rect)
-                guard !r.isEmpty else { continue }
-                work += r.count
-                for j in r.j0...r.j1 {
-                    let z = centerZ(j), base = j * columns
-                    for i in r.i0...r.i1 {
-                        let depth = -s.distance(x: centerX(i), z: z)
-                        if depth >= 0 && depth > clearance[base + i] { clearance[base + i] = depth }
-                    }
-                }
-            }
+            let opening = k >= blocked.count
+            let shape = opening ? open[k - blocked.count] : blocked[k]
+            let area = cells(shape, pad: opening ? 0 : cap).intersection(rect)
+            guard !area.isEmpty else { continue }
+            work += area.count
+            let corner = rect.j0 * columns + rect.i0
+            let part = LoomNavCellRect(i0: area.i0 - rect.i0, j0: area.j0 - rect.j0, i1: area.i1 - rect.i0, j1: area.j1 - rect.j0)
+            shape.write(to: &clearance, from: corner, columns: columns, xs, zs, part, within: opening ? 0 : cap, opening: opening)
         }
     }
 
