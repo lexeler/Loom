@@ -603,8 +603,8 @@ mod tests {
             assert!(!loom_drawing_group_read(whole, pixels[4..].as_mut().into()));
             loom_drawing_close_group();
         });
-        assert_eq!(at(4, 0), [128, 128, 0, 128]);
-        assert_eq!(at(10, 5), [0, 0, 255, 255]);
+        assert_eq!(at(4, 0), [0, 255, 255, 128]);
+        assert_eq!(at(10, 5), [255, 0, 0, 255]);
         assert_eq!(at(3, 0), [0; 4]);
     }
 

@@ -58,6 +58,23 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertEqual(faded(66, 40), [0, 0, 0, 0])
     }
 
+    func testWhatLiesOutsideOfTheFrameIsBlurredIntoIt() throws {
+        let filter = "<filter id='f' filterUnits='userSpaceOnUse' x='-50' y='-50' width='200' height='200'><feGaussianBlur stdDeviation='3'/></filter>"
+        let vector = try LoomSVG.compile("<svg viewBox='10 10 20 20'>\(filter)<rect x='-20' y='-20' width='80' height='80' fill='red' filter='url(#f)'/></svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 40, height: 40, current: Ink(0, 0, 0, 1)))
+        XCTAssertEqual(bgra.count, 40 * 40 * 4)
+        for (x, y) in [(0, 0), (39, 0), (20, 20), (0, 39), (39, 39)] {
+            XCTAssertEqual(Array(bgra[(y * 40 + x) * 4..<(y * 40 + x) * 4 + 4]), [0, 0, 255, 255], "\(x) \(y)")
+        }
+    }
+
+    func testTheViewBoxOfAPictureCanStartAnywhere() throws {
+        let vector = try LoomSVG.compile("<svg viewBox='30 20 10 10'><rect x='30' y='20' width='5' height='5' fill='red'/></svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 20, height: 20, current: Ink(0, 0, 0, 1)))
+        XCTAssertEqual(Array(bgra[0..<4]), [0, 0, 255, 255])
+        XCTAssertEqual(Array(bgra[(15 * 20 + 15) * 4..<(15 * 20 + 15) * 4 + 4]), [0, 0, 0, 0])
+    }
+
     func testPlainDrawingsArePaintedDirectly() throws {
         for body in ["<circle cx='50' cy='50' r='40' fill='red' stroke='blue' stroke-width='4'/>",
                      "<rect width='100' height='50' fill='url(#across)'/>",

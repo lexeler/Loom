@@ -160,7 +160,7 @@ enum LoomVectorRender {
         let p: VectorPrepared
         let ctx: CGContext
         let current: CGColor
-        var effectPixels = VectorEffectPixels.maxPixels
+        var effects = VectorEffectBudget()
 
         func clip(_ index: Int32, node: Int) {
             guard var m = c.clipTransform(index, of: node, pathBounds: { p.paths[$0]?.boundingBoxOfPath }) else { ctx.clip(to: .zero); return }
@@ -217,13 +217,12 @@ enum LoomVectorRender {
             let area = content.applying(place).integral
             guard area.width > 0, area.height > 0, area.width <= 1 << 14, area.height <= 1 << 14 else { return false }
             let width = Int(area.width), height = Int(area.height)
-            effectPixels -= width * height * (1 + effect.shadows.count)
-            guard effectPixels >= 0, let layer = LoomBitmap(width: width, height: height, space: LoomRasterSpace.sRGB) else { return false }
+            guard effects.spend(effect, width: width, height: height), let layer = LoomBitmap(width: width, height: height, space: LoomRasterSpace.sRGB) else { return false }
             layer.context.translateBy(x: -area.minX, y: -area.minY)
             layer.context.concatenate(place)
-            var inner = Drawer(c: c, p: p, ctx: layer.context, current: current, effectPixels: effectPixels)
+            var inner = Drawer(c: c, p: p, ctx: layer.context, current: current, effects: effects)
             inner.range(from, to)
-            effectPixels = inner.effectPixels
+            effects = inner.effects
             guard let plain = layer.makeImage(), let data = plain.dataProvider?.data as Data?, data.count >= plain.bytesPerRow * height else { return false }
             var bgra: [UInt8] = []
             bgra.reserveCapacity(width * height * 4)

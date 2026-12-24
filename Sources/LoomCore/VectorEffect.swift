@@ -101,8 +101,24 @@ extension VectorEffect {
     private static func whole(_ value: Float) -> Int? { value >= 0 && value < 1e7 && value == value.rounded() ? Int(value) : nil }
 }
 
+public struct VectorEffectBudget {
+    public static let whole = 1 << 24
+    public static let largestGroup = 1 << 22
+
+    public private(set) var left: Int
+
+    public init(left: Int = whole) { self.left = left }
+
+    public mutating func spend(_ effect: VectorEffect, width: Int, height: Int) -> Bool {
+        let (area, isTooLarge) = width.multipliedReportingOverflow(by: height)
+        let layers = effect.shadows.count + 1
+        guard width > 0, height > 0, !isTooLarge, area <= Self.largestGroup, area <= left / layers else { return false }
+        left -= area * layers
+        return true
+    }
+}
+
 public struct VectorEffectPixels {
-    public static let maxPixels = 1 << 26
     private static let maxDeviation: Float = 256
 
     public var bgra: [UInt8]
@@ -117,123 +133,135 @@ public struct VectorEffectPixels {
     public mutating func apply(_ effect: VectorEffect, at place: CGAffineTransform) {
         let scale = Float(abs(place.a * place.d - place.b * place.c).squareRoot())
         guard scale.isFinite, scale > 0 else { return }
-        let alpha = (0..<width * height).map { Float(bgra[$0 * 4 + 3]) / 255 }
-        var out = [[Float]](repeating: [Float](repeating: 0, count: width * height), count: 4)
-        func add(_ coverage: [Float], _ color: UInt32) {
-            let strength = Float(color & 0xff) / 255
-            let shades: [Float] = [color >> 8, color >> 16, color >> 24].map { Float($0 & 0xff) / 255 } + [1]
-            for channel in 0..<4 {
-                let shade = shades[channel]
-                for i in coverage.indices {
-                    let top = coverage[i] * strength
-                    out[channel][i] = top * shade + out[channel][i] * (1 - top)
-                }
-            }
+        let source = (0..<width * height).map { i -> SIMD4<Float> in
+            SIMD4(Float(bgra[i * 4]), Float(bgra[i * 4 + 1]), Float(bgra[i * 4 + 2]), Float(bgra[i * 4 + 3])) / 255
         }
-        func coverage(_ shadow: VectorShadow) -> (base: [Float], moved: [Float]) {
-            let base = shadow.isSolid ? alpha.map { min(1, $0 * 127) } : alpha
-            let dx = Float(place.a) * shadow.dx + Float(place.c) * shadow.dy, dy = Float(place.b) * shadow.dx + Float(place.d) * shadow.dy
-            return (base, blurred(shifted(base, dx, dy), shadow.blur * scale))
-        }
+        var out = [SIMD4<Float>](repeating: .zero, count: source.count)
         for shadow in effect.shadows where !shadow.isInner {
-            let (base, moved) = coverage(shadow)
-            add(shadow.isCutOut ? zip(moved, base).map { $0 * (1 - $1) } : moved, shadow.color)
+            let base = coverage(source, shadow), ink = Self.ink(shadow.color)
+            let moved = blurred(shifted(base, shadow, place), shadow.blur * scale)
+            for i in out.indices {
+                let shown = shadow.isCutOut ? moved[i] * (1 - base[i]) : moved[i]
+                out[i] = shown * ink + out[i] * (1 - shown * ink.w)
+            }
         }
         if effect.drawsSource {
-            for channel in 0..<4 {
-                for i in alpha.indices { out[channel][i] = Float(bgra[i * 4 + channel]) / 255 + out[channel][i] * (1 - alpha[i]) }
-            }
+            for i in out.indices { out[i] = source[i] + out[i] * (1 - source[i].w) }
         }
         for shadow in effect.shadows where shadow.isInner {
-            let (base, moved) = coverage(shadow)
-            add(zip(base, moved).map { max(0, $0 - $1) }, shadow.color)
+            let base = coverage(source, shadow), ink = Self.ink(shadow.color)
+            let moved = blurred(shifted(base, shadow, place), shadow.blur * scale)
+            for i in out.indices {
+                let shown = pointwiseMax(base[i] - moved[i], .zero)
+                out[i] = shown * ink + out[i] * (1 - shown * ink.w)
+            }
         }
         if effect.blur > 0 {
-            if effect.isLinear { convert(&out, Self.linear) }
-            for channel in 0..<4 { out[channel] = blurred(out[channel], effect.blur * scale) }
-            if effect.isLinear { convert(&out, Self.encoded) }
+            if effect.isLinear { convert(&out, LoomLinearGray.decode) }
+            out = blurred(out, effect.blur * scale)
+            if effect.isLinear { convert(&out, LoomLinearGray.encode) }
         }
-        for i in alpha.indices {
-            let top = min(1, max(0, out[3][i]))
-            for channel in 0..<4 { bgra[i * 4 + channel] = UInt8((min(top, max(0, out[channel][i])) * 255).rounded()) }
-        }
-    }
-
-    private func convert(_ out: inout [[Float]], _ change: (Float) -> Float) {
-        for i in out[3].indices where out[3][i] > 0 {
-            for channel in 0..<3 { out[channel][i] = change(min(1, out[channel][i] / out[3][i])) * out[3][i] }
+        for i in out.indices {
+            let top = min(1, max(0, out[i].w))
+            let bytes = (out[i].clamped(lowerBound: .zero, upperBound: SIMD4(repeating: top)) * 255).rounded(.toNearestOrAwayFromZero)
+            for channel in 0..<4 { bgra[i * 4 + channel] = UInt8(bytes[channel]) }
         }
     }
 
-    private static func linear(_ v: Float) -> Float { LoomLinearGray.decode(v) }
-    private static func encoded(_ v: Float) -> Float { LoomLinearGray.encode(v) }
+    private static func ink(_ color: UInt32) -> SIMD4<Float> {
+        let strength = Float(color & 0xff) / 255
+        let shades = SIMD3(Float(color >> 8 & 0xff), Float(color >> 16 & 0xff), Float(color >> 24)) / 255 * strength
+        return SIMD4(shades, strength)
+    }
 
-    private func shifted(_ plane: [Float], _ dx: Float, _ dy: Float) -> [Float] {
+    private func coverage(_ source: [SIMD4<Float>], _ shadow: VectorShadow) -> [SIMD4<Float>] {
+        source.map { SIMD4(repeating: shadow.isSolid ? min(1, $0.w * 127) : $0.w) }
+    }
+
+    private func convert(_ out: inout [SIMD4<Float>], _ change: (Float) -> Float) {
+        for i in out.indices where out[i].w > 0 {
+            let alpha = out[i].w
+            for channel in 0..<3 { out[i][channel] = change(min(1, out[i][channel] / alpha)) * alpha }
+        }
+    }
+
+    private func shifted(_ plane: [SIMD4<Float>], _ shadow: VectorShadow, _ place: CGAffineTransform) -> [SIMD4<Float>] {
+        let dx = Float(place.a) * shadow.dx + Float(place.c) * shadow.dy, dy = Float(place.b) * shadow.dx + Float(place.d) * shadow.dy
         guard dx != 0 || dy != 0 else { return plane }
-        guard abs(dx) < Float(width), abs(dy) < Float(height) else { return [Float](repeating: 0, count: plane.count) }
+        var out = [SIMD4<Float>](repeating: .zero, count: plane.count)
+        guard abs(dx) < Float(width), abs(dy) < Float(height) else { return out }
         let left = Int(dx.rounded(.down)), top = Int(dy.rounded(.down)), x = dx - Float(left), y = dy - Float(top)
-        var out = [Float](repeating: 0, count: plane.count)
+        func at(_ column: Int, _ row: Int) -> SIMD4<Float> {
+            column >= 0 && row >= 0 && column < width && row < height ? plane[row * width + column] : .zero
+        }
         for row in max(0, top)..<height {
             for column in max(0, left)..<width {
-                func at(_ c: Int, _ r: Int) -> Float { c >= 0 && r >= 0 && c < width && r < height ? plane[r * width + c] : 0 }
                 let c = column - left, r = row - top
-                let near: Float = at(c, r) * (1 - x) + at(c - 1, r) * x
-                let far: Float = at(c, r - 1) * (1 - x) + at(c - 1, r - 1) * x
+                let near: SIMD4<Float> = at(c, r) * (1 - x) + at(c - 1, r) * x
+                let far: SIMD4<Float> = at(c, r - 1) * (1 - x) + at(c - 1, r - 1) * x
                 out[row * width + column] = near * (1 - y) + far * y
             }
         }
         return out
     }
 
-    private func blurred(_ plane: [Float], _ deviation: Float) -> [Float] {
+    private func blurred(_ plane: [SIMD4<Float>], _ deviation: Float) -> [SIMD4<Float>] {
         let deviation = min(deviation, Self.maxDeviation)
         guard deviation > 0.01 else { return plane }
-        guard deviation < 2 else {
-            let size = Int(deviation * 1.879_971_2 + 0.5)
-            let shifts = size % 2 == 1 ? [(size / 2, size / 2), (size / 2, size / 2), (size / 2, size / 2)] : [(size / 2, size / 2 - 1), (size / 2 - 1, size / 2), (size / 2, size / 2)]
-            return shifts.reduce(plane) { averaged($0, $1.0, $1.1) }
+        if deviation < 2 {
+            let reach = Int((deviation * 3).rounded(.up))
+            var kernel = (0...reach).map { exp(-Float($0 * $0) / (2 * deviation * deviation)) }
+            let total = kernel[0] + 2 * kernel.dropFirst().reduce(0, +)
+            for i in kernel.indices { kernel[i] /= total }
+            return convolved(convolved(plane, kernel, isAcross: true), kernel, isAcross: false)
         }
-        let reach = Int((deviation * 3).rounded(.up))
-        var kernel = (0...reach).map { exp(-Float($0 * $0) / (2 * deviation * deviation)) }
-        let total = kernel[0] + 2 * kernel.dropFirst().reduce(0, +)
-        for i in kernel.indices { kernel[i] /= total }
-        return convolved(convolved(plane, kernel, width, 1, height, width), kernel, height, width, width, 1)
+        let size = Int(deviation * 1.879_971_2 + 0.5), half = size / 2
+        let windows = size % 2 == 1 ? [(half, half), (half, half), (half, half)] : [(half, half - 1), (half - 1, half), (half, half)]
+        return windows.reduce(plane) { averaged($0, $1.0, $1.1) }
     }
 
-    private func convolved(_ plane: [Float], _ kernel: [Float], _ count: Int, _ step: Int, _ lines: Int, _ stride: Int) -> [Float] {
+    private func convolved(_ plane: [SIMD4<Float>], _ kernel: [Float], isAcross: Bool) -> [SIMD4<Float>] {
+        let step = isAcross ? 1 : width, count = isAcross ? width : height
         var out = plane
-        for line in 0..<lines {
-            let start = line * stride
-            for i in 0..<count {
-                var sum = plane[start + i * step] * kernel[0]
-                for k in 1..<kernel.count {
-                    if i >= k { sum += plane[start + (i - k) * step] * kernel[k] }
-                    if i + k < count { sum += plane[start + (i + k) * step] * kernel[k] }
-                }
-                out[start + i * step] = sum
+        for i in out.indices {
+            let place = isAcross ? i % width : i / width
+            var sum = plane[i] * kernel[0]
+            for k in 1..<kernel.count {
+                if place >= k { sum += plane[i - k * step] * kernel[k] }
+                if place + k < count { sum += plane[i + k * step] * kernel[k] }
             }
+            out[i] = sum
         }
         return out
     }
 
-    private func averaged(_ plane: [Float], _ before: Int, _ after: Int) -> [Float] {
+    private func averaged(_ plane: [SIMD4<Float>], _ before: Int, _ after: Int) -> [SIMD4<Float>] {
         let share = 1 / Float(before + after + 1)
-        var out = plane
-        func pass(_ source: [Float], _ target: inout [Float], _ count: Int, _ step: Int, _ lines: Int, _ stride: Int) {
-            for line in 0..<lines {
-                let start = line * stride
-                var sum: Float = 0
-                for i in 0..<min(after, count) { sum += source[start + i * step] }
-                for i in 0..<count {
-                    if i + after < count { sum += source[start + (i + after) * step] }
-                    target[start + i * step] = max(0, sum) * share
-                    if i >= before { sum -= source[start + (i - before) * step] }
-                }
+        var across = plane, out = plane
+        for row in 0..<height {
+            let line = row * width
+            var sum = SIMD4<Float>.zero
+            for i in 0..<min(after, width) { sum += plane[line + i] }
+            for i in 0..<width {
+                if i + after < width { sum += plane[line + i + after] }
+                across[line + i] = pointwiseMax(sum, .zero) * share
+                if i >= before { sum -= plane[line + i - before] }
             }
         }
-        pass(plane, &out, width, 1, height, width)
-        let across = out
-        pass(across, &out, height, width, width, 1)
+        var sums = [SIMD4<Float>](repeating: .zero, count: width)
+        for row in 0..<min(after, height) {
+            for i in 0..<width { sums[i] += across[row * width + i] }
+        }
+        for row in 0..<height {
+            let line = row * width
+            if row + after < height {
+                for i in 0..<width { sums[i] += across[line + after * width + i] }
+            }
+            for i in 0..<width { out[line + i] = pointwiseMax(sums[i], .zero) * share }
+            if row >= before {
+                for i in 0..<width { sums[i] -= across[line - before * width + i] }
+            }
+        }
         return out
     }
 }
