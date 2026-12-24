@@ -89,6 +89,13 @@ struct Glyph {
 
 type Glyphs = HashMap<(RenderGlyphParams, u32), Glyph>;
 
+struct Shadow {
+    map: Pixmap,
+    used: bool,
+}
+
+type Shadows = HashMap<([u32; 6], u32), Shadow>;
+
 struct Canvas {
     map: Pixmap,
     pictures: Pictures,
@@ -104,6 +111,7 @@ pub(super) struct Layers {
     canvases: HashMap<Vec<u32>, Canvas>,
     sources: Sources,
     glyphs: Glyphs,
+    shadows: Shadows,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     passes: Vec<f32>,
     scratch_key: Vec<u32>,
@@ -158,6 +166,7 @@ impl Layers {
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
         self.sources.retain(|_, source| std::mem::take(&mut source.used));
         self.glyphs.retain(|_, glyph| std::mem::take(&mut glyph.used));
+        self.shadows.retain(|_, shadow| std::mem::take(&mut shadow.used));
     }
 }
 
@@ -459,7 +468,7 @@ impl Group {
         }
     }
 
-    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, shadows: &mut Shadows, detailed: bool) -> Option<Pixmap> {
         let [left, top, right, bottom] = edges(&self.bounds);
         let size = [right - left, bottom - top].map(|side| (side * resolution).ceil().max(1.) as u32);
         let mut map = Pixmap::new(size[0], size[1])?;
@@ -508,7 +517,7 @@ impl Group {
                 }
                 Part::Shadow(bounds, radii, sigma, color) => {
                     let area = edges(bounds);
-                    let Some((map_of_shadow, place)) = shadow(area, sides(radii), *sigma, *color, resolution) else {
+                    let Some((soft, place)) = shadow(shadows, area, sides(radii), *sigma, *color) else {
                         let mut path = PathBuilder::new();
                         rounded(&mut path, area, sides(radii));
                         if let (Some(path), Some(paint)) = (path.finish(), Ink::Solid(*color).paint(bounds)) {
@@ -516,7 +525,7 @@ impl Group {
                         }
                         continue;
                     };
-                    stamp(&mut map, &map_of_shadow, place, place, [0.; 4], 1., view, mask);
+                    stamp(&mut map, soft, place, place, [0.; 4], 1., view, mask);
                 }
                 Part::Picture(bounds, image, radii, opacity, data) => {
                     let side = f32::from(image.size.width.max(image.size.height)) * resolution;
@@ -657,20 +666,28 @@ fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32;
     map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
 }
 
-fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<(Pixmap, [f32; 4])> {
-    let size = [r - l, b - t];
-    let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
-    let resolution = resolution.min(CELLS_PER_SIGMA / sigma).min(MAX_SIDE / size[0].max(size[1]));
-    let mut map = Pixmap::new((size[0] * resolution).ceil().max(1.) as u32, (size[1] * resolution).ceil().max(1.) as u32)?;
-    let mut path = PathBuilder::new();
-    rounded(&mut path, [0., 0., size[0], size[1]], radii);
-    let paint = Paint { shader: Shader::SolidColor(skia(color)), anti_alias: true, ..Paint::default() };
-    let view = Transform::from_scale(map.width() as f32 / size[0], map.height() as f32 / size[1]);
-    map.fill_path(&path.finish()?, &paint, FillRule::Winding, view, None);
-    let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+fn shadow<'a>(shadows: &'a mut Shadows, [l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla) -> Option<(&'a Pixmap, [f32; 4])> {
+    let shape = blur::Shape::new([r - l, b - t], [0., 0., r - l, b - t], sigma)?;
+    let [width, height] = shape.frame;
+    let radii = radii.map(|radius| (radius / sigma * 256.).round() / 256.);
+    let [tl, tr, br, bl] = radii;
+    let shadow = match shadows.entry(([width, height, tl, tr, br, bl].map(f32::to_bits), u32::from(Rgba::from(color)))) {
+        Entry::Occupied(known) => known.into_mut(),
+        Entry::Vacant(new) => {
+            let density = CELLS_PER_SIGMA.min(MAX_SIDE / width.max(height));
+            let mut map = Pixmap::new((width * density).ceil().max(1.) as u32, (height * density).ceil().max(1.) as u32)?;
+            let mut path = PathBuilder::new();
+            rounded(&mut path, [0., 0., width, height], radii);
+            let paint = Paint { shader: Shader::SolidColor(skia(color)), anti_alias: true, ..Paint::default() };
+            let view = Transform::from_scale(map.width() as f32 / width, map.height() as f32 / height);
+            map.fill_path(&path.finish()?, &paint, FillRule::Winding, view, None);
+            let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+            new.insert(Shadow { map: Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)?, used: true })
+        }
+    };
+    shadow.used = true;
     let reach = blur::REACH * sigma;
-    let map = Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)?;
-    Some((map, [l - reach, t - reach, r + reach, b + reach]))
+    Some((&shadow.map, [l - reach, t - reach, r + reach, b + reach]))
 }
 
 fn cover(map: &mut Pixmap, place: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
@@ -1041,7 +1058,7 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         }
         None => {
             let known = content_len.and_then(|len| s.layers.canvases.remove(&key[..len])).map(|canvas| canvas.map);
-            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, content_len.is_some())) else {
+            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, &mut s.layers.shadows, content_len.is_some())) else {
                 s.layers.put_scratch_key(key);
                 return false;
             };
@@ -1094,7 +1111,7 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             s.layers.put_scratch_key(key);
             return None;
         };
-        let Some(map) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, false) else {
+        let Some(map) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, &mut s.layers.shadows, false) else {
             s.layers.put_scratch_key(key);
             return None;
         };
@@ -1192,7 +1209,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Boun
             Rc::clone(&held.image)
         }
         None => {
-            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true) else {
+            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, &mut s.layers.shadows, true) else {
                 s.layers.put_scratch_key(key);
                 return false;
             };
@@ -2371,7 +2388,7 @@ mod tests {
                 cover(&mut plain, at, place.size.width.0, &coverage, channels(*color), None);
             }
             let known = glyphs.len();
-            let drawn = group.draw(resolution, &[], &mut Sources::new(), &mut glyphs, false).unwrap();
+            let drawn = group.draw(resolution, &[], &mut Sources::new(), &mut glyphs, &mut Shadows::new(), false).unwrap();
             assert!(drawn == plain, "{resolution}");
             assert!((glyphs.len() - known) * 3 < group.parts.len(), "{} {known} {}", glyphs.len(), group.parts.len());
         });
@@ -2397,6 +2414,65 @@ mod tests {
         assert_eq!([5., 4., 4.].map(known), [3, 3, 0]);
         reset();
         text::reset();
+    }
+
+    #[test]
+    fn a_shadow_is_blurred_once_for_every_size_of_its_view() {
+        let _guard = exclusive();
+        reset();
+        let mut shared = Shadows::new();
+        for (scale, resolution) in [(1., 1.), (0.96, 0.7), (0.875, 0.4), (1.25, 2.)] {
+            start();
+            let [side, height, radius, sigma] = [90., 50., 12., 4.].map(|v: f32| v * scale);
+            loom_shadow(30., 30., side, height, radius, radius, 0., radius, 0., 3., sigma, 0., false, 0x20408080);
+            STAGE.with_borrow(|s| {
+                let group = Group::gather(&s.frame.items, 0, &s.frame.stops, &[]).unwrap();
+                let mut draw = |shadows: &mut Shadows| group.draw(resolution, &[], &mut Sources::new(), &mut Glyphs::new(), shadows, false).unwrap();
+                let known = draw(&mut shared);
+                assert!(known.data().iter().any(|v| *v > 60));
+                assert!(known == draw(&mut Shadows::new()), "{scale}");
+            });
+            assert_eq!(shared.len(), 1, "{scale}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_shadow_is_blurred_again_for_another_shape_or_color() {
+        let _guard = exclusive();
+        reset();
+        let mut shadows = Shadows::new();
+        let area = [30., 30., 120., 80.];
+        let navy: Hsla = rgba(0x20408080).into();
+        let shapes = [
+            (area, [12.; 4], 4., navy),
+            ([30., 30., 124., 80.], [12.; 4], 4., navy),
+            (area, [12., 12., 0., 12.], 4., navy),
+            (area, [12.; 4], 5., navy),
+            (area, [12.; 4], 4., rgba(0x20408081).into()),
+        ];
+        for (index, (area, radii, sigma, color)) in shapes.into_iter().enumerate() {
+            let known = shadow(&mut shadows, area, radii, sigma, color).unwrap().0.clone();
+            assert!(known == *shadow(&mut Shadows::new(), area, radii, sigma, color).unwrap().0);
+            assert_eq!(shadows.len(), index + 1);
+        }
+        reset();
+    }
+
+    #[test]
+    fn shadows_are_kept_until_a_frame_draws_none_of_them() {
+        let _guard = exclusive();
+        reset();
+        let known = |sigma: f32| {
+            start();
+            loom_blur_begin();
+            loom_shadow(30., 30., 90., 50., 12., 12., 12., 12., 0., 3., 4., 0., false, 0x20408080);
+            assert!(loom_blur_end(sigma));
+            STAGE.with_borrow_mut(|s| s.layers.sweep(drop));
+            STAGE.with_borrow(|s| s.layers.shadows.len())
+        };
+        assert_eq!([5., 4., 4.].map(known), [1, 1, 0]);
+        reset();
     }
 
     #[test]
