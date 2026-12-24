@@ -33,7 +33,7 @@ struct TiledXML {
 
     private mutating func read(_ document: String) throws -> Node {
         func damaged(_ reason: String) -> LoomTilemapError { LoomTilemapError("\(document) is not valid XML: \(reason)") }
-        guard String(validating: bytes, as: UTF8.self) != nil else { throw damaged("it isn't UTF-8") }
+        guard String(bytes: bytes, encoding: .utf8) != nil else { throw damaged("it isn't UTF-8") }
         if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { at = 3 }
         var open: [Node] = [], count = 0
         while at < bytes.count {

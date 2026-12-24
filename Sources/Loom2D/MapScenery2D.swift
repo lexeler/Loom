@@ -78,7 +78,7 @@ extension LoomPhysicsPlugin {
                 for (layer, (image, tile)) in zip(scenery.tiles[n] ?? [], shown) { show(image.image, image.frame, Float(tile.opacity), on: layer) }
             case let .backdrop(backdrop):
                 let sheet = sheets[backdrop.sheet], frames = sheet.map { backdrop.frames(width: $0.width, height: $0.height) } ?? []
-                let image = sheet.flatMap { picture(of: $0, key: picture.atlases[backdrop.sheet].key, scenery) }
+                let image = sheet.flatMap { self.picture(of: $0, key: picture.atlases[backdrop.sheet].key, scenery) }
                 place(image == nil ? 0 : frames.count, in: n, of: scenery)
                 for (layer, frame) in zip(scenery.tiles[n] ?? [], frames) { if let image { show(image, frame, Float(backdrop.opacity), on: layer) } }
             }
