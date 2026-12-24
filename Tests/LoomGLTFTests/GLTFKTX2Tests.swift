@@ -142,6 +142,22 @@ final class GLTFKTX2Tests: XCTestCase {
         }
     }
 
+    func testRandomBlocksKeepTheirPixels() throws {
+        let ktx = try opened("everyMode"), start = Int(ktx[80])
+        var state: UInt64 = 1, pixels: [UInt8] = []
+        for _ in 0..<4_000 {
+            var changed = ktx
+            for place in start..<(start + 16) {
+                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                changed[place] = UInt8(truncatingIfNeeded: state >> 56)
+            }
+            guard let image = GLTFKTX2.rgba(changed, maxSourcePixels: 608) else { continue }
+            for row in 0..<4 { pixels += image.pixels[(row * 304)..<(row * 304 + 16)] }
+        }
+        XCTAssertEqual(pixels.count / 64, 3856)
+        XCTAssertEqual(LoomInflater.crc32(pixels[...]), 0xA4FE134A)
+    }
+
     func testUnknownModesAndPatternsAreRejected() throws {
         let ktx = try opened("everyMode"), start = Int(ktx[80])
         func reads(_ block: [UInt8]) -> Bool {
