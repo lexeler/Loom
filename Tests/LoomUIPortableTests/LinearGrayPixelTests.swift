@@ -1,6 +1,6 @@
 import Foundation
-import LoomCore
 import XCTest
+@testable import LoomCore
 @testable import LoomUI
 
 final class LinearGrayPixelTests: XCTestCase {
@@ -43,6 +43,29 @@ final class LinearGrayPixelTests: XCTestCase {
         let count = pixels.count
         XCTAssertTrue(LoomLinearGray.convert(&pixels, width: count / 4, height: 1, row: count))
         XCTAssertEqual(pixels, expected)
+    }
+
+    func testEveryColorGetsTheLevelOfTheExactFormula() {
+        for alpha in [255, 254, 200, 128, 77, 20, 3, 2, 1] {
+            let levels = Array(stride(from: 0, through: 40, by: alpha == 255 ? 1 : 8)) + Array(stride(from: 41, through: 255, by: alpha == 255 ? 6 : 19)) + [255]
+            var pixels: [UInt8] = [], expected: [UInt8] = [], error: Float = 0
+            for red in levels {
+                for green in levels {
+                    for blue in levels {
+                        let (r, g, b, a) = (UInt8(red), UInt8(green), UInt8(blue), UInt8(alpha))
+                        let gray = r == g && g == b ? r : LoomLinearGray.gray(r, g, b, a)
+                        pixels += [b, g, r, a]
+                        expected += [gray, gray, gray, a]
+                        func light(_ v: UInt8) -> Float { LoomLinearGray.decode(min(1, Float(v) / Float(a))) }
+                        let level = LoomLinearGray.encode(0.2225 * light(r) + 0.7169 * light(g) + 0.0606 * light(b)) * Float(a)
+                        error = max(error, abs(LoomLinearGray.nearLevel(r, g, b, a) - level))
+                    }
+                }
+            }
+            XCTAssertLessThan(error, LoomLinearGray.nearMargin / 2, "\(alpha)")
+            XCTAssertTrue(LoomLinearGray.convert(&pixels, width: levels.count, height: levels.count * levels.count, row: levels.count * 4))
+            XCTAssertTrue(pixels == expected, "\(alpha)")
+        }
     }
 
     #if !canImport(CoreGraphics)
