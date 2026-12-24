@@ -109,6 +109,7 @@ extension SVGBuilder {
         guard useDepth < limits.maxUseDepth else { throw SVGError(message: "marker nested deeper than \(limits.maxUseDepth)") }
         let p = props(target)
         if reference(p[.mask], kind: "mask") != nil { warn("a mask on a marker is ignored") }
+        if let filter = p[.filter], filter.trimmed().lowercased() != "none" { warn("a filter on a marker is ignored") }
         let width = p["markerWidth"].flatMap { length($0, axis: 0) } ?? 3
         let height = p["markerHeight"].flatMap { length($0, axis: 1) } ?? 3
         let scale = p["markerUnits"] == "userSpaceOnUse" ? 1 : CGFloat(markerContext?.strokeWidth ?? 1)

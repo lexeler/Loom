@@ -34,6 +34,30 @@ final class VectorPictureTests: XCTestCase {
         return try Data(contentsOf: file)
     }
 
+    func testBlurAndShadowsArePainted() throws {
+        func painted(_ body: String) throws -> (Int, Int) -> [UInt8] {
+            XCTAssertTrue(try needsPicture(body), body)
+            let vector = try LoomSVG.compile("<svg viewBox='0 0 40 40'>\(body)</svg>").vector
+            let bgra = try XCTUnwrap(vector.pixels(width: 80, height: 80, current: Ink(0, 0, 0, 1)), body)
+            return { x, y in Array(bgra[(y * 80 + x) * 4..<(y * 80 + x) * 4 + 4]) }
+        }
+        let square = "<rect x='10' y='10' width='20' height='20' fill='red'"
+        let blurred = try painted("\(square) filter='blur(2px)'/>")
+        XCTAssertEqual(blurred(40, 40), [0, 0, 255, 255])
+        XCTAssertEqual(Double(blurred(19, 40)[3]) + Double(blurred(20, 40)[3]), 255, accuracy: 4)
+        XCTAssertEqual(Double(blurred(23, 40)[3]), 206, accuracy: 6)
+        XCTAssertEqual(blurred(5, 40), [0, 0, 0, 0])
+        let dropped = try painted("\(square) filter='drop-shadow(5px 3px 0 blue)'/>")
+        XCTAssertEqual(dropped(58, 58), [0, 0, 255, 255])
+        XCTAssertEqual(dropped(65, 60), [255, 0, 0, 255])
+        XCTAssertEqual(dropped(65, 24), [0, 0, 0, 0])
+        XCTAssertEqual(dropped(72, 40), [0, 0, 0, 0])
+        let faded = try painted("<clipPath id='c'><rect width='32' height='40'/></clipPath><g opacity='.5' clip-path='url(#c)' filter='drop-shadow(5px 0 0 blue)'>\(square)/></g>")
+        XCTAssertEqual(faded(40, 40), [0, 0, 128, 128])
+        XCTAssertEqual(faded(62, 40), [128, 0, 0, 128])
+        XCTAssertEqual(faded(66, 40), [0, 0, 0, 0])
+    }
+
     func testPlainDrawingsArePaintedDirectly() throws {
         for body in ["<circle cx='50' cy='50' r='40' fill='red' stroke='blue' stroke-width='4'/>",
                      "<rect width='100' height='50' fill='url(#across)'/>",

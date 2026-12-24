@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 
 extension Affine {
     var isUniform: Bool {
@@ -26,6 +27,7 @@ extension VectorContent {
             let n = nodes[i], index = i
             i = n.group ? Int(n.end) : i + 1
             if clipsAll(n) { continue }
+            if n.effect >= 0 { return true }
             let at = affine(n.transform).then(t)
             if n.clip >= 0 {
                 let clip = clips[Int(n.clip)]
@@ -103,11 +105,21 @@ private struct PictureFrame {
     }
 }
 
+private final class VectorEffectBudget {
+    private var left = VectorEffectPixels.maxPixels
+
+    func spend(_ count: Int) -> Bool {
+        left -= count
+        return left >= 0
+    }
+}
+
 private struct VectorPicture {
     let c: VectorContent
     let current: Ink
     let stroke: VectorStroke?
     let unit: Double
+    let effects = VectorEffectBudget()
 
     func nodes(_ from: Int, _ to: Int, at t: Affine) {
         var i = from
@@ -127,9 +139,25 @@ private struct VectorPicture {
             }
             let fades = n.opacity < 1 && (n.group || (!n.fill.isNone && n.isStroked))
             if fades || clipped { loom_drawing_open_group(fades ? n.opacity : 1, clipped) }
-            if n.group { nodes(index + 1, i, at: at) } else { shape(n, at: at, opacity: fades ? 1 : Double(n.opacity)) }
+            if n.effect >= 0 {
+                loom_drawing_open_group(1, false)
+                nodes(index + 1, i, at: at)
+                apply(c.effects[Int(n.effect)], at: at)
+                loom_drawing_close_group()
+            } else if n.group { nodes(index + 1, i, at: at) } else { shape(n, at: at, opacity: fades ? 1 : Double(n.opacity)) }
             if fades || clipped { loom_drawing_close_group() }
         }
+    }
+
+    private func apply(_ effect: VectorEffect, at t: Affine) {
+        let area = loom_drawing_group_area(UInt32(min(4096, max(0, Double(effect.reach) * t.magnitude)).rounded(.up)) + 1)
+        let width = Int(area.width), height = Int(area.height)
+        guard width > 0, height > 0, effects.spend(width * height * (1 + effect.shadows.count)) else { return }
+        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        guard loom_drawing_group_copy(area, &bgra, bgra.count), var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return }
+        pixels.apply(effect, at: CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: 0, ty: 0))
+        bgra = pixels.bgra
+        _ = loom_drawing_group_put(area, &bgra, bgra.count)
     }
 
     private func traceClip(_ clip: VectorClip, at placement: Affine) {
