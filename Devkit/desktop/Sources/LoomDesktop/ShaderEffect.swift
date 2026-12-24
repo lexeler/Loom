@@ -134,7 +134,7 @@ struct EffectShade {
         self.moves = effect.moves
         size = bounds.size
         animated = moves && !painter.reducesMotion
-        arguments = ShaderArguments(fields?["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        arguments = ShaderArguments(fields?["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? (program == nil ? 1e6 : ShaderArguments.unlimited) : Double(LoomShaderCode.maxUntrustedArgument))
         passes = ShaderEffect.passes(of: e.style.shader) ?? []
         if effect == .grayscale, passes.isEmpty, arguments.values[0].x <= 0 { return nil }
         area = c.t.area(bounds)
