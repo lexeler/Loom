@@ -45,18 +45,6 @@ final class GamePictures {
         deinit { close() }
     }
 
-    private final class Clock {
-        var time = 0.0
-        var last: Double?
-        var turn = 0
-
-        func advance(to now: Double, by scale: Double) -> Double {
-            time += min(0.25, max(0, now - (last ?? now))) * scale
-            last = now
-            return time
-        }
-    }
-
     private struct Place {
         let rect: CGRect
         let width: Int
@@ -72,7 +60,7 @@ final class GamePictures {
     private let images: Images
     private var rasters: [Key: Raster] = [:]
     private var atlases: [String: LoomGamePixels] = [:]
-    private var clocks: [ObjectIdentifier: Clock] = [:]
+    private var clocks: [ObjectIdentifier: (clock: LoomSceneryClock, turn: Int)] = [:]
     private var isDrawn = false
     private var scenery = 0
     private(set) var drawn = 0
@@ -86,9 +74,10 @@ final class GamePictures {
             paint(sprite, canvas, bounds, turn: turn, visible: visible)
             return nil
         }
-        let id = ObjectIdentifier(element), clock = clocks[id] ?? Clock(), scale = simulation.timeScale(of: element)
+        let id = ObjectIdentifier(element), scale = simulation.timeScale(of: element)
+        var clock = clocks[id]?.clock ?? LoomSceneryClock()
         guard let map = simulation.tilemap(of: element, time: clock.advance(to: time, by: scale)) else { return nil }
-        (clocks[id], clock.turn) = (clock, turn)
+        clocks[id] = (clock, turn)
         guard paint(map, id, canvas, turn: turn, visible: visible) else { return 0 }
         return scale > 0 ? map.nextFrame.map { $0 / scale } : nil
     }
@@ -147,16 +136,10 @@ final class GamePictures {
 
     private func paint(_ tile: LoomTilemapPicture.Tile, _ atlas: LoomGameAtlas, _ sheet: LoomGamePixels?, _ canvas: Canvas, turn: Int, visible: Area) {
         guard let sheet else { return }
-        var frame = tile.frame
-        if tile.degrees != 0 {
-            let angle = tile.degrees * .pi / 180, x = frame.midX - tile.pivot.x, y = frame.midY - tile.pivot.y, c = CGFloat(cos(angle)), s = CGFloat(sin(angle))
-            frame = frame.offsetBy(dx: x * c - y * s - x, dy: x * s + y * c - y)
-        }
-        let area = canvas.t.area(frame), limit = Double(scenery < Self.sceneryBytes / 2 ? Self.longestPart : Self.longestPart / 4)
+        let area = canvas.t.area(tile.frame), limit = Double(scenery < Self.sceneryBytes / 2 ? Self.longestPart : Self.longestPart / 4)
         let width = max(1, Int(min(limit, (area.width * canvas.scale).rounded()))), height = max(1, Int(min(limit, (area.height * canvas.scale).rounded())))
         let box = LoomGamePixels.box(width: width, height: height, degrees: tile.degrees)
-        let size = CGSize(width: Double(box.width) * Double(frame.width) / Double(width), height: Double(box.height) * Double(frame.height) / Double(height))
-        guard let place = place(CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height), canvas, visible: visible) else { return }
+        guard let place = place(tile.turnedFrame(width: width, height: height), canvas, visible: visible) else { return }
         let key = Key.tile(atlas: atlas.key, part: tile.part, flips: tile.flips, degrees: tile.degrees, width: width, height: height)
         let raster = rasters[key] ?? Raster()
         guard admits(raster, box.width * box.height * 4, turn: turn) else { return }

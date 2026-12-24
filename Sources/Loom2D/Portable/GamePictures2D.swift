@@ -83,18 +83,32 @@ public struct LoomPixelRect: Hashable {
     }
 }
 
+public struct LoomSceneryClock {
+    private(set) var time = 0.0
+    private var last: Double?
+
+    public init() {}
+
+    public mutating func advance(to now: Double, by scale: Double) -> Double {
+        time += min(0.25, max(0, now - (last ?? now))) * scale
+        last = now
+        return time
+    }
+}
+
 public struct LoomGameAtlas {
     public let key: String
+    let source: String
     public let image: String
     let art: LoomPixelArt?
     var clear: UInt32?
     var tint = LoomTilemap.untinted
 
-    init(key: String, image: String, art: LoomPixelArt?) { (self.key, self.image, self.art) = (key, image, art) }
+    init(key: String, image: String, art: LoomPixelArt?) { (self.key, source, self.image, self.art) = (key, key, image, art) }
 
     init(key: String, image: String, art: LoomPixelArt?, clear: UInt32?, tint: UInt32) {
         self.key = clear == nil && tint == LoomTilemap.untinted ? key : "\(key) \(clear ?? 0) \(tint)"
-        (self.image, self.art, self.clear, self.tint) = (image, art, clear, tint)
+        (source, self.image, self.art, self.clear, self.tint) = (key, image, art, clear, tint)
     }
 
     public var isDrawnInDocument: Bool { art != nil }
@@ -136,8 +150,16 @@ public struct LoomTilemapPicture {
         public let frame: CGRect
         public let flips: UInt32
         public let opacity: Double
-        public let pivot: CGPoint
         public let degrees: Double
+        let pivot: CGPoint
+
+        public func turnedFrame(width: Int, height: Int) -> CGRect {
+            guard degrees != 0, width > 0, height > 0 else { return frame }
+            let angle = degrees * .pi / 180, x = frame.midX - pivot.x, y = frame.midY - pivot.y, c = CGFloat(cos(angle)), s = CGFloat(sin(angle))
+            let box = LoomGamePixels.box(width: width, height: height, degrees: degrees)
+            let size = CGSize(width: CGFloat(box.width) * frame.width / CGFloat(width), height: CGFloat(box.height) * frame.height / CGFloat(height))
+            return CGRect(x: pivot.x + x * c - y * s - size.width / 2, y: pivot.y + x * s + y * c - size.height / 2, width: size.width, height: size.height)
+        }
     }
 
     public struct Backdrop {
@@ -210,7 +232,10 @@ public struct LoomTilemapPicture {
             switch part {
             case let .tiles(_, shift):
                 let by = moved(shift)
-                guard let range = layout.chunks(in: visible.offsetBy(dx: -by.x, dy: -by.y)), range.x <= range.z, range.y <= range.w else { continue }
+                guard let range = layout.chunks(in: visible.offsetBy(dx: -by.x, dy: -by.y)), range.x <= range.z, range.y <= range.w else {
+                    parts.append(.chunks([]))
+                    continue
+                }
                 parts.append(.chunks((Int(range.y)...Int(range.w)).flatMap { cy in
                     (Int(range.x)...Int(range.z)).map { cx in
                         Chunk(index: cy * columns + cx, frame: layout.chunkFrame(cx, cy).offsetBy(dx: by.x, dy: by.y), change: t.changes[cy * columns + cx], part: index)
@@ -223,7 +248,10 @@ public struct LoomTilemapPicture {
                 parts.append(.tiles(placed(group, at: moved(P2MapPlan.Shift(parallax: group.parallax)), scale: scale, visible: local, time: time)))
             case let .picture(i):
                 let picture = t.map.pictures[i]
-                guard let sheet = t.plan.index(of: picture) else { continue }
+                guard let sheet = t.plan.index(of: picture) else {
+                    parts.append(.tiles([]))
+                    continue
+                }
                 parts.append(.backdrop(Backdrop(sheet: sheet, opacity: Double(picture.opacity), origin: moved(P2MapPlan.Shift(offset: picture.offset, parallax: picture.parallax)),
                                                 scale: scale, visible: local, repeats: (picture.repeatsX, picture.repeatsY))))
             }
@@ -255,7 +283,7 @@ public struct LoomTilemapPicture {
                 guard let source = plan.source(now, in: map, tint: layer.tint) else { continue }
                 let size = CGSize(width: CGFloat(source.part.width) * scale, height: CGFloat(source.part.height) * scale)
                 let corner = CGPoint(x: place.x + CGFloat(x) * width + CGFloat(source.offset.x) * scale, y: place.y + CGFloat(y + 1) * height - size.height + CGFloat(source.offset.y) * scale)
-                tiles.append(Tile(sheet: source.sheet, part: source.part, frame: CGRect(origin: corner, size: size), flips: now & ~LoomTilemap.gidMask, opacity: Double(layer.opacity), pivot: .zero, degrees: 0))
+                tiles.append(Tile(sheet: source.sheet, part: source.part, frame: CGRect(origin: corner, size: size), flips: now & ~LoomTilemap.gidMask, opacity: Double(layer.opacity), degrees: 0, pivot: .zero))
             }
         }
         return tiles
@@ -274,7 +302,7 @@ public struct LoomTilemapPicture {
             let size = CGSize(width: CGFloat(tile.width) * scale, height: CGFloat(tile.height) * scale)
             let offset = CGPoint(x: CGFloat(source.offset.x) * size.width / CGFloat(source.part.width), y: CGFloat(source.offset.y) * size.height / CGFloat(source.part.height))
             let frame = CGRect(x: pivot.x - CGFloat(tile.anchor.x) * size.width + offset.x, y: pivot.y - CGFloat(tile.anchor.y) * size.height + offset.y, width: size.width, height: size.height)
-            return Tile(sheet: source.sheet, part: source.part, frame: frame, flips: now & ~LoomTilemap.gidMask, opacity: Double(group.opacity), pivot: pivot, degrees: Double(tile.rotation))
+            return Tile(sheet: source.sheet, part: source.part, frame: frame, flips: now & ~LoomTilemap.gidMask, opacity: Double(group.opacity), degrees: Double(tile.rotation), pivot: pivot)
         }
     }
 
