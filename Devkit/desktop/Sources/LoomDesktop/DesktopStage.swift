@@ -1086,6 +1086,7 @@ final class DesktopStage: LoomWindowSystem {
                     surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
                     surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map(part))) }, uniquingKeysWith: { $1 })
                     order.append(view)
+                    (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
                     hosts = true
                 }
             }
@@ -1138,6 +1139,28 @@ final class DesktopStage: LoomWindowSystem {
     func follow(active: Bool) {
         defer { isActive = active }
         if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
+    }
+
+    /// The last stop of a document hands Tab to the next document of the window, in reading order, and the first stop hands Shift+Tab to the one before; the last one goes round to the first. One document alone keeps its own cycle, and an open menu or card keeps the focus where it is.
+    func handOverFocus(from screen: Screen, back: Bool) -> Bool {
+        guard !screen.top.showsMenu, Desktop.card == nil, !order.contains(where: { ($0.surface as? Screen)?.showsMenu == true }) else { return false }
+        func corner(_ view: LoomView) -> CGPoint {
+            var point = CGPoint.zero
+            var next: LoomHostView? = view
+            while let current = next { point = CGPoint(x: point.x + current.shownFrame.minX, y: point.y + current.shownFrame.minY); next = current.superview }
+            return point
+        }
+        let panes = order.filter { view in
+            guard view.acceptsFocus, !view.passesThroughUnpainted, view.superview?.isHidden == false, !view.isHidden, let pane = view.surface as? Screen else { return false }
+            return pane === screen || !pane.tabStops(keeping: nil).isEmpty
+        }.sorted { (corner($0).x, corner($0).y) < (corner($1).x, corner($1).y) }
+        let own = sequence(first: screen, next: \.parent).first { holder in order.contains { $0.surface === holder } } ?? screen
+        guard panes.count > 1, let at = panes.firstIndex(where: { $0.surface === own }) else { return false }
+        let target = panes[(at + (back ? -1 : 1) + panes.count) % panes.count]
+        guard let next = target.surface as? Screen else { return false }
+        own.releaseKeyboard()
+        window.makeFirstResponder(target)
+        return next.takeKeyboard(back: back)
     }
 
     private func entersPane(back: Bool) -> Bool {

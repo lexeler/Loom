@@ -5463,5 +5463,77 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(navigation.controller === settings)
         XCTAssertEqual(info.events, ["shown", "hidden"])
     }
+    private func panes(_ count: Int, in window: LoomViewWindow) throws -> [LoomView] {
+        prepareDesktopText()
+        return try (0 ..< count).map { index in
+            let view = LoomView(document: try LoomCompiler.compile("""
+            VStack {
+                Rect().fill("#ff0000").frame(width: 40, height: 20).id("first").onTap {}
+                Rect().fill("#00ff00").frame(width: 40, height: 20).id("last").onTap {}
+            }
+            """), context: context(.standard), frame: CGRect(x: CGFloat(index) * 100, y: 0, width: 80, height: 100), trust: .app)
+            window.root.addSubview(view)
+            return view
+        }
+    }
+
+    private func tab(_ window: LoomViewWindow, back: Bool = false) { ((window.focusTarget as? LoomView)?.surface as? Screen)?.key("tab", modifiers: back ? 1 : 0) }
+
+    private func focusedID(_ view: LoomView) -> String? { (view.surface as? Screen)?.focused?.style.id }
+
+    func testTheLastStopOfADocumentHandsTabToTheNextDocumentAndShiftTabBack() throws {
+        let window = LoomViewWindow(size: CGSize(width: 300, height: 100))
+        let views = try panes(3, in: window)
+        let stage = try DesktopStage(window, title: "Tab across documents")
+        stage.show()
+        let drew = Desktop.drawsFrames
+        addTeardownBlock { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        for _ in 0 ..< 3 {
+            stage.arrange(in: CGSize(width: 300, height: 100), scale: 1, time: 0)
+            stage.screen.frame(CGSize(width: 300, height: 100), scale: 1, time: 0)
+        }
+        let screens = try views.map { try XCTUnwrap($0.surface as? Screen) }
+        window.makeFirstResponder(views[0])
+        screens[0].focusControl(try XCTUnwrap(views[0].element(id: "last")))
+        tab(window)
+        XCTAssertTrue(window.focusTarget === views[1])
+        XCTAssertEqual(focusedID(views[1]), "first")
+        XCTAssertNil(focusedID(views[0]), "the document that gave the focus away keeps none")
+        tab(window)
+        XCTAssertEqual(focusedID(views[1]), "last", "inside a document Tab goes on as before")
+        tab(window)
+        XCTAssertTrue(window.focusTarget === views[2])
+        XCTAssertEqual(focusedID(views[2]), "first")
+        tab(window, back: true)
+        XCTAssertTrue(window.focusTarget === views[1])
+        XCTAssertEqual(focusedID(views[1]), "last", "Shift+Tab from the first stop arrives at the last stop of the document before")
+        screens[1].focusControl(try XCTUnwrap(views[1].element(id: "last")))
+        window.makeFirstResponder(views[2])
+        screens[2].focusControl(try XCTUnwrap(views[2].element(id: "last")))
+        tab(window)
+        XCTAssertTrue(window.focusTarget === views[0], "after the last document comes the first")
+        XCTAssertEqual(focusedID(views[0]), "first")
+    }
+
+    func testOneDocumentAloneStillCyclesAndAnOpenCardKeepsTheFocus() throws {
+        let window = LoomViewWindow(size: CGSize(width: 300, height: 100))
+        let views = try panes(1, in: window)
+        let stage = try DesktopStage(window, title: "Tab in one document")
+        stage.show()
+        let drew = Desktop.drawsFrames
+        addTeardownBlock { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        for _ in 0 ..< 3 {
+            stage.arrange(in: CGSize(width: 300, height: 100), scale: 1, time: 0)
+            stage.screen.frame(CGSize(width: 300, height: 100), scale: 1, time: 0)
+        }
+        let screen = try XCTUnwrap(views[0].surface as? Screen)
+        window.makeFirstResponder(views[0])
+        screen.focusControl(try XCTUnwrap(views[0].element(id: "last")))
+        tab(window)
+        XCTAssertEqual(focusedID(views[0]), "first")
+        XCTAssertTrue(window.focusTarget === views[0])
+    }
 }
 #endif

@@ -258,6 +258,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var rowsChanged: (() -> Void)?
     var spoilersChanged: (() -> Void)?
     var onFieldSync: ((Field?, Bool) -> Void)?
+    /// set by the stage that shows this screen as one of its documents: Tab leaves at the last stop, Shift+Tab at the first
+    var handsOverFocus: ((Screen, Bool) -> Bool)?
     var typed: ((String, String, Int) -> Void)?
     var pressed: ((String, String, Range<Int>) -> Bool)?
     var submitted: ((String, String) -> Void)?
@@ -4013,9 +4015,24 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else {
             stops = tabStops(keeping: current)
         }
+        if !fieldsOnly, let current, let at = stops.firstIndex(where: { $0 === current }), at == (back ? 0 : stops.count - 1),
+           sequence(first: self, next: \.parent).contains { $0.handsOverFocus?(self, back) == true } { return }
         guard let next = LoomFocusTraversal.next(in: stops, after: current, forward: !back) else { return }
         focusControl(next)
         if !fieldsOnly, let field = painter.field, let e = field.element, !Field.takesKeys(e) { selectAllText(in: field) }
+    }
+
+    func releaseKeyboard() {
+        unfocus()
+        for child in nestedScreens { child.releaseKeyboard() }
+    }
+
+    /// Tab or Shift+Tab arrives from another pane: the first stop of this one, or the last
+    func takeKeyboard(back: Bool) -> Bool {
+        let stops = tabStops(keeping: nil)
+        guard let stop = back ? stops.last : stops.first else { return false }
+        focusControl(stop)
+        return true
     }
 
     func focusControl(_ next: Element) {
