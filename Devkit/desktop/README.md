@@ -270,7 +270,7 @@ A name whose picture arrives later or changes is announced with `LoomImageNames`
 
 ## Backdrops
 
-`.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view gets a panel instead, or nothing with `variableBlur`.
+`.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. Where nothing can be blurred, as in a turned view, a material is an opaque plate in its own tone under its `tint`, so `dark` and `ultraDark` stay dark in both themes. The plate also stands in for the materials while the system reduces transparency, as on macOS. A plain `blur` gets a panel in a turned view and keeps blurring with reduced transparency, and `variableBlur` gets nothing in a turned view.
 
 On a renderer without effects the host draws what is below the view into a small bitmap, blurs it and keeps it while nothing in it changes. A larger blur uses a smaller bitmap, as on the GPU.
 
@@ -565,7 +565,7 @@ On Linux the state comes from the NetworkMonitor portal over the connection of t
 
 `Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. `voiceOverEnabled` reports a running screen reader from `SPI_GETSCREENREADER` and active UI Automation access, updates on `WM_SETTINGCHANGE` and access state changes, and `announce(_:)` speaks through `UiaRaiseNotificationEvent` on the app's own window.
 
-An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` and `--bench` don't follow the system. `--verbose` prints the settings at startup and after each change.
+An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel and a backdrop material as an opaque plate. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` and `--bench` don't follow the system. `--verbose` prints the settings at startup and after each change.
 
 ## Windows tray icon
 

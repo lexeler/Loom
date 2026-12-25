@@ -1456,7 +1456,7 @@ final class Painter {
             BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
         } else if s.backdrop != .null, isFlat {
             blurred = Backdrop(s.backdrop, palette).map { backdrop in
-                if c.isFlat, c.place.isStraight { needsWindow = true }
+                if c.isFlat, c.place.isStraight, backdrop.isBlurred { needsWindow = true }
                 return c.backdrop(backdrop, bounds, radii)
             } ?? false
             if !blurred, backdrop != .null { surface(backdrop, c, bounds, radii) }
