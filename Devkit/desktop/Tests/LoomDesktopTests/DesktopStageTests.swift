@@ -1410,6 +1410,51 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.runtime.root.children.last.map(view.hostsContent), false)
     }
 
+    private final class Sticker: LoomLayerProvider {
+        let nativeContent: LoomHostLayer = SimpleLayer()
+        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+    }
+
+    private func stickerPage(layers: LoomHostedLayerFactory?) throws -> LoomView {
+        let source = "VStack(spacing: 0) { Media(\"lottie:plane\").frame(width: 80, height: 40).id(\"top\"); Media(\"lottie:monkey\").frame(width: 80, height: 40).id(\"bottom\") }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), layers: layers, trust: .app)
+        size = CGSize(width: 80, height: 80)
+        try show(view)
+        return view
+    }
+
+    private func standsBehind(_ id: String, in view: LoomView) throws -> Bool {
+        let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id))
+        let image = try XCTUnwrap(view.snapshotImage(scale: 1))
+        return image.pixels[Int(rect.midY) * image.bytesPerRow + Int(rect.midX) * 4 + 3] > 0
+    }
+
+    func testAMountedLayerLeavesNoStandInBehindItAndAMediaWithoutOneKeepsIt() throws {
+        let view = try stickerPage { $0.style.image == "lottie:plane" ? Sticker() : nil }
+        XCTAssertFalse(try standsBehind("top", in: view))
+        XCTAssertTrue(try standsBehind("bottom", in: view))
+        XCTAssertEqual(view.hostsContent(of: try XCTUnwrap(view.element(id: "top"))), true)
+        XCTAssertEqual(view.hostsContent(of: try XCTUnwrap(view.element(id: "bottom"))), false)
+    }
+
+    func testTheStandInGoesWhenALayerComesLaterAndComesBackWhenItIsTakenAway() throws {
+        let view = try stickerPage(layers: nil)
+        XCTAssertTrue(try standsBehind("top", in: view))
+        XCTAssertTrue(try standsBehind("bottom", in: view))
+        view.hostedLayers = { _ in Sticker() }
+        settle()
+        XCTAssertFalse(try standsBehind("top", in: view))
+        XCTAssertFalse(try standsBehind("bottom", in: view))
+        view.hostedLayers = { $0.style.image == "lottie:monkey" ? Sticker() : nil }
+        settle()
+        XCTAssertTrue(try standsBehind("top", in: view))
+        XCTAssertFalse(try standsBehind("bottom", in: view))
+        view.hostedLayers = nil
+        settle()
+        XCTAssertTrue(try standsBehind("top", in: view))
+        XCTAssertTrue(try standsBehind("bottom", in: view))
+    }
+
     func testAHostHidesAnElementAndSizesItsMedia() throws {
         let source = "VStack(spacing: 0) { Media(\"card\").id(\"card\") }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
