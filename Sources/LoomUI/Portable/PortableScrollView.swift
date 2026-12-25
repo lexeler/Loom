@@ -49,6 +49,7 @@ open class ScrollView: LoomHostView {
             }
         }
 
+        public var postsBoundsChangedNotifications = true
         public var documentRect: CGRect { bounds.union(document?.frame ?? .zero) }
 
         public var documentVisibleRect: CGRect {
@@ -61,7 +62,19 @@ open class ScrollView: LoomHostView {
         public func scroll(to point: CGPoint) {
             let area = documentRect
             func kept(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { value.isFinite ? max(low, min(value, max(low, high))) : low }
+            let previous = plane.frame.origin
             plane.setFrameOrigin(CGPoint(x: -kept(point.x, area.minX - insets.left, area.maxX + insets.right - bounds.width), y: -kept(point.y, area.minY - insets.top, area.maxY + insets.bottom - bounds.height)))
+            if plane.frame.origin != previous { boundsChanged() }
+        }
+
+        public override func frameSizeDidChange(from previous: CGSize) {
+            super.frameSizeDidChange(from: previous)
+            boundsChanged()
+        }
+
+        private func boundsChanged() {
+            guard postsBoundsChangedNotifications else { return }
+            NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
         }
     }
 

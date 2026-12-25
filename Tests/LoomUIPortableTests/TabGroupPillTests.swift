@@ -45,23 +45,61 @@ final class TabGroupPillTests: XCTestCase {
         let stretch = LoomGlassStretch(scaleX: 2, scaleY: 1, tx: 12, ty: 3)
         for elastic in [false, true] {
             var pressed = state(elastic: elastic)
-            XCTAssertNil(pressed.stretch(at: .zero))
+            XCTAssertNil(pressed.barStretch(to: .zero))
             press(&pressed, 1)
             let lifted = layout.itemFrames[1].insetBy(dx: -8, dy: -8)
             XCTAssertEqual(pill(pressed, press: stretch).frame, elastic ? lifted.offsetBy(dx: 2, dy: 1) : lifted)
             XCTAssertEqual(pill(pressed, still: true, press: stretch).frame, layout.itemFrames[1])
-            XCTAssertEqual(pressed.stretch(at: CGPoint(x: layout.itemFrames[1].midX + 5, y: 18)), elastic ? CGPoint(x: 5, y: -2) : nil)
+            let pulled = LoomGlassTouchPlan.stretch(size: CGSize(width: 408, height: 48), tracking: true, delta: CGPoint(x: 5, y: -2))
+            XCTAssertEqual(pressed.barStretch(to: CGPoint(x: layout.itemFrames[1].midX + 5, y: 18)), elastic ? pulled : nil)
         }
     }
 
-    func testALensThatReachesTheEdgesFollowsTheFingerInsteadOfTheStretch() {
-        let stretch = LoomGlassStretch(scaleX: 2, scaleY: 1, tx: 12, ty: 3), lifted = layout.itemFrames[3].insetBy(dx: -10, dy: -8)
+    func testAGlassLensFollowsTheFingerInsteadOfTheStretch() {
+        let stretch = LoomGlassStretch(scaleX: 2, scaleY: 1, tx: 12, ty: 3), lifted = layout.itemFrames[3].insetBy(dx: -8, dy: -8)
         for (elastic, offset) in [(true, 4.0), (false, 0)] {
             var pressed = state(elastic: elastic)
+            pressed.hasGlassLens = true
             press(&pressed, 3, dragTo: 500)
-            let shown = pressed.pill(in: layout, nativeLens: true, reachesEdges: true, reduceMotion: false, origin: .zero, press: stretch) { (self.layout.itemFrames[$0], 30) }
-            XCTAssertEqual(shown.frame, lifted.offsetBy(dx: offset, dy: 0))
+            XCTAssertEqual(pill(pressed, lens: true, press: stretch).frame, lifted.offsetBy(dx: offset, dy: 0))
         }
+    }
+
+    func testABarUnderAGlassLensFollowsTheFingerInWholePointsOnceItIsLifted() {
+        let center = layout.itemFrames[1].midX, touch = CGPoint(x: center + 4.6, y: 18.4)
+        for (elastic, glass) in [(true, true), (true, false), (false, true)] {
+            var pressed = state(elastic: elastic)
+            pressed.hasGlassLens = glass
+            XCTAssertEqual(pressed.followed(touch), touch)
+            press(&pressed, 1)
+            XCTAssertEqual(pressed.followed(touch), elastic && glass ? CGPoint(x: center + 5, y: 18.4) : touch)
+            XCTAssertEqual([10, 10.44, 10.46].map(pressed.barFollows), glass ? [false, false, true] : [true, true, true])
+            let stretched = LoomGlassTouchPlan.barStretch(size: CGSize(width: 408, height: 48), start: CGPoint(x: center, y: 20), point: touch)
+            if glass { XCTAssertEqual(pressed.barStretch(to: touch), elastic ? stretched : nil) }
+            XCTAssertEqual([pressed.barLift, pressed.barDrop].map(\.stiffness), glass ? [411, 311.5] : [568, 460])
+            XCTAssertEqual(pressed.barPull?.stiffness, glass ? 411 : nil)
+        }
+        var idle = state(elastic: true)
+        idle.hasGlassLens = true
+        XCTAssertFalse(idle.barFollows(at: 20))
+        XCTAssertNil(idle.barStretch(to: touch))
+    }
+
+    func testABarWhoseTabsCanBeMovedStretchesOnlyUnderAGlassLensAndUntilATabIsPickedUp() {
+        for glass in [false, true] {
+            var held = state(reorder: true, elastic: true)
+            held.hasGlassLens = glass
+            press(&held, 0)
+            XCTAssertEqual(held.stretches, glass)
+            _ = held.drag(to: CGPoint(x: 200, y: 20), timestamp: 11, in: layout)
+            XCTAssertNotNil(held.reorderGesture)
+            XCTAssertFalse(held.stretches)
+        }
+    }
+
+    func testTheMarkerSpringsToTheChoiceAndDroppedTabsEaseIntoPlace() {
+        XCTAssertEqual([true, false].map(LoomSegmentsTransition.selectingTab), [.spring(0.4), .immediate])
+        XCTAssertEqual([false, true].map(LoomSegmentsTransition.settlingTabs), [.easeOut(0.22), .immediate])
     }
 
     func testAReorderHidesThePillAndMovesItWithTheSelectedItem() {

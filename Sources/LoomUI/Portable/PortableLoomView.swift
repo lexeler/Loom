@@ -347,7 +347,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var hostedLayers: LoomHostedLayerFactory? { didSet { unmountHostedLayers(); mountMedia() } }
     public var hostedLayerFilter: LoomHostedLayerFilter? { didSet { if hostedLayers != nil { mountMedia() } } }
     public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { syncHostedPlayback() } } }
-    var mountedLayers: [LoomMountedLayer] = []
+    var mountedLayers: [LoomMountedLayer] = [] {
+        didSet { hostedLayerLookup = .unused }
+    }
+    private enum HostedLayerLookup {
+        case unused
+        case scanned
+        case indexed([ObjectIdentifier: Int])
+    }
+    private var hostedLayerLookup = HostedLayerLookup.unused
     weak var documentLayer: SimpleLayer?
     private(set) var slots: LoomNativeSlotRegistry?
     private var mountedHierarchy = (0, 0)
@@ -667,7 +675,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         updateNow()
     }
 
-    public override var shownColor: LoomColor { backgroundColor.alpha > 0 ? backgroundColor : theme.color(ColorRef(string: backgroundToken), default: "clear") }
+    public override var shownColor: LoomColor {
+        let own = (backing as? LoomViewLayer)?.shownBackground ?? backgroundColor
+        return own.alpha > 0 ? own : theme.color(ColorRef(string: backgroundToken), default: "clear")
+    }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
     private var imageSourceChanged = false
     private var measuredImageScale: CGFloat?
@@ -1016,7 +1027,33 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public func hostsContent(of element: Element) -> Bool {
-        nativeView(for: element) != nil || mountedLayers.contains { $0.element === element && $0.isCurrent }
+        if nativeView(for: element) != nil { return true }
+        if mountedLayers.count <= 32 {
+            return mountedLayers.contains { $0.element === element && $0.isCurrent }
+        }
+        return indexedMountedLayer(for: element)
+    }
+
+    private func indexedMountedLayer(for element: Element) -> Bool {
+        let positions: [ObjectIdentifier: Int]
+        switch hostedLayerLookup {
+        case .unused:
+            hostedLayerLookup = .scanned
+            return hasMountedLayer(for: element)
+        case .scanned:
+            var built = [ObjectIdentifier: Int](minimumCapacity: mountedLayers.count)
+            for index in mountedLayers.indices { built[ObjectIdentifier(mountedLayers[index].element)] = index }
+            hostedLayerLookup = .indexed(built)
+            positions = built
+        case .indexed(let known):
+            positions = known
+        }
+        guard let index = positions[ObjectIdentifier(element)] else { return false }
+        return mountedLayers[index].isCurrent
+    }
+
+    private func hasMountedLayer(for element: Element) -> Bool {
+        mountedLayers.contains { $0.element === element && $0.isCurrent }
     }
 
     @discardableResult
@@ -1210,6 +1247,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             self?.measureChildDocument(element, maxWidth: maxWidth) ?? self?.mediaMeasure?(element, maxWidth)
         }
         if let explicitLayoutDirection { _ = turnLayout(rightToLeft: explicitLayoutDirection == .rightToLeft) }
+    }
+
+    public override func accessibilityLabel() -> String? { accessibility.label }
+
+    public override func setAccessibilityLabel(_ label: String?) {
+        guard accessibility.label != label else { return }
+        accessibility.label = label
+        LoomHostMotion.requestFrame()
     }
 
     public override func accessibilityParent() -> Any? {
