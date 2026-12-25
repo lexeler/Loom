@@ -76,22 +76,28 @@ final class PortableScrollMembersTests: XCTestCase {
     }
 
     func testOnlyTheShownPageIsRenderedAndHoldsTheSwipeBack() throws {
-        let view = try show("""
-        state page = 0
-        Pager(selection: $page) {
-            Rect().frame(width: 100, height: 100).id("first")
-            Pager(selection: 1) { Rect(); Rect().id("inner") }.frame(width: 100, height: 100)
-        }.frame(width: 100, height: 100)
-        """)
-        let first = try XCTUnwrap(view.element(id: "first")), inner = try XCTUnwrap(view.element(id: "inner"))
-        XCTAssertTrue(view.isRendered(first))
-        XCTAssertFalse(view.isRendered(inner))
-        XCTAssertFalse(view.pagerBlocksSwipeBack)
-        view.runtime.set("page", 1)
-        view.updateNow()
-        XCTAssertTrue(view.isRendered(inner))
-        XCTAssertFalse(view.isRendered(first))
-        XCTAssertTrue(view.pagerBlocksSwipeBack)
+        func pager(_ frame: String) -> String {
+            """
+            Pager(selection: $page) {
+                Rect().frame(width: 100, height: 100).id("first")
+                Pager(selection: 1) { Rect(); Rect().id("inner") }.frame(width: 100, height: 100)
+            }\(frame).id("pager")
+            """
+        }
+        for body in [pager(".frame(width: 100, height: 100)"), "ScrollView { \(pager(".frame(width: 100)")) }.frame(width: 100, height: 100)"] {
+            let view = try show("state page = 0\n" + body)
+            let first = try XCTUnwrap(view.element(id: "first"), body), inner = try XCTUnwrap(view.element(id: "inner"), body)
+            XCTAssertTrue(view.isRendered(first), body)
+            XCTAssertFalse(view.isRendered(inner), body)
+            XCTAssertFalse(view.pagerBlocksSwipeBack, body)
+            view.runtime.set("page", 1)
+            view.updateNow()
+            XCTAssertTrue(view.isRendered(inner), body)
+            XCTAssertTrue(view.pagerBlocksSwipeBack, body)
+            XCTAssertTrue(view.isRendered(first), "the page that leaves is kept while it slides out")
+            view.releasePages(of: try XCTUnwrap(view.element(id: "pager"), body))
+            XCTAssertFalse(view.isRendered(first), body)
+        }
     }
 
     func testAWheelDoesNotTurnPastTheFirstPageOrWithoutPages() throws {
