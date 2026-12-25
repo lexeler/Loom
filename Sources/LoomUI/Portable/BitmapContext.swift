@@ -10,6 +10,8 @@ final class LoomBitmapContext: LoomDrawingContext {
         var area: CGRect
         var mask: [Float]?
         var antialiases = true
+        var quality = LoomPictureDrawing.Quality.automatic
+        var blend = LoomPictureDrawing.Blend.normal
     }
 
     private var picture: LoomSoftwarePicture
@@ -33,12 +35,18 @@ final class LoomBitmapContext: LoomDrawingContext {
         state.area.isNull ? .null : state.area.applying(device.inverted())
     }
 
+    var interpolationQuality: LoomPictureDrawing.Quality {
+        get { state.quality }
+        set { state.quality = newValue }
+    }
+
     func saveGState() { saved.append(state) }
     func restoreGState() { if let last = saved.popLast() { state = last } }
     func translateBy(x: CGFloat, y: CGFloat) { state.transform = state.transform.translatedBy(x: x, y: y) }
     func scaleBy(x: CGFloat, y: CGFloat) { state.transform = state.transform.scaledBy(x: x, y: y) }
     func concatenate(_ transform: CGAffineTransform) { state.transform = transform.concatenating(state.transform) }
     func setFillColor(_ color: LoomColor) { state.color = color }
+    func setBlendMode(_ mode: LoomPictureDrawing.Blend) { state.blend = mode }
     func setAllowsAntialiasing(_ allows: Bool) { allowsAntialiasing = allows }
     func setShouldAntialias(_ antialiases: Bool) { state.antialiases = antialiases }
     func setAllowsFontSmoothing(_ allows: Bool) {}
@@ -55,6 +63,9 @@ final class LoomBitmapContext: LoomDrawingContext {
         paint(.fill(state.color, rect), device)
     }
 
+    func clear(_ rect: CGRect) { paint(.clear(rect), device) }
+    func draw(_ image: LoomPixelImage, in rect: CGRect) { paint(.image(image, rect, state.quality), device) }
+
     func draw(_ text: LoomHostTextLayout?, at origin: CGPoint) {
         let device = device, scale = device.a, point = origin.applying(device)
         guard let text, scale > 0, device.d == scale, device.b == 0, device.c == 0,
@@ -67,7 +78,7 @@ final class LoomBitmapContext: LoomDrawingContext {
     private func paint(_ content: LoomPictureDrawing.Content, _ transform: CGAffineTransform) {
         guard state.area.width > 0, state.area.height > 0 else { return }
         let box = state.area.integral
-        picture.paint(content, transform: transform, clip: .init(columns: Int(box.minX) ..< Int(box.maxX), rows: Int(box.minY) ..< Int(box.maxY), mask: state.mask, isCrisp: isCrisp)) { LoomPixelGrid($0) }
+        picture.paint(content, blend: state.blend, transform: transform, clip: .init(columns: Int(box.minX) ..< Int(box.maxX), rows: Int(box.minY) ..< Int(box.maxY), mask: state.mask, isCrisp: isCrisp)) { LoomPixelGrid($0) }
     }
 
     func makeImage() -> LoomPixelImage? { isWhole ? picture.grid.image : nil }

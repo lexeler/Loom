@@ -149,7 +149,6 @@ final class PortableThemeSourceTests: XCTestCase {
         XCTAssertFalse(view.hasPendingUpdate)
     }
 
-    #if canImport(CoreGraphics)
     func testGrayscaleTokenHasFourSRGBComponents() throws {
         var theme = LoomTheme.light
         theme.colors["ink"] = LoomColor(gray: 0.5, alpha: 0.5)
@@ -158,6 +157,5 @@ final class PortableThemeSourceTests: XCTestCase {
         XCTAssertEqual(parts?.count, 4)
         XCTAssertEqual(parts?.last?.asDouble, 0.5)
     }
-    #endif
 }
 #endif

@@ -86,6 +86,44 @@ final class PortableThemeTests: XCTestCase {
         }
     }
 
+    private final class Symbols: LoomPictureBackend {
+        var asked: [LoomSymbolPicture] = []
+
+        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
+
+        func image(of symbol: LoomSymbolPicture) -> LoomImage? {
+            asked.append(symbol)
+            guard symbol.name == "lock.fill" else { return nil }
+            let width = Int((symbol.size * symbol.scale).rounded(.up)), height = width * 2
+            return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: (0 ..< width * height).flatMap { _ in [0, 0, 0, 255] as [UInt8] }).map { LoomImage($0, size: CGSize(width: symbol.size, height: symbol.size * 2)) }
+        }
+    }
+
+    func testASymbolHasItsOwnSizeAndIsDrawnAtTheScaleItIsShownWith() throws {
+        XCTAssertNil(LoomImage(symbol: "lock.fill", size: 5, weight: .bold))
+        let backend = Symbols()
+        LoomPictureBackends.current = backend
+        defer { LoomPictureBackends.current = nil }
+        XCTAssertNil(LoomImage(symbol: "no.such.symbol", size: 5, weight: .bold))
+        let image = try XCTUnwrap(LoomImage(symbol: "lock.fill", size: 5, weight: .bold))
+        XCTAssertEqual(image.size, CGSize(width: 5, height: 10))
+        XCTAssertEqual([image.cgImage?.width, image.cgImage(scale: 2)?.width, image.cgImage(scale: 2, size: CGSize(width: 15, height: 30))?.width], [5, 10, 30])
+        XCTAssertTrue(backend.asked.dropFirst().allSatisfy { $0.size == 5 && $0.weight == .bold })
+        XCTAssertNil(image.vector)
+        XCTAssertEqual(LoomImage.Weak(image).image, image)
+    }
+
+    func testASymbolTakesTheColorItIsGiven() throws {
+        LoomPictureBackends.current = Symbols()
+        defer { LoomPictureBackends.current = nil }
+        let image = try XCTUnwrap(LoomImage(symbol: "lock.fill", size: 5, weight: .regular)), red = LoomColor(red: 1, green: 0, blue: 0)
+        for drawn in [image.image(scale: 2, tint: red), image.precomposed(red, scale: 2)] {
+            let drawn = try XCTUnwrap(drawn)
+            XCTAssertEqual([drawn.width, drawn.height], [10, 20])
+            XCTAssertEqual(Array(drawn.pixels[0 ..< 4]), [0, 0, 255, 255])
+        }
+    }
+
     private final class Fonts: LoomFontSource {
         func metrics(of face: LoomFontFace, size: CGFloat) -> LoomFontMetrics? {
             guard face.name == LoomFontFace.systemName || face.name == "Known" else { return nil }

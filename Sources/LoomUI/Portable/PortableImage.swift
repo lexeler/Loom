@@ -10,6 +10,7 @@ public struct LoomImage: Hashable {
         case pixels(LoomPixelImage)
         case vector(LoomVector, LoomVectorTable.Scaling)
         case encoded(Data)
+        case symbol(String, size: CGFloat, LoomFontWeight)
     }
 
     private final class Picture {
@@ -45,6 +46,11 @@ public struct LoomImage: Hashable {
         self.init(image)
     }
 
+    public init?(symbol name: String, size: CGFloat, weight: LoomFontWeight) {
+        guard let image = LoomPictureBackends.current?.image(of: LoomSymbolPicture(name: name, size: size, weight: weight, scale: 1)) else { return nil }
+        self.init(Picture(.symbol(name, size: size, weight), size: image.size))
+    }
+
     public var size: CGSize { picture.size }
     public var pattern: LoomColor { .clear }
     public var identity: AnyObject { picture }
@@ -65,6 +71,9 @@ public struct LoomImage: Hashable {
         case let .encoded(data):
             let image = LoomPictureBackends.current?.image(from: data, size: size ?? picture.size, scale: scale)
             return image.flatMap { image in tint.map { LoomImageTransform.tinted(image, color: $0, space: deviceColorSpace) } ?? image }
+        case let .symbol(name, points, weight):
+            let shown = size ?? picture.size, zoom = max(shown.width / picture.size.width, shown.height / picture.size.height)
+            return LoomPictureBackends.current?.image(of: LoomSymbolPicture(name: name, size: points, weight: weight, scale: scale * zoom))?.image(scale: 1, tint: tint)
         case let .vector(vector, _):
             return LoomPictureBackends.current?.image(of: LoomVectorPicture(vector: vector, size: size ?? picture.size, scale: scale, tint: tint))
         }
