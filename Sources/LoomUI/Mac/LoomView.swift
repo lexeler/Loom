@@ -1696,10 +1696,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return undrawn ? moved : nil
     }
 
-    private func invalidateThemedText(_ root: Element, identity: Int) {
-        LoomPipeline.invalidateThemedText(root, identity: identity)
-    }
-
     private func settleMotionMarks(_ changed: [Element]) {
         for e in changed {
             var p = e.parent

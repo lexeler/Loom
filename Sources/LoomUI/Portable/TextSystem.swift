@@ -891,6 +891,10 @@ public final class TextSystem: TextMeasurer {
         return true
     }
 
+    func standsInForRegisteredText(_ b: TextBox, _ e: Element) -> Bool {
+        b.key.hostFallback && hostStatus(LoomHostText.id(e.style.spans), existing: nil, for: e).resolves
+    }
+
     func adopt(_ b: TextBox) -> Bool {
         lock.lock()
         defer { lock.unlock() }
