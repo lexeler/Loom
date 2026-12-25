@@ -194,7 +194,7 @@ mod tests {
         with_window(|visual| {
             let shift = Modifiers { shift: true, ..Modifiers::default() };
             assert_eq!(hold(visual, shift), [1]);
-            assert_eq!(hold(visual, shift), []);
+            assert_eq!(hold(visual, shift), Vec::<u32>::new());
             assert_eq!(hold(visual, Modifiers { alt: true, ..shift }), [5]);
             down(visual, "shift-left", false);
             assert_eq!(hold(visual, Modifiers::default()), [0]);
@@ -209,7 +209,7 @@ mod tests {
             visual.deactivate_window();
             visual.run_until_parked();
             assert_eq!(MASKS.take(), [0]);
-            assert_eq!(hold(visual, Modifiers::default()), []);
+            assert_eq!(hold(visual, Modifiers::default()), Vec::<u32>::new());
             visual.update(|window, _| window.activate_window());
             visual.run_until_parked();
             assert_eq!(hold(visual, control).len(), 1);
