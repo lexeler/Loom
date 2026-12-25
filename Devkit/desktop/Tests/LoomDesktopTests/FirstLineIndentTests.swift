@@ -30,7 +30,7 @@ final class FirstLineIndentTests: XCTestCase {
     }
 
     func testTheIndentIsOnTheSideWhereAParagraphStarts() throws {
-        let left = try lines(""), right = try lines("")
+        let left = try lines("", rightToLeft: false), right = try lines("")
         XCTAssertEqual(right.count, 2)
         XCTAssertEqual(right[0].right, 220 - 39, accuracy: 1)
         XCTAssertEqual(right[1].right, 220, accuracy: 1)
