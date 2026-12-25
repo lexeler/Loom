@@ -20,6 +20,13 @@ final class InvisibleTextTests: XCTestCase {
         }
     }
 
+    func testALineOfSpacesAndInvisibleCharactersHasNoWidth() throws {
+        for text in [" \u{3164}", " \u{200B}", "  \u{FEFF}", " \u{2060}\u{200E}"] {
+            XCTAssertEqual(try lines(text).size.width, try lines(" ").size.width, name(text))
+            XCTAssertEqual(try lines(text).size.width, 0, name(text))
+        }
+    }
+
     func testVisibleTextKeepsItsWidthBesideInvisibleCharacters() throws {
         for (text, same) in [("a\u{200B}b", "ab"), ("\u{FEFF}Ann", "Ann"), ("한\u{3164}국", "한국")] { XCTAssertEqual(try lines(text).size, try lines(same).size, name(text)) }
         for text in ["👨‍👩‍👧", "❤️", "1️⃣", "\u{1100}\u{1161}\u{11A8}", "\u{115F}\u{1161}", "\u{1100}\u{1160}", "e\u{301}"] {

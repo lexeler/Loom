@@ -152,6 +152,7 @@ public final class LoomClusterLine: LoomLineGeometry {
             }
             var trailing: CGFloat = 0, hanging: CGFloat = 0, hasTab = false
             for cluster in clusters.reversed() {
+                if !cluster.isWhitespace, cluster.advance == 0 { continue }
                 guard cluster.isWhitespace else { break }
                 trailing += cluster.advance
                 hasTab = hasTab || cluster.direction == .tab
