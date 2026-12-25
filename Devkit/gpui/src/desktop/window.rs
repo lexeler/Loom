@@ -388,9 +388,10 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         place::turn(window, wanted);
     }
     if pending.activate {
-        window.activate_window();
         #[cfg(target_os = "linux")]
-        super::activation::raise(window);
+        super::activation::activate(window);
+        #[cfg(not(target_os = "linux"))]
+        window.activate_window();
     }
     if pending.attention {
         window.request_attention();
@@ -505,6 +506,9 @@ impl Render for Screen {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
+                if drag_out::ends_with(&event.keystroke.key) {
+                    return cx.stop_propagation();
+                }
                 GLIDE.with_borrow_mut(Glide::stop);
                 #[cfg(target_os = "linux")]
                 if webkit::takes(&event.keystroke, true, event.is_held, cx) {
@@ -640,7 +644,7 @@ fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
-        if phase.bubble() && !cx.has_active_drag() && !drag_out::replaying() {
+        if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
@@ -975,6 +979,8 @@ pub fn loom_host_run(
             cx.spawn(async move |cx| {
                 let window = window.await?;
                 window.update(cx, |_, window, _| glass::prepare(window))?;
+                #[cfg(target_os = "linux")]
+                window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
                 #[cfg(target_os = "linux")]
                 cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
                 #[cfg(feature = "capture")]
@@ -1398,7 +1404,9 @@ pub fn loom_host_quit() {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod x11_tests;
+mod sway_tests;
+#[cfg(all(test, target_os = "linux"))]
+pub mod x11_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {

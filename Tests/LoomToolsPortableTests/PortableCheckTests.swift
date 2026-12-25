@@ -192,6 +192,34 @@ final class PortableCheckTests: XCTestCase {
         XCTAssertEqual(issues[0]["line"] as? Int, 1)
     }
 
+    func testCheckOfAFolderReadsAllItsFoldersExceptHiddenAndForeignOnes() throws {
+        let folder = try makeDirectory()
+        let own = ["a/one.loom", "m/deep/two.loom", "z/three.loom"]
+        for name in own + [".build/copy.loom", "a/._one.loom", "m/node_modules/foreign.loom", "node_modules/foreign.loom", "submodules/foreign.loom"] {
+            _ = try write(name, "Text(\"screen\")\n", in: folder)
+        }
+        #if os(Windows)
+        var hidden = try write("a/hidden.loom", "Text(\"screen\")\n", in: folder), attributes = URLResourceValues()
+        attributes.isHidden = true
+        try hidden.setResourceValues(attributes)
+        let link = Process()
+        link.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ComSpec"] ?? "C:/Windows/System32/cmd.exe")
+        link.arguments = ["/c", "mklink", "/J", "up", ".."]
+        link.currentDirectoryURL = folder.appendingPathComponent("a")
+        link.standardOutput = FileHandle.nullDevice
+        try link.run()
+        link.waitUntilExit()
+        XCTAssertEqual(link.terminationStatus, 0)
+        #endif
+        let files = try LoomPortableCheck.checkFiles(folder, root: nil, currentDirectory: folder)
+        XCTAssertEqual(files.map { $0.pathComponents.drop { $0 != folder.lastPathComponent }.dropFirst().joined(separator: "/") }, own)
+
+        _ = try write("a/broken.loom", "VStack { Text( }\n", in: folder)
+        let result = LoomPortableCommandLine.run(["loomc", "check", folder.path], currentDirectory: folder)
+        XCTAssertEqual(result.exitCode, 1, result.stdout + result.stderr)
+        XCTAssertTrue(result.stdout.hasPrefix("Checked 3/4 files, 1 errors"), result.stdout)
+    }
+
     func testCheckRejectsBadArgumentsAndUnknownOptions() throws {
         let folder = try makeDirectory()
         let unknown = LoomPortableCommandLine.run(["loomc", "check", "--bogus"], currentDirectory: folder)

@@ -613,6 +613,21 @@ void loom_microphone_close(uint32_t id);
 static inline LoomRecorded loom_microphone_copy(uint32_t id, int16_t *_Nonnull data, size_t length) {
     return loom_microphone_read(id, (LoomMicrophoneSamples){data, length});
 }
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomSpellingText;
+typedef struct { bool *_Nonnull data; size_t length; } LoomSpellingMarks;
+size_t loom_spelling_languages(bool preferred_ones, LoomSpellingText text);
+bool loom_spelling_check(const char *_Nonnull languages, const char *_Nonnull words, LoomSpellingMarks wrong);
+size_t loom_spelling_guess(const char *_Nonnull language, const char *_Nonnull word, size_t limit, LoomSpellingText text);
+bool loom_spelling_learn(const char *_Nonnull language, const char *_Nonnull word);
+static inline size_t loom_spelling_languages_read(bool preferred_ones, uint8_t *_Nonnull data, size_t length) {
+    return loom_spelling_languages(preferred_ones, (LoomSpellingText){data, length});
+}
+static inline bool loom_spelling_check_words(const char *_Nonnull languages, const char *_Nonnull words, bool *_Nonnull wrong, size_t count) {
+    return loom_spelling_check(languages, words, (LoomSpellingMarks){wrong, count});
+}
+static inline size_t loom_spelling_guess_read(const char *_Nonnull language, const char *_Nonnull word, size_t limit, uint8_t *_Nonnull data, size_t length) {
+    return loom_spelling_guess(language, word, limit, (LoomSpellingText){data, length});
+}
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
 uint64_t loom_window_handle(uint32_t id);
 bool loom_web_available(void);

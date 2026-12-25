@@ -121,9 +121,7 @@ final class Painter {
     var textDrag: TextDrag?
     var selectionInk: ((Element) -> Ink?)?
     var found: [ObjectIdentifier: [FoundMark]] = [:]
-    var reorder: Reorder? {
-        didSet { if oldValue !== reorder { oldValue?.releaseOrder() } }
-    }
+    var reorder: Reorder?
     private var liftedCanvas: Canvas?
     var holdsRaised = false
     private var held: [Held] = []
@@ -2189,7 +2187,7 @@ final class Painter {
             }
             let dots = layout.dots
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
-            if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
+            if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left + layout.hang, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             #if os(Linux) || os(Windows)
             spelling(active, e, layout, inner)
             #endif

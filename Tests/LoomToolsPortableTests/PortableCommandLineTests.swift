@@ -317,6 +317,8 @@ final class PortableCommandLineTests: XCTestCase {
         }
 
         XCTAssertTrue(try String(contentsOf: folder.appendingPathComponent("Loom/home.loom"), encoding: .utf8).contains(".padding(8).padding(8)"))
+        let onDrive = try LoomPortableCheck.checkFiles(folder, root: nil, currentDirectory: folder), onShare = try LoomPortableCheck.checkFiles(here, root: nil, currentDirectory: here)
+        XCTAssertEqual(onShare.map(\.lastPathComponent), onDrive.map(\.lastPathComponent))
 
         let exported = run("export-profile", share + #"\profile"#)
         XCTAssertEqual(exported.exitCode, 0, exported.stderr)

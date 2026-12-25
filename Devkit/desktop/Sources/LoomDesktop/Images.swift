@@ -258,7 +258,10 @@ final class Images {
         name.isEmpty ? .none : lookup(name) != nil || art(name) == nil ? .hosted : .plain
     }
 
+    var held: ((String) -> Bool)?
+
     func size(_ name: String) -> CGSize? {
+        if held?(name) == true { return nil }
         if hostHandles(name) { return hostSize?(name) }
         switch art(name) {
         case let .vector(vector, icon)?:
@@ -274,6 +277,7 @@ final class Images {
     }
 
     func loading(_ name: String) -> Bool {
+        if held?(name) == true { return true }
         guard case let .bitmap(id, _)? = art(name) else { return false }
         return probe(id).state == 0
     }

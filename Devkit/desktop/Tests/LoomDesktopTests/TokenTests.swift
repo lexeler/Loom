@@ -288,6 +288,30 @@ final class TokenTests: XCTestCase {
         }
     }
 
+    func testPastingOnlyLineBreaksKeepsTheSelectedToken() throws {
+        let screen = try open(Self.plain)
+        var time = 0.0, told = 0
+        screen.clock.uptime = { time }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen, body(screen, 1))
+        XCTAssertEqual(selected(screen), ["P2"])
+        let focused = try XCTUnwrap(screen.painter.field), since = focused.since
+        screen.onFieldSync = { _, _ in told += 1 }
+        time = 3
+        for text in ["\n", "\r\n"] {
+            screen.paste(text)
+            screen.edit(4, session: focused.session, range: nil, text: text, selected: nil)
+            XCTAssertEqual(selected(screen), ["P2"])
+            XCTAssertEqual(focused.since, since)
+            XCTAssertEqual(told, 0)
+        }
+        screen.paste("a\r\nb")
+        XCTAssertEqual(selected(screen), [])
+        XCTAssertEqual(focused.edit.text, "a b")
+        XCTAssertGreaterThan(focused.since, since)
+        XCTAssertEqual(told, 1)
+    }
+
     func testAClickBesideTheTokensShowsTheText() throws {
         let screen = try open(Self.plain, people: 40, named: false)
         XCTAssertEqual(try field(screen).frame, .zero)

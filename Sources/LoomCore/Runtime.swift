@@ -5536,12 +5536,12 @@ public final class LoomRuntime {
         itemsInDisplayOrder(e, rawItems(e, node: node))
     }
 
-    public func holdDisplayOrder(of e: Element) {
-        let node = nodes[Int(e.node)]
-        heldOrder = HeldOrder(loop: e, keys: rowKeys(e, node: node, items: rawItems(e, node: node)))
+    func holdDisplayOrder(for drag: RowDrag) {
+        let e = drag.loop, node = nodes[Int(e.node)]
+        heldOrder = HeldOrder(drag: drag, keys: rowKeys(e, node: node, items: rawItems(e, node: node)))
     }
 
-    public func releaseDisplayOrder() { heldOrder = nil }
+    func releaseDisplayOrder() { heldOrder = nil }
 
     private func rowKeys(_ e: Element, node: Node, items: [Value]) -> [Value] {
         items.enumerated().map { index, item in rowKey(node, locals: rowLocals(e, node: node, item: item, index: index), item: item) }
@@ -5549,7 +5549,7 @@ public final class LoomRuntime {
 
     private func resetDisplayOrder(_ e: Element, node: Node, items: [Value]? = nil) {
         guard e.displayOrder != nil else { return }
-        if let heldOrder, heldOrder.loop === e, rowKeys(e, node: node, items: items ?? rawItems(e, node: node)) == heldOrder.keys { return }
+        if let heldOrder, heldOrder.drag?.loop === e, rowKeys(e, node: node, items: items ?? rawItems(e, node: node)) == heldOrder.keys { return }
         e.displayOrder = nil
     }
 
@@ -5690,7 +5690,7 @@ public final class LoomRuntime {
     }
 
     private struct HeldOrder {
-        weak var loop: Element?
+        weak var drag: RowDrag?
         let keys: [Value]
     }
 

@@ -9,8 +9,10 @@ pub mod preview;
 pub mod raw_input;
 pub mod resources;
 pub mod speech;
+pub mod spelling;
 pub mod text;
 pub mod web;
+pub mod webcam;
 
 pub use pictures::{Picture, icon, thumbnail};
 use std::ffi::{c_void, OsStr};

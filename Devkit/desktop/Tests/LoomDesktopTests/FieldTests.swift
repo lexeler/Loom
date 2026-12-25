@@ -57,6 +57,27 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testPastingOnlyLineBreaksLeavesAOneLineFieldAsItIs() throws {
+        for (kind, options) in [("TextField", ""), ("TextField", ".allow(\"[a-z ]\")"), ("SearchField", "")] {
+            let (screen, field) = try noteScreen("hello world", options, kind: kind), name = kind + options
+            screen.type("s")
+            screen.key("z", modifiers: 16)
+            field.edit.select(6..<11)
+            for text in ["\n", "\r\n", "\n\n", "\u{2028}"] {
+                screen.paste(text)
+                screen.edit(4, session: field.session, range: nil, text: text, selected: nil)
+                XCTAssertEqual(field.edit.text, "hello world", name)
+                XCTAssertEqual(field.edit.selected, "world", name)
+                XCTAssertTrue(field.edit.canRedo, name)
+            }
+            screen.edit(1, session: field.session, range: nil, text: "ni", selected: nil)
+            screen.paste("\r\n")
+            screen.edit(4, session: field.session, range: nil, text: "\r\n", selected: nil)
+            XCTAssertEqual(field.edit.text, "hello ni", name)
+            XCTAssertEqual(field.edit.marked, 6..<8, name)
+        }
+    }
+
     func testExternalReplacementBringsTheCaretBackIntoView() throws {
         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }
@@ -244,6 +265,39 @@ final class FieldTests: XCTestCase {
         screen.edit(0, session: field.session, range: nil, text: "你 好", selected: nil)
         XCTAssertEqual(field.edit.text, "你好")
         XCTAssertNil(field.edit.marked)
+    }
+
+    func testSelectingEverythingFinishesAComposition() throws {
+        let (screen, field) = try noteScreen("")
+        let actions: [(String, () -> Void)] = [("tab", { screen.key("tab", modifiers: 0) }), ("shift-tab", { screen.key("tab", modifiers: 1) }), ("focus", { XCTAssertTrue(screen.focus(on: "note", selectAll: true)) })]
+        for (action, select) in actions {
+            field.edit.select(0..<field.edit.length)
+            screen.type("hello")
+            screen.edit(1, session: field.session, range: nil, text: "ni", selected: nil)
+            XCTAssertEqual(field.edit.marked, 5..<7, action)
+            select()
+            XCTAssertNil(field.edit.marked, action)
+            XCTAssertEqual(field.edit.selected, "helloni", action)
+            XCTAssertEqual(screen.runtime.value(of: "note")?.asString, "helloni", action)
+            screen.edit(0, session: field.session, range: nil, text: "x", selected: nil)
+            XCTAssertEqual(field.edit.text, "x", action)
+        }
+        screen.edit(1, session: field.session, range: nil, text: "ni", selected: nil)
+        screen.perform(try XCTUnwrap(screen.accessNodes().first { $0.element === field.element }), .edit, value: .nan, text: "new")
+        XCTAssertEqual(field.edit.text, "new")
+        XCTAssertNil(field.edit.marked)
+    }
+
+    func testAccessibilityReplacesTheWholeTextWhenTheFilterRefusesTheComposition() throws {
+        for text in ["99", ""] {
+            let (screen, field) = try noteScreen("12", ".allow(\"[0-9]\")")
+            screen.edit(1, session: field.session, range: nil, text: "ni", selected: nil)
+            XCTAssertEqual(field.edit.marked, 2..<4)
+            screen.perform(try XCTUnwrap(screen.accessNodes().first { $0.element === field.element }), .edit, value: .nan, text: text)
+            XCTAssertEqual(field.edit.text, text)
+            XCTAssertNil(field.edit.marked)
+            XCTAssertEqual(screen.runtime.value(of: "note")?.asString, text)
+        }
     }
 
     func testFocusSkipsFieldsInsideHiddenContainers() throws {
@@ -472,11 +526,11 @@ final class FieldTests: XCTestCase {
         guard captured else { throw Failure("Could not initialize the desktop text system") }
     }
 
-    private func noteScreen(_ note: String, _ options: String = "") throws -> (Screen, Field) {
+    private func noteScreen(_ note: String, _ options: String = "", kind: String = "TextField") throws -> (Screen, Field) {
         try startTextSystem()
         let document = try LoomCompiler.compile("""
         state note = "\(note)"
-        VStack { TextField("Note", text: $note)\(options).id("note").fillWidth() }
+        VStack { \(kind)("Note", text: $note)\(options).id("note").fillWidth() }
         """)
         let size = CGSize(width: 300, height: 400)
         let screen = try Screen(document: document, title: "", size: size, state: [:])
@@ -527,6 +581,94 @@ final class FieldTests: XCTestCase {
             XCTAssertEqual(field.edit.caret, text.count)
             XCTAssertGreaterThan(layout.caret(field.edit.caret).minX, layout.caret(field.edit.caret - 1).minX)
             XCTAssertLessThanOrEqual(layout.caret(field.edit.caret).maxX, layout.area.maxX, kind)
+        }
+    }
+
+    func testSelectedSpacesAtTheEndOfALineAreHighlighted() throws {
+        for (note, options) in [("hi     ", ""), ("     ", ""), ("hi     ", ".lineLimit(3)"), ("שלום     ", ""), ("שלום hi     ", ""), ("hi שלום     ", "")] {
+            let (screen, field) = try noteScreen(note, options)
+            let layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+            func check(_ range: Range<Int>) throws {
+                let edges = [layout.caret(range.lowerBound).minX, layout.caret(range.upperBound).minX].sorted(), rects = layout.rects(range)
+                XCTAssertEqual(rects.count, 1, "\(note) \(range)")
+                let rect = try XCTUnwrap(rects.first)
+                XCTAssertGreaterThan(rect.width, CGFloat(range.count) * 2, "\(note) \(range)")
+                XCTAssertEqual(rect.minX, edges[0], accuracy: 0.01, "\(note) \(range)")
+                XCTAssertEqual(rect.maxX, edges[1], accuracy: 0.01, "\(note) \(range)")
+            }
+            let end = note.utf16.count
+            for space in end - 5..<end { try check(space..<space + 1) }
+            try check(end - 5..<end)
+        }
+    }
+
+    func testTheCaretStaysInViewAfterSpacesBehindRightToLeftText() throws {
+        try startTextSystem()
+        for (kind, rightToLeft) in [("TextField", false), ("TextField", true), ("SearchField", false), ("SearchField", true)] {
+            for word in ["שלום", "مرحبا", String(repeating: "שלום ", count: 12) + "עולם"] {
+                let document = try LoomCompiler.compile("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note).id(\"note\").frame(width: 160) }")
+                let size = CGSize(width: 200, height: 40)
+                let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rightToLeft)
+                screen.frame(size, scale: 1, time: 0)
+                XCTAssertTrue(screen.focus(on: "note"))
+                screen.type(word)
+                let field = try XCTUnwrap(screen.painter.field), element = try XCTUnwrap(field.element), name = "\(kind) \(rightToLeft) \(word)"
+                func layout() -> FieldLayout { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts) }
+                func check(_ step: String) {
+                    let shown = layout(), caret = shown.caret(field.edit.caret)
+                    XCTAssertGreaterThanOrEqual(caret.minX, shown.area.minX - 0.01, "\(name) \(step)")
+                    XCTAssertLessThanOrEqual(caret.maxX, shown.area.maxX + 0.01, "\(name) \(step)")
+                }
+                check("word")
+                for count in 1...4 {
+                    screen.type(" ")
+                    check("\(count) spaces")
+                    XCTAssertLessThan(layout().caret(field.edit.caret).minX, layout().caret(field.edit.caret - 1).minX, name)
+                }
+                screen.key("home", modifiers: 0)
+                check("home")
+                screen.key("end", modifiers: 0)
+                check("end")
+                for _ in 1...4 { screen.key("backspace", modifiers: 0) }
+                XCTAssertEqual(field.edit.text, word)
+                check("backspace")
+            }
+        }
+    }
+
+    func testTheCaretOfAGrowingFieldStaysInViewAfterSpacesAtTheEndOfALine() throws {
+        try startTextSystem()
+        for rightToLeft in [false, true] {
+            for word in ["one", "שלום"] {
+                let document = try LoomCompiler.compile("state note = \"\"\nVStack { TextField(\"Note\", text: $note).lineLimit(3).id(\"note\").frame(width: 90) }")
+                let size = CGSize(width: 100, height: 100), screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rightToLeft)
+                screen.frame(size, scale: 1, time: 0)
+                XCTAssertTrue(screen.focus(on: "note"))
+                screen.type(word)
+                let field = try XCTUnwrap(screen.painter.field), element = try XCTUnwrap(field.element)
+                for count in 1...30 {
+                    screen.type(" ")
+                    let layout = FieldLayout(element, screen.type, field: field, texts: screen.painter.texts), caret = layout.caret(field.edit.caret)
+                    XCTAssertGreaterThanOrEqual(caret.minX, layout.area.minX - 0.01, "\(rightToLeft) \(word) \(count)")
+                    XCTAssertLessThanOrEqual(caret.maxX, layout.area.maxX + 0.01, "\(rightToLeft) \(word) \(count)")
+                }
+            }
+        }
+    }
+
+    func testOnlySpacesBehindRightToLeftTextMoveAField() throws {
+        try startTextSystem()
+        for (kind, hint, note, options, moves) in [("TextField", "Note", "שלום ", "", true), ("SearchField", "Note", "שלום ", "", true), ("TextField", "Note", "", ".prefix(\"שלום \")", true),
+                                                   ("TextField", "Note", "שלום", "", false), ("TextField", "Note", "hi ", "", false), ("TextField", "Note", "hi שלום ", "", false),
+                                                   ("TextField", "שלום ", "", "", false), ("SearchField", "שלום ", "", "", false),
+                                                   ("TextField", "שלום עולם שלום עולם שלום עולם", "", ".placeholderLines(3)", false)] {
+            let document = try LoomCompiler.compile("state note = \"\(note)\"\nVStack { \(kind)(\"\(hint)\", text: $note)\(options).id(\"note\").frame(width: 160) }")
+            let size = CGSize(width: 200, height: 80), screen = try Screen(document: document, title: "", size: size, state: [:])
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "note"))
+            let field = try XCTUnwrap(screen.painter.field), layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+            XCTAssertEqual(layout.lead(0) > Double(layout.area.minX) + 1, moves, "\(kind) \(hint) \(note) \(options)")
+            XCTAssertGreaterThanOrEqual(layout.caret(field.edit.caret).minX, layout.area.minX - 0.01, "\(kind) \(hint) \(note) \(options)")
         }
     }
 

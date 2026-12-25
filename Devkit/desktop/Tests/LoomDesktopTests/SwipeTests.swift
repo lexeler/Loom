@@ -550,6 +550,24 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(events, ["drag began 0", "drag changed 60", "drag cancelled 60", "drag began 0", "drag changed 30", "drag ended 30"])
     }
 
+    func testAnOptionPressedInAScreenThatWentAwayDoesNotRun() throws {
+        for gone in [false, true] {
+            let child = try list()
+            let window = try open("state gone = false\nMedia(\"screen:child\").frame(width: 300, height: 200).hidden(gone)")
+            window.embedded = { $0 == "screen:child" ? child : nil }
+            pass(window, 0)
+            swipe(window, by: -100)
+            pass(window, 3)
+            window.down(CGPoint(x: 270, y: 25), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(child.painter.swipes.open?.pressed)
+            window.show(["gone": .bool(gone)])
+            pass(window, 0.1)
+            XCTAssertEqual(child.painter.swipes.open?.pressed == nil, gone)
+            window.up(CGPoint(x: 270, y: 25), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events, gone ? [] : ["swipe 0 archive"])
+        }
+    }
+
     func testOnSwipeDragReportsItsPhases() throws {
         let screen = try open("""
         Rect().frame(width: 300, height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }

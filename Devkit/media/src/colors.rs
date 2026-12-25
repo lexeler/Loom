@@ -26,11 +26,14 @@ static PROFILE_CACHE: LazyLock<Mutex<Vec<CachedProfile>>> = LazyLock::new(|| Mut
 impl Colors {
     pub(super) fn of<const N: usize>(decoder: &mut impl ImageDecoder) -> Option<Self> {
         let is_gray = !decoder.color_type().has_color();
-        let profile = decoder.icc_profile().ok()??;
+        Self::profile::<N>(&decoder.icc_profile().ok()??, is_gray)
+    }
+
+    pub(super) fn profile<const N: usize>(profile: &[u8], is_gray: bool) -> Option<Self> {
         if profile.len() > MAX_PROFILE {
             return None;
         }
-        Self::cached::<N>(&profile, is_gray)
+        Self::cached::<N>(profile, is_gray)
     }
 
     fn cached<const N: usize>(profile: &[u8], is_gray: bool) -> Option<Self> {

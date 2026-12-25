@@ -1,0 +1,13 @@
+state loaded = false
+state rows = [["id": 1, "title": "First"], ["id": 2, "title": "Second"], ["id": 3, "title": "Third"]]
+
+ScrollView {
+    List(spacing: 8) {
+        for r in rows key r.id {
+            VStack(alignment: .leading) {
+                Text(r.title)
+                Rectangle().frame(height: r.id == 1 && loaded ? 160 : 40).background(.accent)
+            }.padding(8)
+        }
+    }
+}.onAppear { after(0.2) { loaded = true } }
