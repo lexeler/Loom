@@ -227,7 +227,7 @@ class Desktop:
 
     def click(self, x, y):
         self.press_at(x, y)
-        self.host.settle()
+        self.host.settle(1.2)
 
     def type(self, letters):
         for letter in letters:
