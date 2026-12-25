@@ -81,6 +81,22 @@ final class PluginPoseTests: XCTestCase {
         XCTAssertFalse(isGreen(replaced, 70, 85))
     }
 
+    func testAViewTurnedInPerspectiveKeepsItsTurnWhenAPluginMovesIt() throws {
+        let turn = ".rotation3D(50, axis: \"y\", perspective: 80).margin(leading: 50, top: 10)"
+        func rows(_ picture: TestPNG.Picture, _ x: Int) -> [Int] { (0..<120).filter { isGreen(picture, x, $0) } }
+        let still = try shot(page(turn)), moved = try page(turn)
+        moved.pluginPoses = move(y: 50)
+        let picture = try shot(moved, ["--click", "70,80"])
+        let columns = (50..<90).filter { !rows(still, $0).isEmpty }
+        XCTAssertGreaterThan(abs(rows(still, columns[1]).count - rows(still, columns[columns.count - 2]).count), 4)
+        for x in 45..<95 { XCTAssertEqual(rows(picture, x), rows(still, x).map { $0 + 50 }, "\(x)") }
+        XCTAssertEqual(events, ["b"])
+        let owned = try page(turn)
+        owned.pluginPoses = move(y: 50, owns: true)
+        let flat = try shot(owned)
+        XCTAssertEqual([51, 88].map { rows(flat, $0).count }, [40, 40])
+    }
+
     func testAMirroredPageKeepsThePluginsMoveInScreenDirections() throws {
         for rightToLeft in [false, true] {
             let screen = try page(".margin(leading: 20, top: 0)", rightToLeft: rightToLeft)
