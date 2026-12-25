@@ -702,14 +702,6 @@ Not there yet: Tab leaving the page after its last field, touch, files and pictu
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
-## Windows video and sound encoders
-
-`Platform.current.makeH264Encoder` and `makeAACEncoder` use the encoders that are part of Windows. The Rust host loads Media Foundation from the system folder on first use, so the program also starts on an edition of Windows without it, where both encoders are not available. Frames are I420 pictures in a `WindowsVideoSample`, sound is float samples in a `PlatformAudioSample`. Nothing is written to disk.
-
-Video is H.264 High without reordered frames, from 48 to 4096 pixels a side, with even sizes. It always runs on the processor. Windows does not write the color matrix into the stream, so `WindowsH264Stream` adds it to the decoder configuration. All frames of one encoder need the same colors. Sound comes out at 32, 44.1 or 48 kHz with one or two channels, from any rate between 8 and 192 kHz. It is always AAC-LC with 1024 frames in a packet. The lowest bit rate is 64 kbit/s, or 96 kbit/s for two channels at 44.1 and 48 kHz, where Windows would change to HE-AAC below that. Windows damages the first packet of a recording, so 1024 silent frames go before the sound and `primingFrames` tells the player to skip them.
-
-`cargo test -p loom_win32_shell encoders` in `Devkit/gpui` encodes generated pictures and tones and decodes them with the decoders of Windows. `EncoderTests` go the same way through the whole platform.
-
 ## Text in pictures on Windows
 
 `HostTextReader` reads text with the recognition that is part of Windows (`Windows.Media.Ocr`), for the `WindowsTextReader` of `PlatformWindows`. It gets grey pixels that are already decoded and never opens a file. It knows only the languages whose recognition is installed in the settings of Windows, the one of the user first, and reads nothing without one. Windows sometimes takes a small l for a capital I, or misses a picture with a single word. The picture stays on the computer.

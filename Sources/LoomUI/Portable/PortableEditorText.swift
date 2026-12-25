@@ -106,6 +106,92 @@ public final class LoomEditorText {
     }
 }
 
+public final class LoomFormattedText {
+    public struct Line {
+        public let paragraph: Int
+        public let range: NSRange
+        public let frame: CGRect
+        public let baseline: CGFloat
+    }
+
+    private let layout: TextEditorTypesetterLayout
+    private var hidden: [NSRange] = []
+    public var onEdit: (() -> Void)?
+
+    public init(_ text: NSAttributedString, width: CGFloat) {
+        layout = TextEditorTypesetterLayout(width: min(width, TextEditorTypesetSettings.unlimited))
+        layout.setText(text)
+        layout.onEdit = { [weak self] _, _, _, _ in self?.onEdit?() }
+    }
+
+    public var text: NSMutableAttributedString { layout.storage }
+
+    public var width: CGFloat {
+        get { layout.width }
+        set { layout.width = min(newValue, TextEditorTypesetSettings.unlimited) }
+    }
+
+    public var height: CGFloat { layout.used.isNull ? 0 : layout.used.maxY }
+
+    public func invalidate() { layout.invalidate() }
+
+    public func hide(_ ranges: [NSRange]) {
+        let whole = NSRange(location: 0, length: text.length)
+        hidden = ranges
+        layout.setInk(nil, in: whole)
+        for range in ranges { layout.setInk(.clear, in: NSIntersectionRange(range, whole)) }
+    }
+
+    public func segments(of range: NSRange) -> [CGRect] {
+        range.length > 0 ? layout.segments(of: NSIntersectionRange(range, NSRange(location: 0, length: text.length))).map(\.bounds) : [caret(at: range.location)]
+    }
+
+    private func caret(at index: Int) -> CGRect {
+        let length = text.length
+        if index >= length, let place = layout.endingCaret { return place }
+        let line = layout.line(at: min(index, length - 1)), x: CGFloat
+        var visible = line.range
+        if (text.string as NSString).character(at: NSMaxRange(visible) - 1) == 10 { visible.length -= 1 }
+        if let bidi = layout.bidiLine(visible, in: line), bidi.holdsCaret(at: index) {
+            x = bidi.caret(index)
+        } else {
+            x = index < length ? line.rect.minX + layout.glyphOrigin(at: index).x : layout.trailingX(at: length - 1)
+        }
+        return CGRect(x: x, y: line.used.minY, width: 0, height: line.used.height)
+    }
+
+    public func visitLines(_ visit: (Line) -> Bool) {
+        let characters = text.string as NSString
+        var location = 0
+        while location < characters.length {
+            let line = layout.line(at: location), paragraph = characters.paragraphRange(for: NSRange(location: location, length: 0)).location
+            guard visit(Line(paragraph: paragraph, range: line.range, frame: line.used, baseline: line.rect.minY + layout.glyphOrigin(at: location).y)) else { return }
+            location = NSMaxRange(line.range)
+        }
+    }
+
+    public func index(at point: CGPoint) -> Int {
+        let hit = layout.hit(point)
+        guard hit.fraction > 0.5 else { return hit.character }
+        let line = layout.line(at: hit.character), next = NSMaxRange((text.string as NSString).rangeOfComposedCharacterSequence(at: hit.character))
+        return min(next, NSMaxRange(line.range))
+    }
+
+    public func paint(at origin: CGPoint) -> LoomContextPaint {
+        let lines = text.length > 0 ? layout.drawing(in: layout.used, scale: 1) : nil, pictures = pictures
+        return lines == nil && pictures.isEmpty ? .group([]) : .text(LoomContextText(lines, pictures: pictures, at: origin))
+    }
+
+    private var pictures: [LoomContextTexts.Picture] {
+        layout.attachments(in: NSRange(location: 0, length: text.length)).flatMap { found -> [LoomContextTexts.Picture] in
+            guard let image = (found.value as? LoomTextInlineAttachment)?.picture else { return [] }
+            return (found.range.location..<NSMaxRange(found.range)).filter { index in !hidden.contains { NSLocationInRange(index, $0) } }.map {
+                (image, found.box.frame(line: layout.line(at: $0).rect, glyph: layout.glyphOrigin(at: $0), inset: 0, top: 0))
+            }
+        }
+    }
+}
+
 public struct LoomEditorParagraph: Hashable {
     public var alignment: LoomLabelAlignment = .natural
     public var firstIndent: CGFloat = 0

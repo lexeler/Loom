@@ -264,7 +264,7 @@ final class Card {
 }
 
 extension Screen {
-    var showsMenu: Bool { painter.hostMenu != nil || openMenu != nil || nestedScreens.contains(where: \.showsMenu) }
+    var showsMenu: Bool { painter.hostMenu != nil || painter.menu != nil || openMenu != nil }
 
     fileprivate var popoverOrigin: (frame: CGRect?, anchor: Card.Anchor?) {
         if let element = hit(menuPoint, Self.interactive)?.element {

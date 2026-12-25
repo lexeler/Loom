@@ -42,7 +42,7 @@ struct TextEditorTypesetWindow {
     let end: Int
     let height: CGFloat
     let lines: [TextEditorTypesetLine]
-    let items: [(location: Int, item: TextEditorInlineItem)]
+    let items: [(location: Int, box: InlineAttachmentBox)]
 
     func line(at character: Int) -> TextEditorTypesetLine {
         lines[max(0, lines.partitioned { $0.range.location <= character } - 1)]
@@ -53,7 +53,7 @@ struct TextEditorTypesetWindow {
     }
 
     func drop(at character: Int) -> CGFloat {
-        items.first { $0.location == character }?.item.box.spacer.descent ?? 0
+        items.first { $0.location == character }?.box.spacer.descent ?? 0
     }
 
     fileprivate func moved(_ offset: Int, top: CGFloat) -> Self {

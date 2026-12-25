@@ -18,6 +18,7 @@ final class PortableRowMembersTests: XCTestCase {
         var image: LoomPixelImage?
         var shown: CGRect?
         var log: [String] = []
+        weak var touched: Element?
 
         init(_ request: LoomViewSurfaceRequest) {
             session = LoomPlainSurface(request).session
@@ -26,6 +27,7 @@ final class PortableRowMembersTests: XCTestCase {
         func wear(_ theme: LoomTheme) {}
         func closeSwipedRow() { holdsSwipedRow = false }
         func isGliding(_ element: Element) -> Bool { log.contains("glide") }
+        func isScrollTouched(_ element: Element) -> Bool { touched === element }
         func stopGlide(of element: Element) { log.removeAll { $0 == "glide" } }
         func skipNextAppearances() { log.append("quiet") }
         func finishMotion(of element: Element) { log.append("finish \(element.style.id)") }
@@ -114,16 +116,29 @@ final class PortableRowMembersTests: XCTestCase {
         var events: [String] = []
         let id = view.addLiveScrollObserver { events.append("\($0.style.id) \($1)") }
         XCTAssertTrue(view.observesLiveScroll)
+        view.liveScrolled(scroll, started: true, gesture: false)
+        view.liveScrolled(scroll, started: false, gesture: false)
+        XCTAssertEqual(events, [])
         view.liveScrolled(scroll, started: true)
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        let window = LoomViewWindow(size: view.frame.size)
+        window.root.addSubview(view)
+        surface.touched = scroll
         XCTAssertTrue(view.isScrollTouched(scroll))
+        surface.touched = nil
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        surface.touched = scroll
+        view.removeFromSuperview()
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        XCTAssertNil(view.animatedScrollOffset(of: scroll))
         surface.log.append("glide")
         XCTAssertTrue(view.isGliding(scroll))
-        XCTAssertFalse(view.isScrollTouched(scroll))
+        XCTAssertEqual(view.animatedScrollOffset(of: scroll), 0)
         view.scrollByUser(scroll, by: 30)
         XCTAssertFalse(view.isGliding(scroll))
+        XCTAssertNil(view.animatedScrollOffset(of: scroll))
         XCTAssertEqual(scroll.scrollOffset.y, 30)
         view.liveScrolled(scroll, started: false)
-        XCTAssertFalse(view.isScrollTouched(scroll))
         view.removeLiveScrollObserver(id)
         view.liveScrolled(scroll, started: true)
         XCTAssertEqual(events, ["list true", "list false"])

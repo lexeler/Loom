@@ -208,6 +208,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var lastEmptyLine: CGRect { ending?.rect ?? .zero }
 
+    var endingCaret: CGRect? { ending.map { CGRect(x: $0.used.midX, y: $0.used.minY, width: 0, height: $0.used.height) } }
+
     private var ending: (rect: CGRect, used: CGRect)? {
         let length = storage.length
         if length > 0 {
@@ -351,9 +353,9 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     func attachments(in range: NSRange) -> [TextEditorAttachment] {
         var found: [TextEditorAttachment] = []
-        storage.enumerateAttribute(.attachment, in: range, options: []) { value, range, _ in
-            guard let item = value as? TextEditorInlineItem else { return }
-            found.append(TextEditorAttachment(value: item, text: item.text, box: item.box, range: range))
+        storage.enumerateAttributes(in: range, options: []) { fields, range, _ in
+            guard let item = fields[.attachment] as? TextEditorInlineItem else { return }
+            found.append(TextEditorAttachment(value: item, text: item.text, box: item.box(in: fields), range: range))
         }
         return found
     }
