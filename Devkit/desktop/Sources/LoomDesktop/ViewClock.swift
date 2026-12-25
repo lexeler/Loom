@@ -7,9 +7,11 @@ struct ViewClock {
     private var local: Double
     private var anchor: Double
     private var hold: Double
+    private let limits: LoomMotionLimits
 
-    init(_ style: ElementStyle, at time: Double) {
-        (speed, offset, delay) = Self.settings(style)
+    init(_ style: ElementStyle, at time: Double, limits: LoomMotionLimits) {
+        self.limits = limits
+        (speed, offset, delay) = Self.settings(style, limits)
         (local, anchor, hold) = (time, time, delay)
     }
 
@@ -19,7 +21,7 @@ struct ViewClock {
     }
 
     mutating func follow(_ style: ElementStyle, at time: Double) {
-        let (speed, offset, delay) = Self.settings(style)
+        let (speed, offset, delay) = Self.settings(style, limits)
         guard speed != self.speed || offset != self.offset || delay != self.delay else { return }
         local = self.time(at: time) + offset - self.offset
         hold = delay == self.delay ? max(0, hold - max(0, time - anchor)) : delay
@@ -29,7 +31,7 @@ struct ViewClock {
 
     static func stands(_ style: ElementStyle) -> Bool { style.speed <= 0 }
 
-    private static func settings(_ style: ElementStyle) -> (Double, Double, Double) {
-        (min(100, max(0, Double(style.speed))), Double(style.timeOffset), max(0, Double(style.beginTime)))
+    private static func settings(_ style: ElementStyle, _ limits: LoomMotionLimits) -> (Double, Double, Double) {
+        (min(100, max(0, Double(style.speed))), Double(style.timeOffset), limits.begin(Double(style.beginTime)))
     }
 }

@@ -25,10 +25,8 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
     private let ended: () -> Void
 
     init(_ frames: LoomKeyframes, _ options: LoomKeyframeMirrorOptions, on layer: SimpleLayer, completion: (() -> Void)?, changed: @escaping () -> Void, ended: @escaping () -> Void) {
-        var frames = frames
-        frames.duration = min(frames.duration, options.maximumDuration)
-        frames.repeatCount = min(frames.repeatCount, options.maximumRepeats)
-        let clock = LoomKeyframeClock(frames, start: (frames.since ?? LoomHostMotion.now()) + min(frames.delay, options.maximumDuration))
+        let frames = LoomMotionLimits(duration: options.maximumDuration, repeats: options.maximumRepeats).limited(frames)
+        let clock = LoomKeyframeClock(frames, start: (frames.since ?? LoomHostMotion.now()) + frames.delay)
         let tracks = Dictionary(uniqueKeysWithValues: frames.values.map { ($0.key, LoomKeyframeTrack($0.value, in: frames, named: $0.key)) })
         let mask = LoomLayerKeyframeMask(frames, on: layer), end = options.holdsLastFrame && frames.autoreverse ? 0.0 : 1.0
         sample = {

@@ -6,8 +6,8 @@ struct SettlingKeyframes {
     private let turn: Turn
     private let since: Double
 
-    init?(leaving frames: LoomKeyframes, shown: Shown, at time: Double) {
-        guard let settle = LoomKeyframeSettle(leaving: frames) else { return nil }
+    init?(leaving frames: LoomKeyframes, limits: LoomMotionLimits, shown: Shown, at time: Double) {
+        guard let settle = LoomKeyframeSettle(leaving: frames, maximumDuration: limits.duration) else { return nil }
         self.settle = settle
         (opacity, turn, since) = (shown.opacity, shown.turn, time)
     }

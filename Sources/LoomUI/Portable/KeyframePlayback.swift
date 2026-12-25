@@ -21,14 +21,15 @@ struct LoomKeyframePlayback: Equatable {
     }
 
     init(_ frames: LoomKeyframes, maximumDuration: Double, maximumRepeats: Float, scrubbed: Bool, now: @autoclosure () -> Double) {
-        duration = min(frames.duration, maximumDuration)
+        let frames = LoomMotionLimits(duration: maximumDuration, repeats: maximumRepeats).limited(frames)
+        duration = frames.duration
         guard !scrubbed else {
             (repeatCount, autoreverses, timeOffset, begin) = (0, false, 0, .held(at: 1e-6))
             return
         }
-        repeatCount = min(frames.repeatCount, maximumRepeats)
+        repeatCount = frames.repeatCount
         autoreverses = frames.autoreverse
-        let delay = min(frames.delay, maximumDuration)
+        let delay = frames.delay
         if frames.since == nil, frames.globalPhase {
             let start = now() + delay, period = duration * (frames.autoreverse ? 2 : 1)
             timeOffset = (period > 0 ? fmod(start, period) : 0) + frames.offset

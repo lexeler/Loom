@@ -143,15 +143,23 @@ private extension CGPoint {
 final class Pace {
     let curve: LoomCurve
     let start: Double
+    /// What plays: a spring goes on until it has settled (`playingDuration`), as it does on the Mac, not only for the
+    /// time that its response suggests, so that it does not jump over its last part.
+    private let played: LoomCurve
     private var latest: (time: Double, progress: Double)?
 
-    init(_ curve: LoomCurve, from start: Double) { (self.curve, self.start) = (curve, start) }
+    init(_ curve: LoomCurve, from start: Double) {
+        (self.curve, self.start) = (curve, start)
+        var played = curve
+        played.duration = curve.playingDuration
+        self.played = played
+    }
 
-    func isOver(at time: Double, after tail: Double = 0) -> Bool { time - start >= curve.delay + curve.duration + tail }
+    func isOver(at time: Double, after tail: Double = 0) -> Bool { time - start >= played.delay + played.duration + tail }
 
     func progress(at time: Double) -> Double {
         if let latest, latest.time == time { return latest.progress }
-        let progress = curve.progress(at: time - start)
+        let progress = played.progress(at: time - start)
         latest = (time, progress)
         return progress
     }
@@ -550,7 +558,9 @@ private final class DesktopKeyframes {
     let letters: LetterTrack?
     private var retiming: KeyframeRetiming?
 
-    init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
+    /// `frames` as the document wrote them (kept to see a change); what plays is cut to the limits of its trust.
+    init(_ frames: LoomKeyframes, limits: LoomMotionLimits, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
+        let k = limits.limited(frames)
         rectMask = RectMaskTrack(k)
         matrices = MatrixTrack(k)
         let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
@@ -567,7 +577,7 @@ private final class DesktopKeyframes {
             values.count >= 2 ? LoomKeyframeTrack(values, in: k, named: "startAngle") : nil
         }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
-        source = k
+        source = frames
         onlyOpacityAndRectMask = !k.sampled && k.timeline == nil && k.copies == nil &&
             k.colors.isEmpty && k.params.isEmpty && k.events.isEmpty &&
             k.values.keys.allSatisfy { $0 == "opacity" } &&
@@ -709,6 +719,9 @@ private final class DesktopKeyframes {
 }
 
 final class Animations {
+    /// What the trust of the document lets it animate (Screen sets it before every frame).
+    var limits = LoomMotionLimits.trusted
+
     struct Scrolled {
         var moved = false
         var carry = CGPoint.zero
@@ -883,7 +896,7 @@ final class Animations {
             timing.paint = paint
             timing.clock.follow(e.style, at: now)
         } else {
-            timings[id] = Timing(e, clock: ViewClock(e.style, at: now), paint: paint)
+            timings[id] = Timing(e, clock: ViewClock(e.style, at: now, limits: limits), paint: paint)
         }
     }
 
@@ -1098,7 +1111,7 @@ final class Animations {
     func curves(_ s: ElementStyle) -> (move: LoomCurve?, dress: LoomCurve?) {
         guard !still, !tracking else { return (nil, nil) }
         if s.animation > 0 {
-            let curve = s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+            let curve = s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: limits.seconds(s.animation), delay: 0)
             return (curve, curve)
         }
         return (update?.curve, update?.onlyMoves == false ? update?.curve : nil)
@@ -1120,11 +1133,11 @@ final class Animations {
             if motion.stamp != rest.stamp, motion.frames?.source != s.keyframes || motion.frames?.movesMask == false && ElementMask.isPath(e) && s.keyframes?.movesShape == true {
                 if let old = motion.frames {
                     var left = output
-                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time, host: host, ends: false) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
+                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time, host: host, ends: false) ? SettlingKeyframes(leaving: old.source, limits: limits, shown: left, at: time) : nil
                     output = model
                     _ = motion.settling?.apply(to: &output, at: time)
                 }
-                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now, mediaOffset: mediaOffset) { local(e, $0) } }
+                motion.frames = s.keyframes.map { DesktopKeyframes($0, limits: limits, for: e, at: now, mediaOffset: mediaOffset) { local(e, $0) } }
             }
             motion.stamp = rest.stamp
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time, host: host, ends: ends) == true
@@ -1174,7 +1187,7 @@ final class Animations {
         }
         let recolor = lands ? nil : s.colorCurve ?? dress
         let state = look.fill.state || motion.fill.target.state
-        let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
+        let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: limits.seconds(s.animation), delay: 0)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
         if motion.turn.running || motion.turn.target != look.turn { out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail) }
         out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)
