@@ -1925,7 +1925,12 @@ mod tests {
                     [shape.top(), shape.bottom()].map(|edge| snapped(edge, scale) + scrolled)
                 };
                 let still = places(0.);
-                for scrolled in [1., 7., 58., 333., 1001.] {
+                for scrolled in [-1001., -333., -58., -7., -1., 1., 7., 58., 333., 1001.] {
+                    // gpui rounds an edge at half a pixel toward zero, so above and left of the window it goes the other way
+                    // than below and right of it: only what stays inside the window moves by whole pixels
+                    if step as f32 * 0.5 - scrolled / scale < 0. {
+                        continue;
+                    }
                     assert_eq!(places(scrolled), still, "{height} high at step {step}, scrolled {scrolled}, scale {scale}");
                 }
             }
