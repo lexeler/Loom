@@ -225,6 +225,9 @@ struct KFrame {
     var membership = ListMembership.first
     var args: ContiguousArray<Value>
     var memos = ContiguousArray<KTextMemo>()
+    var lastLower: (input: String, output: Value)? = nil
+    var lastIndexOf: (text: String, part: String, index: Int)? = nil
+    var lastSubstr: (text: String, pos: Int, byte: Int)? = nil
     var slots: [Value]
     var target: [Value]
     var locals: ValueBuffer
@@ -1172,6 +1175,14 @@ final class Kernel {
                     let reg = m < memoIndices.count ? memoIndices[m] : -1
                     let slot = reg >= 0 ? s[Int(reg)].int : nil
                     v[d] = f.memos[m].call(fn, value, slot: slot)
+                } else if fn == .lower, case let .string(text) = value {
+                    if let cached = f.lastLower, LoomText.identical(cached.input, text) {
+                        v[d] = cached.output
+                    } else {
+                        let out = LoomText.changeCase(fn, value)
+                        f.lastLower = (text, out)
+                        v[d] = out
+                    }
                 } else {
                     v[d] = LoomText.changeCase(fn, value)
                 }
@@ -1195,7 +1206,7 @@ final class Kernel {
                 let toArg: Value = n == 3 ? KArr.operand(f.operands[start + 2], s, v) : .null
                 st += VM.size(first) + VM.size(fromVal) + (n == 3 ? VM.size(toArg) : 0)
                 guard st <= VM.stepLimit else { return false }
-                v[d] = .string(LoomText.substring(first.text, from: Swift.max(0, fromVal.asInt ?? 0), to: n == 3 ? toArg.asInt : nil))
+                v[d] = .string(LoomText.substring(first.text, from: Swift.max(0, fromVal.asInt ?? 0), to: n == 3 ? toArg.asInt : nil, hint: &f.lastSubstr))
                 break
             }
             if fn == .indexOf, n == 2 {
@@ -1204,7 +1215,17 @@ final class Kernel {
                 if case let .string(text) = collection, case let .string(part) = needle {
                     st += (text.utf8.count >> 5) + (part.utf8.count >> 5)
                     guard st <= VM.stepLimit else { return false }
-                    v[d] = text.utf8.count <= VM.stringLimit && part.utf8.count <= VM.stringLimit ? .int(VM.characterIndex(of: part, in: text, from: 0)) : .null
+                    if text.utf8.count <= VM.stringLimit && part.utf8.count <= VM.stringLimit {
+                        if let cached = f.lastIndexOf, LoomText.identical(cached.text, text), LoomText.identical(cached.part, part) {
+                            v[d] = .int(cached.index)
+                        } else {
+                            let idx = VM.characterIndex(of: part, in: text, from: 0)
+                            f.lastIndexOf = (text, part, idx)
+                            v[d] = .int(idx)
+                        }
+                    } else {
+                        v[d] = .null
+                    }
                     break
                 }
             }

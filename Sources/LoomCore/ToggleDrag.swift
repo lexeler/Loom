@@ -7,6 +7,27 @@ public enum LoomToggleWrite: Equatable {
 }
 
 public struct LoomToggleDrag {
+    public struct Session {
+        public private(set) weak var element: Element?
+        public var motion: LoomToggleDrag
+
+        public init(element: Element, at start: CGPoint, shown: Bool, value: Bool) {
+            self.element = element
+            motion = LoomToggleDrag(at: start, shown: shown, value: value)
+        }
+
+        @discardableResult
+        public mutating func move(to p: CGPoint, unit: CGFloat, mirrored: Bool = false) -> Bool {
+            motion.move(to: p, unit: unit, mirrored: mirrored)
+        }
+
+        public func release(in pressed: Element, shown: Bool? = nil, value: Bool, isBusy: Bool, isAttached: (Element) -> Bool, isBelow: Bool) -> Release {
+            guard let element else { return .ignore }
+            return motion.release(toggle: element, in: pressed, shown: shown, value: value, isBusy: isBusy,
+                                  isAttached: isAttached(pressed) && isAttached(element), isBelow: isBelow)
+        }
+    }
+
     public enum Release: Equatable {
         case click
         case ignore

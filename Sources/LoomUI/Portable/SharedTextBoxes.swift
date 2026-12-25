@@ -8,7 +8,7 @@ final class LoomSharedTextBoxes {
         let width: CGFloat
     }
 
-    static let shared = LoomSharedTextBoxes(limit: 1024)
+    static let shared = LoomSharedTextBoxes(limit: 4096)
 
     private let limit: Int
     private struct Entry {

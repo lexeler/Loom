@@ -30,6 +30,8 @@ public struct ModelPreviewPayload: Equatable {
         public var name: String
         public var cards: [Float]
         public var colors: [UInt8]
+        public var morphTargets: [MorphTarget]
+        public var morphWeights: [Float]
 
         public init(
             positions: [Float],
@@ -41,11 +43,15 @@ public struct ModelPreviewPayload: Equatable {
             jointWeights: [Float] = [],
             name: String = "",
             cards: [Float] = [],
-            colors: [UInt8] = []
+            colors: [UInt8] = [],
+            morphTargets: [MorphTarget] = [],
+            morphWeights: [Float] = []
         ) {
             self.name = name
             self.cards = cards
             self.colors = colors
+            self.morphTargets = morphTargets
+            self.morphWeights = morphWeights
             self.positions = positions
             self.normals = normals
             self.texcoords = texcoords
@@ -241,19 +247,22 @@ public struct ModelPreviewPayload: Equatable {
     public var textures: [Texture]
     public var skeleton: Skeleton?
     public var animations: [AnimationClip]
+    public var morphClips: [MorphClip]
 
     public init(
         meshes: [Mesh],
         materials: [Material],
         textures: [Texture],
         skeleton: Skeleton? = nil,
-        animations: [AnimationClip] = []
+        animations: [AnimationClip] = [],
+        morphClips: [MorphClip] = []
     ) {
         self.meshes = meshes
         self.materials = materials
         self.textures = textures
         self.skeleton = skeleton
         self.animations = animations
+        self.morphClips = morphClips
     }
 
     public static let magic: UInt32 = 0x334D_4754
@@ -272,12 +281,13 @@ public struct ModelPreviewPayload: Equatable {
     private static let meshNamedFlag: UInt32 = 8
     private static let cardsFlag: UInt32 = 16
     private static let colorsFlag: UInt32 = 32
+    private static let morphFlag: UInt32 = 64
     public static let maxCardOffset: Float = 30
     private static let trackTranslationFlag: UInt32 = 1
     private static let trackRotationFlag: UInt32 = 2
     private static let trackScaleFlag: UInt32 = 4
 
-    public var requiresVersion3: Bool { materials.contains { $0.isExtended || $0.hasSurfaceMaps } || meshes.contains { !$0.colors.isEmpty } }
+    public var requiresVersion3: Bool { hasMorphs || materials.contains { $0.isExtended || $0.hasSurfaceMaps } || meshes.contains { !$0.colors.isEmpty } }
 
     public var requiresVersion2: Bool {
         if requiresVersion3 || skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty || !$0.cards.isEmpty }) {
@@ -324,6 +334,11 @@ public struct ModelPreviewPayload: Equatable {
                   addMul(mesh.indices.count, 4) else {
                 return nil
             }
+            guard !mesh.morphTargets.isEmpty else { continue }
+            guard add(4), addMul(mesh.morphWeights.count, 4) else { return nil }
+            for target in mesh.morphTargets {
+                guard add(4), addMul(target.positions.count, 4), addMul(target.normals.count, 4) else { return nil }
+            }
         }
         if let skeleton {
             for joint in skeleton.joints {
@@ -345,10 +360,18 @@ public struct ModelPreviewPayload: Equatable {
                 guard add(8 + event.name.utf8.count) else { return nil }
             }
         }
+        guard hasMorphs else { return total }
+        guard add(4) else { return nil }
+        for clip in morphClips {
+            guard add(4 + clip.name.utf8.count + 8) else { return nil }
+            for track in clip.tracks {
+                guard add(8), addMul(track.times.count, 4), addMul(track.weights.count, 4) else { return nil }
+            }
+        }
         return total
     }
 
-    private static func isValidName(_ name: String, maxBytes: Int) -> Bool {
+    static func isValidName(_ name: String, maxBytes: Int) -> Bool {
         let utf8 = name.utf8
         guard !utf8.isEmpty, utf8.count <= maxBytes else {
             return false
@@ -632,6 +655,7 @@ public struct ModelPreviewPayload: Equatable {
                 }
             }
         }
+        try validateMorphs(limits: limits)
     }
 
     public func encoded(forceVersion2: Bool = false) -> Data {
@@ -687,6 +711,7 @@ public struct ModelPreviewPayload: Equatable {
                 flags |= ModelPreviewPayload.cardsFlag
             }
             if !mesh.colors.isEmpty { flags |= ModelPreviewPayload.colorsFlag }
+            if !mesh.morphTargets.isEmpty { flags |= ModelPreviewPayload.morphFlag }
             writer.u32(UInt32(mesh.vertexCount))
             writer.u32(UInt32(mesh.triangleCount))
             writer.u32(flags)
@@ -707,6 +732,7 @@ public struct ModelPreviewPayload: Equatable {
                 writer.floats(mesh.cards)
             }
             if !mesh.colors.isEmpty { writer.bytes(Data(mesh.colors)) }
+            if !mesh.morphTargets.isEmpty { Self.write(mesh.morphTargets, weights: mesh.morphWeights, to: &writer) }
             writer.indices(mesh.indices)
         }
         if useV2 {
@@ -750,6 +776,7 @@ public struct ModelPreviewPayload: Equatable {
                 }
             }
         }
+        if hasMorphs { Self.write(morphClips, to: &writer) }
         return writer.data
     }
 
@@ -856,7 +883,7 @@ public struct ModelPreviewPayload: Equatable {
         meshes.reserveCapacity(meshCount)
         var vertices = 0
         var triangles = 0
-        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag | cardsFlag | (isV3 ? colorsFlag : 0)) : (normalsFlag | texcoordsFlag)
+        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag | cardsFlag | (isV3 ? colorsFlag | morphFlag : 0)) : (normalsFlag | texcoordsFlag)
         for _ in 0 ..< meshCount {
             let vertexCount = Int(try reader.u32())
             let triangleCount = Int(try reader.u32())
@@ -891,6 +918,7 @@ public struct ModelPreviewPayload: Equatable {
             let cards = flags & cardsFlag != 0 ? try reader.floats(count: vertexCount * 2) : []
             for c in cards where !(abs(c) <= maxCardOffset) { throw ModelPreviewPayloadError.malformed }
             let colors = flags & colorsFlag != 0 ? [UInt8](try reader.bytes(count: vertexCount * 4)) : []
+            let morphs = flags & morphFlag != 0 ? try readMorphs(&reader, vertexCount: vertexCount) : ([], [])
             let indices = try reader.indices(count: triangleCount * 3)
             meshes.append(Mesh(
                 positions: positions,
@@ -902,7 +930,9 @@ public struct ModelPreviewPayload: Equatable {
                 jointWeights: jointWeights,
                 name: meshName,
                 cards: cards,
-                colors: colors
+                colors: colors,
+                morphTargets: morphs.0,
+                morphWeights: morphs.1
             ))
         }
 
@@ -1003,6 +1033,8 @@ public struct ModelPreviewPayload: Equatable {
             }
         }
 
+        let morphClips = meshes.contains { !$0.morphTargets.isEmpty } ? try readMorphClips(&reader, meshes: meshes, limits: limits) : []
+
         guard reader.isAtEnd else {
             throw ModelPreviewPayloadError.malformed
         }
@@ -1011,14 +1043,15 @@ public struct ModelPreviewPayload: Equatable {
             materials: materials,
             textures: textures,
             skeleton: skeleton,
-            animations: animations
+            animations: animations,
+            morphClips: morphClips
         )
         try payload.validate(limits: limits)
         return payload
     }
 }
 
-private struct ModelPreviewWriter {
+struct ModelPreviewWriter {
     private(set) var data = Data()
 
     mutating func u32(_ value: UInt32) {
@@ -1048,7 +1081,7 @@ private struct ModelPreviewWriter {
     }
 }
 
-private struct ModelPreviewReader {
+struct ModelPreviewReader {
     private let data: Data
     private var offset: Int = 0
 

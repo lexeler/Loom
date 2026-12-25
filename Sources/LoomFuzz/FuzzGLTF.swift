@@ -174,6 +174,7 @@ extension LoomFuzz {
             }
             player.advance(dt: Float(rng.below(200)) * 0.01)
             player.evaluatePose()
+            applyMorphs(player)
         }
     }
 }

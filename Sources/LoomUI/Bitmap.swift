@@ -35,6 +35,10 @@ public final class LoomBitmap {
     private var key: Key? { slot?.key }
     private var consumed = false
 
+    static func purgePools() {
+        pool.removeAll()
+    }
+
     static func draw(width: Int, height: Int, space: CGColorSpace, shareStride: Bool = false, reuses: Bool = false, _ paint: (CGContext) -> Void) -> CGImage? {
         let canvas = LoomBitmapPlan.canvasWidth(width, height: height, sharingStride: shareStride)
         guard let bitmap = LoomBitmap(width: canvas, height: height, space: space, reuses: reuses) else { return nil }

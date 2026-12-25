@@ -6,7 +6,7 @@ Pictures for the names of SF Symbols that documents use (`Image("star.fill")`, `
 
 SHA-256 of the package: `313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd`
 
-[boxes.tsv](boxes.tsv) holds, for 158 names, the width and height of the box as thousandths of the point size for light, regular, semibold and bold. They are fitted by `fit.py` to sizes of macOS 26.5 that `measure.swift` printed for the names in `names.txt` (sizes 10, 12, 15, 19, 24 and 44, four weights; only these numbers are used, no shape). The box is rounded to whole points; against the measured numbers at 12 to 24 pt 78 % are exact and the rest differ by 1 pt. The drawing is scaled to fit the box and centred. Names without a row keep the size of their drawing. `names.txt` lists the names that were measured, two of them (`photo.artframe`, `squareshape.split.3x3`) have no picture.
+[boxes.tsv](boxes.tsv) holds, for 158 names, the width and height of the box as thousandths of the point size for light, regular, semibold and bold. They are fitted by `fit.py` to sizes of macOS 26.5 that `measure.swift` printed for the names in `names.txt` (sizes 10, 12, 15, 19, 24 and 44, four weights; only these numbers are used, no shape). The box is rounded to whole points; against the measured numbers at 12 to 24 pt 78 % are exact and the rest differ by 1 pt. The drawing is scaled to fit the box and centred. Names without a row keep the size of their drawing. `names.txt` lists the names that were measured, one of them (`photo.artframe`) has no picture.
 
 Regenerate `../src/desktop/media/symbol_set.rs` with the folder `assets` of that package:
 

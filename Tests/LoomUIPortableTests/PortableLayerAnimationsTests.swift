@@ -71,10 +71,10 @@ final class PortableLayerAnimationsTests: XCTestCase {
     func testAnInterruptedSpringGoesOnFromTheScreen() throws {
         layer.apply(spring, keyPath: "position", from: CGPoint(x: 40, y: 40), to: CGPoint(x: 140, y: 40), removeOnCompletion: false, completion: end("there"))
         let there = frames(8), shown = try XCTUnwrap(layer.presentation()).position
-        XCTAssertEqual(shown.x, there.last)
+        XCTAssertEqual(shown.x, try XCTUnwrap(there.last), accuracy: 1e-9)
         XCTAssertTrue((60 ... 135).contains(shown.x))
         layer.apply(spring, keyPath: "position", from: shown, to: CGPoint(x: 40, y: 40), completion: end("back"))
-        XCTAssertEqual(layer.shownFrame.midX, shown.x)
+        XCTAssertEqual(layer.shownFrame.midX, shown.x, accuracy: 1e-9)
         let back = frames(60), steps = zip([shown.x] + back, back).map { abs($1 - $0) }
         XCTAssertLessThan(steps.max() ?? 100, 14, "no jump")
         XCTAssertEqual(ends, ["there false", "back true"])

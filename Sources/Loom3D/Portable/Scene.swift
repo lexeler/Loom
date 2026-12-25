@@ -1550,7 +1550,7 @@ public final class Scene3DModel {
         for n in liveNodes {
             let p = n.worldPosition
             var speed = n.lastLivePosition.map { simd_length(p - $0) / dt } ?? 0
-            if n.kind == .model, let player = n.animPlayer, player.isActive, n.modelAsset?.skeleton != nil { speed += 1 }
+            if n.kind == .model, let player = n.animPlayer, player.isActive, player.asset.skeleton != nil || player.asset.morphLayout != nil { speed += 1 }
             if n.swaySpec != nil { speed += simd_length(n.sway.velocity) * 2 }
             n.liveSpeed += (min(speed, 12) - n.liveSpeed) * min(1, dt * 8)
             n.livePhase = (n.livePhase + n.liveSpeed * dt).truncatingRemainder(dividingBy: 32)

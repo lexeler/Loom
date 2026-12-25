@@ -6,7 +6,7 @@ use std::io::Cursor;
 pub(super) fn decode(data: &[u8]) -> Option<Media> {
     let mut decoder = Decoder::new_with_limits(Cursor::new(data), Limits { bytes: 8 << 20 });
     decoder.set_ignore_text_chunk(true);
-    decoder.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
+    decoder.set_transformations(Transformations::normalize_to_color8());
     let header = decoder.read_header_info().ok()?;
     let (width, height) = (header.width, header.height);
     if header.interlaced
@@ -23,45 +23,66 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
     if info.animation_control.is_some() || info.frame_control.is_some() {
         return None;
     }
-    let gray = match reader.output_color_type() {
-        (ColorType::Rgba, BitDepth::Eight) => false,
-        (ColorType::GrayscaleAlpha, BitDepth::Eight) => true,
+    let channels = match reader.output_color_type() {
+        (ColorType::Grayscale, BitDepth::Eight) => 1,
+        (ColorType::GrayscaleAlpha, BitDepth::Eight) => 2,
+        (ColorType::Rgb, BitDepth::Eight) => 3,
+        (ColorType::Rgba, BitDepth::Eight) => 4,
         _ => return None,
     };
     let colors = info
         .icc_profile
         .as_deref()
-        .and_then(|profile| Colors::profile::<4>(profile, gray));
+        .and_then(|profile| Colors::profile::<4>(profile, channels <= 2));
     let orientation = info
         .exif_metadata
         .as_deref()
         .and_then(Orientation::from_exif_chunk);
-    let stride = width as usize * 4;
-    let rows = (1 << 20) / stride / step as usize * step as usize;
+    let keyed = colors.is_none()
+        && info.trns.is_some()
+        && matches!(info.color_type, ColorType::Grayscale | ColorType::Rgb);
+    let packed = match channels {
+        1 | 3 if colors.is_none() => channels,
+        _ => 4,
+    };
+    let stride = width as usize * packed;
+    let rows = (1 << 20) / (width as usize * 4) / step as usize * step as usize;
     let mut stripe = vec![0; rows.min(height as usize) * stride];
     let mut pixels = Vec::with_capacity(size.bytes);
     for top in (0..height as usize).step_by(rows) {
         let block = &mut stripe[..rows.min(height as usize - top) * stride];
         for line in block.chunks_exact_mut(stride) {
+            if packed == channels {
+                reader.read_row(line).ok()??;
+                continue;
+            }
             let row = reader.next_row().ok()??;
-            if gray {
-                for (to, &[l, a]) in line
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(row.data().as_chunks::<2>().0)
-                {
-                    *to = [l, l, l, a];
-                }
-            } else {
-                line.copy_from_slice(row.data());
+            match channels {
+                1 => expand::<1>(line, row.data(), |[l]| [l, l, l, 255]),
+                2 => expand::<2>(line, row.data(), |[l, a]| [l, l, l, a]),
+                3 => expand::<3>(line, row.data(), |[r, g, b]| [r, g, b, 255]),
+                _ => return None,
             }
         }
         if let Some(colors) = &colors {
             colors.apply::<4>(block);
         }
-        premultiply(block);
-        pixels.extend(still::shrunk::<4>(block, width, step));
+        pixels.extend(match packed {
+            1 => still::shrunk::<1>(block, width, step),
+            3 => still::shrunk::<3>(block, width, step),
+            _ => {
+                if keyed {
+                    for pixel in block.as_chunks_mut::<4>().0 {
+                        if pixel[3] == 0 {
+                            *pixel = [0; 4];
+                        }
+                    }
+                } else {
+                    premultiply(block);
+                }
+                still::shrunk::<4>(block, width, step)
+            }
+        });
     }
     reader.finish().ok()?;
     if let Some(orientation) = orientation {
@@ -74,6 +95,17 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
         );
     }
     Media::still(size, pixels)
+}
+
+fn expand<const N: usize>(line: &mut [u8], data: &[u8], color: impl Fn([u8; N]) -> [u8; 4]) {
+    for (out, &pixel) in line
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(data.as_chunks::<N>().0)
+    {
+        *out = color(pixel);
+    }
 }
 
 #[cfg(test)]
@@ -159,6 +191,46 @@ mod tests {
         assert_ne!(&reference[..3], &color);
         assert_eq!(&pixels[..4], reference);
         assert_eq!(&pixels[4..8], [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_large_rgb_picture_keeps_its_colour_key_across_stripes() {
+        let (width, height) = (8193, 33);
+        let key = [200, 40, 16];
+        let picture = RgbImage::from_fn(width, height, |x, y| {
+            Rgb(if (x + y) % 3 == 0 {
+                key
+            } else {
+                [x as u8, y as u8, (x ^ y) as u8]
+            })
+        });
+        for transparent in [false, true] {
+            let mut data = Vec::new();
+            let mut encoder = png::Encoder::new(&mut data, width, height);
+            encoder.set_color(ColorType::Rgb);
+            if transparent {
+                encoder.set_trns(vec![0, key[0], 0, key[1], 0, key[2]]);
+            }
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(picture.as_raw())
+                .unwrap();
+            let expected = picture
+                .pixels()
+                .flat_map(|&Rgb(rgb)| {
+                    if transparent && rgb == key {
+                        [0; 4]
+                    } else {
+                        [rgb[0], rgb[1], rgb[2], 255]
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                shown(&data, (4097, 17)),
+                still::shrunk::<4>(&expected, width, 2)
+            );
+        }
     }
 
     #[test]

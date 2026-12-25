@@ -1011,13 +1011,14 @@ final class LayerScrollPhysicsTests: XCTestCase {
         }
     }
 
-    private func rowsOfTheGlide(_ view: LoomView, _ list: Element, delay: Int = 1) -> (created: Int, drawn: Int) {
+    private func rowsOfTheGlide(_ view: LoomView, _ list: Element, delay: Int = 1, each: () -> Void = {}) -> (created: Int, drawn: Int) {
         var created = 0, drawn = 0, frame = 0
         while view.layerScrollMotion.glide.owned {
             if frame % delay == 0 { drawAhead(view) }
             frame += 1
             let rows = Set(list.children.map(ObjectIdentifier.init)), before = TextRasterizer.shared.rendered
             advance(view)
+            each()
             let new = list.children.filter { !rows.contains(ObjectIdentifier($0)) }.count
             guard new > 0 else { continue }
             created += new
@@ -1074,6 +1075,90 @@ final class LayerScrollPhysicsTests: XCTestCase {
         for place in texts.map(\.place) {
             for text in texts { XCTAssertEqual(place.plan(text.box)?.key, text.layer.renderedKey) }
         }
+    }
+
+    private func pictures(_ row: String, before: String = "", after: String = "", speed: CGFloat, change: (LoomView) -> Void = { _ in }) throws -> (created: Int, drawn: Int, ahead: Int, unused: Int, shaped: Int) {
+        TextRasterizer.shared.purge()
+        let view = LoomView(document: try LoomCompiler.compile("\(before)\nScrollView { List(spacing: 8) { for i in range(400) key i { VStack(alignment: .leading) { \(row) }.padding(8).fillWidth() } } }\(after)", trust: .app), frame: NSRect(x: 0, y: 0, width: 300, height: 800), trust: .app)
+        view.hostedViewsFollowScroll = true
+        view.preferLayerBackedListRendering()
+        view.updateNow()
+        view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
+        let scroll = try XCTUnwrap(view.firstScroll()), list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        if speed < 0 { view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: false) }
+        change(view)
+        view.updateNow()
+        drawAhead(view)
+        let start = TextRasterizer.shared.rendered, layouts = view.textSystem.mainLayouts
+        var shown = Set(longTexts(view).compactMap(\.renderedKey))
+        let known = shown.count
+        try flick(view, speed: speed)
+        let (created, drawn) = rowsOfTheGlide(view, list) { shown.formUnion(self.longTexts(view).compactMap(\.renderedKey)) }
+        let rendered = TextRasterizer.shared.rendered - start
+        return (created, drawn, rendered - drawn, rendered - (shown.count - known), view.textSystem.mainLayouts - layouts)
+    }
+
+    private let paragraph = "Text(\"**Post \\(i)** with `code`, *italic* and [a link](https://t.me) in a paragraph that wraps onto several lines\").markdown(.rich).font(size: 14)"
+
+    func testAGlideDrawsEachTextInTheColorOfItsRow() throws {
+        let spans = "Text(spans: [[\"text\": \"Post \\(i)\", \"bold\": true, \"color\": \"#ff0000\"], [\"text\": \" in a paragraph of several parts that wraps onto several lines\"]]).font(size: 14)"
+        let color = "color(i % 3 == 0 ? \"#ffffff\" : \"#203040\")", some = "color(i % 4 == 0 ? \"#ff0000\" : null)"
+        let cases: [(row: String, before: String, after: String)] = [
+            ("\(paragraph).\(color).fillWidth()", "", ""),
+            ("\(spans).\(color).fillWidth()", "", ""),
+            ("\(paragraph).\(some).fillWidth()", "", ".color(\"#203040\")"),
+            ("\(spans).\(some).fillWidth()", "state on = true", ".color(on ? \"#203040\" : \"#ffffff\")"),
+            ("VStack { \(paragraph).\(some).fillWidth() }.\(color).fillWidth()", "", ""),
+            ("VStack { \(paragraph).color(null).fillWidth() }.\(color).fillWidth()", "", ""),
+            ("VStack { \(paragraph).color(tint).fillWidth() }.\(color).fillWidth()", "state tint = null", ""),
+            ("VStack { \(paragraph).color(tint).fillWidth() }.\(color).fillWidth()", "state tint = \"#ff0000\"", ""),
+            ("VStack { \(paragraph).color(\"#ff0000\").fillWidth() }.\(color).fillWidth()", "", ""),
+            ("\(paragraph).color(i % 4 == 1 ? \"#ff0000\" : null).fillWidth()", "", ""),
+            ("Card(out: i % 3 == 0) { \(paragraph).fillWidth() }", "component Card(out) { VStack { content }.color(out ? \"#ffffff\" : \"#203040\").fillWidth() }", "")]
+        for (row, before, after) in cases {
+            for speed: CGFloat in [12000, -12000] {
+                let glide = try pictures(row, before: before, after: after, speed: speed), label = "\(row) \(after) \(speed)"
+                XCTAssertGreaterThan(glide.created, 16, label)
+                XCTAssertLessThan(Double(glide.drawn), Double(glide.created) * 0.25, label)
+                XCTAssertLessThan(Double(glide.unused), Double(glide.ahead) * 0.2, label)
+                XCTAssertLessThan(glide.shaped, 4, label)
+            }
+        }
+    }
+
+    func testAGlideFollowsAChangeOfTheColorAroundItsList() throws {
+        for speed: CGFloat in [12000, -12000] {
+            let glide = try pictures("\(paragraph).fillWidth()", before: "state on = true", after: ".color(on ? \"#203040\" : \"#ffffff\")", speed: speed) { $0.runtime.set("on", .bool(false)) }
+            XCTAssertGreaterThan(glide.created, 16, "\(speed)")
+            XCTAssertLessThan(Double(glide.drawn), Double(glide.created) * 0.25, "\(speed)")
+            XCTAssertLessThan(glide.shaped, 4, "\(speed)")
+        }
+    }
+
+    func testAGlideDrawsNothingAheadForATextThatNeedsNoPicture() throws {
+        let row = "Text(spans: [[\"text\": \"Post \\(i) \"], [\"text\": \"\u{1F600}\", \"emoji\": \"42\"], [\"text\": \" with a custom emoji in a paragraph that wraps onto several lines\"]]).font(size: 14).color(.accent).fillWidth()"
+        let glide = try pictures(row, speed: 12000)
+        XCTAssertGreaterThan(glide.created, 10)
+        XCTAssertEqual(glide.ahead, 0)
+    }
+
+    func testAGlideDrawsOnlyTheBranchThatARowShows() throws {
+        let row = "if i % 3 == 0 { \(paragraph).padding(leading: 4, trailing: 12).fillWidth() } else { \(paragraph).padding(leading: 12, trailing: 4).fillWidth() }"
+        let glide = try pictures(row, speed: 12000)
+        XCTAssertGreaterThan(glide.ahead, 40)
+        XCTAssertLessThan(glide.unused, 4)
+    }
+
+    func testAGlideThatItsRowsShiftDrawsTheRowsThatItReaches() throws {
+        let row = "\(paragraph).fillWidth(); if i < 300 { Rect().fillWidth().frame(height: 200) }"
+        let glide = try pictures(row, speed: -12000)
+        XCTAssertGreaterThan(glide.ahead, 20)
+        XCTAssertLessThan(glide.unused, 4)
+    }
+
+    func testRowsWithoutATextDoNotKeepTheNextTextsFromBeingDrawn() throws {
+        let row = "if i < 2 || i >= 44 { \(paragraph).fillWidth() } else { Rect().fillWidth().frame(height: 60) }"
+        XCTAssertGreaterThan(try pictures(row, speed: 12000).ahead, 45)
     }
 
     func testWithGPUIAGlideDrawsNothingAhead() throws {

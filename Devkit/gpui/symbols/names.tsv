@@ -252,3 +252,20 @@ xmark.diamond	x-diamond	regular
 checkmark.diamond	check-diamond	regular	
 square.dashed	selection	regular	near
 rectangle.bottomthird.inset.filled	rectangle-third	regular	
+checklist	list-checks	regular	
+books.vertical	books	regular	
+book	book	regular	
+curlybraces	brackets-curly	regular	
+gamecontroller	game-controller	regular	
+nosign	prohibit	regular	
+terminal	terminal-window	regular	
+sparkle	sparkle	regular	
+repeat	repeat	regular	
+repeat.1	repeat-once	regular	
+shuffle	shuffle	regular	
+rotate.3d	arrows-clockwise	regular	near
+squareshape.split.3x3	grid-nine	regular	near
+music.quarternote.3	music-notes	regular	near
+leaf	leaf	regular	
+drop	drop	regular	
+snowflake	snowflake	regular	

@@ -72,11 +72,15 @@ struct GLTFDocument {
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
+    var morphedNodes: Set<Int> = []
+    var morphBindings: [Int: GLTFMorphBinding] = [:]
+    var morphRoom: Int
 
     init(_ container: GLTFContainer, options: GLTFImportOptions) throws {
         json = container.json
         self.options = options
         limits = options.limits
+        morphRoom = options.maxMorphBytes
         store = try GLTFStore(json: container.json, bin: container.bin, options: options)
     }
 
@@ -90,6 +94,7 @@ struct GLTFDocument {
         try parseSkins()
         let animation = try GLTFAnimationSet(json: json, nodeCount: nodes.count, store: store, options: options)
         try buildSkeleton(animated: animation.animatedNodes)
+        morphedNodes = animation.morphedNodes
         var materials: [ModelPreviewPayload.Material] = []
         materials.reserveCapacity(materialsJSON.count + 1)
         for (i, m) in materialsJSON.enumerated() {
@@ -126,10 +131,12 @@ struct GLTFDocument {
                             let reuse = previous.map { GLTFMath.sameLinearPart($0, transform) } ?? false
                             if reuse { copy.positions = mesh.positions } else { copy = mesh }
                             try bake(&copy, transform: transform, what: what, reuseSurface: reuse)
+                            try bindMorphs(of: copy, node: n, at: meshes.count, what: what)
                             meshes.append(copy)
                             previous = transform
                         }
                     } else {
+                        try bindMorphs(of: mesh, node: n, at: meshes.count, what: what)
                         meshes.append(mesh)
                     }
                 }
@@ -138,14 +145,16 @@ struct GLTFDocument {
         guard !meshes.isEmpty else { throw GLTFError.malformed("model has no triangle meshes") }
         var skeleton: ModelPreviewPayload.Skeleton?
         var clips: [ModelPreviewPayload.AnimationClip] = []
+        var clipNames: [Int: String] = [:]
         if !joints.isEmpty {
             skeleton = ModelPreviewPayload.Skeleton(joints: joints.map { j in
                 let node = nodes[j.node]
                 return ModelPreviewPayload.Joint(name: j.name, parentIndex: j.parent, bindTranslation: node.t, bindRotation: node.r, bindScale: node.s, inverseBindMatrix: j.inverseBind)
             })
-            clips = try animation.clips(nodeJoints: nodeJoints)
+            clips = try animation.clips(nodeJoints: nodeJoints, clipNames: &clipNames)
         }
-        var payload = ModelPreviewPayload(meshes: meshes, materials: materials, textures: textures, skeleton: skeleton, animations: clips)
+        let morphClips = try animation.morphClips(morphBindings, names: clipNames, room: &morphRoom)
+        var payload = ModelPreviewPayload(meshes: meshes, materials: materials, textures: textures, skeleton: skeleton, animations: clips, morphClips: morphClips)
         if payload.estimatedEncodedBytes().map({ $0 > limits.maxPayloadBytes }) ?? true {
             for (i, m) in materialsJSON.enumerated() where Int(payload.materials[i].finishTexture) >= paintings { try addAverages(m, to: &payload.materials[i]) }
             payload.leaveOutColorsGlowAndMaps(after: paintings)
@@ -421,8 +430,9 @@ struct GLTFDocument {
         if let ii = indexAccessor {
             guard store.element(ii) == .scalar else { throw GLTFError.malformed("\(what) indices are not scalars") }
             indices = try store.uints(ii, [.scalar], what: "\(what) indices")
-            let bound = UInt32(vc)
-            for v in indices where v >= bound { throw GLTFError.malformed("\(what) index is out of range") }
+            var highest: UInt32 = 0
+            for v in indices { highest = max(highest, v) }
+            guard highest < UInt32(vc) else { throw GLTFError.malformed("\(what) index is out of range") }
         } else {
             indices = (0 ..< UInt32(vc)).map { $0 }
         }
@@ -459,6 +469,7 @@ struct GLTFDocument {
         }
         let materialIndex = Int32(material ?? -1)
         var mesh = ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards, colors: colors)
+        try keepMorphs(p, node: node, meshIndex: meshIndex, copies: copies, mesh: &mesh, what: what)
         if nodes[node].instances == nil {
             try bake(&mesh, transform: transform, what: what)
         }
@@ -489,6 +500,7 @@ struct GLTFDocument {
 
     private func bake(_ mesh: inout ModelPreviewPayload.Mesh, transform: GM4?, what: String, reuseSurface: Bool = false) throws {
         if let m = transform {
+            if !reuseSurface { GLTFMath.bake(m, normals: mesh.normals, targets: &mesh.morphTargets) }
             GLTFMath.bake(m, positions: &mesh.positions, normals: &mesh.normals, indices: &mesh.indices, reuseSurface: reuseSurface)
         }
         if !reuseSurface, !mesh.cards.isEmpty {
@@ -500,17 +512,17 @@ struct GLTFDocument {
             guard v.isFinite else { throw GLTFError.malformed("\(what) positions are not finite") }
             throw GLTFError.limitExceeded("\(what) positions are beyond ±\(ModelPreviewPayload.maxPositionMagnitude)")
         }
+        for target in mesh.morphTargets {
+            for v in target.positions where !(abs(v) <= ModelPreviewPayload.maxPositionMagnitude) {
+                throw GLTFError.limitExceeded("\(what) morph targets are beyond ±\(ModelPreviewPayload.maxPositionMagnitude)")
+            }
+        }
     }
 
     private func applyMorphs(_ p: JObject, node: Int, meshIndex: Int, vertexCount vc: Int, positions: inout [Float], normals: inout [Float], what: String) throws {
         guard let rawTargets = p["targets"] else { return }
         guard let targets = J.array(rawTargets), targets.count <= options.maxMorphTargets else { throw GLTFError.malformed("\(what) morph targets are invalid") }
-        var weights = nodes[node].weights
-        if weights == nil, let raw = meshesJSON[meshIndex]["weights"] {
-            guard let arr = J.array(raw), arr.count <= options.maxMorphTargets, let w = J.floats(raw, count: arr.count) else { throw GLTFError.malformed("mesh \(meshIndex) weights are invalid") }
-            weights = w
-        }
-        guard let weights else { return }
+        guard let weights = try morphWeights(node: node, meshIndex: meshIndex) else { return }
         for (k, raw) in targets.enumerated() where k < weights.count && weights[k] != 0 {
             guard let target = J.object(raw) else { throw GLTFError.malformed("\(what) morph target is not an object") }
             let w = weights[k]
@@ -530,12 +542,12 @@ struct GLTFDocument {
     }
 
     private func skinWeights(_ sets: [(Int, Int)], map: [UInt16], vertexCount vc: Int, what: String) throws -> ([UInt16], [Float]) {
-        var js: [[UInt32]] = []
-        var ws: [[Float]] = []
+        var js: [UInt32] = []
+        var ws: [Float] = []
         for (ji, wi) in sets {
             guard store.count(ji) == vc, store.count(wi) == vc else { throw GLTFError.malformed("\(what) skin attribute count differs from POSITION") }
-            js.append(try store.uints(ji, [.vec4], what: "\(what) JOINTS"))
-            ws.append(try store.floats(wi, [.vec4], what: "\(what) WEIGHTS"))
+            js += try store.uints(ji, [.vec4], what: "\(what) JOINTS")
+            ws += try store.floats(wi, [.vec4], what: "\(what) WEIGHTS")
         }
         var outJ = [UInt16](repeating: 0, count: vc * 4)
         var outW = [Float](repeating: 0, count: vc * 4)
@@ -544,11 +556,11 @@ struct GLTFDocument {
         var cw = [Float](repeating: 0, count: 8)
         for v in 0 ..< vc {
             var n = 0
-            for s in 0 ..< js.count {
+            for s in 0 ..< sets.count {
                 for c in 0 ..< 4 {
-                    let w = ws[s][v * 4 + c]
+                    let w = ws[(s * vc + v) * 4 + c]
                     guard w > 0 else { continue }
-                    let local = Int(js[s][v * 4 + c])
+                    let local = Int(js[(s * vc + v) * 4 + c])
                     guard local < map.count else { throw GLTFError.malformed("\(what) joint index is out of range") }
                     cj[n] = map[local]
                     cw[n] = w
@@ -644,9 +656,9 @@ struct GLTFDocument {
         if coordinateSets == nil {
             var sets: [Int: Set<String>] = [:]
             for mesh in meshesJSON {
-                for case let primitive as JObject in J.array(mesh["primitives"]) ?? [] {
+                for primitive in (J.array(mesh["primitives"]) ?? []).compactMap({ J.object($0) }) {
                     guard let index = J.index(primitive["material"]) else { continue }
-                    let names = Set((J.object(primitive["attributes"]) ?? [:]).keys)
+                    let names = Set((J.object(primitive["attributes"]) ?? [:]).map(\.key))
                     sets[index] = sets[index].map { $0.intersection(names) } ?? names
                 }
             }

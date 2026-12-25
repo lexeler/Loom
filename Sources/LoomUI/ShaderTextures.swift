@@ -50,9 +50,12 @@ final class LoomShaderTextures {
     private(set) static var composedCaptures = 0
     private(set) static var captureSeconds = 0.0
 
-    init(_ specs: [LoomShaderTextureSpec], renderer: Renderer, state: LoomShaderTextureConsumer) {
+    init(_ specs: [LoomShaderTextureSpec], renderer: Renderer, state: LoomShaderTextureConsumer, replacing previous: LoomShaderTextures? = nil) {
         self.specs = specs
-        slots = specs.map(Slot.init)
+        let kept = previous?.renderer === renderer ? previous?.slots ?? [] : []
+        slots = specs.enumerated().map { index, spec in
+            kept.indices.contains(index) && kept[index].spec == spec && kept[index].texture != nil && !kept[index].preparing ? kept[index] : Slot(spec)
+        }
         capturesElements = specs.contains { spec in
             if case .element = spec.source { return true }
             return false
@@ -76,7 +79,7 @@ final class LoomShaderTextures {
         #if DEBUG || LOOM_TEST_CLOCK
         if state?.usesManualClock == true { prepare(); return }
         #endif
-        if slots.contains(where: Self.awaitsFirstAtlas) { prepare(); return }
+        if slots.contains(where: { $0.texture == nil && !$0.preparing && Self.fillsInPlace($0.spec) }) { prepare(); return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -85,9 +88,12 @@ final class LoomShaderTextures {
         }
     }
 
-    private static func awaitsFirstAtlas(_ slot: Slot) -> Bool {
-        guard slot.texture == nil, !slot.preparing, case .glyphs = slot.spec.source else { return false }
-        return true
+    private static func fillsInPlace(_ spec: LoomShaderTextureSpec) -> Bool {
+        switch spec.source {
+        case .glyphs: return true
+        case let .values(numbers, _, _): return numbers.count <= 1_024
+        default: return false
+        }
     }
 
     private static func permits(_ element: Element, consumer: Element?) -> Bool {
@@ -96,9 +102,9 @@ final class LoomShaderTextures {
     }
 
     private func prepare() {
-        guard let state, state.inputs === self, let renderer, renderer.trust == .app, let view = renderer.hostView as? LoomView,
-              let device = LoomShaders.shared.device else { return }
-        var moving = false
+        guard let state, state.inputs === self, let renderer, renderer.trust == .app, let device = LoomShaders.shared.device else { return }
+        let view = renderer.hostView as? LoomView
+        var moving = false, filled = false
         for slot in slots {
             var signature = Hasher()
             let width: Int, height: Int
@@ -147,7 +153,7 @@ final class LoomShaderTextures {
                 signature.combine(ObjectIdentifier(asset))
                 image = asset
             case let .element(id):
-                guard let element = view.element(id: id), let layer = element.renderObject as? CALayer,
+                guard let element = view?.element(id: id), let layer = element.renderObject as? CALayer,
                       Self.permits(element, consumer: state.consumerElement) else { clear(slot); continue }
                 var ancestor: Element? = element
                 while let item = ancestor, !item.style.preventsCapture && !item.style.hidden && item !== state.consumerElement { ancestor = item.parent }
@@ -162,7 +168,7 @@ final class LoomShaderTextures {
                 if playing { moving = true }
                 if active {
                     moving = true
-                    signature.combine(view.frameClock?.frameTarget ?? CACurrentMediaTime())
+                    signature.combine(view?.frameClock?.frameTarget ?? CACurrentMediaTime())
                 }
                 source = active ? (layer.presentation() ?? layer) : layer
                 composed = slot.spec.mipmapped || LoomLayerCopy.filtersAlpha(layer) ? (layer, active) : nil
@@ -179,7 +185,7 @@ final class LoomShaderTextures {
                 slot.revision += 1
                 slot.signature = key
                 slot.texture = shared
-                state.inputsChanged()
+                filled = true
                 continue
             }
             guard let reservation = LoomTextureReservation(width: width, height: height, mipmapped: slot.spec.mipmapped) else { clear(slot); continue }
@@ -213,26 +219,38 @@ final class LoomShaderTextures {
                       let texture = LoomElementCapture.texture(copy, width: width, height: height, scale: scale, mipmapped: spec.mipmapped, device: device, queue: queue) else { return nil }
                 return LoomShaderTexture(texture: texture, sampler: sampler, reservation: reservation)
             }
-            let finish: (LoomShaderTexture?) -> Void = { [weak self, weak slot] result in
-                guard let self, let slot, self.state?.inputs === self else { return }
+            let adopt: (Slot, LoomShaderTexture?) -> Void = { slot, result in
                 slot.preparing = false
-                guard slot.revision == revision else { self.refresh(); return }
                 slot.signature = key
                 slot.texture = result
                 if let sharing, let result { Self.share(result, key: sharing) }
+            }
+            let finish: (LoomShaderTexture?) -> Void = { [weak self, weak slot] result in
+                guard let self, let slot, self.state?.inputs === self else { return }
+                guard slot.revision == revision else {
+                    slot.preparing = false
+                    self.refresh()
+                    return
+                }
+                adopt(slot, result)
                 self.state?.inputsChanged()
                 if slot.requested != key { self.refresh() }
             }
             #if DEBUG || LOOM_TEST_CLOCK
             if state.usesManualClock { finish(copy == nil ? build() : Self.onWorker(build)); continue }
             #endif
-            if glyphLayout != nil || (spec.mipmapped && source == nil), slot.texture == nil { finish(build()); continue }
+            if Self.fillsInPlace(spec) || (spec.mipmapped && source == nil), slot.texture == nil {
+                adopt(slot, build())
+                filled = true
+                continue
+            }
             Self.worker.async {
                 let result = autoreleasepool(invoking: build)
                 DispatchQueue.main.async { finish(result) }
             }
         }
-        if moving, cancelFrames == nil {
+        if filled { state.inputsChanged() }
+        if moving, cancelFrames == nil, let view {
             cancelFrames = view.loomFrames(maxFps: 60) { [weak self] _ in self?.refresh() }
         } else if !moving, let cancelFrames {
             self.cancelFrames = nil
