@@ -43,6 +43,9 @@ public final class LoomCoreTextBackend {
     public struct Label: Hashable {
         let storage: NSAttributedString
 
+        public static func == (a: Self, b: Self) -> Bool { a.storage == b.storage }
+        public func hash(into hasher: inout Hasher) { hasher.combine(storage.string) }
+
         public static let empty = Label(input: NSAttributedString(string: ""))
 
         public init(_ text: String, font: LoomFont, color: LoomColor? = nil, alignment: LoomLabelAlignment? = nil, lineBreak: LoomLabelLineBreak? = nil, kern: CGFloat? = nil) {
