@@ -138,6 +138,7 @@ struct Canvas {
 
     func pixels(_ area: Area) -> CGRect { edges(area).rect }
 
+    /// The tolerance of gpui's `round_to_device_pixel`; `GPUI_TOLERANCE` in Devkit/gpui/src/desktop/stage.rs has to stay the same number.
     private static let tolerance = 1.0 / 256
 
     func edges(_ area: Area) -> Area {

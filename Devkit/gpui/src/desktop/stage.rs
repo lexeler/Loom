@@ -33,6 +33,7 @@ use text::finite;
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_SETS: usize = 128;
 const PIXEL_TOLERANCE: f32 = 1. / 1024.;
+/// The tolerance of gpui's `round_to_device_pixel`; `Canvas.tolerance` in LoomDesktop has to stay the same number.
 const GPUI_TOLERANCE: f32 = 1. / 256.;
 const PATH_CACHE_STEPS: usize = 12;
 const MAX_STEPS: usize = 1 << 20;
@@ -1921,10 +1922,7 @@ mod tests {
             for (step, height) in (0..400).flat_map(|step| [0.5, 1., 21., 24.5].map(|height| (step, height))) {
                 let places = |scrolled: f32| {
                     let shape = settled(keep_thin(rect(8., step as f32 * 0.5 - scrolled / scale, 40., height), scale), scale);
-                    [shape.top(), shape.bottom()].map(|edge| {
-                        let edge = f32::from(edge) * scale;
-                        (edge.abs() - 0.5).ceil().copysign(edge) + scrolled
-                    })
+                    [shape.top(), shape.bottom()].map(|edge| snapped(edge, scale) + scrolled)
                 };
                 let still = places(0.);
                 for scrolled in [1., 7., 58., 333., 1001.] {
