@@ -62,7 +62,21 @@ final class SpanMeasureTests: XCTestCase {
         XCTAssertEqual(size.dropFirst(), measured.dropFirst())
         guard LoomStandardLibrary.environmentQueries["text.drawingSize"] == nil else { return }
         XCTAssertTrue(runtime.handle("drawingSize", [.list(message), .int(13)]))
-        XCTAssertEqual(runtime.value(of: "measured"), .list([.double(size[0]), .double(size[1])]))
+        let drawn = try XCTUnwrap(runtime.value(of: "measured")?.asList?.compactMap(\.asDouble))
+        XCTAssertEqual(drawn.map { $0.rounded(.up) }, [size[0], size[1].rounded(.up)])
+    }
+
+    func testTheDrawingSizeIncludesTrailingSpaces() throws {
+        guard LoomStandardLibrary.environmentQueries["text.drawingSize"] == nil else { return }
+        let runtime = try runtime(environment())
+        func width(_ text: String) throws -> Double {
+            XCTAssertTrue(runtime.handle("drawingSize", [.string(text), .int(13)]))
+            return try XCTUnwrap(runtime.value(of: "measured")?.asList?.first?.asDouble)
+        }
+        for text in ["title", "title  ", "  ", "one\ntitle  ", "title  \r\nab"] {
+            XCTAssertEqual(try width(text), Double(text.split(whereSeparator: \.isNewline).map { LoomTextMetrics.width(String($0), font: FontSpec(size: 13)) }.max() ?? 0), accuracy: 0.001, text.debugDescription)
+        }
+        XCTAssertGreaterThan(try width("title  "), try width("title") + 1)
     }
 
     func testANewFontSizeOfTheThemeIsMeasuredAgain() throws {

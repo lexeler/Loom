@@ -1,4 +1,5 @@
 import XCTest
+import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
@@ -34,6 +35,48 @@ final class TextBackendTests: XCTestCase {
                 XCTAssertEqual(box.lineRanges.reduce(0) { $0 + $1.length }, sample.text.utf16.count, note)
             }
         }
+    }
+
+    func testTheIndentOfTheFirstLineIsOnTheRightInARightToLeftInterface() throws {
+        let fonts = TextSystem(theme: .light)
+        func origins(_ modifiers: String, _ words: String = "one two three four five six", rightToLeft: Bool) throws -> [(left: CGFloat, right: CGFloat)] {
+            let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { Text(\"\(words)\").font(size: 13).firstLineIndent(39)\(modifiers).frame(width: 108) }"), measurer: fonts)
+            session.engine.rightToLeft = rightToLeft
+            let box = fonts.box(try XCTUnwrap(session.layout(in: CGSize(width: 300, height: 100)).children.first), maxWidth: 108)
+            return zip(box.lines, box.origins).map { line, origin in (origin.x, box.size.width - origin.x - line.metrics.inkWidth) }
+        }
+        for words in ["one two three four five six", "one"] {
+            for modifiers in ["", ".lineLimit(1)", ".textAlign(.center)", ".textAlign(.trailing)"] {
+                let left = try origins(modifiers, words, rightToLeft: false), right = try origins(modifiers, words, rightToLeft: true)
+                XCTAssertEqual(left.count, right.count)
+                for (a, b) in zip(left, right) {
+                    XCTAssertEqual(a.left, b.right, accuracy: 0.01, "\(words) \(modifiers)")
+                    XCTAssertEqual(a.right, b.left, accuracy: 0.01, "\(words) \(modifiers)")
+                }
+            }
+            XCTAssertEqual(try XCTUnwrap(origins("", words, rightToLeft: true).first).right, 39, accuracy: 0.01)
+            for modifiers in [".textAlign(.natural)", ".layoutDirection(.leftToRight)"] {
+                XCTAssertEqual(try origins(modifiers, words, rightToLeft: true).map(\.left), try origins(modifiers, words, rightToLeft: false).map(\.left))
+            }
+        }
+    }
+
+    func testATurnedInterfacePlacesKnownLinesAgain() throws {
+        let fonts = TextSystem(theme: .light)
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { Text(\"one two three four five six\").font(size: 13).firstLineIndent(39).frame(width: 108) }"), measurer: fonts)
+        let text = try XCTUnwrap(session.layout(in: CGSize(width: 300, height: 100)).children.first)
+        func starts(rightToLeft: Bool) -> [CGFloat] {
+            session.engine.rightToLeft = rightToLeft
+            session.runtime.root.invalidateSubtreeLayout()
+            _ = session.layout(in: CGSize(width: 300, height: 100))
+            return fonts.box(text, maxWidth: 108).origins.map(\.x)
+        }
+        let left = starts(rightToLeft: false), box = fonts.box(text, maxWidth: 108)
+        XCTAssertEqual(left.first, 39)
+        for (start, line) in zip(starts(rightToLeft: true).enumerated(), box.lines) {
+            XCTAssertEqual(start.element, box.size.width - line.metrics.inkWidth - (start.offset == 0 ? 39 : 0), accuracy: 0.01)
+        }
+        XCTAssertEqual(starts(rightToLeft: false), left)
     }
 
     func testEqualLabelsHaveEqualHashes() {

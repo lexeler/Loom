@@ -60,6 +60,7 @@ struct PageSwipe {
 
 extension Screen {
     func cancelScroll() {
+        Self.touchedScroll = nil
         endScrollGesture(.cancelled)
         releaseEdge()
         scrollRouter.reset()

@@ -57,6 +57,10 @@ final class PlatformTests: XCTestCase {
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
         XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
         XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
+        let sound = PlatformAACEncoderConfiguration(outputSampleRate: 48_000, outputChannels: 2, bitRate: 128_000)
+        XCTAssertEqual(platform.makeAACEncoder(sound) == nil, base.makeAACEncoder(sound) == nil)
+        let video = PlatformH264EncoderConfiguration(width: 320, height: 240, frameRate: 30, keyFrameInterval: 30, bitRate: 500_000, timescale: 600)
+        XCTAssertEqual(platform.makeH264Encoder(video) == nil, base.makeH264Encoder(video) == nil)
     }
 
     func testIdleTimeComesFromTheReadings() {

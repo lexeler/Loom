@@ -19,6 +19,11 @@ struct GlyphEdges: Equatable {
     }
 }
 
+struct LineDirection {
+    var starts = false
+    var contains = false
+}
+
 protocol TextLines {
     var size: CGSize { get }
     var lines: Int { get }
@@ -31,7 +36,7 @@ protocol TextLines {
     var descent: Double { get }
     func start(_ line: Int) -> Int
     func end(_ line: Int) -> Int
-    func isRightToLeft(_ line: Int) -> Bool
+    func direction(_ line: Int) -> LineDirection
     func glyph(_ line: Int, _ byte: Int) -> GlyphEdges
 }
 
@@ -41,6 +46,7 @@ struct LaidText {
     let block: TextLines
     let spans: [Span]
     let base: Face
+    var drawnWidth: () -> Double = { 0 }
 
     var text: String { spans.map(\.text).joined() }
 
@@ -148,16 +154,15 @@ struct TextQueries {
         if (source.asString ?? LoomSpans.plainText(source)).isEmpty { return .list([.double(0), .double(0)] + (name == "text.drawingSize" ? [] : [.int(0)])) }
         guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3)) else { return .null }
         let width = laid.block.widths.max() ?? 0, height = Double(laid.block.lines) * laid.block.height
-        if name == "text.drawingSize" { return .list([.double(width), .double(height)]) }
+        if name == "text.drawingSize" { return .list([.double(laid.drawnWidth()), .double(height)]) }
         return .list([.double(name == "text.measure" ? width.rounded(.up) : width), .double(height), .int(laid.block.lines)])
     }
 
-    func laid(_ args: [Value], width: Value, lineLimit: Value? = nil, natural: Bool = false) -> LaidText? {
+    func laid(_ args: [Value], width: Value, lineLimit: Value? = nil) -> LaidText? {
         let source = Self.argument(args, 0), font = Self.plain(Self.argument(args, 1))
         guard var style = LoomTextMeasure.rendererStyle(font) else { return nil }
         let line = LoomTextMeasure.lineFont(source, font: font).flatMap { LoomTextMeasure.rendererStyle(Self.plain($0)) } ?? style
         if lineLimit == nil { style.truncation = 0 }
-        style.naturalTextAlignment = natural
         return lay(Self.flat(source), style, line.font, LoomTextMeasure.width(width), LoomTextMeasure.lineLimit(lineLimit))
     }
 
@@ -250,11 +255,13 @@ struct TextQueries {
 
     func frames(_ args: [Value]) -> Value {
         guard (args.first?.asList?.count ?? 0) <= LoomSpans.maxSpans else { return .null }
-        guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3), natural: true) else { return .list([]) }
+        guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3)) else { return .list([]) }
         guard laid.text.utf16.count <= Self.limit else { return .null }
-        let block = laid.block, height = (block.ascent + block.descent).rounded(.down)
+        let block = laid.block, height = (block.ascent + block.descent).rounded(.down), limit = LoomTextMeasure.lineLimit(Self.argument(args, 3))
         return .list((0..<block.lines).map { line in
-            .record(["y": .double(block.baselines[line]), "width": .double(block.widths[line].rounded(.up)), "height": .double(height), "rtl": .bool(block.isRightToLeft(line))])
+            let direction = block.direction(line)
+            let rtl = LoomTextDirection.isRightToLeftLine(line, lineLimit: limit, starts: direction.starts, contains: direction.contains)
+            return .record(["y": .double(block.baselines[line]), "width": .double(block.widths[line].rounded(.up)), "height": .double(height), "rtl": .bool(rtl)])
         })
     }
 

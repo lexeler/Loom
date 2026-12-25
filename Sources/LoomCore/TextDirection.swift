@@ -9,6 +9,10 @@ public enum LoomTextDirection {
         text.unicodeScalars.lazy.compactMap(strongDirection).first ?? false
     }
 
+    public static func isRightToLeftLine(_ index: Int, lineLimit: Int?, starts: Bool, contains: Bool) -> Bool {
+        lineLimit == index + 1 ? contains : starts
+    }
+
     static func isRightToLeft(_ text: String) -> Bool {
         guard text.utf16.count <= limit else { return false }
         for scalar in text.unicodeScalars {

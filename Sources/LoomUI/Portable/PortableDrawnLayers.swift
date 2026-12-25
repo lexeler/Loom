@@ -80,6 +80,11 @@ public final class LoomShapeLayer: SimpleLayer {
                     rule: fillRule, strokeStart: strokeStart, strokeEnd: pose?.strokeEnd ?? strokeEnd, scale: max(1, contentsScale))
     }
 
+    var roundedCut: LoomShapePath.Rounded? {
+        guard strokeColor == nil, sublayers?.isEmpty != false, mask == nil, shownOpacity == 1, placedTransform.isIdentity, let look, look.fill?.alpha == 1 else { return nil }
+        return look.path.rounded.map { LoomShapePath.Rounded(rect: $0.rect.offsetBy(dx: runFrame.minX, dy: runFrame.minY), corners: $0.corners) }
+    }
+
     override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
         guard let look else { return nil }
         if drawn?.look != look { drawn = (look, LoomLayerRaster.shape(look)) }
@@ -98,6 +103,7 @@ extension LoomShapePath {
 
     init(rounded rect: CGRect, corners: LoomCornerGeometry) {
         self.init()
+        defer { rounded = Rounded(rect: rect, corners: corners) }
         let k = 1 - Self.circle
         let tl = corners.topLeading, tr = corners.topTrailing, br = corners.bottomTrailing, bl = corners.bottomLeading
         let (l, t, r, b) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
@@ -188,6 +194,26 @@ private final class LoomShapePathBuilder: LoomPathSink {
     }
 
     func pathClose() { path.elements.append(.close) }
+}
+
+public extension LoomImageOptions {
+    func cornerPath(in rect: CGRect) -> LoomShapePath {
+        LoomShapePath(rounded: rect, corners: LoomCornerGeometry(topLeading: topLeft, topTrailing: topRight, bottomLeading: bottomLeft, bottomTrailing: bottomRight).fitted(to: rect.size))
+    }
+}
+
+public extension SimpleLayer {
+    var maskCorners: LoomCornerGeometry? {
+        guard let cut = (mask as? LoomShapeLayer)?.roundedCut, cut.rect == CGRect(origin: .zero, size: runFrame.size) else { return nil }
+        return cut.corners
+    }
+
+    var cutCorners: LoomCornerGeometry? {
+        if let maskCorners { return maskCorners }
+        guard shownCornerRadius > 0 else { return nil }
+        let radii = maskedCorners.radii(shownCornerRadius)
+        return LoomCornerGeometry(topLeading: radii.topLeft, topTrailing: radii.topRight, bottomLeading: radii.bottomLeft, bottomTrailing: radii.bottomRight)
+    }
 }
 
 public extension LoomPathFillRule {

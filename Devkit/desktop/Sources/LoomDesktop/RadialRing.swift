@@ -59,26 +59,28 @@ extension Painter {
         let frame = ring.model.frame(at: time), body = frame.body, arc = frame.ring
         let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
         let inner = RadialProgressGlyphGeometry.ringInnerRadius(diameter: d, lineWidth: lineWidth, twist: s.twist)
-        c.fill(CGRect(x: 0, y: 0, width: d, height: d), Radii(half), palette.ink(s.background))
+        let disc = CGRect(x: 0, y: 0, width: d, height: d)
 
-        func placed(_ alpha: CGFloat, _ scale: CGFloat) -> Canvas {
+        func placed(_ c: Canvas, _ alpha: CGFloat, _ scale: CGFloat) -> Canvas {
             var placed = c
             placed.alpha *= Double(alpha)
             if scale != 1 { placed.t = Affine.translation(-half, -half).then(.scale(Double(scale), Double(scale))).then(.translation(half, half)).then(c.t) }
             return placed
         }
-        func stroke(_ points: [LoomPoint], _ width: CGFloat, _ c: Canvas) {
+        func stroke(_ points: [LoomPoint], _ width: CGFloat, _ ink: Ink, _ c: Canvas) {
             guard let first = points.first else { return }
             loom_path_begin()
             c.move(Double(first.x), Double(first.y))
             for p in points.dropFirst() { c.line(Double(p.x), Double(p.y)) }
             loom_path_stroke(ink.faded(c.alpha).packed, Float(Double(width) * c.t.magnitude), 1, 1)
         }
-        func icon(_ name: String, _ c: Canvas) {
+        func icon(_ name: String, _ ink: Ink?, _ c: Canvas) {
             guard let size = images.size(name) else { return }
-            image(e, face(e, name), c, RadialProgressGlyphGeometry.iconFrame(diameter: d, size: size, offset: s.iconOffset), Radii())
+            var face = face(e, name)
+            if let ink { face.tint = ink }
+            image(e, face, c, RadialProgressGlyphGeometry.iconFrame(diameter: d, size: size, offset: s.iconOffset), Radii())
         }
-        func play(_ origin: LoomPoint, _ scale: CGFloat, _ c: Canvas) {
+        func play(_ origin: LoomPoint, _ scale: CGFloat, _ ink: Ink, _ c: Canvas) {
             let size = RadialProgressPlayShape.size, x = Double(size.width) / 2, y = Double(size.height) / 2, start = RadialProgressPlayShape.start
             var inner = c
             inner.t = Affine.translation(-x, -y).then(.scale(Double(scale), Double(scale))).then(.translation(Double(origin.x) + x, Double(origin.y) + y)).then(c.t)
@@ -93,35 +95,70 @@ extension Painter {
             loom_path_close()
             loom_path_fill(ink.faded(c.alpha).packed, false)
         }
-        func show(_ content: RadialFrame.Content, _ alpha: CGFloat, _ scale: CGFloat) {
-            guard alpha > 0.001 else { return }
-            let c = placed(alpha, scale)
-            switch content {
-            case let .morph(value, stem):
-                let g = RadialProgressGlyphGeometry.morph(diameter: d, ringInnerRadius: inner, value: value)
-                if stem, g.stem.length > 0.01 { stroke([g.stem.from, g.stem.to], g.lineWidth, c) }
-                for line in [g.first, g.second] { stroke([line.from, line.to], g.lineWidth, c) }
-            case let .glyph(glyph):
-                switch RadialGlyphDrawing(glyph, diameter: d, ringInnerRadius: inner, hasCancelIcon: !s.cancelIcon.isEmpty) {
-                case .none: break
-                case let .strokes(lines, width): for line in lines { stroke(line, width, c) }
-                case let .play(origin, scale): play(origin, scale, c)
-                case let .icon(name): icon(name, c)
-                case .cancelIcon: icon(s.cancelIcon, c)
+        func glyphs(_ c: Canvas, stencil: Ink?) {
+            let ink = stencil ?? ink
+            func show(_ content: RadialFrame.Content, _ alpha: CGFloat, _ scale: CGFloat) {
+                guard alpha > 0.001 else { return }
+                let c = placed(c, alpha, scale)
+                switch content {
+                case let .morph(value, stem):
+                    let g = RadialProgressGlyphGeometry.morph(diameter: d, ringInnerRadius: inner, value: value)
+                    if stem, g.stem.length > 0.01 { stroke([g.stem.from, g.stem.to], g.lineWidth, ink, c) }
+                    for line in [g.first, g.second] { stroke([line.from, line.to], g.lineWidth, ink, c) }
+                case let .glyph(glyph):
+                    switch RadialGlyphDrawing(glyph, diameter: d, ringInnerRadius: inner, hasCancelIcon: !s.cancelIcon.isEmpty) {
+                    case .none: break
+                    case let .strokes(lines, width): for line in lines { stroke(line, width, ink, c) }
+                    case let .play(origin, scale): play(origin, scale, ink, c)
+                    case let .icon(name): icon(name, stencil, c)
+                    case .cancelIcon: icon(s.cancelIcon, stencil, c)
+                    }
                 }
+            }
+
+            if let old = body.old { show(old, body.oldAlpha, body.oldScale) }
+            show(body.content, body.old == nil ? 1 : body.alpha, body.old == nil ? 1 : body.scale)
+            if let flow = body.flow {
+                let path = ring.flowPath, back = path.travel(flow)
+                stroke(path.segment(from: back, to: back + path.stemLength), path.arrowLineWidth + (lineWidth - path.arrowLineWidth) * flow, ink, c)
+            }
+            if arc.alpha > 0, arc.progress > 0 {
+                let radius = Double(ring.model.ringRadius), center = ring.model.ringCenter, turn = ring.angle(at: time) - .pi / 2, end = Double(arc.progress) * 2 * .pi
+                c.arc(CGPoint(x: center.x, y: center.y), radius, turn + (s.clockwise ? 0 : end), turn + (s.clockwise ? end : 2 * .pi), width: Double(lineWidth), ink.faded(Double(arc.alpha)))
+            }
+        }
+        func ellipse(_ r: CGRect, _ ink: Ink, _ c: Canvas) {
+            guard r.width > 0, r.height > 0 else { return }
+            let x = Double(r.midX), y = Double(r.midY), rx = Double(r.width) / 2, ry = Double(r.height) / 2, bend = 0.5522847498
+            loom_path_begin()
+            c.move(x + rx, y)
+            for (px, py) in [(1.0, 0.0), (0, 1), (-1, 0), (0, -1)] {
+                let (nx, ny) = (-py, px)
+                c.cubic(x + rx * (px + nx * bend), y + ry * (py + ny * bend), x + rx * (nx + px * bend), y + ry * (ny + py * bend), x + rx * nx, y + ry * ny)
+            }
+            loom_path_close()
+            loom_path_fill(ink.packed, false)
+        }
+        func whole(_ c: Canvas) {
+            c.fill(disc, Radii(half), palette.ink(s.background))
+            glyphs(c, stencil: nil)
+        }
+        func holed() -> Bool {
+            guard s.cutout || s.badge != nil, c.supportsBlendCapture else { return false }
+            return c.grouped(c.t.area(disc), clears: true) {
+                var solid = c
+                solid.alpha = 1
+                if s.cutout { solid.fill(disc, Radii(half), palette.ink(s.background)) } else { whole(solid) }
+                loom_group_next()
+                solid.clips = []
+                let stencil = Ink(0, 0, 0)
+                if s.cutout { glyphs(solid, stencil: stencil) }
+                if let badge = s.badge { ellipse(badge, stencil, solid) }
+                return solid.finish(.erase) && solid.finish(.over, opacity: c.alpha)
             }
         }
 
-        if let old = body.old { show(old, body.oldAlpha, body.oldScale) }
-        show(body.content, body.old == nil ? 1 : body.alpha, body.old == nil ? 1 : body.scale)
-        if let flow = body.flow {
-            let path = ring.flowPath, back = path.travel(flow)
-            stroke(path.segment(from: back, to: back + path.stemLength), path.arrowLineWidth + (lineWidth - path.arrowLineWidth) * flow, c)
-        }
-        if arc.alpha > 0, arc.progress > 0 {
-            let radius = Double(ring.model.ringRadius), center = ring.model.ringCenter, turn = ring.angle(at: time) - .pi / 2, end = Double(arc.progress) * 2 * .pi
-            c.arc(CGPoint(x: center.x, y: center.y), radius, turn + (s.clockwise ? 0 : end), turn + (s.clockwise ? end : 2 * .pi), width: Double(lineWidth), ink.faded(Double(arc.alpha)))
-        }
+        if !holed() { whole(c) }
         if ring.moves(at: time) { again(1.0 / 60) }
     }
 }

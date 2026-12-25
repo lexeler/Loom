@@ -25,6 +25,20 @@ final class UnseenMotionTests: XCTestCase {
         XCTAssertFalse(LoomUnseenMotion.staysOutside(screen, reaching: cell(1500), running: ["position", "loom.residual.i1"], now: { self.cell(1500) }))
     }
 
+    func testOverlappingCellSkipsReadingRunningAnimations() {
+        var readKeys = false
+        XCTAssertFalse(LoomUnseenMotion.staysOutside(screen, reaching: cell(1200), running: {
+            readKeys = true
+            return ["position"]
+        }(), now: { nil }))
+        XCTAssertFalse(readKeys)
+        XCTAssertTrue(LoomUnseenMotion.staysOutside(screen, reaching: cell(1500), running: {
+            readKeys = true
+            return nil
+        }(), now: { nil }))
+        XCTAssertTrue(readKeys)
+    }
+
     func testTheScreenCoversWhereTheScrollWasIsAndGlidesTo() {
         let size = CGSize(width: 200, height: 400)
         let before = CGRect(origin: CGPoint(x: 0, y: 1000), size: size)

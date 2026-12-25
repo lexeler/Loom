@@ -34,6 +34,11 @@ extension HostWindow {
         if let minimumSize { loom_host_limit_window(id, Float(minimumSize.width), Float(minimumSize.height)) }
     }
 
+    func coverTitleBar(buttons: CGPoint) {
+        loom_host_cover_title_bar(id, Float(buttons.x), Float(buttons.y))
+        movesByBackground = true
+    }
+
     func setFullScreen(_ wanted: Bool? = nil) {
         perform {
             guard loom_host_select_window(id) == id else { return Log.warn("window \(id) is not open yet") }

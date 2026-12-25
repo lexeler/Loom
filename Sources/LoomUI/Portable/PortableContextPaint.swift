@@ -46,6 +46,7 @@ public struct LoomContextText {
     enum Storage {
         case point(LoomCoreTextBackend.Label, CGPoint)
         case rect(LoomCoreTextBackend.Label, CGRect)
+        case lines(LoomHostTextLayout?, [LoomContextTexts.Picture], CGPoint)
     }
 
     let storage: Storage
@@ -56,6 +57,10 @@ public struct LoomContextText {
 
     public init(_ text: LoomCoreTextBackend.Label, in rect: CGRect) {
         storage = .rect(text, rect)
+    }
+
+    init(_ lines: LoomHostTextLayout?, pictures: [LoomContextTexts.Picture], at point: CGPoint) {
+        storage = .lines(lines, pictures, point)
     }
 
     public func calibrated(_ enabled: Bool = true) -> LoomContextText { self }

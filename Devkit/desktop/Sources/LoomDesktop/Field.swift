@@ -93,7 +93,7 @@ final class Field {
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     var spelling = FieldSpelling()
     #endif
 

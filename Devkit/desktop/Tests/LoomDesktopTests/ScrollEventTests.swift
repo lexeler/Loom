@@ -147,13 +147,13 @@ final class ScrollEventTests: XCTestCase {
         let feed = try open("TextField(\"Name\")"), field = CGPoint(x: 300, y: 100)
         window.embedded = { _ in feed }
         window.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
-        for (p, heard) in [(CGPoint(x: 5, y: 5), []), (CGPoint(x: 300, y: 300), ["window press - true"])] {
+        for p in [CGPoint(x: 5, y: 5), CGPoint(x: 590, y: 390)] {
             events = []
             window.down(field, button: 1, clicks: 1, modifiers: 0)
             XCTAssertNotNil(feed.openMenu)
             click(window, p)
             XCTAssertNil(feed.openMenu)
-            XCTAssertEqual(events, ["window menu - true"] + heard)
+            XCTAssertEqual(events, ["window menu - true"])
         }
     }
 
