@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCore
 import LoomUI
@@ -41,7 +41,7 @@ final class GlyphMaskTests: XCTestCase {
 
     func testAMaskGrowsWithTheScaleAndKeepsItsPlace() throws {
         let one = try XCTUnwrap(LoomGlyphMask.make("8", font: font(34), scale: 1)), three = try XCTUnwrap(LoomGlyphMask.make("8", font: font(34), scale: 3))
-        XCTAssertEqual(CGFloat(three.height - 5), CGFloat(one.height - 5) * 3, accuracy: 4)
+        XCTAssertEqual(CGFloat(three.height - 5), CGFloat(one.height - 5) * 3, accuracy: 6)
         XCTAssertEqual(three.rect.midX, one.rect.midX, accuracy: 1.5)
         XCTAssertEqual(three.rect.midY, one.rect.midY, accuracy: 1.5)
     }

@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 import LoomNavigation

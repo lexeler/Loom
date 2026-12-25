@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomNavigation
@@ -11,8 +11,16 @@ extension Desktop {
     }
     #endif
 
+    #if os(macOS)
+    private static let requests = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+        if loom_host_asks() { loom_host_signal() }
+    }
+    #endif
+
     static func followMainQueue() {
-        #if os(Linux)
+        #if os(macOS)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), requests, .commonModes)
+        #elseif os(Linux)
         guard loom_host_watch_main_queue() else { return }
         loom_host_attend { RunLoopAlarm.attend(Desktop.runMainQueue) }
         #endif
@@ -32,7 +40,9 @@ public final class LoomHostProgram {
     public init(_ arguments: [String], size: CGSize) throws {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
+        #if os(Linux) || os(Windows)
         ZoneData.install()
+        #endif
         self.size = options.size ?? size
         #if os(Windows)
         SystemTimeZone.use()
@@ -48,10 +58,11 @@ public final class LoomHostProgram {
         DesktopStage.install()
     }
 
-    public func run(_ window: LoomViewWindow, title: String) throws -> Bool {
+    public func run(_ window: LoomViewWindow, title: String, buttons: CGPoint? = nil) throws -> Bool {
         window.root.frame.size = size
         let stage = try DesktopStage(window, title: title)
         stage.show()
+        if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
         return try Desktop.run(stage.screen, options)
     }
 }

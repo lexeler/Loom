@@ -28,6 +28,8 @@ enum LoomSharedMove {
         "position", make: LoomCellAnimations.move, reuse: LoomCellAnimations.reuse)
     static var bounds = LoomMoveTemplate(
         "bounds", make: LoomCellAnimations.move, reuse: LoomCellAnimations.reuse)
+    static var additivePosition = LoomMoveTemplate(
+        "position", make: LoomCellAnimations.additiveMove, reuse: LoomCellAnimations.reuse)
 }
 
 extension LoomPaintedCell {

@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -72,7 +72,7 @@ final class NativeContainerStageTests: XCTestCase {
 
     private func pictured(_ frame: CGRect) -> SimpleLayer {
         let layer = SimpleLayer(frame: frame)
-        layer.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
+        layer.contents = LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
         return layer
     }
 

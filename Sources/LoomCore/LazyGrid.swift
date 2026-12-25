@@ -460,6 +460,19 @@ extension LayoutEngine {
                 let w = col == nil ? g.width : g.cellWidth
                 var y = origin.y + offsets[i]
                 let views = row.layoutChildren
+                if col != nil, views.count == 1, uniform {
+                    let rc = views[0]
+                    let rs = rc.storedStyle
+                    if LayoutEngine.fillsColumn(rc), rs.height == nil, rs.heightPercent == nil, rs.maxHeight?.isFinite != true,
+                       rs.minWidth == nil, rs.minHeight == nil, rs.margin == nil, rs.layoutBox == nil {
+                        let r = CGRect(x: x, y: y, width: w, height: g.cellHeight)
+                        if !LayoutEngine.settled(rc, r) { self.place(rc, r) }
+                        if !rc.bit(Element.measuredBit) { rc.remember(cellProposal, r.size, .exact) }
+                        row.subtreeNeedsLayout = false
+                        row.needsLayout = false
+                        continue
+                    }
+                }
                 for rc in views {
                     let sz = size(rc, col == nil ? headerProposal : cellProposal)
                     let h = col == nil || views.count > 1 ? sz.height : gridCellHeight(rc, sz.height, g)

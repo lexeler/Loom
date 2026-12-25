@@ -251,9 +251,12 @@ class LoomLayer: LoomMotionLayer {
         return mask
     }
 
+    var canHaveNativeDescendants: Bool { true }
+
     override func added(_ anim: CAAnimation, forKey key: String?) {
         guard let key else { return }
-        animatedImageMask?.follow(anim, forKey: key)
+        if modelHasMask { animatedImageMask?.follow(anim, forKey: key) }
+        guard owner != nil, canHaveNativeDescendants else { return }
         noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
     }
 
@@ -995,6 +998,7 @@ final class TextRasterizer {
 }
 
 final class TextLayer: LoomLayer {
+    override var canHaveNativeDescendants: Bool { false }
     var box: TextBox?
     private static let black = LoomTheme.rgb(0)
     var color: CGColor = TextLayer.black
@@ -1024,7 +1028,7 @@ final class TextLayer: LoomLayer {
         box?.usesRectangularSelection == true ? nil : selection
     }
 
-    static let outset = TextRasterOutset.standard
+    static let outset = LoomTextOutset.standard
     var rasterOutset: CGSize { box?.outset ?? Self.outset }
 
     private(set) var revealed = false

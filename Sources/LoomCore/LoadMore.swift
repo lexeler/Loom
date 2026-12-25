@@ -10,9 +10,13 @@ extension Element {
         min(max(0, scrollOffset.x + dx), max(0, contentSize.width - frame.width))
     }
 
+    public var mirrorsPlainWheel: Bool { kind == .hscroll && rightToLeft && !isPager }
+
+    public func plainWheelDistance(_ dy: CGFloat) -> CGFloat { mirrorsPlainWheel ? dy : -dy }
+
     public func passingWheelDistance(_ dy: CGFloat) -> CGFloat? {
         guard kind == .hscroll, style.stripPassesWheel, dy != 0 else { return nil }
-        let distance = rightToLeft ? dy : -dy
+        let distance = plainWheelDistance(dy)
         return stripOffset(movedBy: distance) == scrollOffset.x ? nil : distance
     }
 }

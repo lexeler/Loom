@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import CLoomHost
@@ -55,7 +55,7 @@ final class LayerStageTests: XCTestCase {
         try show(view)
     }
 
-    private let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+    private let red = LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
 
     func testArtworkImageDrawsOneNamedElementOnItsOwn() throws {
         let source = ##"VStack(spacing: 0) { VStack { Rect().fill("#ff0000").frame(width: 20, height: 10).id("hidden") }.opacity(0); Rect().fill("#ff0000").frame(width: 20, height: 10).offset(x: 6, y: 3).id("moved") }"##
@@ -230,7 +230,7 @@ final class LayerStageTests: XCTestCase {
         }
         """
         let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
-        film.layer.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+        film.layer.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
         page.hostedLayers = { $0.kind == .media ? film : nil }
         try show(page)
         XCTAssertEqual(try colors([(125, 65), (150, 90), (102, 52), (198, 128)]), ["blue", "green", "clear", "clear"])
@@ -244,6 +244,39 @@ final class LayerStageTests: XCTestCase {
         page.hostedLayers = nil
         draw()
         XCTAssertEqual(try colors([(300, 90)]), ["green"])
+    }
+
+    func testAFilmIsCutByTheCornersOfItsPlayer() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ffffff").frame(width: 400, height: 300)
+            Media("film").frame(width: 100, height: 80).margin(leading: 100, top: 50)
+            Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 140, top: 80)
+        }
+        """
+        let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        let player = SimpleLayer(), picture = SimpleLayer(), bounds = CGRect(x: 0, y: 0, width: 100, height: 80)
+        (player.frame, picture.frame) = (bounds, bounds)
+        picture.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
+        player.addSublayer(picture)
+        film.layer.addSublayer(player)
+        page.hostedLayers = { $0.kind == .media ? film : nil }
+        try show(page)
+        let corners = [(102, 52), (197, 52), (102, 127), (197, 127)], inside = [(150, 90), (125, 65)]
+        XCTAssertEqual(try colors(corners + inside), ["blue", "blue", "blue", "blue", "green", "blue"])
+        let mask = LoomEffects.shapeLayer(scale: 1)
+        mask.frame = bounds
+        mask.path = LoomImageOptions(topLeft: 30, topRight: 0, bottomLeft: 12, bottomRight: 30).cornerPath(in: bounds)
+        player.mask = mask
+        draw()
+        XCTAssertEqual(try colors(corners + inside), ["clear", "blue", "clear", "clear", "green", "blue"])
+        XCTAssertEqual(try colors([(106, 56), (108, 121)]), ["clear", "blue"])
+        (player.mask, player.cornerRadius, player.masksToBounds) = (nil, 30, true)
+        draw()
+        XCTAssertEqual(try colors(corners + inside), ["clear", "clear", "clear", "clear", "green", "blue"])
+        player.masksToBounds = false
+        draw()
+        XCTAssertEqual(try colors(corners), ["blue", "blue", "blue", "blue"])
     }
 
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
@@ -269,7 +302,7 @@ final class LayerStageTests: XCTestCase {
         var frames = LoomKeyframes(values: ["maskWidth": [0, 80], "maskHeight": [0, 80], "maskRadius": [0, 40]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         frames.maskInverted = true
         let page = try page(), inner = LoomHostView(frame: CGRect(x: 140, y: 0, width: 60, height: 60))
-        inner.backgroundColor = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+        inner.backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
         page.addSubview(inner)
         inner.applyKeyframes(LoomKeyframes(values: ["maskWidth": [20, 20]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear")),
                              LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
@@ -286,7 +319,7 @@ final class LayerStageTests: XCTestCase {
 
     func testAMirroredRevealClipsALayer() throws {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 200, height: 160)), child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 160))
-        (layer.backgroundColor, child.backgroundColor) = (red, LoomColor(red: 0, green: 0, blue: 1, alpha: 1))
+        (layer.backgroundColor, child.backgroundColor) = (red, LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
         layer.addSublayer(child)
         let view = LoomLayerView(layer)
         view.frame = CGRect(x: 100, y: 50, width: 200, height: 160)
@@ -316,7 +349,7 @@ final class LayerStageTests: XCTestCase {
             let views = (0 ..< 4).map { _ in LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 160)) }
             views[0].frame.origin = CGPoint(x: 100, y: 50)
             views.forEach { $0.backgroundColor = red }
-            views[3].backgroundColor = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+            views[3].backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
             for (outer, inner) in zip(views, views.dropFirst()) { outer.addSubview(inner) }
             for (view, width) in zip(views.dropFirst(), [120.0, 100, 40]) {
                 view.applyKeyframes(still(["maskWidth": width], inverted: inverted && width == 40), LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)

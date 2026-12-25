@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 @testable import LoomDesktop
 import CLoomHost
 import LoomCompiler
@@ -42,7 +42,7 @@ final class HostImageTests: XCTestCase {
     private func solid(_ color: [UInt8]) throws -> LoomPixelImage {
         let width = 48
         let pixels = (0..<width * 24).flatMap { _ in color }
-        return try XCTUnwrap(LoomPixelImage(width: width, height: 24, bytesPerRow: width * 4, pixels: pixels))
+        return try XCTUnwrap(LoomPixelImage.made(width: width, height: 24, bytesPerRow: width * 4, pixels: pixels))
     }
 
     private let document = """
@@ -161,6 +161,23 @@ final class HostImageTests: XCTestCase {
         let held = try capture()
         XCTAssertTrue(held.rgb(112, 48) == (220, 30, 20))
         XCTAssertTrue(held.rgb(72, 48) == (255, 255, 255))
+    }
+
+    func testAFilmOfAnySizeIsShownInItsOwnColors() throws {
+        for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160), (2160, 3840)] {
+            let window = LoomViewWindow(size: size), video = LoomEffects.videoLayer()
+            let stage = try DesktopStage(window, title: "Film")
+            stage.show()
+            let row = (0 ..< width).flatMap { $0 < width / 2 ? [20, 30, 220, 255] : [200, 90, 40, 255] as [UInt8] } + [UInt8](repeating: 0, count: 64)
+            video.contents = LoomPixelImage(width: width, height: height, bytesPerRow: row.count, pixels: (0 ..< height).flatMap { _ in row })
+            video.frame = CGRect(origin: .zero, size: size)
+            let view = LoomLayerView(video)
+            view.frame = video.frame
+            window.root.addSubview(view)
+            let picture = try withExtendedLifetime(stage) { try capture() }
+            XCTAssertTrue(picture.rgb(210, 48) == (220, 30, 20), "\(width)x\(height)")
+            XCTAssertTrue(picture.rgb(238, 48) == (40, 90, 200), "\(width)x\(height)")
+        }
     }
 
     func testRowsSwitchBetweenPendingAndThemePictures() throws {
