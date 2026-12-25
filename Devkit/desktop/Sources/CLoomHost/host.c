@@ -51,6 +51,12 @@ bool loom_host_main_queue_waits(void) {
 #include <windows.h>
 
 HANDLE _dispatch_get_main_queue_handle_4CF(void);
+void _dispatch_main_queue_callback_4CF(void *context);
+
+void loom_host_run_main_queue(void) {
+    WaitForSingleObject(_dispatch_get_main_queue_handle_4CF(), 0);
+    _dispatch_main_queue_callback_4CF(NULL);
+}
 
 static PTP_WAIT main_queue_wait;
 static void (*main_queue_filled)(void);

@@ -443,7 +443,10 @@ extension Renderer {
             return
         }
         let host = existing ?? LoomVectorLayer()
-        if existing == nil { l.addSublayer(host) }
+        if existing == nil {
+            l.addSublayer(host)
+            l.hasEffectSublayers = true
+        }
         let sizeChanged = host.bounds.size != l.bounds.size
         if host.frame != l.bounds { host.frame = l.bounds }
         LoomVectorLayerTools.setEdges(host, hard: s.hardEdges)

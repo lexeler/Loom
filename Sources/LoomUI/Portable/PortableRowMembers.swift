@@ -26,12 +26,17 @@ public extension LoomView {
     }
 
     var userInterfaceLayoutDirection: LoomInterfaceDirection {
-        get { layoutEngine.rightToLeft ? .rightToLeft : .leftToRight }
+        get { explicitLayoutDirection ?? (LoomView.interfaceRightToLeft ? .rightToLeft : .leftToRight) }
         set {
             explicitLayoutDirection = newValue
-            if turnLayout(rightToLeft: newValue == .rightToLeft) { updateNow() }
+            applyLayoutDirection()
         }
     }
+
+    internal func applyLayoutDirection() {
+        if turnLayout(rightToLeft: isRightToLeftLayout), committed { updateNow() }
+    }
+
     var isRevealActive: Bool { surface.holdsSwipedRow }
     var isReordering: Bool { surface.isReordering }
     var allowsRevealDirection: ((CGFloat) -> Bool)? {

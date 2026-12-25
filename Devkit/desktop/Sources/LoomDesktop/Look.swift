@@ -93,18 +93,18 @@ final class Look {
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
-        hasParticleOverlay = e.kind != .particles && s.particles != .null
+        hasParticleOverlay = e.kind != .particles && !s.particles.isNull
         stamp = e.styleStamp
         self.palette = generation
-        effect = s.shader == .null ? nil : ShaderEffect(e)
-        isShaded = effect != nil || s.alphaMorphology != .null && ShaderEffect.covers(e)
+        effect = s.shader.isNull ? nil : ShaderEffect(e)
+        isShaded = effect != nil || !s.alphaMorphology.isNull && ShaderEffect.covers(e)
         hidden = s.hidden
         let blending = s.blend
         blend = blending.isEmpty ? nil : Blend(blending)
         cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
-        skipped = s.hidden || s.maskContent || cuts || e.parent?.style.displacesBackdrop == true
+        skipped = s.hidden || s.maskContent || cuts || e.layoutParent?.style.displacesBackdrop == true
         groups = s.glassGroup >= 0
-        isGame = s.game != .null
+        isGame = !s.game.isNull
         draws = isGame || Self.draws(e.kind)
         let backdrop = s.backdrop, clipsChildren = s.clip && !GlassLook.isGlass(backdrop) && !GlassLook.isBaked(backdrop)
         clips = (clipsChildren || scrolls) && s.shadow == 0 && s.pathData.isEmpty
@@ -112,7 +112,7 @@ final class Look {
         hasMask = !ElementMask.isAbsent(e)
         bendsBottom = s.bendsBottom
         guarded = s.preventsCapture
-        holdsBody = s.body != .null
+        holdsBody = !s.body.isNull
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
         padding = e.contentPadding
@@ -120,17 +120,17 @@ final class Look {
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)
         hasMatrix = LoomTransform3D(e) != nil
-        posed = holdsBody || hasMatrix || s.panel3d != .null || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
+        posed = holdsBody || hasMatrix || !s.panel3d.isNull || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || !s.rotation3D.isNull
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
         isFractional = s.fractionalFrame && e.needsLayer
         isPlain = !isFractional && path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
-        rounded = s.cornerRadius != 0 || s.corners != .null
-        let isSimple = path == nil && s.gradient.fields?["space"] == nil && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+        rounded = s.cornerRadius != 0 || !s.corners.isNull
+        let isSimple = path == nil && s.gradient.fields?["space"] == nil && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !isShaded && !groups && !cuts && !scrolls && s.rotation3D.isNull && !hasMatrix
             && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
-        repeats = isSimple && s.replicate == .null && s.mask.asString != "content" && (backdrop == .null || GlassLook.isBaked(backdrop))
-        turnsExactly = isSimple && !hasMask && backdrop == .null && shadow == nil && !holdsBody && (s.pathData.isEmpty ? isFrameOnly : !draws && !e.hasChildren && !clips)
+        repeats = isSimple && s.replicate.isNull && s.mask.asString != "content" && (backdrop.isNull || GlassLook.isBaked(backdrop))
+        turnsExactly = isSimple && !hasMask && backdrop.isNull && shadow == nil && !holdsBody && (s.pathData.isEmpty ? isFrameOnly : !draws && !e.hasChildren && !clips)
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
@@ -145,9 +145,9 @@ final class Look {
     }
 
     private static func surface(_ e: Element, _ shadow: BoxShadow?, _ palette: Palette) -> Surface {
-        let s = e.style, isPlain = shadow == nil && s.gradient == .null && s.borderSides == .null && s.dash == .null
+        let s = e.style, isPlain = shadow == nil && s.gradient.isNull && s.borderSides.isNull && s.dash.isNull
         guard s.ripple == nil, ![.textField, .searchField, .segments].contains(e.kind),
-              s.pathData.isEmpty, s.backdrop == .null, ElementMask.isAbsent(e), s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
+              s.pathData.isEmpty, s.backdrop.isNull, ElementMask.isAbsent(e), s.shader.isNull, s.alphaMorphology.isNull else { return .custom(nil) }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)

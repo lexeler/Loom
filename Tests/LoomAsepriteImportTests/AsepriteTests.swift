@@ -987,4 +987,249 @@ final class LoomAsepriteLimitsTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("has 100 colours"), "\(error)")
         }
     }
+
+    private func scalarBlend(_ source: [UInt8], over backdrop: [UInt8], opacity: Float, mode: Int) -> [UInt8] {
+        guard source[3] > 0, opacity > 0 else { return backdrop }
+        let sa = Float(source[3]) * opacity / 255.0
+        let da = Float(backdrop[3]) / 255.0
+        let alpha = sa + da * (1 - sa)
+        guard alpha > 0 else { return backdrop }
+        if mode == 0 {
+            return (0 ..< 3).map { UInt8((Float(source[$0]) * sa + Float(backdrop[$0]) * da * (1 - sa)) / alpha + 0.5) } + [UInt8(alpha * 255.0 + 0.5)]
+        }
+        let sr = Float(source[0]) / 255.0, sg = Float(source[1]) / 255.0, sb = Float(source[2]) / 255.0
+        let br = Float(backdrop[0]) / 255.0, bg = Float(backdrop[1]) / 255.0, bb = Float(backdrop[2]) / 255.0
+        func lit(_ b: Float, _ s: Float) -> Float { s <= 0.5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s) }
+        func dodge(_ b: Float, _ s: Float) -> Float { b == 0 ? 0 : (s == 1 ? 1 : min(1, b / (1 - s))) }
+        func burn(_ b: Float, _ s: Float) -> Float { b == 1 ? 1 : (s == 0 ? 0 : 1 - min(1, (1 - b) / s)) }
+        func soft(_ b: Float, _ s: Float) -> Float {
+            let d = b <= 0.25 ? ((16 * b - 12) * b + 4) * b : b.squareRoot()
+            return s <= 0.5 ? b - (1 - 2 * s) * b * (1 - b) : b + (2 * s - 1) * (d - b)
+        }
+        func div(_ b: Float, _ s: Float) -> Float { b == 0 ? 0 : (b >= s ? 1 : b / s) }
+        func lum(_ r: Float, _ g: Float, _ b: Float) -> Float { 0.3 * r + 0.59 * g + 0.11 * b }
+        func sat(_ r: Float, _ g: Float, _ b: Float) -> Float { max(r, g, b) - min(r, g, b) }
+        func setSat(_ r: Float, _ g: Float, _ b: Float, _ v: Float) -> (Float, Float, Float) {
+            let lo = min(r, g, b), hi = max(r, g, b), span = hi - lo
+            guard span > 0 else { return (0, 0, 0) }
+            return ((r - lo) * v / span, (g - lo) * v / span, (b - lo) * v / span)
+        }
+        func setLum(_ r: Float, _ g: Float, _ b: Float, _ v: Float) -> (Float, Float, Float) {
+            let shift = v - lum(r, g, b)
+            var nr = r + shift, ng = g + shift, nb = b + shift
+            let lo = min(nr, ng, nb), hi = max(nr, ng, nb)
+            if lo < 0, v > lo {
+                let k = v / (v - lo)
+                nr = v + (nr - v) * k; ng = v + (ng - v) * k; nb = v + (nb - v) * k
+            }
+            if hi > 1, hi > v {
+                let k = (1 - v) / (hi - v)
+                nr = v + (nr - v) * k; ng = v + (ng - v) * k; nb = v + (nb - v) * k
+            }
+            return (nr, ng, nb)
+        }
+        func sep(_ f: (Float, Float) -> Float) -> (Float, Float, Float) { (f(br, sr), f(bg, sg), f(bb, sb)) }
+        let m: (Float, Float, Float)
+        switch mode {
+        case 1: m = sep { $0 * $1 }
+        case 2: m = sep { $0 + $1 - $0 * $1 }
+        case 3: m = sep { lit($1, $0) }
+        case 4: m = sep(min)
+        case 5: m = sep(max)
+        case 6: m = sep(dodge)
+        case 7: m = sep(burn)
+        case 8: m = sep(lit)
+        case 9: m = sep(soft)
+        case 10: m = sep { abs($0 - $1) }
+        case 11: m = sep { $0 + $1 - 2 * $0 * $1 }
+        case 12:
+            let s = setSat(sr, sg, sb, sat(br, bg, bb))
+            m = setLum(s.0, s.1, s.2, lum(br, bg, bb))
+        case 13:
+            let s = setSat(br, bg, bb, sat(sr, sg, sb))
+            m = setLum(s.0, s.1, s.2, lum(br, bg, bb))
+        case 14: m = setLum(sr, sg, sb, lum(br, bg, bb))
+        case 15: m = setLum(br, bg, bb, lum(sr, sg, sb))
+        case 16: m = sep { min(1, $0 + $1) }
+        case 17: m = sep { max(0, $0 - $1) }
+        case 18: m = sep(div)
+        default: m = (sr, sg, sb)
+        }
+        let sShare = sa * (1 - da) / alpha
+        let bShare = sa * da / alpha
+        let dShare = da * (1 - sa) / alpha
+        func byte(_ own: Float, _ mixed: Float, _ behind: Float) -> UInt8 {
+            UInt8(min(1, max(0, own * sShare + mixed * bShare + behind * dShare)) * 255.0 + 0.5)
+        }
+        return [byte(sr, m.0, br), byte(sg, m.1, bg), byte(sb, m.2, bb), UInt8(alpha * 255.0 + 0.5)]
+    }
+
+    func testVectorizedBlendModesMatchScalarReferenceAcrossWidths() throws {
+        let side = 7
+        var below: [UInt8] = [], above: [UInt8] = []
+        let alphas: [UInt8] = [0, 1, 64, 128, 200, 254, 255]
+        for y in 0 ..< side {
+            for x in 0 ..< side {
+                let ba: UInt8 = y < 2 ? 255 : alphas[(x + y) % alphas.count]
+                let sa: UInt8 = alphas[(x * 3 + y) % alphas.count]
+                below += [UInt8((x * 37 + y * 13) & 0xFF), UInt8((x * 19 + y * 53) & 0xFF), UInt8((x * 71 + y * 29) & 0xFF), ba]
+                above += [UInt8((x * 59 + y * 17) & 0xFF), UInt8((x * 41 + y * 83) & 0xFF), UInt8((x * 11 + y * 97) & 0xFF), sa]
+            }
+        }
+        for mode in 0 ... 18 {
+            for opacity in [255, 180, 1, 0] {
+                let bytes = file(side: side, flags: 1, [
+                    layer("below"), layer("above", blend: mode, opacity: opacity),
+                    (0x2005, rawCel(layer: 0, width: side, height: side, pixels: below)),
+                    (0x2005, rawCel(layer: 1, width: side, height: side, pixels: above)),
+                ])
+                let blended = try LoomAseprite.parse(bytes).compositedFrames()[0].pixels
+                var expected: [UInt8] = []
+                for i in stride(from: 0, to: below.count, by: 4) {
+                    let dst = below[i + 3] == 0 ? [UInt8]([0, 0, 0, 0]) : Array(below[i ..< i + 4])
+                    expected += scalarBlend(Array(above[i ..< i + 4]), over: dst, opacity: Float(opacity) / 255.0, mode: mode)
+                }
+                XCTAssertEqual(blended, expected, "mode \(mode) opacity \(opacity)")
+            }
+        }
+    }
+
+    func testGrayscaleAndIndexedVectorBlendParity() throws {
+        let side = 7
+        var gBelow: [UInt8] = [], gAbove: [UInt8] = []
+        let alphas: [UInt8] = [0, 1, 90, 180, 255]
+        for y in 0 ..< side {
+            for x in 0 ..< side {
+                gBelow += [UInt8((x * 33 + y * 17) & 0xFF), y < 2 ? 255 : alphas[(x + y) % alphas.count]]
+                gAbove += [UInt8((x * 61 + y * 23) & 0xFF), alphas[(x * 2 + y) % alphas.count]]
+            }
+        }
+        for mode in [0, 1, 2, 3, 6, 9, 12, 18] {
+            for opacity in [255, 170, 1] {
+                let bytes = file(depth: 16, side: side, flags: 1, [
+                    layer("below"), layer("above", blend: mode, opacity: opacity),
+                    (0x2005, rawCel(layer: 0, width: side, height: side, pixels: gBelow)),
+                    (0x2005, rawCel(layer: 1, width: side, height: side, pixels: gAbove)),
+                ])
+                let blended = try LoomAseprite.parse(bytes).compositedFrames()[0].pixels
+                let effectiveMode = (12 ... 15).contains(mode) ? 0 : mode
+                var expected: [UInt8] = []
+                for i in stride(from: 0, to: gBelow.count, by: 2) {
+                    let dst: [UInt8] = gBelow[i + 1] == 0 ? [0, 0, 0, 0] : [gBelow[i], gBelow[i], gBelow[i], gBelow[i + 1]]
+                    let src: [UInt8] = [gAbove[i], gAbove[i], gAbove[i], gAbove[i + 1]]
+                    expected += scalarBlend(src, over: dst, opacity: Float(opacity) / 255.0, mode: effectiveMode)
+                }
+                XCTAssertEqual(blended, expected, "gray mode \(mode) opacity \(opacity)")
+            }
+        }
+
+        let palColors: [[UInt8]] = [
+            [0, 0, 0, 0],
+            [200, 40, 80, 255],
+            [30, 180, 220, 140],
+            [250, 210, 10, 255],
+            [90, 50, 240, 60],
+        ]
+        var iBelow: [UInt8] = [], iAbove: [UInt8] = []
+        for y in 0 ..< side {
+            for x in 0 ..< side {
+                iBelow.append(UInt8((x + y) % palColors.count))
+                iAbove.append(UInt8((x * 2 + y + 1) % palColors.count))
+            }
+        }
+        for mode in [0, 1, 2, 12, 15] {
+            for opacity in [255, 160, 1] {
+                let bytes = file(depth: 8, side: side, flags: 1, [
+                    palette(first: 0, palColors.map { $0.map(Int.init) }),
+                    layer("below"), layer("above", blend: mode, opacity: opacity),
+                    (0x2005, rawCel(layer: 0, width: side, height: side, pixels: iBelow)),
+                    (0x2005, rawCel(layer: 1, width: side, height: side, pixels: iAbove)),
+                ])
+                let blended = try LoomAseprite.parse(bytes).compositedFrames()[0].pixels
+                var expected: [UInt8] = []
+                for i in 0 ..< iBelow.count {
+                    let dst = palColors[Int(iBelow[i])]
+                    let src = palColors[Int(iAbove[i])]
+                    expected += scalarBlend(src, over: dst, opacity: Float(opacity) / 255.0, mode: mode)
+                }
+                XCTAssertEqual(blended, expected, "indexed mode \(mode) opacity \(opacity)")
+            }
+        }
+    }
+
+    func testDirtyRectClearsStalePixelsAcrossFramesAndGroups() throws {
+        let b = AsepriteBuilder()
+        b.header(frames: 3, width: 10, height: 10, depth: 32, flags: 3)
+
+        let f0 = AsepriteBuilder()
+        f0.chunk(0x2004, layer("base").1)
+        f0.chunk(0x2004, layer("grp", group: true, opacity: 200).1)
+        f0.chunk(0x2004, layer("child", level: 1).1)
+        f0.chunk(0x2005, rawCel(layer: 0, x: 0, y: 0, width: 10, height: 10, pixels: [UInt8](repeating: 255, count: 400)))
+        f0.chunk(0x2005, rawCel(layer: 2, x: 1, y: 1, width: 8, height: 8, pixels: (0 ..< 64).flatMap { _ in [UInt8]([10, 20, 30, 255]) }))
+        b.bytes += b.frame(f0.bytes, duration: 100, chunkCount: 5)
+
+        let f1 = AsepriteBuilder()
+        f1.chunk(0x2005, rawCel(layer: 2, x: 6, y: 6, width: 2, height: 2, pixels: (0 ..< 4).flatMap { _ in [UInt8]([40, 80, 120, 255]) }))
+        b.bytes += b.frame(f1.bytes, duration: 100, chunkCount: 1)
+
+        let f2 = AsepriteBuilder()
+        b.bytes += b.frame(f2.bytes, duration: 100, chunkCount: 0)
+
+        let frames = try LoomAseprite.parse(b.build()).compositedFrames()
+        XCTAssertEqual(frames.count, 3)
+        XCTAssertEqual(Array(frames[1].pixels[0 ..< 4]), [0, 0, 0, 0])
+        let hit = (6 * 10 + 6) * 4
+        XCTAssertEqual(Array(frames[1].pixels[hit ..< hit + 4]), [40, 80, 120, 200])
+        XCTAssertEqual(frames[2].pixels, [UInt8](repeating: 0, count: 400))
+    }
+
+    func testGroupPictureVectorBlendMatchesScalarReference() throws {
+        let side = 7
+        var base: [UInt8] = [], child: [UInt8] = []
+        for y in 0 ..< side {
+            for x in 0 ..< side {
+                let ba: UInt8 = y < 2 ? 255 : UInt8((x * 43 + y * 29) & 0xFF)
+                let ca: UInt8 = UInt8((x * 53 + y * 17) & 0xFF)
+                base += [UInt8((x * 31 + 10) & 0xFF), UInt8((y * 41 + 20) & 0xFF), UInt8((x * 17 + y * 19) & 0xFF), ba]
+                child += [UInt8((x * 23 + 90) & 0xFF), UInt8((y * 37 + 50) & 0xFF), UInt8((x * 13 + y * 61) & 0xFF), ca]
+            }
+        }
+        for mode in [0, 1, 9, 12, 14] {
+            for opacity in [255, 173, 1, 0] {
+                let bytes = file(side: side, flags: 3, [
+                    layer("base"),
+                    layer("grp", group: true, blend: mode, opacity: opacity),
+                    layer("child", level: 1),
+                    (0x2005, rawCel(layer: 0, width: side, height: side, pixels: base)),
+                    (0x2005, rawCel(layer: 2, width: side, height: side, pixels: child)),
+                ])
+                let blended = try LoomAseprite.parse(bytes).compositedFrames()[0].pixels
+                var expected: [UInt8] = []
+                for i in stride(from: 0, to: base.count, by: 4) {
+                    let dst = base[i + 3] == 0 ? [UInt8]([0, 0, 0, 0]) : Array(base[i ..< i + 4])
+                    let src = child[i + 3] == 0 ? [UInt8]([0, 0, 0, 0]) : Array(child[i ..< i + 4])
+                    expected += scalarBlend(src, over: dst, opacity: Float(opacity) / 255.0, mode: mode)
+                }
+                XCTAssertEqual(blended, expected, "group mode \(mode) opacity \(opacity)")
+            }
+        }
+    }
+
+    func testClippedSpriteSheetCountsOutOfBoundsColours() throws {
+        let pixels: [UInt8] = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+            255, 255, 0, 255, 0, 255, 255, 255, 255, 0, 255, 255,
+            10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255,
+        ]
+        let build = try LoomAseprite.parse(file(side: 3, [
+            layer("a"),
+            (0x2005, rawCel(layer: 0, width: 3, height: 3, pixels: pixels)),
+        ])).makeSpriteSheet(named: "clipped", frameWidth: 2, frameHeight: 2)
+        XCTAssertEqual(build.art.width, 2)
+        XCTAssertEqual(build.art.height, 2)
+        XCTAssertEqual(build.art.palette.count, 10)
+        XCTAssertEqual(build.art.indices.count, 4)
+        XCTAssertTrue(build.art.indices.allSatisfy { $0 != 0 })
+    }
 }

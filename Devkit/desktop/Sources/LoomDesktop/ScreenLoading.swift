@@ -26,8 +26,9 @@ extension Screen {
         var diagnostics: LoomDiagnostics? = nil
         var profiler: LoomProfiler? = nil
         var keepsSizeSlots = false
+        var moves = false
 
-        var probe: Probe { Probe(libraries: libraries, prepare: prepare, diagnostics: diagnostics, profiler: profiler, keepsSizeSlots: keepsSizeSlots) }
+        var probe: Probe { Probe(libraries: libraries, prepare: prepare, diagnostics: diagnostics, profiler: profiler, keepsSizeSlots: keepsSizeSlots, moves: moves) }
     }
 
     fileprivate struct Compiled {

@@ -665,10 +665,11 @@ final class SwipeTests: XCTestCase {
         """)
         let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Alice", "Call", "Video", "Footer"])
-        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Pin", "Read", "Archive"], [], []])
+        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Pin", "Read", "Archive"], ["Read", "Pin", "Archive"], []])
         screen.perform(nodes[0], .named, value: 1, text: "")
         screen.perform(nodes[1], .named, value: 0, text: "")
         screen.perform(nodes[1], .named, value: 2, text: "")
-        XCTAssertEqual(events, ["swipe pin", "own 0", "swipe archive"])
+        screen.perform(nodes[2], .named, value: 0, text: "")
+        XCTAssertEqual(events, ["swipe pin", "own 0", "swipe archive", "swipe read"])
     }
 }

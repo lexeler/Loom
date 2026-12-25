@@ -21,6 +21,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var diagnostics: LoomDiagnostics?
         var profiler: LoomProfiler?
         var keepsSizeSlots = false
+        var moves = false
     }
 
     struct Parts {
@@ -1909,7 +1910,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.style.tapOnPress, painter.pressed === e { activate(e, local, p, modifiers) }
     }
 
-    var reducesMotion: Bool { probe != nil || runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
+    var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         let actionOnPress = pressedTextAction
@@ -3203,8 +3204,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func removes(_ e: Element, before edit: LoomTextEdit) -> Bool {
-        guard let action = e.style.onRemove, edit.selection == 0..<0,
-              e.kind == .textField ? edit.length == 0 : e.kind == .tokenField && e.style.stepCount == 0 else { return false }
+        guard e.kind == .textField, edit.selection == 0..<0, case let .remove(action) = LoomFieldStep(.deleteBackward, in: e, empty: edit.length == 0) else { return false }
         runtime.perform(action: action, on: e, arguments: [.null])
         return true
     }
@@ -3309,28 +3309,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         select(token, in: field)
     }
 
-    private func select(_ token: UInt32?, in field: Field) {
+    func select(_ token: UInt32?, in field: Field) {
         field.edit.place(token == nil ? field.edit.length : 0)
         field.token = token
         refresh(field)
         tellHost(field)
-    }
-
-    private func remove(_ token: TokenList.Token, from e: Element) {
-        type.tokens(e).removed.insert(token.part)
-        if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [.int(token.id)], directInput: true) }
-    }
-
-    private func stepTokens(_ field: Field, _ e: Element, _ key: String) -> Bool {
-        guard e.kind == .tokenField, !isBusy(e), field.edit.marked == nil, field.edit.selection.isEmpty, field.edit.caret == 0,
-              let step = type.tokens(e).step(key, from: field.token, typed: !field.edit.text.isEmpty) else { return false }
-        switch step {
-        case let .select(token): select(token, in: field)
-        case let .remove(token, next: next):
-            select(next, in: field)
-            remove(token, from: e)
-        }
-        return true
     }
 
     private func clearQueries() -> Bool {
@@ -3460,13 +3443,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let committed = field.editor.finishComposingText(session: session).committed
             let entered = committed && e.kind == .codeField && field.edit.text != field.synced && painter.digits(e).entry.isComplete
             if committed { save(field) }
-            if e.kind == .codeField || !e.style.secretField.isEmpty {
-                if !entered { submit(e, field.edit.text) }
-            } else if let tap = e.style.onTap {
+            let breaksLine = action == 100 && e.style.onTap == nil && e.style.secretField.isEmpty
+            switch e.kind == .codeField ? .submitSecret : LoomFieldStep(.submit, in: e, breaksLine: breaksLine, empty: false) {
+            case .newline: return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
+            case .submitSecret: if !entered { submit(e, field.edit.text) }
+            case let .submit(tap):
                 if !isBusy(e) { runtime.perform(action: tap, on: e, arguments: [.string(field.edit.text)], directInput: true) }
                 takeBoundText(field)
-            } else if action == 100, Field.takesLines(e) {
-                return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
+            default: break
             }
             if action == 6 { focus(nil) } else { return finishImeEdit(field, LoomFieldEditResult()) }
         case 5, 107: tab(back: false, fieldsOnly: true)
@@ -3924,7 +3908,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if let child = keyboardChild { return child.key(name, modifiers: modifiers) }
-        func addsLine(_ e: Element?) -> Bool { name == "enter" && modifiers & 5 != 0 && !command && e.map(Field.takesLines) == true }
+        func addsLine(_ e: Element?) -> Bool { name == "enter" && modifiers & 5 != 0 && !command && e.map(LoomFieldStep.takesLines) == true }
         if !addsLine(painter.field?.element), let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key.name, name, field.edit.selection) == true { return }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let taken = documentTakes(name, typedInto: e, modifiers: modifiers) {
             guard !taken, settleField(field) else { return }
@@ -3941,7 +3925,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if !command, !word, hostTakes(name) { return }
         if e.kind == .codeField, name != "escape" { return codeKey(name, e, field, modifiers: modifiers) }
-        if !word, !command, !extending || name == "backspace", stepTokens(field, e, name) { return }
+        if !word, !command, !extending || name == "backspace" || name == "enter", stepTokens(field, e, name) { if name == "enter", e.style.onTap == nil { returned?() }; return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
         func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
@@ -3963,14 +3947,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if layout.isRightToLeft(at: edit.caret) { name = name == "left" ? "right" : "left" }
         }
         switch name {
-        case "enter" where addsLine(e): edited(field) { $0.replace(with: "\n", as: .typing) }
         case "enter":
-            if !e.style.secretField.isEmpty { return submit(e, edit.text) }
-            if let action = e.style.onTap {
-                if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
-                return
+            switch LoomFieldStep(.submit, in: e, breaksLine: addsLine(e), empty: false) {
+            case .newline: edited(field) { $0.replace(with: "\n", as: .typing) }
+            case .submitSecret: submit(e, edit.text)
+            case let .submit(action): if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
+            default: if !LoomFieldStep.takesLines(e) { returned?() }
             }
-            if !Field.takesLines(e) { returned?() } else if !command { edited(field) { $0.replace(with: "\n", as: .typing) } }
         case "backspace":
             if removes(e, before: edit) { return }
             edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "", as: .deleting) }
@@ -4113,12 +4096,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard node.enabled, !s.disabled else { return }
             return open(e, link)
         }
-        guard !s.disabled || (action == .press && s.onTap != nil) else { return }
+        guard !s.disabled || action == .named || (action == .press && s.onTap != nil) else { return }
         if e.kind == .timePicker { return adjust(e, Int(node.part) - 1, action, to: value) }
         if e.kind == .codeField { return action == .focus && node.part > 0 ? focus(e, cell: Int(node.part) - 1) : () }
         switch action {
         case .press:
-            if let press = s.onAccessibilityPress { return runtime.perform(action: press, on: e, directInput: true) }
+            if let press = runtime.trust == .app ? s.onAccessibilityPress : nil { return runtime.perform(action: press, on: e, directInput: true) }
             guard Self.interactive(e) else { return }
             if e.kind == .searchField { return focus(e) }
             if e.kind == .tokenField, node.part > 0 { return token(node).map { choose($0, of: e) } ?? () }
@@ -4161,15 +4144,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             refresh(field)
             onFieldSync?(field, true)
         case .named:
-            let moves = rowMoves(e), names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
+            let moves = rowMoves(e), names = LoomNamedAction.offered(by: e), swipe = LoomSwipeAction.offered(to: e), swipes = swipe?.options ?? [], charts = chartSteps(e)
             guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names.map(\.name) + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
             if moves.indices.contains(position) { return moveRow(of: e, by: moves[position].offset) }
             let index = position - moves.count
             if names.indices.contains(index) {
-                guard let named = s.onAccessibilityAction else { return }
-                runtime.perform(action: named, on: e, arguments: [.int(names[index].index)], directInput: true)
+                runtime.perform(action: names[index].action, on: e, arguments: [.int(names[index].index)], directInput: true)
             } else if swipes.indices.contains(index - names.count) {
-                guard let row = Access.swipeRow(e), let action = row.style.onReveal else { return }
+                guard let row = swipe?.row, let action = LoomSwipeAction.action(for: swipes[index - names.count].id, of: row) else { return }
                 runtime.perform(action: action, on: row, arguments: [.string(swipes[index - names.count].id)], directInput: true)
             } else {
                 let step = charts[index - names.count - swipes.count].step

@@ -30,11 +30,12 @@ fn program(id: u32) -> Option<Rc<Program>> {
     STORE.with_borrow(|s| s.programs.get(&id).cloned())
 }
 
-fn draw(program: &Program, frame: &Frame, grid: &Grid, pictures: Pictures<'_>, each: impl Fn([f32; 4]) -> [f32; 4] + Sync, swaps: bool) -> Option<Vec<u8>> {
+fn draw(program: &Program, frame: &Frame, grid: &Grid, pictures: Pictures<'_>, each: impl Fn([f32; 4]) -> [f32; 4] + Sync, swaps: bool, covers: bool) -> Option<Vec<u8>> {
     (program.work(grid.columns, grid.rows) <= MAX_WORK).then(|| {
         program.draw(frame, grid, pictures, |color| {
             let [r, g, b, a] = each(color).map(|v| round_channel(v.clamp(0., 1.) * 255.));
-            let [r, g, b] = [r.min(a), g.min(a), b.min(a)];
+            let most = if covers { a } else { 255 };
+            let [r, g, b] = [r.min(most), g.min(most), b.min(most)];
             if swaps { [b, g, r, a] } else { [r, g, b, a] }
         })
     })
@@ -50,7 +51,7 @@ pub fn effect(id: u32, shade: &Shade<'_>, content: &Content<'_>) -> Option<Vec<u
     let frame = Frame { size: shade.size, time: shade.time, arguments: shade.arguments };
     let grid = Grid { columns: content.columns, rows: content.rows, origin: content.origin, density: content.density };
     let moves = program.moves_pixels();
-    draw(&program, &frame, &grid, Pictures { content: Some(content), source: Some(content), inputs: [None; 2] }, |color| if moves { content.sample([color[0], color[1]]) } else { color }, false)
+    draw(&program, &frame, &grid, Pictures { content: Some(content), source: Some(content), inputs: [None; 2] }, |color| if moves { content.sample([color[0], color[1]]) } else { color }, false, true)
 }
 
 #[ffi_export]
@@ -77,7 +78,12 @@ pub fn loom_program_cost(id: u32) -> f32 {
 }
 
 #[ffi_export]
-pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns: u32, height: u32, top: u32, before: c_slice::Ref<'_, u8>, before_columns: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
+pub fn loom_program_work_done(id: u32, columns: u32, rows: u32) -> f32 {
+    program(id).map_or(0., |program| program.work_done(columns as usize, rows as usize))
+}
+
+#[ffi_export]
+pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns: u32, height: u32, top: u32, before: c_slice::Ref<'_, u8>, before_columns: u32, covers: bool, mut bgra: c_slice::Mut<'_, u8>) -> bool {
     let (size, arguments, inputs) = ([across, down].map(finite), shader::arguments(), shader_texture::inputs());
     let columns = columns as usize;
     let rows = bgra.len() / 4 / columns.max(1);
@@ -91,7 +97,7 @@ pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns:
     let shown = program(id).and_then(|program| {
         let moves = program.moves_pixels();
         let pictures = Pictures { content: before.as_ref(), source: None, inputs: inputs.each_ref().map(Option::as_ref) };
-        draw(&program, &frame, &grid, pictures, |color| if moves { before.as_ref().map_or([0.; 4], |before| before.sample([color[0], color[1]])) } else { color }, true)
+        draw(&program, &frame, &grid, pictures, |color| if moves { before.as_ref().map_or([0.; 4], |before| before.sample([color[0], color[1]])) } else { color }, true, covers)
     });
     let Some(shown) = shown else { return false };
     bgra.copy_from_slice(&shown);
@@ -186,9 +192,9 @@ mod tests {
         let id = loom_program_open(words.into());
         assert!(id > 0);
         let mut out = vec![7; length];
-        let drawn = loom_program_picture(id, 0., size, size, columns, (length / 4 / columns.max(1) as usize) as u32, 0, [].as_slice().into(), 0, out.as_mut_slice().into());
+        let drawn = loom_program_picture(id, 0., size, size, columns, (length / 4 / columns.max(1) as usize) as u32, 0, [].as_slice().into(), 0, true, out.as_mut_slice().into());
         loom_program_close(id);
-        assert!(!loom_program_picture(id, 0., size, size, columns, (length / 4 / columns.max(1) as usize) as u32, 0, [].as_slice().into(), 0, out.as_mut_slice().into()));
+        assert!(!loom_program_picture(id, 0., size, size, columns, (length / 4 / columns.max(1) as usize) as u32, 0, [].as_slice().into(), 0, true, out.as_mut_slice().into()));
         drawn.then_some(out)
     }
 

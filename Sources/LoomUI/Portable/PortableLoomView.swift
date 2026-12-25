@@ -79,6 +79,7 @@ public protocol LoomViewSurface: AnyObject {
     func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double)
     func removeGhosts(_ ids: Set<AnyHashable>)
     var textSelection: LoomSurfaceSelection? { get set }
+    var fieldSelection: Range<Int>? { get set }
     var textRules: LoomSurfaceTextRules { get set }
     func text(of element: Element) -> String?
     func text(at point: CGPoint) -> LoomSurfaceText?
@@ -159,6 +160,10 @@ public struct LoomSurfaceTextRules {
 }
 
 public extension LoomViewSurface {
+    var fieldSelection: Range<Int>? {
+        get { nil }
+        set {}
+    }
     var measuresText: Bool { true }
     func focusInput(_ element: Element) -> Bool { false }
     func showInputCaptureHint() {}
@@ -495,6 +500,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
+    var footerInset: CGFloat = 0 {
+        didSet {
+            if footerInset != oldValue, committed, applyScrollInsets(reset: oldValue > 0) { updateNow() }
+        }
+    }
     public var hostedViewsFollowScroll = true
     public var aboveNativesInScrolls = false
     public var mediaFollowsScroll = false
@@ -560,7 +570,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public init(document: Document, context: LoomUIContext, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
                 models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted,
-                startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) {
+                startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false, layoutDirection: LoomInterfaceDirection? = nil) {
         self.context = context
         self.trust = trust
         self.images = images
@@ -577,6 +587,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         autoresizesSubviews = true
         adoptContextTextActions()
         _ = Self.installEffectsLibrary
+        if let layoutDirection { userInterfaceLayoutDirection = layoutDirection } else { registerLayoutDirection() }
         attachPlugins()
         rebuildSlots()
         surface.report(to: self)
@@ -937,11 +948,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     @discardableResult
-    private func applyScrollInsets() -> Bool {
+    private func applyScrollInsets(reset: Bool = false) -> Bool {
         func first(_ element: Element) -> Element? { element.kind == .scroll ? element : element.children.lazy.filter { element.hostsChosenAlternative($0) }.compactMap(first).first }
-        guard let scrollInsets, let scroll = first(runtime.root), !scroll.hasStyleContentInsets,
-              scroll.contentInsetTop != scrollInsets.top || scroll.contentInsetBottom != scrollInsets.bottom else { return false }
-        (scroll.contentInsetTop, scroll.contentInsetBottom) = scrollInsets
+        guard scrollInsets != nil || footerInset > 0 || reset, let scroll = first(runtime.root), !scroll.hasStyleContentInsets else { return false }
+        let insets = (top: scrollInsets?.top ?? 0, bottom: (scrollInsets?.bottom ?? 0) + footerInset)
+        guard scroll.contentInsetTop != insets.top || scroll.contentInsetBottom != insets.bottom else { return false }
+        (scroll.contentInsetTop, scroll.contentInsetBottom) = insets
         scroll.invalidateLayout()
         scroll.forEachDescendant { $0.touched = true }
         return true
@@ -1331,7 +1343,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.measuresMedia = childDocuments.isEmpty ? mediaMeasure : { [weak self] element, maxWidth in
             self?.measureChildDocument(element, maxWidth: maxWidth) ?? self?.mediaMeasure?(element, maxWidth)
         }
-        if let explicitLayoutDirection { _ = turnLayout(rightToLeft: explicitLayoutDirection == .rightToLeft) }
+        _ = turnLayout(rightToLeft: isRightToLeftLayout)
     }
 
     public override func accessibilityLabel() -> String? { documentTextInput?.accessibility.label ?? accessibility.label }

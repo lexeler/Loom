@@ -566,6 +566,13 @@ struct Canvas {
         return loom_fade_end(body(canvas) ? Float(alpha) : 0)
     }
 
+    func crossed(_ progress: Double, from old: (Canvas) -> Bool, to new: (Canvas) -> Bool) -> Bool {
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
+        let holds = old(self)
+        guard loom_fade_begin() else { return loom_fade_end(0) }
+        return loom_cross_end(new(self) && holds ? Float(progress) : 0)
+    }
+
     func mixed(_ e: Element?, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
         guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self

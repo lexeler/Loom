@@ -51,6 +51,38 @@ class LoomMotionLayer: CALayer {
     final private(set) var modelMasksToBounds = false
     final private(set) var modelZPosition: CGFloat = 0
     final private(set) var modelHasSublayerTransform = false
+    final private(set) var modelHasTransform = false
+    final private(set) var modelBorderWidth: CGFloat = 0
+    final private(set) var modelIsDoubleSided = true
+
+    override var borderWidth: CGFloat {
+        get { super.borderWidth }
+        set {
+            super.borderWidth = newValue
+            modelBorderWidth = newValue
+        }
+    }
+
+    override var isDoubleSided: Bool {
+        get { super.isDoubleSided }
+        set {
+            super.isDoubleSided = newValue
+            modelIsDoubleSided = newValue
+        }
+    }
+
+    override var transform: CATransform3D {
+        get { super.transform }
+        set {
+            super.transform = newValue
+            modelHasTransform = !CATransform3DIsIdentity(newValue)
+        }
+    }
+
+    override func setAffineTransform(_ m: CGAffineTransform) {
+        super.setAffineTransform(m)
+        modelHasTransform = !m.isIdentity
+    }
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
@@ -209,8 +241,36 @@ class LoomLayer: LoomMotionLayer {
     var hostedScrollID: ObjectIdentifier?
     var playingHostIndex: Int?
     static var geometryGeneration = 0
+    static let animBitPosition: UInt8 = 1 << 0
+    static let animBitBounds: UInt8 = 1 << 1
+    static let animBitBoundsSize: UInt8 = 1 << 2
+    static let animBitBoundsOrigin: UInt8 = 1 << 3
+    static let animBitTransform: UInt8 = 1 << 4
+    static let animBitCornerRadius: UInt8 = 1 << 5
+    static let animBitOther: UInt8 = 1 << 6
+    static let animBitGeometryMask: UInt8 = animBitPosition | animBitBounds | animBitBoundsSize | animBitBoundsOrigin
+    final var trackedAnimBits: UInt8 = 0
+    final var absorbedBackground = false
+
+    @inline(__always)
+    static func animBit(forKey key: String) -> UInt8 {
+        switch key {
+        case "position": return animBitPosition
+        case "bounds": return animBitBounds
+        case "bounds.size": return animBitBoundsSize
+        case "bounds.origin": return animBitBoundsOrigin
+        case "transform": return animBitTransform
+        case "cornerRadius": return animBitCornerRadius
+        default: return 0
+        }
+    }
+
     var hasEffectSublayers = false
     var hasRipples = false
+    final var carriesNoEffects: Bool {
+        !hasEffectSublayers && !hasFilters && !modelHasMask && !shapedCorners && !modelCornerContinuous
+            && modelMaskedCorners == LoomCornerRadii.all && modelIsDoubleSided && drawnBox == nil
+    }
     var mayMove = false
     var hasFilters = false
     var pressTransform: CATransform3D?
@@ -260,13 +320,22 @@ class LoomLayer: LoomMotionLayer {
     var canHaveNativeDescendants: Bool { true }
 
     override func added(_ anim: CAAnimation, forKey key: String?) {
-        guard let key else { return }
+        guard let key else {
+            trackedAnimBits |= LoomLayer.animBitOther
+            return
+        }
+        let bit = LoomLayer.animBit(forKey: key)
+        trackedAnimBits |= bit != 0 ? bit : LoomLayer.animBitOther
         if modelHasMask { animatedImageMask?.follow(anim, forKey: key) }
         guard owner != nil, canHaveNativeDescendants else { return }
-        noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
+        if let hub = followHub, hub.tracksStamps {
+            noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
+        }
     }
 
     override func removeAnimation(forKey key: String) {
+        let bit = LoomLayer.animBit(forKey: key)
+        if bit != 0 { trackedAnimBits &= ~bit }
         let followed = forgetFollowable(forKey: key)
         super.removeAnimation(forKey: key)
         animatedImageMask?.removeAnimation(forKey: key)
@@ -274,6 +343,7 @@ class LoomLayer: LoomMotionLayer {
     }
 
     override func removeAllAnimations() {
+        trackedAnimBits = 0
         let followed = forgetAllFollowable()
         super.removeAllAnimations()
         animatedImageMask?.removeAllAnimations()
@@ -1543,15 +1613,9 @@ final class TextLayer: LoomLayer {
         if !transition.isEmpty, configured, newBox?.string != box?.string {
             if transition == "stream" {
                 updateStream(from: box, to: newBox, inset: style.padding, align: style.textAlign)
-            } else if transition == "pushNumeric" {
-                if !TextLayer.reducesMotion(), let previous = TextLayer.numericValue(box?.string),
-                   let next = TextLayer.numericValue(newBox?.string), next != previous {
-                    let push = TextLayer.contentTransition(next > previous ? "push" : "pushUp")
-                    push.duration = 0.2
-                    add(push, forKey: kCATransition)
-                }
-            } else if transition != "textMorph" || !startMorph(from: box, to: newBox, color: c, inset: style.padding, align: style.textAlign) {
-                add(TextLayer.contentTransition(transition), forKey: kCATransition)
+            } else if transition != "textMorph" || !startMorph(from: box, to: newBox, color: c, inset: style.padding, align: style.textAlign),
+                      let swap = LoomContentTransition.text(transition, from: (box?.string ?? "") as String, to: (newBox?.string ?? "") as String, reducesMotion: TextLayer.reducesMotion()) {
+                add(CATransition(swap), forKey: kCATransition)
             }
             syncOnce = true
         }
@@ -1849,9 +1913,7 @@ final class TextLayer: LoomLayer {
         guard !TextLayer.reducesMotion(), let old, let new, let shown, let parent = superlayer, mask == nil,
               !hasTiles, selection == nil, roll == nil, shader == nil, letters == nil, !revealed else { return }
         if interrupted == nil, LoomStreamedText.isNumericUpdate(old.string as String, new.string as String) {
-            let fade = TextLayer.contentTransition("fade")
-            fade.duration = 0.14
-            add(fade, forKey: kCATransition)
+            if let fade = LoomContentTransition.text("stream", from: old.string as String, to: new.string as String, reducesMotion: false) { add(CATransition(fade), forKey: kCATransition) }
             return
         }
         guard TextStream.supports(old), TextStream.supports(new) else { return }
@@ -1899,34 +1961,6 @@ final class TextLayer: LoomLayer {
         syncOnce = true
         refresh()
         CATransaction.commit()
-    }
-
-    private static func numericValue(_ string: NSString?) -> Double? {
-        guard let string else { return nil }
-        let text = (string as String).trimmingCharacters(in: .whitespacesAndNewlines)
-        let digits = text.unicodeScalars.compactMap { scalar in
-            scalar.properties.numericType == .decimal ? scalar.properties.numericValue : nil
-        }
-        guard !digits.isEmpty else { return nil }
-        let value = digits.reduce(0) { $0 * 10 + $1 }
-        return text.hasPrefix("-") || text.hasPrefix("−") ? -value : value
-    }
-
-    static func contentTransition(_ name: String) -> CATransition {
-        let t = CATransition()
-        t.duration = 0.22
-        t.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        switch name {
-        case "pushUp":
-            t.type = .push
-            t.subtype = .fromBottom
-        case "push", "pushDown":
-            t.type = .push
-            t.subtype = .fromTop
-        default:
-            t.type = .fade
-        }
-        return t
     }
 
     private var syncOnce = false
@@ -2683,11 +2717,11 @@ final class ImageLayer: LoomLayer {
         let mode = e.style.contentMode
         let gravity: CALayerContentsGravity = transforms ? .resize : ImageLayer.ordinaryGravity(mode)
         if appliedGravity != gravity { contentsGravity = gravity }
-        if !transforms, ImageLayer.clips(mode), !masksToBounds { masksToBounds = true }
+        if !transforms, ImageLayer.clips(mode), !modelMasksToBounds { masksToBounds = true }
         let options = transforms ? ImageLayer.options(e) : LoomImageOptions()
         bakesTransforms = transforms
         if transforms {
-            if cornerRadius != 0 { cornerRadius = 0 }
+            if modelCornerRadius != 0 { cornerRadius = 0 }
             let morphology = surface?.morphology?.filters
             if hasFilters || (filters != nil && morphology == nil) { filters = morphology }
             hasFilters = false
@@ -4335,4 +4369,28 @@ open class LoomDocumentLayer: CALayer {
     }
 
     public override class func defaultAction(forKey event: String) -> CAAction? { NSNull() }
+}
+
+extension CATransition {
+    convenience init(_ transition: LoomContentTransition) {
+        self.init()
+        duration = transition.duration
+        if transition.easesOut { timingFunction = CAMediaTimingFunction(name: .easeOut) }
+        switch transition.move {
+        case .fade: type = .fade
+        case let .push(edge): (type, subtype) = (.push, edge.subtype)
+        case let .moveIn(edge): (type, subtype) = (.moveIn, edge.subtype)
+        }
+    }
+}
+
+private extension LoomSwapMove.Edge {
+    var subtype: CATransitionSubtype {
+        switch self {
+        case .left: return .fromLeft
+        case .right: return .fromRight
+        case .top: return .fromBottom
+        case .bottom: return .fromTop
+        }
+    }
 }

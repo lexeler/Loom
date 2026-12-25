@@ -401,7 +401,7 @@ extension Painter {
         }
     }
 
-    private func losesBlend(_ e: Element, _ c: Canvas) -> Bool {
+    func losesBlend(_ e: Element, _ c: Canvas) -> Bool {
         var node: Element? = e
         while let x = node, Blend(x.style.blend) == nil { node = x.parent }
         return node != nil && c.mixing !== node

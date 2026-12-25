@@ -5,7 +5,6 @@ import LoomCoreAnimation
 import LoomNavigation
 
 extension LoomView {
-    static var liveSections = LoomWeakSet<LoomSections>()
     public static var isScrollInverted: Bool { LoomSwipeInput.isInverted }
 }
 

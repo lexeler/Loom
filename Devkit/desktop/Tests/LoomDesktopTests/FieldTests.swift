@@ -526,6 +526,29 @@ final class FieldTests: XCTestCase {
         guard captured else { throw Failure("Could not initialize the desktop text system") }
     }
 
+    func testPlainReturnAddsNoLineToATallFieldAndShiftReturnAddsOne() throws {
+        let (screen, field) = try noteScreen("one", ".lineLimit(4)")
+        screen.key("enter", modifiers: 0)
+        XCTAssertEqual(field.edit.text, "one")
+        screen.key("enter", modifiers: 1)
+        XCTAssertEqual(field.edit.text.filter(\.isNewline).count, 1)
+    }
+
+    func testReturnOfAKeyboardOnTheScreenAddsALineOnlyWhereNothingIsSubmitted() throws {
+        for (options, text, submits) in [(".lineLimit(4)", "one\n", 0), (".lineLimit(4).onTap { emit(\"sent\", note) }", "one", 1), ("", "one", 0), (".lineLimit(4).secure()", "one", 0)] {
+            let (screen, field) = try noteScreen("one", options)
+            var sent = 0
+            screen.emitted = { name, _ in
+                if name == "sent" { sent += 1 }
+                return true
+            }
+            field.edit.place(3)
+            XCTAssertTrue(screen.imePerformAction(100, session: field.editor.sessionID), options)
+            XCTAssertEqual(field.edit.text, text, options)
+            XCTAssertEqual(sent, submits, options)
+        }
+    }
+
     private func noteScreen(_ note: String, _ options: String = "", kind: String = "TextField") throws -> (Screen, Field) {
         try startTextSystem()
         let document = try LoomCompiler.compile("""
@@ -1279,7 +1302,7 @@ final class FieldTests: XCTestCase {
             return field.edit.text
         }
         type("hello")
-        press("enter")
+        screen.key("enter", modifiers: 1)
         type("you")
         XCTAssertEqual(undo(), "")
         screen.key("z", modifiers: 17)

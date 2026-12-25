@@ -3,6 +3,7 @@
 import CLoomHost
 import Foundation
 #if os(Windows)
+import WindowsClipboard
 import WinSDK
 #endif
 import XCTest
@@ -156,11 +157,37 @@ final class HostProgramTests: XCTestCase {
     }
 
     func testNoBlockIsLostWhileTheHostAttends() {
+        for work in [runMainQueue, WindowsPlatform.drain] {
+            watching { rung in
+                var ran = 0
+                for _ in 0..<4 { DispatchQueue.global().async { for _ in 0..<5_000 { DispatchQueue.main.async { ran += 1 } } } }
+                while ran < 20_000, rung.wait(timeout: .now() + 5) == .success { RunLoopAlarm.attend(work) }
+                XCTAssertEqual(ran, 20_000)
+            }
+        }
+    }
+
+    func testTheHostRunsItsQueueAndItsTimersWhileMessagesWait() {
         watching { rung in
-            var ran = 0
-            for _ in 0..<4 { DispatchQueue.global().async { for _ in 0..<5_000 { DispatchQueue.main.async { ran += 1 } } } }
-            while ran < 20_000, rung.wait(timeout: .now() + 5) == .success { RunLoopAlarm.attend(runMainQueue) }
-            XCTAssertEqual(ran, 20_000)
+            var ran = 0, fired = 0
+            for _ in 0..<40 { PostThreadMessageW(GetCurrentThreadId(), UINT(WM_APP + 1), 0, 0) }
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in fired += 1 }
+            Thread.sleep(forTimeInterval: 0.03)
+            DispatchQueue.main.async {
+                ran += 1
+                _ = RunLoop.main.run(mode: .default, before: .distantPast)
+                DispatchQueue.main.async { ran += 1 }
+            }
+            for _ in 0..<2 {
+                XCTAssertEqual(rung.wait(timeout: .now() + 5), .success)
+                RunLoopAlarm.attend(WindowsPlatform.drain)
+                if ran == 2 { break }
+            }
+            XCTAssertEqual(ran, 2)
+            XCTAssertEqual(fired, 1)
+            XCTAssertFalse(timer.isValid)
+            var message = MSG()
+            while PeekMessageW(&message, HWND(bitPattern: -1), UINT(WM_APP + 1), UINT(WM_APP + 1), UINT(PM_REMOVE)) {}
         }
     }
     #endif

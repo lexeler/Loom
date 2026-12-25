@@ -236,11 +236,12 @@ static inline uint32_t loom_program_load(const uint32_t *_Nonnull words, size_t 
 }
 void loom_program_close(uint32_t program);
 float loom_program_cost(uint32_t program);
+float loom_program_work_done(uint32_t program, uint32_t columns, uint32_t rows);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomTextureBytes;
 typedef struct { const float *_Nonnull data; size_t length; } LoomTextureNumbers;
-bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, LoomTextureBytes before, uint32_t before_columns, LoomMaskBuffer bgra);
-static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_program_picture(program, time, across, down, columns, height, top, (LoomTextureBytes){before, before_length}, before_columns, (LoomMaskBuffer){data, length});
+bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, LoomTextureBytes before, uint32_t before_columns, bool covers, LoomMaskBuffer bgra);
+static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, bool covers, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_program_picture(program, time, across, down, columns, height, top, (LoomTextureBytes){before, before_length}, before_columns, covers, (LoomMaskBuffer){data, length});
 }
 void loom_program_input(uint32_t slot, uint32_t texture, uint32_t wrap, bool linear);
 bool loom_program_blur(float across, float down, LoomTextureNumbers pass, uint32_t columns, LoomTextureBytes before, uint32_t before_columns, LoomMaskBuffer bgra);
@@ -328,6 +329,7 @@ void loom_round_end(float x, float y, float w, float h, float tl, float tr, floa
 bool loom_fade_begin(void);
 bool loom_fade_end(float opacity);
 bool loom_mix_end(uint32_t mode, bool linear, float opacity);
+bool loom_cross_end(float progress);
 void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 void loom_snapshot_begin(void);
@@ -502,6 +504,7 @@ bool loom_host_main_queue_waits(void);
 #endif
 #ifdef _WIN32
 #include <stddef.h>
+void loom_host_run_main_queue(void);
 bool loom_host_watch_main_queue(void (*_Nonnull filled)(void));
 void loom_host_hold_main_queue(bool held);
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomClipboardBuffer;

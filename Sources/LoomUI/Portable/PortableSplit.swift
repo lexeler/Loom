@@ -6,10 +6,6 @@ import LoomNavigation
 
 public typealias LoomSplitCursor = String
 
-extension LoomView {
-    static var liveSplits = LoomWeakSet<LoomSplit>()
-}
-
 extension LoomSplit {
     final class Host {
         static let leftCursor = "resizeLeft", rightCursor = "resizeRight"

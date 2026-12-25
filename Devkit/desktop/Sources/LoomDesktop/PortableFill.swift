@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 
 final class PortableFills {
     static let movingSide = 1024.0
@@ -31,6 +32,7 @@ final class PortableFills {
         var records: UInt32?
         var shader = ""
         var image: InstanceImage?
+        var atlas: GlyphAtlas?
     }
 
     private final class Shown {
@@ -38,6 +40,7 @@ final class PortableFills {
         var bgra: [UInt8] = []
         var width = 0
         var chain: ShaderChain?
+        var passWork: (pixel: Double, fit: Double)?
         var changed = -Double.infinity
         var sharpens = 0.0
         var isKept: Bool { key?.passes.isEmpty == false }
@@ -67,10 +70,12 @@ final class PortableFills {
     private(set) var computed = 0
     let shaders: DocumentShaders
     let textures = ShaderTextures()
+    let atlases = GlyphAtlases()
     private var recorded = 0.0
     private var movingLists = 0
     private var painted = 0
     private static let recordSide = 512.0
+    private static let glyphSide = 1024.0
     private static let leastRecordSide = 96.0
     private static let recordBudget = 4e6
     private static let movingBudget = 3e6
@@ -210,17 +215,18 @@ final class PortableFills {
         return made
     }
 
-    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: InstanceAsset?, image: InstanceImage?,
+    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: InstanceAsset?, image: InstanceImage?, atlas: GlyphAtlas? = nil, passes: [LoomShaderPass] = [],
                  for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (picture: (bgra: [UInt8], width: Int)?, waits: Bool) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
               magnitude.isFinite, magnitude > 0, targets.count == positions.count else { return (nil, false) }
-        var fit = min(magnitude, Self.recordSide / max(Double(size.width), Double(size.height)))
+        var fit = min(magnitude, (atlas == nil ? Self.recordSide : Self.glyphSide) / max(Double(size.width), Double(size.height)))
         func side(_ length: CGFloat) -> Int { max(1, Int((Double(length) * fit).rounded())) }
         var width = side(size.width), height = side(size.height)
         let id = ObjectIdentifier(e), held = shown[id] ?? Shown()
         shown[id] = held
         held.turn = turn
-        let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, records: e.styleStamp, shader: name, image: image)
+        var key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, records: e.styleStamp, shader: name, image: image, atlas: atlas)
+        key.passes = passes
         if !moving, held.key == key { return (held.bgra.isEmpty ? nil : (held.bgra, held.bgra.count / 4 / held.rows), false) }
         let holds = !held.bgra.isEmpty && held.key?.shader == name
         painted += 1
@@ -229,36 +235,64 @@ final class PortableFills {
         let last = holds ? (held.bgra, held.bgra.count / 4 / held.rows) : nil
         if moving, holds, !held.mayDraw { return (last, true) }
         let fragment = instances(name) ? machine(name) : nil
-        var texture: InstanceTexture?
+        var texture = atlas?.texture
         if let asset, let image, fragment != nil || name == "atlas" {
             let found = pixels(image, for: held, turn: turn)
             if found.waits { return (last, true) }
             texture = found.pixels.flatMap { InstanceTexture($0, columns: asset.columns, rows: asset.rows, linear: asset.linear) }
         }
+        if !holds || held.key?.passes.map(\.name) != passes.map(\.name) { held.passWork = nil }
         held.key = nil
         guard fragment != nil || texture != nil else { return (nil, false) }
         let keeps = !moving && (asset == nil || texture != nil && image?.stamp != 0)
         let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
         let limit = keeps ? Self.recordBudget : holds ? share : min(share, left)
+        let steps = passes.map { ShaderStep($0, shaders) }, chain = steps.reduce(0) { $0 + $1.cost }
         let weight = Self.pixelWork + (fragment == nil ? 0 : work(name))
-        let quads = targets.enumerated().compactMap { InstanceQuad($1, values: positions[$0], index: $0, grid: texture?.grid) }
+        let cells = atlas?.cells ?? texture.map { LoomShaderAtlas($0.grid) }
+        let packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
+        let quads = targets.indices.compactMap { at -> InstanceQuad? in
+            if atlas != nil, cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil { return nil }
+            return InstanceQuad(packed, at: at)
+        }
         func cost() -> Double {
             let pixels = InstanceRaster.pixels(quads, width: width, height: height, size: size)
-            return Double(width * height) + Double(quads.count) * Self.recordWork + pixels.boxes * Self.boxWork + pixels.covered * weight
+            let known = held.passWork.map { $0.pixel * max(1, fit / $0.fit) } ?? chain
+            return Double(width * height) * (1 + max(min(known, chain), chain * Self.recordBudget / Self.mostChainWork)) + Double(quads.count) * Self.recordWork + pixels.boxes * Self.boxWork + pixels.covered * weight
         }
-        var spending = cost()
-        let least = Self.leastRecordSide / max(Double(size.width), Double(size.height))
-        while spending > (fit > least ? limit : Self.recordBudget), width > 1 || height > 1 {
-            let next = fit * min(0.85, (limit / spending).squareRoot())
-            fit = fit > least ? max(least, next) : next
+        let whole = fit, least = Self.leastRecordSide / max(Double(size.width), Double(size.height))
+        var spending = 0.0
+        func settle() {
+            fit = whole
             (width, height) = (side(size.width), side(size.height))
             spending = cost()
+            while spending > (fit > least ? limit : Self.recordBudget), width > 1 || height > 1 {
+                let next = fit * min(0.85, (limit / spending).squareRoot())
+                fit = fit > least ? max(least, next) : next
+                (width, height) = (side(size.width), side(size.height))
+                spending = cost()
+            }
         }
-        var bgra: [UInt8] = []
-        if spending <= Self.recordBudget {
+        func paint() -> [UInt8] {
             let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, arguments: arguments.values, time: time)
             quads.forEach(raster.draw)
-            bgra = InstanceRaster.bgra(raster.color)
+            let bgra = InstanceRaster.bgra(raster.color, covers: steps.isEmpty)
+            if steps.isEmpty { return bgra }
+            var work = Double.infinity
+            let run = ShaderChain(steps: steps, width: width, height: height, size: size, time: time, over: ShaderPicture(bgra: bgra, width: width))
+            let made = run.advance(&work)
+            held.passWork = (run.workDone / Double(width * height), fit)
+            return made?.bgra ?? []
+        }
+        settle()
+        var bgra: [UInt8] = []
+        if spending <= Self.recordBudget {
+            let probes = !steps.isEmpty && held.passWork == nil, probe = (width, height)
+            bgra = paint()
+            if probes, !bgra.isEmpty {
+                settle()
+                if (width, height) != probe { bgra = paint() }
+            }
             computed += 1
             if !keeps { recorded += spending }
         }

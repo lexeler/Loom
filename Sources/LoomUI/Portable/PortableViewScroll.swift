@@ -86,8 +86,6 @@ final class LoomViewScrolling {
 }
 
 public extension LoomView {
-    static var interfaceRightToLeft: Bool { LoomNavigationStage.rightToLeft }
-
     func firstScroll() -> Element? {
         updateIfPending()
         func visit(_ element: Element) -> Element? {

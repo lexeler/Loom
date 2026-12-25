@@ -6,7 +6,8 @@ mod gpu;
 mod stage;
 
 use stage::{
-    loom_clip_pop, loom_clip_push, loom_fade_begin, loom_fade_end, loom_mix_end, loom_quad,
+    loom_clip_pop, loom_clip_push, loom_cross_end, loom_fade_begin, loom_fade_end, loom_mix_end,
+    loom_quad,
 };
 use std::{
     sync::{OnceLock, mpsc},
@@ -313,6 +314,26 @@ fn unsupported_mix_discards_capture_before_one_fallback_draw() {
     frame.expect_pixel(12, 9, FADED_BLUE);
     frame.expect_pixel(21, 9, WHITE);
     frame.expect_pixel(28, 9, [128, 255, 128, 255]);
+}
+
+#[test]
+fn unsupported_cross_fade_discards_both_captures_before_one_fallback_draw() {
+    begin(SIZE, 1.);
+    quad(1., 4., 3., 13., RED);
+    assert!(loom_fade_begin());
+    quad(6., 4., 14., 13., RED);
+    assert!(loom_fade_begin());
+    quad(24., 4., 10., 13., GREEN);
+    assert!(!loom_cross_end(0.5));
+    assert!(!loom_fade_end(0.5));
+    assert!(loom_fade_begin());
+    quad(6., 4., 14., 13., BLUE);
+    assert!(loom_fade_end(0.5));
+
+    let frame = Harness::new().render(SIZE);
+    frame.expect_pixel(2, 9, [255, 0, 0, 255]);
+    frame.expect_pixel(12, 9, FADED_BLUE);
+    frame.expect_pixel(28, 9, WHITE);
 }
 
 #[test]

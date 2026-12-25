@@ -277,7 +277,7 @@ public final class TextSystem: TextMeasurer {
         }
         if let m = measureNativeControl?(element, maxWidth) { return m }
         if let size = segments?.size(element.style, maxWidth: maxWidth) { return size }
-        if element.kind == .textField, LoomMultilineField.applies(element) {
+        if element.kind == .textField, LoomFieldStep.takesLines(element) {
             return LoomMultilineField.size(element, font: cachedFont(element.effectiveFont), maxWidth: maxWidth)
         }
         return nil
@@ -1947,7 +1947,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     public func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {
-        guard element.kind == .textField, !LoomMultilineField.applies(element),
+        guard element.kind == .textField, !LoomFieldStep.takesLines(element),
               let metrics = Self.fieldMetrics(cachedFont(element.effectiveFont)) else { return nil }
         return (height - metrics.height) / 2 + metrics.baseline
     }

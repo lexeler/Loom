@@ -217,6 +217,16 @@ final class PortableMenuTests: XCTestCase {
         }
     }
 
+    func testInARightToLeftInterfaceAMenuAndItsSubmenuOpenToTheLeft() throws {
+        LoomView.setInterfaceRightToLeft(true)
+        defer { LoomView.setInterfaceRightToLeft(false) }
+        let menu = try open([LoomMenuEntry(title: "Mute", submenu: three), LoomMenuEntry(title: "Pin")], at: CGPoint(x: 500, y: 50))
+        menu.presentSubmenu(from: menu.levels[0], row: 0)
+        XCTAssertLessThan(shown(menu).midX, 500)
+        XCTAssertLessThan(shown(menu, 1).maxX, shown(menu).midX)
+        XCTAssertEqual(menu.levels.map(\.content.userInterfaceLayoutDirection), [.rightToLeft, .rightToLeft])
+    }
+
     func testLosingTheWindowClosesTheMenu() throws {
         _ = try open(three)
         window.isKeyWindow = false
@@ -329,6 +339,13 @@ final class PortableDocumentModalTests: XCTestCase {
         wait(1)
         XCTAssertEqual(modal.rootView.shownOpacity, 1)
         XCTAssertTrue(content.events.contains("didAppear"))
+    }
+
+    func testAModalOpensBelowAnOverlayOfItsWindow() {
+        let overlay = LoomModalView.present(LoomHostView(frame: .zero), size: CGSize(width: 100, height: 50), in: window.root, animated: false, options: [.overlay])
+        let modal = present(animated: false), order = window.root.subviews
+        XCTAssertTrue(order.last === overlay && order.contains { $0 === modal.rootView })
+        overlay.removeFromSuperview()
     }
 
     func testEscapeClosesTheTopModalOnly() throws {

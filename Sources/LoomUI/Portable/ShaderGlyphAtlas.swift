@@ -1,14 +1,14 @@
 import Foundation
 import LoomGeometry
 
-struct LoomGlyphOutline<Path> {
+@_spi(LoomDesktop) public struct LoomGlyphOutline<Path> {
     let glyph: String
-    let path: Path
-    let rect: CGRect
+    public let path: Path
+    public let rect: CGRect
     let width: Int
     let height: Int
 
-    init?(glyph: String, path: Path, bounds: CGRect, scale: CGFloat) {
+    public init?(glyph: String, path: Path, bounds: CGRect, scale: CGFloat) {
         guard scale.isFinite, scale > 0 else { return nil }
         let ink = bounds.insetBy(dx: -2 / scale, dy: -2 / scale)
         rect = CGRect(x: floor(ink.minX * scale) / scale, y: floor(ink.minY * scale) / scale,
@@ -23,18 +23,20 @@ struct LoomGlyphOutline<Path> {
     }
 }
 
-struct LoomGlyphAtlasPlan<Line, Path> {
+@_spi(LoomDesktop) public struct LoomGlyphAtlasPlan<Line, Path> {
     let glyphs: [String]
-    let lines: [Line]
-    let outlines: [LoomGlyphOutline<Path>]
-    let columns: Int
+    public let lines: [Line]
+    public let outlines: [LoomGlyphOutline<Path>]
+    public let columns: Int
     let rows: Int
-    let cellPixels: (width: Int, height: Int)
-    let originPixels: (x: Int, y: Int)
-    let scale: CGFloat
+    public let cellPixels: (width: Int, height: Int)
+    public let originPixels: (x: Int, y: Int)
+    public let scale: CGFloat
 
-    var pixelWidth: Int { columns * cellPixels.width }
-    var pixelHeight: Int { rows * cellPixels.height }
+    public var pixelWidth: Int { columns * cellPixels.width }
+    public var pixelHeight: Int { rows * cellPixels.height }
+
+    public static func scale(_ raw: CGFloat) -> CGFloat? { raw.isFinite ? max(1, min(4, raw)) : nil }
 
     private static func grid(count: Int, width: Int, height: Int) -> (columns: Int, rows: Int)? {
         let limit = LoomTexturePixels.shaderSideLimit
@@ -46,9 +48,8 @@ struct LoomGlyphAtlasPlan<Line, Path> {
         return (columns, rows)
     }
 
-    init?(outlines glyphs: [String], scale rawScale: CGFloat, makeOutline: (String, CGFloat) -> LoomGlyphOutline<Path>?) {
-        guard !glyphs.isEmpty, rawScale.isFinite else { return nil }
-        let scale = max(1, min(4, rawScale))
+    public init?(outlines glyphs: [String], scale rawScale: CGFloat, makeOutline: (String, CGFloat) -> LoomGlyphOutline<Path>?) {
+        guard !glyphs.isEmpty, let scale = Self.scale(rawScale) else { return nil }
         let cells = glyphs.compactMap { makeOutline($0, scale) }
         guard !cells.isEmpty else { return nil }
         var width = 1, height = 1
@@ -68,10 +69,9 @@ struct LoomGlyphAtlasPlan<Line, Path> {
         self.scale = scale
     }
 
-    init?(glyphs: [String], scale rawScale: CGFloat,
+    public init?(glyphs: [String], scale rawScale: CGFloat,
           measure: (String) -> (line: Line, advance: CGFloat, ascent: CGFloat, descent: CGFloat, ink: CGRect)) {
-        guard !glyphs.isEmpty, rawScale.isFinite else { return nil }
-        let scale = max(1, min(4, rawScale))
+        guard !glyphs.isEmpty, let scale = Self.scale(rawScale) else { return nil }
         var minX: CGFloat = 0, maxX: CGFloat = 0, minY: CGFloat = 0, maxY: CGFloat = 0
         var lines: [Line] = []
         lines.reserveCapacity(glyphs.count)
@@ -102,7 +102,7 @@ struct LoomGlyphAtlasPlan<Line, Path> {
         self.scale = scale
     }
 
-    func cells() -> (byGlyph: [String: LoomAtlasCell], ordered: [LoomAtlasCell]) {
+    public func cells() -> (byGlyph: [String: LoomAtlasCell], ordered: [LoomAtlasCell]) {
         let w = Float(pixelWidth), h = Float(pixelHeight)
         if !outlines.isEmpty {
             var byGlyph: [String: LoomAtlasCell] = [:]

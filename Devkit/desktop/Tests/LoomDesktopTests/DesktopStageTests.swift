@@ -658,6 +658,11 @@ final class DesktopStageTests: XCTestCase {
         frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
     }
 
+    private func stopClock() {
+        let start = LoomHostClock.now
+        LoomHostMotion.now = { start + Desktop.ahead }
+    }
+
     private func settle() {
         for _ in 0..<4 {
             _ = RunLoop.main.run(mode: .default, before: .distantPast)
@@ -3116,6 +3121,7 @@ final class DesktopStageTests: XCTestCase {
     private func halves(_ left: [UInt8], _ right: [UInt8]) -> LoomPixelImage? { LoomPixelImage.made(width: 2, height: 1, bytesPerRow: 8, pixels: left + right) }
 
     func testATurnedPictureAndAFadeReachTheScreen() throws {
+        stopClock()
         let red: [UInt8] = [0, 0, 255, 255], green: [UInt8] = [0, 255, 0, 255]
         func turned(_ degrees: CGFloat) -> (LoomHostView) -> Void {
             {
@@ -3270,6 +3276,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAFadeThatStartsAgainLeavesFromTheNewestPicture() throws {
+        stopClock()
         func fade(to color: [UInt8], _ seconds: Double) -> (LoomHostView) -> Void {
             {
                 $0.layer?.contents = self.halves(color, color)
@@ -3285,6 +3292,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testThePictureBeforeKeepsItsTintWhileItLeaves() throws {
+        stopClock()
         let white: [UInt8] = [255, 255, 255, 255]
         let color = try XCTUnwrap(colors([(50, 50)], [
             {
@@ -3302,6 +3310,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testALayerFadesAndARaisedDocumentKeepsItsPicture() throws {
+        stopClock()
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), images = [picture(200), picture(100)]
         layer.contents = images[0]
         try show(LoomLayerView(layer))
@@ -3889,6 +3898,41 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual((view.surface as? Screen)?.rightToLeft, true)
         view.userInterfaceLayoutDirection = .leftToRight
         XCTAssertEqual([try isRed(5), try isRed(95)], [true, false])
+    }
+
+    func testAnOpenPageIsDrawnAndClickedMirroredWhenTheInterfaceTurns() throws {
+        defer { LoomView.setInterfaceRightToLeft(false) }
+        prepareDesktopText()
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state clicks = 0
+        VStack(spacing: 0) {
+            HStack(spacing: 0) { Rect().fill("#ff0000").frame(width: 20, height: 20).onTap { clicks = clicks + 1 } Spacer() }.fillWidth()
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) { Rect().fill("#ff0000").frame(width: 20, height: 20) Rect().fill("#0000ff").frame(width: 200, height: 20) }
+            }.frame(width: 100, height: 20).id("strip")
+        }
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 40), trust: .app)
+        try show(view)
+        func reds() throws -> [Bool] {
+            let image = try XCTUnwrap(view.snapshotImage(scale: 1))
+            return [(5, 10), (95, 10), (5, 30), (95, 30)].map { x, y in
+                let at = y * image.bytesPerRow + x * 4
+                return image.pixels[at + 2] > 200 && image.pixels[at] < 60 && image.pixels[at + 3] > 200
+            }
+        }
+        XCTAssertEqual(try reds(), [true, false, true, false])
+        try XCTUnwrap(view.element(id: "strip")).scrollOffset.x = 50
+        view.updateNow()
+        XCTAssertEqual(try reds(), [true, false, false, false])
+        for (turn, rightToLeft) in [true, false, true].enumerated() {
+            LoomView.setInterfaceRightToLeft(rightToLeft)
+            XCTAssertEqual((view.surface as? Screen)?.rightToLeft, rightToLeft)
+            XCTAssertEqual(try reds(), [!rightToLeft, rightToLeft, !rightToLeft, rightToLeft])
+            view.click(at: CGPoint(x: rightToLeft ? 5 : 95, y: 10))
+            XCTAssertEqual(view.runtime.value(of: "clicks"), .int(turn))
+            view.click(at: CGPoint(x: rightToLeft ? 95 : 5, y: 10))
+            XCTAssertEqual(view.runtime.value(of: "clicks"), .int(turn + 1))
+        }
     }
 
     func testNothingOfASecretDocumentIsReadOut() throws {

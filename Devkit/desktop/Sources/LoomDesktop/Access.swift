@@ -199,13 +199,13 @@ struct Access {
             node.frame = e.kind == .tokenField ? shown(type.tokens(e).input, in: e) : bounds(e)
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
-            node.allowed.formUnion(allowed(e))
+            node.link = e.singleLink(in: text)
+            node.allowed.formUnion(allowed(e, link: node.link != nil))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
-            node.names = screen.rowMoves(e).map(\.name) + Self.names(e).map(\.name) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
+            let swipes = LoomSwipeAction.offered(to: e)?.options.map(\.title) ?? []
+            node.names = screen.rowMoves(e).map(\.name) + LoomNamedAction.offered(by: e).map(\.name) + swipes + screen.chartSteps(e).map(\.name)
             if hidesText { (node.value, node.range) = ("", nil) }
-            node.link = e.singleLink(in: text)
-            if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             add([node])
             if node.link == nil, text?.links.isEmpty == false { add(links(e)) }
             guard Self.exposesChildren(e) else {
@@ -237,31 +237,17 @@ struct Access {
         return LoomAccessibilityRole.exposesChildren(named: name) || LoomAccessibilityRole(named: name) == .tabGroup
     }
 
-    static func names(_ e: Element) -> [(index: Int, name: String)] {
-        guard e.style.onAccessibilityAction != nil, !e.style.disabled else { return [] }
-        let names = e.style.accessibilityActions
-        return (names.isEmpty ? [e.style.accessibilityAction] : names).enumerated().compactMap { $1.isEmpty ? nil : ($0, $1) }
-    }
-
-    static func swipes(_ e: Element) -> [SwipeOption] {
-        guard !e.style.disabled, let row = swipeRow(e) else { return [] }
-        let named = names(e).map(\.name)
-        return SwipeOption.all(row).filter { !$0.title.isEmpty && !named.contains($0.title) }
-    }
-
-    static func swipeRow(_ e: Element) -> Element? { sequence(first: e, next: \.parent).first { $0.style.onReveal != nil } }
-
-    private func allowed(_ e: Element) -> Allowed {
+    private func allowed(_ e: Element, link: Bool = false) -> Allowed {
         let s = e.style
         var allowed: Allowed = [.reveal]
         if Screen.opensMenu(e) { allowed.insert(.menu) }
         if e.kind == .searchField, !s.disabled, field?.element !== e { allowed.insert(.press) }
         if Field.takes(e) { return s.disabled ? allowed : allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
-        let charts = e.kind == .chart || e.kind == .chartPreview || e.kind == .chartLegend
-        if s.onAccessibilityPress != nil ? !s.disabled : Screen.interactive(e) && e.kind != .slider && (!charts || s.onTap != nil) { allowed.insert(.press) }
-        let slides = (e.kind == .slider || e.kind == .stepSlider) && e.isInteractive
-        if !s.disabled, slides || s.onAccessibilityAdjust != nil { allowed.insert(.adjust) }
-        if !s.disabled, slides { allowed.insert(.edit) }
+        let pressable = Screen.interactive(e) && (![.chart, .chartPreview, .chartLegend].contains(e.kind) || s.onTap != nil)
+        let offered = e.takesAccessibilityActions(interactive: pressable, trust: screen.runtime.trust, link: link, hasAdjustables: hasAdjustables)
+        if offered.press { allowed.insert(.press) }
+        if offered.adjust { allowed.insert(.adjust) }
+        if offered.edit { allowed.insert(.edit) }
         return allowed
     }
 
@@ -301,11 +287,11 @@ struct Access {
     }
 
     private func segments(_ e: Element) -> [Node] {
-        let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), menu: Allowed = s.onMenu == nil ? [] : .menu
+        let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), actions = allowed(e).intersection([.press, .menu, .reveal])
         let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.index(of: s.value, count: options.count, overlapping: s.overlapping)
         let buttons = zip(options, frames).enumerated().map { index, item in
             Node(element: e, screen: screen, part: UInt32(index), role: .radioButton, frame: pose.bounds(item.1), label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled,
-                 on: index == picked, allowed: s.disabled ? [.reveal] : [.press, menu, .reveal])
+                 on: index == picked, allowed: actions)
         }
         guard !s.accessibilityLabel.isEmpty else { return buttons }
         return [Node(element: e, screen: screen, part: UInt32(options.count), role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.layerFrame.size)), label: s.accessibilityLabel,
@@ -313,10 +299,10 @@ struct Access {
     }
 
     private func links(_ e: Element) -> [Node] {
-        let pose = place(e)
+        let pose = place(e), actions = allowed(e, link: true).intersection([.press, .reveal])
         return type.links(e).enumerated().map { index, link in
             Node(element: e, screen: screen, part: UInt32(index + 1), role: .link, frame: pose.bounds(link.frame), label: link.text,
-                 enabled: !e.style.disabled, allowed: e.style.disabled ? [.reveal] : [.press, .reveal], link: link.target)
+                 enabled: !e.style.disabled, allowed: actions, link: link.target)
         }
     }
 
@@ -328,8 +314,8 @@ struct Access {
 }
 
 extension Access: LoomAccessibilityReader {
-    var hasAdjustables: Bool { true }
-    func pressAction(for e: Element) -> Int32? { e.style.onAccessibilityPress ?? e.style.onTap }
+    var hasAdjustables: Bool { screen.runtime.hasAdjustables }
+    func pressAction(for e: Element) -> Int32? { (screen.runtime.trust == .app ? e.style.onAccessibilityPress : nil) ?? e.style.onTap }
     func isReadable(_ e: Element) -> Bool { embedded(e) != nil || shownRole(e) != nil }
     func offersTextActions(_ e: Element) -> Bool { false }
     func secretText(_ e: Element) -> String? { type.secret(e.style) }

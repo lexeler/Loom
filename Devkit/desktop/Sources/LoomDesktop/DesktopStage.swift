@@ -314,6 +314,15 @@ extension Screen: LoomViewSurface {
         }
     }
 
+    var fieldSelection: Range<Int>? {
+        get { painter.field?.edit.selection }
+        set {
+            guard let newValue, let field = painter.field, newValue.upperBound <= field.edit.length else { return }
+            field.edit.select(newValue)
+            loom_host_redraw()
+        }
+    }
+
     var textSelection: LoomSurfaceSelection? {
         get {
             guard let selection = painter.selection, let element = selection.element else { return nil }
@@ -542,6 +551,33 @@ extension Screen: LoomViewSurface {
 }
 
 extension LoomView: PressedHost {}
+
+private extension LoomDustLayer {
+    private var patches: [Dust.Patch] {
+        let bounds = CGRect(origin: .zero, size: bounds.size)
+        return words.map { Dust.Patch(rect: $0.rect, bounds: bounds, births: $0.births, seed: $0.seed, from: $0.from, until: $0.until) }
+    }
+
+    func specks(at time: Double, _ draw: (CGRect, Double) -> Void) {
+        for patch in patches {
+            patch.specks(at: time) { x, y, side, alpha in
+                let speck = CGRect(x: x, y: y, width: side, height: side)
+                if patch.bounds.contains(speck) { draw(speck, alpha) }
+            }
+        }
+    }
+
+    func painted(in frame: CGRect) -> (Canvas, CGRect) -> Bool {
+        { canvas, window in
+            guard self.bounds.width > 0, self.bounds.height > 0, let ink = self.contentsTint.flatMap(Ink.init) else { return false }
+            var canvas = canvas
+            canvas.t = Affine.scale(Double(frame.width / self.bounds.width), Double(frame.height / self.bounds.height)).then(.translation(Double(frame.minX), Double(frame.minY))).then(canvas.t)
+            let time = self.time(), dust = Dust(self.patches, at: time, on: canvas, in: window)
+            dust.paint(canvas, ink, time: time)
+            return !self.isFrozen && !dust.patches.isEmpty
+        }
+    }
+}
 
 private final class FlightDeck: LoomFlightHost {
     private let screen: Screen
@@ -775,6 +811,7 @@ final class DesktopStage: LoomWindowSystem {
         var shift = CGPoint.zero
         var blend: String?
         var clips: [LoomRoundedClip] = []
+        var dust: LoomDustLayer?
 
         var shape: LoomCornerGeometry {
             own ?? Cut(Rounding(radius: radius, corners: corners)).corners
@@ -917,6 +954,7 @@ final class DesktopStage: LoomWindowSystem {
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { LoomHostClock.now + RenderWindows.ahead }
         LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
+        LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomModalMorph.beep = { Screen.beep() }
@@ -1032,7 +1070,7 @@ final class DesktopStage: LoomWindowSystem {
         place(all.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
         hosted = [:]
         order = []
-        (screen.raised, screen.lifted) = ([:], [:])
+        (screen.raised, screen.lifted, screen.painter.dusts) = ([:], [:], [:])
         let raising = Set(all.compactMap { item in item.raises && item.presented == nil ? item.document.map(ObjectIdentifier.init) : nil })
         let lifting = Set(all.compactMap { item in item.lifts ? item.document.map(ObjectIdentifier.init) : nil })
         var drawn: [String: Picture] = [:]
@@ -1050,7 +1088,7 @@ final class DesktopStage: LoomWindowSystem {
             var radii = Radii()
             (radii.tl, radii.tr, radii.bl, radii.br) = (Double(rounded.topLeading), Double(rounded.topTrailing), Double(rounded.bottomLeading), Double(rounded.bottomTrailing))
             return LayerPart(picture: drawn[item.id]?.id, leaving: leaving?.id, arrival: leaving == nil ? 1 : item.fade?.progress ?? 1, fill: Ink(item.fill), tint: item.picture?.tint.flatMap(Ink.init), shape: item.clip,
-                             pictureFrame: frame.offsetBy(dx: item.frame.minX, dy: item.frame.minY), radii: radii, opacity: item.opacity, turn: item.turn, blend: item.blend.flatMap { Blend($0) })
+                             pictureFrame: frame.offsetBy(dx: item.frame.minX, dy: item.frame.minY), radii: radii, opacity: item.opacity, turn: item.turn, blend: item.blend.flatMap { Blend($0) }, dust: item.dust.map { $0.painted(in: item.frame) })
         }
         func record(_ item: Placed) -> Value {
             let id = item.id
@@ -1066,7 +1104,11 @@ final class DesktopStage: LoomWindowSystem {
                 painted[id] = picture
                 pictureFrame = CGRect(origin: .zero, size: item.frame.size)
             }
-            if item.raises || item.lifts {
+            if let dust = item.dust {
+                let size = CGRect(origin: .zero, size: item.frame.size)
+                screen.painter.dusts[id] = LayerPart(shape: size, pictureFrame: size, dust: dust.painted(in: size))
+                raises = true
+            } else if item.raises || item.lifts {
                 if let view = item.document, view.paintsDocument, let surface = view.surface as? Screen {
                     if item.lifts { screen.lifted[id] = surface } else { screen.raised[id] = RaisedLayer(screen: surface, presented: item.presented) }
                     raises = true
@@ -1360,15 +1402,15 @@ final class DesktopStage: LoomWindowSystem {
         }
         let frame = Self.scaled(layer.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
         guard !layer.isHidden, opacity > 0 else { return }
-        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: Self.scaled($0.frame, scale), tint: $0.tint) }
+        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), dust = (layer as? LoomDustLayer).flatMap { $0.words.isEmpty ? nil : $0 }, picture = dust != nil ? nil : layer.paintedPicture.map { (image: $0.image, frame: Self.scaled($0.frame, scale), tint: $0.tint) }
         let first = placed.count
         defer { if let mask { Self.cover(from: first, of: &placed, with: mask, on: layer, at: frame.origin, scale: scale) } }
         let cutsInside = layer.masksToBounds || layer.maskCorners != nil, own = frame.intersection(clip)
         let shapes = layer.cutCorners.map { cuts + [Cut(rect: frame, corners: $0, scale: min(scale.width, scale.height))] } ?? cuts
         let shown = cutsInside || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0.frame) } != false ? own : clip
-        if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
+        if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || dust != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
             placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, fade: layer.contentsFade, frame: frame, clip: shown, radius: 0, own: Cut.corners(of: shapes, at: shown), opacity: opacity,
-                                 turn: layer.shownTurn, blend: blend))
+                                 turn: layer.shownTurn, blend: blend, dust: dust))
         }
         let inner = cutsInside ? own : clip
         guard !inner.isNull else { return }

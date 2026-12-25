@@ -53,7 +53,7 @@ extension Codegen {
         frame.bindLocal("$arguments")
         frame.localCount = caller.localCount + Int32(EachOp.map.frame)
         let bodyScope = Scope(parent: frame)
-        bodyScope.params = bindings
+        bodyScope.params = ScopeTable(bindings)
         for (index, name) in parameters.enumerated() {
             bodyScope.params[name] = (.index(.ident("$arguments", loc), .literal(.int(index))), frame)
             let inferred = typeOf(args[index], caller)

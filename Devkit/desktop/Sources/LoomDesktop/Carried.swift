@@ -27,9 +27,7 @@ extension Screen {
         relayout()
         guard let field = carried.field else { return }
         wantFocus(field.id, selectAll: false)
-        if let edited = painter.field, edited.element.flatMap(LoomFocusTraversal.fieldId) == field.id, field.selection.upperBound <= edited.edit.length {
-            edited.edit.select(field.selection)
-        }
+        if painter.field?.element.flatMap(LoomFocusTraversal.fieldId) == field.id { fieldSelection = field.selection }
     }
 
     private func place(_ scroll: Element, at offset: CGPoint) {

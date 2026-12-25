@@ -11,11 +11,6 @@ extension LoomSwipeOptionFields {
     }
 
     static func drags(_ fields: LoomRecord) -> Bool { LoomSwipeOptionLists.drags(fields) }
-
-    static func all(_ e: Element) -> [SwipeOption] {
-        guard let fields = fields(e), !drags(fields) else { return [] }
-        return list(fields["leading"]) + list(fields["trailing"])
-    }
 }
 
 final class SwipeIcon {

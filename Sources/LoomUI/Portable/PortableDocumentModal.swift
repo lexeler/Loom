@@ -31,8 +31,8 @@ struct ModalLiveControl {
 
 extension LoomDocumentModal {
     static let platform = PlatformHost(reduceMotion: { LoomModalMorph.reduceMotion() }, morph: { _ in nil }, hold: { _ in {} }, arrowCursor: {}, prepare: { _, attach in attach(); return {} },
-                                       controlImage: { _, _ in nil }, displayedBounds: { $0.bounds }, controlShape: { ($0.cornerRadius, $0.maskedCorners) }, overlayRoot: { _ in false },
-                                       floatsAbove: { $0 is LoomFloatingAboveModals })
+                                       controlImage: { _, _ in nil }, displayedBounds: { $0.bounds }, controlShape: { ($0.cornerRadius, $0.maskedCorners) }, overlayRoot: LoomModalView.isOverlayRoot,
+                                       floatsAbove: { LoomModalView.floatsAboveModals($0) })
 }
 
 final class LoomModalStage {

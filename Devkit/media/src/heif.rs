@@ -76,13 +76,16 @@ struct Container<'a> {
     places: HashMap<u32, Place>,
     properties: Vec<(&'a [u8], &'a [u8])>,
     owned: HashMap<u32, Vec<usize>>,
+    grids: HashMap<u32, Vec<u32>>,
+    alpha: Option<u32>,
+    premultiplied: bool,
 }
 
 impl<'a> Container<'a> {
     fn parse(file: &'a [u8]) -> Option<(Self, Vec<u32>)> {
         let (_, meta) = boxes(file).find(|(kind, _)| *kind == b"meta")?;
         let mut container = Self { file, ..Self::default() };
-        let mut references: &[u8] = &[];
+        let mut references = None;
         for (kind, body) in boxes(meta.get(4..)?) {
             match kind {
                 b"pitm" => {
@@ -93,13 +96,87 @@ impl<'a> Container<'a> {
                 b"iinf" => container.items(body)?,
                 b"iloc" => container.locations(body)?,
                 b"iprp" => container.associations(body)?,
-                b"iref" => references = body,
+                b"iref" => {
+                    if references.replace(body).is_some() {
+                        return None;
+                    }
+                }
                 b"idat" => container.idat = body,
                 _ => {}
             }
         }
-        let tiles = derived(references, container.primary).unwrap_or_default();
+        if let Some(references) = references {
+            container.references(references)?;
+        }
+        let tiles = container.grids.remove(&container.primary).unwrap_or_default();
         Some((container, tiles))
+    }
+
+    fn references(&mut self, body: &[u8]) -> Option<()> {
+        let mut fields = Fields(body);
+        let long = match fields.version()? {
+            (0, 0) => false,
+            (1, 0) => true,
+            _ => return None,
+        };
+        let mut total = 0;
+        let mut prem = None;
+        for (kind, body) in boxes(fields.0) {
+            if !matches!(kind, b"dimg" | b"auxl" | b"prem") {
+                continue;
+            }
+            let mut fields = Fields(body);
+            let id = fields.short_or_long(long)?;
+            let count = fields.count(2)?;
+            total += count;
+            if count == 0 || total > MAX_ENTRIES {
+                return None;
+            }
+            let to = (0..count).map(|_| fields.short_or_long(long)).collect::<Option<Vec<_>>>()?;
+            if !fields.0.is_empty() {
+                return None;
+            }
+            match kind {
+                b"dimg" => {
+                    if self.grids.insert(id, to).is_some() {
+                        return None;
+                    }
+                }
+                b"auxl" if to.contains(&self.primary) && self.is_alpha(id)? => {
+                    if id == self.primary || self.alpha.replace(id).is_some() {
+                        return None;
+                    }
+                }
+                b"prem" if id == self.primary => {
+                    if count != 1 || prem.replace(to[0]).is_some() {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.premultiplied = prem.is_some();
+        (!self.premultiplied || prem == self.alpha).then_some(())
+    }
+
+    fn is_alpha(&self, id: u32) -> Option<bool> {
+        let mut properties = self.owned(id).filter(|(kind, _)| *kind == b"auxC");
+        let Some((_, body)) = properties.next() else {
+            return Some(false);
+        };
+        if properties.next().is_some() {
+            return None;
+        }
+        let name = body.strip_prefix(&[0; 4])?;
+        for urn in [
+            b"urn:mpeg:hevc:2015:auxid:1".as_slice(),
+            b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+        ] {
+            if let Some(rest) = name.strip_prefix(urn) {
+                return Some(*rest.first()? == 0);
+            }
+        }
+        Some(false)
     }
 
     fn items(&mut self, body: &'a [u8]) -> Option<()> {
@@ -218,18 +295,6 @@ impl<'a> Container<'a> {
     }
 }
 
-fn derived(references: &[u8], primary: u32) -> Option<Vec<u32>> {
-    let version = *references.first()?;
-    boxes(references.get(4..)?).filter(|(kind, _)| *kind == b"dimg").find_map(|(_, body)| {
-        let mut fields = Fields(body);
-        if fields.short_or_long(version > 0)? != primary {
-            return None;
-        }
-        let count = fields.count(2)?;
-        (0..count).map(|_| fields.short_or_long(version > 0)).collect()
-    })
-}
-
 fn parameter_sets(config: &[u8], stream: &mut Vec<u8>) -> Option<usize> {
     let mut fields = Fields(config.get(21..)?);
     let width = (fields.number(1)? & 3) as usize + 1;
@@ -268,7 +333,7 @@ const AV1: Codec =
     Codec { name: "AV1", config: b"av1C", demuxer: "obu", decoders: &["libdav1d", "libaom-av1"] };
 
 impl Codec {
-    fn stream(self, file: &Container, tiles: &[u32]) -> Option<Vec<u8>> {
+    fn stream(self, file: &Container, tiles: &[u32], limit: usize) -> Option<Vec<u8>> {
         let mut stream = Vec::new();
         let mut sent: Option<(&[u8], usize)> = None;
         let mut data = Vec::new();
@@ -291,7 +356,7 @@ impl Codec {
                 sent = Some((config, width));
                 units(&data, width, &mut stream)?;
             }
-            if stream.len() > MAX_INPUT {
+            if stream.len() > limit {
                 return None;
             }
         }
@@ -299,7 +364,7 @@ impl Codec {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Area {
     left: u32,
     top: u32,
@@ -399,27 +464,32 @@ fn colors<'a>(properties: impl Iterator<Item = (&'a [u8], &'a [u8])>) -> (Colors
     (colors.unwrap_or(unsaid), profile)
 }
 
-struct Picture {
+struct Layer {
     codec: Codec,
     stream: Vec<u8>,
+    first: u32,
     tile: (u32, u32),
-    count: usize,
-    filter: String,
-    canvas: Canvas,
+    columns: u32,
+    rows: u32,
+    width: u32,
+    height: u32,
 }
 
-impl Picture {
-    fn read(data: &[u8]) -> Result<Self, String> {
+impl Layer {
+    fn read(
+        file: &Container,
+        id: u32,
+        derived: Vec<u32>,
+        color: Option<&Self>,
+    ) -> Result<Self, String> {
         let damaged = || DAMAGED.to_string();
-        let (file, derived) = Container::parse(data).ok_or_else(damaged)?;
-        let primary = file.primary;
-        let (tiles, grid) = match file.kinds.get(&primary).ok_or_else(damaged)? {
+        let (tiles, grid) = match file.kinds.get(&id).ok_or_else(damaged)? {
             b"grid" => {
                 let mut bytes = Vec::new();
-                file.append(primary, &mut bytes).ok_or_else(damaged)?;
+                file.append(id, &mut bytes).ok_or_else(damaged)?;
                 (derived, Some(grid(&bytes).ok_or_else(damaged)?))
             }
-            b"hvc1" | b"av01" => (vec![primary], None),
+            b"hvc1" | b"av01" if derived.is_empty() => (vec![id], None),
             kind => {
                 return Err(format!(
                     "its picture is of the kind {}, and only HEVC and AV1 pictures are read",
@@ -436,6 +506,14 @@ impl Picture {
         };
         let tile = file.size(first).ok_or_else(damaged)?;
         let (columns, rows, width, height) = grid.unwrap_or((1, 1, tile.0, tile.1));
+        if file.property(id, b"ispe").is_some() && file.size(id) != Some((width, height)) {
+            return Err(damaged());
+        }
+        if let Some(color) = color
+            && (codec.name != color.codec.name || (width, height) != (color.width, color.height))
+        {
+            return Err(damaged());
+        }
         let covers = |whole: u32, count: u32, side: u32| {
             let all = u64::from(count) * u64::from(side);
             all >= u64::from(whole) && all - u64::from(side) < u64::from(whole)
@@ -446,10 +524,11 @@ impl Picture {
         let too_large = || format!("{width}x{height} is too large");
         let count = columns as usize * rows as usize;
         if width.max(height) as usize > MAX_FILE_EDGE
-            || count > MAX_TILES
+            || count + color.map_or(0, Self::count) > MAX_TILES
             || u64::from(tile.0) * u64::from(tile.1) > MAX_FILE_PIXELS as u64
             || width as usize * height as usize > MAX_FILE_PIXELS
-            || count as u64 * u64::from(tile.0) * u64::from(tile.1) > 2 * MAX_FILE_PIXELS as u64
+            || count as u64 * u64::from(tile.0) * u64::from(tile.1) + color.map_or(0, Self::pixels)
+                > 2 * MAX_FILE_PIXELS as u64
         {
             return Err(too_large());
         }
@@ -460,6 +539,45 @@ impl Picture {
         {
             return Err(damaged());
         }
+        let limit = MAX_INPUT - color.map_or(0, |color| color.stream.len());
+        let stream = codec.stream(file, &tiles, limit).ok_or_else(damaged)?;
+        Ok(Self { codec, stream, first, tile, columns, rows, width, height })
+    }
+
+    fn count(&self) -> usize {
+        self.columns as usize * self.rows as usize
+    }
+
+    fn pixels(&self) -> u64 {
+        self.count() as u64 * u64::from(self.tile.0) * u64::from(self.tile.1)
+    }
+
+    fn complete(&self, seen: &str, index: usize) -> bool {
+        let (width, height) = self.tile;
+        let side = format!("#dimensions {index}: {width}x{height}");
+        let prefix = format!("{index},");
+        seen.lines().any(|line| line == side)
+            && seen.lines().filter(|line| line.trim_start().starts_with(&prefix)).count()
+                == self.count()
+    }
+}
+
+struct Picture {
+    color: Layer,
+    alpha: Option<Layer>,
+    premultiplied: bool,
+    filter: String,
+    canvas: Canvas,
+}
+
+impl Picture {
+    fn read(data: &[u8]) -> Result<Self, String> {
+        let damaged = || DAMAGED.to_string();
+        let (mut file, tiles) = Container::parse(data).ok_or_else(damaged)?;
+        let primary = file.primary;
+        let color = Layer::read(&file, primary, tiles, None)?;
+        let Layer { first, width, height, columns, rows, .. } = color;
+        let too_large = || format!("{width}x{height} is too large");
         let shown = match file.property(primary, b"clap") {
             Some(body) => aperture(body, width, height).ok_or_else(damaged)?,
             None => Area { left: 0, top: 0, width, height },
@@ -471,50 +589,96 @@ impl Picture {
                 Some((factor, size))
             })
             .ok_or_else(too_large)?;
-        let stream = codec.stream(&file, &tiles).ok_or_else(damaged)?;
-        if factor > 1 && width as usize * height as usize / PIXELS_PER_BYTE > stream.len() {
+        if factor > 1 && width as usize * height as usize / PIXELS_PER_BYTE > color.stream.len() {
             return Err(format!("it has too few bytes for a picture of {width}x{height}"));
         }
+        let turn = orientation(file.owned(primary));
+        let alpha = if let Some(id) = file.alpha {
+            if let Some(body) = file.property(id, b"clap")
+                && aperture(body, width, height) != Some(shown)
+            {
+                return Err(damaged());
+            }
+            if file.owned(id).any(|(kind, _)| matches!(kind, b"irot" | b"imir"))
+                && orientation(file.owned(id)) != turn
+            {
+                return Err(damaged());
+            }
+            let tiles = file.grids.remove(&id).unwrap_or_default();
+            Some(Layer::read(&file, id, tiles, Some(&color))?)
+        } else {
+            None
+        };
         let (colors, profile) = colors(file.owned(primary).chain(file.owned(first)));
         let Colors { matrix, range } = colors;
         let how = if factor == 1 { "bicubic" } else { "area" };
-        let filter = format!(
-            "[0:v:0]split[coded][seen];[coded]tile={columns}x{rows},crop={}:{}:{}:{}:exact=1,\
-             scale={}:{}:flags={how}+accurate_rnd+full_chroma_int\
-             :in_color_matrix={matrix}:in_range={range},format=rgb24[joined]",
+        let resize = format!(
+            "crop={}:{}:{}:{}:exact=1,scale={}:{}:flags={how}+accurate_rnd+full_chroma_int",
             shown.width, shown.height, shown.left, shown.top, size.width, size.height
         );
-        let canvas = Canvas {
-            size,
-            pixels: Vec::new(),
-            profile,
-            orientation: orientation(file.owned(primary)),
+        let check = if alpha.is_some() {
+            format!("trim=end_frame={},", color.count() + 1)
+        } else {
+            String::new()
         };
-        Ok(Self { codec, stream, tile, count, filter, canvas })
+        let mut filter = format!(
+            "[0:v:0]{check}split[coded][seen];[coded]tile={columns}x{rows},{resize}\
+             :in_color_matrix={matrix}:in_range={range},format=rgb24"
+        );
+        let format = if let Some(mask) = &alpha {
+            filter.push_str(&format!(
+                ",setpts=PTS-STARTPTS[color];[1:v:0]trim=end_frame={},split[mask][checked];\
+                 [mask]tile={}x{},{resize}:in_range=full:out_range=full,format=gray,\
+                 setpts=PTS-STARTPTS[alpha];[color][alpha]alphamerge,format=rgba",
+                mask.count() + 1,
+                mask.columns,
+                mask.rows
+            ));
+            ColorType::Rgba8
+        } else {
+            ColorType::Rgb8
+        };
+        filter.push_str("[joined]");
+        let canvas = Canvas { size, pixels: Vec::new(), profile, orientation: turn, format };
+        Ok(Self { color, alpha, premultiplied: file.premultiplied, filter, canvas })
     }
 
     fn decode(self) -> Result<Media, String> {
-        let Codec { name, demuxer, decoders, .. } = self.codec;
+        let Codec { name, demuxer, decoders, .. } = self.color.codec;
         let decoder = process::decoder(name, decoders)?;
         let failed = || format!("its {name} picture wasn't decoded");
-        let mut input = NamedTempFile::new().map_err(|_| failed())?;
-        input.write_all(&self.stream).map_err(|_| failed())?;
         let mut canvas = self.canvas;
-        let (width, height) = self.tile;
-        let most = u64::from(width.next_multiple_of(128)) * u64::from(height.next_multiple_of(128));
         let mut command = process::command();
+        let mut inputs = Vec::new();
+        for layer in std::iter::once(&self.color).chain(&self.alpha) {
+            let mut input = NamedTempFile::new().map_err(|_| failed())?;
+            input.write_all(&layer.stream).map_err(|_| failed())?;
+            if !inputs.is_empty() {
+                command.args(["-protocol_whitelist", "file", "-max_streams", "8"]);
+            }
+            let (width, height) = layer.tile;
+            let most =
+                u64::from(width.next_multiple_of(128)) * u64::from(height.next_multiple_of(128));
+            command
+                .args(["-max_pixels", &most.to_string()])
+                .args(["-codec_whitelist", decoder, "-threads", "1"])
+                .args(["-f", demuxer, "-c:v", decoder])
+                .arg("-i")
+                .arg(input.path());
+            inputs.push(input);
+        }
         command
-            .args(["-max_pixels", &most.to_string()])
-            .args(["-codec_whitelist", decoder, "-threads", "1"])
-            .args(["-f", demuxer, "-c:v", decoder])
-            .arg("-i")
-            .arg(input.path())
             .args(["-filter_complex_threads", "1", "-filter_complex", &self.filter])
             .args(["-map", "[joined]", "-frames:v", "1", "-threads", "1"])
             .args(["-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"])
-            .args(["-map", "[seen]", "-frames:v", &self.count.to_string()])
-            .args(["-fps_mode", "passthrough", "-f", "framecrc", "pipe:2"]);
-        let bytes = canvas.size.bytes / 4 * 3;
+            .args(["-map", "[seen]"]);
+        if self.alpha.is_some() {
+            command.args(["-map", "[checked]"]);
+        } else {
+            command.args(["-frames:v", &self.color.count().to_string()]);
+        }
+        command.args(["-fps_mode", "passthrough", "-f", "framecrc", "pipe:2"]);
+        let bytes = canvas.size.bytes / 4 * usize::from(canvas.format.bytes_per_pixel());
         let (pixels, seen) = process::run(
             command,
             move |output| read_bounded(output, bytes).filter(|pixels| pixels.len() == bytes),
@@ -522,12 +686,20 @@ impl Picture {
         )
         .ok_or_else(failed)?;
         let seen = String::from_utf8(seen).map_err(|_| failed())?;
-        let frames = seen.lines().filter(|line| !line.starts_with('#')).count();
-        let side = format!("#dimensions 0: {width}x{height}");
-        if frames != self.count || !seen.lines().any(|line| line == side) {
+        if !self.color.complete(&seen, 0) || self.alpha.is_some_and(|mask| !mask.complete(&seen, 1))
+        {
             return Err(failed());
         }
         canvas.pixels = pixels.ok_or_else(failed)?;
+        if self.premultiplied {
+            for [r, g, b, a] in canvas.pixels.as_chunks_mut::<4>().0 {
+                let alpha = u32::from(*a);
+                for channel in [r, g, b] {
+                    let value = u32::from(*channel) * 255 + alpha / 2;
+                    *channel = value.checked_div(alpha).unwrap_or_default().min(255) as u8;
+                }
+            }
+        }
         Media::photo(canvas).ok_or_else(failed)
     }
 }
@@ -547,6 +719,7 @@ struct Canvas {
     pixels: Vec<u8>,
     profile: Option<Vec<u8>>,
     orientation: Orientation,
+    format: ColorType,
 }
 
 impl ImageDecoder for Canvas {
@@ -555,7 +728,7 @@ impl ImageDecoder for Canvas {
     }
 
     fn color_type(&self) -> ColorType {
-        ColorType::Rgb8
+        self.format
     }
 
     fn icc_profile(&mut self) -> ImageResult<Option<Vec<u8>>> {

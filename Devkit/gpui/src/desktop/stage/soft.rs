@@ -642,7 +642,8 @@ impl Group {
                         Layer::Over(opacity) => (3, *opacity),
                         Layer::Erase => (4, 0.),
                         Layer::Outside => (5, 0.),
-                        Layer::Mix(blend, opacity) => (6 + blend.code(), *opacity),
+                        Layer::Cross(progress) => (6, *progress),
+                        Layer::Mix(blend, opacity) => (7 + blend.code(), *opacity),
                     };
                     key.extend([8, kind, opacity.to_bits()]);
                     place(bounds, key);
@@ -947,6 +948,13 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
                         *drawn = [0, 1, 2, 3].map(|i| (f32::from(first[i]) * inv + f32::from(second[i]) * alpha + 0.5) as u8);
                     }
                 }
+            }
+        }
+        Layer::Cross(progress) => {
+            for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(kept[1].data().as_chunks::<4>().0) {
+                let top = [0, 1, 2, 3].map(|i| f32::from(second[i]) * (1. - progress) + f32::from(drawn[i]) * progress);
+                let inv = 1. - top[3] / 255.;
+                *drawn = [0, 1, 2, 3].map(|i| (top[i] + f32::from(first[i]) * inv + 0.5) as u8);
             }
         }
         Layer::Over(opacity) => {
@@ -1739,6 +1747,10 @@ fn begin_layer(bend: bool) {
         let outer = bend.then(|| std::mem::take(&mut s.clips));
         s.layers.open.push(Capture { start: s.frame.items.len(), outer });
     });
+}
+
+pub(super) fn is_quick(area: &Bounds<Pixels>, scale: f32) -> bool {
+    f32::from(area.size.width) * f32::from(area.size.height) * scale * scale <= MOVING_AREA
 }
 
 fn stepped(resolution: f32) -> f32 {
@@ -4306,7 +4318,7 @@ mod mixing {
         let side = levels.len() as u32;
         let first = Pixmap::from_vec(first_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
         let second = Pixmap::from_vec(second_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
-        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
+        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Cross(0.25), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
             let mut fast = Pixmap::from_vec(drawn_bytes.clone(), IntSize::from_wh(side, side).unwrap()).unwrap();
             combine(&mut fast, layer, &[first.clone(), second.clone()]);
             let mut reference = drawn_bytes.clone();
@@ -4317,6 +4329,10 @@ mod mixing {
                         Layer::Keep { .. } | Layer::Mix(..) => f32::from(d[i]),
                         Layer::Mask => f32::from(f[i]) * (1. - alpha) + f32::from(s[i]) * alpha,
                         Layer::Over(opacity) => f32::from(d[i]) * opacity + f32::from(f[i]) * (1. - alpha * opacity),
+                        Layer::Cross(progress) => {
+                            let top = |v: u8, s: u8| f32::from(s) * (1. - progress) + f32::from(v) * progress;
+                            top(d[i], s[i]) + f32::from(f[i]) * (1. - top(d[3], s[3]) / 255.)
+                        }
                         Layer::Erase => f32::from(f[i]) * (1. - alpha),
                         Layer::Outside => f32::from(d[i]) * (1. - f32::from(f[3]) / 255.),
                     };

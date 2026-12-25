@@ -116,7 +116,7 @@ extension Canvas {
 }
 
 extension Element {
-    fileprivate var leadInLayer: CGPoint {
+    var leadInLayer: CGPoint {
         var lead = CGPoint.zero, above = layoutParent
         while let parent = above, !parent.needsLayer {
             lead.x += parent.frame.minX

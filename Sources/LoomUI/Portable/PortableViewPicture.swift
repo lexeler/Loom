@@ -59,7 +59,7 @@ private struct LoomViewPicture {
         let inner = view.masksToBounds ? own : clip
         guard !inner.isEmpty else { return }
         if let view = view as? LoomLayerView, view.contentScale.width > 0, view.contentScale.height > 0 {
-            let straight = drawing.transform, scaled = LoomTransform(scaleX: view.contentScale.width, y: view.contentScale.height).concatenating(LoomTransform(translationX: origin.x, y: origin.y))
+            let straight = drawing.transform, scaled = CGAffineTransform(scaleX: view.contentScale.width, y: view.contentScale.height).concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
             drawing.transform = scaled.concatenating(straight)
             draw(view.hosted, at: .zero, clip: inner.applying(scaled.inverted()), opacity: opacity)
             drawing.transform = straight

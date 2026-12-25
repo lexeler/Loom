@@ -849,7 +849,7 @@ fn visible_tail(all: &[Item], viewport: Bounds<Pixels>, scale: f32) -> &[Item] {
                 }
                 depth -= 1;
             }
-            Shape::Group(Group::Over(_) | Group::Mask, _) => depth += 1,
+            Shape::Group(group @ (Group::Over(_) | Group::Cross(_) | Group::Mask), _) => depth += group.reads(),
             Shape::Group(Group::Mix(..) | Group::Erase | Group::Outside, _) => {
                 if depth == 0 {
                     break;
@@ -2733,6 +2733,29 @@ mod speck_tests {
         loom_quad(20., 20., 20., 20., 0., 0., 0., 0., 0xffffffff, 0., 0);
         let blended = end();
         assert_eq!(visible_tail(blended.items(), viewport, 1.).len(), blended.items().len());
+
+        let page = || image(media::Draw::whole(viewport, Arc::clone(&opaque)));
+        let crossed = || {
+            layer::loom_fade_begin();
+            page();
+            layer::loom_fade_begin();
+            loom_quad(20., 20., 20., 20., 0., 0., 0., 0., 0xffffffff, 0., 0);
+            assert!(layer::loom_cross_end(0.5));
+        };
+        let rounded = || {
+            layer::loom_round_begin();
+            page();
+            layer::loom_round_end(0., 0., 100., 80., 12., 12., 12., 12., false);
+        };
+        for (name, draw) in [("crossed", &crossed as &dyn Fn()), ("rounded", &rounded)] {
+            reset();
+            begin(viewport, 1.);
+            loom_quad(0., 0., 50., 80., 0., 0., 0., 0., 0x112233ff, 0., 0);
+            draw();
+            let scene = end();
+            assert!(scene.items().len() > 5, "{name}");
+            assert_eq!(visible_tail(scene.items(), viewport, 1.).len(), scene.items().len(), "{name}");
+        }
         reset();
     }
 }

@@ -127,6 +127,7 @@ package final class LoomFollowHub {
     package init() {}
 
     package var active = false
+    package var tracksStamps = true
     package var dirty = Set<ObjectIdentifier>()
     package var pending = Set<ObjectIdentifier>()
     package var walks = 0

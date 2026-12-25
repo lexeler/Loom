@@ -195,6 +195,27 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertTrue([nil, 16].contains(HostAddress.current()?.count))
     }
 
+    func testTheObserverRetriesWhenTheRouteChangesAfterThePortalSignal() {
+        let bus = DesktopPortal(), cable = Data([10, 0, 0, 2]), radio = Data([192, 168, 1, 7])
+        var reads = 0
+        let platform = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle(), address: {
+            guard Thread.isMainThread else { XCTFail("Unexpected retry outside the observer queue"); return nil }
+            reads += 1
+            return reads < 4 ? cable : radio
+        })
+        let changed = expectation(description: "new route")
+        var addresses: [Data?] = []
+        let observation = platform.network.observePath(on: .main) { path in
+            addresses.append(path.address)
+            if path.address == radio { changed.fulfill() }
+        }
+        defer { observation.cancel() }
+        settle()
+        bus.networkChanged?()
+        wait(for: [changed], timeout: 10)
+        XCTAssertEqual(addresses, [cable, radio])
+    }
+
     func testAppearanceAndReducedMotionFollowThePortal() {
         let bus = DesktopPortal()
         bus.settings = PortalAppearanceSnapshot(colorScheme: 1, accentColor: PortalRGB(red: 0.25, green: 0.5, blue: 1), enableAnimations: false)

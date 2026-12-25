@@ -21,7 +21,9 @@ public extension TextMeasurer {
 }
 
 enum MeasureWidthRange: UInt8 {
-    case exact, narrower, idealRow
+    case exact, narrower, idealRow, idealBox
+
+    var isIdeal: Bool { self == .idealRow || self == .idealBox }
 }
 
 public final class LayoutEngine {
@@ -434,7 +436,7 @@ public final class LayoutEngine {
         var range = MeasureWidthRange.exact
         let r: CGSize
         if let box = e.storedStyle.layoutBox {
-            r = boxSize(e, p, box)
+            r = boxSize(e, p, box, range: &range)
         } else {
             r = sizeIn(e, p, width: e.storedStyle.width, height: e.storedStyle.height, range: &range)
         }
@@ -444,9 +446,10 @@ public final class LayoutEngine {
 
     @inline(__always)
     static func answers(_ e: Element, _ m: CGSize, _ a: CGSize, _ range: MeasureWidthRange, _ p: CGSize, widened: inout Bool) -> Bool {
+        if range == .idealBox, p.width >= a.width, p.width.isFinite, p.height >= a.height { return true }
         if range != .exact, p.width >= a.width,
            p.height == m.height || (e.kind == .text && heightFree(e)),
-           p.width < m.width || (range == .idealRow && p.width.isFinite) { return true }
+           p.width < m.width || (range.isIdeal && p.width.isFinite) { return true }
         if sameAnswer(e, m, p) { return true }
         if e.kind == .text {
             if m.height == p.height {
@@ -518,8 +521,8 @@ public final class LayoutEngine {
         Float(exactly: Double(width)) ?? .nan
     }
 
-    private func boxSize(_ e: Element, _ p: CGSize, _ box: (margin: Insets?, width: CGFloat?, height: CGFloat?)) -> CGSize {
-        var range = MeasureWidthRange.exact
+    private func boxSize(_ e: Element, _ p: CGSize, _ box: (margin: Insets?, width: CGFloat?, height: CGFloat?), range: inout MeasureWidthRange) -> CGSize {
+        var innerRange = MeasureWidthRange.exact
         var proposal = p
         if let m = box.margin {
             proposal.width = max(0, proposal.width - m.horizontal)
@@ -530,9 +533,10 @@ public final class LayoutEngine {
             var width = e.storedStyle.width, height = e.storedStyle.height
             if let w = box.width, p.width.isFinite { width = (p.width * w).rounded(.down) }
             if let h = box.height, p.height.isFinite { height = (p.height * h).rounded(.down) }
-            r = sizeIn(e, proposal, width: width, height: height, range: &range)
+            r = sizeIn(e, proposal, width: width, height: height, range: &innerRange)
         } else {
-            r = sizeIn(e, proposal, width: e.storedStyle.width, height: e.storedStyle.height, range: &range)
+            r = sizeIn(e, proposal, width: e.storedStyle.width, height: e.storedStyle.height, range: &innerRange)
+            if box.width == nil && box.height == nil { range = innerRange }
         }
         if let m = box.margin {
             r.width = max(0, r.width + m.horizontal)
@@ -581,6 +585,8 @@ public final class LayoutEngine {
         if let m = maxHeight, m.isFinite { h = min(h, m) }
         if range != .exact, max(0, w - padding.horizontal) < content.width || !p.width.isFinite {
             range = .exact
+        } else if range == .idealBox, max(0, h - padding.vertical) < content.height {
+            range = .idealRow
         }
         return CGSize(width: max(0, w), height: max(0, h))
     }
@@ -1563,7 +1569,20 @@ public final class LayoutEngine {
 
     private static func acceptsRange(_ e: Element) -> Bool {
         e.storedStyle.width == nil && e.storedStyle.maxWidth == nil &&
-        e.storedStyle.aspect == nil && e.storedStyle.layoutBox == nil
+        e.storedStyle.aspect == nil && (e.kind == .text ? e.storedStyle.layoutBox == nil : (e.storedStyle.layoutBox.map { $0.width == nil && $0.height == nil } ?? true))
+    }
+
+    private static func isHeightIndependentRow(_ e: Element, _ children: [Element]) -> Bool {
+        let s = e.storedStyle
+        guard s.height == nil, s.maxHeight == nil, s.minHeight == nil, s.aspect == nil,
+              s.layoutBox?.height == nil else { return false }
+        for c in children {
+            let cs = c.storedStyle
+            if cs.aspect != nil || cs.maxHeight == .infinity || cs.layoutBox?.height != nil { return false }
+            if let h = cs.height, h.isFinite { continue }
+            guard c.kind == .text, heightFree(c) else { return false }
+        }
+        return true
     }
 
     private static func canNarrowBox(_ e: Element, _ children: [Element], _ innerWidth: CGFloat) -> Bool {
@@ -1961,7 +1980,7 @@ public final class LayoutEngine {
         }
         if mainAvail.isFinite { used = totalSpacing + sum }
         if let fit = idealFitsAt, fit.ideal <= max(0, used - fit.fixed) {
-            range = .idealRow
+            range = !vertical && LayoutEngine.isHeightIndependentRow(e, children) ? .idealBox : .idealRow
         } else if vertical, !place, band == nil, cross < crossAvail, crossAvail.isFinite,
                   LayoutEngine.canNarrowBox(e, children, inner.width) {
             range = .narrower
@@ -2628,7 +2647,7 @@ final class MeasureMemo {
 
     @inline(__always)
     func push(_ p: CGSize, _ a: CGSize, _ range: MeasureWidthRange) {
-        if count < 2 || range2 != .idealRow || range1 == .idealRow || proposal2.height != p.height {
+        if count < 2 || !range2.isIdeal || range1.isIdeal || proposal2.height != p.height {
             range2 = range1
             proposal2 = proposal1
             answer2 = answer1
