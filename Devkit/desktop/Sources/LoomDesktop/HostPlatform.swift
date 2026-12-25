@@ -13,6 +13,14 @@ import WindowsClipboard
 #endif
 #endif
 
+/// Who a program is to Windows: the id under which it shows notifications and keeps its secrets and web data, its name in a notification, and the
+/// file that a `tg:`-like link starts. A program that passes none is LoomDesktop. Linux ignores it.
+public struct HostIdentity: Equatable {
+    public var id: String, name: String, program: String?
+
+    public init(id: String, name: String, program: String? = nil) { (self.id, self.name, self.program) = (id, name, program) }
+}
+
 extension Desktop {
     #if LOOM_PLATFORM_SERVICES
     static var displays: PlatformObservation?
@@ -48,7 +56,7 @@ extension Desktop {
         #endif
     }
 
-    static func installPlatform(followsSystem: Bool) {
+    static func installPlatform(followsSystem: Bool, identity: HostIdentity? = nil) {
         Screen.dragBoard = dragBoard(named: "Apple CFPasteboard drag")
         #if os(Linux)
         HostWebViews.makePane = { WebPane() }
@@ -57,7 +65,7 @@ extension Desktop {
         #elseif os(Windows)
         HostWebViews.makePane = { WebPane() }
         WindowsPlatform.makeCameraLayer = { CameraLayer() }
-        WindowsPlatform.install()
+        if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program) } else { WindowsPlatform.install() }
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
@@ -83,7 +91,7 @@ extension Desktop {
         }
     }
     #else
-    static func installPlatform(followsSystem _: Bool) {}
+    static func installPlatform(followsSystem _: Bool, identity _: HostIdentity? = nil) {}
     #endif
 
     static func installSpeller(_ speller: LoomSpellingChecker) {

@@ -47,7 +47,8 @@ public final class LoomHostProgram {
     public let size: CGSize
     private let options: Options
 
-    public init(_ arguments: [String], size: CGSize) throws {
+    /// `identity` is who the program is on Windows (see `HostIdentity`); without one it is LoomDesktop.
+    public init(_ arguments: [String], size: CGSize, identity: HostIdentity? = nil) throws {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
         #if os(Linux) || os(Windows)
@@ -59,7 +60,7 @@ public final class LoomHostProgram {
         #endif
         Log.verbose = options.verbose
         GlassSetting.requested = options.glass
-        Desktop.installPlatform(followsSystem: options.followsSystem)
+        Desktop.installPlatform(followsSystem: options.followsSystem, identity: identity)
         if options.shot == nil {
             HostAudio.install()
             Desktop.installSpeller(Speller.make())
