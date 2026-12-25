@@ -51,6 +51,12 @@ open class LoomHostView: NSObject, LoomFocusHost {
         public static let maxYMargin = AutoresizingMask(rawValue: 32)
     }
 
+    public struct Identifier: RawRepresentable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.init(rawValue: rawValue) }
+    }
+
     public private(set) weak var superview: LoomHostView?
     public private(set) var subviews: [LoomHostView] = []
     public private(set) weak var window: LoomViewWindow?
@@ -59,6 +65,10 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public static let boundsDidChangeNotification = Notification.Name("NSViewBoundsDidChangeNotification")
     public var isEventLess = false
     public var hostIdentifier: String?
+    public var identifier: Identifier? {
+        get { hostIdentifier.map(Identifier.init(rawValue:)) }
+        set { hostIdentifier = newValue?.rawValue }
+    }
     public var autoresizesSubviews = false
     public var autoresizingMask: AutoresizingMask = []
     public var userInteractionEnabled = true
@@ -133,6 +143,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var preventsCapture = false { didSet { if preventsCapture != oldValue { LoomHostMotion.requestFrame() } } }
     open var shownColor: LoomColor { backgroundColor }
     open var mouseDownCanMoveWindow: Bool { false }
+    open var isOpaque: Bool { false }
     public var frameCenterRotation: CGFloat = 0 {
         didSet {
             guard frameCenterRotation != oldValue else { return }
@@ -236,6 +247,15 @@ open class LoomHostView: NSObject, LoomFocusHost {
         LoomHostMotion.requestFrame()
     }
 
+    private var label: String?
+    open func accessibilityLabel() -> String? { label }
+
+    open func setAccessibilityLabel(_ label: String?) {
+        guard self.label != label else { return }
+        self.label = label
+        LoomHostMotion.requestFrame()
+    }
+
     public var isInSecureTextField: Bool { sequence(first: self, next: \.superview).contains { $0.accessibilitySubrole() == .secureTextField } }
 
     open func deliver(_ event: LoomInputEvent) {
@@ -311,6 +331,24 @@ open class LoomHostView: NSObject, LoomFocusHost {
         view.superview = self
         view.move(to: window)
         if !view.isHidden, isHiddenOrHasHiddenAncestor { view.report(true) }
+    }
+
+    public func replaceSubview(_ old: LoomHostView, with new: LoomHostView) {
+        guard old !== new, old.superview === self, !isInside(new) else { return }
+        addSubview(new, positioned: .above, relativeTo: old)
+        old.removeFromSuperview()
+    }
+
+    package func takeSubview(_ view: LoomHostView) {
+        guard view !== self, !isInside(view) else { return }
+        guard let old = view.superview, old !== self, old.window === window else { return addSubview(view) }
+        let wasHidden = view.isHiddenOrHasHiddenAncestor
+        old.subviews.removeAll { $0 === view }
+        subviews.append(view)
+        view.superview = self
+        view.viewport = nil
+        if view.isHiddenOrHasHiddenAncestor != wasHidden { view.report(!wasHidden) }
+        LoomHostMotion.requestFrame()
     }
 
     public func removeFromSuperview() {
@@ -506,6 +544,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
         }
     }
 
+    open func setFrameOrigin(_ origin: CGPoint) { self.origin = origin }
     public func convertPoint(toScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x + origin.x, y: point.y + origin.y) }
     public func convertPoint(fromScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
     open func makeKeyAndOrderFront(_ sender: Any?) { (isVisible, isKeyWindow) = (true, true) }

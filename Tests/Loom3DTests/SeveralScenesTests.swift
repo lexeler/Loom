@@ -103,6 +103,23 @@ final class SeveralScenesTests: XCTestCase {
         XCTAssertTrue(farm.extras.first === tool, "a scene keeps its renderer across updates")
     }
 
+    func testAJumpOfTheSizeKeepsTheOldPictureUnscaled() throws {
+        guard Metal3D.shared() != nil else { throw XCTSkip("Metal unavailable") }
+        let (view, window, plugin) = try hosted("""
+        state side = 96
+        ZStack { Scene3D(shadows: false) { Mesh(.box) }.frame(width: side, height: side) }.frame(width: 400, height: 300)
+        """)
+        defer { window.close() }
+        let layer = try XCTUnwrap(plugin.renderer?.layer)
+        XCTAssertEqual(layer.contentsGravity, .resize)
+        for (side, gravity) in [(240, CALayerContentsGravity.center), (260, .resize), (68, .center)] {
+            view.runtime.set("side", .int(side))
+            view.updateNow()
+            XCTAssertEqual(layer.frame.width, CGFloat(side))
+            XCTAssertEqual(layer.contentsGravity, gravity)
+        }
+    }
+
     func testPickingAndHoverGoToTheSceneUnderThePointer() throws {
         guard Metal3D.shared() != nil else { throw XCTSkip("Metal unavailable") }
         let (view, window, farm) = try hosted(Self.farmAndTool)

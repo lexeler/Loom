@@ -17,14 +17,14 @@ pub(super) fn fits_file(pixels: usize, bytes: usize) -> bool {
     pixels <= MAX_FILE_PIXELS && pixels / PIXELS_PER_BYTE <= bytes
 }
 
-pub(super) struct LargePhoto<'a> {
+pub(super) struct Jpeg<'a> {
     decoder: JpegDecoder<ZCursor<&'a [u8]>>,
-    scale: JpegScale,
+    scale: Option<JpegScale>,
     size: (u32, u32),
     is_gray: bool,
 }
 
-impl<'a> LargePhoto<'a> {
+impl<'a> Jpeg<'a> {
     pub(super) fn new(data: &'a [u8]) -> Option<Self> {
         let options = DecoderOptions::default()
             .set_strict_mode(false)
@@ -33,31 +33,14 @@ impl<'a> LargePhoto<'a> {
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
         decoder.decode_headers().ok()?;
         let (width, height) = decoder.dimensions()?;
-        let is_large = Size::new(u32::try_from(width).ok()?, u32::try_from(height).ok()?).is_none();
-        let pixels = width.checked_mul(height)?;
-        if !is_large || !fits_file(pixels, data.len()) {
-            return None;
-        }
-        let info = decoder.info()?;
-        let read = usize::try_from(decoder.inner_reader().position().ok()?).ok()?;
-        let decodes_in_rows = info.sof.is_sequential_dct()
-            && scan_channels(data.get(..read)?) == Some(info.components);
-        let samples: usize = decoder
-            .raw_output()
-            .layout()?
-            .iter()
-            .map(|plane| plane.byte_size)
-            .sum();
-        if !decodes_in_rows && samples * 2 > MAX_COEFFICIENT_BYTES {
-            return None;
-        }
-        let (scale, size) = [JpegScale::Half, JpegScale::Quarter, JpegScale::Eighth]
-            .into_iter()
-            .find_map(|scale| {
-                let (width, height) = decoder.scaled_dimensions(scale)?;
-                let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
-                Size::new(size.0, size.1).map(|_| (scale, size))
-            })?;
+        let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+        let (scale, size) = match Size::new(size.0, size.1) {
+            Some(_) => (None, size),
+            None => {
+                let (scale, size) = reduced(&mut decoder, data)?;
+                (Some(scale), size)
+            }
+        };
         let is_gray = decoder.input_colorspace()? == ColorSpace::Luma;
         let shown = if is_gray {
             ColorSpace::Luma
@@ -74,6 +57,36 @@ impl<'a> LargePhoto<'a> {
     }
 }
 
+fn reduced(
+    decoder: &mut JpegDecoder<ZCursor<&[u8]>>,
+    data: &[u8],
+) -> Option<(JpegScale, (u32, u32))> {
+    let (width, height) = decoder.dimensions()?;
+    if !fits_file(width.checked_mul(height)?, data.len()) {
+        return None;
+    }
+    let info = decoder.info()?;
+    let read = usize::try_from(decoder.inner_reader().position().ok()?).ok()?;
+    let decodes_in_rows =
+        info.sof.is_sequential_dct() && scan_channels(data.get(..read)?) == Some(info.components);
+    let samples: usize = decoder
+        .raw_output()
+        .layout()?
+        .iter()
+        .map(|plane| plane.byte_size)
+        .sum();
+    if !decodes_in_rows && samples * 2 > MAX_COEFFICIENT_BYTES {
+        return None;
+    }
+    [JpegScale::Half, JpegScale::Quarter, JpegScale::Eighth]
+        .into_iter()
+        .find_map(|scale| {
+            let (width, height) = decoder.scaled_dimensions(scale)?;
+            let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+            Size::new(size.0, size.1).map(|_| (scale, size))
+        })
+}
+
 fn scan_channels(read: &[u8]) -> Option<u8> {
     (1..=4).find(|channels| {
         let size = 6 + 2 * channels;
@@ -82,7 +95,7 @@ fn scan_channels(read: &[u8]) -> Option<u8> {
     })
 }
 
-impl ImageDecoder for LargePhoto<'_> {
+impl ImageDecoder for Jpeg<'_> {
     fn dimensions(&self) -> (u32, u32) {
         self.size
     }
@@ -106,11 +119,13 @@ impl ImageDecoder for LargePhoto<'_> {
     }
 
     fn read_image(mut self, pixels: &mut [u8]) -> ImageResult<()> {
-        self.decoder
-            .decode_scaled_into(self.scale, pixels)
-            .map_err(|error| {
-                ImageError::Decoding(DecodingError::new(ImageFormat::Jpeg.into(), error))
-            })
+        let read = match self.scale {
+            Some(scale) => self.decoder.decode_scaled_into(scale, pixels),
+            None => self.decoder.decode_into(pixels),
+        };
+        read.map_err(|error| {
+            ImageError::Decoding(DecodingError::new(ImageFormat::Jpeg.into(), error))
+        })
     }
 
     fn read_image_boxed(self: Box<Self>, pixels: &mut [u8]) -> ImageResult<()> {
@@ -120,9 +135,9 @@ impl ImageDecoder for LargePhoto<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::LargePhoto;
+    use super::Jpeg;
     use crate::Media;
-    use image::{GrayImage, ImageEncoder, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+    use image::{GrayImage, ImageEncoder, ImageFormat, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
     use moxcms::ColorProfile;
 
     const SIDES: (u32, u32) = (8064, 6048);
@@ -151,6 +166,37 @@ mod tests {
         data[frame + 5..frame + 7].copy_from_slice(&height.to_be_bytes());
         data[frame + 7..frame + 9].copy_from_slice(&width.to_be_bytes());
         data
+    }
+
+    #[test]
+    fn photos_have_the_pixels_of_the_image_crate_also_when_cut_off() {
+        let photos: [&[u8]; 4] = [
+            include_bytes!("../fixtures/sample.jpg"),
+            include_bytes!("../fixtures/progressive.jpg"),
+            include_bytes!("../fixtures/cmyk.jpg"),
+            include_bytes!("../fixtures/rgb.jpg"),
+        ];
+        let cuts = photos
+            .iter()
+            .flat_map(|data| (4..=data.len()).rev().step_by(7).map(|end| &data[..end]));
+        let mut shown = 0;
+        for data in cuts {
+            let expected = image::load_from_memory_with_format(data, ImageFormat::Jpeg);
+            let media = Media::open(data);
+            assert_eq!(media.is_some(), expected.is_ok(), "{} bytes", data.len());
+            let (Some(media), Ok(expected)) = (media, expected) else {
+                continue;
+            };
+            let mut pixels = vec![0; media.size.bytes];
+            media.render(0., &mut pixels).unwrap();
+            assert!(
+                pixels == expected.into_rgba8().into_raw(),
+                "{} bytes",
+                data.len()
+            );
+            shown += 1;
+        }
+        assert!(shown > 500, "only {shown} photos opened");
     }
 
     #[test]
@@ -202,7 +248,7 @@ mod tests {
             let mut data = claiming(small.clone(), width, height);
             change(&mut data);
             data.resize(2 << 20, 0);
-            LargePhoto::new(&data).is_some()
+            Jpeg::new(&data).is_some()
         };
         let progressive = |data: &mut Vec<u8>| {
             let frame = data
@@ -229,7 +275,6 @@ mod tests {
     fn a_small_file_that_claims_a_large_photo_is_refused() {
         let small = encoded((64, 64), |_| [9, 9, 9], false);
         assert!(Media::open(&small).is_some());
-        assert!(LargePhoto::new(&small).is_none());
         for (width, height) in [
             (8064, 6048),
             (9000, 5000),
