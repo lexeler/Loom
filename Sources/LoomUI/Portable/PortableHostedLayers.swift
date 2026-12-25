@@ -15,17 +15,19 @@ final class LoomMountedLayer {
     private var playable: Bool?
     private var stopped = false
     var visibleSince = 0.0
-    private var ownsLayer: Bool { view.hosted.hostedMount === self }
-    var isCurrent: Bool { !stopped && ownsLayer }
+    private var ownsSlot: Bool { view.hosted.hostedMount === self }
+    var layer: SimpleLayer? { hosted.mountLayer as? SimpleLayer }
+    var isCurrent: Bool { !stopped && ownsSlot && !reattached }
     var isPlayable: Bool { playable == true }
 
     init?(_ element: Element, _ hosted: LoomHostedLayer) {
         guard let layer = hosted.mountLayer as? SimpleLayer else { return nil }
-        let previous = layer.hostedMount
+        let previous = layer.superlayer?.hostedMount
         (self.element, source, self.hosted) = (element, element.style.image, hosted)
         motion = hosted as? LoomHostedMotionLayer
-        view = previous?.view ?? LoomLayerView(layer)
-        layer.hostedMount = self
+        view = previous?.view ?? LoomLayerView(SimpleLayer())
+        view.hosted.hostedMount = self
+        if layer.superlayer !== view.hosted { view.hosted.addSublayer(layer) }
         if let previous {
             if previous.hosted === hosted { (shown, playable) = (previous.shown, previous.playable) }
             else { previous.stop() }
@@ -54,26 +56,28 @@ final class LoomMountedLayer {
     }
 
     private var reattached: Bool {
-        guard let mount = view.hosted.hostedMount else { return false }
+        guard let mount = layer?.superlayer?.hostedMount else { return false }
         return mount !== self && mount.hosted === hosted
     }
 
     private func stop() {
         stopped = true
-        setShown(false)
+        if !reattached { setShown(false) }
         guard !reattached else { return }
         setPlayable(false)
         if !reattached { hosted.mount(in: nil) }
     }
 
     func unmount() {
-        guard isCurrent else { return }
+        guard !stopped, ownsSlot else { return }
         stop()
-        guard ownsLayer else { return }
+        guard ownsSlot else { return }
         (view.superview as? LoomView)?.resetOpacity(of: view)
         view.removeFromSuperview()
         view.syncHost()
-        if ownsLayer { view.hosted.hostedMount = nil }
+        guard ownsSlot else { return }
+        view.hosted.hostedMount = nil
+        for layer in view.hosted.sublayers ?? [] { layer.removeFromSuperlayer() }
     }
 }
 
@@ -125,8 +129,8 @@ extension LoomView {
         mountedLayers = shown
         if elements.isEmpty {
             for mounted in previous { mounted.unmount() }
-        } else if !displaced.isEmpty {
-            for mounted in previous where displaced[ObjectIdentifier(mounted.element)] === mounted { mounted.unmount() }
+        } else {
+            for mounted in previous where !mounted.isCurrent || displaced[ObjectIdentifier(mounted.element)] === mounted { mounted.unmount() }
         }
     }
 
@@ -170,7 +174,7 @@ extension LoomView {
         guard playsHostedLayers, playbackActive else { return false }
         if documentLayer != nil { return true }
         guard window?.isVisible == true, !viewport.isEmpty, mounted.view.superview === self,
-              !mounted.view.isHidden, !mounted.view.hosted.isHidden else { return false }
+              !mounted.view.isHidden, !mounted.view.hosted.isHidden, mounted.layer?.isHidden == false else { return false }
         let element = mounted.element
         if let id = mounted.hosted.playbackVisibleAncestorID {
             var anchor = element.parent
@@ -201,15 +205,17 @@ extension LoomView {
     }
 
     private func place(_ mounted: LoomMountedLayer) {
-        let element = mounted.element, frame = rect(of: element), layer = mounted.view.hosted
+        guard let layer = mounted.layer else { return }
+        let element = mounted.element, frame = rect(of: element)
         move(mounted, to: frame)
         followOpacity(mounted.view, of: element)
         let motion = mounted.motion
+        mounted.view.hosted.frame = CGRect(origin: .zero, size: frame.size)
         if motion == nil { layer.frame = CGRect(origin: .zero, size: frame.size) }
         if let motion, mounted.size != frame.size { motion.resize(to: frame.size, curve: nil) }
         mounted.size = frame.size
         let scale = themeScale
-        layer.contentsScale = scale
+        (mounted.view.hosted.contentsScale, layer.contentsScale) = (scale, scale)
         mounted.hosted.update(element, size: frame.size, scale: scale, space: LoomRasterSpace.sRGB, theme: theme)
     }
 }

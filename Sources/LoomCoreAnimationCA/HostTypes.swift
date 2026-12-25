@@ -431,6 +431,7 @@ package extension NSView {
 
 public extension LoomHostLayer {
     var appKitLayer: CALayer? { self as? CALayer }
+    var owningHost: LoomHost? { appKitLayer.flatMap { sequence(first: $0, next: \.superlayer).lazy.compactMap { $0.delegate as? NSView }.first } }
 }
 
 public extension Element {

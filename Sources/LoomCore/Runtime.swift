@@ -1588,12 +1588,12 @@ public final class LoomRuntime {
             guard let query = LoomStandardLibrary.environmentQueries[name] else { continue }
             bindings.pure[index] = { [weak self] args in query(args, self?.environment) }
         }
-        if let spanTextLayout {
-            for (index, name) in document.functions.enumerated() where name == "text.measure" || name == "text.size" || name == "text.drawingSize" {
-                guard let fallback = bindings.pure[index] else { continue }
-                bindings.pure[index] = { args in
-                    LoomTextMeasure.hostMeasurement(name, args, layout: spanTextLayout) ?? fallback(args)
-                }
+        for (index, name) in document.functions.enumerated() where name == "text.measure" || name == "text.size" || name == "text.drawingSize" {
+            let asksEnvironment = LoomStandardLibrary.environmentQueries[name] == nil
+            guard let fallback = bindings.pure[index], spanTextLayout != nil || asksEnvironment else { continue }
+            bindings.pure[index] = { [weak self, given = spanTextLayout] args in
+                let layout = given ?? (asksEnvironment ? self?.environment as? LoomSpanTextLayout : nil)
+                return layout.flatMap { LoomTextMeasure.hostMeasurement(name, args, layout: $0) } ?? fallback(args)
             }
         }
         #if DEBUG || LOOM_DIAGNOSTICS

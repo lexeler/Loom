@@ -138,6 +138,12 @@ public extension LoomHostView {
         get { masksToBounds }
         set { masksToBounds = newValue }
     }
+
+    enum LayerContentsRedrawPolicy { case duringViewResize }
+    var layerContentsRedrawPolicy: LayerContentsRedrawPolicy {
+        get { .duringViewResize }
+        set {}
+    }
 }
 
 public extension LoomView {

@@ -20,6 +20,8 @@ struct HostPicture {
     let id: UInt32
     var next: Double?
     var scale = 1.0
+
+    var size: CGSize { CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale) }
 }
 
 final class Images {

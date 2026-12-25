@@ -214,6 +214,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var sizedBy: Screen?
     private var isOpen = false
     var raised: [String: Screen] = [:]
+    var lifted: [String: Screen] = [:]
     var embedded: ((String) -> Screen?)? {
         didSet {
             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
@@ -593,6 +594,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 child.painter.paintRaised(in: rect, radii, on: canvas)
                 return true
             }
+            if let self, let child = self.lifted[name] {
+                child.painter.paintLifted(in: rect, radii, on: canvas)
+                return true
+            }
             guard let self, let rootScreen, let child = find(name) else { return false }
             self.prepare(child, for: element)
             self.nested[name] = child
@@ -773,6 +778,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         awaitsFrame = false
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+        lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.painter.finishRaised() }
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
@@ -1230,15 +1236,20 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }, under passed: [Screen] = []) -> Screen? {
         guard !nested.isEmpty, !files.isEmpty || painter.bar.target(at: p, in: self) == nil else { return nil }
-        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)] }
+        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)] ?? lifted[Painter.source($0.element)] }
     }
 
     private func takesAboveNatives(_ p: CGPoint) -> Bool {
         hit(p) { e in (Self.interactive(e) || Self.draggable(e)) && sequence(first: e, next: \.parent).contains { $0.style.aboveNatives } } != nil
     }
 
+    private func takesOverSunk(_ p: CGPoint) -> Bool {
+        hit(p) { e in (Self.interactive(e) || Self.draggable(e)) && !sequence(first: e, next: \.parent).contains { $0.style.belowNatives } } != nil
+    }
+
     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
         if e.kind == .media, let child = raised[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesAboveNatives(child.local(p)) }
+        if e.kind == .media, let child = lifted[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
         guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }) else { return false }
         return !child.passesThroughNonInteractive || child.painter.menu != nil || child.hit(child.local(p), Self.interactive) != nil || child.child(child.local(p)) != nil
     }

@@ -11,23 +11,14 @@ extension LoomImagePipeline {
 }
 
 extension LoomImageTransform {
-    public static func undoOrientation(rawValue: UInt32, of image: CGImage) -> CGImage? {
-        let t = inverseOrientationTransform(rawValue: rawValue, width: Double(image.width), height: Double(image.height))
-        let transform = CGAffineTransform(
-            a: CGFloat(t.a), b: CGFloat(t.b),
-            c: CGFloat(t.c), d: CGFloat(t.d),
-            tx: CGFloat(t.tx), ty: CGFloat(t.ty)
-        )
-        let source = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let bounds = source.applying(transform)
+    static func redrawn(_ image: CGImage, width: Int, height: Int, transform: CGAffineTransform) -> CGImage? {
         let space = LoomRasterSpace.canonical(image.colorSpace)
         let floating = image.colorSpace?.model == .rgb && image.bitmapInfo.contains(.floatComponents)
-        guard let context = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
+        guard let context = CGContext(data: nil, width: width, height: height,
                                       bitsPerComponent: floating ? image.bitsPerComponent : 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: floating ? image.bitmapInfo.rawValue : LoomBitmap.bgra) else { return nil }
-        context.translateBy(x: -bounds.minX, y: -bounds.minY)
         context.concatenate(transform)
-        context.draw(image, in: source)
+        context.draw(image, in: CGRect(origin: .zero, size: image.pixelSize))
         return context.makeImage()
     }
 

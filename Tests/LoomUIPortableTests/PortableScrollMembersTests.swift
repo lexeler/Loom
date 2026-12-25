@@ -170,6 +170,54 @@ final class PortableMenuPanelTests: XCTestCase {
         XCTAssertNil(panel(.veil).materialView)
     }
 
+    private func part(_ menu: LoomMenuPanel, _ index: Int) throws -> SimpleLayer { try XCTUnwrap(menu.paintedOverlays.dropFirst(index).first) }
+
+    private func pixel(_ layer: SimpleLayer, _ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
+        let image = try XCTUnwrap(layer.picture), scale = layer.contentsScale
+        let at = Int((y - layer.frame.minY) * scale) * image.bytesPerRow + Int((x - layer.frame.minX) * scale) * 4
+        return try Array(bytes(image)[at ..< at + 4])
+    }
+
+    func testAPanelHasTheShadowAndTheRimOfTheMac() throws {
+        let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let menu = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: .white, cornerRadius: 12)
+        XCTAssertEqual(menu.paintedOverlays.count, 3)
+        XCTAssertFalse(menu.masksToBounds)
+        XCTAssertEqual([content.cornerRadius, content.masksToBounds ? 1 : 0], [12, 1])
+        let shadow = try part(menu, 0), rim = try part(menu, 1), hairline = try part(menu, 2)
+        XCTAssertGreaterThan(try pixel(shadow, 100, 102)[3], 10)
+        XCTAssertEqual(try pixel(shadow, 100, 50), [0, 0, 0, 0], "the shadow leaves out the panel")
+        XCTAssertEqual([rim.frame, hairline.frame], [menu.bounds, menu.bounds.insetBy(dx: -0.5, dy: -0.5)])
+        XCTAssertEqual([rim.borderWidth, hairline.borderWidth], [1, 0.5])
+        XCTAssertEqual([rim.cornerRadius, hairline.cornerRadius], [12, 12.5])
+        XCTAssertEqual([rim.borderColor, hairline.borderColor], [LoomColor(red: 1, green: 1, blue: 1, alpha: 0.5), LoomColor(red: 0, green: 0, blue: 0, alpha: 0.2)])
+        XCTAssertTrue([rim, hairline].allSatisfy { $0.paintedBorder != nil })
+        menu.bodyRect = CGRect(x: 40, y: 0, width: 160, height: 100)
+        menu.backdropRect = CGRect(x: 60, y: 10, width: 100, height: 40)
+        XCTAssertEqual(shadow.frame, CGRect(x: 20, y: -30, width: 180, height: 120))
+        XCTAssertEqual(rim.frame, CGRect(x: 60, y: 10, width: 100, height: 40))
+    }
+
+    func testAPanelTakesItsLookFromItsOptions() throws {
+        func menu(_ backdrop: LoomMenuPanel.Backdrop, dark: Bool = true, rim: Bool = true, shadow: LoomMenuPanel.Shadow? = nil) -> LoomMenuPanel {
+            LoomMenuPanel(content: LoomHostView(frame: CGRect(x: 0, y: 0, width: 60, height: 60)), backdrop: backdrop, dark: dark, fill: .white, glassTint: .white, scale: 2, cornerRadius: 8,
+                          rim: rim, shadow: shadow, glassHostsContent: false, rasterizesVeil: false)
+        }
+        XCTAssertEqual(menu(.glass).backdrop, .blur, "without system glass the panel blurs, as on the Mac")
+        XCTAssertTrue(menu(.veil, rim: false).paintedOverlays.isEmpty)
+        XCTAssertEqual(menu(.veil).paintedOverlays.compactMap { $0.borderColor?.alpha }, [0.1, 0.85])
+        let soft = try part(menu(.veil, rim: false, shadow: .menu), 0), glass = try part(menu(.veil, rim: false, shadow: .glassMenu), 0)
+        XCTAssertGreaterThan(try pixel(glass, 30, 63)[3], try pixel(soft, 30, 63)[3])
+    }
+
+    func testAMenuSurfaceHandsItsStyleToThePanel() {
+        func edges(dark: Bool, rim: Bool) -> [CGFloat] {
+            let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
+            return LoomMenuSurface(content: content, style: (.veil, dark, .white, 8, rim), size: content.frame.size, scale: 2).panel.paintedOverlays.dropFirst().compactMap { $0.borderColor?.alpha }
+        }
+        XCTAssertEqual([edges(dark: false, rim: true), edges(dark: true, rim: true), edges(dark: true, rim: false)], [[0.5, 0.2], [0.1, 0.85], []])
+    }
+
     func testHitsStopAtTheRevealedPart() {
         let menu = panel()
         menu.bodyRect = CGRect(x: 10, y: 10, width: 180, height: 80)
@@ -185,12 +233,15 @@ final class PortableMenuPanelTests: XCTestCase {
 
     private func alpha(_ shadow: LoomMenuShadowLayer, _ x: CGFloat, _ y: CGFloat) throws -> Int {
         let image = try XCTUnwrap(shadow.picture), scale = shadow.contentsScale
+        return try Int(bytes(image)[Int(y * scale) * image.bytesPerRow + Int(x * scale) * 4 + 3])
+    }
+
+    private func bytes(_ image: LoomPixelImage) throws -> [UInt8] {
         #if canImport(CoreGraphics)
-        let bytes = try XCTUnwrap(image.dataProvider?.data) as Data, row = image.bytesPerRow
+        return try [UInt8](XCTUnwrap(image.dataProvider?.data) as Data)
         #else
-        let bytes = image.pixels, row = image.bytesPerRow
+        return image.pixels
         #endif
-        return Int(bytes[Int(y * scale) * row + Int(x * scale) * 4 + 3])
     }
 
     func testTheShadowIsDrawnOnlyOutsideTheShape() throws {
@@ -206,6 +257,23 @@ final class PortableMenuPanelTests: XCTestCase {
         let dropped = LoomMenuShadowLayer(radius: 4, opacity: 0.5, drop: 3)
         dropped.update(roundedRect: CGRect(x: 0, y: 0, width: 100, height: 60), cornerRadius: 12)
         XCTAssertGreaterThan(try alpha(dropped, inset + 50, inset + 62), try alpha(dropped, inset + 50, inset - 2))
+    }
+
+    func testTheNextPanelOfTheSameLookTakesTheLastShadow() throws {
+        func picture(_ width: CGFloat = 80, _ height: CGFloat = 50, at x: CGFloat = 0, corner: CGFloat = 12, radius: CGFloat = 4, opacity: Float = 0.5, drop: CGFloat = 0) throws -> LoomPixelImage {
+            let shadow = LoomMenuShadowLayer(radius: radius, opacity: opacity, drop: drop)
+            shadow.update(roundedRect: CGRect(x: x, y: 0, width: width, height: height), cornerRadius: corner)
+            return try XCTUnwrap(shadow.picture)
+        }
+        let first = try picture()
+        XCTAssertTrue(try picture(at: 30) === first)
+        for other in [try picture(81), try picture(80, 51), try picture(corner: 9), try picture(radius: 5), try picture(opacity: 0.4), try picture(drop: 2)] {
+            XCTAssertFalse(other === first)
+            XCTAssertNotEqual(try bytes(other), try bytes(first))
+        }
+        let again = try picture()
+        XCTAssertFalse(again === first, "only the last picture is kept")
+        XCTAssertEqual(try bytes(again), try bytes(first))
     }
 }
 #endif

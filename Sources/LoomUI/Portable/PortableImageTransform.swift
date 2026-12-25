@@ -27,6 +27,13 @@ public extension LoomImageTransform {
         }.image
     }
 
+    internal static func redrawn(_ image: LoomPixelImage, width: Int, height: Int, transform: CGAffineTransform) -> LoomPixelImage? {
+        var drawing = LoomPictureDrawing(size: CGSize(width: CGFloat(width), height: CGFloat(height)))
+        drawing.transform = transform
+        drawing.draw(image, in: CGRect(origin: .zero, size: image.pixelSize), quality: .none, blend: .copy)
+        return drawing.image()
+    }
+
     private static func mask(_ corner: LoomImageCorner, radius: Int) -> LoomImageCornerMask? {
         masks.mask(corner, radius: radius) { disc in
             var drawing = LoomPictureDrawing(size: CGSize(width: CGFloat(radius), height: CGFloat(radius)))

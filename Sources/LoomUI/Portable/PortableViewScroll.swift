@@ -72,8 +72,12 @@ public extension LoomView {
 
     func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
         updateIfPending()
-        release(element)
         let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: element.maxScrollOffset), from = element.scrollOffset.y
+        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(animated: animated, overscrollY: element.overscrollY, currentOffset: from, target: target, maxOffset: element.maxScrollOffset) {
+            completion?(true)
+            return
+        }
+        release(element)
         let active = scrolling.index(of: element)
         if animated, duration > 0, let index = active, scrolling.moves[index].shown == from, scrolling.moves[index].to == target {
             if let completion { scrolling.moves[index].completions.append(completion) }

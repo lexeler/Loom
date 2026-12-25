@@ -4,6 +4,8 @@ public struct LoomPlatformContext {
 
     public init() {}
 
-    static func textSystem(theme: LoomTheme) -> LoomContextTextSystem? { nil }
+    static func textSystem(theme: LoomTheme) -> LoomContextTextSystem? { TextSystem(theme: theme, hostTextRegistry: nil) }
 }
+
+extension TextSystem: LoomContextTextSystem {}
 #endif

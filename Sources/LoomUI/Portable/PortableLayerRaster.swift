@@ -12,6 +12,7 @@ struct LoomLayerCanvas {
     let width: Int
     let height: Int
     private(set) var pixels: [SIMD4<UInt8>]
+    var isForCapture = false
 
     private static let largestSide: CGFloat = 8192
     private static let largestArea = 16 << 20
@@ -177,11 +178,13 @@ enum LoomLayerRaster {
         return near && fits ? whole : whole.intersection(visible)
     }
 
-    static func flattened(_ layer: SimpleLayer, area: CGRect, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
+    static func flattened(_ layer: SimpleLayer, area: CGRect, scale: CGFloat, forCapture: Bool = false) -> (image: LoomPixelImage, frame: CGRect)? {
         guard !area.isNull, let used = LoomLayerCanvas.scale(scale, fitting: area.size) else { return nil }
         let device = LoomTransform(scaleX: used, y: used)
         guard var canvas = LoomLayerCanvas(covering: box(area, device)) else { return nil }
+        canvas.isForCapture = forCapture
         render(layer, into: &canvas, placement(layer).concatenating(device), opacity: 1, depth: 0)
+        if forCapture, canvas.isClear { return nil }
         return picture(canvas, scale: used)
     }
 
@@ -221,8 +224,8 @@ enum LoomLayerRaster {
 
     private static func render(_ layer: SimpleLayer, into canvas: inout LoomLayerCanvas, _ transform: LoomTransform, opacity: Float, depth: Int) {
         let alpha = opacity * Float(max(0, min(1, layer.shownOpacity)))
-        guard depth < deepest, !layer.isHidden, alpha > 0 else { return }
-        let fade = layer.runs?.pose.transition
+        guard depth < deepest, !layer.isHidden, alpha > 0, !canvas.isForCapture || !layer.isHeldFromCapture else { return }
+        let fade = canvas.isForCapture ? nil : layer.runs?.pose.transition
         let fadesAsOne = alpha < 1 && layer.sublayers?.isEmpty == false
         guard layer.mask != nil || fade != nil || fadesAsOne else {
             if alpha == 1 { return content(layer, into: &canvas, transform, depth: depth) }
@@ -258,7 +261,8 @@ enum LoomLayerRaster {
         } else if let shape = layer as? LoomShapeLayer {
             if let look = shape.look { draw(look, into: &canvas, transform) }
         } else if let host = (layer as? LoomLayerHostRootLayer)?.host {
-            if let image = host.view.snapshotImage(scale: max(1, pixelsPerUnit(transform))) {
+            let scale = max(1, pixelsPerUnit(transform))
+            if let image = canvas.isForCapture ? host.view.capture(scale: scale) : host.view.snapshotImage(scale: scale) {
                 draw(image, in: CGRect(origin: .zero, size: host.view.frame.size), into: &canvas, transform, nearest: false, tint: nil, clip: nil)
             }
         } else if let picture = layer.picture, let frame = layer.pictureFrame {

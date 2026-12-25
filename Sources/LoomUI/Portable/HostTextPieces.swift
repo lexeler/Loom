@@ -13,7 +13,7 @@ extension LoomFontWeight {
 public extension FontSpec {
     init(_ font: LoomFont) {
         self.init(size: font.pointSize, weight: font.face.weight.name, monospaced: font.face.isMonospaced ? true : nil, digits: font.face.hasFixedDigits ? true : nil,
-                  design: UInt8(Self.designNames.firstIndex(of: font.face.design) ?? 0), features: font.face.features.isEmpty ? nil : font.face.features)
+                  design: Self.designCode(.string(font.face.design)), features: font.face.features.isEmpty ? nil : font.face.features)
     }
 }
 

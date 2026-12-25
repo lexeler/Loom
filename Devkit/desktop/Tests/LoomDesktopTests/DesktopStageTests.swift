@@ -1131,6 +1131,48 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(try colors(), [blue, blue, blue, blue, blue])
     }
 
+    func testADocumentIsDrawnOverAViewSunkUnderItAndItsLoweredPartsStayBelow() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack { Rect().fill("#ffff00").frame(width: 80, height: 80) }.belowNatives()
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#ff0000").frame(width: 80, height: 20).onTap { emit("header") }
+                Media("sunk").frame(width: 60, height: 80)
+                Media("field").frame(width: 80, height: 20).margin(top: 60)
+                Rect().fill("#00ffff").frame(width: 20, height: 10).margin(top: 70).aboveNatives()
+            }.frame(width: 80, height: 80).clip()
+        }.fillWidth().fillHeight()
+        """
+        func page(_ ink: String, _ name: String) throws -> LoomView {
+            LoomView(document: try LoomCompiler.compile("Rect().fill(\"\(ink)\").fillWidth().fillHeight().onTap { emit(\"\(name)\") }"), context: context(.standard), trust: .app)
+        }
+        let sunk = try page("#0000ff", "history"), field = try page("#00ff00", "field")
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        var heard: [String] = []
+        for each in [sunk, field, view] { each.onEmit = { name, _ in heard.append(name) } }
+        view.media = { slot, _ in LoomViewSlot(slot.style.image == "sunk" ? sunk : field) }
+        try show(view)
+        func colors() throws -> [[UInt8]] {
+            draw()
+            let screen = stage.screen, root = try XCTUnwrap(screen.runtime.root)
+            let image = try XCTUnwrap(screen.picture(of: root, scale: 1))
+            return [(10, 10), (10, 40), (70, 40), (70, 65), (10, 75)].map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(3)) }
+        }
+        let red: [UInt8] = [0, 0, 255], blue: [UInt8] = [255, 0, 0], yellow: [UInt8] = [0, 255, 255], green: [UInt8] = [0, 255, 0], cyan: [UInt8] = [255, 255, 0]
+        XCTAssertEqual(try colors(), [blue, blue, yellow, green, cyan])
+        sunk.layer?.zPosition = -1
+        for _ in 0 ..< 2 { XCTAssertEqual(try colors(), [red, blue, yellow, green, cyan]) }
+        for y in [Float(10), 40, 65] {
+            mouse(0, 40, y, 0, 0, 0)
+            mouse(1, 40, y, 0, 1, 0)
+            mouse(2, 40, y, 0, 1, 0)
+        }
+        XCTAssertEqual(heard, ["header", "history", "field"])
+    }
+
     func testAViewRoundsOnlyTheCornersItsMaskNames() throws {
         let drew = Desktop.drawsFrames
         defer { Desktop.drawsFrames = drew }
@@ -1235,6 +1277,292 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(piece["y"], .double(60))
         XCTAssertEqual(piece["width"], .double(20))
         XCTAssertEqual(try XCTUnwrap(piece["turn"]?.asDouble), 90, accuracy: 0.001)
+    }
+
+    private func picture(_ level: UInt8) -> LoomPixelImage? { LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0..<4).flatMap { _ in [0, 0, level, 255] }) }
+
+    func testThePictureOfAViewIsDrawnUnderItsSubviews() throws {
+        let page = LoomHostView(frame: CGRect(x: 20, y: 30, width: 40, height: 20)), below = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), image = picture(200)
+        below.backgroundColor = .white
+        page.addSubview(below)
+        try show(page)
+        XCTAssertTrue(shown("picture").isEmpty)
+        page.layer?.contents = image
+        draw()
+        let drawn = try XCTUnwrap(shown("picture").first), views = shown("id")
+        XCTAssertEqual([drawn["x"], drawn["y"], drawn["pictureWidth"], drawn["pictureHeight"]], [.double(20), .double(30), .double(40), .double(20)])
+        XCTAssertEqual(views.last?["fill"], .string("#ffffffff"))
+        XCTAssertEqual(shown("picture").count, 1)
+    }
+
+    func testANewPictureFadesInOverTheOneBefore() throws {
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), images = [picture(200), picture(100), picture(50)]
+        page.layer?.contents = images[0]
+        try show(page)
+        XCTAssertTrue(shown("leaving").isEmpty)
+        page.layer?.contents = images[1]
+        page.layer?.animateContents()
+        draw(after: 0.1)
+        let fading = try XCTUnwrap(shown("leaving").first)
+        XCTAssertNotEqual(fading["leaving"], fading["picture"])
+        XCTAssertEqual(try XCTUnwrap(fading["arrival"]?.asDouble), 0.5, accuracy: 0.1)
+        draw(after: 0.2)
+        XCTAssertTrue(shown("leaving").isEmpty)
+        XCTAssertEqual(shown("picture").first?["arrival"], .double(1))
+        page.layer?.animateContents()
+        draw(after: 0.1)
+        XCTAssertTrue(shown("leaving").isEmpty)
+        page.layer?.contents = images[2]
+        draw(after: 0.05)
+        XCTAssertTrue(shown("leaving").isEmpty)
+    }
+
+    func testAPictureThatArrivesDuringAFadeStartsItAgain() throws {
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), images = [picture(200), picture(100), picture(50)]
+        func arrival() throws -> Double { try XCTUnwrap(shown("leaving").first?["arrival"]?.asDouble) }
+        page.layer?.contents = images[0]
+        try show(page)
+        page.layer?.contents = images[1]
+        page.layer?.animateContents()
+        draw(after: 0.15)
+        XCTAssertEqual(try arrival(), 0.75, accuracy: 0.1)
+        page.layer?.contents = images[2]
+        page.layer?.animateContents()
+        draw(after: 0.05)
+        XCTAssertEqual(try arrival(), 0.25, accuracy: 0.1)
+        draw(after: 0.1)
+        XCTAssertEqual(try arrival(), 0.75, accuracy: 0.1)
+        draw(after: 0.1)
+        XCTAssertTrue(shown("leaving").isEmpty)
+        XCTAssertEqual(shown("picture").first?["arrival"], .double(1))
+    }
+
+    func testATurnedViewIsDrawnTurnedWithEverythingInIt() throws {
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 45)), video = LoomHostView(frame: CGRect(x: 10, y: 20, width: 40, height: 20)), corner = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 4))
+        (video.backgroundColor, corner.backgroundColor) = (.black, .white)
+        video.addSubview(corner)
+        page.addSubview(video)
+        video.frameCenterRotation = 90
+        try show(page)
+        let pieces = shown("fill")
+        XCTAssertEqual(pieces.count, 2)
+        let whole = try XCTUnwrap(pieces.first), part = try XCTUnwrap(pieces.last)
+        XCTAssertEqual([whole["turn"], part["turn"]], [.double(90), .double(90)])
+        XCTAssertEqual([whole["x"], whole["y"], whole["clipWidth"], whole["clipHeight"]], [.double(12.5), .double(17.5), .double(35), .double(20)])
+        XCTAssertEqual([part["x"], part["y"], part["clipWidth"], part["clipHeight"]], [.double(33), .double(13), .double(10), .double(4)])
+        video.frameCenterRotation = 0
+        draw()
+        XCTAssertEqual(shown("fill").map { $0["turn"] }, [.double(0), .double(0)])
+    }
+
+    private static var paint: () -> Void = {}
+
+    private func colors(_ points: [(Int, Int)], _ steps: [(LoomHostView) -> Void]) throws -> [[Int]] {
+        size = CGSize(width: 100, height: 100)
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100)), video = LoomHostView(frame: CGRect(x: 20, y: 30, width: 60, height: 40))
+        page.backgroundColor = .white
+        page.addSubview(video)
+        try show(page)
+        var left = steps[...]
+        Self.paint = {
+            while let step = left.popFirst() {
+                step(video)
+                self.draw()
+            }
+            self.draw()
+        }
+        defer { Self.paint = {} }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(loom_host_capture(file.path, 100, 100, 1, { _, _, _, _ in DesktopStageTests.paint() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+        let picture = try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        return points.map { let color = picture.rgb($0, $1); return [color.r, color.g, color.b] }
+    }
+
+    private func halves(_ left: [UInt8], _ right: [UInt8]) -> LoomPixelImage? { LoomPixelImage(width: 2, height: 1, bytesPerRow: 8, pixels: left + right) }
+
+    func testATurnedPictureAndAFadeReachTheScreen() throws {
+        let red: [UInt8] = [0, 0, 255, 255], green: [UInt8] = [0, 255, 0, 255]
+        func turned(_ degrees: CGFloat) -> (LoomHostView) -> Void {
+            {
+                $0.layer?.contents = self.halves(red, green)
+                $0.frameCenterRotation = degrees
+            }
+        }
+        func fade(_ seconds: Double) -> (LoomHostView) -> Void {
+            {
+                $0.layer?.contents = self.halves(green, green)
+                $0.layer?.animateContents()
+                self.draw()
+                Desktop.ahead += seconds
+            }
+        }
+        XCTAssertEqual(try colors([(23, 50), (77, 50), (50, 23)], [turned(0)]), [[255, 0, 0], [0, 255, 0], [255, 255, 255]])
+        XCTAssertEqual(try colors([(50, 23), (50, 77), (23, 50)], [turned(90)]), [[255, 0, 0], [0, 255, 0], [255, 255, 255]])
+        XCTAssertEqual(try colors([(50, 23), (50, 77)], [turned(-90)]), [[0, 255, 0], [255, 0, 0]])
+        let half = try XCTUnwrap(colors([(50, 23)], [turned(90), fade(0.1)]).first)
+        XCTAssertEqual(half[0], 128, accuracy: 40)
+        XCTAssertEqual(half[1], 128, accuracy: 40)
+        XCTAssertEqual(try colors([(50, 23)], [turned(90), fade(0.3)]), [[0, 255, 0]])
+        let changed = try XCTUnwrap(colors([(50, 23)], [turned(90), fade(0.1), { $0.layer?.contents = self.halves(green, green) }]).first)
+        XCTAssertEqual(changed[0], 128, accuracy: 40)
+    }
+
+    func testANamedCornerTurnsWithItsView() throws {
+        let corners = [(31, 21), (68, 21), (68, 78), (31, 78)], names: [CACornerMask] = [.layerMinXMaxYCorner, .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        for (index, name) in names.enumerated() {
+            let shown = try colors(corners + [(50, 50)], [{
+                $0.backgroundColor = .black
+                ($0.cornerRadius, $0.maskedCorners) = (16, name)
+                $0.frameCenterRotation = 90
+            }])
+            XCTAssertEqual(shown.map { $0 == [255, 255, 255] }, (0 ... corners.count).map { $0 == index })
+        }
+    }
+
+    func testAChildTakesTheNamedCornersOfTheViewItFills() throws {
+        let shown = try colors([(31, 21), (68, 21), (68, 78), (31, 78)], [{
+            let child = LoomHostView(frame: $0.bounds)
+            child.backgroundColor = .black
+            $0.addSubview(child)
+            ($0.cornerRadius, $0.maskedCorners) = (16, .layerMinXMinYCorner)
+            $0.frameCenterRotation = 90
+        }])
+        XCTAssertEqual(shown.map { $0 == [255, 255, 255] }, [false, true, false, false])
+    }
+
+    func testATurnedChildLeavesTheNamedCornersOfItsParentWhereTheyAre() throws {
+        for degrees in [CGFloat(90), 180, -90] {
+            let shown = try colors([(31, 31), (68, 31), (68, 68), (31, 68)], [{
+                $0.frame = CGRect(x: 30, y: 30, width: 40, height: 40)
+                let child = LoomHostView(frame: $0.bounds)
+                child.backgroundColor = .black
+                child.frameCenterRotation = degrees
+                $0.addSubview(child)
+                ($0.cornerRadius, $0.maskedCorners) = (16, .layerMinXMinYCorner)
+            }])
+            XCTAssertEqual(shown.map { $0 == [255, 255, 255] }, [true, false, false, false])
+        }
+    }
+
+    func testATurnedViewIsCutToItsListOnTheScreen() throws {
+        let shown = try colors([(50, 25), (50, 38), (50, 42), (50, 75)], [{
+            $0.backgroundColor = .black
+            $0.frameCenterRotation = 90
+            $0.viewport = CGRect(x: 0, y: 0, width: 100, height: 40)
+        }])
+        XCTAssertEqual(shown, [[0, 0, 0], [0, 0, 0], [255, 255, 255], [255, 255, 255]])
+    }
+
+    func testAFadeThatStartsAgainLeavesFromTheNewestPicture() throws {
+        func fade(to color: [UInt8], _ seconds: Double) -> (LoomHostView) -> Void {
+            {
+                $0.layer?.contents = self.halves(color, color)
+                $0.layer?.animateContents()
+                self.draw()
+                Desktop.ahead += seconds
+            }
+        }
+        let color = try XCTUnwrap(colors([(50, 50)], [{ $0.layer?.contents = self.halves([0, 0, 255, 255], [0, 0, 255, 255]) }, fade(to: [0, 255, 0, 255], 0.15), fade(to: [255, 0, 0, 255], 0.1)]).first)
+        XCTAssertEqual(color[0], 0)
+        XCTAssertEqual(color[1], 128, accuracy: 40)
+        XCTAssertEqual(color[2], 128, accuracy: 40)
+    }
+
+    func testThePictureBeforeKeepsItsTintWhileItLeaves() throws {
+        let white: [UInt8] = [255, 255, 255, 255]
+        let color = try XCTUnwrap(colors([(50, 50)], [
+            {
+                $0.layer?.contents = self.halves(white, white)
+                $0.layer?.contentsTint = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+            },
+            {
+                $0.layer?.contents = self.halves(white, white)
+                $0.layer?.animateContents()
+                self.draw()
+                Desktop.ahead += 0.05
+            },
+        ]).first)
+        XCTAssertEqual(color, [255, 0, 0])
+    }
+
+    func testALayerFadesAndARaisedDocumentKeepsItsPicture() throws {
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), images = [picture(200), picture(100)]
+        layer.contents = images[0]
+        try show(LoomLayerView(layer))
+        layer.contents = images[1]
+        layer.animateContents()
+        draw(after: 0.1)
+        XCTAssertEqual(try XCTUnwrap(shown("leaving").first?["arrival"]?.asDouble), 0.5, accuracy: 0.1)
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        view.contentLayer.zPosition = 1
+        view.layer?.contents = images[0]
+        try show(view)
+        XCTAssertEqual(shown("id").filter { $0["hosts"] == .bool(true) || $0["picture"] != .string("") }.map { $0["hosts"] == .bool(true) }, [false, true])
+    }
+
+    func testTurnsOfNestedViewsAddUpOnTheScreen() throws {
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100)), video = LoomHostView(frame: CGRect(x: 10, y: 20, width: 40, height: 20)), corner = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 4))
+        (video.backgroundColor, corner.backgroundColor) = (.black, .white)
+        video.addSubview(corner)
+        page.addSubview(video)
+        (video.frameCenterRotation, corner.frameCenterRotation) = (90, 30)
+        try show(page)
+        XCTAssertEqual(shown("fill").map { $0["turn"] }, [.double(90), .double(120)])
+    }
+
+    func testAPictureAndATurnFollowTheScaleAndTheMirrorAroundThem() throws {
+        let video = LoomHostView(frame: CGRect(x: 10, y: 20, width: 40, height: 20)), layer = LoomDocumentLayer()
+        let host = LoomLayerHost(document: try LoomCompiler.compile("Rect()"), size: CGSize(width: 60, height: 60), trust: .app)
+        let image = picture(200)
+        video.layer?.contents = image
+        video.frameCenterRotation = 90
+        host.view.addSubview(video)
+        layer.anchorPoint = .zero
+        layer.frame = CGRect(x: 0, y: 0, width: 60, height: 60)
+        layer.host = host
+        layer.setAffineTransform(LoomTransform(a: 2, b: 0, c: 0, d: 2, tx: 0, ty: 0))
+        let page = LoomLayerView(layer)
+        page.masksToBounds = false
+        try show(page)
+        let scaled = try XCTUnwrap(shown("picture").first)
+        XCTAssertEqual([scaled["pictureWidth"], scaled["pictureHeight"], scaled["x"], scaled["y"], scaled["turn"]], [.double(80), .double(40), .double(20), .double(40), .double(90)])
+        let slot = LoomHostView(frame: .zero), turned = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 10))
+        turned.backgroundColor = .black
+        turned.frameCenterRotation = 30
+        slot.addSubview(turned)
+        let view = LoomView(document: try LoomCompiler.compile("Media(\"slot\").frame(width: 80, height: 80).scaleX(-1)"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80),
+                            media: { _, _ in LoomNativeContainer.wrapping(LoomViewSlot(slot)) }, trust: .app)
+        try show(view)
+        let mirrored = try XCTUnwrap(shown("fill").first { $0["width"] == .double(20) })
+        XCTAssertEqual([mirrored["turn"], mirrored["mirrorX"], mirrored["x"]], [.double(-30), .double(-1), .double(60)])
+    }
+
+    func testAProtectedVideoOfADocumentIsNotInItsSnapshot() throws {
+        for (protection, isProtected) in [("", false), (".preventsCapture()", true)] {
+            let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 60)), slot = LoomHostView(frame: .zero), video = LoomEffects.videoLayer()
+            page.backgroundColor = .white
+            slot.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+            video.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0..<4).flatMap { _ in [0, 255, 0, 255] as [UInt8] })
+            let source = "HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 20, height: 60) Media(\"view\").frame(width: 30, height: 60)\(protection) Media(\"layer\").frame(width: 30, height: 60)\(protection) }"
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: page.bounds, media: { element, _ in element.style.image == "view" ? LoomViewSlot(slot) : nil },
+                                layers: { $0.style.image == "layer" ? Video(video) : nil }, trust: .app, rendersInitially: false)
+            view.hostedLayerFilter = { $0.style.image == "layer" }
+            view.backgroundToken = "clear"
+            page.addSubview(view)
+            try show(page)
+            let anchor = try XCTUnwrap(InteractionContentAnchor(region: { .init(view: page, rect: page.bounds) }).resolve()), image = try XCTUnwrap(anchor.transitionImage()?.cgImage)
+            let shown = [10, 35, 65].map { x in Array(image.pixels[30 * image.bytesPerRow + x * 4 ..< 30 * image.bytesPerRow + x * 4 + 4]) }
+            let white: [UInt8] = [255, 255, 255, 255]
+            XCTAssertEqual(shown, isProtected ? [white, white, white] : [[0, 0, 255, 255], [255, 0, 0, 255], [0, 255, 0, 255]])
+        }
+    }
+
+    private final class Video: LoomHostedLayer {
+        let mountLayer: LoomHostLayer
+        init(_ layer: SimpleLayer) { mountLayer = layer }
+        func mount(in host: LoomHost?) {}
+        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
     }
 
     func testAnOverlayCountsTheDrawnFramesOfItsShader() throws {
@@ -2724,6 +3052,17 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(images.takesInk("both"))
         XCTAssertTrue(images.takesInk("packed"))
         XCTAssertEqual(images.size("packed"), CGSize(width: 24, height: 24))
+    }
+
+    func testAPictureOfAnIconFitsItsViewBox() throws {
+        func pixels(_ attributes: String, _ side: Int) throws -> [UInt8]? {
+            let vector = try LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" \(attributes)><path d=\"M\(side) 0h\(side)v\(side)h-\(side)z\"/></svg>").vector
+            return vector.pixels(width: 8, height: 4, current: Ink(0, 0, 0))
+        }
+        let plain = try XCTUnwrap(try pixels("width=\"4\" height=\"2\" viewBox=\"0 0 4 2\"", 2))
+        XCTAssertEqual(plain.filter { $0 == 255 }.count, 16)
+        XCTAssertEqual(try pixels("width=\"4\" height=\"2\" viewBox=\"0 0 40 20\"", 20), plain)
+        XCTAssertEqual(try pixels("width=\"4\" height=\"2\" viewBox=\"0 0 2 1\"", 1), plain)
     }
 
     func testAnIconTheAppTintsItselfIsRasterizedForTheTheme() throws {

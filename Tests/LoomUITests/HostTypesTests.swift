@@ -1,4 +1,5 @@
 import AppKit
+import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomUI
@@ -38,6 +39,25 @@ final class HostTypesTests: XCTestCase {
         XCTAssertTrue(dot.attachedHost === host)
         hosted.hosted(in: nil)
         XCTAssertNil(dot.attachedHost)
+    }
+
+    func testAHostedLayerNamesItsHostAndTheLayerOfItsElement() throws {
+        let source = "HStack(spacing: 0) { Rect().frame(width: 10, height: 10) Media(\"a\").frame(width: 20, height: 10).id(\"a\") }"
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 30, height: 10), trust: .app)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let dot = HostedDot(), loose = CALayer()
+        view.hostedLayers = { _ in dot }
+        window.contentView?.addSubview(view)
+        view.updateNow()
+        var media: Element?
+        view.runtime.root.forEachDescendant { if $0.kind == .media { media = $0 } }
+        let slot = try XCTUnwrap(view.layer(of: try XCTUnwrap(media)))
+        XCTAssertTrue(dot.dot.superlayer === slot)
+        XCTAssertEqual(slot.convert(dot.dot.bounds, from: dot.dot).size, CGSize(width: 20, height: 10))
+        XCTAssertTrue(dot.dot.owningHost === view)
+        XCTAssertNil(loose.owningHost)
     }
 
     func testWindowTakesAPortableFocusTarget() {

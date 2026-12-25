@@ -127,6 +127,18 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(view.element(id: "after")?.frame.height, 20)
     }
 
+    func testAHostThatUpdatesTheDocumentInItsLayoutIsCalledOnce() {
+        var calls = 0
+        view.onHostLayout = { [weak self] in
+            calls += 1
+            if calls < 20 { self?.view.updateNow() }
+        }
+        view.updateNow()
+        XCTAssertEqual(calls, 1)
+        view.updateNow()
+        XCTAssertEqual(calls, 2)
+    }
+
     func testAMeasurementThatFeedsItselfStops() throws {
         let view = try shown("""
         state size = nil

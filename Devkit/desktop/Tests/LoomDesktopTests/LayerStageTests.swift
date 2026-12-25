@@ -117,6 +117,29 @@ final class LayerStageTests: XCTestCase {
         XCTAssertTrue(shown("picture").isEmpty)
     }
 
+    func testAMenuPanelIsDrawnWithItsShadowAndItsRim() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        func colors(rim: Bool, shadow: LoomMenuPanel.Shadow?) throws -> [[UInt8]] {
+            let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+            content.backgroundColor = red
+            let panel = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: .white, cornerRadius: 12, rim: rim, shadow: shadow)
+            panel.frame.origin = CGPoint(x: 60, y: 60)
+            try show(panel)
+            let image = try XCTUnwrap(stage.screen.picture(of: try XCTUnwrap(stage.screen.runtime.root), scale: 1))
+            return [(160, 110), (160, 60), (160, 164), (60, 60), (20, 20)].map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+        }
+        let clear: [UInt8] = [0, 0, 0, 0], fill: [UInt8] = [0, 0, 255, 255]
+        XCTAssertEqual(try colors(rim: false, shadow: nil), [fill, fill, clear, clear, clear])
+        let drawn = try colors(rim: true, shadow: .menu)
+        XCTAssertEqual([drawn[0], drawn[4]], [fill, clear])
+        XCTAssertGreaterThan(drawn[1][0], 90, "the rim lightens the edge")
+        XCTAssertGreaterThan(drawn[2][3], 10, "the shadow lies below the panel")
+        XCTAssertGreaterThan(drawn[3][3], 0, "the corner shows the shadow")
+        XCTAssertEqual(drawn[3][2], 0, "the corner doesn't show the content")
+    }
+
     func testAFlippedLayerPlacesItsSublayersFromTheBottom() throws {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 60, height: 60)), child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 60, height: 10))
         child.backgroundColor = red

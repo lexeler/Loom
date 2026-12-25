@@ -9,7 +9,8 @@ public final class LoomMenuShadowLayer: SimpleLayer {
     private let radius: CGFloat
     private let strength: Float
     private let drop: CGFloat
-    private var drawn: (size: CGSize, cornerRadius: CGFloat, scale: CGFloat)?
+    private static var last: (look: [CGFloat], picture: LoomPixelImage?)?
+    private var drawn: [CGFloat]?
 
     public init(radius: CGFloat, opacity: Float, drop: CGFloat = 0) {
         (self.radius, strength, self.drop) = (radius, opacity, drop)
@@ -19,10 +20,11 @@ public final class LoomMenuShadowLayer: SimpleLayer {
     public func update(roundedRect shape: CGRect, cornerRadius: CGFloat) {
         frame = shape.insetBy(dx: -Self.inset, dy: -Self.inset)
         contentsScale = Self.screenScale
-        let next = (shape.size, LoomMenuPanelLayout.corner(cornerRadius, in: shape), contentsScale)
-        if let drawn, drawn == next { return }
-        drawn = next
-        contents = picture(shape.size, cornerRadius: next.1, scale: contentsScale)
+        let corner = LoomMenuPanelLayout.corner(cornerRadius, in: shape), look = [shape.width, shape.height, corner, contentsScale, radius, CGFloat(strength), drop]
+        guard drawn != look else { return }
+        drawn = look
+        if Self.last?.look != look { Self.last = (look, picture(shape.size, cornerRadius: corner, scale: contentsScale)) }
+        contents = Self.last?.picture
     }
 
     private func picture(_ size: CGSize, cornerRadius: CGFloat, scale: CGFloat) -> LoomPixelImage? {

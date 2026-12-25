@@ -131,6 +131,15 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     public var preventsCapture = false { didSet { if preventsCapture != oldValue { LoomHostMotion.requestFrame() } } }
     open var shownColor: LoomColor { backgroundColor }
+    open var mouseDownCanMoveWindow: Bool { false }
+    public var frameCenterRotation: CGFloat = 0 {
+        didSet {
+            guard frameCenterRotation != oldValue else { return }
+            LoomHostMotion.requestFrame()
+            NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
+        }
+    }
+    public var centerTurn: LoomViewTurn? { frameCenterRotation == 0 ? nil : LoomViewTurn(frameCenterRotation) }
     public var childHosts: [LoomHost] { subviews }
     public var frameWindow: LoomHostWindow? { window }
     public weak var chosenResponder: LoomHostView?
@@ -261,7 +270,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     package final func hitTest(_ point: CGPoint, accepting: (LoomHostView, LoomHostView) -> Bool) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled, viewport?.contains(point) != false else { return nil }
-        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        let local = straightened(point)
         let inside = bounds.contains(local)
         guard inside || !masksToBounds else { return nil }
         for view in subviews.reversed() {
@@ -281,7 +290,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     private func accessibilityHit(_ point: CGPoint) -> Any? {
         guard let window else { return self }
         let local = convert(window.convertPoint(fromScreen: point), from: nil)
-        return subviews.reversed().lazy.filter { !$0.isHidden && !$0.isEventLess && $0.frame.contains(local) }.compactMap { $0.accessibilityHitTest(point) }.first ?? self
+        return subviews.reversed().lazy.filter { !$0.isHidden && !$0.isEventLess && $0.bounds.contains($0.straightened(local)) }.compactMap { $0.accessibilityHitTest(point) }.first ?? self
     }
 
     public func addSubview(_ view: LoomHostView) { addSubview(view, positioned: .above, relativeTo: nil) }
@@ -317,20 +326,45 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     public func convert(_ point: CGPoint, from view: LoomHostView?) -> CGPoint {
-        let origin = windowOrigin, other = view?.windowOrigin ?? .zero
-        return CGPoint(x: point.x + other.x - origin.x, y: point.y + other.y - origin.y)
+        let own = windowPlace, other = view?.windowPlace ?? (.zero, false)
+        guard !own.isTurned, !other.isTurned else { return fromWindow(view?.toWindow(point) ?? point) }
+        return CGPoint(x: point.x + other.origin.x - own.origin.x, y: point.y + other.origin.y - own.origin.y)
     }
 
     public func convert(_ point: CGPoint, to view: LoomHostView?) -> CGPoint {
-        let origin = windowOrigin, other = view?.windowOrigin ?? .zero
-        return CGPoint(x: point.x + origin.x - other.x, y: point.y + origin.y - other.y)
+        let own = windowPlace, other = view?.windowPlace ?? (.zero, false)
+        guard !own.isTurned, !other.isTurned else { return view?.fromWindow(toWindow(point)) ?? toWindow(point) }
+        return CGPoint(x: point.x + own.origin.x - other.origin.x, y: point.y + own.origin.y - other.origin.y)
     }
 
-    public func convert(_ rect: CGRect, from view: LoomHostView?) -> CGRect { CGRect(origin: convert(rect.origin, from: view), size: rect.size) }
-    public func convert(_ rect: CGRect, to view: LoomHostView?) -> CGRect { CGRect(origin: convert(rect.origin, to: view), size: rect.size) }
+    public func convert(_ rect: CGRect, from view: LoomHostView?) -> CGRect {
+        guard !windowPlace.isTurned, view?.windowPlace.isTurned != true else { return rect.box { convert($0, from: view) } }
+        return CGRect(origin: convert(rect.origin, from: view), size: rect.size)
+    }
 
-    private var windowOrigin: CGPoint {
-        sequence(first: self) { $0.superview }.reduce(.zero) { CGPoint(x: $0.x + $1.frame.minX, y: $0.y + $1.frame.minY) }
+    public func convert(_ rect: CGRect, to view: LoomHostView?) -> CGRect {
+        guard !windowPlace.isTurned, view?.windowPlace.isTurned != true else { return rect.box { convert($0, to: view) } }
+        return CGRect(origin: convert(rect.origin, to: view), size: rect.size)
+    }
+
+    private var windowPlace: (origin: CGPoint, isTurned: Bool) {
+        sequence(first: self) { $0.superview }.reduce((.zero, false)) { (CGPoint(x: $0.origin.x + $1.frame.minX, y: $0.origin.y + $1.frame.minY), $0.isTurned || $1.frameCenterRotation != 0) }
+    }
+
+    private func toWindow(_ point: CGPoint) -> CGPoint { sequence(first: self) { $0.superview }.reduce(point) { $1.placed($0) } }
+
+    private func fromWindow(_ point: CGPoint) -> CGPoint { sequence(first: self) { $0.superview }.reversed().reduce(point) { $1.straightened($0) } }
+
+    package func placed(_ point: CGPoint) -> CGPoint {
+        let straight = CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)
+        return centerTurn?.apply(straight, around: CGPoint(x: frame.midX, y: frame.midY)) ?? straight
+    }
+
+    package func placed(_ rect: CGRect) -> CGRect { centerTurn == nil ? rect.offsetBy(dx: frame.minX, dy: frame.minY) : rect.box(placed) }
+
+    package func straightened(_ point: CGPoint) -> CGPoint {
+        let straight = centerTurn?.undo(point, around: CGPoint(x: frame.midX, y: frame.midY)) ?? point
+        return CGPoint(x: straight.x - frame.minX, y: straight.y - frame.minY)
     }
 
     func move(to next: LoomViewWindow?) {

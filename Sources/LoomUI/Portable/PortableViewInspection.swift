@@ -32,7 +32,7 @@ public extension LoomHostView {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return .zero }
         var rect = bounds, view = self
         while let parent = view.superview {
-            rect = rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY)
+            rect = view.placed(rect)
             if let viewport = view.viewport { rect = rect.intersection(viewport) }
             if parent.masksToBounds { rect = rect.intersection(parent.bounds) }
             guard !rect.isNull else { return .zero }
@@ -163,7 +163,7 @@ public extension LoomView {
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
         if interactiveElement(at: point) != nil { return true }
-        guard let hit = hitTest(CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)) else { return false }
+        guard let hit = hitTest(placed(point)) else { return false }
         return hit !== self
     }
 

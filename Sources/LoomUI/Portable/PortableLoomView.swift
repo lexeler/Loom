@@ -363,7 +363,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var usesAppKitAccessibility = false
     public var companions: [ObjectIdentifier: AnyObject] = [:]
     public let contentLayer = LoomContentLayer()
-    private struct Released { weak var element: Element? }
+    private struct Released {
+        weak var element: Element?
+        weak var view: LoomHostView?
+    }
     private var released: [ObjectIdentifier: Released] = [:]
     public var hostAccessibilityIsElement: (() -> Bool)?
     public var hostAccessibilityParent: ((() -> Any?) -> Any?)?
@@ -660,7 +663,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         isUpdating = false
         renderPasses += 1
         LoomHostMotion.requestFrame()
-        onHostLayout?()
+        layOutHost()
         plugins.forEach { $0.didRender(self) }
         onUpdate?(metrics)
         if surface.session.listsChanged {
@@ -681,6 +684,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             guard runtime.publishGeometry(feedback: .heldUntilSettled) || surface.session.runAppearanceHandlers() else { return }
             layOut()
         }
+    }
+
+    private var laysOutHost = false
+
+    private func layOutHost() {
+        guard !laysOutHost else { return }
+        laysOutHost = true
+        onHostLayout?()
+        laysOutHost = false
     }
 
     public func updateNow(quietAppears: Bool) {
@@ -930,6 +942,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     func childDocumentControl(of element: Element) -> LoomChildDocumentControl? { slots?.control(of: element) as? LoomChildDocumentControl }
 
     public func nativeView(for element: Element) -> LoomHostView? { slots?.host(of: element)?.hostView }
+    func element(mounting view: LoomHostView) -> Element? {
+        slots?.element(of: view) ?? (view as? LoomLayerView)?.hosted.hostedMount?.element ?? released.values.first { $0.view === view }?.element
+    }
 
     public func hostsContent(of element: Element) -> Bool {
         nativeView(for: element) != nil || mountedLayers.contains { $0.element === element && $0.isCurrent }
@@ -939,7 +954,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func releaseNative(for element: Element) -> LoomHostView? {
         guard let host = slots?.release(element) else { return nil }
         released = released.filter { $0.value.element != nil }
-        released[ObjectIdentifier(element)] = Released(element: element)
+        released[ObjectIdentifier(element)] = Released(element: element, view: host.hostView)
         mounted.removeAll { $0 === element }
         host.hostView?.viewport = nil
         return host.hostView
@@ -1227,7 +1242,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func routedHit(_ point: CGPoint) -> LoomHostView? {
-        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        let local = straightened(point)
         return routeHit(at: local, overflowing: { nil }, native: {
             let hit = super.hitTest(point, accepting: acceptsNativeHit)
             return hit.map { liesUnderAnElement($0, at: local) ? self : $0 }
