@@ -160,7 +160,7 @@ final class GradientStopTests: XCTestCase {
         ]
         let shapes: [(style: String, accuracy: Double, at: (Double) -> (x: Double, y: Double))] = [
             (", angle: 0)", 3, { ($0 * 160, 60) }), (", angle: 0).cornerRadius(12)", 3, { ($0 * 160, 60) }),
-            (", type: \"radial\")", 10, { (80 + $0 * 80, 60) }), (", type: \"radial\", start: [0, 0], end: [1, 1]).cornerRadius(12)", 3, { ($0 * 160 * 0.8, $0 * 120 * 0.6) }),
+            (", type: \"radial\")", 4, { (80 + $0 * 80, 60) }), (", type: \"radial\", start: [0, 0], end: [1, 1]).cornerRadius(12)", 3, { ($0 * 160 * 0.8, $0 * 120 * 0.6) }),
         ]
         for fade in fades {
             for shape in shapes {

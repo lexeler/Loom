@@ -229,21 +229,13 @@ struct Canvas {
         }
         #if !os(Android)
         if let g, let center = g.conic {
-            guard let drawn = picture(rect, radii, g, center: center, radius: .zero) else { return }
+            guard let drawn = picture(rect, radii, g, center: center) else { return }
             if !drawn || border > 0 { fill(rect, radii, drawn ? nil : g.stops.last?.ink, border: border, borderInk: borderInk, dash: dash) }
-            return
-        }
-        if let g, let radial = g.radial, radial.radius.width > 0, radial.radius.height > 0, Self.leaves(rect, radii, radial, turned: !t.isStraight) {
-            let w = rect.width, h = rect.height
-            let center = CGPoint(x: (radial.center.x - rect.minX) / w, y: (radial.center.y - rect.minY) / h)
-            guard let drawn = picture(rect, radii, g, center: center, radius: CGSize(width: radial.radius.width / w, height: radial.radius.height / h)) else { return }
-            if !drawn { rings(rect, radii, g, radial) }
-            if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
             return
         }
         #endif
         if let g, let radial = g.radial {
-            rings(rect, radii, g, radial)
+            if radial.radius.width > 0, radial.radius.height > 0 { fill(rect, radii, g, radial) }
             if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
             return
         }
@@ -269,21 +261,45 @@ struct Canvas {
         cut(whole, radii.map { $0 * scale }.clamped(whole.size), ink, g, line, borderInk.faded(alpha), by: clips[...])
     }
 
+    private func fill(_ rect: CGRect, _ radii: Radii, _ g: Gradient, _ radial: (center: CGPoint, radius: CGSize)) {
+        #if !os(Android)
+        if t.isStraight || isSmall(rect) || Self.leaves(rect, radii, radial, turned: true) {
+            let w = rect.width, h = rect.height
+            let center = CGPoint(x: (radial.center.x - rect.minX) / w, y: (radial.center.y - rect.minY) / h)
+            let radius = CGSize(width: radial.radius.width / w, height: radial.radius.height / h)
+            if picture(rect, radii, g, center: center, radius: radius) != false { return }
+        }
+        #endif
+        rings(rect, radii, g, radial)
+    }
+
     #if !os(Android)
-    private func picture(_ rect: CGRect, _ radii: Radii, _ g: Gradient, center: CGPoint, radius: CGSize) -> Bool? {
+    private static let smallPicture = 65536.0
+
+    private func isSmall(_ rect: CGRect) -> Bool {
+        let area = t.area(rect)
+        return area.width * area.height * scale * scale <= Self.smallPicture
+    }
+
+    func shape(_ rect: CGRect, _ radii: Radii, _ area: Area, _ corners: Radii, center: CGPoint, radius: CGSize?) -> LoomConic? {
         guard let inverse = t.inverse else { return nil }
-        let (area, corners) = shaped(rect, t.isStraight ? radii : Radii())
-        guard area.width > 0, area.height > 0 else { return nil }
+        func steady(_ v: Double) -> Float { Float((v * 1_048_576).rounded() / 1_048_576 + 0) }
+        func reach(_ v: CGFloat) -> Float { max(1 / 1_048_576, steady(Double(v))) }
         let r = t.isStraight ? Radii() : radii
         let w = Double(rect.width), h = Double(rect.height)
         let local = Affine.scale(area.width, area.height).then(.translation(area.left, area.top)).then(inverse)
             .then(.translation(-Double(rect.minX), -Double(rect.minY))).then(.scale(1 / w, 1 / h))
-        let shape = LoomConic(cx: Float(center.x), cy: Float(center.y), rx: Float(radius.width), ry: Float(radius.height),
-                              a: Float(local.a), b: Float(local.b), c: Float(local.c), d: Float(local.d), tx: Float(local.tx), ty: Float(local.ty),
-                              width: Float(w), height: Float(h), tl: Float(r.tl), tr: Float(r.tr), br: Float(r.br), bl: Float(r.bl),
-                              clip_tl: Float(corners.tl), clip_tr: Float(corners.tr), clip_br: Float(corners.br), clip_bl: Float(corners.bl),
-                              transformed: !t.isStraight)
-        gradient(g)
+        return LoomConic(cx: steady(Double(center.x)), cy: steady(Double(center.y)), rx: radius.map { reach($0.width) } ?? 0, ry: radius.map { reach($0.height) } ?? 0,
+                         a: steady(local.a), b: steady(local.b), c: steady(local.c), d: steady(local.d), tx: steady(local.tx), ty: steady(local.ty),
+                         width: Float(w), height: Float(h), tl: Float(r.tl), tr: Float(r.tr), br: Float(r.br), bl: Float(r.bl),
+                         clip_tl: Float(corners.tl), clip_tr: Float(corners.tr), clip_br: Float(corners.br), clip_bl: Float(corners.bl),
+                         transformed: !t.isStraight, opacity: radius == nil ? 1 : Float(alpha))
+    }
+
+    private func picture(_ rect: CGRect, _ radii: Radii, _ g: Gradient, center: CGPoint, radius: CGSize? = nil) -> Bool? {
+        let (area, corners) = shaped(rect, t.isStraight ? radii : Radii())
+        guard area.width > 0, area.height > 0, let shape = shape(rect, radii, area, corners, center: center, radius: radius) else { return nil }
+        (radius == nil ? self : opaque(1)).gradient(g)
         return loom_conic(Float(area.left), Float(area.top), Float(area.width), Float(area.height), shape)
     }
     #endif
@@ -433,16 +449,15 @@ struct Canvas {
     }
 
     static func ringCount(_ radius: Double, _ inks: [Ink]) -> Int {
-        let smooth = max(16, min(96, radius / 3)).rounded(.up)
-        guard inks.contains(where: { $0.a < 1 }) else { return Int(smooth) }
         func change(_ part: (Ink) -> Double) -> Double {
             zip(inks, inks.dropFirst()).reduce(0) { sum, pair in
                 let (from, to) = pair, turn = part(to) - part(from), fade = to.a - from.a
                 return sum + max(abs(turn * from.a + part(from) * fade), abs(turn * to.a + part(to) * fade))
             }
         }
-        let most = max(change { _ in 1 }, change { $0.r }, change { $0.g }, change { $0.b })
-        return Int(min(smooth, max(8, (most * 255 / 4).rounded(.up))))
+        let steps = (max(change { _ in 1 }, change { $0.r }, change { $0.g }, change { $0.b }) * 255 / 4).rounded(.up)
+        let smooth = max(16, min(96, max(radius / 3, min(radius, steps)))).rounded(.up)
+        return Int(inks.contains { $0.a < 1 } ? min(smooth, max(8, steps)) : smooth)
     }
 
     static func rings(_ stops: [(at: Double, ink: Ink)], _ radius: Double) -> Rings? {

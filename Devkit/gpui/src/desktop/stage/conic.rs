@@ -1,6 +1,6 @@
 use super::{Shape, Stop, corners, keep_thin, media, rect, snapped, stage};
 use crate::gradient::{self, interpolate};
-use gpui::{ImageFrame, RenderImage, Rgba};
+use gpui::{Bounds, ImageFrame, RenderImage, Rgba, point};
 use safer_ffi::prelude::*;
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc, time::Duration};
 
@@ -8,6 +8,8 @@ const MAX_SIDE: f32 = 2048.;
 const MAX_IMAGE_PIXELS: u32 = 1 << 20;
 const FRAME_PIXELS: u32 = 4 << 20;
 const FRAME_IMAGES: usize = 128;
+const CENTER_CODES_PER_TEXEL: f32 = 2.;
+const CODES_PER_TEXEL: f32 = 4.;
 
 #[derive_ReprC]
 #[repr(C)]
@@ -34,6 +36,24 @@ pub struct LoomConic {
     clip_br: f32,
     clip_bl: f32,
     transformed: bool,
+    opacity: f32,
+}
+
+fn texels_per_radius(stops: &[Stop]) -> f32 {
+    let (mut texels, mut last) = (0_f32, None::<(f32, [f32; 4])>);
+    for &(at, color) in stops {
+        let color = u32::from(Rgba::from(color)).to_be_bytes().map(f32::from);
+        let (from, low) = last.unwrap_or((at.clamp(0., 1.), color));
+        let to = at.clamp(from, 1.);
+        let opacity = low[3].max(color[3]) / 255.;
+        let change = (0..3).fold((color[3] - low[3]).abs(), |most, i| most.max((color[i] - low[i]).abs() * opacity));
+        if change > 0. {
+            let codes = if from == 0. && to > 0. { CENTER_CODES_PER_TEXEL } else { CODES_PER_TEXEL };
+            texels = texels.max(change / (to - from) / codes);
+        }
+        last = Some((to, color));
+    }
+    texels
 }
 
 fn dimensions(w: f32, h: f32) -> Option<[u32; 2]> {
@@ -85,7 +105,33 @@ impl Key {
 }
 
 impl LoomConic {
+    fn is_radial(self) -> bool {
+        self.rx > 0. && self.ry > 0.
+    }
+
+    fn texels(self, size: [u32; 2], stops: &[Stop]) -> [u32; 2] {
+        if !self.is_radial() || self.transformed {
+            return size;
+        }
+        let texels = texels_per_radius(stops);
+        let radii = [self.rx / self.a.abs(), self.ry / self.d.abs()];
+        std::array::from_fn(|i| size[i].min(((texels / radii[i]).ceil() as u32).saturating_add(1).max(2)))
+    }
+
+    fn stretched(self, size: [u32; 2], texels: [u32; 2]) -> (Self, [f32; 2]) {
+        let [across, down] = std::array::from_fn(|i| if texels[i] < size[i] { 1. / (texels[i] - 1) as f32 } else { 0. });
+        let fill = Self {
+            a: self.a * (1. + across),
+            tx: self.tx - 0.5 * self.a * across,
+            d: self.d * (1. + down),
+            ty: self.ty - 0.5 * self.d * down,
+            ..self
+        };
+        (fill, [across, down])
+    }
+
     fn geometry(self, angle: f32) -> [u32; 17] {
+        let [width, height] = if self.transformed { [self.width, self.height] } else { [0.; 2] };
         [
             self.cx,
             self.cy,
@@ -98,8 +144,8 @@ impl LoomConic {
             self.d,
             self.tx,
             self.ty,
-            self.width,
-            self.height,
+            width,
+            height,
             self.tl,
             self.tr,
             self.br,
@@ -207,7 +253,7 @@ impl LoomConic {
     }
 
     fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl FnMut(f32) -> [f32; 4]) -> Vec<u8> {
-        if self.rx > 0. && self.ry > 0. {
+        if self.is_radial() {
             if self.transformed {
                 self.fill_radial::<true>(size, colors)
             } else if self.b == 0. && self.c == 0. {
@@ -495,10 +541,16 @@ pub fn loom_conic(x: f32, y: f32, w: f32, h: f32, fill: LoomConic) -> bool {
             && count > 0
             && let Some(size) = dimensions(width, height)
         {
-            if let Some(data) = s.conics.get(fill, size, s.angle, &s.stops) {
+            let texels = fill.texels(size, &s.stops);
+            let (shown, [across, down]) = fill.stretched(size, texels);
+            if let Some(data) = s.conics.get(shown, texels, s.angle, &s.stops) {
                 let radii = corners(fill.clip_tl, fill.clip_tr, fill.clip_br, fill.clip_bl);
-                let draw =
-                    media::Draw::fitted(bounds, radii.clamp_radii_for_quad_size(bounds.size), data);
+                let (x, y) = (bounds.size.width * across, bounds.size.height * down);
+                let draw = media::Draw {
+                    image: Bounds::new(point(bounds.left() - x * 0.5, bounds.top() - y * 0.5), gpui::size(bounds.size.width + x, bounds.size.height + y)),
+                    opacity: fill.opacity.clamp(0., 1.),
+                    ..media::Draw::fitted(bounds, radii.clamp_radii_for_quad_size(bounds.size), data)
+                };
                 s.push(Some(bounds), Shape::Image(draw));
             } else {
                 drawn = false;
@@ -526,6 +578,7 @@ mod tests {
             d: 1.,
             width: 5.,
             height: 3.,
+            opacity: 1.,
             ..Default::default()
         }
     }
@@ -874,5 +927,103 @@ mod tests {
             let fill = LoomConic { rx, ry: 1e6, ..centered() };
             assert_eq!(gap(fill, [40, 24], 0., &stops), 0, "{rx}");
         }
+    }
+
+    fn glow() -> LoomConic {
+        LoomConic { rx: 0.5, ry: 0.5, ..centered() }
+    }
+
+    fn fades() -> Vec<Vec<Stop>> {
+        let fade = |stops: &[(f32, u32)]| stops.iter().map(|&(at, color)| (at, rgba(color).into())).collect();
+        vec![
+            fade(&[(0., 0xffffffff), (1., 0x000000ff)]),
+            fade(&[(0., 0xffffffff), (1., 0x00000000)]),
+            fade(&[(0., 0xffffffff), (0.78, 0xffffffff), (1., 0x00000000)]),
+            fade(&[(0., 0xff0000ff), (0.45, 0x00ff00ff), (1., 0x0000ffc0)]),
+            fade(&[(0.2, 0x7b66ff40), (1., 0x36228cff)]),
+        ]
+    }
+
+    fn premultiplied(bytes: &[u8]) -> Vec<[f32; 4]> {
+        bytes.as_chunks::<4>().0.iter().map(|pixel| pixel.map(f32::from)).collect()
+    }
+
+    fn enlarged(texels: &[[f32; 4]], [across, down]: [u32; 2], size: [u32; 2]) -> Vec<[f32; 4]> {
+        let place = |at: u32, side: u32, texels: u32| {
+            let at = (at as f32 + 0.5) / side as f32 * (texels - 1) as f32;
+            (at as u32, at.fract())
+        };
+        let mut pixels = Vec::new();
+        for y in 0..size[1] {
+            let (row, low) = place(y, size[1], down);
+            for x in 0..size[0] {
+                let (column, right) = place(x, size[0], across);
+                let texel = |x: u32, y: u32| texels[(y.min(down - 1) * across + x.min(across - 1)) as usize];
+                let corners = [texel(column, row), texel(column + 1, row), texel(column, row + 1), texel(column + 1, row + 1)];
+                pixels.push(std::array::from_fn(|i| {
+                    let [a, b, c, d] = corners.map(|corner| corner[i]);
+                    (a + (b - a) * right) * (1. - low) + (c + (d - c) * right) * low
+                }));
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn a_large_soft_gradient_needs_few_texels_and_keeps_its_colors() {
+        let size = [900, 640];
+        for (index, stops) in fades().iter().enumerate() {
+            for fill in [glow(), LoomConic { cx: 0.1, cy: 0.2, rx: 0.8, ry: 0.7, ..glow() }] {
+                let texels = fill.texels(size, stops);
+                assert!(texels[0] < size[0] && texels[0] * texels[1] * 3 < size[0] * size[1] * 2, "{index} {texels:?}");
+                let (shown, _) = fill.stretched(size, texels);
+                let small = shown.raster(&shown.key(texels, 0., stops), 0.).unwrap();
+                let whole = fill.raster(&fill.key(size, 0., stops), 0.).unwrap();
+                let drawn = enlarged(&premultiplied(small.as_bytes(0).unwrap()), texels, size);
+                let exact = premultiplied(whole.as_bytes(0).unwrap());
+                let furthest = drawn.iter().flatten().zip(exact.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+                assert!(furthest <= 3., "{index}: {furthest}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_turned_and_hard_edged_gradients_keep_every_pixel() {
+        let soft = &fades()[0];
+        assert_eq!(glow().texels([120, 90], soft), [120, 90]);
+        assert_eq!(LoomConic { transformed: true, ..glow() }.texels([900, 640], soft), [900, 640]);
+        assert_eq!(centered().texels([900, 640], soft), [900, 640]);
+        let (red, blue) = (rgba(0xff0000ff).into(), rgba(0x0000ffff).into());
+        assert_eq!(glow().texels([900, 640], &[(0., red), (0.5, red), (0.5, blue), (1., blue)]), [900, 640]);
+        assert_eq!(glow().texels([900, 640], &[(0., red), (1., red)]), [2, 2]);
+        assert_eq!(glow().stretched([900, 640], [900, 640]).1, [0., 0.]);
+    }
+
+    #[test]
+    fn one_picture_serves_a_gradient_that_moves_grows_and_fades() {
+        reset();
+        let frame = |x: f32, side: f32, opacity: f32| {
+            begin(rect(0., 0., 2000., 2000.), 2.);
+            loom_gradient(0.);
+            loom_gradient_stop(0., 0xffffffff);
+            loom_gradient_stop(1., 0x1060c0ff);
+            assert!(loom_conic(x, 10., side, side * 0.7, LoomConic { width: side, height: side * 0.7, opacity, ..glow() }));
+            let scene = end();
+            stage(|s| s.conics.sweep(|_| {}));
+            let Shape::Image(draw) = &scene.items()[0].shape else { panic!() };
+            (draw.data.clone(), draw.bounds, draw.image, draw.opacity)
+        };
+        let (first, ..) = frame(0., 400., 1.);
+        let [across, down] = [first.size(0).width.0, first.size(0).height.0];
+        assert!(across * down < 1 << 16, "{across} {down}");
+        for step in 1..30 {
+            let (step, side) = (step as f32, 400. + step as f32 * 11.3);
+            let (data, bounds, image, opacity) = frame(step * 3.7, side, 1. / step);
+            assert!(Arc::ptr_eq(&first, &data), "{step}");
+            assert_eq!((bounds, opacity), (rect(step * 3.7, 10., side, side * 0.7), 1. / step));
+            assert!((f32::from(image.size.width) - side * across as f32 / (across - 1) as f32).abs() < 0.01);
+            assert!((f32::from(bounds.left() - image.left()) - side * 0.5 / (across - 1) as f32).abs() < 0.01);
+        }
+        reset();
     }
 }

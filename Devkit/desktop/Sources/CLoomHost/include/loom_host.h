@@ -104,6 +104,7 @@ typedef struct {
     float tl, tr, br, bl;
     float clip_tl, clip_tr, clip_br, clip_bl;
     bool transformed;
+    float opacity;
 } LoomConic;
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
 #endif
