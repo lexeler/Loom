@@ -20,6 +20,7 @@ struct CheckReport: Encodable {
     let document: String
     var runs: [Run] = []
     var findings: [CheckFinding] = []
+    var pictures: [ScreenPictureSet.Entry]?
 
     var text: String {
         let file = URL(fileURLWithPath: document).lastPathComponent
@@ -31,6 +32,7 @@ enum ScreenCheck {
     static let data = ["mock", "none", "one", "many"]
     static let steps = ["open", "scroll", "resize", "close"]
     private static var body: (() -> Bool)?
+    private static var drawPicture: (() -> Void)?
 
     static func run(_ file: URL, options: Options, kinds: [any CheckKind.Type] = CheckKinds.all) throws -> CheckReport {
         let wanted = options.checkSteps ?? steps, cases = options.checkData ?? data
@@ -39,9 +41,15 @@ enum ScreenCheck {
         if let unknown = cases.first(where: { !data.contains($0) }) { throw Failure("unknown data \(unknown); data: \(data.joined(separator: ", "))") }
         if let unknown = options.checkKinds?.first(where: { name in !kinds.contains { $0.name == name } }) { throw Failure("unknown finding \(unknown); findings: \(kinds.map { $0.name }.joined(separator: ", "))") }
         var report = CheckReport(document: file.path), seen: Set<String> = []
-        var waiting = cases[...]
+        let pictures = try options.checkPictures.map(ScreenPictureSet.init)
+        typealias Job = (data: String, variant: ScreenPictureSet.Variant?)
+        if pictures != nil {
+            guard !cases.isEmpty, Set(cases).count == cases.count else { throw Failure("--pictures needs one or more distinct data names") }
+        }
+        let jobs: [Job] = cases.map { ($0, nil) }
+        var waiting = jobs[...]
         var running: (runner: Runner, rows: Int, started: ContinuousClock.Instant)?
-        var opened: ((String, Int) throws -> (Runner, Int))?
+        var opened: ((Job, Int) throws -> (Runner, Int))?
         try host(scale: options.scale) {
             if opened == nil {
                 let prelude = try Prelude.cached(options.prelude)
@@ -51,32 +59,38 @@ enum ScreenCheck {
                 #endif
                 let document = try Screen.compile(file, prelude: prelude, registry: registry)
                 let base = try Scenario(options.mock, name: options.scenario)
-                let size = options.size ?? CGSize(width: base.width ?? 380, height: base.height ?? 720)
-                opened = { name, many in
+                opened = { job, many in
+                    let scenario = job.variant?.scenario(base, document: document) ?? base
+                    let size = job.variant?.size ?? options.size ?? CGSize(width: scenario.width ?? 380, height: scenario.height ?? 720)
+                    let scale = job.variant == nil ? options.scale : 1
                     func screen(_ many: Int) throws -> (screen: Screen, rows: Int) {
-                        var values = base, settings = options
-                        let (state, rows) = CheckData.state(name, document: document, mock: base.state, many: many)
+                        var values = scenario, settings = options
+                        let (state, rows) = CheckData.state(job.data, document: document, mock: scenario.state, many: many)
                         values.state = state
                         settings.size = size
+                        settings.scale = scale
                         let fixture = Screen.Fixture(document: document, scenario: values, registry: registry, libraries: { $0 }, prepare: { _ in })
-                        return (try Screen(settings, fixture: fixture), rows)
+                        let screen = try Screen(settings, fixture: fixture)
+                        if job.variant?.long == true { screen.environment.strings = screen.environment.strings.mapValues(ScreenPictureSet.Variant.longer) }
+                        return (screen, rows)
                     }
                     var many = many
-                    if name == "many", many > CheckData.manyBuilt {
+                    if job.data == "many", many > CheckData.manyBuilt {
                         let small = try screen(CheckData.manyBuilt / 2)
                         if small.rows > 0 {
-                            let before = eagerRows(small.screen, size: size, scale: options.scale)
-                            let after = eagerRows(try screen(CheckData.manyBuilt).screen, size: size, scale: options.scale)
+                            let before = eagerRows(small.screen, size: size, scale: scale)
+                            let after = eagerRows(try screen(CheckData.manyBuilt).screen, size: size, scale: scale)
                             if after >= before + max(4, before / 4) { many = CheckData.manyBuilt }
                         }
                     }
                     let made = try screen(many)
-                    return (Runner(made.screen, size: size, scale: options.scale, data: name, steps: wanted, kinds: chosen.map { $0.init() }), made.rows)
+                    return (Runner(made.screen, size: size, scale: scale, data: job.data, steps: job.variant == nil ? wanted : ["open"],
+                                   kinds: job.variant == nil ? chosen.map { $0.init() } : [], variant: job.variant), made.rows)
                 }
             }
             if let (runner, rows, started) = running, let open = opened {
                 if rows > CheckData.manyBuilt, runner.buildsEveryRow {
-                    let (smaller, count) = try open(runner.data, CheckData.manyBuilt)
+                    let (smaller, count) = try open((runner.data, runner.variant), CheckData.manyBuilt)
                     running = (smaller, count, started)
                     return true
                 }
@@ -93,7 +107,71 @@ enum ScreenCheck {
             running = (runner, rows, started)
             return true
         }
+        if let pictures, let open = opened {
+            var entries: [ScreenPictureSet.Entry] = []
+            for name in cases {
+                for variant in ScreenPictureSet.variants {
+                    entries.append(try capturePicture(pictures, variant: variant, data: name) { many in try open((name, variant), many) })
+                }
+            }
+            try pictures.publish()
+            report.pictures = entries
+        }
         return report
+    }
+
+    private static func capturePicture(_ set: ScreenPictureSet, variant: ScreenPictureSet.Variant, data: String,
+                                       make: (Int) throws -> (Runner, Int)) throws -> ScreenPictureSet.Entry {
+        var running: (Runner, Int)?
+        var next = true, count = CheckData.many
+        var failure: Error?
+        let capturing = GlassHost.capturing, instant = PressFades.areInstant
+        GlassHost.capturing = true
+        PressFades.areInstant = true
+        defer {
+            GlassHost.capturing = capturing
+            PressFades.areInstant = instant
+            drawPicture = nil
+            body = nil
+        }
+        let captured = withoutActuallyEscaping(make) { make in
+            drawPicture = {
+                guard failure == nil else { return }
+                do {
+                    if running == nil { running = try make(count) }
+                    guard let (runner, _) = running else { return }
+                    if next {
+                        _ = runner.advance()
+                        next = false
+                    } else {
+                        runner.redraw()
+                    }
+                } catch { failure = error }
+            }
+            body = {
+                guard failure == nil, let (runner, rows) = running else { return false }
+                if rows > CheckData.manyBuilt, runner.buildsEveryRow {
+                    running = nil
+                    count = CheckData.manyBuilt
+                } else if runner.index == 45 {
+                    return false
+                }
+                next = true
+                return true
+            }
+            defer {
+                drawPicture = nil
+                body = nil
+            }
+            return loom_host_capture(set.path(variant, data: data).path, Float(variant.size.width), Float(variant.size.height), 1,
+                                     { _, _, _, _ in ScreenCheck.drawPicture?() }, { _, _, _, _, _, _ in },
+                                     { _, _, _, _, _ in }, { _, _, _ in }, { _ in ScreenCheck.body?() ?? false })
+        }
+        if let failure { throw failure }
+        guard captured, let (runner, rows) = running, runner.index == 45 else {
+            throw Failure("could not capture the final open frame for " + data)
+        }
+        return try set.entry(screen: runner.screen, variant: variant, data: data, rows: rows, frame: runner.index - 1)
     }
 
     private static func eagerRows(_ screen: Screen, size: CGSize, scale: Double) -> Int {
@@ -135,7 +213,8 @@ enum ScreenCheck {
         }
 
         private static let frameTime = 1.0 / 60
-        private let screen: Screen
+        let screen: Screen
+        let variant: ScreenPictureSet.Variant?
         private let scale: Double
         private let kinds: [any CheckKind]
         private var turns: [(step: String, turn: Turn)] = []
@@ -152,7 +231,8 @@ enum ScreenCheck {
         private var list: Element?
         private let pictures = CheckPictures()
 
-        init(_ screen: Screen, size: CGSize, scale: Double, data: String, steps: [String], kinds: [any CheckKind]) {
+        init(_ screen: Screen, size: CGSize, scale: Double, data: String, steps: [String], kinds: [any CheckKind], variant: ScreenPictureSet.Variant?) {
+            self.variant = variant
             self.screen = screen
             self.size = size
             self.scale = scale
@@ -185,6 +265,10 @@ enum ScreenCheck {
             }
         }
 
+        func redraw() {
+            screen.frame(size, scale: scale, time: time)
+        }
+
         func advance() -> Bool {
             guard index < turns.count else { return false }
             let (step, turn) = turns[index]
@@ -202,7 +286,12 @@ enum ScreenCheck {
             time += Self.frameTime
             _ = RunLoop.current.run(mode: .default, before: .distantPast)
             pictures.arrive(at: index)
-            screen.frame(size, scale: scale, time: time)
+            redraw()
+            if variant != nil {
+                if index == 0 { views = items().count }
+                index += 1
+                return true
+            }
             changed.animating = time < animated + Self.frameTime
             changed.state = screen.runtime.changeCount != changes
             changed.rows = rowsChanged()

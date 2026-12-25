@@ -100,8 +100,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
         .target(name: "HostInput", dependencies: ["CLoomHost"]),
         .testTarget(name: "HostInputTests", dependencies: ["HostInput"], linkerSettings: secondTestLink),
     ]
-    package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append("HostInput")
-    package.targets.first { $0.name == "WindowsClipboardTests" }?.dependencies.append("HostInput")
+    package.targets.filter { $0.name.hasPrefix("WindowsClipboard") }.forEach { $0.dependencies.append("HostInput") }
     for target in package.targets where target.name != "CLoomHost" {
         target.swiftSettings = (target.swiftSettings ?? []) + [.define("LOOM_PLATFORM_SERVICES")]
         target.dependencies.append(.product(name: "PlatformServices", package: "PlatformServices"))

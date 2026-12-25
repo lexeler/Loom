@@ -14,7 +14,7 @@ Without arguments it opens a list of screens. Escape returns to the list unless 
 
 On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
 
-Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
@@ -340,10 +340,10 @@ On Linux and Windows, a capture-enabled build can run [document tests](../../Sou
 
 ```sh
 ./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
-./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom
+./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom --strings en.lproj/Localizable.strings
 ```
 
-Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. `--strings` names the file with the texts of `l10n(…)`, in UTF-8 or UTF-16; without it a test sees the keys, unless a `Localizable.strings` lies in the folder of the screen or up to three folders above. Use `--fixture` and `--element` with `--shot` separately from `--test`.
 
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 
@@ -842,11 +842,15 @@ The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a 
 
 ## Linux appearance
 
-`Platform.current.application` reports the color scheme and the accent color of the desktop, and `Platform.current.accessibility` reports reduced motion. They come from the `org.freedesktop.appearance` settings of the portal, over the connection of the file panels. The host reads them at startup, after each change that the portal's owner reports and when the portal starts again. A setting that is missing, unknown or out of range counts as no preference: light, no accent color, normal motion. While the portal is away the last values stay.
+`Platform.current.application` reports the color scheme and the accent color of the desktop, and `Platform.current.accessibility` reports reduced motion. While the desktop asks for higher contrast it also reports reduced transparency, because macOS joins these two settings. They come from the `org.freedesktop.appearance` settings of the portal, over the connection of the file panels. The host reads them at startup, after each change that the portal's owner reports and when the portal starts again. A setting that is missing, unknown or out of range counts as no preference: light, no accent color, normal motion and contrast. While the portal is away the last values stay.
 
 An open window follows them as described for [Windows](#windows-appearance), and `--verbose` prints them at startup and after each change. If the first read has to start the portal, the window can open light and change when the portal answers.
 
 `LOOM_APPEARANCE_SMOKE` names a program that serves the settings on a disposable session bus for the native test. It receives the step name.
+
+`voiceOverEnabled` follows `ScreenReaderEnabled` of `org.a11y.Status` on the session bus, also without a portal, and `observeAssistiveTechnology` reports a change on the main thread. `announce(_:)` adds a live text to the accessibility tree of the active window, or of the main one when none is active. It stays for two seconds, and AT-SPI turns it into an announcement. A window keeps the last eight.
+
+`the_reader_of_the_bus_is_reported_until_the_watch_stops` in `Devkit/gpui` plays `org.a11y.Bus` on a private bus. It is ignored by default because it needs `dbus-run-session`.
 
 ## Linux global shortcuts
 
