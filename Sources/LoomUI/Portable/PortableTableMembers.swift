@@ -16,11 +16,6 @@ public extension LoomView {
     }
 
     func snapshot(id: String) -> LoomPixelImage? { element(id: id).flatMap { surface.picture(of: $0, scale: max(1, window?.backingScaleFactor ?? 1)) } }
-    var preservesPointerFocus: ((CGPoint) -> Bool)? {
-        get { surface.keepsFocus }
-        set { surface.keepsFocus = newValue }
-    }
-
     func setPointerCursor(_ name: ((CGPoint) -> String?)?) { surface.pointerCursor = name }
     static func keyName(_ event: LoomInputEvent) -> String? { LoomKeyNames.navigation(event.keyCode) }
     func isLifted(_ element: Element) -> Bool { surface.isLifted(element) }

@@ -1189,9 +1189,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         focus(nil)
         if let document, document != runtime.document { pendingReveal = nil }
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
@@ -1262,9 +1260,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         makeNative = context.makeNativeControl
         previewNative = context.makeNativeControl != nil ? context.previewNativeControl : nil
         textSystem.measureNativeControl = context.makeNativeControl != nil ? context.measureNativeControl : nil
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         let environment = ContextEnvironment(context)
         environment.textSystem = textSystem
         runtime.environment = environment
@@ -1359,9 +1355,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.raisedHost = { [weak self] in self?.raisedLayerHost().content }
         renderer.loweredHost = { [weak self] in self?.raisedLayerHost(below: true).content }
         renderer.scrollRaisedHost = { [weak self] in self?.scrollRaisedLayerHost($0) }
-        textMenu = native?.textMenu
-        copyText = native?.copyText
-        copyAttributedText = native?.copyAttributedText
+        adoptTextActions(native)
         if let native = native, native.makeNativeControl != nil {
             renderer.nativeKinds = native.nativeControls.union([.searchField, .tokenField])
             makeNative = native.makeNativeControl
@@ -1434,9 +1428,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             TextRasterizer.shared.removeOrphans()
             if relieves { LoomCaches.relieveAllocatorSoon(after: 1) }
         }
-        if let placed = pendingReveal?.takePlacementCompletion() {
-            if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
-        }
+        pendingReveal?.finishPlacement()
         guard textSystem.requiresMainThreadHostText else { return }
         let runtime = runtime
         let renderer = renderer
@@ -1969,19 +1961,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         heldPins = nil
         let motion = rowMotion.map { captureRowMotion(duration: $0) } ?? []
         let counts = pins.isEmpty ? [] : runtime.lazyForEaches.map { ($0, $0.rowCount) }
-        let revealLists: [(Element, UInt32)]?
-        if pendingReveal?.isMinimal == true {
-            revealLists = runtime.lazyForEaches.map { ($0, $0.styleStamp) }
-        } else {
-            revealLists = nil
-        }
-        let listGeneration = runtime.lazyListGeneration
+        let revealLists = pendingReveal?.isMinimal == true ? LoomListStamps(runtime) : nil
         let settled = !runtime.root.touched && heldUpdate == nil
         var result = flushRuntime()
         if let e = colorPickerTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
             (e.renderObject as? ColorPickerLayer)?.cancelTracking()
         }
-        if let revealLists, reorderAnimation != nil || runtime.lazyListGeneration != listGeneration || revealLists.contains(where: { $0.0.styleStamp != $0.1 }) {
+        if let revealLists, reorderAnimation != nil || revealLists.differ(in: runtime) {
             recheckPendingMinimalReveal()
         }
         if let held = heldUpdate {
@@ -3606,17 +3592,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let e = g.element { pressedGlass[ObjectIdentifier(e)] = nil }
     }
 
-    private func windowPointerHit(_ target: Element, in press: WindowPointerPress, at location: CGPoint? = nil) -> (cursor: CGPoint, local: CGPoint)? {
-        guard let pressWindow = press.window, window === pressWindow, !isHiddenOrHasHiddenAncestor,
-              !target.style.disabled, let contentView = pressWindow.contentView else { return nil }
-        let cursor = location ?? pressWindow.mouseLocationOutsideOfEventStream
-        let point = convert(cursor, from: nil)
-        guard visibleRect.contains(point) else { return nil }
-        let contentPoint = contentView.superview?.convert(cursor, from: nil) ?? cursor
-        guard contentView.hitTest(contentPoint) === self, let local = pressedHit(target, at: point) else { return nil }
-        return (cursor, local)
-    }
-
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
         longPress?.cancel()
         firedLongPress = false
@@ -3628,7 +3603,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let self, let e, self.pressed === e, let action = e.style.onLongPress, !e.style.disabled, !self.isBusy(e),
                   let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
             if windowPress.checksWindowHit {
-                guard let hit = self.windowPointerHit(e, in: windowPress) else { return }
+                guard let hit = self.windowPointerHit(e, in: windowPress.window) else { return }
                 let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
                 guard NSPointInRect(windowPoint, tolerance) else { return }
@@ -3952,7 +3927,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         pressed = e
-        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: e.style.windowPointerPress || usesWindowPointerForPressTarget?(e) == true)
+        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: checksWindowPointer(e))
         setPressed(e, true)
         beginRipple(e, at: p)
         beginGlassPress(e, p)
@@ -4237,7 +4212,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let point: CGPoint?
         if let windowPress, windowPress.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
-            point = windowPointerHit(e, in: windowPress, at: event.locationInWindow)?.local
+            point = windowPointerHit(e, in: windowPress.window, at: event.locationInWindow)?.local
         } else {
             let release = convert(event.locationInWindow, from: nil)
             point = pressedHit(e, at: release)
@@ -5625,6 +5600,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 prefetchPending = true
                 return true
             }
+            let keep = needed.kept(viewports: grid ? min(lazyKeep, lazyGridKeep) : lazyKeep, slack: prefetch ? 0 : 0.5)
+            ahead.clamp(lower: offsets[LoomRowSearch.last(before: keep.lower, in: fe, offsets: offsets)], upper: keep.upper)
             var spread = LoomRowSpread(below: i, above: first - 1)
             while budget > 0, let (row, isBelow) = spread.next(in: fe, offsets: offsets, within: ahead) {
                 if overBudget() { break }
@@ -5634,7 +5611,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 changed = true
                 if isBelow ? offsets[row] <= nearHi || row + 1 < fe.renderedRange.upperBound : offsets[row] >= nearLo { prefetchNear = true }
             }
-            let keep = needed.kept(viewports: grid ? min(lazyKeep, lazyGridKeep) : lazyKeep, slack: prefetch ? 0 : 0.5)
             let retainedIndex = retained.flatMap { $0.list === fe ? $0.index : nil } ?? -1
             let stale = staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: pinned, retained: retainedIndex, limit: prefetch ? prefetchBudget * 2 : 1)
             if prefetch {
@@ -6076,14 +6052,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func pressedHit(_ element: Element, at point: CGPoint) -> CGPoint? {
-        if requiresTopmostPressTarget?(element) == true {
-            guard let (target, local) = hit(runtime.root, point, isInteractive), target === element else { return nil }
-            return local
-        }
-        return hit(runtime.root, point, { $0 === element })?.1
-    }
-
     public var firstMouse: ((NSEvent?) -> Bool)?
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -6424,30 +6392,6 @@ extension LoomView: LoomControlTimelineHost {
     }
 }
 
-public struct LoomTextMenu {
-    public let event: NSEvent
-    public let text: String
-    public let link: String?
-    public let attributedText: NSAttributedString?
-    public let linkValue: Any?
-    public let linkText: String?
-    public let selectionRange: NSRange?
-    public let selectionOnly: Bool
-    public let spans: LoomRichText?
-
-    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
-        self.event = event
-        self.text = text
-        self.link = link
-        self.attributedText = attributedText
-        self.linkValue = linkValue ?? link
-        self.linkText = linkText ?? link
-        self.selectionRange = selectionRange
-        self.selectionOnly = selectionOnly
-        self.spans = spans
-    }
-}
-
 extension LoomView {
     @discardableResult
     func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
@@ -6464,15 +6408,5 @@ extension LoomView {
         if openTextMenu(e, event: event, at: p) { return true }
         guard let target = menuTarget(e) else { return false }
         return openMenu(target, event: event)
-    }
-
-    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
-        guard let present = textMenu, let content = textMenuContent(e, at: p) else { return false }
-        let selection = content.selection
-        menuEvent = event
-        defer { menuEvent = nil }
-        present(self, LoomTextMenu(event: event, text: selection.text, link: content.link, attributedText: content.attributed, linkValue: content.linkValue, linkText: selection.linkText,
-                                   selectionRange: selection.range, selectionOnly: content.selectionOnly, spans: content.spans))
-        return true
     }
 }

@@ -2,6 +2,7 @@ mod below;
 mod flat;
 mod lens;
 mod panel;
+mod sprite;
 mod still;
 mod stretch;
 
@@ -181,6 +182,7 @@ pub(super) struct Layers {
     is_moving: bool,
     sources: Sources,
     glyphs: Glyphs,
+    sprites: sprite::Sprites,
     panels: panel::Panels,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     depth: Option<[f32; 3]>,
@@ -276,6 +278,7 @@ impl Layers {
         self.flats.retain(|_, flat| std::mem::take(&mut flat.used));
         self.sources.sweep();
         self.glyphs.retain(|_, glyph| std::mem::take(&mut glyph.used));
+        self.sprites.sweep();
     }
 }
 
@@ -1682,6 +1685,15 @@ fn turn_layer(s: &mut super::Stage, start: usize, turn: Placement, clips: Vec<fl
     }
     if group.mixes() && (loom_glass_supported() || !turn.is_flat() || !turn.flat.has_skew()) {
         return false;
+    }
+    if (turn.is_flat() || loom_glass_supported())
+        && let Some(sprite::Placed { id, picture, place, alpha }) = sprite::zooming_emoji(s, start, &group, turn)
+    {
+        s.frame.items.truncate(start);
+        let clip = s.clips.last().copied().unwrap_or_else(boundless);
+        let turned = Turned::new(id, place, picture, clips, opacity * alpha, clip);
+        s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
+        return loom_glass_supported() || flat::flatten(s, start, None, &[], 1.);
     }
     if !loom_glass_supported() {
         return flat::flatten(s, start, Some(turn), &clips, opacity);

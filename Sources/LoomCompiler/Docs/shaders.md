@@ -68,7 +68,7 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 - `position` is in points from the top-left corner. `u.size` is the view size in points, `u.time` the seconds since the shader started (it advances only with `animated: true`), `u.scale` the backing scale.
 - `u.args[i]` is argument `i` as a `float4`: a number is `(v, 0, 0, 0)`, a list `(a, b, c, d)`, and a colour token is straight RGBA. `loom_color(u.args[i])` premultiplies it. `loom_arg(u, i, fallback)` reads a number, using the fallback for 0.
 - Return premultiplied colours. A block may hold helper functions and several macros; only the one named like the block is callable from Loom.
-- A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust.
+- A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust, on Apple systems only.
 
 ## Loom shader
 

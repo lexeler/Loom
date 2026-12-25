@@ -13,6 +13,7 @@ enum LoomPointerTracking {
 
     static func receiver(of event: LoomInputEvent, in window: LoomViewWindow) -> LoomHostView? {
         let held = pressed?.window === window ? pressed : nil
+        if event.eventKind == .primaryUp { pressed = nil }
         if event.eventKind == .primaryDragged || event.eventKind == .primaryUp && held != nil { return held }
         let hit = window.root.hitTest(event.locationInWindow)
         if event.eventKind == .primaryDown { pressed = hit }

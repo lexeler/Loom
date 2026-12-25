@@ -391,6 +391,48 @@ final class TurnedTests: XCTestCase {
         }
     }
 
+    func testAFoldedViewThatBlendsIsNotDrawnTwiceAgain() throws {
+        let shader = "shader plain \"\"\"\nLOOM_FILL(plain) { return half4(0, 0, 1, 1); }\n\"\"\"\n"
+        func painter(_ blend: String, shown: Double) throws -> (paint: () throws -> [UInt8], show: (Double) -> Void, fills: () -> Int) {
+            let view = "ZStack { MetalView(\"plain\").fillWidth().fillHeight() ZStack { Rect().fill(\"#00ff00\")\(blend) }.frame(width: 24, height: 20).opacity(shown) }.frame(width: 80, height: 60).rotation3D(40, axis: \"y\").rotation(20)"
+            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+            let session = LoomLayoutSession(document: try LoomCompiler.compile(shader + "state shown = \(shown)\nZStack { \(view) }.fillWidth().fillHeight()", trust: .app), measurer: type), size = CGSize(width: 100, height: 100)
+            let painter = Painter(type: type, images: images, document: session.runtime.document)
+            painter.trusted = true
+            return ({ try self.pixels { painter.paint(session.layout(in: size), size: size, background: .clear) } }, { session.runtime.set("shown", .double($0)) }, { painter.portableFills.computed })
+        }
+        let folded = try painter(".blend(\"plusL\")", shown: 1), plain = try painter("", shown: 0)
+        _ = try folded.paint()
+        let fills = folded.fills(), flat = try folded.paint()
+        XCTAssertEqual(folded.fills(), fills)
+        for _ in 0..<70 { _ = try folded.paint() }
+        XCTAssertEqual(folded.fills(), fills)
+        folded.show(0)
+        _ = try folded.paint()
+        let deep = try plain.paint()
+        XCTAssertEqual(try folded.paint(), deep)
+        folded.show(1)
+        _ = try folded.paint()
+        XCTAssertEqual(try folded.paint(), flat)
+        XCTAssertNotEqual(flat, deep)
+    }
+
+    func testAFoldedViewWithABlendComesToRest() throws {
+        let blend = "Rect().fill(\"#00ff00\").frame(width: 10, height: 20).blend(\"plusL\")"
+        let parts = stride(from: 0, through: 400, by: 50).map { "\(blend).offset(x: \($0))" }
+        let rows = "ScrollView { for n in [1, 2, 3, 4, 5, 6] key n { VStack { \(blend) Rect().frame(width: 30, height: 4) }.frame(width: 80, height: 30) } }"
+        for part in parts + [rows, "ZStack { \(blend) }.rotation3D(30, axis: \"x\")", "ZStack { \(blend) }.blur(2)", "ZStack { \(blend) Rect().fill(\"#ff0000\").offset(x: 300) }"] {
+            for turn in [".rotation3D(40, axis: \"y\")", ".rotation3D(40, axis: \"y\").rotation(20)"] {
+                let view = "ZStack { Rect().fill(\"#0000ff\") \(part) }.frame(width: 80, height: 60)\(turn)"
+                let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+                let session = LoomLayoutSession(document: try LoomCompiler.compile("ZStack { \(view) }.fillWidth().fillHeight()", trust: .app), measurer: type), size = CGSize(width: 100, height: 100)
+                let painter = Painter(type: type, images: images, document: session.runtime.document), root = session.layout(in: size)
+                for _ in 0..<4 { _ = try pixels { painter.paint(root, size: size, background: .clear) } }
+                XCTAssertNil(painter.wake, view)
+            }
+        }
+    }
+
     func testAPlaceIsKeptInTheWindowThroughTurns() {
         var canvas = Canvas()
         canvas.t = Affine.rotation(.pi / 2).then(.translation(50, 10))

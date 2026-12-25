@@ -23,8 +23,8 @@ struct AACTransform {
         static func - (left: Points, right: Points) -> Points { Points(left.real - right.real, left.imaginary - right.imaginary) }
     }
 
-    static let long = AACTransform(size: 1024)
-    static let short = AACTransform(size: 128)
+    static let long = AACTransform(size: 1024, divisor: 1024 * 32768)
+    static let short = AACTransform(size: 128, divisor: 128 * 32768)
 
     private let twiddles: [Points]
     private let first: (Points, Points)
@@ -32,8 +32,8 @@ struct AACTransform {
     private let order: [Int]
     private var points: [Points]
 
-    private init(size: Int) {
-        let quarter = size / 2, count = quarter / 4, scale = 1 / (Double(size) * 32768).squareRoot()
+    init(size: Int, divisor: Double) {
+        let quarter = size / 2, count = quarter / 4, scale = 1 / divisor.squareRoot()
         func root(_ index: Int) -> Double { 2 * Double.pi * Double(index) / Double(quarter) }
         twiddles = (0..<count).map { place in
             Points((0..<4).map { Double.pi / Double(size) * (Double(place * 4 + $0) + 0.125) }, scale: scale)

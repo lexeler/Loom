@@ -4,7 +4,7 @@ use gpui::{
     BackdropEffect, Bounds, Corners, EffectBinding, EffectBlend, EffectImage, EffectShader,
     EffectStep, EffectTarget, Hsla, Pixels, Rgba, ScaledPixels, Window,
 };
-use std::{rc::Rc, sync::LazyLock};
+use std::{rc::Rc, sync::{LazyLock, OnceLock}};
 
 const SHADER: EffectShader = EffectShader {
     label: "blend",
@@ -190,8 +190,10 @@ impl Blend {
 
 pub const SLOW: f32 = 8.;
 const TABLE_PIXELS: usize = 1 << 10;
-const PAIR_TABLE_PIXELS: usize = 1 << 18;
 const ENCODED: usize = 4096;
+
+static PAIR_TABLES: [[OnceLock<Box<[u8; 65536]>>; 2]; MODES as usize] =
+    [const { [const { OnceLock::new() }; 2] }; MODES as usize];
 
 struct Curves {
     light: [f32; 256],
@@ -272,12 +274,56 @@ impl<'a> Tint<'a> {
         (0.5 - (d[0].max(0.).hypot(d[1].max(0.)) + d[0].max(d[1]).min(0.) - radius)).clamp(0., 1.)
     }
 
-    fn whole(&self, y: f32) -> std::ops::Range<f32> {
+    fn whole_cols(&self, y: f32, reach: f32, columns: std::ops::Range<usize>) -> std::ops::Range<usize> {
         let p = self.params;
-        let reach = p[4..8].iter().fold(0f32, |most, radius| most.max(*radius));
         let from_edge = (y - p[1]).min(p[1] + p[3] - y);
         let inset = if from_edge >= reach + 0.5 { 0.5 } else { reach + 0.5 };
-        if from_edge < 0.5 { 0.0..0. } else { p[0] + inset..p[0] + p[2] - inset }
+        let (low, high) = if from_edge < 0.5 { (0.0, 0.0) } else { (p[0] + inset, p[0] + p[2] - inset) };
+        if !(low < high) {
+            let none = columns.start.min(columns.end);
+            return none..none;
+        }
+        let mut start = ((low - 0.5).ceil().max(columns.start as f32) as usize).min(columns.end);
+        while start > columns.start && (start - 1) as f32 + 0.5 >= low {
+            start -= 1;
+        }
+        while start < columns.end && start as f32 + 0.5 < low {
+            start += 1;
+        }
+        let mut end = ((high - 0.5).ceil().max(start as f32) as usize).min(columns.end);
+        while end > start && (end - 1) as f32 + 0.5 >= high {
+            end -= 1;
+        }
+        while end < columns.end && end as f32 + 0.5 < high {
+            end += 1;
+        }
+        start..end
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mix_edge(
+        &self,
+        blend: Blend,
+        pixels: &mut [[u8; 4]],
+        mask: Option<&[u8]>,
+        last: &mut Last,
+        solid: Option<Ink>,
+        row_start: usize,
+        cols: std::ops::Range<usize>,
+        cy: f32,
+    ) {
+        for x in cols {
+            let at = row_start + x;
+            let shown = mask.map_or(255, |mask| mask[at]);
+            if shown == 0 {
+                continue;
+            }
+            let cx = x as f32 + 0.5;
+            let area = self.cover(cx, cy) * f32::from(shown) / 255.;
+            if area > 0. {
+                pixels[at] = blend.over_last(last, pixels[at], solid.unwrap_or_else(|| self.ink(cx, cy)), area);
+            }
+        }
     }
 
     pub fn mix(&self, blend: Blend, pixels: &mut [[u8; 4]], width: usize, mask: Option<&[u8]>) {
@@ -287,27 +333,55 @@ impl<'a> Tint<'a> {
         let (rows, columns) = (span(p[1], p[3], height), span(p[0], p[2], width));
         let solid = (p[10] < 2.).then(|| self.ink(0., 0.));
         let table = solid.filter(|_| blend.is_by_channel() && rows.len() * columns.len() >= TABLE_PIXELS).map(|ink| blend.table(ink));
+        let reach = p[4..8].iter().fold(0f32, |most, radius| most.max(*radius));
         for y in rows {
             let cy = y as f32 + 0.5;
-            let whole = self.whole(cy);
+            let row_start = y * width;
+            let whole = self.whole_cols(cy, reach, columns.clone());
             let mut last = None;
-            for x in columns.clone() {
-                let (at, cx) = (y * width + x, x as f32 + 0.5);
-                let shown = mask.map_or(255, |mask| mask[at]);
-                let is_whole = whole.contains(&cx);
-                if shown == 0 {
-                    continue;
+            self.mix_edge(blend, pixels, mask, &mut last, solid, row_start, columns.start..whole.start, cy);
+            let mid = row_start + whole.start..row_start + whole.end;
+            match (&table, mask) {
+                (Some([tr, tg, tb]), None) => {
+                    let ink = solid.unwrap();
+                    for pixel in &mut pixels[mid] {
+                        if pixel[3] == 255 {
+                            *pixel = [tr[usize::from(pixel[0])], tg[usize::from(pixel[1])], tb[usize::from(pixel[2])], 255];
+                        } else {
+                            *pixel = blend.over_last(&mut last, *pixel, ink, 1.);
+                        }
+                    }
                 }
-                if is_whole && shown == 255 && pixels[at][3] == 255 && let Some(table) = &table {
-                    let [r, g, b, _] = pixels[at].map(usize::from);
-                    pixels[at] = [table[r][0], table[g][1], table[b][2], 255];
-                    continue;
+                (Some([tr, tg, tb]), Some(mask)) => {
+                    let ink = solid.unwrap();
+                    for (pixel, &shown) in pixels[mid.clone()].iter_mut().zip(&mask[mid]) {
+                        if shown == 0 {
+                            continue;
+                        }
+                        if shown == 255 && pixel[3] == 255 {
+                            *pixel = [tr[usize::from(pixel[0])], tg[usize::from(pixel[1])], tb[usize::from(pixel[2])], 255];
+                        } else {
+                            *pixel = blend.over_last(&mut last, *pixel, ink, f32::from(shown) / 255.);
+                        }
+                    }
                 }
-                let area = if is_whole { 1. } else { self.cover(cx, cy) } * f32::from(shown) / 255.;
-                if area > 0. {
-                    pixels[at] = blend.over_last(&mut last, pixels[at], solid.unwrap_or_else(|| self.ink(cx, cy)), area);
+                (None, None) => {
+                    for (offset, pixel) in pixels[mid].iter_mut().enumerate() {
+                        let ink = solid.unwrap_or_else(|| self.ink((whole.start + offset) as f32 + 0.5, cy));
+                        *pixel = blend.over_last(&mut last, *pixel, ink, 1.);
+                    }
+                }
+                (None, Some(mask)) => {
+                    for (offset, (pixel, &shown)) in pixels[mid.clone()].iter_mut().zip(&mask[mid]).enumerate() {
+                        if shown == 0 {
+                            continue;
+                        }
+                        let ink = solid.unwrap_or_else(|| self.ink((whole.start + offset) as f32 + 0.5, cy));
+                        *pixel = blend.over_last(&mut last, *pixel, ink, f32::from(shown) / 255.);
+                    }
                 }
             }
+            self.mix_edge(blend, pixels, mask, &mut last, solid, row_start, whole.end..columns.end, cy);
         }
     }
 }
@@ -358,33 +432,38 @@ fn soft(b: f32, s: f32, image: bool) -> f32 {
 }
 
 impl Blend {
-    fn mixed(self, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    fn mixed_channel(self, b: f32, s: f32) -> f32 {
         let image = self.linear;
-        let each = |f: fn(f32, f32) -> f32| [0, 1, 2].map(|i| f(b[i], s[i]));
+        match self.mode {
+            1 => b * s,
+            2 => b + s - b * s,
+            3 => hard(s, b),
+            4 => b.min(s),
+            5 => b.max(s),
+            6 => if b <= 0. { 0. } else { (b / (1. - s).max(1e-6)).min(1.) },
+            7 => if b >= 1. { 1. } else { 1. - (1. - b) / s.max(1e-6) },
+            8 => soft(b, s, image),
+            9 => hard(b, s),
+            10 => (b - s).abs(),
+            11 => b + s - 2. * b * s,
+            16 => b + s - 1.,
+            17 => b + s,
+            18 if image => (b - s).max(0.),
+            18 => (s - b).max(0.),
+            19 if image => b / s.max(1e-6),
+            19 => s / b.max(1e-6),
+            _ => s,
+        }
+    }
+
+    fn mixed(self, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
         let range = |c| most(c) - least(c);
         match self.mode {
-            1 => each(|b, s| b * s),
-            2 => each(|b, s| b + s - b * s),
-            3 => each(|b, s| hard(s, b)),
-            4 => each(f32::min),
-            5 => each(f32::max),
-            6 => each(|b, s| if b <= 0. { 0. } else { (b / (1. - s).max(1e-6)).min(1.) }),
-            7 => each(|b, s| if b >= 1. { 1. } else { 1. - (1. - b) / s.max(1e-6) }),
-            8 => [0, 1, 2].map(|i| soft(b[i], s[i], image)),
-            9 => each(hard),
-            10 => each(|b, s| (b - s).abs()),
-            11 => each(|b, s| b + s - 2. * b * s),
             12 => with_luminance(with_saturation(s, range(b)), luminance(b)),
             13 => with_luminance(with_saturation(b, range(s)), luminance(b)),
             14 => with_luminance(s, luminance(b)),
             15 => with_luminance(b, luminance(s)),
-            16 => each(|b, s| b + s - 1.),
-            17 => each(|b, s| b + s),
-            18 if image => each(|b, s| (b - s).max(0.)),
-            18 => each(|b, s| (s - b).max(0.)),
-            19 if image => each(|b, s| b / s.max(1e-6)),
-            19 => each(|b, s| s / b.max(1e-6)),
-            _ => s,
+            _ => [0, 1, 2].map(|i| self.mixed_channel(b[i], s[i])),
         }
     }
 
@@ -396,8 +475,47 @@ impl Blend {
         !(12..=15).contains(&self.mode)
     }
 
-    fn table(self, ink: Ink) -> Vec<[u8; 3]> {
-        (0..=255).map(|v| self.put([v, v, v, 255], ink, 1.)).map(|[r, g, b, _]| [r, g, b]).collect()
+    fn channel_table(self, s: f32, alpha: f32) -> [u8; 256] {
+        let top = if self.linear {
+            CURVES.light.get((s * 255.) as usize).copied().filter(|_| (s * 255.).fract() == 0.).unwrap_or_else(|| decoded(s))
+        } else {
+            s
+        };
+        let limit = if matches!(self.mode, 7 | 16) { 0. } else { -1e6 };
+        std::array::from_fn(|v| {
+            let base = if self.linear { CURVES.light[v] } else { v as f32 / 255. };
+            let mut out = self.mixed_channel(base, top);
+            if self.linear {
+                out = out.clamp(limit, 1.);
+            }
+            out = match self.mode {
+                16 if !self.linear => base + alpha * (top - 1.),
+                17 if !self.linear => base + alpha * top,
+                _ => base + (out - base) * alpha,
+            };
+            let out = if self.linear { display(out) } else { out.clamp(0., 1.) };
+            (out * 255. + 0.5) as u8
+        })
+    }
+
+    fn table(self, ink: Ink) -> [[u8; 256]; 3] {
+        [0, 1, 2].map(|c| self.channel_table(ink.color[c], ink.alpha))
+    }
+
+    fn pair_table(self) -> Option<&'static [u8; 65536]> {
+        if !self.is_by_channel() {
+            return None;
+        }
+        let slot = PAIR_TABLES.get(self.mode.wrapping_sub(1) as usize)?.get(usize::from(self.linear))?;
+        Some(slot.get_or_init(|| {
+            let mut table: Box<[u8; 65536]> = vec![0u8; 65536].into_boxed_slice().try_into().unwrap();
+            for top in 0..=255u8 {
+                let row = self.channel_table(f32::from(top) / 255., 1.);
+                let offset = usize::from(top) << 8;
+                table[offset..offset + 256].copy_from_slice(&row);
+            }
+            table
+        }))
     }
 
     fn put(self, below: [u8; 4], ink: Ink, area: f32) -> [u8; 4] {
@@ -439,23 +557,39 @@ impl Blend {
     }
 
     pub fn mix_layer(self, opacity: f32, drawn: &mut [[u8; 4]], below: &[[u8; 4]]) {
-        let table: Option<Vec<u8>> = (opacity == 1. && self.is_by_channel() && drawn.len() >= PAIR_TABLE_PIXELS).then(|| {
-            let row = |top: u8| self.table(Ink { color: [f32::from(top) / 255.; 3], alpha: 1. });
-            (0..=255).flat_map(row).map(|[v, ..]| v).collect()
-        });
+        if drawn.is_empty() {
+            return;
+        }
         let mut last = None;
-        for (drawn, below) in drawn.iter_mut().zip(below) {
-            *drawn = match (drawn[3], &table) {
-                (0, _) => *below,
-                (255, Some(table)) if below[3] == 255 => {
-                    let [r, g, b] = [0, 1, 2].map(|i| table[usize::from(drawn[i]) << 8 | usize::from(below[i])]);
-                    [r, g, b, 255]
-                }
-                (alpha, _) => {
+        if opacity == 1. && let Some(table) = self.pair_table() {
+            for (drawn, below) in drawn.iter_mut().zip(below) {
+                let alpha = drawn[3];
+                if alpha == 255 && below[3] == 255 {
+                    let [r, g, b, _] = *drawn;
+                    let [br, bg, bb, _] = *below;
+                    *drawn = [
+                        table[usize::from(r) << 8 | usize::from(br)],
+                        table[usize::from(g) << 8 | usize::from(bg)],
+                        table[usize::from(b) << 8 | usize::from(bb)],
+                        255,
+                    ];
+                } else if alpha == 0 {
+                    *drawn = *below;
+                } else {
                     let color = [0, 1, 2].map(|i| (f32::from(drawn[i]) / f32::from(alpha)).min(1.));
-                    self.over_last(&mut last, *below, Ink { color, alpha: f32::from(alpha) / 255. * opacity }, 1.)
+                    *drawn = self.over_last(&mut last, *below, Ink { color, alpha: f32::from(alpha) / 255. }, 1.);
                 }
-            };
+            }
+            return;
+        }
+        for (drawn, below) in drawn.iter_mut().zip(below) {
+            let alpha = drawn[3];
+            if alpha == 0 {
+                *drawn = *below;
+            } else {
+                let color = [0, 1, 2].map(|i| (f32::from(drawn[i]) / f32::from(alpha)).min(1.));
+                *drawn = self.over_last(&mut last, *below, Ink { color, alpha: f32::from(alpha) / 255. * opacity }, 1.);
+            }
         }
     }
 
@@ -465,6 +599,197 @@ impl Blend {
 
     pub fn look(self, bounds: Bounds<f32>, radii: Corners<f32>, angle: f32, stops: &[(f32, Hsla)]) -> Vec<f32> {
         self.params(bounds, radii, angle, &stops[..stops.len().min(MAX_STOPS)])
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    fn reference_tint_mix(tint: &Tint<'_>, blend: Blend, pixels: &mut [[u8; 4]], width: usize, mask: Option<&[u8]>) {
+        let p = tint.params;
+        let height = pixels.len() / width.max(1);
+        let span = |from: f32, side: f32, most: usize| from.max(0.) as usize..((from + side).ceil().max(0.) as usize).min(most);
+        let (rows, columns) = (span(p[1], p[3], height), span(p[0], p[2], width));
+        let solid = (p[10] < 2.).then(|| tint.ink(0., 0.));
+        let reach = p[4..8].iter().fold(0f32, |most, radius| most.max(*radius));
+        for y in rows {
+            let cy = y as f32 + 0.5;
+            let from_edge = (cy - p[1]).min(p[1] + p[3] - cy);
+            let inset = if from_edge >= reach + 0.5 { 0.5 } else { reach + 0.5 };
+            let whole = if from_edge < 0.5 { 0.0..0. } else { p[0] + inset..p[0] + p[2] - inset };
+            for x in columns.clone() {
+                let (at, cx) = (y * width + x, x as f32 + 0.5);
+                let shown = mask.map_or(255, |m| m[at]);
+                if shown == 0 {
+                    continue;
+                }
+                let area = if whole.contains(&cx) { 1. } else { tint.cover(cx, cy) } * f32::from(shown) / 255.;
+                if area > 0. {
+                    pixels[at] = blend.put(pixels[at], solid.unwrap_or_else(|| tint.ink(cx, cy)), area);
+                }
+            }
+        }
+    }
+
+    fn make_params(rect: [f32; 4], radii: [f32; 4], stops: &[(f32, [f32; 4])], angle: f32) -> Vec<f32> {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let length = (sin * rect[2]).abs() + (cos * rect[3]).abs();
+        let mut p = vec![0.0f32; 16 + MAX_STOPS + MAX_STOPS * 4];
+        p[0..4].copy_from_slice(&rect);
+        p[4..8].copy_from_slice(&radii);
+        p[10] = stops.len() as f32;
+        p[12] = sin;
+        p[13] = -cos;
+        p[14] = length;
+        for (i, (pos, color)) in stops.iter().enumerate() {
+            p[16 + i] = *pos;
+            let at = 16 + MAX_STOPS + i * 4;
+            p[at..at + 4].copy_from_slice(color);
+        }
+        p
+    }
+
+    #[test]
+    fn a_tint_beside_the_picture_leaves_it_alone() {
+        let (width, height) = (16, 8);
+        for rect in [[40., -4., 12., 16.], [15.5, 0., 12., 8.], [-40., 0., 12., 8.], [4., 20., 12., 8.]] {
+            for radius in [0., 6.] {
+                let params = make_params(rect, [radius; 4], &[(0., [0.2, 0.5, 0.8, 1.])], 0.);
+                for mask in [None, Some(vec![255_u8; width * height])] {
+                    let mut actual = vec![[90, 120, 30, 255]; width * height];
+                    let mut expected = actual.clone();
+                    let blend = Blend::new(1, false).unwrap();
+                    Tint::new(&params).mix(blend, &mut actual, width, mask.as_deref());
+                    reference_tint_mix(&Tint::new(&params), blend, &mut expected, width, mask.as_deref());
+                    assert_eq!(actual, expected, "rect={rect:?} radius={radius}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn channel_table_matches_put_for_all_by_channel_modes() {
+        for mode in 1..=MODES {
+            for linear in [false, true] {
+                let blend = Blend::new(mode, linear).unwrap();
+                if !blend.is_by_channel() {
+                    assert!(blend.pair_table().is_none());
+                    continue;
+                }
+                for &s in &[0., 1. / 255., 0.123, 0.5, 128. / 255., 0.876, 1.] {
+                    for &alpha in &[0., 0.25, 0.5, 0.9, 1.] {
+                        let table = blend.channel_table(s, alpha);
+                        for v in 0..=255u8 {
+                            let expected = blend.put([v, v, v, 255], Ink { color: [s; 3], alpha }, 1.);
+                            assert_eq!(table[usize::from(v)], expected[0], "mode={mode} linear={linear} s={s} alpha={alpha} v={v}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mix_layer_matches_reference_for_all_modes_and_alphas() {
+        let mut seed = 42_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as u8
+        };
+        let n = 512;
+        let base_drawn: Vec<[u8; 4]> = (0..n)
+            .map(|i| {
+                let a = match i % 5 {
+                    0 => 0,
+                    1 => 255,
+                    _ => next(),
+                };
+                let r = ((u16::from(next()) * u16::from(a)) / 255) as u8;
+                let g = ((u16::from(next()) * u16::from(a)) / 255) as u8;
+                let b = ((u16::from(next()) * u16::from(a)) / 255) as u8;
+                [r, g, b, a]
+            })
+            .collect();
+        let below: Vec<[u8; 4]> = (0..n)
+            .map(|i| {
+                let a = if i % 3 == 0 { next() } else { 255 };
+                let r = ((u16::from(next()) * u16::from(a)) / 255) as u8;
+                let g = ((u16::from(next()) * u16::from(a)) / 255) as u8;
+                let b = ((u16::from(next()) * u16::from(a)) / 255) as u8;
+                [r, g, b, a]
+            })
+            .collect();
+
+        for mode in 1..=MODES {
+            for linear in [false, true] {
+                let blend = Blend::new(mode, linear).unwrap();
+                for &opacity in &[1., 0.5] {
+                    let mut actual = base_drawn.clone();
+                    let mut expected = base_drawn.clone();
+                    blend.mix_layer(opacity, &mut actual, &below);
+                    for (d, b) in expected.iter_mut().zip(&below) {
+                        let alpha = d[3];
+                        *d = if alpha == 0 {
+                            *b
+                        } else {
+                            let color = [0, 1, 2].map(|i| (f32::from(d[i]) / f32::from(alpha)).min(1.));
+                            blend.put(*b, Ink { color, alpha: f32::from(alpha) / 255. * opacity }, 1.)
+                        };
+                    }
+                    assert_eq!(actual, expected, "mode={mode} linear={linear} opacity={opacity}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tint_mix_matches_reference_across_shapes_masks_and_modes() {
+        let (width, height) = (64, 48);
+        let mut seed = 7_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as u8
+        };
+        let initial: Vec<[u8; 4]> = (0..width * height)
+            .map(|i| {
+                let a = if i % 7 == 0 { next() } else { 255 };
+                [next(), next(), next(), a]
+            })
+            .collect();
+        let mask: Vec<u8> = (0..width * height)
+            .map(|i| match i % 4 {
+                0 => 0,
+                1 => 255,
+                _ => next(),
+            })
+            .collect();
+        let cases = [
+            make_params([0., 0., 64., 48.], [0.; 4], &[(0., [0.2, 0.5, 0.8, 1.])], 0.),
+            make_params([3.25, 2.75, 58.5, 41.5], [12., 4., 8., 16.], &[(0., [0.9, 0.3, 0.1, 0.65])], 0.),
+            make_params([-10., -5., 90., 60.], [20., 20., 20., 20.], &[(0., [0.4, 0.7, 0.2, 0.8])], 0.),
+            make_params(
+                [4.5, 1.5, 55., 45.],
+                [6., 10., 6., 10.],
+                &[(0., [0.1, 0.2, 0.9, 1.]), (0.5, [0.8, 0.8, 0.2, 0.7]), (1., [1., 0.1, 0.3, 0.5])],
+                37.,
+            ),
+        ];
+        for mode in [1, 7, 8, 12, 14, 16, 17, 18, 19] {
+            for linear in [false, true] {
+                let blend = Blend::new(mode, linear).unwrap();
+                for (ci, params) in cases.iter().enumerate() {
+                    for use_mask in [false, true] {
+                        let m = use_mask.then_some(mask.as_slice());
+                        let mut actual = initial.clone();
+                        let mut expected = initial.clone();
+                        Tint::new(params).mix(blend, &mut actual, width, m);
+                        reference_tint_mix(&Tint::new(params), blend, &mut expected, width, m);
+                        assert_eq!(actual, expected, "mode={mode} linear={linear} case={ci} mask={use_mask}");
+                    }
+                }
+            }
+        }
     }
 }
 

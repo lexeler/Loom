@@ -724,6 +724,7 @@ final class Animations {
         var stamp: UInt32?
         var lent = false
         var played: Rest?
+        var shownOpacity: Double?
         var arrival: Int?
         var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
@@ -1024,7 +1025,16 @@ final class Animations {
         return true
     }
 
-    func play(_ e: Element, _ rest: Rest) { motions[ObjectIdentifier(e)]?.played = rest }
+    func play(_ e: Element, _ rest: Rest, opacity: Double) {
+        guard let motion = motions[ObjectIdentifier(e)] else { return }
+        motion.played = rest
+        if lag == 0 { motion.shownOpacity = opacity }
+    }
+
+    func shownOpacity(of e: Element) -> Double? {
+        guard let motion = motion(of: e), motion.paint == paint else { return nil }
+        return motion.shownOpacity
+    }
 
     func canSleepWhenCulled(_ e: Element) -> Bool {
         guard let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return false }
@@ -1039,6 +1049,7 @@ final class Animations {
             painted -= 1
             return
         }
+        if lag == 0 { motion.shownOpacity = nil }
         guard timed.isEmpty, tail == 0 else { return }
         let played = motion.frames.map { $0.isPlayed(at: time) } ?? (e.style.keyframes == nil)
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil

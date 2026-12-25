@@ -57,6 +57,12 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual([inside.isPlayable, outside.isPlayable], [true, true])
     }
 
+    func testShownOpacityWithoutADesktopSurfaceUsesTheElementsOwnStyle() throws {
+        let view = try view(#"ZStack { Rect().opacity(0.75).id("item") }.opacity(0.5)"#)
+        let item = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(view.shownOpacity(of: item), 0.75)
+    }
+
     func testATransformedLayerIsShownMovedAndScaled() {
         let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 60))
         layer.setAffineTransform(LoomTransform(a: 0.5, b: 0, c: 0, d: 0.5, tx: 4, ty: 6))

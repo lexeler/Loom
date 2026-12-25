@@ -60,7 +60,7 @@ final class SoundFiles: LoomAudioAssetSource {
 
     private static func folder(_ folder: URL) throws -> [String: URL] {
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles).filter {
-            !$0.lastPathComponent.hasPrefix(".") && ["wav", "caf", "m4a", "aac", "flac", "mp3", "aiff", "aif", "aifc"].contains($0.pathExtension.lowercased())
+            !$0.lastPathComponent.hasPrefix(".") && ["wav", "caf", "m4a", "aac", "flac", "mp3", "ogg", "oga", "aiff", "aif", "aifc"].contains($0.pathExtension.lowercased())
         }
         var names = Dictionary(files.map { ($0.lastPathComponent, $0) }) { first, _ in first }
         for (stem, group) in Dictionary(grouping: files, by: { $0.deletingPathExtension().lastPathComponent }) where group.count == 1 && names[stem] == nil { names[stem] = group[0] }

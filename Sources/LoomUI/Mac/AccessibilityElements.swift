@@ -423,14 +423,7 @@ extension LoomView {
         guard !elementFrame.isEmpty else { return .zero }
         let frame = relativeRect?.offsetBy(dx: elementFrame.minX, dy: elementFrame.minY) ?? elementFrame
         guard !frame.isEmpty else { return .zero }
-        var visible = frame.intersection(bounds)
-        if relativeRect != nil || wantsAccessibilityRowProxy(e) {
-            var parent = e.layoutParent
-            while let ancestor = parent {
-                if ancestor.kind.isScroll { visible = visible.intersection(rect(of: ancestor)) }
-                parent = ancestor.layoutParent
-            }
-        }
+        let visible = visibleFrame(frame, of: e, inScrolls: relativeRect != nil || wantsAccessibilityRowProxy(e))
         guard (includesOffscreen && !clipped && trust == .app) || (!visible.isNull && !visible.isEmpty) else { return .zero }
         let local = !clipped && trust == .app ? frame : visible
         return window.convertToScreen(convert(local, to: nil))

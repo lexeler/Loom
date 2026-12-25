@@ -369,6 +369,12 @@ python3 Tests/drop/check.py dist/LoomDesktop
 python3 Tests/selection/check.py dist/LoomDesktop
 ```
 
+A window follows `time.tick`, `time.now` and `await` while nothing else moves. This opens one and counts, on Linux with a display:
+
+```sh
+python3 Tests/clock/check.py dist/LoomDesktop
+```
+
 `--swipe x,y,dx` moves two fingers sideways on a trackpad over the point and lifts them, so a row with `.reveal` opens or runs its option. `--scroll` alone leaves the fingers down.
 
 `--bench` plays one scene of [LoomLayoutBench](../../Benchmarks/LoomLayoutBench/README.md) in a window and saves the time of every frame, the processor time and the peak memory. The [perf arena](../../tools/arena/README.md) uses it on Linux and Windows:
@@ -587,7 +593,7 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 ## Linux sounds
 
-`Platform.current.sounds` plays files, data and named sounds through the default output device, each up to 16 MiB and three minutes. WAV and the formats that [`LoomAudioPayload.decodeFile`](../../docs/audio.md) reads, such as MP3, FLAC, M4A, AAC and CAF, are decoded in Swift and need no other program. Everything else, such as Ogg, Opus, AIFF and HE-AAC, needs `ffmpeg`. Up to 32 sounds play at once, and a sound plays to its end even if the caller releases it. The host keeps the last sounds it decoded, up to 3.84 MB, so one that plays again starts without `ffmpeg`. Names and the beep come from the `freedesktop` sound theme in the XDG data folders, other themes are not read. Without the theme the beep is silent. The Mac name `Glass` maps to `complete`. `isAudible` is false when there is no output device. A muted device counts as audible.
+`Platform.current.sounds` plays files, data and named sounds through the default output device, each up to 16 MiB and three minutes. WAV and the formats that [`LoomAudioPayload.decodeFile`](../../docs/audio.md) reads, such as MP3, FLAC, M4A, AAC, CAF, AIFF and Ogg Vorbis, are decoded in Swift and need no other program. Everything else, such as Opus and HE-AAC, needs `ffmpeg`. Up to 32 sounds play at once, and a sound plays to its end even if the caller releases it. The host keeps the last sounds it decoded, up to 3.84 MB, so one that plays again starts without `ffmpeg`. Names and the beep come from the `freedesktop` sound theme in the XDG data folders, other themes are not read. Without the theme the beep is silent. The Mac name `Glass` maps to `complete`. `isAudible` is false when there is no output device. A muted device counts as audible.
 
 `LOOM_SOUND_SMOKE=1` makes `swift test --filter SoundTests` play the beep and `Glass` on the default audio device. It needs `ffmpeg` and the theme.
 

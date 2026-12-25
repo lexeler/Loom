@@ -269,6 +269,25 @@ final class RowReplayTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(replays.last), try XCTUnwrap(replays[6..<30].max()))
     }
 
+    func testRowsAreDrawnAfreshOnlyWhileOneOfThemPulses() throws {
+        let source = """
+        state rows = []
+        ScrollView {
+            VStack(spacing: 4) { for row in rows key row { HStack { Rect().fill("accent").frame(width: 60, height: 20).id("row-" + row) }.padding(4).fillWidth() } }
+        }
+        .fillWidth().fillHeight()
+        """
+        func find(_ id: String, in e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { find(id, in: $0) }.first }
+        func act(_ step: Int, _ screen: Screen) {
+            if step == 10, let row = find("row-3", in: screen.runtime.root) { screen.painter.pulses.begin(row, from: 1, at: screen.clock.now) }
+        }
+        try compare(of: source, [12, 40, 68, 75], act)
+        let replays = try play(of: source, 90, reuses: true, act).replays
+        XCTAssertGreaterThan(try XCTUnwrap(replays[5..<10].min()), 0)
+        XCTAssertEqual(replays[12..<68].max(), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(replays[80...].min()), 0)
+    }
+
     func testRowsThatLeaveTheWindowDuringAnAnimatedChange() throws {
         try compare([4, 5, 7, 9, 10, 12, 15, 16, 19, 24, 27, 33, 36]) { step, screen in
             if step == 3 { screen.change(0.3) { $0.set("rows", self.numbers(Array(1..<40) + [0])) } }

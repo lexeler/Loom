@@ -111,6 +111,7 @@ final class Painter {
     var presses = PressScales()
     var ripples = Ripples()
     var shakes = Shakes()
+    var pulses = Pulses()
     let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
     private var exactFrames: Set<String> = []
@@ -184,6 +185,7 @@ final class Painter {
     let bar = ScrollBar()
     private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
+    var spaceInks: ((Element, Value, CGFloat, CGFloat) -> [Ink])?
     let tabs: TabGroup?
     let rowPins: RowPins?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
@@ -278,6 +280,7 @@ final class Painter {
         fades.update(pressed: pressLook, at: time)
         ripples.removeSettled(at: time)
         shakes.removeSettled(at: time)
+        pulses.removeSettled(at: time)
         rowMoves.removeSettled(at: time)
         animations.match(in: root, leaving: !transitions.isEmpty)
         animations.begin(at: time, mediaOffset: mediaOffset, size: size, tracking: followsPointer)
@@ -289,7 +292,7 @@ final class Painter {
         if exact != exactFrames { rows.removeAll() }
         exactFrames = exact
         turn &+= 1
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty && pulses.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
         prepareExternalGlassPresses(in: root)
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
@@ -319,6 +322,7 @@ final class Painter {
         }
         if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn >= oldest } }
         if !restless.isEmpty { restless = restless.filter { $0.value >= oldest } }
+        if !refused.isEmpty { refused = refused.filter { $0.value.turn >= oldest } }
         if portableFills.finish(turn: oldest) { again(1.0 / 60) }
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
@@ -674,6 +678,8 @@ final class Painter {
     var needsWindow = false
     private var blurDepth = 0
     private var restless: [ObjectIdentifier: Int] = [:]
+    private var refused: [ObjectIdentifier: (turn: Int, blends: Int)] = [:]
+    private var blends = 0
     private var maskOwner: Element?
     private var isCopying = false
 
@@ -745,7 +751,7 @@ final class Painter {
             if side.moving { again(1.0 / 60) }
             guard side.face.shows(turned) else { return }
         }
-        c.alpha *= side?.face.opacity ?? shown?.opacity ?? look.opacity
+        c.alpha *= pulsed(e) ?? side?.face.opacity ?? shown?.opacity ?? look.opacity
         if let entering, entering.children.contains(where: { $0 === e }) { c.alpha *= entering.opacity }
         if let moving { c.alpha *= moving.opacity }
         if replays, moving != nil || frame.origin != e.layerFrame.origin { replays = false }
@@ -849,20 +855,37 @@ final class Painter {
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
         let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight)
+        if look.blend != nil { blends += 1 }
+        let id = ObjectIdentifier(e), blendsBefore = blends
+        var isRefused = false
+        if bend != nil { blends = 0 }
+        defer {
+            if bend != nil {
+                if !isCopying {
+                    if isRefused || refused[id]?.blends == blends {
+                        refused[id] = (turn, blends)
+                    } else if refused.removeValue(forKey: id) != nil {
+                        again(1.0 / 60)
+                    }
+                }
+                blends += blendsBefore
+            }
+        }
         func drawsTurned(_ c: Canvas) -> Bool {
-            if let bend {
+            if let bend, !isRefused, refused[id] == nil {
                 let outer = needsWindow, reads = !c.isFlat && c.t.isStraight, parts = held.count
                 needsWindow = false
                 let tilted = c.tilted(visible, bounds, bend) { canvas, visible in
                     content(canvas, visible)
                     return !(reads && needsWindow)
                 }
-                let staysInPlace = reads && needsWindow
+                let staysInPlace = reads && needsWindow, mixes = blends > 0 && !needsWindow && !isCopying
                 needsWindow = outer || needsWindow
                 if tilted { return true }
                 rewind(seen, scrolled)
                 held.removeSubrange(parts...)
                 if staysInPlace { return false }
+                (isRefused, blends) = (mixes, 0)
             }
             guard turns else { return false }
             if c.turned(visible, content) { return true }
@@ -1220,7 +1243,7 @@ final class Painter {
             animations.settle(e, rest)
             return (nil, false)
         }
-        animations.play(e, rest)
+        animations.play(e, rest, opacity: shown.look.opacity)
         if shown.running, !animations.stands(e) {
             if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, true) }
             again(1.0 / 60)
@@ -1343,7 +1366,8 @@ final class Painter {
         let stencil = e === maskOwner ? nil : imageMask(s.mask.fields)
         let hasStencil = stencil?.isImage == true
         let shader = e.kind == .rect && !hasStencil ? ShaderFill(s.shader) : nil
-        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette, shown: shown) : nil
+        let spaced = spaceInks != nil && s.gradient.fields?["space"]?.asString?.isEmpty == false
+        let gradient = shader != nil ? nil : spaced ? spacedGradient(e, s.gradient, bounds, on: c) : Self.gradient(s.gradient, bounds, palette, shown: shown)
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
@@ -1360,7 +1384,8 @@ final class Painter {
         #endif
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
-        var ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
+        let filled = gradient == nil && shader == nil && wallpaper == nil
+        var ink = filled && !spaced ? (shown?.fill ?? fill(e)).ink : nil
         if let under = liftedBackdrop(e), (ink?.a ?? 0) < 1 {
             c.fill(bounds, radii, under)
             ink = nil
@@ -1433,6 +1458,13 @@ final class Painter {
         guard let fields = style.gradient.fields else { return true }
         let type = fields["type"]?.asString
         return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
+    }
+
+    private func spacedGradient(_ e: Element, _ value: Value, _ bounds: CGRect, on c: Canvas) -> Gradient? {
+        let inks = spaceInks?(e, value, CGFloat(c.t.area(bounds).top), bounds.height) ?? []
+        let last = Double(max(1, inks.count - 1))
+        let stops = inks.enumerated().map { (at: Double($0.offset) / last, ink: $0.element) }
+        return Self.linear(CGPoint(x: bounds.width / 2, y: 0), CGPoint(x: bounds.width / 2, y: bounds.height), stops, bounds.size)
     }
 
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Moving? = nil) -> Gradient? {

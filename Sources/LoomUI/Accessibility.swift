@@ -44,43 +44,6 @@ extension LoomView: LoomAccessibilityHost {
 }
 
 extension LoomView {
-    func wantsAccessibilityRowProxy(_ element: Element) -> Bool {
-        trust == .app && usesAccessibilityRowProxy?(element) == true
-    }
-
-    func isMountedAccessibilityRowProxy(_ element: Element) -> Bool {
-        guard window != nil, !isHiddenOrHasHiddenAncestor, !element.style.hidden,
-              element.style.accessibilityRole != "none", !rect(of: element).isEmpty else { return false }
-        var node = element
-        while let parent = node.parent {
-            guard !parent.style.hidden, parent.style.accessibilityRole != "none",
-                  parent.children.contains(where: { $0 === node }) else { return false }
-            node = parent
-        }
-        return node === runtime.root
-    }
-
-    func isOffscreenAccessibilityRowProxy(_ element: Element) -> Bool {
-        wantsAccessibilityRowProxy(element) && isMountedAccessibilityRowProxy(element)
-            && screenFrame(element, clipped: true).isEmpty
-    }
-
-    func prepareAccessibilityRowAction(_ element: Element) -> Bool {
-        guard wantsAccessibilityRowProxy(element) else { return true }
-        guard isMountedAccessibilityRowProxy(element) else { return false }
-        if isOffscreenAccessibilityRowProxy(element) {
-            reveal(element, allScrollAncestors: true)
-            return wantsAccessibilityRowProxy(element) && isMountedAccessibilityRowProxy(element)
-        }
-        return true
-    }
-
-    func reveal(_ e: Element, allScrollAncestors: Bool = false) {
-        LoomAccessibilityReveal.scroll(to: e, everywhere: allScrollAncestors, isAttached: { isMountedAccessibilityRowProxy(e) }) { ancestor, distance in
-            if ancestor.kind == .hscroll { scroll(ancestor, byX: distance) } else { scroll(ancestor, by: distance) }
-        }
-    }
-
     func adjust(_ e: Element?, up: Bool) -> Bool {
         guard let e, isAdjustable(e), !e.style.hidden, let action = e.style.onAccessibilityAdjust else { return false }
         runtime.perform(action: action, on: e, arguments: [.bool(up)])

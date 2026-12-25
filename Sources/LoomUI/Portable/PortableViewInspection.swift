@@ -18,7 +18,11 @@ public final class LoomViewInput: LoomFocusObserver {
 
 extension LoomView: LoomFocusObserver {
     public func focusChanged(_ focused: Bool) {
-        if !focused { documentTextInput?.unmark() }
+        if !focused {
+            documentTextInput?.unmark()
+            hostedTextSelection?.clear()
+            clearTextSelection()
+        }
         onKeyboardFocus?(focused)
     }
 }
@@ -39,6 +43,18 @@ public extension LoomHostView {
     var backingScaleFactor: CGFloat { window?.backingScaleFactor ?? 1 }
     var isLiveResizing: Bool { window?.inLiveResize == true }
     var inLiveResize: Bool { isLiveResizing }
+}
+
+@_spi(LoomDesktop) extension LoomView {
+    public var accessibilityRow: Element? {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
+        return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
+    }
+
+    public func leavesOutAccessibilityRow() -> (Element) -> Bool {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), !policy.includes || policy.model == nil else { return { _ in false } }
+        return { [weak self] in $0.style.id == policy.id && self?.wantsAccessibilityRowProxy($0) == true }
+    }
 }
 
 public extension LoomView {
@@ -67,6 +83,8 @@ public extension LoomView {
         RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
     }
 
+    func elementActivated(_ element: Element) { activeElement = element }
+
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {
@@ -94,6 +112,7 @@ extension LoomView: LoomControlTimelineHost {
 
 public enum LoomShaders {
     public static var isAvailable: Bool { LoomView.makeSurface != nil }
+    public static func register(bundle: Bundle) {}
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
@@ -158,8 +177,10 @@ public extension LoomView {
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
-        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
-        return surface.snapshot(scale: pixels.scale)
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale), let document = surface.snapshot(scale: pixels.scale) else { return nil }
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
+        let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
+        return drawingHostedLayers(over: base, scale: pixels.scale)
     }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {

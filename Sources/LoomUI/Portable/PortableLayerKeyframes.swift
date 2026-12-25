@@ -78,7 +78,12 @@ extension SimpleLayer: LoomKeyframeTarget {
         LoomHostMotion.play(player)
     }
 
-    public func removeAllAnimations() { removeKeyframes() }
+    public func removeAllAnimations() {
+        removeKeyframes()
+        runs?.removeAll()
+        removeAnimation(forKey: "position")
+        removeAnimation(forKey: "opacity")
+    }
 
     public func removeKeyframes() {
         keyframes?.cut()

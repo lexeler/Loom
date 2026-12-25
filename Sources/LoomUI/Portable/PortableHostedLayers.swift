@@ -152,6 +152,19 @@ extension LoomView {
         if waits { retryHostedStarts() }
     }
 
+    func rescaleHostedLayers() {
+        let scale = themeScale
+        for mounted in mountedLayers where mounted.isCurrent && mounted.view.hosted.contentsScale != scale { place(mounted) }
+    }
+
+    func drawingHostedLayers(over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage {
+        let hosted = mountedLayers.filter { $0.isCurrent && !$0.view.isHidden }.map { mounted in
+            (layer: mounted.view.hosted, frame: mounted.view.frame, opacity: Float(mounted.view.alphaValue))
+        }
+        guard !hosted.isEmpty else { return document }
+        return LoomLayerRaster.composed(hosted, over: document, scale: scale) ?? document
+    }
+
     private func canPlay(_ mounted: LoomMountedLayer, in viewport: CGRect) -> Bool {
         guard playsHostedLayers, playbackActive else { return false }
         if documentLayer != nil { return true }
@@ -178,7 +191,9 @@ extension LoomView {
         if motion == nil { layer.frame = CGRect(origin: .zero, size: frame.size) }
         if let motion, mounted.size != frame.size { motion.resize(to: frame.size, curve: nil) }
         mounted.size = frame.size
-        mounted.hosted.update(element, size: frame.size, scale: layer.contentsScale, space: LoomRasterSpace.sRGB, theme: theme)
+        let scale = themeScale
+        layer.contentsScale = scale
+        mounted.hosted.update(element, size: frame.size, scale: scale, space: LoomRasterSpace.sRGB, theme: theme)
     }
 }
 #endif

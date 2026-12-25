@@ -40,6 +40,8 @@ final class PortableLoomViewTests: XCTestCase {
             return LoomElementInspector(runtime: session.runtime, bounds: bounds, pressed: session.runtime.root.children.first, drawnFrameInRoot: { $0.frame },
                                         isInteractive: isInteractive, inspectionColor: { _ in nil }, inspectionText: { _, _ in ("", nil, 0) })
         }
+        func pointerState(of element: Element) -> LoomPointerState? { element.style.id == "button" ? LoomPointerState(x: 0.5) : nil }
+        func setPointerRoll(_ roll: Double, reference: String) { events.append("roll \(roll) \(reference)") }
         func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
@@ -76,6 +78,25 @@ final class PortableLoomViewTests: XCTestCase {
             view.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 15, y: 30), phase: .began))
         }
         XCTAssertEqual(surface.events, ["magnify 5 20", "host", "magnify 5 20"])
+    }
+
+    func testAHostReadsThePointerStateAndStopsListening() {
+        XCTAssertEqual(view.pointerState(of: "button"), LoomPointerState(x: 0.5))
+        XCTAssertNil(view.pointerState(of: "field"))
+        XCTAssertNil(view.pointerState(of: "missing"))
+        view.setPointerRoll(0.25, reference: "button")
+        XCTAssertEqual(surface.events, ["roll 0.25 button"])
+        var heard: [String] = []
+        let stop = view.observePointer { heard.append("first") }, other = view.observePointer { heard.append("second") }
+        view.pointerPosesChanged()
+        XCTAssertEqual(heard.sorted(), ["first", "second"])
+        stop()
+        view.pointerPosesChanged()
+        XCTAssertEqual(heard.count, 3)
+        XCTAssertEqual(heard.last, "second")
+        other()
+        view.pointerPosesChanged()
+        XCTAssertEqual(heard.count, 3)
     }
 
     func testElementsAreFoundWhereTheyAreDrawn() throws {
@@ -128,6 +149,23 @@ final class PortableLoomViewTests: XCTestCase {
         let runtime = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .untrusted).runtime
         XCTAssertNotNil(runtime.exceeded)
         XCTAssertLessThanOrEqual(runtime.liveElements, 64)
+    }
+
+    func testTrustSetAfterCreationReachesTheRunningDocument() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "pages", summary: "Pages", functions: [LoomFunction("pages.open", ["name"], kind: .action, access: .app, summary: "Opens a page")]))
+        var opened: [String] = []
+        libraries.implementAction("pages.open") { args, _ in opened.append(args.first?.asString ?? "") }
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.libraries = libraries
+        let document = try LoomCompiler.compile("import pages\non go(name) { pages.open(name) }\nRect()", libraries: libraries, trust: .app)
+        let view = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .untrusted)
+        for (trust, name, expected) in [(.untrusted, "a", []), (.app, "b", ["b"]), (.untrusted, "c", ["b"]), (.app, "d", ["b", "d"])] as [(LoomTrust, String, [String])] {
+            view.trust = trust
+            XCTAssertEqual(view.runtime.trust, trust)
+            _ = view.handle("go", [.string(name)])
+            XCTAssertEqual(opened, expected)
+        }
     }
 
     func testPresentationChangesUpdateOnce() {
@@ -240,6 +278,40 @@ final class PortableLoomViewTests: XCTestCase {
         LoomNativeSlots.register("test.slot") { (width: CGFloat) in LoomViewSlot(LoomHostView(frame: CGRect(x: 0, y: 0, width: width, height: 1))) }
         XCTAssertEqual(LoomNativeSlots.slot("test.slot", CGFloat(7))?.nativeHost.frame.width, 7)
         XCTAssertNil(LoomNativeSlots.slot("test.slot", "text"))
+    }
+
+    func testAHostChoosesTheAccessibilityParentOfADocument() {
+        let other = LoomHostView(frame: .zero)
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, window.root)
+        view.setAccessibilityParent(other)
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.hostAccessibilityParent = { fallback in fallback() }
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.hostAccessibilityParent = { [window] _ in window.root }
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, window.root)
+        view.hostAccessibilityParent = { _ in nil }
+        XCTAssertNil(view.accessibilityParent())
+        view.hostAccessibilityParent = nil
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { false }, rows: { [] })
+        XCTAssertNil(view.accessibilityParent())
+    }
+
+    func testAHostAnswersAnAccessibilityHitInsteadOfItsDocument() {
+        window.origin = CGPoint(x: 1000, y: 500)
+        let point = CGPoint(x: 1015, y: 515), body = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), other = LoomHostView(frame: .zero)
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, view)
+        view.accessibilityHitFallback = { _ in other }
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, other)
+        view.addSubview(body)
+        XCTAssertIdentical(window.root.accessibilityHitTest(point) as? LoomHostView, body)
+        XCTAssertIdentical(view.accessibilityHitTest(CGPoint(x: 1050, y: 550)) as? LoomHostView, other)
+        var asked: [CGPoint] = []
+        view.hostAccessibilityHitTest = { asked.append($0); return $1() }
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, body)
+        XCTAssertEqual(asked, [point])
+        view.hostAccessibilityHitTest = { _, _ in nil }
+        XCTAssertNil(view.accessibilityHitTest(point))
+        XCTAssertIdentical(window.root.accessibilityHitTest(point) as? LoomHostView, window.root)
     }
 
     func testAnInteractionViewStaysOverItsElement() throws {

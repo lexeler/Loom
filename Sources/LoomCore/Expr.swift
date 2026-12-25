@@ -248,16 +248,84 @@ public struct Expr: Hashable {
         fieldInfo = whole == depSet && fields.isEmpty ? nil : ExprFieldDeps(whole: whole, fields: fields)
     }
 
-    var selector: (slot: Int, key: Operand)? {
-        guard case let .binary(a, b, op) = fast, op == .eq || op == .ne else { return nil }
-        switch (a, b) {
-        case let (.slot(s), k), let (k, .slot(s)):
-            switch k {
-            case .local, .localField: return (s, k)
+    struct Selector: Hashable {
+        let slot: Int
+        let key: Operand
+        let membership: Bool
+    }
+
+    private static func selectorFromPrefix(_ code: [Instr], end: Int) -> Selector? {
+        guard end >= 3 else { return nil }
+        if case let .slot(s) = code[0], case .call(.contains, 2) = code[end - 1] {
+            if end == 3 {
+                switch code[1] {
+                case let .local(l): return Selector(slot: Int(s), key: .local(Int(l)), membership: true)
+                case let .localField(l, site): return Selector(slot: Int(s), key: .localField(Int(l), site), membership: true)
+                default: return nil
+                }
+            }
+            if end == 4, case let .local(l) = code[1], case let .field(site) = code[2] {
+                return Selector(slot: Int(s), key: .localField(Int(l), site), membership: true)
+            }
+            return nil
+        }
+        guard case let .binary(op) = code[end - 1], op == .eq || op == .ne else { return nil }
+        if case let .slot(s) = code[0] {
+            if end == 3 {
+                switch code[1] {
+                case let .local(l): return Selector(slot: Int(s), key: .local(Int(l)), membership: false)
+                case let .localField(l, site): return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+                default: return nil
+                }
+            }
+            if end == 4, case let .local(l) = code[1], case let .field(site) = code[2] {
+                return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+            }
+            return nil
+        }
+        guard case let .slot(s) = code[end - 2] else { return nil }
+        if end == 3 {
+            switch code[0] {
+            case let .local(l): return Selector(slot: Int(s), key: .local(Int(l)), membership: false)
+            case let .localField(l, site): return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
             default: return nil
             }
-        default: return nil
         }
+        if end == 4, case let .local(l) = code[0], case let .field(site) = code[1] {
+            return Selector(slot: Int(s), key: .localField(Int(l), site), membership: false)
+        }
+        return nil
+    }
+
+    var selector: Selector? {
+        if case let .binary(a, b, op) = fast, op == .eq || op == .ne {
+            switch (a, b) {
+            case let (.slot(s), k), let (k, .slot(s)):
+                switch k {
+                case .local, .localField: return Selector(slot: s, key: k, membership: false)
+                default: return nil
+                }
+            default: return nil
+            }
+        }
+        let end = code.last == .unary(.not) ? code.count - 1 : code.count
+        if end == 3 || end == 4, let direct = Self.selectorFromPrefix(code, end: end) {
+            return direct
+        }
+        guard !calls, !iterates, code.count >= 6 else { return nil }
+        let condEnd: Int
+        if case .jumpIfFalse = code[3] {
+            condEnd = 3
+        } else if code.count >= 7, case .jumpIfFalse = code[4] {
+            condEnd = 4
+        } else {
+            return nil
+        }
+        guard let sel = Self.selectorFromPrefix(code, end: condEnd), depSet.isOnly(sel.slot) else { return nil }
+        for i in (condEnd + 1)..<code.count {
+            if case let .slot(other) = code[i], Int(other) == sel.slot { return nil }
+        }
+        return sel
     }
 
     struct Facts {
