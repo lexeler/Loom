@@ -308,7 +308,7 @@ Hosts apply add-on rules with `view.hapticBudget = .plugin`. Tests substitute a 
 
 ### on fieldKey, on paste
 
-`on fieldKey(name, id, send, modifiers)` runs before `on key` while one of the screen's text fields has focus, with the field's `id`, `send` true when Return matches the user's send key, and the `modifiers` list as in `on key`.
+`on fieldKey(name, id, send, modifiers)` runs before `on key` while a text field (in LoomDesktop also a `KeyEntry`) has focus, with its `id`, `send` true when Return matches the user's send key, and the `modifiers` list as in `on key`.
 
 `on paste(id, text)` runs on a paste into a field (host only). Each takes the key or paste unless it calls `ui.pass()` (`plugin.passKey()` in an add-on). Tests call them with `handle("fieldKey", args: ["return", "composer", true])`.
 

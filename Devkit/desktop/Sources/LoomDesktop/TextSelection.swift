@@ -32,24 +32,18 @@ struct TextSelection {
 
     var selected: String { Self.part(text, range) }
 
-    static func part(_ text: String, _ range: Range<Int>) -> String { String(decoding: Array(text.utf8)[range], as: UTF8.self) }
+    static func part(_ text: String, _ range: Range<Int>) -> String { LoomShownTextSelection.copy(in: text, utf8: range) ?? "" }
 
     static func span(_ text: String, _ offset: Int, _ unit: Unit) -> Range<Int> {
         let bytes = text.utf8, limit = bytes.count
         let at = max(0, min(limit, offset))
         if unit == .whole { return 0..<limit }
+        if unit == .word { return LoomShownTextSelection.word(in: text, atUTF8: at) }
+        if unit == .paragraph { return LoomShownTextSelection.paragraph(in: text, atUTF8: at) }
         var index = text.startIndex
         while index < text.endIndex, bytes.distance(from: bytes.startIndex, to: text.index(after: index)) <= at { index = text.index(after: index) }
-        func place(_ i: String.Index) -> Int { bytes.distance(from: bytes.startIndex, to: i) }
-        if unit == .character { return place(index)..<place(index) }
-        if index == text.endIndex, index > text.startIndex { index = text.index(before: index) }
-        guard index < text.endIndex else { return 0..<0 }
-        let matches: (String.Index) -> Bool = unit == .paragraph ? { !text[$0].isNewline } : { LoomTextEdit.isWord(text, $0) }
-        guard matches(index) else { return place(index)..<place(text.index(after: index)) }
-        var low = index, high = text.index(after: index)
-        while low > text.startIndex, matches(text.index(before: low)) { low = text.index(before: low) }
-        while high < text.endIndex, matches(high) { high = text.index(after: high) }
-        return place(low)..<place(high)
+        let caret = bytes.distance(from: bytes.startIndex, to: index)
+        return caret..<caret
     }
 }
 
