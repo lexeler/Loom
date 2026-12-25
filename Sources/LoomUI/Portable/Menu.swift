@@ -232,8 +232,8 @@ public final class LoomMenuPresenter {
         LoomMenuWindow.finishDismissals(over: window)
         if appearMode == .click, let press = LoomOpeningPress.current(in: window, event: event) {
             openingPress = press
-            press.onRelease = { [weak self] point, dragged in
-                self?.releaseOpeningPress(at: point, dragged: dragged)
+            press.onRelease = { [weak self, weak window] point, dragged in
+                self?.releaseOpeningPress(at: window.map { $0.menuPoint($0.convertPoint(fromScreen: point)) } ?? point, dragged: dragged)
             }
             press.protect()
         }

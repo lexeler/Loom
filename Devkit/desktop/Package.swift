@@ -72,7 +72,7 @@ if !capture.isEmpty {
     ]
 }
 
-let services = Context.environment["LOOM_PLATFORM_SERVICES"] ?? Context.packageDirectory + "/../../../PlatformServices"
+let services = URL(fileURLWithPath: Context.environment["LOOM_PLATFORM_SERVICES"] ?? Context.packageDirectory + "/../../../PlatformServices").standardized.path
 if let rust = Context.environment["LOOM_ANDROID"] {
     package.products = [.library(name: "LoomAndroid", type: .dynamic, targets: ["LoomAndroid"])]
     package.targets = [
@@ -91,29 +91,30 @@ if let rust = Context.environment["LOOM_ANDROID"] {
 } else if Context.environment["LOOM_PLATFORM_SERVICES"] != nil || isPortable && FileManager.default.fileExists(atPath: services + "/Package.swift") {
     package.dependencies.append(.package(name: "PlatformServices", path: services))
     #if os(Windows)
-    package.dependencies.append(.package(name: "PlatformIsolation", path: services + "/../PlatformIsolation"))
+    package.dependencies.append(.package(name: "PlatformIsolation", path: URL(fileURLWithPath: services + "/../PlatformIsolation").standardized.path))
     package.targets.first { $0.name == "WindowsClipboard" }?.dependencies += [.product(name: "IsolatedProcess", package: "PlatformIsolation"), .product(name: "LoomAudioPayload", package: "Loom")]
-    package.targets.first { $0.name == "WindowsClipboardTests" }?.dependencies.append(.product(name: "LoomAudioPayload", package: "Loom"))
+    package.targets.first { $0.name == "WindowsClipboardTests" }?.dependencies += ["HostInput", .product(name: "LoomAudioPayload", package: "Loom")]
     #endif
     package.targets += [
         .target(name: "HostInput", dependencies: ["CLoomHost"]),
         .testTarget(name: "HostInputTests", dependencies: ["HostInput"], linkerSettings: secondTestLink),
     ]
-    package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append("HostInput")
+    package.targets.filter { $0.name.hasPrefix("WindowsClipboard") }.forEach { $0.dependencies.append("HostInput") }
     for target in package.targets where target.name != "CLoomHost" {
         target.swiftSettings = (target.swiftSettings ?? []) + [.define("LOOM_PLATFORM_SERVICES")]
         target.dependencies.append(.product(name: "PlatformServices", package: "PlatformServices"))
-        if target.name == "LoomDesktop" { target.dependencies.append("WindowsClipboard") }
+        if target.name == "LoomDesktop" { target.dependencies += ["WindowsClipboard", "HostInput"] }
         target.dependencies.append(.product(name: "PlatformWindows", package: "PlatformServices"))
     }
     #if os(Linux)
-    let linux: [Target.Dependency] = ["CLoomHost", "HostInput", .product(name: "PlatformServices", package: "PlatformServices"), .product(name: "PlatformLinux", package: "PlatformServices")]
+    let linux: [Target.Dependency] = ["CLoomHost", "HostInput", .product(name: "PlatformServices", package: "PlatformServices"), .product(name: "PlatformLinux", package: "PlatformServices"), .product(name: "PlatformWindows", package: "PlatformServices")]
     let sounds: [Target.Dependency] = [.product(name: "LoomAudioPayload", package: "Loom")]
     package.targets += [
         .target(name: "LinuxPortal", dependencies: linux + sounds),
         .testTarget(name: "LinuxPortalTests", dependencies: linux + sounds + ["LinuxPortal"], linkerSettings: hostLink),
     ]
     package.targets.first { $0.name == "LoomDesktop" }?.dependencies.append("LinuxPortal")
+    package.products.append(.library(name: "LinuxPortal", targets: ["LinuxPortal"]))
     #endif
 }
 #if !os(macOS)

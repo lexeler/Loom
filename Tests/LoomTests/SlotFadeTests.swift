@@ -27,6 +27,24 @@ final class SlotFadeTests: XCTestCase {
         XCTAssertEqual(fade([0, 1], ["duration": .double(0.2), "curve": .string("easeOut")])?.curve, LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0))
     }
 
+    func testOnlyStopsInsideTheSlotHideSomething() {
+        for (stops, hides) in [([0, 1], false), ([0.1, 1], true), ([0, 0.9], true), ([0.1, 0.9], true), ([1, 1], true), ([-1, 2], false)] as [([Double], Bool)] {
+            XCTAssertEqual(LoomSlotFade.hides(fade(stops)?.locations ?? []), hides, "\(stops)")
+        }
+        XCTAssertFalse(LoomSlotFade.hides([]))
+        XCTAssertEqual(LoomSlotFade.strengths, [0, 1, 1, 0])
+    }
+
+    func testAFadeMovesFromTheShownStopsAndStaysWhenNothingChanges() throws {
+        let still = try XCTUnwrap(fade([0.25, 0.75])), moving = try XCTUnwrap(fade([0.25, 0.75], ["duration": .double(0.2)])), curve = try XCTUnwrap(moving.curve)
+        XCTAssertEqual(still.step(from: nil, shown: nil), .place)
+        XCTAssertEqual(still.step(from: [0, 0, 1, 1], shown: [0, 0.1, 1, 1]), .place)
+        XCTAssertEqual(moving.step(from: nil, shown: nil), .place)
+        XCTAssertEqual(moving.step(from: [0, 0, 1, 1], shown: nil), .move(from: [0, 0, 1, 1], curve))
+        XCTAssertEqual(moving.step(from: [0, 0, 1, 1], shown: [0, 0.1, 1, 1]), .move(from: [0, 0.1, 1, 1], curve))
+        XCTAssertEqual(moving.step(from: [0, 0.25, 0.75, 1], shown: [0, 0.1, 1, 1]), .stay)
+    }
+
     func testSlotSurfacePlanResolvesFallbackAndPerCornerGeometry() {
         let plain = LoomSlotSurfacePlan(corners: .null, cornerRadius: 0, mask: .null)
         XCTAssertNil(plain.corners)

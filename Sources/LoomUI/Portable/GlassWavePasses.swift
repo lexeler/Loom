@@ -1,12 +1,6 @@
 import Foundation
 import LoomCore
 
-extension LoomGlassWaveSpec {
-    func color(at index: Int) -> Value {
-        index < colors.count ? colors[index] : colors.first ?? .null
-    }
-}
-
 enum GlassWavePass: Equatable {
     case content, multiply, mask, displacement
 

@@ -73,7 +73,7 @@ The property is weak: the host keeps the editor alive. The editor paints with `s
 - **Marked text.** `mark` replaces the marked range (or the selection) and selects inside it; an empty string cancels the composition. The view calls `unmark()` when it resigns first responder.
 - **Drags.** The view registers `draggedTypes` and asks `dragOperation` and `performDrop` before its document's drop targets; `nil` means the input does not take the drag.
 
-The TextKit 1 editor, an editable document view without a text view, has [its own page](hosting-editor.md).
+The stock editors, for the Mac and for Linux and Windows, have [their own page](hosting-editor.md).
 
 ## Glass
 

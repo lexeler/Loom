@@ -60,6 +60,18 @@ final class HostedViewMovesTests: XCTestCase {
         XCTAssertFalse(plays(shared: true))
     }
 
+    func testOnlyAShownViewOnACommittedScreenPlaysItsExit() {
+        func leaves(committed: Bool = true, suppressed: Bool = false, quiet: Bool = false, still: Bool = false, shown: Bool = true) -> Bool {
+            LoomHostedEntrance(isCommitted: committed, isSuppressed: suppressed, isQuiet: quiet, holdsStill: still).leaves(isShown: shown)
+        }
+        XCTAssertTrue(leaves())
+        XCTAssertTrue(leaves(suppressed: true))
+        XCTAssertFalse(leaves(committed: false))
+        XCTAssertFalse(leaves(quiet: true))
+        XCTAssertFalse(leaves(still: true))
+        XCTAssertFalse(leaves(shown: false))
+    }
+
     func testAKeptViewDoesNotAskWhetherItEnters() {
         var questions = 0
         func ask() -> Bool {

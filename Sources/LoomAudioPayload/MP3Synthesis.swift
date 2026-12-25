@@ -51,7 +51,14 @@ struct MP3Synthesis {
     }
     private static let shortFoldsScalar = (0..<12).map { index in shapes[2][index] * (index < 3 ? 1 : -1) }
     private static let folds = (0..<8).flatMap { kind in
-        (0..<36).flatMap { index in (0..<2).map { half in lines { line in (kind > 3 && half == 0 && line < 2 ? shapes[0][index] : kind == 6 ? 0 : shapes[kind % 4][index]) * (index < 9 ? 1 : -1) } } }
+        (0..<36).flatMap { index in
+            (0..<2).map { half in
+                lines { line in
+                    let shape: Float = kind > 3 && half == 0 && line < 2 ? shapes[0][index] : kind == 6 ? 0 : shapes[kind % 4][index]
+                    return shape * (index < 9 ? 1 : -1)
+                }
+            }
+        }
     }
     private static let shortFolds = (0..<2).flatMap { mixed in
         (0..<12).flatMap { index in (0..<2).map { half in lines { line in mixed == 1 && half == 0 && line < 2 ? 0 : shapes[2][index] * (index < 3 ? 1 : -1) } } }

@@ -221,27 +221,28 @@ final class WallpaperTests: XCTestCase {
         XCTAssertEqual(try swirl(", canvas: \"screen\""), try swirl(", canvas: [100, 100]"))
     }
 
-    private func pattern(_ fields: [String: Value], colors: Int = 4, dark: Bool = false) -> WallpaperPattern {
-        WallpaperPattern("stars", LoomRecord(fields), colors: colors, dark: dark)
+    private func pattern(_ fields: [String: Value], colors: Int = 4, dark: Bool = false) throws -> WallpaperPattern {
+        let wallpaper: [String: Value] = ["type": "wallpaper", "pattern": "stars", "colors": .list(Array(repeating: "red", count: colors))]
+        return try XCTUnwrap(Wallpaper(.record(LoomRecord(fields.merging(wallpaper) { $1 })), Palette(file: nil, name: dark ? "Night" : "Day"))?.pattern)
     }
 
-    func testAPatternIsMixedOnlyOverSeveralLightColors() {
-        XCTAssertTrue(pattern([:]).blends)
-        XCTAssertEqual(pattern([:]).opacity, 0.5)
-        XCTAssertEqual(pattern(["intensity": .int(-30)]).opacity, 0.3)
-        for plain in [pattern([:], colors: 1), pattern([:], colors: 0), pattern([:], dark: true), pattern(["invert": .bool(true)])] {
+    func testAPatternIsMixedOnlyOverSeveralLightColors() throws {
+        XCTAssertTrue(try pattern([:]).blends)
+        XCTAssertEqual(try pattern([:]).args.opacity, 0.5)
+        XCTAssertEqual(try pattern(["intensity": .int(-30)]).args.opacity, 0.3)
+        for plain in [try pattern([:], colors: 1), try pattern([:], colors: 0), try pattern([:], dark: true), try pattern(["invert": .bool(true)])] {
             XCTAssertFalse(plain.blends)
-            XCTAssertEqual(plain.opacity, 1)
+            XCTAssertEqual(plain.args.opacity, 1)
         }
-        XCTAssertTrue(pattern(["invert": .bool(false)], dark: true).blends)
-        XCTAssertTrue(pattern(["invert": .null]).blends)
+        XCTAssertTrue(try pattern(["invert": .bool(false)], dark: true).blends)
+        XCTAssertTrue(try pattern(["invert": .null]).blends)
     }
 
-    func testTilesStartAtTheBottomOfTheWallpaper() {
+    func testTilesStartAtTheBottomOfTheWallpaper() throws {
         let picture = CGSize(width: 100, height: 200), frame = CGRect(x: 0, y: 0, width: 600, height: 300)
-        XCTAssertEqual(pattern([:]).tiles(picture, in: frame), [0, 250, 500].map { CGRect(x: $0, y: -200, width: 250, height: 500) })
-        XCTAssertEqual(pattern(["patternSize": .list([.int(200), .int(200)])]).tiles(picture, in: frame), [CGRect(x: 0, y: -200, width: 500, height: 500), CGRect(x: 500, y: -200, width: 500, height: 500)])
-        XCTAssertEqual(pattern([:], colors: 0).tiles(picture, in: frame), [CGRect(x: 0, y: -350, width: 600, height: 1200)])
+        XCTAssertEqual(try pattern([:]).tiles(picture, in: frame), [0, 250, 500].map { CGRect(x: $0, y: -200, width: 250, height: 500) })
+        XCTAssertEqual(try pattern(["patternSize": .list([.int(200), .int(200)])]).tiles(picture, in: frame), [CGRect(x: 0, y: -200, width: 500, height: 500), CGRect(x: 500, y: -200, width: 500, height: 500)])
+        XCTAssertEqual(try pattern([:], colors: 0).tiles(picture, in: frame), [CGRect(x: 0, y: -350, width: 600, height: 1200)])
     }
 
     private func patterned(_ options: String, _ modifiers: String = "", colors: String = "[\"#6080a0\", \"#6080a0\"]", prepare: (Screen) throws -> Void = { _ in }) throws -> Data {

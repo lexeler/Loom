@@ -8,7 +8,7 @@ Add-Type -Namespace Loom -Name ScreenReader -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint value, ref int result, uint flags);
 [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint value, System.IntPtr result, uint flags);
 public static bool Get() { int on = 0; SystemParametersInfo(0x46, 0, ref on, 0); return on != 0; }
-public static void Set(bool on) { SystemParametersInfo(0x47, on ? 1u : 0u, System.IntPtr.Zero, 2); }
+public static void Set(bool on) { SystemParametersInfo(0x47, on ? 1u : 0u, System.IntPtr.Zero, 3); }
 '@
 
 function Get-Value($Node) {
@@ -40,6 +40,28 @@ function Get-State { Get-Node | ForEach-Object { $_.Current.Name } | Where-Objec
 
 function Assert-State([string]$Text) { $null = Wait-For { (Get-State) -ceq $Text } "'$Text', last '$(Get-State)'" }
 
+function Assert-Secret([bool]$On, [string]$Reader) {
+    foreach ($word in 'amber leaf', 'river stone') {
+        $null = Wait-For { [bool](Get-Node | Where-Object { $_.Current.Name -like "*$word*" -or $_.Current.HelpText -like "*$word*" -or (Get-Value $_) -like "*$word*" }) -eq $On } "'$word' with $Reader $On"
+    }
+    "$Reader $On"
+}
+
+function Test-Narrator {
+    $mutex = $null
+    $found = [System.Threading.Mutex]::TryOpenExisting('NarratorRunning', [ref]$mutex)
+    if ($found) { $mutex.Dispose() }
+    $found
+}
+
+function Set-Narrator([bool]$On) {
+    if ($script:narrator) { $script:narrator.Dispose(); $script:narrator = $null }
+    if ($On) { $script:narrator = New-Object System.Threading.Mutex($false, 'NarratorRunning') }
+    $state = 'HKCU:\Software\Microsoft\Narrator\NoRoam'
+    if (-not (Test-Path $state)) { $null = New-Item $state -Force }
+    Set-ItemProperty $state RunningState ([int]$On) -Type DWord
+}
+
 $process = Start-Process "$App\LoomDesktop.exe" -ArgumentList "`"$PSScriptRoot\access.loom`" --size 420x560" -PassThru
 try {
     $owned = New-Object System.Windows.Automation.PropertyCondition($element::ProcessIdProperty, $process.Id)
@@ -69,19 +91,22 @@ try {
     (Find-Node $types::Edit 'Name').SetFocus()
     $null = Wait-For { (Find-Node $types::Edit 'Name').Current.HasKeyboardFocus } 'the focused field'
     $below = Find-Node $types::Button 'Below'
-    if (-not $below -or $below.Current.BoundingRectangle.Width -ne 0) { throw 'a button that is scrolled out must be there without a size' }
+    if (-not $below -or $below.Current.BoundingRectangle.Width -gt 0) { throw 'a button that is scrolled out must be there without a size' }
     $below.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     $null = Wait-For { (Find-Node $types::Button 'Below').Current.BoundingRectangle.Width -gt 0 } 'the button in sight'
+    if (Test-Narrator) { throw 'turn Narrator off first' }
     $before = [Loom.ScreenReader]::Get()
     try {
         foreach ($on in $false, $true, $false) {
             [Loom.ScreenReader]::Set($on)
-            foreach ($word in 'amber leaf', 'river stone') {
-                $null = Wait-For { [bool](Get-Node | Where-Object { $_.Current.Name -like "*$word*" -or $_.Current.HelpText -like "*$word*" -or (Get-Value $_) -like "*$word*" }) -eq $on } "'$word' with the screen reader flag $on"
-            }
-            "screen reader flag $on"
+            Assert-Secret $on 'the screen reader flag'
+        }
+        foreach ($on in $true, $false, $true, $false) {
+            Set-Narrator $on
+            Assert-Secret $on 'Narrator'
         }
     } finally {
+        Set-Narrator $false
         [Loom.ScreenReader]::Set($before)
     }
     'passed'

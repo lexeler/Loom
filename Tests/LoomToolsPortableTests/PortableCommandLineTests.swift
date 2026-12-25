@@ -46,6 +46,38 @@ final class PortableCommandLineTests: XCTestCase {
         return report
     }
 
+    #if os(Linux) || os(Windows)
+    func testTheProgramReadsTheDeepestScreensAndRefusesDeeperOnes() throws {
+        #if os(Windows)
+        let name = "loomc.exe"
+        #else
+        let name = "loomc"
+        #endif
+        let program = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent(name)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: program.path), "loomc isn't built")
+        let folder = try makeDirectory()
+        func check(_ opening: String, _ depth: Int) throws -> (ending: Process.TerminationReason, status: Int32, output: String) {
+            let screen = folder.appendingPathComponent("deep.loom"), process = Process(), output = Pipe()
+            try Data((String(repeating: opening + " { ", count: depth) + "Text(\"x\")" + String(repeating: " }", count: depth)).utf8).write(to: screen)
+            process.executableURL = program
+            process.arguments = ["check", screen.path]
+            process.currentDirectoryURL = folder
+            process.standardOutput = output
+            process.standardError = output
+            try process.run()
+            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return (process.terminationReason, process.terminationStatus, text)
+        }
+        for opening in ["VStack", "if true"] {
+            let deepest = try check(opening, 124), deeper = try check(opening, 5_000)
+            XCTAssertEqual(deepest.status, 0, "\(opening) \(deepest.output)")
+            XCTAssertEqual(deeper.ending, .exit, opening)
+            XCTAssertTrue(deeper.output.contains("nesting deeper than 128 levels"), "\(opening) \(deeper.output)")
+        }
+    }
+    #endif
+
     func testContractCatalogAndComponentSelection() throws {
         let folder = try makeDirectory()
         try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
@@ -152,6 +184,47 @@ final class PortableCommandLineTests: XCTestCase {
         let duplicate = LoomPortableCommandLine.run(["loomc", "new", "screen", "screens/demo.card"], currentDirectory: folder)
         XCTAssertEqual(duplicate.exitCode, 1)
         XCTAssertTrue(duplicate.stderr.contains("already exists"))
+    }
+
+    func testNewTakesAPathThatEndsInLoom() throws {
+        let folder = try makeDirectory()
+        let created = LoomPortableCommandLine.run(["loomc", "new", "screen", "screens/card.loom"], currentDirectory: folder)
+        XCTAssertEqual(created.exitCode, 0, created.stderr)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("screens").path).sorted(),
+                       ["card.loom", "card.mock.json", "card.test.loom"])
+        let fixture = LoomPortableCommandLine.run(["loomc", "new", "screen", "card.test.loom"], currentDirectory: folder)
+        XCTAssertEqual(fixture.exitCode, 1)
+    }
+
+    func testCommandsOfTheMacToolSayThatTheyAreNotHere() throws {
+        let folder = try makeDirectory()
+        let options = ["test": "--test", "shot": "--shot", "tree": "--inspect, or --shot with --tree", "query": "--query",
+                       "validate": "--validate", "run": "--journal", "profile": "--profile", "budget": "--budget",
+                       "record": "--record", "previews": "--previews", "task": "", "bench": ""]
+        for (name, option) in options {
+            let result = LoomPortableCommandLine.run(["loomc", name, "screen.loom"], currentDirectory: folder)
+            let desktop = option.isEmpty ? "" : ". On Linux and Windows use LoomDesktop \(option) from Devkit/desktop"
+            XCTAssertEqual(result.exitCode, 2, name)
+            XCTAssertEqual(result.stderr, "loomc \(name) is only in the macOS loomc\(desktop)\n")
+        }
+    }
+
+    func testCommandsOfTheMacToolAnswerWithOneJSONObject() throws {
+        let folder = try makeDirectory()
+        let payload = try json(["test", "screen.loom", "--json"], exitCode: 2, in: folder)
+        XCTAssertEqual(payload["ok"] as? Bool, false)
+        XCTAssertEqual((payload["error"] as? String)?.hasPrefix("loomc test is only in the macOS loomc"), true)
+    }
+
+    func testOnlyAFileWithTheNameOfACommandIsCompiled() throws {
+        let folder = try makeDirectory()
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("test"), withIntermediateDirectories: false)
+        let directory = LoomPortableCommandLine.run(["loomc", "test"], currentDirectory: folder)
+        XCTAssertEqual(directory.exitCode, 2)
+        XCTAssertTrue(directory.stderr.hasPrefix("loomc test is only in the macOS loomc"), directory.stderr)
+        try Data(#"Text("a")"#.utf8).write(to: folder.appendingPathComponent("run"))
+        let file = LoomPortableCommandLine.run(["loomc", "run"], currentDirectory: folder)
+        XCTAssertEqual(file.exitCode, 0, file.stderr)
     }
 
     private func json(_ arguments: [String], exitCode: Int32, in folder: URL) throws -> [String: Any] {

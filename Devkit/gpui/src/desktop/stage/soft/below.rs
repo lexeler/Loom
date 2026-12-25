@@ -56,6 +56,9 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true)?;
     s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|read| area.intersect(read) == area);
     (group.bounds, group.fit_pixels, group.is_sharp) = (area, true, step == 1.);
+    if group.is_sharp {
+        group.step_letters(s.scale);
+    }
     if group.is_partial && look.step(s.scale).is_none() {
         return None;
     }
@@ -144,7 +147,7 @@ pub(in crate::desktop::stage) fn mix_below(s: &mut Stage, start: usize, bounds: 
         return false;
     }
     (group.bounds, group.is_sharp) = (bounds, is_on_grid(&bounds, s.scale));
-    let Some(drawn) = picture(s, &group, bounds, None, &[]) else { return false };
+    let Some(drawn) = picture(s, &mut group, bounds, None, &[]) else { return false };
     s.frame.items.truncate(start);
     s.layers.forget(start);
     s.layers.mix(start);

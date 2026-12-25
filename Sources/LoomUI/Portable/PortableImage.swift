@@ -1,5 +1,4 @@
 #if LOOM_PORTABLE
-@_exported import class LoomCore.LoomIconCatalog
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -50,6 +49,8 @@ public struct LoomImage: Hashable {
         guard let image = LoomPictureBackends.current?.image(of: LoomSymbolPicture(name: name, size: size, weight: weight, scale: 1)) else { return nil }
         self.init(Picture(.symbol(name, size: size, weight), size: image.size))
     }
+
+    static func iconFactory() -> (LoomVector) -> LoomImage? { { LoomImage(vector: $0) } }
 
     public var size: CGSize { picture.size }
     public var pattern: LoomColor { .clear }
@@ -102,29 +103,5 @@ public struct LoomImage: Hashable {
         public init(_ image: LoomImage) { picture = image.picture }
         public var image: LoomImage? { picture.map { LoomImage($0) } }
     }
-}
-
-private struct VectorImageFactory: LoomIconImageFactory {
-    func makeIconImage(_ vector: LoomVector) -> LoomImage? { LoomImage(vector: vector) }
-}
-
-public final class LoomIconSet: LoomIconCatalog {
-    public struct FormatError: Error, CustomStringConvertible {
-        public let description: String
-    }
-
-    private let images: LoomIconSetImages<VectorImageFactory>
-
-    public override init(table: LoomVectorTable) {
-        images = LoomIconSetImages(table: table, factory: VectorImageFactory())
-        super.init(table: table)
-    }
-
-    public convenience init(bytes: [UInt8]) throws {
-        self.init(table: try Self.read(bytes, limitError: FormatError.init))
-    }
-
-    public func image(named name: String) -> LoomImage? { images.image(named: name) }
-    public var cachedImages: Int { images.cachedImages }
 }
 #endif

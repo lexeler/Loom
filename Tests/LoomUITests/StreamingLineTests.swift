@@ -51,8 +51,17 @@ final class StreamingLineTests: XCTestCase {
         compare(try render(system, edited, "end"), try render(TextSystem(theme: .light), edited, "end"))
     }
 
-    func testBypassesParagraphAndDirectionChanges() throws {
-        for separator in ["\n", "\u{2067}"] {
+    func testKeepsTheLinesOfEarlierParagraphs() throws {
+        let system = TextSystem(theme: .light)
+        let body = String(repeating: "Some longer text \n", count: 100)
+        let first = try render(system, body, "first")
+        let next = try render(system, body, "next")
+        XCTAssertTrue(first.lines[0] === next.lines[0])
+        compare(next, try render(TextSystem(theme: .light), body, "next"))
+    }
+
+    func testBypassesDirectionChanges() throws {
+        for separator in ["\u{2029}", "\u{2067}"] {
             let system = TextSystem(theme: .light)
             let body = String(repeating: "Some longer text " + separator, count: 100)
             let first = try render(system, body, "first")

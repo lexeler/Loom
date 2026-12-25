@@ -105,6 +105,7 @@ struct Affine: Equatable {
     }
 
     func bounds(_ r: CGRect) -> CGRect { area(r).rect }
+    var cg: CGAffineTransform { CGAffineTransform(a: CGFloat(a), b: CGFloat(b), c: CGFloat(c), d: CGFloat(d), tx: CGFloat(tx), ty: CGFloat(ty)) }
 }
 
 extension Affine {

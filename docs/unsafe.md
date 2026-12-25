@@ -116,7 +116,7 @@ A host has inputs of its own that never reach the engine's parsers: its own JSON
 
 | Test | What it covers |
 |---|---|
-| `loomc fuzz` | Child-process fuzzing of `decoder`, `compiler`, `vm`, `runtime`, `json`, `regex`, `date`, `modelPayload`, `audioPayload`, `gltf`, `shader`, `spelling`, `zstandard` and `soundFile`; the input and seed of every crash or hang are saved ([security.md](security.md#fuzzing)) |
+| `loomc fuzz` | Child-process fuzzing of `decoder`, `compiler`, `vm`, `runtime`, `json`, `regex`, `date`, `modelPayload`, `audioPayload`, `gltf`, `shader`, `spelling`, `zstandard`, `soundFile` and `aseprite`; the input and seed of every crash or hang are saved ([security.md](security.md#fuzzing)) |
 | `FuzzTests`; `ModelWireTests`, `GLTFImportTests`, `AudioPayloadTests` | Fixed slices of the decoder, compiler, VM, runtime, JSON, regex and date targets plus saved regressions; mutation fuzzing of the model, glTF and audio decoders |
 | `VMSafetyTests` | About 230,000 random programs per run through the interpreter, the kernel tier and loop actions |
 | `AdmissionFuzzTests` | About 1.67 million physics, 2D, game and 3D boundary cases per run |

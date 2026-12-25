@@ -195,10 +195,10 @@ final class OpeningRowsTests: XCTestCase {
     }
 
     func testRowsEnterAsBefore() throws {
-        let row = "Rect().frame(height: 40).fillWidth().transition(\"grow@0.9\")"
-        for open in [false, true] {
+        for (open, transition) in [(false, ".transition(\"grow@0.9\")"), (true, ".transition(\"grow@0.9\")"), (false, ""), (true, "")] {
+            let row = "Rect().frame(height: 40).fillWidth()\(transition)"
             let now = try chat(later: false, opening: "withAnimation(0.4) { open = true }", open: open, row: row), later = try chat(later: true, opening: "withAnimation(0.4) { open = true }", open: open, row: row)
-            compare(now, later, frames: 30, "\(open)") { frame, screen in
+            compare(now, later, frames: 30, "\(open) \(transition)") { frame, screen in
                 if frame == 1, !open { XCTAssertTrue(screen.runtime.handle("show", [])) }
                 if frame >= (open ? 1 : 2) { _ = screen.scroll(CGPoint(x: 200, y: 200), dx: 0, dy: 60, precise: true) }
             }

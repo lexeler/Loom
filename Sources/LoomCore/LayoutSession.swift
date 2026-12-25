@@ -21,6 +21,7 @@ public final class LoomLayoutSession {
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
     public private(set) var lastUpdate: TimeInterval = 0
+    package var moveCurve: LoomCurve?
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
@@ -66,8 +67,14 @@ public final class LoomLayoutSession {
         return isHeld
     }
 
+    public func holdsRowMotion(_ element: Element) -> Bool {
+        guard holdsRowMotionForUpdate, element.style.animation <= 0 else { return false }
+        return sequence(first: element, next: \.parent).dropFirst().contains { $0.isLazy }
+    }
+
     public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
 
+    private var holdsRowMotionForUpdate = false
     public var lazyMargin: CGFloat? {
         get { margins.list }
         set { margins.list = newValue }
@@ -79,6 +86,7 @@ public final class LoomLayoutSession {
 
     public func size(maxWidth: CGFloat) -> CGSize {
         prepareLayout()
+        asked = nextCurve
         _ = update()
         while visibleRowsOnly, realizeFirstRows() { _ = update() }
         return engine.rootSize(runtime.root, in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
@@ -100,8 +108,42 @@ public final class LoomLayoutSession {
         layoutScale = engine.scale
     }
 
+    public func insetTopLists(by inset: CGFloat, atTop: (Element) -> Bool) -> (list: Element?, changed: Bool) {
+        var changed = Set<ObjectIdentifier>()
+        func fit(_ e: Element, _ top: CGFloat) -> Element? {
+            if e.style.hidden { return nil }
+            if e.isPager {
+                let pages = e.layoutChildren
+                guard !pages.isEmpty else { return nil }
+                let selected = pages[e.selectedPage]
+                let list = fit(selected, top)
+                for page in engine.pagesToShape(in: e) where page !== selected {
+                    _ = fit(page, list == nil ? 0 : top)
+                }
+                return list
+            }
+            if e.kind == .scroll {
+                guard atTop(e) else { return nil }
+                if !e.hasStyleContentInsets, e.contentInsetTop != top {
+                    e.contentInsetTop = top
+                    e.invalidateLayout()
+                    changed.insert(ObjectIdentifier(e))
+                }
+                return e
+            }
+            for child in e.children where e.hostsChosenAlternative(child) {
+                if let list = fit(child, top) { return list }
+            }
+            return nil
+        }
+        let list = fit(runtime.root, inset)
+        if !changed.isEmpty { placedGroups.removeAll { changed.contains(ObjectIdentifier($0.scroll)) } }
+        return (list, !changed.isEmpty)
+    }
+
     public func layout(in viewport: CGSize) -> Element {
         prepareLayout()
+        let movesRows = nextCurve != nil
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
         let result = update(followsLists: followsLists)
@@ -120,11 +162,11 @@ public final class LoomLayoutSession {
             for rows in runtime.lazyForEaches { rows.renderedRange = rows.isConcealed ? 0..<0 : RowWindow(rows, in: viewport)?.shownRows ?? 0..<0 }
             recordPlacedRows(in: viewport)
         }
-        announce(result, rowsChanged: rowsChanged, since: before)
+        announce(result, rowsChanged: rowsChanged, since: before, movesRows: movesRows)
         return runtime.root
     }
 
-    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRowGroup]) {
+    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRowGroup], movesRows: Bool) {
         var places = engine.leftPlaces ?? []
         let offsets = engine.leftOffsets
         (engine.leftPlaces, engine.leftOffsets) = (nil, [])
@@ -135,9 +177,11 @@ public final class LoomLayoutSession {
         let grows = places.contains { $0.element.kind == .textField && $0.element.frame.height != $0.frame.height }
         let change = LoomUpdateChange(result, isForced: false, rowsChanged: rowsChanged, fieldsChanged: grows, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation)
         guard change.duration > 0 else { return }
+        holdsRowMotionForUpdate = hostRules.suppressesRowMotion && !movesRows
         leaveOut(fades, of: &places)
         onAnimatedUpdate?(LoomAnimatedUpdate(curve: LoomUpdateChange.curve(asked, duration: change.duration), onlyMoves: asked == nil, places: places,
                                              scrolls: scrolls(leaving: offsets, since: before), fades: fades, lifted: lifted))
+        moveCurve = LoomUpdateChange.curve(asked, duration: change.duration)
     }
 
     private func leaveOut(_ fades: [LoomListFade], of places: inout [(element: Element, frame: CGRect)]) {
@@ -146,6 +190,7 @@ public final class LoomLayoutSession {
             places.removeAll { place in sequence(first: place.element, next: \.parent).contains { faded.contains(ObjectIdentifier($0)) } }
         }
         if hostRules.rigidRows { places.removeAll { holdsRowContent($0.element) } }
+        places.removeAll { holdsRowMotion($0.element) }
     }
 
     private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [PlacedRowGroup]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
@@ -218,7 +263,7 @@ public final class LoomLayoutSession {
             if !shown.isEmpty { willMoveRows?(shown) }
         }
         if result.animation > asked?.duration ?? 0 { asked = LoomUpdateChange.curve(result.animationCurve, duration: result.animation) }
-        flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: nil, structuralDuration: structuralAnimation).duration)
+        flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation).duration)
         return result
     }
 

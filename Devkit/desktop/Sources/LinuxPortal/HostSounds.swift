@@ -28,10 +28,17 @@ final class HostSounds: LinuxSoundHost {
         file(named: Self.names[name] ?? name).flatMap { makeSound(fileURL: $0, byReference: true) }
     }
 
-    func makeSound(fileURL: URL, byReference: Bool) -> LinuxSoundPlayback? {
+    func makeSound(fileURL: URL, byReference: Bool) -> LinuxSoundPlayback? { read(fileURL).flatMap(makeSound(data:)) }
+
+    /// Plays the file again `repeats` more times, as often as the Mac and Windows do; a negative number goes on until the sound is stopped.
+    func makeRepeatingSound(fileURL: URL, repeats: Int) -> LinuxSoundPlayback? {
+        read(fileURL).flatMap { $0.isEmpty ? nil : HostSound($0, repeats: Int32(clamping: repeats)) }
+    }
+
+    private func read(_ fileURL: URL) -> Data? {
         guard let values = try? fileURL.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
               let size = values.fileSize, size <= LinuxFeedback.defaultMaxSoundDataBytes else { return nil }
-        return (try? Data(contentsOf: fileURL)).flatMap(makeSound(data:))
+        return try? Data(contentsOf: fileURL)
     }
 
     func makeSound(data: Data) -> LinuxSoundPlayback? { data.isEmpty ? nil : HostSound(data) }
@@ -82,20 +89,24 @@ extension HostSounds: LinuxCursorHost {
 
 private final class HostSound: LinuxSoundPlayback {
     private let data: Data
+    private let repeats: Int32
     private var id: UInt32 = 0
     var volume: Float = 1 {
         didSet { loom_sound_volume(id, volume) }
     }
 
-    init(_ data: Data) { self.data = data }
+    init(_ data: Data, repeats: Int32 = 0) {
+        self.data = data
+        self.repeats = repeats
+    }
 
     func play() -> Bool {
         stop()
         id = loom_sound_open(volume)
         guard id != 0 else { return false }
-        DispatchQueue.global(qos: .userInitiated).async { [data, id] in
+        DispatchQueue.global(qos: .userInitiated).async { [data, id, repeats] in
             let bytes = HostSounds.plainWave(data) ?? [UInt8](data)
-            loom_start_bytes(id, bytes, bytes.count)
+            loom_start_bytes(id, bytes, bytes.count, repeats)
         }
         return true
     }

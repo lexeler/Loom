@@ -165,6 +165,10 @@ extension BridgeV2 {
         if operation == "ready", input.count == 2, let id = input[1] as? NSNumber {
             return worker.isReady(id.uint64Value)
         }
+        if operation == "idle", input.count == 3, let id = input[1] as? NSNumber, let still = input[2] as? NSNumber {
+            worker.enqueue { _ = loom_gpui_v2_idle(id.uint64Value, still.boolValue) }
+            return true
+        }
         if operation == "statistics", input.count == 2, let id = input[1] as? NSNumber {
             return worker.sync {
                 var values = [Double](repeating: 0, count: 11)

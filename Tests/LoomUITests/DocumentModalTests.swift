@@ -6,6 +6,8 @@ import XCTest
 
 final class DocumentModalTests: XCTestCase {
     private final class QuietWindow: NSWindow {
+        var key = false
+        override var isKeyWindow: Bool { key || super.isKeyWindow }
         override func sendEvent(_ event: NSEvent) {}
     }
 
@@ -99,6 +101,31 @@ final class DocumentModalTests: XCTestCase {
         let closed = expectation(description: "closed")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { closed.fulfill() }
         wait(for: [closed], timeout: 5)
+    }
+
+    func testDismissingStackedModalsRestoresTheResponderInTheirWindow() throws {
+        let window = window(), first = try content(), second = try content()
+        window.key = true
+        let root = try XCTUnwrap(window.contentView)
+        let form = LoomView(document: try LoomCompiler.compile("""
+        state name = ""
+        TextField("Name", text: $name).frame(width: 160, height: 24).id("name")
+        """), frame: root.bounds, trust: .app)
+        root.addSubview(form)
+        form.updateNow()
+        let field = try XCTUnwrap(form.textField(for: try XCTUnwrap(form.element(id: "name"))))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertNotNil(field.currentEditor())
+        let below = LoomDocumentModal(content: first, window: window, animated: false)
+        below.show()
+        let top = LoomDocumentModal(content: second, window: window, animated: false)
+        top.show()
+        XCTAssertTrue(window.firstResponder === second.view)
+        close(top)
+        XCTAssertTrue(window.firstResponder === first.view)
+        close(below)
+        XCTAssertTrue(window.firstResponder === field.currentEditor())
+        XCTAssertNotNil(field.currentEditor())
     }
 
     func testAModalAppearsResizesAndLeavesItsWindow() throws {
@@ -217,6 +244,31 @@ final class DocumentModalTests: XCTestCase {
         XCTAssertEqual(held, ["hold", "release"])
         XCTAssertEqual(content.log.suffix(2), ["didDisappear", "detached"])
         requests = []
+    }
+
+    func testAControlOfTwoModalsIsThereAgainAfterTheLastOne() throws {
+        let window = window(), control = NSView(frame: NSRect(x: 20, y: 30, width: 80, height: 40))
+        control.wantsLayer = true
+        control.layer?.opacity = 0.7
+        window.contentView?.addSubview(control)
+        var landings: [() -> Void] = []
+        var host = LoomDocumentModal.Host()
+        host.reduceMotion = { false }
+        host.controlImage = { _, _ in nil }
+        host.morph = {
+            landings.append($0.completion)
+            return Morph()
+        }
+        LoomDocumentModal.host = host
+        let modals = try (0 ..< 2).map { _ in LoomDocumentModal(content: try content(), window: window, morphSource: { [weak control] in control }) }
+        modals.forEach { $0.show() }
+        for (modal, opacity) in zip(modals, [Float(0), 0.7]) {
+            XCTAssertEqual(control.layer?.opacity, 0)
+            modal.dismiss()
+            landings.last?()
+            XCTAssertEqual(control.layer?.opacity, opacity)
+        }
+        landings = []
     }
 
     private func flyingModal(in window: NSWindow) throws -> LoomDocumentModal {

@@ -1,3 +1,4 @@
+import LoomCompiler
 import XCTest
 @testable import LoomCore
 
@@ -30,6 +31,21 @@ final class TransitionTests: XCTestCase {
             XCTAssertFalse(side(text).isImmediate, String(text))
         }
         XCTAssertEqual(side("none/0.2+blur4").name, "none")
+    }
+
+    func testNoneOnAParentWithoutALayerStopsAnEntranceWithoutAName() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        VStack {
+            ZStack { Text("a") Text("b").transition("pop") }
+            ZStack { Text("c") }.background("#ff0000")
+            Text("d").transition("none")
+        }.transition("none")
+        """))
+        var sides: [String: Substring] = [:]
+        runtime.root.forEachDescendant {
+            if $0.kind == .text { sides[$0.style.text] = LoomTransition.entering($0, holdsLayer: \.needsLayer)?.name ?? "none" }
+        }
+        XCTAssertEqual(sides, ["a": "none", "b": "pop", "c": "", "d": "none"])
     }
 
     func testTheNameEndsAtTheFirstSeparator() {

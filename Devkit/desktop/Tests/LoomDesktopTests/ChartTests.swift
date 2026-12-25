@@ -12,7 +12,7 @@ final class ChartTests: XCTestCase {
     }
 
     private func open(type: String = "line", count: Int = 5, range: String = "[0.0, 1.0]", bound: Bool = true,
-                      chart: [String] = [], preview: [String] = ["minRange: 0.1"]) throws -> Screen {
+                      chart: [String] = [], preview: [String] = ["minRange: 0.1"], onTap: String = "") throws -> Screen {
         let days = (0..<count).map { "\(1_704_067_200 + $0 * 86_400).0" }.joined(separator: ", ")
         let joined = (0..<count).map { "\(($0 + 1) * 10).0" }.joined(separator: ", ")
         let left = (0..<count).map { "\(($0 + 1) * 5).0" }.joined(separator: ", ")
@@ -31,7 +31,7 @@ final class ChartTests: XCTestCase {
         VStack(spacing: 0) {
             \(call("Chart", chart)).height(250).fillWidth()
                 .onZoom { emit("zoom", x, index) }
-                .onZoomOut { emit("zoomOut") }
+                .onZoomOut { emit("zoomOut") }\(onTap.isEmpty ? "" : ".onTap { \(onTap) }")
             \(call("ChartPreview", preview)).height(48).fillWidth()
                 .onChange { emit("range", newValue) }
             ChartLegend(series: series\(bound ? ", visible: $visible" : "")).fillWidth()
@@ -192,6 +192,14 @@ final class ChartTests: XCTestCase {
         events = []
         tap(screen, CGPoint(x: 384, y: 100))
         XCTAssertEqual(events, ["zoom 1704412800 4"])
+    }
+
+    func testAClickThatTheChartDoesNotTakeRunsItsTap() throws {
+        for (option, wanted) in [("zoomable: true", "zoom 1704240000 2"), ("zoomable: false", "tapped")] {
+            let screen = try open(chart: [option], onTap: "emit(\"tapped\")")
+            tap(screen, CGPoint(x: 200, y: 100))
+            XCTAssertEqual(events, [wanted])
+        }
     }
 
     func testClickingTheTooltipOpensTheDayItNames() throws {

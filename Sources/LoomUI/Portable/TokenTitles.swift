@@ -1,3 +1,4 @@
+import LoomCore
 import Foundation
 
 struct LoomTokenTitles<Raster> {

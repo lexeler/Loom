@@ -14,17 +14,9 @@ extension LoomCoreTextBackend {
         return result
     }
 
-    static func truncation(_ truncation: LoomTextTruncation) -> LoomLineTruncation {
-        switch truncation {
-        case .end: return .end
-        case .middle: return .middle
-        case .start: return .start
-        }
-    }
-
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode) -> Shaped? {
+    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false) -> Shaped? {
         let bounded = min(width, 1_000_000)
-        guard let shaped = LoomTypesetter.lines(text, maxWidth: bounded, lineLimit: lineLimit, truncation: truncation, mode: mode, token: { site in
+        guard let shaped = LoomTypesetter.lines(text, maxWidth: bounded, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, token: { site in
             let index: Int
             switch site {
             case let .attributes(at): index = at
@@ -35,7 +27,9 @@ extension LoomCoreTextBackend {
         }) else { return nil }
         let advance = shaped.lineHeight + shaped.spacing
         let origins = shaped.lines.enumerated().map { index, line in
-            CGPoint(x: line.pen(flush: alignment.flush(startsRightToLeft: line.startsRightToLeft), width: shaped.width), y: CGFloat(index) * advance + shaped.lineHeight - shaped.spacing * 2)
+            let flush = alignment.flush(startsRightToLeft: line.startsRightToLeft, containsRightToLeft: line.containsRightToLeft,
+                                        mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, index: index, lineLimit: lineLimit)
+            return CGPoint(x: line.pen(flush: flush, width: shaped.width), y: CGFloat(index) * advance + shaped.lineHeight - shaped.spacing * 2)
         }
         return Shaped(lines: shaped.lines, origins: origins, size: CGSize(width: shaped.width, height: CGFloat(shaped.lines.count) * advance),
                       lineHeight: shaped.lineHeight, truncated: shaped.truncated)
@@ -45,10 +39,8 @@ extension LoomCoreTextBackend {
 extension LoomCoreTextBackend {
     static func shaped(_ input: NSAttributedString) -> NSAttributedString { NSAttributedString(attributedString: input) }
 
-    static func truncation(_ truncation: LoomTextTruncation) -> LoomLineTruncation { truncation }
-
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode) -> Shaped? {
-        LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode).map {
+    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false) -> Shaped? {
+        LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating).map {
             Shaped(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, truncated: $0.truncated)
         }
     }
@@ -128,12 +120,6 @@ extension LoomCoreTextBackend {
         }
     }
 
-    static func truncation(_ key: UInt8) -> LoomLineTruncation { key == 1 ? .middle : key == 2 ? .start : .end }
-
-    static func truncated(_ line: LoomShapedLine, width: CGFloat, _ key: UInt8, token: LoomShapedLine) -> LoomShapedLine? {
-        LoomTypesetter.truncated(line, width: width, truncation: truncation(key), token: token)
-    }
-
     static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
@@ -141,8 +127,6 @@ extension LoomCoreTextBackend {
         guard let word = LoomTextEdit(text.substring(with: paragraph)).doubleClicked(at: index - paragraph.location) else { return unit }
         return NSUnionRange(unit, NSRange(location: paragraph.location + word.lowerBound, length: word.count))
     }
-
-    static func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { line("…", font: font, ink: color) }
 }
 
 extension NSMutableAttributedString {
@@ -151,14 +135,19 @@ extension NSMutableAttributedString {
 }
 
 extension LoomCoreTextBackend.Label {
-    private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
+    func paragraphStart(at index: Int) -> Int { (string as NSString).paragraphRange(for: NSRange(location: index, length: 0)).location }
 
-    var startsWithLetter: Bool { string.first?.isLetter == true }
+    func startsWithLetter(at index: Int) -> Bool {
+        let text = string as NSString
+        return index < text.length && text.substring(with: text.rangeOfComposedCharacterSequence(at: index)).first?.isLetter == true
+    }
+
     var containsNewline: Bool { string.rangeOfCharacter(from: .newlines) != nil }
-    var isSingleParagraph: Bool { string.rangeOfCharacter(from: Self.directionChanges) == nil }
+    var isSingleParagraph: Bool { string.rangeOfCharacter(from: Self.paragraphChanges) == nil }
+    var keepsDirection: Bool { string.rangeOfCharacter(from: Self.directionChanges) == nil }
     var breaker: LoomTypesetter.Breaker { LoomTypesetter.breaker(storage) }
 
-    func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? { nil }
+    func tailBreaker(at start: Int, paragraphStart: (Int) -> Int) -> LoomTypesetter.Breaker? { nil }
 
     func matches(_ previous: Self, from start: Int, to end: Int) -> Bool {
         guard start < end, end < length, end < previous.length else { return false }
@@ -180,12 +169,6 @@ extension LoomCoreTextBackend.Label {
         return Self(storage: text)
     }
 
-    func removingStrikethrough() -> Self {
-        let result = NSMutableAttributedString(attributedString: storage)
-        result.removeAttribute(.strikethroughStyle, range: NSRange(location: 0, length: result.length))
-        return Self(storage: result)
-    }
-
     var decorationFlags: (strikethrough: Bool, underline: Bool) {
         func marks(_ key: NSAttributedString.Key) -> Bool {
             var range = NSRange()
@@ -200,8 +183,6 @@ extension LoomCoreTextBackend.Label {
 
 extension LoomCoreTextBackend.Label: LoomParagraphText {
     public func lineBreaker(offset: Double) -> LoomLineBreaking { LoomTypesetter.breaker(storage, offset: offset) }
-
-    public func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { LoomCoreTextBackend.ellipsis(font: font, color: color) }
 
     public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor? {
         LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: location, effectiveRange: &effectiveRange))

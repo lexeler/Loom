@@ -181,6 +181,65 @@ final class ChartMotionTests: XCTestCase {
         XCTAssertEqual(state.motion.piePop, [0, 0])
     }
 
+    func testTheTooltipStandsOnDevicePixels() throws {
+        for (scale, x) in [(1, 60), (1.25, 60.8), (1.5, 91 / 1.5), (2, 60.5)] {
+            let screen = try open()
+            screen.move(CGPoint(x: 53, y: 120), held: false)
+            screen.frame(size, scale: scale, time: 1)
+            XCTAssertEqual(try XCTUnwrap(chart(screen).tooltip).minX, x, accuracy: 1e-9)
+        }
+    }
+
+    func testAPointerAtRestShowsNothingNewUntilItMoves() throws {
+        for (type, extra, change) in [("line", "", "raise"), ("percent", ", zoomToPie: true", "")] {
+            let screen = try open(type, chart: extra), state = try chart(screen), point = CGPoint(x: 240, y: 150)
+            screen.move(point, held: false)
+            run(screen, frames: 1)
+            XCTAssertNotNil(state.tooltip)
+            if change.isEmpty {
+                screen.down(point, button: 0, clicks: 1, modifiers: 0)
+                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                XCTAssertEqual(state.shownType, .pie)
+            } else {
+                _ = screen.runtime.handle(change, [])
+            }
+            run(screen, frames: 40)
+            XCTAssertNil(state.tooltip, type)
+            screen.move(CGPoint(x: 241, y: 150), held: false)
+            run(screen, frames: 1)
+            XCTAssertNotNil(state.tooltip, type)
+        }
+    }
+
+    func testAPointerThatCameWhileTheChartLoadedWaitsToo() throws {
+        let screen = try open(chart: ", loading: range[1] < 1"), state = try chart(screen)
+        _ = screen.runtime.handle("narrow", [])
+        run(screen, frames: 1)
+        screen.move(CGPoint(x: 240, y: 150), held: false)
+        run(screen, frames: 1)
+        _ = screen.runtime.handle("widen", [])
+        run(screen, frames: 30)
+        XCTAssertNil(state.tooltip)
+        screen.move(CGPoint(x: 241, y: 150), held: false)
+        run(screen, frames: 1)
+        XCTAssertNotNil(state.tooltip)
+    }
+
+    func testTheTooltipKeepsItsDayWhileTheRangeMoves() throws {
+        let screen = try open(), state = try chart(screen), area = try plot(screen).area
+        func expectTheTooltip(at place: CGFloat, line: UInt = #line) throws {
+            let box = try XCTUnwrap(state.tooltip), x = area.minX + place * area.width
+            XCTAssertTrue(abs(box.minX - 8 - x) < 1 || abs(box.maxX + 8 - x) < 1, "\(box) \(x)", line: line)
+        }
+        screen.move(CGPoint(x: 126.4, y: 120), held: false)
+        run(screen, frames: 1)
+        try expectTheTooltip(at: 0.3)
+        _ = screen.runtime.handle("narrow", [])
+        run(screen, frames: 90)
+        XCTAssertEqual(try plot(screen).plane.range, 0...0.5)
+        try expectTheTooltip(at: 0.6)
+    }
+
     func testTheLastVisibleSeriesShakesItsChip() throws {
         let screen = try open(), legend = ChartLegend.of(try find(screen, .chartLegend))
         try tapChip(screen, 0)

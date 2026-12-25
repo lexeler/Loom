@@ -15,20 +15,20 @@ enum TextEditorMenuItem: Equatable {
     case submenu(String, action: String, [TextEditorMenuItem])
 }
 
-struct TextEditorMenu {
-    struct Misspelling {
-        let range: NSRange
-        let word: String
-        let guesses: [String]
-    }
+public struct LoomMisspelling {
+    public let range: NSRange
+    public let word: String
+    public let guesses: [String]
+}
 
+struct TextEditorMenu {
     struct LookUp {
         let range: NSRange
         let word: String
         let title: String
     }
 
-    var misspelling: Misspelling?
+    var misspelling: LoomMisspelling?
     var lookUp: LookUp?
     var sharesSelection = false
     var noGuesses = ""

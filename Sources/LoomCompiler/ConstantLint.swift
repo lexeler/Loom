@@ -15,7 +15,7 @@ enum ConstantUse {
         case .pattern: return []
         case .animation, .animationCurve: return ConstantUse.timings + ConstantUse.springs
         case .keyframeCurve: return ConstantUse.timings
-        case .fontWeight: return ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
+        case .fontWeight: return LoomFontWeight.names
         case .textAlignment: return ["leading", "center", "trailing", "natural"]
         }
     }
@@ -26,7 +26,7 @@ enum ConstantUse {
         case .animation: return text == "none" || Double(text) != nil || LoomCurve.parse(.string(text)).1 != nil
         case .animationCurve: return Double(text) != nil || LoomCurve.parse(.string(text)).1 != nil
         case .keyframeCurve: return LoomTiming.parse(.string(text)) != nil
-        case .fontWeight: return text == "regular" || LoomFontWeight(named: text).rawValue != LoomFontWeight.regular.rawValue
+        case .fontWeight: return LoomFontWeight.names.contains(text)
         case .textAlignment: return text == "natural" || Align.named(text) != nil
         }
     }

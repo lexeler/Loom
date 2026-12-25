@@ -60,7 +60,7 @@ final class GameInputStageTests: XCTestCase {
         window.root.addSubview(view)
         view.updateNow()
         draw()
-        monitor = LoomPortableInput.shared.monitor([.keyDown, .keyUp, .scroll, .magnify]) { [unowned self] event in
+        monitor = LoomPortableInput.shared.monitor([.keyDown, .keyUp, .scroll, .magnify, .rotate]) { [unowned self] event in
             guard window.focusTarget === view else { return false }
             if event.eventKind == .keyDown || event.eventKind == .keyUp {
                 view.routeGameKey(event, down: event.eventKind == .keyDown)
@@ -95,7 +95,7 @@ final class GameInputStageTests: XCTestCase {
         XCTAssertFalse(stage.offersKeyUp("w"))
         XCTAssertFalse(stage.offersKey("left", modifiers: 0))
         XCTAssertFalse(stage.offersWheel(CGPoint(x: 100, y: 120), dx: 0, dy: -40))
-        XCTAssertFalse(stage.offersPinch(CGPoint(x: 100, y: 120), by: 0.1, .began))
+        XCTAssertFalse(stage.offersPinch(.magnify, CGPoint(x: 100, y: 120), by: 0.1, .began))
         XCTAssertEqual(keys(), [])
     }
 
@@ -172,11 +172,27 @@ final class GameInputStageTests: XCTestCase {
         _ = stage.endScroll(.ended)
         XCTAssertEqual(value("swipes")?.asList?.map(\.text), ["1"])
         let over = CGPoint(x: 100, y: 120), beside = CGPoint(x: 100, y: 180)
-        XCTAssertTrue(stage.offersPinch(over, by: 0.1, .began))
-        XCTAssertTrue(stage.offersPinch(beside, by: 0.1, .changed))
-        XCTAssertTrue(stage.offersPinch(beside, by: 0, .ended))
+        XCTAssertTrue(stage.offersPinch(.magnify, over, by: 0.1, .began))
+        XCTAssertTrue(stage.offersPinch(.magnify, beside, by: 0.1, .changed))
+        XCTAssertTrue(stage.offersPinch(.magnify, beside, by: 0, .ended))
         XCTAssertEqual(value("pinches")?.asDouble, 3)
-        XCTAssertFalse(stage.offersPinch(beside, by: 0.1, .began))
+        XCTAssertFalse(stage.offersPinch(.magnify, beside, by: 0.1, .began))
+    }
+
+    func testACapturedTurnReachesOnlyAViewThatTurns() throws {
+        try show("""
+        state turned = 0
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 60).onRotate { turned += degrees }
+            Rect().frame(width: 200, height: 40).onMagnify { }
+        }
+        """)
+        let over = CGPoint(x: 100, y: 120), beside = CGPoint(x: 100, y: 180)
+        XCTAssertFalse(stage.offersPinch(.rotate, beside, by: 5, .began))
+        XCTAssertTrue(stage.offersPinch(.rotate, over, by: 0, .began))
+        XCTAssertTrue(stage.offersPinch(.rotate, beside, by: -5, .changed))
+        XCTAssertTrue(stage.offersPinch(.rotate, beside, by: 0, .ended))
+        XCTAssertEqual(value("turned")?.asDouble, -5)
     }
 
     func testEscapeFreesTheMouseAndThenReachesTheGameOnce() throws {

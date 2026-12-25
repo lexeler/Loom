@@ -14,7 +14,6 @@ public struct MetalGlassSpring: Hashable, Sendable {
     public static let move = MetalGlassSpring(response: 0.3397, dampingFraction: 1.030)
     public static let flexPress = MetalGlassSpring(response: 0.235, dampingFraction: 0.644)
     public static let platterPress = MetalGlassSpring(response: 0.13, dampingFraction: 0.56)
-    public static let platterRelease = MetalGlassSpring(response: 0.2365, dampingFraction: 0.575)
     public static let glowRelease = MetalGlassSpring(response: 0.50, dampingFraction: 0.98)
 
     public static func flex(width w: Double) -> MetalGlassSpring {
@@ -582,7 +581,6 @@ public final class MetalGlassSegmentedLens {
         public var animatedSelection = 0.0143
         public var animatedSelectionFrames = 1
         public var selectionJump = 0.0095
-        public var settleAge = 0.36
         public var pressFrames = 2
         public var releaseInFlightFrames = 0
         public var releaseIdleFrames = 1
@@ -829,10 +827,6 @@ public final class MetalGlassSegmentedLens {
     var clonesGrouped = false
     var stretch = MetalGlassLensStretch()
     public var stretchEnabled = true
-    public var stretchLaw: MetalGlassLensStretchLaw {
-        get { stretch.law }
-        set { stretch.law = newValue }
-    }
     public var hidStallRepeat = true
     var stallTargets: [Double] = []
     public var settleEpsilon = 0.265

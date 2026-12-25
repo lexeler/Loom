@@ -8,7 +8,7 @@ enum KeyboardFocus {
     }
 
     static func presses(_ e: Element) -> Bool {
-        ![.slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend, .pieChart].contains(e.kind) && !(e.kind == .button && e.style.disabled)
+        ![.segments, .chart, .chartPreview, .chartLegend, .pieChart].contains(e.kind) && !(e.kind == .button && e.style.disabled)
     }
 }
 

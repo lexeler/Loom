@@ -565,21 +565,50 @@ final class CompilerSymbolScanTests: XCTestCase {
             var previous: CompletionTokenSnapshot?
             for source in sources {
                 let updated = CompletionTokenSnapshot.scan(source, previousSource: previousSource, previous: previous)
-                let fresh = DocumentSymbols.scan(source).tokens
-                XCTAssertEqual(updated.tokens.count, fresh.count, source)
-                for (token, expected) in zip(updated.tokens, fresh) {
-                    XCTAssertEqual(token.kind, expected.kind, source)
-                    XCTAssertEqual(token.loc.offset, expected.loc.offset, source)
-                    XCTAssertEqual(token.loc.line, expected.loc.line, source)
-                    XCTAssertEqual(token.loc.column, expected.loc.column, source)
-                    XCTAssertEqual(token.end, expected.end, source)
-                    XCTAssertEqual(token.contentLine, expected.contentLine, source)
-                    XCTAssertEqual(token.interpolations.map(\.offset), expected.interpolations.map(\.offset), source)
-                    XCTAssertEqual(token.interpolations.map(\.line), expected.interpolations.map(\.line), source)
-                    XCTAssertEqual(token.interpolations.map(\.column), expected.interpolations.map(\.column), source)
-                }
+                assertFresh(updated, source)
                 previous = updated
                 previousSource = source
+            }
+        }
+    }
+
+    private func assertFresh(_ updated: CompletionTokenSnapshot, _ source: String) {
+        let fresh = DocumentSymbols.scan(source).tokens
+        XCTAssertEqual(updated.tokens.count, fresh.count, source)
+        for (token, expected) in zip(updated.tokens, fresh) {
+            XCTAssertEqual(token.kind, expected.kind, source)
+            XCTAssertEqual(token.loc.offset, expected.loc.offset, source)
+            XCTAssertEqual(token.loc.line, expected.loc.line, source)
+            XCTAssertEqual(token.loc.column, expected.loc.column, source)
+            XCTAssertEqual(token.end, expected.end, source)
+            XCTAssertEqual(token.contentLine, expected.contentLine, source)
+            XCTAssertEqual(token.interpolations.map(\.offset), expected.interpolations.map(\.offset), source)
+            XCTAssertEqual(token.interpolations.map(\.line), expected.interpolations.map(\.line), source)
+            XCTAssertEqual(token.interpolations.map(\.column), expected.interpolations.map(\.column), source)
+        }
+    }
+
+    func testIncrementalCompletionTokensMatchFreshLexingThroughRandomEdits() {
+        let block = "state name = \"a\"\r\nVStack(spacing: 5%) {\n    Text(\"\\(name) и 👩🏽‍💻\") // note\n    Text(\"\"\"\n  raw\n  \"\"\")\n    /* over\n lines */\n    name.count + 1.5\n}\n"
+        let parts = ["a", "name", " ", "\"", "\"\"\"", "/*", "*/", "//", "\\(", ")", "{", "}", "5%", "§", "\n", "\r\n", "\n\n\n", "и", "👩🏽‍💻", "\u{301}", "", "", "", "Text(\"x\")\nlet b = 2\n"]
+        var seed: UInt64 = 5
+        func roll(_ count: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % count
+        }
+        for _ in 0..<4 {
+            var characters = Array(String(repeating: block, count: 12)), source = String(characters)
+            var snapshot = CompletionTokenSnapshot.scan(source)
+            for step in 0..<250 {
+                let at = roll(characters.count + 1), end = min(characters.count, at + (roll(3) == 0 ? roll(roll(12) == 0 ? 600 : 6) : 0))
+                characters.replaceSubrange(at..<end, with: parts[roll(parts.count)])
+                if step % 40 == 39 { characters = Array(String(repeating: block, count: 12)) }
+                let next = String(characters)
+                snapshot = CompletionTokenSnapshot.scan(next, previousSource: source, previous: snapshot)
+                source = next
+                characters = Array(source)
+                assertFresh(snapshot, source)
+                if testRun?.totalFailureCount ?? 0 > 0 { return XCTFail("step \(step)") }
             }
         }
     }

@@ -164,6 +164,65 @@ final class PortableStageTests: XCTestCase {
         XCTAssertNil(header.superview)
     }
 
+    func testAnAnimatedPageHeightChangeStartsAtShownHeightAndEases() {
+        let previous = LoomNavigationStage.headerMotion
+        defer { LoomNavigationStage.headerMotion = previous }
+        LoomNavigationStage.headerMotion = LoomSectionMotion(duration: 1, timing: LoomStageTiming(name: .linear))
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        navigation.stage.attach(page)
+        let target = CGRect(x: 0, y: 48, width: 800, height: 570)
+        navigation.stage.setPageFrame(target, for: page, animated: true)
+        XCTAssertEqual(page.frame, target)
+        XCTAssertEqual(page.bounds, CGRect(origin: .zero, size: target.size))
+        XCTAssertEqual(page.shownFrame.height, 600, accuracy: 0.01)
+        XCTAssertEqual(page.shownFrame.minY, 0, accuracy: 0.01)
+        wait(0.5)
+        XCTAssertGreaterThan(page.shownFrame.height, 570)
+        XCTAssertLessThan(page.shownFrame.height, 600)
+        XCTAssertEqual(page.shownFrame.height, 585, accuracy: 0.01)
+        XCTAssertEqual(page.shownFrame.minY, 24, accuracy: 0.01)
+        wait(0.5)
+        XCTAssertEqual(page.shownFrame, target)
+        XCTAssertFalse(page.isSliding)
+    }
+
+    func testASecondPageHeightChangeStartsFromTheShownHeight() {
+        let previous = LoomNavigationStage.headerMotion
+        defer { LoomNavigationStage.headerMotion = previous }
+        LoomNavigationStage.headerMotion = LoomSectionMotion(duration: 1, timing: LoomStageTiming(name: .linear))
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        navigation.stage.attach(page)
+        let first = CGRect(x: 0, y: 0, width: 800, height: 560), second = CGRect(x: 0, y: 0, width: 800, height: 520)
+        navigation.stage.setPageFrame(first, for: page, animated: true)
+        XCTAssertEqual(page.shownFrame.height, 600, accuracy: 0.01)
+        wait(0.5)
+        XCTAssertEqual(page.shownFrame.height, 580, accuracy: 0.01)
+        navigation.stage.setPageFrame(second, for: page, animated: true)
+        XCTAssertEqual(page.frame, second)
+        XCTAssertEqual(page.shownFrame.height, 580, accuracy: 0.01)
+        wait(0.5)
+        XCTAssertEqual(page.shownFrame.height, 550, accuracy: 0.01)
+        wait(0.5)
+        XCTAssertEqual(page.shownFrame, second)
+    }
+
+    func testAnImmediatePageHeightChangeSkipsAnimation() {
+        let previous = LoomNavigationStage.headerMotion
+        defer { LoomNavigationStage.headerMotion = previous }
+        LoomNavigationStage.headerMotion = LoomSectionMotion(duration: 1, timing: LoomStageTiming(name: .linear))
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        navigation.stage.attach(page)
+        navigation.stage.setPageFrame(CGRect(x: 0, y: 0, width: 800, height: 540), for: page, animated: true)
+        wait(0.25)
+        let target = CGRect(x: 0, y: 48, width: 800, height: 570)
+        navigation.stage.setPageFrame(target, for: page, animated: false)
+        XCTAssertEqual(page.frame, target)
+        XCTAssertEqual(page.shownFrame, target)
+        XCTAssertFalse(page.isSliding)
+        wait(1)
+        XCTAssertEqual(page.shownFrame, target)
+    }
+
     func testPagesMirrorInARightToLeftInterface() {
         LoomInterfaceDirection.isRightToLeft = true
         let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))

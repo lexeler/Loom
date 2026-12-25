@@ -241,7 +241,10 @@ extension LoomTextEditor {
             return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
         }
         if index == length, length == 0 || endsWithNewline() {
-            return CGRect(x: lines.emptyLine(typingAttributes).caretX(caretWidth: caretWidth), y: length == 0 ? 0 : lines.lastEmptyLine.minY,
+            let line = lines.lastEmptyLine
+            var empty = lines.emptyLine(typingAttributes)
+            if line.width > 0 { empty.width = line.width }
+            return CGRect(x: line.minX + empty.caretX(caretWidth: caretWidth), y: length == 0 ? 0 : line.minY,
                           width: caretWidth, height: lines.lineHeight(typingAttributes))
         }
         let whole = lines.line(at: index < length ? index : index - 1), line = whole.rect
@@ -319,6 +322,11 @@ extension LoomTextEditor {
             ranges.append(NSRange(location: length, length: 0))
         }
         return ranges
+    }
+
+    func rightToLeftRanges(in lines: [NSRange]) -> [NSRange] {
+        guard string.unicodeScalars.contains(where: LoomBidiLine.isRightToLeft) else { return [] }
+        return lines.flatMap { $0.length == 0 ? [] : bidiLine(at: $0.location, upstream: false)?.rightToLeftRuns ?? [] }
     }
 
     public func accessibilityRange(at point: CGPoint) -> NSRange {

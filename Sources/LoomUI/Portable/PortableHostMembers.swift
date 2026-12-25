@@ -9,16 +9,6 @@ public enum LoomLiveResizeEvent {
     case ended
 }
 
-public struct LoomHostedAccessibilityList {
-    public let isEnabled: () -> Bool
-    public let rows: () -> [Any]
-    public let supplementaryViews: () -> [LoomHostView]
-
-    public init(isEnabled: @escaping () -> Bool = { true }, rows: @escaping () -> [Any], supplementaryViews: @escaping () -> [LoomHostView] = { [] }) {
-        (self.isEnabled, self.rows, self.supplementaryViews) = (isEnabled, rows, supplementaryViews)
-    }
-}
-
 public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
@@ -82,7 +72,7 @@ public extension LoomView {
     }
 
     func hostedAccessibilityChildren(of parts: [Any]) -> [Any]? {
-        let list = trust == .app && !usesAppKitAccessibility ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil
+        let list = activeHostedAccessibilityList
         func defaults() -> [Any] { list.map { $0.rows() + $0.supplementaryViews() } ?? parts }
         if let hostAccessibilityChildren { return hostAccessibilityChildren(defaults) ?? [] }
         return list == nil ? nil : defaults()
@@ -114,14 +104,19 @@ public extension LoomHostView {
 }
 
 extension LoomView: LoomFrameHost {
-    public var frameScreenRate: Int? { nil }
-    public func showsFrames(ignoringOcclusion: Bool) -> Bool { window?.isVisible == true && !isHiddenOrHasHiddenAncestor }
-    public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? { nil }
+    public var frameScreenRate: Int? { window?.frameScreen?.frameRate }
+    public func showsFrames(ignoringOcclusion: Bool) -> Bool { windowIsVisible(ignoringOcclusion: ignoringOcclusion) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty }
+    public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? { window?.frameScreen?.makeDisplayLink(step) }
 
     public func observeFrameWindow(_ window: LoomHostWindow, _ changed: @escaping () -> Void) -> () -> Void {
         let observations = LoomHostObservations()
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] { observations.watch(name, of: window, changed) }
-        return { observations.stopAll() }
+        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification, LoomViewWindow.didChangeFrameScreenNotification,
+                     LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification] { observations.watch(name, of: window, changed) }
+        let stop = LoomPlatformScreens.observe(changed)
+        return {
+            observations.stopAll()
+            stop()
+        }
     }
 }
 
@@ -150,6 +145,11 @@ extension LoomView {
         runtime.root.forEachDescendant(inset)
     }
 
+    func windowIsVisible(ignoringOcclusion: Bool) -> Bool {
+        guard let window else { return false }
+        return window.isVisible && !window.isMiniaturized && (ignoringOcclusion || window.isOccluded != true)
+    }
+
     func isInactiveForPause(_ element: Element) -> Bool {
         guard pausesWhenInactive, let window, !window.isKeyWindow else { return false }
         guard let id = inactivePauseRootId else { return true }
@@ -157,8 +157,10 @@ extension LoomView {
     }
 
     func followsKeyWindow() {
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] {
-            guard pausesWhenInactive, let window else { windowObservations.stop(name); continue }
+        let key = [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification]
+        let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
+        for name in key + visibility {
+            guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
             windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
         }
     }
@@ -188,8 +190,9 @@ public extension LoomHostView {
 public extension LoomView {
     @discardableResult
     func pressScale(_ element: Element, on: Bool) -> Bool {
-        guard LoomPressFeedback.scaling(of: element, pressed: on, allowed: Self.allowsPressScaling) != .none else { return false }
-        surface.press(element, on)
+        let scaling = LoomPressFeedback.scaling(of: element, pressed: on, allowed: Self.allowsPressScaling)
+        guard scaling != .none else { return false }
+        if scaling == .animated { surface.press(element, on) }
         return true
     }
 
@@ -197,7 +200,23 @@ public extension LoomView {
     func pointerState(of id: String) -> LoomPointerState? { element(id: id).flatMap(surface.pointerState) }
     func pointerPosesChanged() { callPointerObservers() }
 
-    @discardableResult func dragFiles(_ paths: [String]) -> Bool { surface.dragFiles(paths) }
+    @discardableResult func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)? = nil) -> Bool { surface.dragFiles(paths, picture: picture) }
+}
+
+@_spi(LoomDesktop) extension LoomView {
+    public func pressOutsideGlass(_ element: Element, at point: CGPoint) {
+        releaseOutsideGlass(animated: false)
+        guard case .outside = LoomGlassTouchPlan.answer(to: element), let externalGlassPress else { return }
+        outsideGlassTouch = LoomOutsideGlassTouch(on: element, at: point, press: externalGlassPress)
+    }
+
+    public func dragOutsideGlass(to point: CGPoint) { outsideGlassTouch?.drag(to: point) }
+
+    public func releaseOutsideGlass(animated: Bool = true) {
+        let touch = outsideGlassTouch
+        outsideGlassTouch = nil
+        touch?.end(animated: animated)
+    }
 }
 
 public extension LoomHostedArtwork {
@@ -227,60 +246,5 @@ public func performSublayerRemoval(_ layer: SimpleLayer, animated: Bool, duratio
 
 public func delay(_ delay: Double, onQueue queue: DispatchQueue = .main, closure: @escaping () -> Void) {
     queue.asyncAfter(deadline: .now() + delay, execute: closure)
-}
-
-public enum SpoilerDust {
-    private static let limit = 4000
-    private static let share: CGFloat = 0.12
-
-    public static func make() -> SimpleLayer {
-        let layer = SimpleLayer()
-        layer.anchorPoint = .zero
-        layer.masksToBounds = true
-        return layer
-    }
-
-    public static func update(_ layer: SimpleLayer, rect: CGRect, color: LoomColor) {
-        let resized = layer.bounds.size != rect.size
-        if layer.frame != rect { layer.frame = rect }
-        guard resized || layer.contentsTint != color || layer.contents == nil else { return }
-        layer.contentsTint = color
-        if resized || layer.contents == nil { layer.contents = speckles([SpoilerDustPlan.wordUpdate(for: CGRect(origin: .zero, size: rect.size)).wordRect], in: rect.size, scale: layer.contentsScale) }
-    }
-
-    public static func update(_ layer: SimpleLayer, rect: CGRect, color: LoomColor, wordRects: [CGRect], birthRate: Float) {
-        if layer.frame != rect { layer.frame = rect }
-        layer.contentsTint = color
-        layer.contents = birthRate > 0 ? speckles(wordRects, in: rect.size, scale: layer.contentsScale) : nil
-    }
-
-    public static func freeze(_ layer: SimpleLayer, _ frozen: Bool) {}
-
-    private static func speckles(_ words: [CGRect], in size: CGSize, scale: CGFloat) -> LoomPixelImage? {
-        guard let pixels = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
-        let words = words.map { $0.intersection(CGRect(origin: .zero, size: size)) }.filter { $0.width > 1 && $0.height > 1 }
-        guard !words.isEmpty else { return nil }
-        let kept = min(1, CGFloat(limit) / (words.reduce(0) { $0 + $1.width * $1.height } * share))
-        var drawing = LoomPictureDrawing(size: CGSize(width: pixels.width, height: pixels.height)), noise = LoomSpeckleNoise(seed: UInt64(pixels.width) << 32 | UInt64(pixels.height))
-        for word in words {
-            for _ in 0 ..< Int(word.width * word.height * share * kept) {
-                let x = word.minX + noise.next() * (word.width - 1), y = word.minY + noise.next() * (word.height - 1)
-                drawing.fill(CGRect(x: x * scale, y: CGFloat(pixels.height) - (y + 1) * scale, width: scale, height: scale), LoomColor(red: 1, green: 1, blue: 1, alpha: 0.35 + 0.65 * noise.next()))
-            }
-        }
-        return drawing.image()
-    }
-}
-
-private struct LoomSpeckleNoise {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed | 1 }
-
-    mutating func next() -> CGFloat {
-        state ^= state << 13
-        state ^= state >> 7
-        state ^= state << 17
-        return CGFloat(state % 65_536) / 65_536
-    }
 }
 #endif

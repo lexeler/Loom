@@ -198,7 +198,7 @@ struct Canvas {
         loom_path_cubic(Float(a.x), Float(a.y), Float(b.x), Float(b.y), Float(p.x), Float(p.y))
     }
 
-    private func gradient(_ g: Gradient) {
+    func gradient(_ g: Gradient) {
         loom_gradient(Float(g.angle))
         for stop in g.stops { loom_gradient_stop(Float(stop.at), stop.ink.faded(alpha).packed) }
     }
@@ -564,6 +564,13 @@ struct Canvas {
         var canvas = self
         (canvas.alpha, canvas.fade) = (1, fade * alpha)
         return loom_fade_end(body(canvas) ? Float(alpha) : 0)
+    }
+
+    func crossed(_ progress: Double, from old: (Canvas) -> Bool, to new: (Canvas) -> Bool) -> Bool {
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
+        let holds = old(self)
+        guard loom_fade_begin() else { return loom_fade_end(0) }
+        return loom_cross_end(new(self) && holds ? Float(progress) : 0)
     }
 
     func mixed(_ e: Element?, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {

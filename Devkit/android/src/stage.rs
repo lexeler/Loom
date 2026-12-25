@@ -360,6 +360,17 @@ pub fn loom_mix_end(_mode: u32, _linear: bool, _opacity: f32) -> bool {
     false
 }
 
+#[safer_ffi::ffi_export]
+pub fn loom_cross_end(_progress: f32) -> bool {
+    stage(|stage| {
+        stage.capturing.pop();
+        if let Some(capture) = stage.capturing.pop() {
+            stage.discard_fade(capture);
+        }
+    });
+    false
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     stage(|s| {

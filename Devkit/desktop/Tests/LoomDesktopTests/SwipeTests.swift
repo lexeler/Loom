@@ -288,6 +288,26 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(events, ["swipe 0 archive", "tap 0"])
     }
 
+    func testABusyRowDoesNotRunItsSwipeAction() throws {
+        let source = """
+        state pending = false
+        ScrollView { List(spacing: 0) { for row in range(20) key row {
+            Rect().frame(height: 50).fillWidth().id("row" + str(row)).reveal(\(Self.options)) { emit("swipe", row, action) }.busy(pending)
+        } } }
+        """
+        let screen = try open(source)
+        swipe(screen, by: -100)
+        pass(screen, 3)
+        screen.runtime.set("pending", .bool(true))
+        pass(screen, 0)
+        click(screen, 270)
+        XCTAssertTrue(events.isEmpty)
+        screen.runtime.set("pending", .bool(false))
+        pass(screen, 0)
+        click(screen, 270)
+        XCTAssertEqual(events, ["swipe 0 archive"])
+    }
+
     func testAShortSlowSwipeClosesAndAFlickOpens() throws {
         let screen = try list()
         swipe(screen, by: 20)
@@ -665,10 +685,11 @@ final class SwipeTests: XCTestCase {
         """)
         let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Alice", "Call", "Video", "Footer"])
-        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Pin", "Read", "Archive"], [], []])
+        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Pin", "Read", "Archive"], ["Read", "Pin", "Archive"], []])
         screen.perform(nodes[0], .named, value: 1, text: "")
         screen.perform(nodes[1], .named, value: 0, text: "")
         screen.perform(nodes[1], .named, value: 2, text: "")
-        XCTAssertEqual(events, ["swipe pin", "own 0", "swipe archive"])
+        screen.perform(nodes[2], .named, value: 0, text: "")
+        XCTAssertEqual(events, ["swipe pin", "own 0", "swipe archive", "swipe read"])
     }
 }

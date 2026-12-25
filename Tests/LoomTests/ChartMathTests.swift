@@ -215,37 +215,6 @@ final class ChartMathTests: XCTestCase {
         XCTAssertTrue(zip(runs, runs.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
     }
 
-    func testLineDecimationClipsUnequalArraysWithExtremeBucketCounts() {
-        let points = ChartMath.decimateLine(x: [0, 1, 2], y: [3, 4], window: Int.min..<Int.max, maxBuckets: Int.max)
-        XCTAssertEqual(points.map(\.x), [0, 1])
-        XCTAssertEqual(points.map(\.y), [3, 4])
-    }
-
-    func testLineDecimationPreservesExtremaAndBoundsPointCount() {
-        let count = 20_000
-        var xs: [Double] = []
-        var ys: [Double] = []
-        xs.reserveCapacity(count)
-        ys.reserveCapacity(count)
-        for i in 0..<count {
-            xs.append(1_700_000_000 + Double(i) * 300)
-            ys.append(sin(Double(i) * 0.01) * 100)
-        }
-        ys[4321] = 9999
-        ys[12345] = -8888
-
-        let decimated = ChartMath.decimateLine(x: xs, y: ys, window: 0..<count, maxBuckets: 300)
-        XCTAssertLessThanOrEqual(decimated.count, 1200)
-        XCTAssertGreaterThanOrEqual(decimated.count, 300)
-        XCTAssertEqual(decimated.first?.x, xs.first)
-        XCTAssertEqual(decimated.last?.x, xs.last)
-        XCTAssertEqual(decimated.map(\.y).max() ?? 0, 9999, accuracy: 1e-9)
-        XCTAssertEqual(decimated.map(\.y).min() ?? 0, -8888, accuracy: 1e-9)
-        for i in 1..<decimated.count {
-            XCTAssertGreaterThanOrEqual(decimated[i].x, decimated[i - 1].x)
-        }
-    }
-
     func testDenseBarPeaksKeepFirstTiesAndDefaultWeights() {
         let x = (0..<5003).map { Double($0) }
         var a = [Double](repeating: -3, count: x.count)

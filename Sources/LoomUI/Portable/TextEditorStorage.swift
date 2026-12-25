@@ -1,13 +1,34 @@
-#if LOOM_PORTABLE && !canImport(ObjectiveC)
+#if LOOM_PORTABLE
 import Foundation
 
-final class TextEditorStorage: NSMutableAttributedString {
+#if canImport(ObjectiveC)
+class TextEditorStoredText: NSMutableAttributedString {
+    private let stored = NSMutableAttributedString(string: "")
+
+    override var string: String { stored.string }
+    override var length: Int { stored.length }
+    override var mutableString: NSMutableString { stored.mutableString }
+
+    override func attributes(at location: Int, effectiveRange range: NSRangePointer?) -> [NSAttributedString.Key: Any] { stored.attributes(at: location, effectiveRange: range) }
+    override func replaceCharacters(in range: NSRange, with text: String) { stored.replaceCharacters(in: range, with: text) }
+    override func replaceCharacters(in range: NSRange, with text: NSAttributedString) { stored.replaceCharacters(in: range, with: text) }
+    override func setAttributes(_ fields: [NSAttributedString.Key: Any]?, range: NSRange) { stored.setAttributes(fields, range: range) }
+}
+
+extension TextEditorStorage {
+    static func empty() -> TextEditorStorage { TextEditorStorage() }
+}
+#else
+typealias TextEditorStoredText = NSMutableAttributedString
+
+extension TextEditorStorage {
+    static func empty() -> TextEditorStorage { TextEditorStorage(string: "") }
+}
+#endif
+
+final class TextEditorStorage: TextEditorStoredText {
     var onChange: ((_ range: NSRange, _ length: Int, _ characters: Bool) -> Void)?
     private var depth = 0
-
-    init() { super.init(string: "") }
-
-    required init?(coder: NSCoder) { nil }
 
     private func change(_ range: NSRange, to length: Int, characters: Bool = true, _ body: () -> Void) {
         depth += 1

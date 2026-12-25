@@ -9,12 +9,8 @@ struct VectorGradientPlacement {
     let end: CGPoint
 
     init?(_ gradient: VectorGradient, in content: VectorContent, box: CGRect, extent: CGRect, transform t: CGAffineTransform) {
-        var units = CGAffineTransform.identity
-        if !gradient.userSpace {
-            guard box.width > 0, box.height > 0 else { return nil }
-            units = CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY)
-        }
-        let space = content.transform(gradient.transform).concatenating(units).concatenating(t)
+        guard let placed = content.gradientTransform(gradient, box: { box }) else { return nil }
+        let space = placed.concatenating(t)
         let det = space.a * space.d - space.b * space.c
         guard abs(det) > 1e-12, !extent.isNull, extent.width.isFinite else { return nil }
         let local = extent.insetBy(dx: -1, dy: -1).applying(space.inverted())

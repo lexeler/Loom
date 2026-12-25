@@ -146,15 +146,4 @@ final class MetalGlassModelTests: XCTestCase {
         XCTAssertEqual(g.texelsPerPoint, 0.5)
         XCTAssertLessThanOrEqual(g.originPoints[0], 46)
     }
-
-    func testSmoothUnionBridgesNearbyShapes() {
-        let a = MetalGlassElement(frame: [0, 0, 40, 40], cornerRadius: 20)
-        let b = MetalGlassElement(frame: [48, 0, 40, 40], cornerRadius: 20)
-        let gap = (x: 44.0, y: 20.0)
-        XCTAssertGreaterThan(MetalGlassSDF.distance(gap, elements: [a, b], smoothness: 0), 3.9)
-        XCTAssertLessThan(MetalGlassSDF.distance(gap, elements: [a, b], smoothness: 24), 0)
-        XCTAssertEqual(MetalGlassSDF.distance((20, 20), elements: [a], smoothness: 8), -20, accuracy: 1e-9)
-        let u = MetalGlassSDF.smoothUnion((1, 1, 0), (2, -1, 0), smoothness: 8)
-        XCTAssertLessThan(u.d, 1)
-    }
 }

@@ -9,7 +9,7 @@ struct VectorStrokeStyle {
     let dashPhase: CGFloat
 
     init?(_ node: VectorNode, in content: VectorContent, transform: CGAffineTransform, dash: [NSNumber]?, dashPhase: CGFloat) {
-        guard let scale = Self.uniformScale(transform) else { return nil }
+        guard let scale = LoomVectorGeometry.uniformScale(transform) else { return nil }
         width = CGFloat(node.strokeWidth) * scale
         miterLimit = CGFloat(node.miter)
         if let dash {
@@ -25,13 +25,7 @@ struct VectorStrokeStyle {
     }
 
     func reach(mitered: Bool) -> CGFloat {
-        width / 2 * max(mitered ? miterLimit : 1, CGFloat(2).squareRoot())
-    }
-
-    private static func uniformScale(_ t: CGAffineTransform) -> CGFloat? {
-        let sx = hypot(t.a, t.b), sy = hypot(t.c, t.d)
-        guard sx > 0, abs(sx - sy) <= sx * 1e-4, abs(t.a * t.c + t.b * t.d) <= sx * sy * 1e-4 else { return nil }
-        return sx
+        CGFloat(LoomVectorGeometry.strokeReach(width: Double(width), miterLimit: Double(miterLimit), mitered: mitered))
     }
 }
 
@@ -48,30 +42,5 @@ struct VectorInk {
 
     func overflows(_ bounds: CGRect) -> Bool {
         !bounds.insetBy(dx: -0.01, dy: -0.01).contains(area)
-    }
-}
-
-extension VectorContent {
-    func clipTransform(_ index: Int32, of node: Int, pathBounds: (Int) -> CGRect?) -> CGAffineTransform? {
-        let clip = clips[Int(index)], own = transform(clip.transform)
-        if clip.userSpace { return own }
-        let box = objectBounds(node, pathBounds)
-        guard !box.isNull, box.width > 0, box.height > 0 else { return nil }
-        return own.concatenating(CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY))
-    }
-
-    private func objectBounds(_ index: Int, _ pathBounds: (Int) -> CGRect?) -> CGRect {
-        let node = nodes[index]
-        if !node.group { return pathBounds(index) ?? .null }
-        var bounds = CGRect.null
-        var next = index + 1
-        while next < Int(node.end) {
-            let child = nodes[next]
-            var box = objectBounds(next, pathBounds)
-            if !box.isNull { box = box.applying(transform(child.transform)) }
-            bounds = bounds.union(box)
-            next = Int(child.end)
-        }
-        return bounds
     }
 }

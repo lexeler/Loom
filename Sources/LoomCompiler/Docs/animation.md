@@ -134,9 +134,9 @@ A frame change animates like any property: `.frame(height: open ? 200 : 80).anim
 
     Button { Text(following ? "Following" : "Follow").contentTransition("textMorph").id("label") }.onTap { following.toggle() }
 
-- On a `Text` it animates a change of the text. `"push"` slides the new text in from the top (`"pushUp"` from the bottom), `"fade"` cross-fades, `"textMorph"` moves every letter the new text keeps to its new place while the others fade. The first text does not animate. `.contentTransition(m ? "textMorph" : "")` animates only some changes.
+- On a `Text` it animates a change of the text. `"push"` slides the new text in from the bottom (`"pushUp"` from the top), `"fade"` cross-fades, `"textMorph"` moves every letter the new text keeps to its new place while the others fade. The first text does not animate. `.contentTransition(m ? "textMorph" : "")` animates only some changes.
 - `"stream"` reveals updated status text after the previous suffix fades. Common leading words on a single line stay visible, and updates to numbers briefly cross-fade. Reduce Motion disables this effect.
-- `"pushNumeric"` pushes the full integer label in from the top when the value increases and from the bottom when it decreases. It uses a 0.2 s ease-out curve and respects Reduce Motion.
+- `"pushNumeric"` pushes the full integer label in from the bottom when the value increases and from the top when it decreases. It uses a 0.2 s ease-out curve and respects Reduce Motion.
 - Put it on the `Text`: on a title-form `Button("…")` it lands on the button, nothing morphs, and the compiler warns; use `Button { Text(…) }.onTap { … }`.
 - On a container it animates a swap of its children (an `if`/`else` branch, a child whose `.id` changes); `"flip"` turns the old children away like a card. The push draws outside the container, so clip a parent: `ZStack { ZStack { page }.contentTransition("pushFromRight") }.clip()`.
 

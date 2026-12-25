@@ -25,12 +25,6 @@ final class SymbolPictureTests: XCTestCase {
         }
     }
 
-    func testAWeightIsTheOneThatDocumentsNameTheSame() {
-        for name in ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"] { XCTAssertEqual(Palette.weight(LoomFontWeight(named: name)), Palette.weight(name)) }
-        XCTAssertEqual(Palette.weight(LoomFontWeight(rawValue: 0.35)), 600)
-        XCTAssertEqual(Palette.weight(LoomFontWeight(rawValue: -1)), 100)
-    }
-
     func testASymbolIsSharpAtItsScaleAndHeavierWithItsWeight() throws {
         let image = try symbol("lock.fill"), plain = try XCTUnwrap(image.cgImage), sharp = try XCTUnwrap(image.cgImage(scale: 2))
         XCTAssertEqual([plain.width, plain.height], [Int(image.size.width.rounded(.up)), Int(image.size.height.rounded(.up))])

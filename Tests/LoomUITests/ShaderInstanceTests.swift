@@ -3,7 +3,7 @@ import Metal
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 
 final class ShaderInstanceTests: XCTestCase {
     func testAdmission() throws {

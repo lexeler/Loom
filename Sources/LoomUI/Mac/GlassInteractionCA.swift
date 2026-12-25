@@ -177,13 +177,11 @@ final class LoomGlassTouch {
     weak var element: Element?
     weak var view: LoomView?
     let start: CGPoint
-    let external: ((Element, CATransform3D?, LoomGlassPressMotion) -> Bool)?
     static let key = LoomGlassTouchPolicy.animationKey
 
-    init(element: Element, start: CGPoint, external: ((Element, CATransform3D?, LoomGlassPressMotion) -> Bool)? = nil) {
+    init(element: Element, start: CGPoint) {
         self.element = element
         self.start = start
-        self.external = external
     }
 
     static func isInteractive(_ e: Element) -> Bool {
@@ -231,13 +229,11 @@ final class LoomGlassTouch {
         guard let e = element else { return false }
         let layer = e.renderObject as? LoomLayer
         let action = LoomGlassTouchPolicy.decide(
-            start: start, point: p, tracking: tracking, animated: animated, hasExternal: external != nil,
+            start: start, point: p, tracking: tracking, animated: animated,
             hasLayer: layer != nil, metalUsable: LoomMetalGlass.usable, hasMetalGlass: view != nil && layer?.surface?.metalGlass != nil,
-            isInteractive: Self.isInteractive(e), elementSize: e.frame.size, layerSize: layer?.bounds.size ?? .zero
+            isInteractive: Self.isInteractive(e), layerSize: layer?.bounds.size ?? .zero
         )
         switch action {
-        case let .external(stretch, motion):
-            return external!(e, stretch.map(Self.transform), motion)
         case let .missingLayer(release):
             if release { view?.followGlassPress(e, press: nil, spring: nil) }
         case .metal:

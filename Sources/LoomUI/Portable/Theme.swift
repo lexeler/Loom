@@ -1,21 +1,7 @@
 import Foundation
 import LoomCore
+@_exported import enum LoomCore.LoomWallpaperMode
 import LoomGeometry
-
-public enum LoomWallpaperMode: Equatable {
-    case color(LoomColor)
-    case gradient([LoomColor], rotation: CGFloat)
-    case pattern(LoomPixelImage, size: CGSize, colors: [LoomColor], intensity: CGFloat, rotation: CGFloat)
-
-    public static func == (a: LoomWallpaperMode, b: LoomWallpaperMode) -> Bool {
-        switch (a, b) {
-        case let (.color(x), .color(y)): return x == y
-        case let (.gradient(x, r1), .gradient(y, r2)): return x == y && r1 == r2
-        case let (.pattern(i1, s1, c1, n1, r1), .pattern(i2, s2, c2, n2, r2)): return i1 === i2 && s1 == s2 && c1 == c2 && n1 == n2 && r1 == r2
-        default: return false
-        }
-    }
-}
 
 extension LoomColorFilter {
     public func apply(_ color: LoomColor) -> LoomColor {
@@ -28,12 +14,12 @@ extension LoomColorFilter {
 public typealias FontSize = CGFloat
 
 public extension FontSize {
-    static let small: CGFloat = LoomThemeFontPlan.small
-    static let short: CGFloat = LoomThemeFontPlan.short
-    static let text: CGFloat = LoomThemeFontPlan.text
-    static let title: CGFloat = LoomThemeFontPlan.title
-    static let header: CGFloat = LoomThemeFontPlan.header
-    static let huge: CGFloat = LoomThemeFontPlan.huge
+    static let small: CGFloat = 11
+    static let short: CGFloat = 12
+    static let text: CGFloat = 13
+    static let title: CGFloat = 14
+    static let header: CGFloat = 15
+    static let huge: CGFloat = 18
 }
 
 public extension LoomFont {
@@ -42,13 +28,13 @@ public extension LoomFont {
     static func normalMonospaced(_ size: FontSize) -> LoomFont { LoomFontFamily.monospaced.font(size, weight: .regular) }
     static func light(_ size: FontSize) -> LoomFont { LoomFontFamily.current.font(size, weight: .light) }
     static func italic(_ size: FontSize) -> LoomFont { LoomFontFamily.current.font(size, weight: .regular, italic: true) }
-    static func boldItalic(_ size: FontSize) -> LoomFont { LoomFontFamily.current.font(size, weight: .medium, italic: true) }
+    static func boldItalic(_ size: FontSize) -> LoomFont { LoomFontFamily.current.font(size, weight: .boldItalic, italic: true) }
     static func italicMonospace(_ size: FontSize) -> LoomFont { LoomFontFamily.monospaced.font(size, weight: .regular, italic: true) }
     static func semiboldItalicMonospace(_ size: FontSize) -> LoomFont { LoomFontFamily.monospaced.font(size, weight: .semibold, italic: true) }
     static func semiboldMonospace(_ size: FontSize) -> LoomFont { LoomFontFamily.monospaced.font(size, weight: .semibold) }
     static func avatar(_ size: FontSize) -> LoomFont {
         if #available(macOS 10.15, *) { return LoomFontFamily.rounded.font(size, weight: .bold) }
-        return LoomFont.named(LoomThemeFontPlan.roundedAvatarPostScript, size: size) ?? .systemFont(ofSize: size, weight: .heavy)
+        return LoomFont.named(".SFCompactRounded-Semibold", size: size) ?? .systemFont(ofSize: size, weight: .heavy)
     }
     static func digits(_ size: FontSize, weight: LoomFontWeight = .regular) -> LoomFont { LoomFontFamily.current.digits(size, weight: weight) }
     static func serif(_ size: FontSize, weight: LoomFontWeight = .regular, italic: Bool = false) -> LoomFont {
@@ -83,9 +69,9 @@ public struct LoomFontFamily: Hashable {
     private static func designed(_ design: String) -> Self {
         Self(id: design, font: { size, weight, italic in
             let base = LoomFont.systemFont(ofSize: size, weight: weight)
-            if LoomThemeFontPlan.isMonospacedDesign(design) { return styled(.loomMonospaced(ofSize: size, weight: weight), italic: italic) }
+            if design == "monospaced" { return styled(.loomMonospaced(ofSize: size, weight: weight), italic: italic) }
             let face = styled(base.designed(design, size: size), italic: italic)
-            return LoomThemeFontPlan.shouldFallbackToBaseItalic(italic: italic, hasItalicDescriptor: face.hasItalicDescriptor) ? styled(base, italic: true) : face
+            return italic && !face.hasItalicDescriptor ? styled(base, italic: true) : face
         })
     }
 
@@ -167,6 +153,7 @@ public struct LoomTheme {
     public var wallpaper: LoomWallpaperMode?
     public var wallpaperPhase = 0
     public var wallpaperProvider: (() -> (mode: LoomWallpaperMode?, phase: Int))?
+    @_spi(LoomDesktop) public var currentWallpaper: (mode: LoomWallpaperMode?, phase: Int) { wallpaperProvider?() ?? (wallpaper, wallpaperPhase) }
     public var hostTextContentFilter: LoomHostTextContentFilter?
 
     public init(colors: [String: LoomColor], fontSizes: [String: (CGFloat, String)]? = nil, isDark: Bool, images: ((String) -> LoomPixelImage?)? = nil) {
@@ -216,21 +203,14 @@ public struct LoomTheme {
         fades.color(color, alpha: alpha) { color.copy(alpha: alpha) ?? color }
     }
 
-    public static let light = LoomTheme(colors: [
-        "text": rgb(0x000000), "secondary": rgb(0x8e8e93), "muted": rgb(0x6e6e73), "accent": rgb(0x2481cc), "accentText": rgb(0xffffff),
-        "background": rgb(0xffffff), "groupedBackground": rgb(0xf4f4f5), "surface": rgb(0xf4f4f5), "card": rgb(0xffffff), "separator": rgb(0xe3e3e8),
-        "red": rgb(0xff3b30), "green": rgb(0x34c759), "orange": rgb(0xff9500), "blue": rgb(0x007aff), "yellow": rgb(0xffcc00),
-        "purple": rgb(0xaf52de), "pink": rgb(0xff2d55), "gray": rgb(0x8e8e93), "teal": rgb(0x30b0c7), "indigo": rgb(0x5856d6),
-        "white": rgb(0xffffff), "black": rgb(0x000000), "clear": rgb(0, 0), "track": rgb(0xe5e5ea), "overlay": rgb(0x000000, 0.4),
-    ].merging(systemColors(dark: false)) { $1 }, isDark: false)
+    static func rgba(_ value: UInt32) -> LoomColor { rgb(value >> 8, CGFloat(value & 0xff) / 255) }
 
-    public static let dark = LoomTheme(colors: [
-        "text": rgb(0xffffff), "secondary": rgb(0x8e8e93), "muted": rgb(0x98989d), "accent": rgb(0x3e88f7), "accentText": rgb(0xffffff),
-        "background": rgb(0x1c1c1e), "groupedBackground": rgb(0x1c1c1e), "surface": rgb(0x2c2c2e), "card": rgb(0x242426), "separator": rgb(0x3a3a3c),
-        "red": rgb(0xff453a), "green": rgb(0x30d158), "orange": rgb(0xff9f0a), "blue": rgb(0x0a84ff), "yellow": rgb(0xffd60a),
-        "purple": rgb(0xbf5af2), "pink": rgb(0xff375f), "gray": rgb(0x8e8e93), "teal": rgb(0x40c8e0), "indigo": rgb(0x5e5ce6),
-        "white": rgb(0xffffff), "black": rgb(0x000000), "clear": rgb(0, 0), "track": rgb(0x3a3a3c), "overlay": rgb(0x000000, 0.6),
-    ].merging(systemColors(dark: true)) { $1 }, isDark: true)
+    public static let light = LoomTheme(dark: false)
+    public static let dark = LoomTheme(dark: true)
+
+    private init(dark: Bool) {
+        self.init(colors: LoomThemeDefaults.colors(dark: dark).mapValues(LoomTheme.rgba).merging(LoomTheme.systemColors(dark: dark)) { $1 }, isDark: dark)
+    }
 
     public func color(_ ref: ColorRef?, default d: String) -> LoomColor {
         guard let ref = ref else { return colors[d] ?? LoomTheme.rgb(0) }
@@ -310,7 +290,7 @@ private struct LoomThemeColors: LoomColorLookup {
     func named(_ token: String) -> LoomColor? { colors[token] }
 
     func literal(_ rgba: UInt32) -> LoomColor {
-        let color = LoomTheme.rgb(rgba >> 8, CGFloat(rgba & 0xff) / 255)
+        let color = LoomTheme.rgba(rgba)
         return filter?.apply(color) ?? color
     }
 
@@ -320,15 +300,14 @@ private struct LoomThemeColors: LoomColorLookup {
 
     func mixed(_ from: LoomColor, _ to: LoomColor, at fraction: Double) -> LoomColor? {
         guard let a = LoomTheme.srgbComponents(from), let b = LoomTheme.srgbComponents(to) else { return nil }
-        let c = ColorRef.mixedComponents(a, b, fraction).map { CGFloat($0) }
-        return LoomColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c[3])
+        return .loomSRGB(ColorRef.mixedComponents(SIMD4(a), SIMD4(b), fraction))
     }
 
     func blended(_ from: LoomColor, _ to: LoomColor, at fraction: Double) -> LoomColor? { LoomTheme.mixed(from, to, CGFloat(fraction)) }
 
     func blendedHSB(_ from: LoomColor, _ to: LoomColor, at fraction: Double) -> LoomColor? {
         guard let a = LoomTheme.srgbComponents(from), let b = LoomTheme.srgbComponents(to) else { return nil }
-        return LoomTheme.mixedHSB(a, b, fraction)
+        return LoomTheme.mixedHSB(SIMD4(a), SIMD4(b), fraction)
     }
 }
 

@@ -658,13 +658,3 @@ extension KCompiler {
         return total
     }
 }
-
-extension VM {
-    public static func loopKernelListing(document: Document, header: Int, locals: [Value], slots: [Value]) -> String? {
-        guard let loop = KLoop.build(header, document.actions, document.exprs, locals, slots, speculate: true) else { return nil }
-        let k = loop.kernel
-        var out = "registers s\(k.sInit.count) v\(k.values) l\(k.lists) homes \(loop.homes.map { "\($0.local):\($0.scalar ? "s" : "v")\($0.reg)\($0.live ? "*" : "")" }.joined(separator: " "))\n"
-        for (n, i) in k.code.enumerated() { out += "\(n) \(i.op) d\(i.d) a\(i.a) b\(i.b) c\(i.c) e\(i.e)\n" }
-        return out
-    }
-}

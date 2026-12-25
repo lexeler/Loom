@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import LoomCore
 
 struct RenderedField {
     var session: UInt32
@@ -20,6 +21,7 @@ protocol LoomRenderWindow: AnyObject {
     var isOccluded: Bool { get }
     var isFullScreen: Bool? { get }
     var pointer: PointerCapture { get }
+    var frameScreen: LoomFrameScreen? { get }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T
     func retitle(_ title: String)
@@ -35,7 +37,7 @@ protocol LoomRenderWindow: AnyObject {
     func copy(_ text: String)
     func paste()
     func open(link: String)
-    func dragFiles(_ paths: [String], from screen: Screen) -> Bool
+    func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool
 }
 
 extension LoomRenderWindow {
@@ -43,6 +45,7 @@ extension LoomRenderWindow {
     var isOccluded: Bool { loom_window_hidden(id) }
     var isFullScreen: Bool? { nil }
     var pointer: PointerCapture { .system }
+    var frameScreen: LoomFrameScreen? { nil }
 
     func redraw() { CLoomHost.loom_host_redraw() }
     func wake(after seconds: Double) { loom_host_wake(seconds) }
@@ -71,7 +74,7 @@ enum RenderWindows {
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
         func retitle(_ title: String) {}
-        func dragFiles(_ paths: [String], from screen: Screen) -> Bool { false }
+        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
     }
 
     static var all: [LoomRenderWindow] = []
