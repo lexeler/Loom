@@ -214,8 +214,8 @@ mod tests {
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            Item, OUTLINED, STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_path_again, loom_path_begin, loom_path_close, loom_path_dash, loom_path_fill, loom_path_stroke, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, stage, soft::{loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
+            OUTLINED, STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
+            loom_path_again, loom_path_begin, loom_path_close, loom_path_dash, loom_path_fill, loom_path_name, loom_path_stroke, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, stage, soft::{loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
         },
     };
     use std::cell::Cell;
@@ -603,6 +603,7 @@ mod tests {
             assert!(loom_fade_begin());
             quad(0., 0., 50., 20., BLUE);
             content();
+            quad(0., 30., 50., 20., RED);
             assert!(loom_fade_end(0.5));
         };
         let masked: fn(&dyn Fn()) = |content| {
@@ -617,6 +618,7 @@ mod tests {
             loom_blur_begin();
             quad(0., 0., 50., 20., BLUE);
             content();
+            quad(0., 30., 50., 20., RED);
             assert!(loom_blur_end(2.));
         };
         let one_point: &dyn Fn() = &|| {
@@ -642,20 +644,6 @@ mod tests {
     }
 
     #[test]
-    fn a_path_under_an_empty_clip_is_outside_and_one_under_a_pixel_is_not() {
-        let _guard = exclusive();
-        start(1.);
-        for (width, height) in [(0., 20.), (20., 0.), (1., 1.)] {
-            loom_clip_push(10., 10., width, height);
-            block(10., 10., 20., 20., RED);
-            loom_clip_pop();
-        }
-        let outside = STAGE.with_borrow(|s| s.frame.items.iter().map(Item::is_outside).collect::<Vec<_>>());
-        assert_eq!(outside, [true, true, false]);
-        reset();
-    }
-
-    #[test]
     fn a_kept_dashed_stroke_is_sent_again_in_a_picture_with_its_dash() {
         let _guard = exclusive();
         let blurred: fn(&dyn Fn()) = |content| {
@@ -673,6 +661,7 @@ mod tests {
         let line = |dash: f32| {
             let points: Vec<_> = (0..64).map(|i| (10. + i as f32, 20. + (i % 2) as f32)).collect();
             loom_path_begin();
+            loom_path_name(7);
             loom_path_move(points[0].0, points[0].1);
             for (x, y) in &points[1..] {
                 loom_path_line(*x, *y);

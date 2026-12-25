@@ -813,7 +813,6 @@ impl Item {
         match &self.shape {
             Shape::Quad(bounds, ..) => !bounds.intersects(&self.clip),
             Shape::Image(draw) => !draw.bounds.intersects(&self.clip),
-            Shape::Path(..) => self.clip.is_empty(),
             _ => false,
         }
     }
