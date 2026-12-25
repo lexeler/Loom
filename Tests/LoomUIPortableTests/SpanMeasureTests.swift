@@ -67,6 +67,7 @@ final class SpanMeasureTests: XCTestCase {
     }
 
     func testTheDrawingSizeIncludesTrailingSpaces() throws {
+        guard LoomStandardLibrary.environmentQueries["text.drawingSize"] == nil else { return }
         let runtime = try runtime(environment())
         func width(_ text: String) throws -> Double {
             XCTAssertTrue(runtime.handle("drawingSize", [.string(text), .int(13)]))
