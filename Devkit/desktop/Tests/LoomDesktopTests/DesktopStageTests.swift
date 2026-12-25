@@ -815,22 +815,35 @@ final class DesktopStageTests: XCTestCase {
         VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
         """)
         let context = root.document.context
-        var picked: [[Int]] = [], content: LoomView?
-        let menu = LoomMenuPresenter(entries: ["Reply", "Copy"].map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
-            let view = LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
-            content = view
-            return view
+        var picked: [[Int]] = [], content: LoomView?, menu: LoomMenuPresenter?, now = LoomHostMotion.now()
+        root.document.onHostSecondaryPointer = { event, _ in
+            menu = LoomMenuPresenter(entries: ["Reply", "Copy"].map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+                let view = LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
+                content = view
+                return view
+            }
+            menu?.onPick = { picked.append($0) }
+            menu?.show(event: event, from: root.document)
+            return true
         }
-        menu.onPick = { picked.append($0) }
-        root.document.onHostSecondaryPointer = { event, _ in menu.show(event: event, from: root.document); return true }
-        mouse(1, 60, 200, 1, 1, 0)
-        settle()
-        let view = try XCTUnwrap(content)
-        XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === view.surface })
-        try click("menu.1", in: view)
-        XCTAssertEqual(picked, [[1]])
-        settle()
-        XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === view.surface })
+        LoomHostMotion.now = { now }
+        for (seconds, scale) in [(0.04, 0.58), (1, 1)] {
+            mouse(1, 60, 200, 1, 1, 0)
+            now += seconds
+            settle()
+            let view = try XCTUnwrap(content)
+            XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === view.surface })
+            XCTAssertEqual((stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap { $0.fields?["scaleX"]?.asDouble }.min() ?? 0, scale, accuracy: 0.01)
+            let row = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "menu.1"))), to: nil)
+            for (kind, button) in [(1, 0), (0, 1)] as [(UInt32, UInt32)] { mouse(kind, Float(row.midX), Float(row.midY), button, 1, 0) }
+            XCTAssertNil((view.surface as? Screen)?.painter.leftPress, "a press that stays on its row")
+            try click("menu.1", in: view)
+            XCTAssertEqual(picked, [[1]], "a row takes a click where it rests, also while the menu grows")
+            now += 1
+            settle()
+            XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === view.surface })
+            picked = []
+        }
     }
 
     func testEveryKeyReachesTheHandlersOfTheWindowWithItsModifiers() throws {
@@ -3614,8 +3627,10 @@ final class DesktopStageTests: XCTestCase {
         let element = try XCTUnwrap(view.element(id: "label")), screen = try XCTUnwrap(view.surface as? Screen)
         XCTAssertEqual(element.frame.size, CGSize(width: 90, height: 33))
         let text = try XCTUnwrap(screen.type.hosted(element))
-        XCTAssertEqual(text.pieces.map(\.span.text), ["open the "])
-        XCTAssertEqual(text.fills.count, 1)
+        XCTAssertEqual(text.steps.map { step -> String in
+            if case let .letters(piece) = step { return piece.span.text }
+            return "fill"
+        }, ["open the ", "fill"])
         XCTAssertEqual(screen.type.links(element).map(\.target), ["loom:open"])
         XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 3, y: 6), slop: 2).compactMap(\.link), ["loom:open"])
         XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 60, y: 6)).map(\.spoiler), [true])
@@ -4624,6 +4639,27 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, kinds)
         XCTAssertEqual(places, Array(repeating: inside, count: 8) + [CGPoint(x: -1, y: -1), outside])
         XCTAssertEqual(taken, kinds.map { $0 != .exited })
+    }
+
+    func testAWindowHearsWhenAModifierGoesDownAndUp() throws {
+        try show(LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app))
+        var heard: [LoomModifierFlags] = [], handled: [LoomModifierFlags] = []
+        let monitor = LoomPortableInput.shared.monitor([.modifiersChanged]) { event in
+            heard.append(event.eventModifiers)
+            return false
+        }
+        defer { monitor.cancel() }
+        window.router.setPointer(.modifiersChanged, with: self, priority: .low) { event in
+            handled.append(event.eventModifiers)
+            return .invoked
+        }
+        XCTAssertFalse(stage.takesMouse(3, CGPoint(x: 30, y: 10), button: 0))
+        let pointer = LoomPortableInput.shared.pointer
+        for mask: UInt32 in [18, 19, 18, 0, 4, 0] { key(1, 0, mask) }
+        XCTAssertEqual(heard, [.control, [.control, .shift], .control, [], .option, []])
+        XCTAssertEqual(handled, heard)
+        XCTAssertEqual(LoomPortableInput.shared.pointer, pointer)
+        XCTAssertEqual(LoomPortableInput.shared.modifiers, [])
     }
 
     func testAHostHearsThePointerOverAPaneInsideItsView() throws {

@@ -48,6 +48,7 @@ public struct LoomMenuBubble {
 
     public static let appearScale: CGFloat = 0.42
     public static let fadeDuration = 0.2
+    package static let fadeStart = 0.1
     private static let fade = LoomTimingCurve(.named("default"))
 
     package let frames: [Frame]

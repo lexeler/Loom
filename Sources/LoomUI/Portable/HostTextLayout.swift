@@ -211,6 +211,11 @@ public struct LoomHostTextLayout {
         self.estimatedCost = string.utf16.count * 2 + glyphCount * 24 + 512 + fillCount * MemoryLayout<(CGRect, LoomColor)>.stride + extraCost
     }
 
+    @_spi(LoomDesktop) public var emojiRects: [(rect: CGRect, id: String, spoiler: Bool)] {
+        let covers = spoilers.map(\.rect)
+        return emojis.map { ($0.rect, $0.id, LoomInlineEmoji.isConcealed($0.rect, by: covers)) }
+    }
+
     public func embeddedRect(for range: NSRange) -> CGRect? {
         guard range.location >= 0, range.location < string.length,
               range.length > 0, range.length <= string.length - range.location,

@@ -97,6 +97,18 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertEqual(text.pieces.map(\.frame.minX), [0, 70])
     }
 
+    func testMarksKeepTheirPlaceBetweenTheLines() throws {
+        func mark(_ width: CGFloat) -> (rect: CGRect, color: LoomColor) { (CGRect(x: 0, y: 0, width: width, height: 1), .black) }
+        let label = LoomCoreTextBackend.Label("one two three", font: font, color: .black), text = try XCTUnwrap(label.layout(width: 80))
+        let marked = try XCTUnwrap(label.hostLayout(lines: text.lines, origins: text.origins, size: text.size, lineHeight: text.lineHeight, paletteIdentity: 0, lineFills: [[mark(2), mark(3)], []]))
+        XCTAssertEqual(marked.withFills([mark(4)], backgroundFills: [mark(1)]).steps.map { step -> String in
+            switch step {
+            case let .fill(rect, _): return "\(Int(rect.width))"
+            case let .letters(pieces): return pieces.map(\.text).joined()
+            }
+        }, ["1", "one two ", "2", "3", "three", "4"])
+    }
+
     func testAFontKeepsItsLookAsASpec() {
         XCTAssertEqual(FontSpec(bold), FontSpec(size: 10, weight: "bold"))
         XCTAssertEqual(FontSpec(.systemFont(ofSize: 9, weight: .ultraLight)).weight, "ultraLight")

@@ -98,7 +98,7 @@ fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u16) -> u32) 
 }
 
 impl Stage {
-    fn is_layered(&self) -> bool {
+    pub(super) fn is_layered(&self) -> bool {
         self.depth() > 0 || self.layers.is_open()
     }
 
@@ -181,9 +181,10 @@ pub fn loom_replay(number: u32, start: u32, end: u32, dx: f32, dy: f32) -> LoomS
 mod tests {
     use super::*;
     use crate::desktop::stage::{
-        LoomSpeck, Scene, begin, conic::{LoomConic, loom_conic}, end, layer::{loom_fade_begin, loom_fade_end}, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_group_begin,
-        loom_group_end, loom_group_next, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_specks, rect, reset,
+        LoomSpeck, Scene, begin, conic::{LoomConic, loom_conic}, end, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_group_begin,
+        loom_group_end, loom_group_next, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_specks, loom_text_paint, rect, reset,
     };
+    use crate::desktop::{glass::set_window_effects, media::tests::exclusive, text};
 
     fn frame(record: impl FnOnce()) -> Scene {
         begin(rect(0., 0., 200., 200.), 1.);
@@ -400,6 +401,40 @@ mod tests {
             }).whole);
         });
         reset();
+    }
+
+    #[test]
+    fn a_row_with_a_picture_of_a_zooming_text_is_painted_again() {
+        let _guard = exclusive();
+        let kept = |effects: bool, open: fn(), close: fn()| {
+            reset();
+            text::reset();
+            text::tests::install_bundled();
+            set_window_effects(effects);
+            text::loom_text_begin();
+            text::loom_text_span(c"o".into(), c"IBM Plex Sans".into(), 14., 400., 0, 0xff, 0., 0.);
+            text::loom_text_line(0, u32::MAX, false, 0, 0);
+            let id = text::loom_text_end();
+            [0.9, 0.95, 0.95, 0.95, 1.].map(|scale| {
+                let mut row_at = LoomStretch::default();
+                frame(|| row_at = recorded(|| {
+                    loom_quad(60., 60., 80., 80., 0., 0., 0., 0., 0x203040ff, 0., 0);
+                    loom_quad(60., 60., 40., 80., 0., 0., 0., 0., 0x304050ff, 0., 0);
+                    open();
+                    loom_quad(80., 80., 40., 40., 0., 0., 0., 0., 0x3390ecff, 0., 0);
+                    loom_text_paint(id, 0, 96., 104., scale, 1., false, 0);
+                    close();
+                }));
+                row_at.whole
+            })
+        };
+        let cut = || loom_round_end(80., 80., 40., 40., 12., 12., 12., 12., true);
+        assert_eq!(kept(false, || assert!(loom_fade_begin()), || assert!(loom_fade_end(0.5))), [false, false, true, true, true]);
+        assert_eq!(kept(false, || loom_round_begin(), cut), [false, false, true, true, true]);
+        assert_eq!(kept(true, || loom_round_begin(), cut), [true; 5]);
+        assert_eq!(kept(false, || {}, || {}), [true; 5]);
+        reset();
+        text::reset();
     }
 
     #[test]

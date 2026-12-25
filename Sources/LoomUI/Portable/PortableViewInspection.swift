@@ -208,7 +208,7 @@ public extension LoomView {
         updateIfPending()
         guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
               let document = surface.snapshot(scale: pixels.scale) else { return nil }
-        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, scale: CGSize(width: 1, height: 1), opacity: Float(1)) }
         let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
         let whole = drawingHostedLayers(over: base, scale: pixels.scale)
         guard let region, region != bounds else { return whole }

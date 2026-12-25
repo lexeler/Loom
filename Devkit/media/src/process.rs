@@ -1,19 +1,18 @@
 use super::{MAX_INFO, read_bounded};
 use ffmpeg_sidecar::{child::FfmpegChild, command::FfmpegCommand};
 use std::{
-    io::Read,
+    io::{BufReader, Read},
     process::{ChildStderr, ChildStdout},
     sync::{
-        Arc,
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, sync_channel},
+        mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread,
     time::{Duration, Instant},
 };
 
-const DEADLINE: Duration = Duration::from_secs(10);
+pub(super) const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_LISTING: usize = 256 << 10;
 
 pub(super) fn command() -> FfmpegCommand {
@@ -101,30 +100,112 @@ pub(super) fn run<T: Send + 'static>(
 pub(super) struct Frames {
     child: FfmpegChild,
     ready: Receiver<Vec<u8>>,
+    eof: Arc<AtomicBool>,
 }
 
 impl Frames {
     pub(super) fn start(mut command: FfmpegCommand, bytes: usize) -> Option<Self> {
         let mut child = command.spawn().ok()?;
         let (send, ready) = sync_channel(1);
+        let eof = Arc::new(AtomicBool::new(false));
         let output = child.take_stdout();
-        let frames = Self { child, ready };
+        let frames = Self {
+            child,
+            ready,
+            eof: Arc::clone(&eof),
+        };
         let mut output = output?;
-        let read = move || {
-            loop {
-                let mut frame = Vec::with_capacity(bytes);
-                let read = output.by_ref().take(bytes as u64).read_to_end(&mut frame);
-                if !read.is_ok_and(|read| read == bytes) || send.send(frame).is_err() {
+        thread::Builder::new()
+            .spawn(move || Self::read_frames(&mut output, bytes, &send, &eof))
+            .ok()?;
+        Some(frames)
+    }
+
+    pub(super) fn start_with_info<T: Send + 'static>(
+        mut command: FfmpegCommand,
+        metadata: impl FnOnce(&mut BufReader<ChildStderr>, SyncSender<usize>) -> T + Send + 'static,
+    ) -> Option<(Self, Receiver<T>)> {
+        let mut child = command.spawn().ok()?;
+        let (send, ready) = sync_channel(1);
+        let eof = Arc::new(AtomicBool::new(false));
+        let output = child.take_stdout();
+        let stderr = child.take_stderr();
+        let frames = Self {
+            child,
+            ready,
+            eof: Arc::clone(&eof),
+        };
+        let (mut output, stderr) = (output?, stderr?);
+        let (send_bytes, recv_bytes) = sync_channel(1);
+        let (send_info, recv_info) = sync_channel(1);
+        thread::Builder::new()
+            .spawn(move || {
+                let mut stderr = BufReader::new(stderr);
+                let _ = send_info.send(metadata(&mut stderr, send_bytes));
+                let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            })
+            .ok()?;
+        thread::Builder::new()
+            .spawn(move || {
+                if let Ok(bytes) = recv_bytes.recv() {
+                    Self::read_frames(&mut output, bytes, &send, &eof);
+                }
+            })
+            .ok()?;
+        Some((frames, recv_info))
+    }
+
+    fn read_frames(
+        output: &mut ChildStdout,
+        bytes: usize,
+        send: &SyncSender<Vec<u8>>,
+        eof: &AtomicBool,
+    ) {
+        loop {
+            let mut frame = Vec::with_capacity(bytes);
+            match output.by_ref().take(bytes as u64).read_to_end(&mut frame) {
+                Ok(0) => {
+                    eof.store(true, Ordering::Release);
                     break;
                 }
+                Ok(read) if read == bytes => {
+                    if send.send(frame).is_err() {
+                        break;
+                    }
+                }
+                _ => break,
             }
-        };
-        thread::Builder::new().spawn(read).ok()?;
-        Some(frames)
+        }
     }
 
     pub(super) fn next(&self) -> Option<Vec<u8>> {
         self.ready.recv_timeout(DEADLINE).ok()
+    }
+
+    #[cfg(test)]
+    pub(super) fn id(&mut self) -> u32 {
+        self.child.as_inner_mut().id()
+    }
+
+    pub(super) fn finish(mut self) -> Option<()> {
+        let deadline = Instant::now() + DEADLINE;
+        if self
+            .ready
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_ok()
+            || !self.eof.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        loop {
+            match self.child.as_inner_mut().try_wait() {
+                Ok(Some(status)) => return status.success().then_some(()),
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                _ => return None,
+            }
+        }
     }
 }
 

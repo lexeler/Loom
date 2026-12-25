@@ -201,7 +201,7 @@ struct Canvas {
         loom_path_cubic(Float(a.x), Float(a.y), Float(b.x), Float(b.y), Float(p.x), Float(p.y))
     }
 
-    private func gradient(_ g: Gradient) {
+    func gradient(_ g: Gradient) {
         loom_gradient(Float(g.angle))
         for stop in g.stops { loom_gradient_stop(Float(stop.at), stop.ink.faded(alpha).packed) }
     }

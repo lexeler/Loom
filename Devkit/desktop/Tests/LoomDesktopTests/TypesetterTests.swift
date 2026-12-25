@@ -185,6 +185,21 @@ final class TypesetterTests: XCTestCase {
     }
     #endif
 
+    #if LOOM_PORTABLE
+    func testLabelsHaveTheSameWidthsOffTheMainThread() throws {
+        let shaper = LabelShaper(try Palette(file: nil, name: "light")), style = LoomClusterStyle(font: .systemFont(ofSize: 13), kern: 0.25)
+        let texts = ["Look at ", "#samples", "Привет, дом", "שלום 12", "👍 ok\nnext"], shown = texts.map { shaper.clusters(of: $0, style: style) }
+        XCTAssertFalse(shown.contains { $0.isEmpty })
+        XCTAssertNotEqual(shown[0], LoomEstimatedTextShaper().clusters(of: texts[0], style: style))
+        let done = expectation(description: "widths")
+        DispatchQueue.global().async {
+            DispatchQueue.concurrentPerform(iterations: 40) { XCTAssertEqual(shaper.clusters(of: texts[$0 % texts.count], style: style), shown[$0 % texts.count]) }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
+    #endif
+
     #if canImport(CoreText)
     func testRandomLinesEndWhereCoreTextEndsThem() throws {
         try XCTSkipIf(ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27, "Older systems break lines by an earlier edition of the Unicode rules")

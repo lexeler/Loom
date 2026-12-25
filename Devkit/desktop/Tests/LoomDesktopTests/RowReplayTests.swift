@@ -158,6 +158,15 @@ final class RowReplayTests: XCTestCase {
         }
     }
 
+    func testARowWithASpinnerIsPaintedAgain() throws {
+        let spinner = "Spinner().frame(width: 24, height: 24)"
+        for scrolls in [false, true] {
+            let painted = try shelf(spinner, steps: 6, scrolls: scrolls, reuses: false), copied = try shelf(spinner, steps: 6, scrolls: scrolls)
+            XCTAssertEqual(copied.replayed, 0, "scrolls: \(scrolls)")
+            XCTAssertEqual(copied.picture, painted.picture, "scrolls: \(scrolls)")
+        }
+    }
+
     func testAnIconGivesWayToAPictureThatArrivesLate() throws {
         func shown(reuses: Bool, arrives: Bool) throws -> Data {
             var isLoading = true

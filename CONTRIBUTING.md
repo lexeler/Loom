@@ -1,5 +1,7 @@
 # Contributing to Loom
 
+> **From 25 December 2026, 14:00 UTC, until the full Telegram app runs on Linux and Windows, we take only work that brings that closer, refactoring that gives all platforms one implementation, and the removal of code we no longer need. Everything else becomes a draft until after the launch**: https://github.com/TelegramMessenger/Loom/issues/3576
+
 Open pull requests against `main`. Only finished work, no drafts. The [house rules](README.md#contributing) apply to every change:
 
 - **No unsafe code**, not for speed and not in tests or benches. `scripts/unsafe-diff.sh` checks the lines you add.

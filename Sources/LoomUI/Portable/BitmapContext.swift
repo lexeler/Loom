@@ -66,13 +66,24 @@ final class LoomBitmapContext: LoomDrawingContext {
     func clear(_ rect: CGRect) { paint(.clear(rect), device) }
     func draw(_ image: LoomPixelImage, in rect: CGRect) { paint(.image(image, rect, state.quality), device) }
 
-    func draw(_ text: LoomHostTextLayout?, at origin: CGPoint) {
-        let device = device, scale = device.a, point = origin.applying(device)
+    func draw(_ text: LoomHostTextLayout?, at origin: CGPoint, color: LoomColor = .black, in area: CGRect? = nil) {
+        let device = device, scale = device.a, point = origin.applying(device), page = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+        let box = area.map { $0.applying(device).integral.intersection(page) } ?? page
+        guard !box.isEmpty else { return }
         guard let text, scale > 0, device.d == scale, device.b == 0, device.c == 0,
               let image = (LoomPictureBackends.current as? LoomTextPictureBackend)?.image(
-                  of: [LoomPlacedText(layout: text, origin: CGPoint(x: point.x / scale, y: point.y / scale))], width: picture.width, height: picture.height, scale: scale)
+                  of: [LoomPlacedText(layout: text, origin: CGPoint(x: (point.x - box.minX) / scale, y: (point.y - box.minY) / scale), color: color)],
+                  width: Int(box.width), height: Int(box.height), scale: scale)
         else { return isWhole = false }
-        paint(.image(image, CGRect(x: 0, y: 0, width: picture.width, height: picture.height), .none), flip)
+        paint(.image(image, CGRect(x: box.minX, y: page.height - box.maxY, width: box.width, height: box.height), .none), flip)
+    }
+
+    func draw(_ ink: LoomContextInk, dirtyRect: CGRect) -> Bool {
+        let device = device, scale = abs(device.a * device.d - device.b * device.c).squareRoot()
+        guard let picture = ink.picture(in: dirtyRect.intersection(boundingBoxOfClipPath), scale: scale) else { return false }
+        let upright = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: picture.frame.minY + picture.frame.maxY)
+        paint(.image(picture.image, picture.frame, .automatic), upright.concatenating(device))
+        return true
     }
 
     private func paint(_ content: LoomPictureDrawing.Content, _ transform: CGAffineTransform) {

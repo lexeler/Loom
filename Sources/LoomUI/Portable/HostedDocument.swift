@@ -1,6 +1,23 @@
 import Foundation
 import LoomCore
 
+struct LoomPosedLayer: Equatable {
+    var size = CGSize.zero
+    var toView = CGAffineTransform.identity
+
+    var frame: CGRect { CGRect(origin: .zero, size: size).applying(toView) }
+
+    var scale: CGSize {
+        let frame = frame
+        return CGSize(width: size.width > 0 ? frame.width / size.width : 1, height: size.height > 0 ? frame.height / size.height : 1)
+    }
+
+    func visible(in bounds: CGRect) -> CGRect {
+        guard abs(toView.a * toView.d - toView.b * toView.c) > 1e-6 else { return .null }
+        return bounds.applying(toView.inverted())
+    }
+}
+
 struct LoomHostedDocument<Poses: LoomHitPoseHost> {
     let runtime: LoomRuntime
     let inHitShape: (Element, CGPoint) -> Bool
@@ -31,6 +48,21 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
 
     func posedLayerFrame(of element: Element, in root: Element) -> CGRect {
         posed(Self.layerFrame(of: element), of: element, in: root).offsetBy(dx: -root.frame.minX, dy: -root.frame.minY)
+    }
+
+    func posedLayer(of element: Element, in root: Element? = nil) -> LoomPosedLayer {
+        let own = Self.layerFrame(of: element)
+        var toView = CGAffineTransform(translationX: own.minX, y: own.minY), p = element === root ? nil : element.parent
+        if let t = Poses.pose(element) { toView = toView.concatenating(t) }
+        while let x = p {
+            p = x === root ? nil : x.parent
+            if x.kind.isTransparent { continue }
+            let scrolled = x.kind.isScroll ? x.scrollOffset : .zero
+            toView = toView.concatenating(CGAffineTransform(translationX: x.frame.minX - scrolled.x, y: x.frame.minY - scrolled.y))
+            if let t = Poses.pose(x) { toView = toView.concatenating(t) }
+        }
+        if let root { toView = toView.concatenating(CGAffineTransform(translationX: -root.frame.minX, y: -root.frame.minY)) }
+        return LoomPosedLayer(size: own.size, toView: toView)
     }
 
     func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }

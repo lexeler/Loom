@@ -444,15 +444,16 @@ public final class LayoutEngine {
 
     @inline(__always)
     static func answers(_ e: Element, _ m: CGSize, _ a: CGSize, _ range: MeasureWidthRange, _ p: CGSize, widened: inout Bool) -> Bool {
-        if range != .exact, p.height == m.height, p.width >= a.width,
+        if range != .exact, p.width >= a.width,
+           p.height == m.height || (e.kind == .text && heightFree(e)),
            p.width < m.width || (range == .idealRow && p.width.isFinite) { return true }
         if sameAnswer(e, m, p) { return true }
         if e.kind == .text {
             if m.height == p.height {
-                return m.width == .infinity && p.width >= a.width && naturalText(e)
+                return (m.width == .infinity || range == .narrower) && p.width >= a.width && naturalText(e)
             }
             guard heightFree(e) else { return false }
-            return m.width == p.width || (m.width == .infinity && p.width >= a.width && naturalText(e))
+            return m.width == p.width || ((m.width == .infinity || range == .narrower) && p.width >= a.width && naturalText(e))
         }
         if e.kind == .spacer || (e.kind == .media && e.storedStyle.height != nil) {
             return e.storedStyle.layoutBox == nil &&
@@ -465,15 +466,33 @@ public final class LayoutEngine {
     }
 
     @inline(__always)
-    private func measureText(_ e: Element, _ maxWidth: CGFloat) -> CGSize {
+    private func measureText(_ e: Element, _ maxWidth: CGFloat, checkFloor: Bool = true) -> CGSize {
         e.textMeasureWidth = -.infinity
         let r = measurer.measureText(e, maxWidth: maxWidth)
-        e.textMeasureWidth = e.textMeasureWidth == -.infinity ? LayoutEngine.textWidthKey(maxWidth) : .nan
-        if let memo = e.measureMemo {
-            memo.textFloor = .nan
-            if e.storedStyle.maxWidth == .infinity, r.width < maxWidth, !e.textMeasureWidth.isNaN,
+        let unchanged = e.textMeasureWidth == -.infinity
+        let memo: MeasureMemo?
+        if unchanged {
+            let key = LayoutEngine.textWidthKey(maxWidth)
+            if key.isNaN {
+                let m = e.measureMemo ?? { let m = MeasureMemo(); e.measureMemo = m; return m }()
+                m.textWidth = maxWidth
+                e.textMeasureWidth = -1
+                memo = m
+            } else {
+                e.textMeasureWidth = key
+                memo = e.measureMemo
+                memo?.textWidth = .nan
+            }
+        } else {
+            e.textMeasureWidth = .nan
+            memo = e.measureMemo
+            memo?.textWidth = .nan
+        }
+        if checkFloor {
+            memo?.textFloor = .nan
+            if let memo, unchanged, e.storedStyle.maxWidth == .infinity, r.width < maxWidth,
                LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
-                memo.textFloor = LayoutEngine.textWidthKey(r.width)
+                memo.textFloor = r.width
             }
         }
         return r
@@ -711,9 +730,19 @@ public final class LayoutEngine {
         let padding = e.storedStyle.padding
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
         if e.kind == .text {
-            let width = LayoutEngine.textWidthKey(inner.width)
-            if e.textMeasureWidth != width,
-               !e.textMeasureWidth.isFinite || !(width >= (e.measureMemo?.textFloor ?? .nan)) {
+            let prev = e.textMeasureWidth
+            let matched: Bool
+            if prev == -1 {
+                if let m = e.measureMemo {
+                    matched = m.textWidth == inner.width || inner.width >= m.textFloor
+                } else {
+                    matched = false
+                }
+            } else {
+                let width = LayoutEngine.textWidthKey(inner.width)
+                matched = prev == width || (prev.isFinite && inner.width >= (e.measureMemo?.textFloor ?? .nan))
+            }
+            if !matched {
                 _ = measureText(e, inner.width)
             }
         } else {
@@ -1149,11 +1178,17 @@ public final class LayoutEngine {
         case .wrap:
             return wrap(e, inner, place: place, origin: origin)
         case .text:
-            let r = measureText(e, inner.width)
+            let r = measureText(e, inner.width, checkFloor: false)
+            if let memo = e.measureMemo { memo.textFloor = .nan }
             if r.width < inner.width, !e.textMeasureWidth.isNaN,
                LayoutEngine.acceptsRange(e), LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 if inner.width.isFinite { range = .narrower }
-                if e.parent != nil, !e.textMeasureWidth.isNaN { e.textMeasureWidth = LayoutEngine.textWidthKey(r.width) }
+                let m = e.measureMemo ?? { let m = MeasureMemo(); e.measureMemo = m; return m }()
+                m.textFloor = r.width
+                if e.parent != nil {
+                    let rw = LayoutEngine.textWidthKey(r.width)
+                    if !rw.isNaN { e.textMeasureWidth = rw }
+                }
             }
             if !e.needsLayout && !e.subtreeNeedsLayout { keepTextPlaceable(e, r, inner.width) }
             return r
@@ -1716,92 +1751,142 @@ public final class LayoutEngine {
                     shrinkCount += 1
                 }
             }
-            var idealSum: CGFloat = 0
-            for k in 0..<shrinkCount {
-                let i = shrinkable(k)
-                let w = size(children[i], proposal(main: .infinity)).width
-                sizes[i].width = w
-                idealSum += w
-            }
             let left = max(0, mainAvail - used)
-            if idealSum <= left || (idealSum - left <= mainAvail.ulp * 4 && used != used.rounded()) {
-                if !place, flexCount == 0, !percentFill, !e.baselineAligned, LayoutEngine.acceptsRange(e) {
-                    idealFitsAt = (used, idealSum)
+            if shrinkCount == 1 {
+                let i = shrinkable(0)
+                let c = children[i]
+                let cap = left.rounded(.down)
+                let st = c.storedStyle
+                if left == cap, used == used.rounded(), c.kind == .text, st.layoutBox == nil, st.aspect == nil, st.truncation != 3, st.firstLineIndent == 0 {
+                    let inf = proposal(main: .infinity)
+                    let knownWidth: CGFloat?
+                    if c.bit(Element.measuredBit) {
+                        if c.storedProposal == inf {
+                            knownWidth = c.measured.width
+                        } else if let m = c.measureMemo, m.count > 0 {
+                            if m.proposal1 == inf {
+                                knownWidth = m.answer1.width
+                            } else if m.count > 1, m.proposal2 == inf {
+                                knownWidth = m.answer2.width
+                            } else {
+                                knownWidth = nil
+                            }
+                        } else {
+                            knownWidth = nil
+                        }
+                    } else {
+                        knownWidth = nil
+                    }
+                    if let w = knownWidth, w <= left {
+                        if !place, flexCount == 0, !percentFill, !e.baselineAligned, LayoutEngine.acceptsRange(e) {
+                            idealFitsAt = (used, w)
+                        }
+                        _ = size(c, inf)
+                        sizes[i] = size(c, proposal(main: w))
+                    } else {
+                        let s = size(c, proposal(main: cap))
+                        if !place, flexCount == 0, !percentFill, !e.baselineAligned, LayoutEngine.acceptsRange(e), s.width <= left, c.widthRange != .exact {
+                            idealFitsAt = (used, s.width)
+                        }
+                        sizes[i] = s
+                    }
+                    used += sizes[i].width
+                } else {
+                    let w = size(c, proposal(main: .infinity)).width
+                    sizes[i].width = w
+                    if w <= left || (w - left <= mainAvail.ulp * 4 && used != used.rounded()) {
+                        if !place, flexCount == 0, !percentFill, !e.baselineAligned, LayoutEngine.acceptsRange(e) {
+                            idealFitsAt = (used, w)
+                        }
+                        sizes[i] = size(c, proposal(main: w))
+                    } else {
+                        sizes[i] = size(c, proposal(main: min(w, cap)))
+                    }
+                    used += sizes[i].width
                 }
+            } else if shrinkCount > 1 {
+                var idealSum: CGFloat = 0
                 for k in 0..<shrinkCount {
                     let i = shrinkable(k)
-                    sizes[i] = size(children[i], proposal(main: sizes[i].width))
-                    used += sizes[i].width
+                    let w = size(children[i], proposal(main: .infinity)).width
+                    sizes[i].width = w
+                    idealSum += w
                 }
-            } else if shrinkCount == 1 {
-                let i = shrinkable(0)
-                sizes[i] = size(children[i], proposal(main: min(sizes[i].width, left.rounded(.down))))
-                used += sizes[i].width
-            } else if shrinkCount == 2 {
-                let a = shrinkable(0), b = shrinkable(1)
-                let pa = children[a].layoutPriority, pb = children[b].layoutPriority
-                let reversed = pa != pb ? pb > pa : sizes[b].width < sizes[a].width
-                let first = reversed ? b : a, second = reversed ? a : b
-                let share = pa > pb || pb > pa ? left : (left / 2).rounded(.down)
-                sizes[first] = size(children[first], proposal(main: min(sizes[first].width, share)))
-                used += sizes[first].width
-                let rest = (left - sizes[first].width).rounded(.down)
-                sizes[second] = size(children[second], proposal(main: min(sizes[second].width, rest)))
-                used += sizes[second].width
-            } else {
-                var remaining = left
-                order.removeAll(keepingCapacity: true)
-                if order.capacity < shrinkCount { order.reserveCapacity(shrinkCount) }
-                for idx in 0..<shrinkCount { order.append(idx) }
-                order.sort {
-                    let a = children[shrinkable($0)].layoutPriority, b = children[shrinkable($1)].layoutPriority
-                    return a != b ? a > b : sizes[shrinkable($0)].width < sizes[shrinkable($1)].width
-                }
-                var count = order.count
-                func priorityAt(_ position: Int) -> CGFloat { children[shrinkable(order[position])].layoutPriority }
-                var grouped = true
-                var position = 0
-                while grouped && position < order.count {
-                    let p = priorityAt(position)
-                    if p.isNaN || (position > 0 && priorityAt(position - 1) < p) { grouped = false }
-                    position += 1
-                }
-                if !grouped {
-                    priorities.removeAll(keepingCapacity: true)
-                    for idx in 0..<order.count {
-                        let p = priorityAt(idx)
-                        if !p.isNaN { priorities.append(p) }
+                if idealSum <= left || (idealSum - left <= mainAvail.ulp * 4 && used != used.rounded()) {
+                    if !place, flexCount == 0, !percentFill, !e.baselineAligned, LayoutEngine.acceptsRange(e) {
+                        idealFitsAt = (used, idealSum)
                     }
-                    priorities.sort()
-                }
-                var groupEnd = 0
-                position = 0
-                for k in order {
-                    defer { position += 1 }
-                    let i = shrinkable(k)
-                    let priority = children[i].layoutPriority
-                    let lowerRest: Int
-                    if grouped {
-                        if position == groupEnd {
-                            groupEnd += 1
-                            while groupEnd < order.count && priorityAt(groupEnd) == priority { groupEnd += 1 }
-                        }
-                        lowerRest = order.count - groupEnd
-                    } else if priority.isNaN {
-                        lowerRest = 0
-                    } else {
-                        var lo = 0, hi = priorities.count
-                        while lo < hi {
-                            let mid = (lo + hi) / 2
-                            if priorities[mid] < priority { lo = mid + 1 } else { hi = mid }
-                        }
-                        lowerRest = min(lo, count - 1)
+                    for k in 0..<shrinkCount {
+                        let i = shrinkable(k)
+                        sizes[i] = size(children[i], proposal(main: sizes[i].width))
+                        used += sizes[i].width
                     }
-                    let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count - lowerRest)).rounded(.down)
-                    sizes[i] = size(children[i], proposal(main: min(sizes[i].width, share)))
-                    remaining -= sizes[i].width
-                    used += sizes[i].width
-                    count -= 1
+                } else if shrinkCount == 2 {
+                    let a = shrinkable(0), b = shrinkable(1)
+                    let pa = children[a].layoutPriority, pb = children[b].layoutPriority
+                    let reversed = pa != pb ? pb > pa : sizes[b].width < sizes[a].width
+                    let first = reversed ? b : a, second = reversed ? a : b
+                    let share = pa > pb || pb > pa ? left : (left / 2).rounded(.down)
+                    sizes[first] = size(children[first], proposal(main: min(sizes[first].width, share)))
+                    used += sizes[first].width
+                    let rest = (left - sizes[first].width).rounded(.down)
+                    sizes[second] = size(children[second], proposal(main: min(sizes[second].width, rest)))
+                    used += sizes[second].width
+                } else {
+                    var remaining = left
+                    order.removeAll(keepingCapacity: true)
+                    if order.capacity < shrinkCount { order.reserveCapacity(shrinkCount) }
+                    for idx in 0..<shrinkCount { order.append(idx) }
+                    order.sort {
+                        let a = children[shrinkable($0)].layoutPriority, b = children[shrinkable($1)].layoutPriority
+                        return a != b ? a > b : sizes[shrinkable($0)].width < sizes[shrinkable($1)].width
+                    }
+                    var count = order.count
+                    func priorityAt(_ position: Int) -> CGFloat { children[shrinkable(order[position])].layoutPriority }
+                    var grouped = true
+                    var position = 0
+                    while grouped && position < order.count {
+                        let p = priorityAt(position)
+                        if p.isNaN || (position > 0 && priorityAt(position - 1) < p) { grouped = false }
+                        position += 1
+                    }
+                    if !grouped {
+                        priorities.removeAll(keepingCapacity: true)
+                        for idx in 0..<order.count {
+                            let p = priorityAt(idx)
+                            if !p.isNaN { priorities.append(p) }
+                        }
+                        priorities.sort()
+                    }
+                    var groupEnd = 0
+                    position = 0
+                    for k in order {
+                        defer { position += 1 }
+                        let i = shrinkable(k)
+                        let priority = children[i].layoutPriority
+                        let lowerRest: Int
+                        if grouped {
+                            if position == groupEnd {
+                                groupEnd += 1
+                                while groupEnd < order.count && priorityAt(groupEnd) == priority { groupEnd += 1 }
+                            }
+                            lowerRest = order.count - groupEnd
+                        } else if priority.isNaN {
+                            lowerRest = 0
+                        } else {
+                            var lo = 0, hi = priorities.count
+                            while lo < hi {
+                                let mid = (lo + hi) / 2
+                                if priorities[mid] < priority { lo = mid + 1 } else { hi = mid }
+                            }
+                            lowerRest = min(lo, count - 1)
+                        }
+                        let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count - lowerRest)).rounded(.down)
+                        sizes[i] = size(children[i], proposal(main: min(sizes[i].width, share)))
+                        remaining -= sizes[i].width
+                        used += sizes[i].width
+                        count -= 1
+                    }
                 }
             }
         }
@@ -2335,22 +2420,22 @@ public final class LayoutEngine {
         let scale = -0.5 * estimate
         let bias = 0.5 * estimate + Double(spacing)
         let heights = st.rowHeights
-        var running = 0.0
-        for index in 0..<n {
-            let height = Double(heights[index])
-            extent = (height >= 0.25 ? 1.0 : -1.0) * scale + bias + height
-            offsets[index] = CGFloat(running)
-            running += extent
-        }
         let base = st.listBase
-        if base != 0 {
-            for index in 0..<n { offsets[index] += base }
+        var running = 0.0
+        var firstShort = -1
+        for index in 0..<n {
+            let raw = heights[index]
+            let height = Double(raw)
+            if firstShort < 0 && raw < 0.25 && LayoutEngine.measured(raw) { firstShort = index }
+            extent = (height >= 0.25 ? 1.0 : -1.0) * scale + bias + height
+            offsets[index] = base == 0 ? CGFloat(running) : CGFloat(running) + base
+            running += extent
         }
         let total = offsets[n - 1] + CGFloat(extent) - spacing
         swap(&offsets, &st.rowOffsets)
         c.totalHeight = total
-        if let first = st.rowHeights.firstIndex(where: { $0 < 0.25 && LayoutEngine.measured($0) }) {
-            reflow(c, from: first, startY: st.rowOffsets[first], through: n - 1, spacing: spacing)
+        if firstShort >= 0 {
+            reflow(c, from: firstShort, startY: st.rowOffsets[firstShort], through: n - 1, spacing: spacing)
         }
     }
 
@@ -2519,11 +2604,20 @@ final class MeasureMemo {
     private(set) var recalled = false
     fileprivate var range1 = MeasureWidthRange.exact
     fileprivate var range2 = MeasureWidthRange.exact
-    fileprivate var textFloor = Float.nan
+    private var roundedTextFloor = Float.nan
+    fileprivate var textWidth = CGFloat.nan
     fileprivate var proposal1 = CGSize.zero
     fileprivate var answer1 = CGSize.zero
     fileprivate var proposal2 = CGSize.zero
     fileprivate var answer2 = CGSize.zero
+
+    fileprivate var textFloor: CGFloat {
+        get { CGFloat(roundedTextFloor) }
+        set {
+            let rounded = Float(newValue)
+            roundedTextFloor = CGFloat(rounded) < newValue ? rounded.nextUp : rounded
+        }
+    }
 
     func reset() {
         count = 0

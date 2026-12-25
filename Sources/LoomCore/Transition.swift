@@ -19,6 +19,16 @@ public struct LoomTransition {
     public var exit: Side? { exitText.map(Side.init) }
     public var hasExit: Bool { exitText != nil }
 
+    public static func entering(_ element: Element, holdsLayer: (Element) -> Bool) -> Side? {
+        var parent = element.style.transition.isEmpty ? element.parent : nil
+        while let current = parent {
+            if current.style.transition == "none" { return nil }
+            parent = holdsLayer(current) ? nil : current.parent
+        }
+        let side = LoomTransition(element.style.transition).enter
+        return side.name == "none" ? nil : side
+    }
+
     public struct Side: Equatable {
         public enum Curve: String {
             case linear, easeIn, easeOut, easeOutCirc, easeInOut, spring
