@@ -48,6 +48,7 @@ final class TextLayout {
     let rightToLeft: [Bool]
     let fillsWidth: Bool
     let runsRightToLeft: Bool
+    let reach: CGFloat
     let ellipsisAt: Int?
     private let servedWidths: Range<CGFloat>?
     fileprivate var stamp = 0
@@ -149,6 +150,7 @@ final class TextLayout {
         fillsWidth = key.editing
         runsRightToLeft = flowed.contains(where: \.flowsRightToLeft)
         self.size = size
+        reach = zip(flowed, origins).reduce(0) { max($0, $1.1.x + $1.0.flowWidth) }
         lineMetrics = flowed.map(\.metrics)
         baselines = origins.map { Double($0.y) }
         insets = origins.map { Double($0.x) }

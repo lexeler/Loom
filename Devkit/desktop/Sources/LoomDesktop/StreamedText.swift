@@ -2,8 +2,6 @@ import Foundation
 import LoomCore
 
 struct StreamedText {
-    private static let outset = CGSize(width: 2, height: 3)
-
     let plan: LoomTextStreamPlan
     let old: (placed: Typesetter.Placed, origin: CGPoint, suffix: CGRect)?
     private let start: Double
@@ -14,13 +12,13 @@ struct StreamedText {
         let units = isAligned ? LoomStreamedText.sharedPrefix(old.placed.string, new.string) : 0
         let bytes = String(decoding: new.string.utf16.prefix(units), as: UTF16.self).utf8.count
         func advance(_ placed: Typesetter.Placed, _ width: CGFloat) -> CGFloat {
-            guard bytes > 0, let caret = type.edges(placed.block, [bytes])?.first else { return -Self.outset.width }
+            guard bytes > 0, let caret = type.edges(placed.block, [bytes])?.first else { return -LoomTextOutset.standard.width }
             return LoomTextStreamPlan.advance(line: placed.origin.x + CGFloat(placed.block.lead(0, width: placed.width, align: placed.align)), caret: CGFloat(caret), width: width)
         }
         let shown = running?.visiblePrefix(at: time), prefix = advance(new, size.width)
-        plan = LoomTextStreamPlan(size: size, outset: Self.outset, start: min(prefix, shown ?? prefix), interrupted: shown != nil)
+        plan = LoomTextStreamPlan(size: size, outset: LoomTextOutset.standard, start: min(prefix, shown ?? prefix), interrupted: shown != nil)
         let leaves = running == nil && units < old.placed.string.utf16.count
-        self.old = leaves ? (old.placed, old.origin, LoomTextStreamPlan.suffix(of: old.frame.size, from: advance(old.placed, old.frame.width), outset: Self.outset)) : nil
+        self.old = leaves ? (old.placed, old.origin, LoomTextStreamPlan.suffix(of: old.frame.size, from: advance(old.placed, old.frame.width), outset: LoomTextOutset.standard)) : nil
         start = time
     }
 

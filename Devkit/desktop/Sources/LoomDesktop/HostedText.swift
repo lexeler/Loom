@@ -12,6 +12,7 @@ struct HostedText {
     struct Placed: SelectableText {
         let hosted: HostedText
         let origin: CGPoint
+        let view: CGSize
 
         var text: String { hosted.text }
         var area: CGRect { CGRect(origin: origin, size: hosted.size) }
@@ -90,10 +91,6 @@ extension HostedText {
 }
 
 extension Painter {
-    func draw(_ text: HostedText, _ e: Element, _ c: Canvas, _ inner: CGRect) {
-        draw(text, at: HostedText.origin(of: text.size, e, in: inner), ink: palette.ink(e.effectiveForeground, "text"), c)
-    }
-
     func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas) {
         text.draw(on: c, at: origin, type: type, current: base)
         cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
