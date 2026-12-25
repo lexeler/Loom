@@ -10,7 +10,11 @@ extension LoomModalMorphContext {
 }
 
 public extension LoomModalMorph {
-    static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? { nil }
+    static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? {
+        guard let view = host.hostView, view.window != nil, case let shown = rect ?? view.bounds, ModalMorphCapture.hasArea(shown.size) else { return nil }
+        return view.picture(in: shown)
+    }
+
     static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, host.hostView?.maskedCorners ?? .all) }
 }
 
@@ -28,17 +32,14 @@ public extension LoomView {
 
     func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
         guard runtime.document != document else {
-            update(context: context, document: document)
-            bindLazyRowResources?(self)
-            return
+            return update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         }
         let field = focusedFieldId, selection = field == nil ? nil : surface.fieldSelection
         for scroll in scrolling.moves.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
         let state = LoomReloadState(runtime)
         if field != nil { fieldFocused(nil) }
-        update(context: context, document: document)
-        bindLazyRowResources?(self)
-        updateNow()
+        update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
+        updateIfPending()
         state.hold(in: self, updateImmediately: true)
         state.restore(in: self)
         if let field, focusField(id: field) { surface.fieldSelection = selection }
@@ -56,7 +57,6 @@ public extension LoomView {
     static var busyLoadingText: String { get { LoomBusyTexts.loading } set { LoomBusyTexts.loading = newValue } }
     static var busyDoneText: String { get { LoomBusyTexts.done } set { LoomBusyTexts.done = newValue } }
     static var isReplacingAppearance: Bool { LoomAppearance.isChanging }
-    static func protectOpeningPress(in window: LoomHostWindow?) { LoomOpeningPress.current(in: window)?.protect() }
     func announceLayoutChange(focusingFirst: Bool = false) { postLayoutChange() }
     func adoptBacking(of window: LoomViewWindow?) {}
 

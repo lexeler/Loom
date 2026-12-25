@@ -1,8 +1,11 @@
 import CLoomHost
 import Foundation
+import LoomCore
 
 enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
+    static var shield: (Bool) -> Void = { loom_host_shield($0) }
+    static var signal: () -> Void = { loom_host_signal() }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
     static var steps: [Options.Step] = []
     static var element: String?
@@ -241,12 +244,19 @@ func listen() {
     loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
     loom_host_on_scroll_start(cancelHostScroll)
     loom_host_on_scroll_cancel(cancelHostScroll)
-    loom_host_on_pinch { kind, x, y, magnification in
-        guard let phase = Screen.Pinch(rawValue: kind) else { return }
-        if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }
-        let p = CGPoint(x: Double(x), y: Double(y))
-        if Desktop.stage?.offersPinch(p, by: Double(magnification), phase) != true { Desktop.screen?.pinch(p, by: Double(magnification), phase) }
+    loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
+    loom_host_on_turn { kind, x, y, degrees in pinched(.rotate, kind, x, y, degrees) }
+}
+
+private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: Float, _ amount: Float) {
+    guard let phase = Screen.Pinch(rawValue: kind) else { return }
+    if let look = PointerLock.active {
+        if gesture == .rotate { look.twist(by: Double(amount), phase) } else { look.pinch(by: Double(amount), phase) }
+        return
     }
+    let p = CGPoint(x: Double(x), y: Double(y))
+    guard Desktop.stage?.offersPinch(gesture, p, by: Double(amount), phase) != true else { return }
+    if gesture == .rotate { Desktop.screen?.twist(p, by: Double(amount), phase) } else { Desktop.screen?.pinch(p, by: Double(amount), phase) }
 }
 
 #if LOOM_CAPTURE

@@ -102,6 +102,104 @@ public struct LoomSwipeRun {
     public mutating func awaitUpdate() { awaitsUpdate = true }
 }
 
+public protocol LoomSwipeOptionItem {
+    var group: String { get }
+    var destructive: Bool { get }
+    var fill: Bool { get }
+    var closeOnUpdate: Bool { get }
+}
+
+public extension Element {
+    var swipeFields: LoomRecord? {
+        guard !style.disabled, style.onReveal != nil, case let .record(fields) = style.reveal else { return nil }
+        return fields
+    }
+}
+
+open class LoomRowSwipe<Option: LoomSwipeOptionItem & Equatable> {
+    public enum Delivery: Equatable {
+        case fill, update, close
+    }
+    public enum Update: Equatable {
+        case keep, ended, close
+        case replace(close: Bool)
+    }
+    public weak var element: Element?
+    public let id: String
+    public let rowSize: CGSize
+    public var layout: LoomSwipeLayout
+    public var lists: LoomSwipeOptionLists
+    public private(set) var options: [Option]
+    public var run: LoomSwipeRun
+    public var pressed: Int?
+    public private(set) var delivered = false
+    public private(set) var delivering = false
+    public var tracking = false
+    public var refills = false
+    public var completion: (() -> Void)?
+
+    public init(element: Element, rowSize: CGSize, options: [Option], layout: LoomSwipeLayout, lists: LoomSwipeOptionLists, direction: CGFloat, time: Double) {
+        self.element = element
+        id = element.style.id
+        self.rowSize = rowSize
+        self.options = options
+        self.layout = layout
+        self.lists = lists
+        run = LoomSwipeRun(direction: direction, time: time)
+    }
+
+    public var direction: CGFloat { run.direction }
+    public var motion: LoomSwipeMotion { run.motion }
+    public var time: Double { run.time }
+    public var rest: LoomSwipeRun.Rest? { run.rest }
+    public var primary: Option? { direction > 0 ? options.first : options.last }
+    public func configure(animated: Bool) { run.configure(layout.parameters(isDestructive: primary?.destructive ?? false), animated: animated) }
+    public func catchUp(to now: Double) { run.catchUp(to: now) }
+    public func begin() {
+        run.begin()
+        pressed = nil
+        delivered = false
+        tracking = true
+    }
+    public func resume(toward direction: CGFloat, at now: Double) -> LoomSwipeRun.Resume {
+        delivering ? .refused : run.resume(toward: direction, at: now)
+    }
+    public func close(at now: Double, animated: Bool) {
+        tracking = false
+        completion = nil
+        pressed = nil
+        run.close(at: now, animated: animated)
+    }
+    public func deliver(_ option: Option, busy: Bool = false) -> Delivery? {
+        guard !delivered, !run.awaitsUpdate, !run.isFilling, !busy, let e = element, e.style.onReveal != nil else { return nil }
+        delivered = true
+        delivering = true
+        if option.fill {
+            refills = false
+            tracking = false
+            return .fill
+        }
+        if option.closeOnUpdate {
+            run.awaitUpdate()
+            return .update
+        }
+        return .close
+    }
+    public func finishDelivery() { delivering = false }
+    public func closeAfterUpdate(active: Bool) -> Bool { active && run.awaitsUpdate }
+    public func update(lists: LoomSwipeOptionLists, at now: @autoclosure () -> Double, rightToLeft: Bool, active: Bool, convert: (LoomSwipeOptionFields) -> Option) -> Update {
+        guard self.lists != lists else { return .keep }
+        let updated = lists.options(direction: direction, rightToLeft: rightToLeft).map(convert)
+        guard options.map({ $0.group }) == updated.map({ $0.group }), options.map({ $0.destructive }) == updated.map({ $0.destructive }) else { return .ended }
+        self.lists = lists
+        guard updated != options else { return active && run.awaitsUpdate ? .close : .keep }
+        run.catchUp(to: now())
+        options = updated
+        pressed = nil
+        return .replace(close: active && run.awaitsUpdate)
+    }
+}
+
 public extension LoomSwipeLayout {
     var drawingOrder: [Int] { direction > 0 ? buttons.indices.reversed() : Array(buttons.indices) }
 

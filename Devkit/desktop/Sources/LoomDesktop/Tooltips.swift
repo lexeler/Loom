@@ -11,16 +11,19 @@ final class Tooltips {
     private let clock: Clock
     private weak var target: AnyObject?
     private var point: CGPoint?
+    private var place: CGRect?
     private var cancel: (() -> Void)?
     private(set) var shown = false
+    var isAimed: Bool { target != nil }
 
     init(_ clock: Clock) { self.clock = clock }
 
     func aim(at target: AnyObject?, _ p: CGPoint?) {
         guard target !== self.target || p != point else { return }
         let same = target != nil && target === self.target
+        if same, shown, !hasMoved { return }
         point = p
-        if same, shown || cancel == nil { return }
+        if same, cancel == nil { return }
         let ready = shown
         dismiss()
         self.target = target
@@ -35,13 +38,18 @@ final class Tooltips {
         shown = false
     }
 
+    private var frame: CGRect? { (target as? Element).map(LoomFocusTraversal.absoluteFrame) }
+
+    private var hasMoved: Bool { frame != place }
+
     private func show() {
+        place = frame
         shown = true
         cancel = clock.schedule(Self.duration) { [weak self] in self?.dismiss() }
     }
 
     func current(in root: Element) -> (text: String, at: CGPoint)? {
-        guard shown, let point else { return nil }
+        guard shown, !hasMoved, let point else { return nil }
         #if LOOM_PORTABLE
         if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
         #endif

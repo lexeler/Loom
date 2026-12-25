@@ -65,6 +65,7 @@ struct Hooks {
 
 thread_local! {
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
+    static MAY_CLOSE: Cell<Option<extern "C" fn(u32) -> bool>> = const { Cell::new(None) };
     static CURRENT: Cell<u32> = const { Cell::new(0) };
     static FRONT: Cell<u32> = const { Cell::new(0) };
     static OPEN: RefCell<Vec<Pane>> = const { RefCell::new(Vec::new()) };
@@ -82,6 +83,10 @@ pub fn is_open(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id))
 }
 
+pub fn is_opening() -> bool {
+    !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
+}
+
 pub fn free() -> u32 {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.id + 1).max().unwrap_or(0))
 }
@@ -96,10 +101,8 @@ pub fn windows() -> Vec<AnyWindowHandle> {
 
 pub fn opened(id: u32, window: &Window) {
     #[cfg(target_os = "windows")]
-    {
-        super::window_handle::opened(id, window);
-        super::shield::cover();
-    }
+    super::window_handle::opened(id, window);
+    super::shield::cover();
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     let pane = Pane { id, window: window.window_handle(), active: false, visible: true, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
@@ -125,20 +128,24 @@ pub fn closed(id: u32) {
         let shielded = open.remove(at).shielded;
         (shielded, open.iter().find(|pane| pane.id == FRONT.get()).or(open.last()).map(|pane| pane.id))
     });
-    if let Some(next) = next {
-        if FRONT.get() == id {
-            FRONT.set(next);
+    match next {
+        Some(next) => {
+            if FRONT.get() == id {
+                FRONT.set(next);
+            }
+            if CURRENT.get() == id {
+                select(next);
+            }
         }
-        if CURRENT.get() == id {
-            select(next);
-        }
-        drop(KEPT.with_borrow_mut(|kept| kept.remove(&id)));
-        if shielded {
-            window::loom_host_shield(OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == CURRENT.get() && pane.shielded)));
-            window::loom_host_signal();
-        }
-        gone(id);
+        None if !is_opening() => return,
+        None => Kept::default().swap(),
     }
+    drop(KEPT.with_borrow_mut(|kept| kept.remove(&id)));
+    if shielded {
+        window::shield_unless_asked(OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == CURRENT.get() && pane.shielded)));
+        window::loom_host_signal();
+    }
+    gone(id);
 }
 
 pub fn failed(id: u32) {
@@ -147,6 +154,7 @@ pub fn failed(id: u32) {
     if !is_open(id) {
         gone(id);
     }
+    surface::recycle_unused();
 }
 
 fn gone(id: u32) {
@@ -188,6 +196,11 @@ pub fn enter_front() {
     select(FRONT.get());
 }
 
+pub fn front<T>(cx: &mut App, read: impl FnOnce(&mut Window) -> T) -> Option<T> {
+    let front = OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == FRONT.get()).map(|pane| pane.window))?;
+    front.update(cx, |_, window, _| read(window)).ok()
+}
+
 pub fn front_display(cx: &mut App) -> Option<DisplayId> {
     let front = OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == FRONT.get()).map(|pane| pane.window))?;
     front.update(cx, |_, window, cx| window.display(cx).map(|display| display.id())).ok().flatten()
@@ -209,6 +222,22 @@ pub fn report(window: &Window) -> (bool, bool) {
 #[ffi_export]
 pub fn loom_window_hidden(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id && !pane.visible))
+}
+
+#[ffi_export]
+pub fn loom_app_active() -> bool {
+    OPEN.with_borrow(|open| open.iter().any(|pane| pane.active))
+}
+
+pub fn may_close(id: u32) -> bool {
+    MAY_CLOSE.get().is_none_or(|ask| ask(id))
+}
+
+pub fn each_open(cx: &mut App, mut change: impl FnMut(u32, &mut Window)) {
+    let open = OPEN.with_borrow(|open| open.iter().map(|pane| (pane.id, pane.window)).collect::<Vec<_>>());
+    for (id, handle) in open {
+        let _ = handle.update(cx, |_, window, _| change(id, window));
+    }
 }
 
 pub fn shield(wanted: bool) -> bool {
@@ -243,9 +272,22 @@ pub fn settle_others(cx: &mut App) {
 }
 
 pub fn asked() -> Vec<Asked> {
-    let asked = ASKED.with_borrow_mut(take);
+    let (withdrawn, asked) = CLOSING.with_borrow_mut(|closing| {
+        let (withdrawn, asked): (Vec<_>, Vec<_>) = ASKED.with_borrow_mut(take).into_iter().partition(|asked| closing.contains(&asked.id));
+        closing.retain(|id| withdrawn.iter().all(|asked| asked.id != *id));
+        (withdrawn, asked)
+    });
+    withdrawn.iter().for_each(|asked| gone(asked.id));
     OPENING.with_borrow_mut(|opening| opening.extend(asked.iter().map(|asked| asked.id)));
+    if !withdrawn.is_empty() {
+        surface::recycle_unused();
+    }
     asked
+}
+
+#[cfg(feature = "capture")]
+pub fn drop_asked() {
+    ASKED.take();
 }
 
 pub fn close_asked(cx: &mut App) {
@@ -255,8 +297,6 @@ pub fn close_asked(cx: &mut App) {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         } else if OPENING.with_borrow(|opening| opening.contains(&id)) {
             CLOSING.with_borrow_mut(|closing| closing.push(id));
-        } else if ASKED.with_borrow_mut(|asked| asked.iter().position(|asked| asked.id == id).map(|at| asked.remove(at))).is_some() {
-            gone(id);
         }
     }
 }
@@ -264,6 +304,11 @@ pub fn close_asked(cx: &mut App) {
 #[ffi_export]
 pub fn loom_host_on_window(shown: extern "C" fn(u32), closed: extern "C" fn(u32)) {
     HOOKS.set(Some(Hooks { shown, closed }));
+}
+
+#[ffi_export]
+pub fn loom_host_on_close(ask: extern "C" fn(u32) -> bool) {
+    MAY_CLOSE.set(Some(ask));
 }
 
 #[ffi_export]
@@ -285,9 +330,18 @@ pub fn loom_host_select_window(id: u32) -> u32 {
     old
 }
 
+#[ffi_export]
+pub fn loom_host_redraw_window(id: u32) {
+    if CURRENT.get() == id {
+        window::redraw_alone();
+    } else if is_open(id) {
+        KEPT.with_borrow_mut(|kept| kept.entry(id).or_default().window.redraw_alone());
+    }
+}
+
 #[cfg(all(test, feature = "capture"))]
 mod tests {
-    use super::*;
+    use super::{super::text, *};
     use gpui::{
         AppContext, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
     };
@@ -509,12 +563,116 @@ mod tests {
             loom_host_open_window(7, c"Late".into(), 200., 100.);
             loom_host_close_window(7);
             cx.update(|cx| {
-                close_asked(cx);
-                window::open_asked(cx);
+                window::change_windows(cx);
             });
             cx.run_until_parked();
             assert_eq!(GOT.take(), [Got::Closed(7)]);
             assert_eq!(windows().len(), 2);
+        });
+    }
+
+    #[test]
+    fn a_window_that_opens_in_the_turn_the_last_one_closes_takes_its_place() {
+        for opens_first in [false, true] {
+            two(|cx, _, second| {
+                cx.update(|cx| cx.set_quit_mode(gpui::QuitMode::LastWindowClosed));
+                cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+                cx.run_until_parked();
+                window::loom_host_title(c"Old".into());
+                GOT.take();
+                if opens_first {
+                    loom_host_open_window(7, c"Next".into(), 200., 100.);
+                }
+                loom_host_close_window(0);
+                if !opens_first {
+                    loom_host_open_window(7, c"Next".into(), 200., 100.);
+                }
+                cx.update(window::change_windows);
+                cx.run_until_parked();
+                assert_eq!(GOT.take()[..2], [Got::Closed(0), Got::Shown(7)]);
+                assert_eq!((windows().len(), current(), is_open(7)), (1, 7, true));
+                assert!(!window::is_title_asked());
+            });
+        }
+    }
+
+    #[test]
+    fn a_window_asked_for_while_the_last_one_closes_is_opened_first() {
+        extern "C" fn ask(_: u32) -> bool {
+            loom_host_open_window(7, c"Next".into(), 200., 100.);
+            true
+        }
+        two(|cx, first, second| {
+            cx.update(|cx| cx.set_quit_mode(gpui::QuitMode::LastWindowClosed));
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            loom_host_on_close(ask);
+            assert!(VisualTestContext::from_window(first, cx).simulate_close());
+            MAY_CLOSE.set(None);
+            cx.update_window(first, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            assert!(is_open(7) && !is_open(0));
+        });
+    }
+
+    fn between_windows(test: impl FnOnce(&mut TestAppContext, u32)) {
+        two(|cx, first, second| {
+            let kept = window::retain_probe_text();
+            loom_host_open_window(7, c"Next".into(), 200., 100.);
+            for window in [first, second] {
+                cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+                cx.run_until_parked();
+            }
+            assert_eq!((surface::live(), text::count()), (0, 1));
+            test(cx, kept);
+            assert_eq!((surface::live(), text::count()), (0, 0));
+        });
+    }
+
+    #[test]
+    fn a_window_that_opens_while_the_last_one_closes_still_has_its_texts() {
+        between_windows(|cx, kept| {
+            assert_eq!(asked().len(), 1);
+            let next: AnyWindowHandle = cx.open_window(size(px(200.), px(100.)), |window, cx| window::pane_view(7, window, cx)).into();
+            cx.run_until_parked();
+            assert!(text::block(kept).is_some());
+            cx.update_window(next, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+        });
+    }
+
+    #[test]
+    fn texts_go_when_the_window_they_wait_for_never_opens() {
+        between_windows(|_, _| {
+            assert_eq!(asked().len(), 1);
+            assert_eq!(text::count(), 1);
+            failed(7);
+        });
+        between_windows(|_, _| {
+            loom_host_close_window(7);
+            assert!(asked().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_text_that_the_app_takes_back_between_two_windows_is_gone() {
+        between_windows(|_, kept| {
+            text::loom_text_free(kept);
+            assert!(text::block(kept).is_none());
+            failed(7);
+        });
+    }
+
+    #[test]
+    fn a_protected_window_that_closes_keeps_a_request_that_waits() {
+        two(|cx, _, second| {
+            loom_host_select_window(1);
+            assert!(shield(true));
+            loom_host_select_window(0);
+            window::loom_host_shield(true);
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            assert!(window::is_shield_asked());
+            cx.run_until_parked();
         });
     }
 
@@ -665,6 +823,78 @@ mod tests {
             cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
             cx.run_until_parked();
             assert!(!shield(false));
+        });
+    }
+
+    #[test]
+    fn a_protected_window_that_closes_leaves_the_shield_to_the_other() {
+        two(|cx, _, second| {
+            loom_host_select_window(1);
+            assert!(shield(true));
+            loom_host_select_window(0);
+            assert!(shield(true));
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            assert!(OPEN.with_borrow(|open| open.iter().any(|pane| pane.shielded)));
+        });
+    }
+
+    #[test]
+    fn a_window_and_a_pop_up_opened_under_the_shield_raise_it_again() {
+        use crate::desktop::shield::tests::is_raised_again;
+        two(|cx, _, _| {
+            assert!(!is_raised_again(|| cx.update(window::open_asked)));
+            for (id, floats) in [(7, false), (8, true)] {
+                loom_host_open_window(id, c"Late".into(), 200., 100.);
+                place::loom_host_place_window(id, place::LoomWindowPlace { state: 0, x: 10., y: 10., width: 200., height: 100. });
+                if floats {
+                    place::loom_host_float_window(id);
+                }
+                assert!(is_raised_again(|| {
+                    cx.update(window::open_asked);
+                    cx.run_until_parked();
+                }));
+            }
+            assert_eq!(windows().len(), 4);
+        });
+    }
+
+    #[test]
+    fn a_window_redrawn_alone_leaves_the_others() {
+        two(|_, _, _| {
+            let waiting = || KEPT.with_borrow(|kept| kept.values().any(|kept| kept.window.waits()));
+            for (front, other) in [(0, 1), (1, 0)] {
+                loom_host_select_window(front);
+                loom_host_redraw_window(front);
+                loom_host_redraw_window(99);
+                share_requests();
+                assert!(!waiting());
+                loom_host_redraw_window(other);
+                assert!(waiting());
+                KEPT.take();
+                window::loom_host_redraw();
+                loom_host_select_window(other);
+                loom_host_select_window(front);
+                share_requests();
+                assert!(waiting());
+                window::swap(&mut window::Kept::default());
+                KEPT.take();
+            }
+        });
+    }
+
+    #[test]
+    fn a_window_asks_before_it_closes() {
+        extern "C" fn ask(id: u32) -> bool {
+            id != 1
+        }
+        two(|cx, first, second| {
+            assert!(may_close(1));
+            loom_host_on_close(ask);
+            for (window, closes) in [(first, true), (second, false)] {
+                assert_eq!(VisualTestContext::from_window(window, cx).simulate_close(), closes);
+            }
+            MAY_CLOSE.set(None);
         });
     }
 

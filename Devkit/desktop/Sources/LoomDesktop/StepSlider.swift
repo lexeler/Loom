@@ -5,7 +5,6 @@ final class StepThumb {
     let element: Element
     var state = LoomStepSliderState()
     var waiting: (index: Int, cancel: () -> Void)?
-    var sent: Int?
 
     init(_ element: Element) { self.element = element }
 
@@ -37,8 +36,7 @@ extension Screen {
 
     func releaseStep(_ e: Element) {
         guard !e.style.disabled, !isBusy(e) else { return painter.stepThumbs[ObjectIdentifier(e)] = nil }
-        guard let thumb = painter.stepThumbs[ObjectIdentifier(e)], let release = thumb.state.release(reduceMotion: reducesMotion, time: clock.now),
-              release.changes || (thumb.sent ?? release.index) != release.index else { return }
+        guard let thumb = painter.stepThumbs[ObjectIdentifier(e)], let release = thumb.state.release(reduceMotion: reducesMotion, time: clock.now), release.changes else { return }
         thumb.waiting = (release.index, clock.schedule(LoomStepSliderMotion.applyDelay) { [weak self, weak thumb] in
             if let self, let thumb { self.report(thumb) }
         })
@@ -48,7 +46,7 @@ extension Screen {
         guard let index = thumb.waiting?.index else { return }
         thumb.stopWaiting()
         guard !thumb.element.style.disabled, LoomLazyAnchor.isAttached(thumb.element, in: runtime) else { return }
-        thumb.sent = index
+        thumb.state.report(index)
         change(thumb.element, .int(index))
     }
 

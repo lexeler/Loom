@@ -183,6 +183,21 @@ final class TypesetterTests: XCTestCase {
         }
         wait(for: [done], timeout: 10)
     }
+
+    func testInvisibleTextHasNoWidthOnAnyThread() throws {
+        let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "widths")
+        func widths() -> [CGFloat?] {
+            ["\u{3164}", "\u{200B}", "\u{2060}", "\u{FEFF}", "\u{200E}"].map { text in
+                LoomStackedLines(LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 14)))], shaper: shaper), maxWidth: 200)?.size.width
+            }
+        }
+        XCTAssertEqual(widths(), [0, 0, 0, 0, 0], "main thread")
+        DispatchQueue.global().async {
+            XCTAssertEqual(widths(), [0, 0, 0, 0, 0], "another thread")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
     #endif
 
     #if LOOM_PORTABLE

@@ -375,9 +375,14 @@ void loom_host_title(const char *_Nonnull text);
 void loom_host_on_window(void (*_Nonnull shown)(uint32_t id), void (*_Nonnull closed)(uint32_t id));
 void loom_host_open_window(uint32_t id, const char *_Nonnull title, float width, float height);
 void loom_host_close_window(uint32_t id);
+void loom_host_on_close(bool (*_Nonnull ask)(uint32_t id));
 typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
 void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
+void loom_host_on_corner(void (*_Nonnull moved)(float x, float y));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
+void loom_host_float_window(uint32_t id);
+void loom_host_takes_mouse(bool takes);
+void loom_host_reframe_window(uint32_t id, LoomWindowPlace place);
 void loom_host_limit_window(uint32_t id, float width, float height);
 void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
@@ -422,7 +427,9 @@ void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint3
 void loom_host_redraw(void);
 void loom_host_drawing(void);
 double loom_host_refresh(void);
+void loom_host_redraw_window(uint32_t id);
 bool loom_host_active(void);
+bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
@@ -488,9 +495,9 @@ static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data
 }
 void loom_microphone_close(uint32_t id);
 uint32_t loom_sound_open(float volume);
-void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
-static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
-    loom_sound_start(id, (LoomSoundBytes){data, length});
+void loom_sound_start(uint32_t id, LoomSoundBytes bytes, int32_t repeats);
+static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length, int32_t repeats) {
+    loom_sound_start(id, (LoomSoundBytes){data, length}, repeats);
 }
 #endif
 #endif
@@ -939,6 +946,7 @@ bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
+void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, float degrees));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);

@@ -122,8 +122,8 @@ public final class LoomCoreTextBackend {
                                spoilerColor: spoilerColor, emojis: emojis, lineFills: lineFills, onSpoilerReveal: onSpoilerReveal)
         }
 
-        func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end, mode: LoomTextLineMode = .standard) -> Shaped? {
-            LoomCoreTextBackend.stacked(storage, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode)
+        func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = .end, mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false) -> Shaped? {
+            LoomCoreTextBackend.stacked(storage, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating)
         }
 
         private func host(_ stacked: Shaped?) -> LoomHostTextLayout? {

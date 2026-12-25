@@ -33,7 +33,7 @@ public struct LoomEntranceTrack: Equatable {
             }
         }
 
-        static func side(_ side: LoomTransition.Side, seconds: Double) -> Motion {
+        package static func side(_ side: LoomTransition.Side, seconds: Double) -> Motion {
             side.curve == .spring ? .spring(.soft, seconds: max(0.001, seconds)) : .timed(seconds, .side)
         }
     }

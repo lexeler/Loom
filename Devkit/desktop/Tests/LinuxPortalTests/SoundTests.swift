@@ -51,6 +51,36 @@ final class SoundTests: XCTestCase {
         for data in [silence, Data("OggS".utf8) + Data(count: 60), Data()] { XCTAssertNil(HostSounds.plainWave(data)) }
     }
 
+    func testThePlatformRepeatsASoundUntilItIsStopped() throws {
+        let idle = LinuxIdleTime(isWaylandSession: false, mutter: { nil }, screenSaver: { nil })
+        let sounds = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle, sounds: HostSounds(folders: [])).sounds
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
+        let file = folder.appendingPathComponent("ring.wav")
+        try silence.write(to: file)
+        XCTAssertNil(sounds.repeatingSound(contentsOf: folder.appendingPathComponent("missing.wav"), repeats: -1))
+        for url in [file] + ["tone.caf", "tone.m4a", "tone.mp3"].map({ fixtures.appendingPathComponent($0) }) {
+            for repeats in [Int.min, -1, 0, 3, .max] {
+                let sound = try XCTUnwrap(sounds.repeatingSound(contentsOf: url, repeats: repeats), "\(url.lastPathComponent) \(repeats)")
+                sound.volume = 0
+                XCTAssertTrue(sound.play())
+                XCTAssertTrue(sound.stop())
+                XCTAssertFalse(sound.stop())
+            }
+        }
+    }
+
+    func testRepeatingSoundsNeedAFileWithData() throws {
+        let file = folder.appendingPathComponent("ring.wav"), sounds = HostSounds(folders: [])
+        XCTAssertNil(sounds.makeRepeatingSound(fileURL: file, repeats: -1))
+        XCTAssertNil(sounds.makeRepeatingSound(fileURL: folder, repeats: -1))
+        try Data().write(to: file)
+        XCTAssertNil(sounds.makeRepeatingSound(fileURL: file, repeats: -1))
+        try Data(count: LinuxFeedback.defaultMaxSoundDataBytes + 1).write(to: file)
+        XCTAssertNil(sounds.makeRepeatingSound(fileURL: file, repeats: -1))
+        try silence.write(to: file)
+        XCTAssertNotNil(sounds.makeRepeatingSound(fileURL: file, repeats: -1))
+    }
+
     func testNamesComeFromTheThemeOfTheUserFirst() throws {
         let user = try theme("user", ["complete.oga", "camera.disabled"])
         let system = try theme("system", ["complete.oga", "bell.wav", "message-new.ogg", "camera.oga"])

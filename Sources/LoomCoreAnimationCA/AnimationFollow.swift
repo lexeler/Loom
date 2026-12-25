@@ -198,7 +198,7 @@ package enum LoomNativeFollow {
     package static func isFollowable(_ animation: CAAnimation, paths: Set<String>, repeating: Bool = false) -> Bool {
         if let group = animation as? CAAnimationGroup { return group.animations?.contains { isFollowable($0, paths: paths, repeating: repeating) } ?? false }
         guard let property = animation as? CAPropertyAnimation, let path = property.keyPath, paths.contains(path) else { return false }
-        return repeating || (animation.repeatCount <= 1 && animation.isRemovedOnCompletion)
+        return LoomFollowRule.follows(repeats: animation.repeatCount, stays: !animation.isRemovedOnCompletion, own: repeating)
     }
 
     package static let clipMaskName = "loom.clip"

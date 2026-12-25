@@ -1051,9 +1051,14 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
     }
 }
 
+const HANGUL_FILLER: char = '\u{3164}';
+const WORD_JOINER: &str = "\u{2060}";
+
 fn clean_line(text: &str) -> Cow<'_, str> {
-    if text.bytes().any(|b| matches!(b, b'\n' | b'\r')) {
-        Cow::Owned(text.replace(['\n', '\r'], " "))
+    let has_filler = text.contains(HANGUL_FILLER);
+    if has_filler || text.bytes().any(|b| matches!(b, b'\n' | b'\r')) {
+        let line = text.replace(['\n', '\r'], " ");
+        Cow::Owned(if has_filler { line.replace(HANGUL_FILLER, WORD_JOINER) } else { line })
     } else {
         Cow::Borrowed(text)
     }
@@ -3870,6 +3875,21 @@ pub mod tests {
             }
             check(&text.iter().collect::<String>());
         }
+        reset();
+    }
+
+    #[test]
+    fn a_hangul_filler_takes_no_room() {
+        install(bundled());
+        let shape = |text: &std::ffi::CStr| -> (f32, u32) {
+            let count = loom_text_shape(text.into(), c".SystemUIFont".into(), 20., 400., 0, 0.);
+            (0..count).map(|index| loom_text_cluster(index)).fold((0., 0), |(advance, length), cluster| (advance + cluster.advance, length + cluster.length))
+        };
+        assert_eq!(shape(c"\u{3164}"), (0., 1));
+        assert_eq!(shape(c"n\u{3164}n"), (shape(c"nn").0, 3));
+        assert!(shape(c"\u{1100}\u{1161}").0 > 0.);
+        assert!(matches!(clean_line("한국 👨‍👩‍👧 \u{2060}"), Cow::Borrowed(_)));
+        assert_eq!(clean_line("a\n\u{3164}"), "a \u{2060}");
         reset();
     }
 

@@ -29,7 +29,7 @@ if [ -z "${LOOMC:-}" ]; then
     swift build -c release --product loomc --package-path "$ENGINE" -q >&2
     LOOMC="$(swift build -c release --package-path "$ENGINE" --show-bin-path)/loomc"
 fi
-FOLDER="$(cd "$FOLDER" && pwd)"
+FOLDER="$(cd "$FOLDER" && pwd -P)"
 status=0
 "$LOOMC" check "$FOLDER" "${ARGS[@]}" || status=1
 fixture="$(find "$FOLDER" -name '*.test.loom' -print -quit)" || status=1

@@ -9,7 +9,7 @@ final class FlightPicture {
     let id: UInt32
     private let session = loom_image_session()
 
-    private init(_ id: UInt32) { self.id = id }
+    init(_ id: UInt32) { self.id = id }
 
     #if LOOM_PORTABLE
     init?(_ image: LoomPixelImage) {
@@ -25,8 +25,8 @@ final class FlightPicture {
     static func taken(of e: Element, in screen: Screen, withPadding: Bool = true) -> FlightPicture? {
         guard screen.canCapture(e) else { return nil }
         let picture = FlightPicture(loom_image_create()), painter = screen.painter
-        let layer = painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.layer(e)
-        guard picture.id > 0, let back = (withPadding ? e.frameInLayer.then(layer) : layer).inverse else { return nil }
+        let layer = painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.layer(e), shift = painter.rowMoves.pose(of: e, at: painter.time)?.shift ?? .zero
+        guard picture.id > 0, let back = (withPadding ? e.frameInLayer.then(layer) : layer).then(.translation(Double(shift.x), Double(shift.y))).inverse else { return nil }
         var canvas = Canvas(t: back)
         (canvas.scale, canvas.frame, canvas.isFlat) = (screen.scale, Affine(), true)
         let bounds = CGRect(origin: .zero, size: withPadding ? e.frame.size : e.layerFrame.size)
@@ -309,7 +309,15 @@ extension Screen {
     }
 
     private func protects(inside e: Element) -> Bool {
-        e.style.preventsCapture || child(in: e).map { $0.protects(inside: $0.runtime.root) } == true || e.children.contains(where: protects(inside:))
+        guard !painter.leavesOutProtected else { return false }
+        return e.style.preventsCapture || child(in: e).map { $0.protects(inside: $0.runtime.root) } == true || e.children.contains(where: protects(inside:))
+    }
+
+    func leavingOutProtected<T>(_ draw: () -> T) -> T {
+        let painters = documents.map(\.painter)
+        painters.forEach { $0.leavesOutProtected = true }
+        defer { painters.forEach { $0.leavesOutProtected = false } }
+        return draw()
     }
 
     fileprivate func stretches(_ e: Element) -> Bool {

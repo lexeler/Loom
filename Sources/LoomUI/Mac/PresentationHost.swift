@@ -792,33 +792,6 @@ extension LoomModalMorph {
     }
 }
 
-struct ModalLiveControl {
-    let layer: CALayer
-    let host: NSView
-}
-
-extension ModalMorphOrigin.Control where Image == CGImage, Corners == CACornerMask, Live == ModalLiveControl {
-    init(view: NSView, isHeld: Bool, in target: NSView, shape: @escaping (NSView) -> (radius: CGFloat, corners: CACornerMask)) {
-        let source = view as? LoomMorphLiveLandingSource
-        self.init(isHeld: isHeld, landsLive: source != nil, live: {
-            guard let layer = source?.morphLandingLayer, let host = view.superview else { return nil }
-            return ModalLiveControl(layer: layer, host: host)
-        }, shape: {
-            let rect = target.convert(view.bounds, from: view)
-            let outline = shape(view)
-            return .init(rect: rect, radius: outline.radius, corners: outline.corners)
-        })
-    }
-
-    init(region: LoomDocumentModal.Region, isHeld: Bool, in target: NSView) {
-        self.init(isHeld: isHeld, landsLive: region.landingLayer != nil, live: {
-            region.landingLayer?().map { ModalLiveControl(layer: $0, host: region.view) }
-        }, shape: {
-            .init(rect: target.convert(region.rect, from: region.view), radius: region.cornerRadius, corners: LoomModalMorph.allCorners)
-        })
-    }
-}
-
 public final class LoomModalOverlayPresentation: ModalOverlayHost {
     final class OverlayWindow: NSWindow {
         override var canBecomeKey: Bool { true }
@@ -931,53 +904,7 @@ public final class LoomModalOverlayPresentation: ModalOverlayHost {
     }
 }
 
-final class LoomModalStage {
-    let window: NSWindow
-    let parentView: NSView?
-    var presents: ((NSWindow) -> Bool)?
-    private(set) weak var held: NSView?
-    private let source: (() -> NSView?)?
-    private let region: (() -> LoomDocumentModal.Region?)?
-
-    init(window: NSWindow, parentView: NSView?, source: (() -> NSView?)?, region: (() -> LoomDocumentModal.Region?)?) {
-        self.window = window
-        self.parentView = parentView
-        self.source = source
-        self.region = region
-    }
-
-    var hasSource: Bool { source != nil }
-    var hasRegion: Bool { region != nil }
-    var bounds: CGRect? { (parentView ?? window.contentView)?.bounds }
-    var root: LoomHost? { parentView ?? window.contentView }
-
-    func morphCandidate() -> NSView? {
-        guard let source = source?(), ModalViewSurface.of(source).offersMorph(in: window, isHeld: source === held) else { return nil }
-        return source
-    }
-
-    func morphRegionCandidate() -> LoomDocumentModal.Region? {
-        guard let region = region?(),
-              ModalMorphSource.accepts(inWindow: region.view.window === window,
-                                       hidden: region.view.isHiddenOrHasHiddenAncestor, bounds: region.rect) else { return nil }
-        return region
-    }
-
-    func hold(_ view: NSView) -> () -> Void {
-        held = view
-        return LoomDocumentModal.host.hold(view)
-    }
-
-    func letGo() { held = nil }
-
-    func insertionAnchor(in root: LoomHost, isOverlay: Bool) -> LoomHost? {
-        modalInsertionAnchor(
-            isOverlay: isOverlay, subviews: { root.appKitView?.subviews ?? [] },
-            isOverlayRoot: LoomDocumentModal.isOverlayRoot, isExternalOverlayRoot: { LoomDocumentModal.host.overlayRoot($0) },
-            floatsAbove: LoomDocumentModal.host.floatsAbove
-        )
-    }
-
+extension LoomModalStage {
     func focus(_ target: LoomFocusTarget?) { window.makeFirstResponder(target as? NSResponder) }
 
     func rect(fromScreen rect: CGRect, in view: NSView) -> CGRect { view.convert(window.convertFromScreen(rect), from: nil) }
@@ -1053,12 +980,6 @@ extension LoomDocumentModal {
         }
         return LoomModalMorph.close(host: request.host, realView: nil, liveContent: request.liveContent, restoreLiveContent: request.restore, controlImage: request.image, modalImage: nil, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor, cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners, to: request.control, from: request.modal, liveControl: request.liveControl, startingFrame: request.startingFrame, completion: request.completion)
     }
-
-    static func hideSource<Source: ModalHeldSource>(_ view: Source) -> () -> Void {
-        let hold = ModalSourceHold<Source>()
-        hold.hold(view)
-        return hold.release
-    }
 }
 
 public final class LoomDocumentModalView: LoomPresentationSlot {
@@ -1094,7 +1015,7 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
     public var onParentResize: ((NSSize) -> Void)?
     public var footerView: NSView?
     private let imageStore = LoomDocumentModalImageStore<CGImage>()
-    private var containerBinding = ModalContainerBinding()
+    var containerBinding = ModalContainerBinding()
     private var context: LoomUIContext
 
     public var images: [String: CGImage] {
@@ -1155,35 +1076,6 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
         loomView.frame = bounds
         loomView.updateNow()
         onParentResize?(newSize)
-    }
-
-    public var containerElement: Element? { loomView.element(id: LoomDocumentModalViewPlan.containerElementID) }
-
-    public var containerFrame: NSRect {
-        LoomDocumentModalViewPlan.resolvedFrame(elementFrame: containerElement.map { loomView.layoutFrame(of: $0) })
-    }
-
-    public var pageFrame: NSRect {
-        LoomDocumentModal.relativeFrame(loomView.element(id: LoomDocumentModalViewPlan.pageElementID).map { loomView.layoutFrame(of: $0) },
-                                        container: containerFrame, missing: clipFrame)
-    }
-
-    public var clipFrame: NSRect {
-        LoomDocumentModal.relativeFrame(loomView.element(id: LoomDocumentModalViewPlan.contentElementID).map { loomView.layoutFrame(of: $0) },
-                                        container: containerFrame, missing: containerHost.bounds)
-    }
-
-    private func syncContainer() {
-        switch containerBinding.update(containerElement, isMorphing: isMorphing) {
-        case .unchanged:
-            break
-        case let .attach(element):
-            if LoomDocumentModalViewPlan.shouldAttachContainer(isAttached: containerHost.superview != nil) { loomView.addSubview(containerHost) }
-            loomView.setPresentationHosts([(element, containerHost)])
-        case .detach:
-            loomView.setPresentationHosts([])
-            containerHost.removeFromSuperview()
-        }
     }
 
     func reattachContainer(_ view: LoomHost) {

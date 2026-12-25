@@ -26,6 +26,8 @@ public extension LoomDocumentTextInput {
 }
 
 extension LoomView {
+    public var isComposingText: Bool { documentTextInput.map { $0.markedRange.location != NSNotFound } ?? surface.isComposingText }
+
     func takesKey(_ event: LoomInputEvent) -> Bool {
         guard let input = documentTextInput else { return false }
         let isComposing = input.markedRange.location != NSNotFound

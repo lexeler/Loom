@@ -10,10 +10,6 @@ final class DocumentModalCandidatePolicyTests: XCTestCase {
     }
 
     func testMorphContainerAndAppearDecisions() {
-        XCTAssertFalse(LoomDocumentModalCandidatePolicy.shouldMorph(hasSource: false, hasSnapshot: false, hasRegion: false))
-        XCTAssertTrue(LoomDocumentModalCandidatePolicy.shouldMorph(hasSource: true, hasSnapshot: false, hasRegion: false))
-        XCTAssertTrue(LoomDocumentModalCandidatePolicy.shouldMorph(hasSource: false, hasSnapshot: true, hasRegion: false))
-        XCTAssertTrue(LoomDocumentModalCandidatePolicy.shouldMorph(hasSource: false, hasSnapshot: false, hasRegion: true))
         XCTAssertTrue(LoomDocumentModalCandidatePolicy.shouldRestoreLiveContainer(morphStarted: false))
         XCTAssertFalse(LoomDocumentModalCandidatePolicy.shouldRestoreLiveContainer(morphStarted: true))
         XCTAssertTrue(LoomDocumentModalCandidatePolicy.shouldDeliverDidAppear(isClosing: false))

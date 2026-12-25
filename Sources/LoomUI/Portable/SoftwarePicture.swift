@@ -293,6 +293,22 @@ final class LoomPathArea: LoomPathSink {
     private var last = CGPoint.zero
     private let place: CGAffineTransform
     private(set) var bounds = CGRect.null
+    var evenOdd = false
+
+    #if LOOM_PORTABLE
+    init(_ path: LoomShapePath) {
+        place = .identity
+        for element in path.elements {
+            switch element {
+            case let .move(point): pathMove(point)
+            case let .line(point): pathLine(point)
+            case let .curve(first, second, end): pathCurve(end, control1: first, control2: second)
+            case .close: pathClose()
+            }
+        }
+        pathClose()
+    }
+    #endif
 
     init?(_ data: String, box: CGSize, in rect: CGRect) {
         guard box.width > 0, box.height > 0 else { return nil }
@@ -301,18 +317,20 @@ final class LoomPathArea: LoomPathSink {
         pathClose()
     }
 
+    private func isInside(_ turns: Int) -> Bool { evenOdd ? turns % 2 != 0 : turns != 0 }
+
     func contains(_ point: CGPoint) -> Bool {
         var turns = 0
         for edge in edges where (edge.from.y <= point.y) != (edge.to.y <= point.y) {
             let x = edge.from.x + (point.y - edge.from.y) / (edge.to.y - edge.from.y) * (edge.to.x - edge.from.x)
             if x > point.x { turns += edge.to.y > edge.from.y ? 1 : -1 }
         }
-        return turns != 0
+        return isInside(turns)
     }
 
     func spans(from low: Double, to high: Double) -> (_ y: Double) -> [(from: Double, to: Double)] {
         let near = edges.filter { min($0.from.y, $0.to.y) <= max(low, high) && max($0.from.y, $0.to.y) >= min(low, high) }
-        return { y in
+        return { [self] y in
             let crossings = near.compactMap { edge -> (x: Double, way: Int)? in
                 guard (edge.from.y <= y) != (edge.to.y <= y) else { return nil }
                 return (Double(edge.from.x + (CGFloat(y) - edge.from.y) / (edge.to.y - edge.from.y) * (edge.to.x - edge.from.x)), edge.to.y > edge.from.y ? 1 : -1)
@@ -320,7 +338,7 @@ final class LoomPathArea: LoomPathSink {
             var turns = 0
             return zip(crossings, crossings.dropFirst()).compactMap { from, to in
                 turns += from.way
-                return turns != 0 ? (from.x, to.x) : nil
+                return isInside(turns) ? (from.x, to.x) : nil
             }
         }
     }

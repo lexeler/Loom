@@ -151,6 +151,8 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     override func location(of event: LoomInputEvent) -> CGPoint { view?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow }
     override func isVisible(_ point: CGPoint) -> Bool { view?.visibleRect.contains(point) == true }
     override func takeFocus() { _ = view.map { $0.window?.makeFirstResponder($0) } }
+    override func scrollEnclosingView(toward event: LoomInputEvent) { view?.scrollToVisible(CGRect(origin: location(of: event), size: .zero)) }
+    override func revealInEnclosingView(_ rect: CGRect) { view?.scrollToVisible(rect) }
     override func startDrag(_ text: NSAttributedString, frame: CGRect, event: LoomInputEvent) { dragsText = isEditable }
     override func pastedText(rich _: Bool) -> NSAttributedString? { Self.pastesText().map { NSAttributedString(string: $0, attributes: typingAttributes) } }
     override func writeCopy(_ text: NSAttributedString) -> Bool { view?.copyAttributedText?(text) == true || Self.copiesText(text.string) }

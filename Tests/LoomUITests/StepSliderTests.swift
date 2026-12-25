@@ -147,6 +147,48 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual(layer.current, 0)
     }
 
+    func testABusySliderEndsItsDragAtOnce() throws {
+        let (view, e, layer) = try makeView(source: """
+        state v = 0
+        state saving = false
+        VStack {
+            StepSlider(value: v, steps: ["1h", "1d", "1w", "Never"]).padding(h: 14, v: 12).fillWidth().onChange { v = newValue }.id("slider")
+        }.frame(width: 400).busy(saving)
+        """)
+        var pending: [DispatchWorkItem] = []
+        layer.schedule = { pending.append($1) }
+        let g = try XCTUnwrap(layer.geometry)
+        let point = CGPoint(x: g.center(2), y: 47)
+        view.mouseDown(with: mouse(.leftMouseDown, view, e, local: point))
+        view.runtime.set("saving", .bool(true))
+        view.updateNow()
+        XCTAssertFalse(layer.tracking)
+        XCTAssertEqual(layer.current, 0)
+        view.runtime.set("saving", .bool(false))
+        view.updateNow()
+        view.mouseUp(with: mouse(.leftMouseUp, view, e, local: point))
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testGoingBackBeforeTheHostAnswersIsReported() throws {
+        let (view, e, layer) = try makeView(source: """
+        state picked = ""
+        VStack {
+            StepSlider(value: 0, steps: ["1h", "1d", "1w", "Never"]).padding(h: 14, v: 12).fillWidth().onChange { picked = "\\(picked)\\(newValue)" }.id("slider")
+        }.frame(width: 400)
+        """)
+        var pending: [DispatchWorkItem] = []
+        layer.schedule = { pending.append($1) }
+        let g = try XCTUnwrap(layer.geometry)
+        for step in [3, 0] {
+            view.mouseDown(with: mouse(.leftMouseDown, view, e, local: CGPoint(x: g.center(step), y: 47)))
+            view.mouseUp(with: mouse(.leftMouseUp, view, e, local: CGPoint(x: g.center(step), y: 47)))
+            pending.popLast()?.perform()
+            view.updateNow()
+        }
+        XCTAssertEqual(view.runtime.value(of: "picked"), .string("30"))
+    }
+
     func testDisablingBeforeTheDelayedCommitLeavesTheValue() throws {
         let (view, e, layer) = try makeLockable()
         var pending: [DispatchWorkItem] = []

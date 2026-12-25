@@ -126,13 +126,15 @@ extension Screen: LoomViewSurface {
     func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
         LoomPointerLockPolicy.gestureCaptureAction(
             kind: kind, containsPoint: true, hasScrollHandlers: runtime.scrollHandlers, hasScrollHandlerAtPoint: scrollHandler(at: p) != nil,
-            hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: magnified(at: p) != nil, hasRotateAtPoint: false
+            hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: pinchTarget(.magnify, at: p) != nil,
+            hasRotateAtPoint: pinchTarget(.rotate, at: p) != nil
         ) != .none
     }
 
     func deliverGesture(_ event: LoomInputEvent, at p: CGPoint) {
         guard event.eventKind == .scroll else {
             if event.eventKind == .magnify { _ = magnify(event, at: p) }
+            if event.eventKind == .rotate { _ = rotate(event, at: p) }
             return
         }
         guard event.eventPhase.isDisjoint(with: [.ended, .cancelled]) else {
@@ -175,7 +177,7 @@ extension Screen: LoomViewSurface {
 
     fileprivate static func refresh(_ names: Set<String>) {
         for screen in screens(asking: names) where screen.images.invalidate(names) {
-            screen.drawingWindows.forEach { $0.perform { LoomHostMotion.requestFrame() } }
+            screen.drawingWindows.forEach { host in host.perform { LoomHostMotion.requestFrame(in: host.stage?.window) } }
         }
     }
 
@@ -208,7 +210,11 @@ extension Screen: LoomViewSurface {
     }
 
     func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
-    func dragFiles(_ paths: [String]) -> Bool { RenderWindows.current.dragFiles(paths, from: self) }
+    func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)?) -> Bool {
+        let window = paintingWindow ?? RenderWindows.current
+        return window.perform { window.dragFiles(paths, from: self) { picture.flatMap { shown in FlightPicture(shown.image).map { ($0, shown.frame) } } } }
+    }
+
     func press(_ element: Element, _ pressed: Bool) {
         if pressed { painter.presses.begin(element, at: clock.now, reducesMotion: reducesMotion) } else if painter.presses.target === element { painter.presses.end(at: clock.now) }
         loom_host_redraw()
@@ -243,6 +249,8 @@ extension Screen: LoomViewSurface {
         }
     }
 
+    func completed(_ libraries: LoomLibraries) -> LoomLibraries { installed(in: clock.install(in: libraries, for: document)) }
+
     var holdsSwipedRow: Bool { painter.swipes.open != nil }
     var isReordering: Bool { painter.reorder?.drag.isActive == true }
     var allowsSwipe: ((CGFloat) -> Bool)? {
@@ -274,7 +282,7 @@ extension Screen: LoomViewSurface {
                 { [weak self] option, side in
                     guard let self else { return nil }
                     let ink = painter.palette.ink(option.color, "accent")
-                    guard let made = make(option.id, LoomColor(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a), side, CGFloat(SimpleLayer.screenScale)) else { return nil }
+                    guard let made = make(option.id, LoomColor.loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a), side, CGFloat(SimpleLayer.screenScale)) else { return nil }
                     return SwipeIcon(option.id, made)
                 }
             }
@@ -369,7 +377,7 @@ extension Screen: LoomViewSurface {
 
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? {
         guard measuresText, let root = runtime.root else { return nil }
-        return picture(of: root, in: area, over: hostingView.flatMap { Ink($0.shownColor) }, scale: scale)
+        return leavingOutProtected { picture(of: root, in: area, over: hostingView.flatMap { Ink($0.shownColor) }, scale: scale) }
     }
 
     func pointerState(of element: Element) -> LoomPointerState? { painter.tilts.pose(of: element).map { LoomPointerState($0.state, spec: $0.spec) } }
@@ -422,36 +430,44 @@ extension Screen: LoomViewSurface {
     }
 
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        let phase: Pinch = switch event.eventPhase {
+        magnify(point, by: Double(event.magnification), phase(reachedBy: event))
+    }
+
+    func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        rotate(point, by: Double(event.rotation), phase(reachedBy: event))
+    }
+
+    private func phase(reachedBy event: LoomInputEvent) -> Pinch {
+        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
+        return switch event.eventPhase {
         case .began: .began
         case .ended: .ended
         case .cancelled: .cancelled
         default: .changed
         }
-        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
-        return magnify(point, by: Double(event.magnification), phase)
     }
 
-    private func pinchHost(at p: CGPoint, by magnification: Double, _ phase: Pinch) {
+    private func pinchHost(_ kind: LoomEventKind, at p: CGPoint, by amount: Double, _ phase: Pinch) {
         guard let view = hostingView else {
-            magnify(p, by: magnification, phase)
+            if kind == .rotate { rotate(p, by: amount, phase) } else { magnify(p, by: amount, phase) }
             return
         }
         let location = view.convert(p, to: nil)
         if phase == .began {
             let hit = view.window?.root.hitTest(location)
             let first = hit.flatMap { $0.isDescendant(of: view) ? $0 : nil } ?? view
-            pinchPath = [PinchedView(view: first)]
+            pinchPaths[kind] = [PinchedView(view: first)]
         }
-        let path = pinchPath.compactMap(\.view)
-        if phase.isLast { pinchPath = [] }
+        let path = pinchPaths[kind]?.compactMap(\.view) ?? []
+        if phase.isLast { pinchPaths[kind] = nil }
         guard let first = path.first else { return }
-        let event = DesktopStage.pinch(in: view.window, at: location, by: magnification, phase) { [weak self] in
-            if phase == .began { self?.pinchPath.append(PinchedView(view: $0)) }
+        let event = DesktopStage.pinch(kind, in: view.window, at: location, by: amount, phase) { [weak self] in
+            if phase == .began { self?.pinchPaths[kind]?.append(PinchedView(view: $0)) }
         }
-        let connected = Array(sequence(first: first, next: \.nextResponder))
-        first.magnify(with: event)
-        path.first { view in !connected.contains { $0 === view } }?.magnify(with: event)
+        let connected = first.responderChain
+        let send = { (view: LoomHostView) in kind == .rotate ? view.rotate(with: event) : view.magnify(with: event) }
+        send(first)
+        if let left = path.first(where: { view in !connected.contains { $0 === view } }) { send(left) }
     }
 
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
@@ -487,7 +503,7 @@ extension Screen: LoomViewSurface {
         }
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         hostActivation = { [weak self] in self?.hostingView?.elementActivated($0) }
-        hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
+        hostPinch = { [weak self] in self?.pinchHost($0, at: $1, by: $2, $3) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         isWithheld = { [weak self] in self?.hostingView?.isWithheldFromAccessibility(readsSensitive: $0) == true }
@@ -530,7 +546,7 @@ extension Screen: LoomViewSurface {
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         painter.mountEmoji = { [weak self] items, element, origin, ink in
             guard let view = self?.hostingView else { return nil }
-            let emoji = view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) })
+            let emoji = view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor.loomSRGB(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) })
             return { [weak view, weak emoji] in
                 guard let view, let emoji else { return [] }
                 view.keepEmoji(emoji)
@@ -621,7 +637,7 @@ final class DesktopStage: LoomWindowSystem {
         var hasPreciseScrollingDeltas = true
         let isDirectionInvertedFromDevice = true
         var magnification: CGFloat = 0
-        let rotation: Float = 0
+        var rotation: Float = 0
         var keyCode: UInt16 = 0
         var isARepeat = false
         var characters: String?
@@ -641,7 +657,7 @@ final class DesktopStage: LoomWindowSystem {
     state views = []
     component Shown(view, x, y) {
         ZStack(alignment: .topLeading) {
-            if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") }
+            if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") } else if view.ground != nil { Rect().fill(view.ground).frame(width: view.groundWidth, height: view.groundHeight).margin(leading: view.groundLeft, top: view.groundTop).accessibility(role: "none") }
             if view.leaving != "" { Image(view.leaving).contentMode("stretch").tint(view.tint).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
             if view.picture != "" { Image(view.picture).contentMode("stretch").tint(view.tint).opacity(view.arrival).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
             if view.text != "" { Text(view.text).fontSize(view.fontSize).underline().color(view.ink).lineLimit(1).frame(height: view.textHeight).background(view.paper).margin(leading: view.textX, top: view.textY) }
@@ -670,7 +686,7 @@ final class DesktopStage: LoomWindowSystem {
     private static let deepestMask = 3
 
     private static func list(_ views: String, masks depth: Int) -> String {
-        let view = "view\(depth)"
+        let view = "view\(depth)", fade = LoomSlotFade.strengths.map { "\"\(Ink(0, 0, 0, $0).text)\"" }.joined(separator: ", ")
         let mixed = "ZStack(alignment: .topLeading) { Cut(\(view)) }.fillWidth().fillHeight().blend(\(view).blend).opacity(\(view).mix)"
         guard depth > 0 else { return "for \(view) in \(views) key \(view).id { if \(view).blend != nil { \(mixed) } else { Cut(\(view)) } }" }
         func still(_ track: String) -> String { "\(track): [\(view).\(track), \(view).\(track)]" }
@@ -678,8 +694,12 @@ final class DesktopStage: LoomWindowSystem {
         for \(view) in \(views) key \(view).id {
             if \(view).members != nil || \(view).blend != nil {
                 if \(view).members != nil {
-                    ZStack(alignment: .topLeading) {
-                        \(list(view + ".members", masks: depth - 1))
+                    ZStack {
+                        ZStack(alignment: .topLeading) {
+                            \(list(view + ".members", masks: depth - 1))
+                        }.fillWidth().fillHeight().mask {
+                            Rect().fillWidth().fillHeight().gradient(colors: [\(fade)], angle: 90, stops: \(view).fade)
+                        }.mask(\(view).fade == nil ? nil : "content")
                     }.fillWidth().fillHeight().keyframes(\(LoomKeyframes.maskTracks.sorted().map(still).joined(separator: ", ")), maskInvert: \(view).maskInvert).scrub(by: 0).rotation(\(view).turn).offset(x: \(view).shiftX, y: \(view).shiftY)
                 } else {
                     \(mixed)
@@ -795,6 +815,7 @@ final class DesktopStage: LoomWindowSystem {
         var fade: LoomContentsFade?
         var pane: PlacedPane?
         var frame: CGRect
+        var ground: CGRect?
         var scale = CGSize(width: 1, height: 1)
         var clip: CGRect
         var radius: CGFloat
@@ -802,12 +823,14 @@ final class DesktopStage: LoomWindowSystem {
         var own: LoomCornerGeometry?
         let opacity: Double
         var turn = 0.0
-        var raises = false
+        var raises: RaisedPlane?
         var lifts = false
         var presented: RaisedLayer.Presented?
         var mirror = CGPoint(x: 1, y: 1)
         var mask: LoomShownMask?
         var members: [Placed] = []
+        var isCut = false
+        var cuts: [LoomShownMask] = []
         var shift = CGPoint.zero
         var blend: String?
         var clips: [LoomRoundedClip] = []
@@ -821,14 +844,30 @@ final class DesktopStage: LoomWindowSystem {
         var masks: Int { mask == nil ? 0 : 1 + (members.lazy.map(\.masks).max() ?? 0) }
         var ownSize: CGSize {
             guard scale.width > 0, scale.height > 0 else { return .zero }
-            let size = CGSize(width: frame.width / scale.width, height: frame.height / scale.height)
-            guard let exact = document?.bounds.size, abs(exact.width - size.width) < 1e-6, abs(exact.height - size.height) < 1e-6 else { return size }
-            return exact
+            if presented == nil, let view = document ?? pane { return view.bounds.size }
+            return CGSize(width: frame.width / scale.width, height: frame.height / scale.height)
         }
+        var whole: CGRect { CGRect(origin: frame.origin, size: CGSize(width: ownSize.width * scale.width, height: ownSize.height * scale.height)) }
+        var inPlace: [Placed]? {
+            guard let mask else { return document == nil && pane == nil ? [self] : nil }
+            guard isCut else { return nil }
+            var parts: [Placed] = []
+            for member in members {
+                guard let inner = member.inPlace else { return nil }
+                for var part in inner {
+                    part.cuts.insert(mask, at: 0)
+                    parts.append(part)
+                }
+            }
+            return parts
+        }
+
         var all: [Placed] { mask == nil ? [self] : members.flatMap(\.all) }
 
-        var inset: CGPoint {
-            CGPoint(x: mirror.x < 0 ? clip.maxX - frame.maxX : frame.minX - clip.minX, y: mirror.y < 0 ? clip.maxY - frame.maxY : frame.minY - clip.minY)
+        var inset: CGPoint { inset(of: frame) }
+
+        func inset(of rect: CGRect) -> CGPoint {
+            CGPoint(x: mirror.x < 0 ? clip.maxX - rect.maxX : rect.minX - clip.minX, y: mirror.y < 0 ? clip.maxY - rect.maxY : rect.minY - clip.minY)
         }
 
         mutating func settle(in container: CGRect, mirror side: CGPoint, radius rounded: CGFloat, corners rounding: CACornerMask) {
@@ -838,10 +877,12 @@ final class DesktopStage: LoomWindowSystem {
                 shift = CGPoint(x: (moved.x + shift.x) * side.x + far.x, y: (moved.y + shift.y) * side.y + far.y)
                 if side.x * side.y < 0 { turn = -turn }
                 self.mask?.frame = DesktopStage.mirrored(mask.frame, in: container, side)
+                if side.y < 0 { self.mask?.fade = mask.fade?.reversed().map { 1 - $0 } }
                 for index in members.indices { members[index].settle(in: container, mirror: side, radius: rounded, corners: rounding) }
                 return
             }
             (frame, clip) = (DesktopStage.mirrored(frame, in: container, side), DesktopStage.mirrored(clip, in: container, side))
+            ground = ground.map { DesktopStage.mirrored($0, in: container, side) }
             let shared = Rounding(rect: container, radius: rounded, corners: rounding).shared(with: clip)
             if own == nil, radius == 0 || (rounded >= radius && shared == rounding) { (radius, corners) = (shared.isEmpty ? 0 : rounded, shared) }
             mirror = CGPoint(x: mirror.x * side.x, y: mirror.y * side.y)
@@ -891,6 +932,7 @@ final class DesktopStage: LoomWindowSystem {
             }
             let middle = CGPoint(x: clip.midX, y: clip.midY), moved = turn.apply(middle, around: center)
             (frame, clip) = (frame.offsetBy(dx: moved.x - middle.x, dy: moved.y - middle.y), clip.offsetBy(dx: moved.x - middle.x, dy: moved.y - middle.y))
+            ground = ground?.offsetBy(dx: moved.x - middle.x, dy: moved.y - middle.y)
             self.turn += mirror.x * mirror.y < 0 ? -turn.degrees : turn.degrees
             clips = clips.compactMap { $0.turned(by: turn, around: center) }
         }
@@ -915,6 +957,7 @@ final class DesktopStage: LoomWindowSystem {
     private var isStepTaken = false
     private var offered: [Offered] = []
     private var isActive = false
+    private var wasOccluded = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
     private var menuPresses: Set<UInt32> = []
@@ -933,6 +976,8 @@ final class DesktopStage: LoomWindowSystem {
         screen.keyScreen = { [weak self] in self?.keyScreen }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
+        Self.stages.insert(self)
+        Self.followsPresence
     }
 
     deinit { panes.values.forEach { $0.unplace() } }
@@ -953,16 +998,29 @@ final class DesktopStage: LoomWindowSystem {
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { LoomHostClock.now + RenderWindows.ahead }
-        LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
+        LoomHostMotion.onNeedsFrame = { Desktop.redrawWindows() }
+        LoomHostMotion.onNeedsWindowFrame = { Desktop.redraw($0) }
+        LoomPresentedWindow.presenter = PresentedWindows.shared
         LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomModalMorph.beep = { Screen.beep() }
     }
 
+    private static var stages = LoomWeakSet<DesktopStage>()
+    private static let followsPresence: Void = loom_host_presence { _, _ in DesktopStage.followOcclusion() }
+    static func followOcclusion() { stages.live.forEach { $0.followOcclusion() } }
+
+    private func followOcclusion() {
+        let isOccluded = window.isOccluded == true
+        guard isOccluded != wasOccluded else { return }
+        wasOccluded = isOccluded
+        NotificationCenter.default.post(name: LoomViewWindow.didChangeOcclusionStateNotification, object: window)
+    }
+
     private static var embedded = LoomWeakSet<DesktopStage>()
     fileprivate static func holding(_ view: LoomView) -> DesktopStage? { holding(view.window) }
-    private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { embedded.live.first { $0.window === window } ?? RenderWindows.current.stage }
+    private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { embedded.live.first { $0.window === window } ?? RenderWindows.all.lazy.compactMap { $0.stage }.first { $0.window === window } ?? RenderWindows.current.stage }
 
     func embed() -> Screen {
         Self.embedded.insert(self)
@@ -1053,10 +1111,13 @@ final class DesktopStage: LoomWindowSystem {
         window.backingScaleFactor = CGFloat(scale)
         host = RenderWindows.current
         window.frameScreen = RenderWindows.current.frameScreen
+        if !arranged { opened() }
+        followPresses()
+        followOcclusion()
         SimpleLayer.screenScale = CGFloat(scale)
         follow(size)
         let input = LoomPortableInput.shared
-        (input.isActive, input.reducesMotion, input.reducesTransparency) = (Screen.isWindowActive(), LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
+        (input.isActive, input.reducesMotion, input.reducesTransparency) = (Desktop.isActive, LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order { view.advanceScrolling() }
         followText()
@@ -1067,11 +1128,12 @@ final class DesktopStage: LoomWindowSystem {
         inPlace = [:]
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), opacity: 1, into: &placed)
         let all = placed.contains { $0.mask != nil } ? placed.flatMap(\.all) : placed
-        place(all.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
+        place(all.compactMap { item in item.pane.map { ($0, item.whole, item.clip) } }, scale: CGFloat(scale))
         hosted = [:]
         order = []
         (screen.raised, screen.lifted, screen.painter.dusts) = ([:], [:], [:])
-        let raising = Set(all.compactMap { item in item.raises && item.presented == nil ? item.document.map(ObjectIdentifier.init) : nil })
+        var raising: [ObjectIdentifier: Set<RaisedPlane>] = [:]
+        for item in all where item.presented == nil { if let plane = item.raises, let view = item.document { raising[ObjectIdentifier(view), default: []].insert(plane) } }
         let lifting = Set(all.compactMap { item in item.lifts ? item.document.map(ObjectIdentifier.init) : nil })
         var drawn: [String: Picture] = [:]
         painted = [:]
@@ -1088,29 +1150,30 @@ final class DesktopStage: LoomWindowSystem {
             var radii = Radii()
             (radii.tl, radii.tr, radii.bl, radii.br) = (Double(rounded.topLeading), Double(rounded.topTrailing), Double(rounded.bottomLeading), Double(rounded.bottomTrailing))
             return LayerPart(picture: drawn[item.id]?.id, leaving: leaving?.id, arrival: leaving == nil ? 1 : item.fade?.progress ?? 1, fill: Ink(item.fill), tint: item.picture?.tint.flatMap(Ink.init), shape: item.clip,
-                             pictureFrame: frame.offsetBy(dx: item.frame.minX, dy: item.frame.minY), radii: radii, opacity: item.opacity, turn: item.turn, blend: item.blend.flatMap { Blend($0) }, dust: item.dust.map { $0.painted(in: item.frame) })
+                             pictureFrame: frame.offsetBy(dx: item.frame.minX, dy: item.frame.minY), radii: radii, opacity: item.opacity, turn: item.turn, blend: item.blend.flatMap { Blend($0) }, dust: item.dust.map { $0.painted(in: item.frame) }, cuts: item.cuts.map { ($0.frame, Radii(Double($0.radius))) })
         }
         func record(_ item: Placed) -> Value {
             let id = item.id
             func number(_ value: CGFloat) -> Value { .double(Double(value)) }
             if let mask = item.mask {
                 let middle = CGPoint(x: size.width / 2, y: size.height / 2), moved = item.turned(middle)
+                let fade = mask.fade.map { $0.map { Value.double((Double(mask.frame.minY) + $0 * Double(mask.frame.height)) / Double(size.height)) } }
                 return .record(["id": .string(id), "members": .list(item.members.map(record)), "turn": .double(item.turn), "shiftX": number(item.shift.x + moved.x - middle.x), "shiftY": number(item.shift.y + moved.y - middle.y), "maskInvert": .bool(mask.isInverted), "maskRadius": number(mask.radius), "maskWidth": number(mask.frame.width),
-                                "maskHeight": number(mask.frame.height), "maskX": number(mask.frame.midX - size.width / 2), "maskY": number(mask.frame.midY - size.height / 2)])
+                                "maskHeight": number(mask.frame.height), "maskX": number(mask.frame.midX - size.width / 2), "maskY": number(mask.frame.midY - size.height / 2), "fade": fade.map(Value.list) ?? .null])
             }
             var hosts = false, raises = false, pictureFrame = CGRect.zero
             if let frame = paint(item) { pictureFrame = frame }
             if let picture = (item.pane as? PaintedPane)?.picture {
                 painted[id] = picture
-                pictureFrame = CGRect(origin: .zero, size: item.frame.size)
+                pictureFrame = CGRect(origin: .zero, size: item.whole.size)
             }
             if let dust = item.dust {
                 let size = CGRect(origin: .zero, size: item.frame.size)
                 screen.painter.dusts[id] = LayerPart(shape: size, pictureFrame: size, dust: dust.painted(in: size))
                 raises = true
-            } else if item.raises || item.lifts {
+            } else if item.raises != nil || item.lifts {
                 if let view = item.document, view.paintsDocument, let surface = view.surface as? Screen {
-                    if item.lifts { screen.lifted[id] = surface } else { screen.raised[id] = RaisedLayer(screen: surface, presented: item.presented) }
+                    if let plane = item.raises { screen.raised[id] = RaisedLayer(screen: surface, plane: plane, presented: item.presented) } else { screen.lifted[id] = surface }
                     raises = true
                 }
             } else if let view = item.document {
@@ -1124,7 +1187,13 @@ final class DesktopStage: LoomWindowSystem {
                     if surface.viewSpeech == nil { surface.viewSpeech = { [weak view] in (view?.accessibilityRole(), view?.accessibilityLabel()) } }
                     surface.isSecret = view.isInSecureTextField
                     hosted[id] = surface
-                    surface.painter.holdsRaised = raising.contains(ObjectIdentifier(view))
+                    let planes = raising[ObjectIdentifier(view)]
+                    surface.painter.holdRaised(planes != nil, over: planes ?? [])
+                    surface.painter.overMedia = planes == nil ? [:] : Dictionary(view.contentOverMedia.map { (ObjectIdentifier($0), $0) }, uniquingKeysWith: { $1 })
+                    surface.painter.raisedPlane = { [weak view] in
+                        guard let space = view?.raisedSpace(of: $0) else { return nil }
+                        return space.host.map { .scroll(ObjectIdentifier($0)) } ?? .view
+                    }
                     surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
                     surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map(part))) }, uniquingKeysWith: { $1 })
                     order.append(view)
@@ -1149,6 +1218,10 @@ final class DesktopStage: LoomWindowSystem {
                              "curve": .string(clip.isContinuous ? "continuous" : "circular")])
                 }),
             ]
+            if let ground = item.ground, ink.a > 0 {
+                let inset = item.inset(of: ground)
+                fields.merge(["fill": .string(""), "ground": .string(ink.text), "groundLeft": number(inset.x), "groundTop": number(inset.y), "groundWidth": number(ground.width), "groundHeight": number(ground.height)]) { $1 }
+            }
             if let blend = item.blend { fields.merge(["blend": .string(blend), "mix": .double(item.opacity), "opacity": .double(1)]) { $1 } }
             return .record(fields.merging(writing(over: item)) { field, _ in field })
         }
@@ -1165,7 +1238,7 @@ final class DesktopStage: LoomWindowSystem {
             shown = next
             screen.show(["views": next])
         }
-        if LoomHostMotion.isRunning { loom_host_redraw() }
+        if LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
     }
 
     private func place(_ next: [(pane: PlacedPane, frame: CGRect, clip: CGRect)], scale: CGFloat) {
@@ -1179,6 +1252,7 @@ final class DesktopStage: LoomWindowSystem {
 
     func follow(active: Bool) {
         defer { isActive = active }
+        if active, !isActive || !PresentedWindows.shared.hasKeyWindow { PresentedWindows.shared.becameKey(window) }
         if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
     }
 
@@ -1194,8 +1268,9 @@ final class DesktopStage: LoomWindowSystem {
 
     private func collect(_ view: LoomHostView, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
         let frame = Self.scaled(view.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
-        let scale = CGSize(width: outer.width * view.shownScale.width, height: outer.height * view.shownScale.height)
+        let grown = view.shownScale, scale = CGSize(width: outer.width * grown.width, height: outer.height * grown.height)
         guard !view.isHidden, opacity > 0 else { return }
+        let content = view.shownContent.map { Self.scaled($0, scale).offsetBy(dx: frame.minX, dy: frame.minY) }, whole = content ?? frame, ground = content == nil ? nil : frame
         let first = placed.count
         defer { if let mask = view.shownMask { Self.cover(from: first, of: &placed, with: mask, on: view, at: frame.origin, scale: scale) } }
         if !(view is LoomView) { view.layoutIfNeeded() }
@@ -1204,44 +1279,50 @@ final class DesktopStage: LoomWindowSystem {
         defer { if view.masksToBounds, view.shownCornerRadius > 0 { Self.round(&placed[first...], by: Cut(shape)) } }
         let own = frame.intersection(clip), standing = (view as? LoomView).map { putInPlace($0) } ?? []
         let subviews = standing.isEmpty ? view.paintedSubviews : view.paintedSubviews.filter { !standing.contains(ObjectIdentifier($0)) }
-        var raisedDocument: Placed?, liftedDocument: Placed?, raisedLevel: CGFloat = 1
+        var raisedDocument: Placed?, liftedDocument: Placed?, raisedLevel: CGFloat = 1, scrollDocuments: [ObjectIdentifier: [Placed]] = [:]
         defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
             if view.preventsCapture { screen.isShielded = true }
-            let corners = shape.shared(with: own), radius = corners.isEmpty ? 0 : shape.radius, picture = view.paintedPicture.map { (image: $0.image, frame: Self.scaled($0.frame, scale), tint: $0.tint) }
+            let corners = shape.shared(with: own), radius = corners.isEmpty ? 0 : shape.radius, picture = view.paintedPicture.map { (image: $0.image, frame: Self.scaled($0.frame, scale).offsetBy(dx: frame.minX - whole.minX, dy: frame.minY - whole.minY), tint: $0.tint) }
             if let raised = view as? LoomView, raised.contentLayer.zPosition > 0 {
-                placed.append(Placed(id: Self.id(raised.contentLayer), fill: view.shownColor, document: nil, picture: picture, fade: view.contentsFade, frame: frame, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
-                raisedDocument = Placed(id: Self.id(view), fill: .clear, document: raised, frame: frame, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity)
+                placed.append(Placed(id: Self.id(raised.contentLayer), fill: view.shownColor, document: nil, picture: picture, fade: view.contentsFade, frame: whole, ground: ground, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
+                raisedDocument = Placed(id: Self.id(view), fill: .clear, document: raised, frame: whole, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity)
             } else {
-                placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, picture: picture, fade: view.contentsFade, pane: view as? PlacedPane, frame: frame, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
+                placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, picture: picture, fade: view.contentsFade, pane: view as? PlacedPane, frame: whole, ground: ground, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
                 if let document = view as? LoomView, subviews.contains(where: { !$0.isHidden }) {
-                    raisedDocument = Placed(id: Self.id(view) + ".raised", fill: .clear, document: document, frame: frame, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity, raises: true)
+                    raisedDocument = Placed(id: Self.id(view) + ".raised", fill: .clear, document: document, frame: whole, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity, raises: .view)
+                    for raise in document.scrollRaises {
+                        guard let last = subviews.last(where: { raise.views.contains(ObjectIdentifier($0)) && !Self.isSunk($0) }) else { continue }
+                        let scroll = ObjectIdentifier(raise.scroll)
+                        scrollDocuments[ObjectIdentifier(last), default: []].append(Placed(id: Self.id(view) + ".over\(UInt(bitPattern: scroll))", fill: .clear, document: document, frame: whole, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity, raises: .scroll(scroll)))
+                    }
                     if subviews.contains(where: { !$0.isHidden && Self.isSunk($0) }) {
-                        liftedDocument = Placed(id: Self.id(view) + ".lifted", fill: .clear, document: document, frame: frame, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity, lifts: true)
+                        liftedDocument = Placed(id: Self.id(view) + ".lifted", fill: .clear, document: document, frame: whole, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity, lifts: true)
                     }
                 }
             }
         }
-        let inner = view.masksToBounds ? own : clip
+        let inner = view.masksToBounds ? own : clip, inside = placed.count
         guard !inner.isNull else { return }
+        defer { if content != nil, let cut = view.shownCut { Self.cover(from: inside, of: &placed, with: cut, on: view, isCut: true, at: frame.origin, scale: scale) } }
         if let host = view as? LoomPresentationHost, let (document, element) = host.presented, scale.width > 0, scale.height > 0, inner.width > 0, inner.height > 0 {
-            let origin = CGPoint(x: (frame.minX - inner.minX) / scale.width, y: (frame.minY - inner.minY) / scale.height), parts = Painter.RaisedParts()
+            let origin = CGPoint(x: (whole.minX - inner.minX) / scale.width, y: (whole.minY - inner.minY) / scale.height), parts = Painter.RaisedParts()
             let corners = shape.shared(with: inner), radius = corners.isEmpty ? 0 : shape.radius
             func layer(_ isForeground: Bool) -> Placed {
                 let presented = RaisedLayer.Presented(element: element, origin: origin, isForeground: isForeground, parts: parts, takes: { [weak host] in host?.takesForeground(at: $0) == true })
-                return Placed(id: Self.id(view) + (isForeground ? ".foreground" : ".presented"), fill: .clear, document: document, frame: inner, scale: scale, clip: inner, radius: radius, corners: corners, opacity: opacity, raises: true, presented: presented)
+                return Placed(id: Self.id(view) + (isForeground ? ".foreground" : ".presented"), fill: .clear, document: document, frame: inner, scale: scale, clip: inner, radius: radius, corners: corners, opacity: opacity, raises: .view, presented: presented)
             }
             placed.append(layer(false))
             if document.runtime.document.uses(.aboveNatives) { raisedDocument = layer(true) }
         }
         if let document = raisedDocument?.document, raisedDocument?.presented == nil { raisedLevel = document.contentLayer.zPosition }
-        if let container = view as? LoomNativeContainerView { return collect(contentOf: container, in: frame, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed) }
+        if let container = view as? LoomNativeContainerView { return collect(contentOf: container, in: whole, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed) }
         if let document = view as? LoomView, scale.width > 0, scale.height > 0 {
-            let near = inner.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            let near = inner.offsetBy(dx: -whole.minX, dy: -whole.minY)
             let visible = CGRect(x: near.minX / scale.width, y: near.minY / scale.height, width: near.width / scale.width, height: near.height / scale.height)
-            for layer in document.contextPaintLayers(visible: visible) { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
+            for layer in document.contextPaintLayers(visible: visible) { collect(layer, at: whole.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
         }
-        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, scale: CGSize(width: scale.width * view.contentScale.width, height: scale.height * view.contentScale.height), clip: inner, opacity: opacity, into: &placed) }
+        if let view = view as? LoomLayerView { collect(view.hosted, at: whole.origin, scale: CGSize(width: scale.width * view.contentScale.width, height: scale.height * view.contentScale.height), clip: inner, opacity: opacity, into: &placed) }
         for child in subviews {
             if let lifted = liftedDocument, !Self.isSunk(child) {
                 placed.append(lifted)
@@ -1251,7 +1332,8 @@ final class DesktopStage: LoomWindowSystem {
                 placed.append(raised)
                 raisedDocument = nil
             }
-            collectTurned(child, at: frame.origin, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed)
+            collectTurned(child, at: whole.origin, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed)
+            scrollDocuments[ObjectIdentifier(child)].map { placed.append(contentsOf: $0) }
         }
         liftedDocument.map { placed.append($0) }
         for layer in view.paintedOverlays { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
@@ -1260,10 +1342,14 @@ final class DesktopStage: LoomWindowSystem {
     private func putInPlace(_ document: LoomView) -> Set<ObjectIdentifier> {
         guard document.paintsDocument, document.surface is Screen else { return [] }
         var standing: Set<ObjectIdentifier> = []
-        for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
+        hosted: for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
+            var placed: [Placed] = []
+            collect(view.hosted, at: .zero, clip: visible, opacity: 1, into: &placed)
             var parts: [Placed] = []
-            collect(view.hosted, at: .zero, clip: visible, opacity: 1, into: &parts)
-            guard parts.allSatisfy({ $0.mask == nil && $0.document == nil && $0.pane == nil }) else { continue }
+            for item in placed {
+                guard let inner = item.inPlace else { continue hosted }
+                parts += inner
+            }
             standing.insert(ObjectIdentifier(view))
             inPlace[ObjectIdentifier(document), default: []].append((element, parts))
         }
@@ -1272,14 +1358,14 @@ final class DesktopStage: LoomWindowSystem {
 
     private static func isSunk(_ view: LoomHostView) -> Bool { (view.layer?.zPosition ?? 0) < 0 }
 
-    private static func cover(from first: Int, of placed: inout [Placed], with mask: LoomShownMask, on owner: AnyObject, at origin: CGPoint, scale: CGSize) {
+    private static func cover(from first: Int, of placed: inout [Placed], with mask: LoomShownMask, on owner: AnyObject, isCut: Bool = false, at origin: CGPoint, scale: CGSize) {
         guard placed.count > first else { return }
         var mask = mask
         mask.frame = scaled(mask.frame, scale).offsetBy(dx: origin.x, dy: origin.y)
         mask.radius *= min(scale.width, scale.height)
         let members = placed[first...].flatMap { $0.pruned(to: deepestMask - 1) }
         placed.removeSubrange(first...)
-        placed.append(Placed(id: id(owner) + ".masked", fill: .clear, document: nil, frame: mask.frame, clip: mask.frame, radius: 0, opacity: 1, mask: mask, members: members))
+        placed.append(Placed(id: id(owner) + (isCut ? ".cut" : ".masked"), fill: .clear, document: nil, frame: mask.frame, clip: mask.frame, radius: 0, opacity: 1, mask: mask, members: members, isCut: isCut))
     }
 
     private static func mirrored(_ rect: CGRect, in container: CGRect, _ side: CGPoint) -> CGRect {
@@ -1313,13 +1399,13 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     private func collectTurned(_ view: LoomHostView, at origin: CGPoint, scale: CGSize, clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
-        let first = placed.count
+        let first = placed.count, clips = view.shownClips
         defer {
-            for clip in view.roundedClips.map({ $0.placed(at: origin, scale: scale) }) {
+            for clip in clips.rounded.map({ $0.placed(at: origin, scale: scale) }) {
                 for index in first ..< placed.count { placed[index].cut(by: clip) }
             }
         }
-        let clip = view.viewport.map { clip.intersection(Self.scaled($0, scale).offsetBy(dx: origin.x, dy: origin.y)) } ?? clip
+        let clip = clips.viewport.map { clip.intersection(Self.scaled($0, scale).offsetBy(dx: origin.x, dy: origin.y)) } ?? clip
         guard !clip.isNull else { return }
         guard let turn = view.centerTurn else { return collect(view, at: origin, scale: scale, clip: clip, rounding: rounding, opacity: opacity, into: &placed) }
         let frame = Self.scaled(view.shownFrame, scale).offsetBy(dx: origin.x, dy: origin.y), center = CGPoint(x: frame.midX, y: frame.midY)
@@ -1329,9 +1415,39 @@ final class DesktopStage: LoomWindowSystem {
 
     private static let keptTurns = 120
     private static let resizePause = 0.25
+    private static let turningPause = 1.0
     private var arranged = false
     private weak var host: LoomRenderWindow?
-    private var isExcluded = false
+    private var ignoresMouse = false
+    private var turning: (full: Bool, until: Double)?
+
+    private func opened() {
+        guard let window = window as? LoomPresentedWindow else { return }
+        if window.isShownFullScreen { turn(fullScreen: true) } else if host?.isFullScreen == true { window.turned(fullScreen: true) }
+        if let host, host.id != 0 { host.perform { host.retitle(window.title) } }
+    }
+
+    private func followPresses() {
+        guard let window = window as? LoomPresentedWindow, window.ignoresMouseEvents != ignoresMouse else { return }
+        ignoresMouse = window.ignoresMouseEvents
+        loom_host_takes_mouse(!ignoresMouse)
+    }
+
+    func turn(fullScreen: Bool) {
+        guard let host = host as? HostWindow else { return }
+        turning = (fullScreen, LoomHostClock.now + Self.turningPause)
+        host.setFullScreen(fullScreen)
+    }
+
+    func moved(to place: WindowPlace) {
+        guard arranged else { return }
+        let full = place.state == .fullScreen
+        if let turning, turning.full != full, LoomHostClock.now < turning.until { return }
+        turning = nil
+        (window as? LoomPresentedWindow)?.turned(fullScreen: full)
+    }
+
+    private var isExcluded: Bool { window.captureExclusion != nil }
     private var resizeEnd: DispatchWorkItem?
 
     func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
@@ -1389,11 +1505,15 @@ final class DesktopStage: LoomWindowSystem {
             placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, fade: layer.contentsFade, frame: frame, clip: shown, radius: 0, own: Cut.corners(of: shapes, at: shown), opacity: opacity,
                                  turn: layer.shownTurn, blend: blend, dust: dust))
         }
-        let inner = cutsInside ? own : clip
+        let inner = cutsInside ? own : clip, inside = placed.count
         guard !inner.isNull else { return }
-        if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
+        if let host = (layer as? LoomLayerHostRootLayer)?.host {
+            let content = Self.scaled(layer.shownContent ?? .zero, scale)
+            collect(host.view, at: CGPoint(x: frame.minX + content.minX, y: frame.minY + content.minY), scale: scale, clip: inner, opacity: opacity, into: &placed)
+        }
         for child in layer.paintedSublayers { collect(child, at: frame.origin, scale: scale, clip: inner, cuts: cutsInside ? shapes : cuts, opacity: opacity, into: &placed) }
         if cutsInside, layer.shownTurn == 0, let cut = shapes.last, layer.cutCorners != nil { Self.round(&placed[first...], by: cut) }
+        if let cut = layer.shownCut { Self.cover(from: inside, of: &placed, with: cut, on: layer, isCut: true, at: frame.origin, scale: scale) }
         if !own.isNull, own.width > 0, own.height > 0, let border = layer.paintedBorder {
             let ring = (image: border.image, frame: Self.scaled(border.frame, scale), tint: LoomColor?.none)
             placed.append(Placed(id: Self.id(layer) + "-border", fill: .clear, document: nil, picture: ring, frame: frame, clip: own, radius: 0, opacity: opacity, turn: layer.shownTurn))
@@ -1416,9 +1536,13 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool {
-        if isExcluded != (rect != nil) {
-            isExcluded.toggle()
-            LoomHostMotion.requestFrame()
+        if screen.isShielded != isExcluded {
+            if isExcluded {
+                screen.isShielded = true
+                host?.whenOpen { Desktop.shield(true) }
+                Desktop.signal()
+            }
+            LoomHostMotion.requestFrame(in: window)
         }
         #if os(Windows)
         return true
@@ -1472,8 +1596,8 @@ final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event)
     }
 
-    func offersPinch(_ p: CGPoint, by magnification: Double, _ phase: Screen.Pinch) -> Bool {
-        offersInput && LoomPortableInput.shared.offer(Self.pinch(in: window, at: p, by: magnification, phase) { _ in })
+    func offersPinch(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
+        offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in })
     }
 
     private var isCovered: Bool { RenderWindows.current.screen !== screen || screen.painter.menu != nil || screen.painter.hostMenu != nil }
@@ -1587,6 +1711,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        if kind == 1 { PresentedWindows.shared.becameKey(window) }
         let showsMenu = screen.showsMenu
         switch kind {
         case 1 where showsMenu:
@@ -1596,7 +1721,8 @@ final class DesktopStage: LoomWindowSystem {
         case 2 where menuPresses.remove(button) != nil: return false
         default: break
         }
-        if kind == 1 || !window.isPressingText, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
+        let isHeld = window.isPressingText || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
+        if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
@@ -1624,6 +1750,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func settlePress() {
+        LoomView.cancelOpeningPress()
         if window.isPressingText { _ = window.send(Input(.primaryUp, in: window, at: window.mouseLocationOutsideOfEventStream)) }
     }
 
@@ -1694,8 +1821,8 @@ final class DesktopStage: LoomWindowSystem {
         return event
     }
 
-    fileprivate static func pinch(in window: LoomViewWindow?, at p: CGPoint, by magnification: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
-        let event = Input(.magnify, in: window, at: p)
+    fileprivate static func pinch(_ kind: LoomEventKind, in window: LoomViewWindow?, at p: CGPoint, by amount: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
+        let event = Input(kind, in: window, at: p)
         event.onReach = reached
         event.eventPhase = switch phase {
         case .began: .began
@@ -1703,7 +1830,7 @@ final class DesktopStage: LoomWindowSystem {
         case .ended: .ended
         case .cancelled: .cancelled
         }
-        event.magnification = CGFloat(magnification)
+        if kind == .rotate { event.rotation = Float(amount) } else { event.magnification = CGFloat(amount) }
         return event
     }
 }
@@ -1723,7 +1850,7 @@ final class DesktopStage {
     func forgetOfferedKey() {}
     func offersKeyUp(_: String) -> Bool { false }
     func offersWheel(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
-    func offersPinch(_: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
+    func offersPinch(_: LoomEventKind, _: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }
     func drawn(_ p: CGPoint, held _: Bool) -> CGPoint { p }

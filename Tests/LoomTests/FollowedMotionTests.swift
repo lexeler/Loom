@@ -62,6 +62,14 @@ final class FollowedMotionTests: XCTestCase {
         assertPoint(apply(geometry.relative(shrunk), to: .zero), 15, -30)
     }
 
+    func testRepeatedMotionIsFollowedOnlyOnTheViewItself() {
+        XCTAssertTrue(LoomFollowRule.follows(repeats: 0, stays: false, own: false))
+        XCTAssertTrue(LoomFollowRule.follows(repeats: 1, stays: false, own: false))
+        XCTAssertFalse(LoomFollowRule.follows(repeats: 2, stays: false, own: false))
+        XCTAssertFalse(LoomFollowRule.follows(repeats: 0, stays: true, own: false))
+        XCTAssertTrue(LoomFollowRule.follows(repeats: .infinity, stays: true, own: true))
+    }
+
     func testOffsetsAreMeasuredFromWhereTheSourceRests() {
         XCTAssertEqual(flipped.offset(12, from: 2, along: .x), 10)
         XCTAssertEqual(flipped.offset(12, from: 2, along: .y), -10)

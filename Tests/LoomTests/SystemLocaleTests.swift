@@ -42,6 +42,42 @@ final class SystemLocaleTests: XCTestCase {
         for name in ["", "qps-ploc", "x-custom", "ru--RU"] { XCTAssertNil(SystemLocale.windows(name), name) }
     }
 
+    func testTheClockOfWindowsReachesTheTimes() {
+        let date = Date(timeIntervalSince1970: 1_704_121_200)
+        for (name, time, identifier, shown) in [
+            ("en-US", "HH:mm", "en-US@hours=h23", "15:00"), ("en-US", "h:mm tt", "en-US", "3:00\u{202F}pm"),
+            ("en-GB", "h:mm tt", "en-GB@hours=h12", "3:00\u{202F}pm"), ("en-GB", "H.mm", "en-GB", "15:00"),
+            ("de-DE", "hh:mm tt", "de-DE@hours=h12", "3:00 nachm."), ("ja-JP", "tt h:mm", "ja-JP@hours=h12", "午後3:00"),
+            ("ar-EG", "HH:mm", "ar-EG@hours=h23", "١٥:٠٠"), ("ru-RU", "h:mm tt", "ru-RU", "15:00"), ("sv-FI", "h:mm tt", "sv-FI", "15:00"),
+            ("en-IN", "HH:mm", "en-IN@hours=h23", "15:00"), ("en-IN", "hh:mm tt", "en-IN", "3:00\u{202F}pm"), ("en-GB", "", "en-GB", "15:00"),
+        ] {
+            let locale = SystemLocale.windows(name, time: time)
+            XCTAssertEqual(locale?.identifier, identifier, name + " " + time)
+            let formatter = LoomStandardLibrary.clockFormatter(includeDate: false, environment: [:], locale: locale)
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            XCTAssertEqual(formatter.string(from: date).lowercased(), shown, name + " " + time)
+            guard let locale else { continue }
+            XCTAssertEqual(LoomLocaleFormatters.shortTime(hour: 15, minute: 0, locale: locale).lowercased(), shown, name + " " + time)
+            XCTAssertEqual(LoomLocaleFormatters.uses12HourClock(locale: locale), !shown.contains("15") && !shown.contains("١٥"), name + " " + time)
+        }
+        for name in ["", "qps-ploc"] { XCTAssertNil(SystemLocale.windows(name, time: "HH:mm"), name) }
+    }
+
+    func testTheClockOfWindowsLeavesDatesAndNumbersAlone() {
+        for (name, time) in [("en-US", "HH:mm"), ("en-GB", "h:mm tt"), ("ar-EG", "HH:mm"), ("hi-IN", "HH:mm"), ("de-CH", "h:mm tt")] {
+            guard let plain = SystemLocale.windows(name), let clocked = SystemLocale.windows(name, time: time) else { return XCTFail(name) }
+            XCTAssertNotEqual(clocked, plain)
+            let date = Date(timeIntervalSince1970: 1_719_817_500), utc = LoomDate.utc
+            for style in [LoomFormatters.DateStyle.short, .medium, .long, .full] {
+                XCTAssertEqual(LoomFormatters.formatDate(date, locale: clocked, timeZone: utc, style: style), LoomFormatters.formatDate(date, locale: plain, timeZone: utc, style: style), name)
+            }
+            XCTAssertEqual(LoomLocaleFormatters.templatePattern("MMMd", locale: clocked), LoomLocaleFormatters.templatePattern("MMMd", locale: plain), name)
+            XCTAssertEqual(LoomFormatters.formatInteger(1_234_567, locale: clocked), LoomFormatters.formatInteger(1_234_567, locale: plain), name)
+            XCTAssertEqual(LoomLocaleFormatters.percent(0.256, maxFractionDigits: 1, locale: clocked), LoomLocaleFormatters.percent(0.256, maxFractionDigits: 1, locale: plain), name)
+            XCTAssertEqual(LoomLocaleFormatters.usesFahrenheit(clocked), LoomLocaleFormatters.usesFahrenheit(plain), name)
+        }
+    }
+
     func testClockTextFollowsTheLocale() {
         let date = Date(timeIntervalSince1970: 1_704_121_200)
         for (name, time) in ["ru_RU.UTF-8": "15:00", "de_DE.UTF-8": "15:00", "en_US.UTF-8": "3:00\u{202F}PM", "ar_EG.UTF-8": "٣:٠٠\u{A0}م"] {
@@ -74,6 +110,7 @@ final class SystemLocaleTests: XCTestCase {
     func testTheProcessUsesTheSystemLocale() {
         #if os(Windows)
         XCTAssertNotEqual(SystemLocale.dates.identifier, "en_001")
+        XCTAssertEqual(SystemLocale.numbers.identifier, SystemLocale.dates.identifier.split(separator: "@").first.map(String.init))
         #else
         let environment = ProcessInfo.processInfo.environment
         XCTAssertEqual(SystemLocale.dates, SystemLocale.posix(.dates, in: environment) ?? .current)

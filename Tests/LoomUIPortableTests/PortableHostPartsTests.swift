@@ -155,6 +155,21 @@ final class PortableHostPartsTests: XCTestCase {
         XCTAssertTrue(field.isEmpty && !field.isResponder)
     }
 
+    func testTheSearchFieldTakesItsTextsFromTheViewThatShowsIt() throws {
+        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB)), before = uiLocalizationFunc
+        defer { uiLocalizationFunc = before }
+        uiLocalizationFunc = { "app " + $0 }
+        let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
+                                    style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .clear, placeholderColor: .clear))
+        let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile("on searchChrome(value, animated) { }\nMedia(\"search.editor\").fillWidth().fillHeight()"))
+        window.root.addSubview(presentation)
+        presentation.updateNow()
+        let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view)
+        XCTAssertEqual(editor.runtime.environment?.localized("Copy"), "app Copy")
+        presentation.update(context: LoomUIContext(theme: .light, localize: { "view " + $0 }))
+        XCTAssertEqual(editor.runtime.environment?.localized("Copy"), "view Copy")
+    }
+
     func testAClickAnywhereInTheSearchFieldStartsTheSearch() throws {
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),

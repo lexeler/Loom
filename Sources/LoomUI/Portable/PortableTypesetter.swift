@@ -22,9 +22,9 @@ extension LoomCoreTextBackend {
         }
     }
 
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode) -> Shaped? {
+    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false) -> Shaped? {
         let bounded = min(width, 1_000_000)
-        guard let shaped = LoomTypesetter.lines(text, maxWidth: bounded, lineLimit: lineLimit, truncation: truncation, mode: mode, token: { site in
+        guard let shaped = LoomTypesetter.lines(text, maxWidth: bounded, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, token: { site in
             let index: Int
             switch site {
             case let .attributes(at): index = at
@@ -35,7 +35,9 @@ extension LoomCoreTextBackend {
         }) else { return nil }
         let advance = shaped.lineHeight + shaped.spacing
         let origins = shaped.lines.enumerated().map { index, line in
-            CGPoint(x: line.pen(flush: alignment.flush(startsRightToLeft: line.startsRightToLeft), width: shaped.width), y: CGFloat(index) * advance + shaped.lineHeight - shaped.spacing * 2)
+            let flush = alignment.flush(startsRightToLeft: line.startsRightToLeft, containsRightToLeft: line.containsRightToLeft,
+                                        mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, index: index, lineLimit: lineLimit)
+            return CGPoint(x: line.pen(flush: flush, width: shaped.width), y: CGFloat(index) * advance + shaped.lineHeight - shaped.spacing * 2)
         }
         return Shaped(lines: shaped.lines, origins: origins, size: CGSize(width: shaped.width, height: CGFloat(shaped.lines.count) * advance),
                       lineHeight: shaped.lineHeight, truncated: shaped.truncated)
@@ -47,8 +49,8 @@ extension LoomCoreTextBackend {
 
     static func truncation(_ truncation: LoomTextTruncation) -> LoomLineTruncation { truncation }
 
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode) -> Shaped? {
-        LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode).map {
+    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false) -> Shaped? {
+        LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating).map {
             Shaped(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, truncated: $0.truncated)
         }
     }

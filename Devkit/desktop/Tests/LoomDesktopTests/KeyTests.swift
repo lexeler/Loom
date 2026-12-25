@@ -42,6 +42,18 @@ final class KeyTests: XCTestCase {
         return show(try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path])))
     }
 
+    private var time = 1.0
+
+    private func frame(_ screen: Screen, after seconds: Double) {
+        time += seconds
+        screen.frame(size, scale: 1, time: time)
+    }
+
+    private func settle(_ screen: Screen) {
+        frame(screen, after: 1)
+        frame(screen, after: 1)
+    }
+
     private func press(_ name: String, modifiers: UInt32 = 0) throws -> [String] {
         events = []
         key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers)
@@ -197,8 +209,10 @@ final class KeyTests: XCTestCase {
             return events
         }
         XCTAssertEqual(try press("end"), ["end"])
+        settle(screen)
         XCTAssertEqual(first(), ["row 0"])
         XCTAssertEqual(try press("pagedown"), [])
+        settle(screen)
         XCTAssertEqual(first(), ["row 1"])
     }
 
@@ -215,6 +229,7 @@ final class KeyTests: XCTestCase {
         screen.move(CGPoint(x: 100, y: 10), held: false)
         for (key, offset) in [("pagedown", 56), ("pagedown", 112), ("pageup", 56), ("space", 112), ("home", 0), ("end", 920)] as [(String, CGFloat)] {
             _ = try press(key)
+            settle(screen)
             XCTAssertEqual(shown.scrollOffset.y, offset, key)
         }
         XCTAssertEqual(other.scrollOffset.y, 0)
@@ -226,7 +241,65 @@ final class KeyTests: XCTestCase {
         """)
         let list = try XCTUnwrap(element("list", in: screen)), start = list.scrollOffset.y
         _ = try press("pagedown")
+        settle(screen)
         XCTAssertEqual(list.scrollOffset.y - start, 46)
+    }
+
+    private func longList() throws -> (Screen, Element) {
+        let screen = try open("""
+        VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 50).onTap { emit("row", row) } } } }.id("list").frame(width: 200, height: 100) }
+        """)
+        frame(screen, after: 1)
+        return (screen, try XCTUnwrap(element("list", in: screen)))
+    }
+
+    func testPageKeysGlideAndASecondOneGoesOnFromTheGoal() throws {
+        let (screen, list) = try longList(), page = list.pageDistance
+        for (key, start, end) in [("pagedown", 0, page), ("space", page, page * 2), ("pageup", page * 2, page), ("end", page, list.maxScrollOffset), ("home", list.maxScrollOffset, 0)] {
+            _ = try press(key)
+            frame(screen, after: 1)
+            XCTAssertNotEqual(list.scrollOffset.y, end, key)
+            frame(screen, after: 0.08)
+            XCTAssertGreaterThan(list.scrollOffset.y, min(start, end) - 1, key)
+            XCTAssertLessThan(list.scrollOffset.y, max(start, end) + 1, key)
+            XCTAssertNotEqual(list.scrollOffset.y, end, key)
+            settle(screen)
+            XCTAssertEqual(list.scrollOffset.y, end, accuracy: 0.01, key)
+        }
+        _ = try press("pagedown")
+        frame(screen, after: 0.01)
+        frame(screen, after: 0.08)
+        _ = try press("pagedown")
+        _ = try press("pagedown")
+        settle(screen)
+        XCTAssertEqual(list.scrollOffset.y, page * 3, accuracy: 0.01)
+    }
+
+    func testAHeldPageKeyAndReducedMotionJump() throws {
+        let (screen, list) = try longList(), page = list.pageDistance
+        _ = try press("pagedown", modifiers: 32)
+        XCTAssertEqual(list.scrollOffset.y, page)
+        _ = try press("down")
+        XCTAssertEqual(list.scrollOffset.y, page + 40)
+        let override = LoomStandardLibrary.reduceMotionOverride
+        LoomStandardLibrary.reduceMotionOverride = true
+        defer { LoomStandardLibrary.reduceMotionOverride = override }
+        _ = try press("pagedown")
+        frame(screen, after: 1)
+        XCTAssertEqual(list.scrollOffset.y, page * 2 + 40)
+    }
+
+    func testAPressStopsAGlidingList() throws {
+        let (screen, list) = try longList()
+        _ = try press("pagedown")
+        frame(screen, after: 1)
+        frame(screen, after: 0.05)
+        let caught = list.scrollOffset.y
+        XCTAssertLessThan(caught, list.pageDistance - 1)
+        screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        settle(screen)
+        XCTAssertEqual(list.scrollOffset.y, caught, accuracy: 0.01)
     }
 
     func testEscapeReachesTheDocumentBeforeTheHost() throws {

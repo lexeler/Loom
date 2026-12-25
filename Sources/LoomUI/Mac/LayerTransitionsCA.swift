@@ -512,18 +512,6 @@ extension LoomBlur {
 }
 
 extension Renderer {
-    func appearOffset(_ e: Element, _ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
-        guard let offset = side.offset, offset != .zero else { return }
-        let spring = side.curve == .spring
-        let move: CAAnimation
-        if !spring, side.duration == nil, let curve = e.style.animationCurve {
-            move = curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true)
-        } else {
-            move = LoomSlide.position(from: offset, to: .zero, spring: spring, duration: duration, timing: timing)
-        }
-        l.add(move, forKey: "appearOffset")
-    }
-
     func appearBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
         guard let radius = side.blurRadius, radius > 0 else { return }
         let model = l.hasFilters ? LoomBlur.radius(l) : 0

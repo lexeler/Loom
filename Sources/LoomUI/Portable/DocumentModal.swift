@@ -554,7 +554,7 @@ public final class LoomDocumentModal: NSObject {
         presentation.reveal(standalone: revealStandaloneContent, passive: rootView.isPassivePreview, focusController: { controller in
             stage.focus(controller ? content.modalFirstResponder() : nil)
         }, didAppear: content.modalDidAppear, background: revealBackground,
-            morphs: LoomDocumentModalCandidatePolicy.shouldMorph(hasSource: morphSourceView != nil, hasSnapshot: morphStaticSource != nil, hasRegion: sourceRegion != nil),
+            morphs: morph != nil,
             frame: presentedContainer.frame) { body in
             background.play("present", [body, layerMotion.map(Value.double) ?? .null], moving: [.chrome, .box]) { [weak self] in
                 guard let self, LoomDocumentModalCandidatePolicy.shouldDeliverDidAppear(isClosing: self.isClosing) else { return }

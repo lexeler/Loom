@@ -51,7 +51,7 @@ extension LoomSwipeTrack {
     }
 }
 
-struct LoomSwipeOption: Equatable {
+struct LoomSwipeOption: Equatable, LoomSwipeOptionItem {
     var id: String
     var title: String
     var icon: String
@@ -76,7 +76,7 @@ struct LoomSwipeOption: Equatable {
         animationGroup = fields.animationGroup
     }
 
-    var animationKey: String { animationGroup ?? id }
+    var group: String { animationGroup ?? id }
 }
 
 extension LoomSwipeOptionLists {
@@ -154,32 +154,22 @@ final class LoomSwipeButton {
     }
 }
 
-final class LoomSwipeSession {
+final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "sublayerTransform": NSNull(), "transform": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
     static let frameRate = LoomSwipeScene.frameRate
     static let continuationLead = 0.04
 
-    weak var element: Element?
     weak var row: CALayer?
-    var run: LoomSwipeRun
-    var optionLists: LoomSwipeOptionLists
-    private(set) var options: [LoomSwipeOption]
     private(set) var buttons: [LoomSwipeButton]
-    private(set) var layout: LoomSwipeLayout
     private let pills: Bool
     let container = CALayer()
     let containerFollowsRow: Bool
     let surfaceFollowsRow: Bool
     var surface: CALayer?
     var surfaceInset: CGFloat = 0
-    let rowSize: CGSize
     let size: CGSize
     let scale: CGFloat
     var generation = 0
-    var tracking = false
-    var pressed: Int?
-    var delivering = false
-    var completion: (() -> Void)?
     var appliedOrigin: CGPoint = .zero
     weak var probeLayer: CALayer?
     var probeKey = ""
@@ -200,18 +190,19 @@ final class LoomSwipeSession {
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
     init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
-        self.element = element
         self.row = row
-        containerFollowsRow = !row.masksToBounds
-        surfaceFollowsRow = containerFollowsRow && !(row is FlatLayer) && row.contents == nil
-        run = LoomSwipeRun(direction: direction, time: CACurrentMediaTime())
-        self.optionLists = optionLists
-        self.options = options
+        let follows = !row.masksToBounds
+        containerFollowsRow = follows
+        surfaceFollowsRow = follows && !(row is FlatLayer) && row.contents == nil
         self.pills = pills
-        self.scale = max(1, scale)
-        rowSize = row.bounds.size
-        size = CGSize(width: max(0, rowSize.width - max(0, trailingInset)), height: rowSize.height)
-        (buttons, layout) = Self.makeButtons(options, direction: direction, size: size, scale: self.scale, pills: pills, images: images, animatedIcon: animatedIcon)
+        let rasterScale = max(1, scale)
+        self.scale = rasterScale
+        let bounds = row.bounds.size
+        let size = CGSize(width: max(0, bounds.width - max(0, trailingInset)), height: bounds.height)
+        self.size = size
+        let made = LoomSwipeSession.makeButtons(options, direction: direction, size: size, scale: rasterScale, pills: pills, images: images, animatedIcon: animatedIcon)
+        buttons = made.0
+        super.init(element: element, rowSize: bounds, options: options, layout: made.1, lists: optionLists, direction: direction, time: CACurrentMediaTime())
         container.anchorPoint = .zero
         container.masksToBounds = true
         container.edgeAntialiasingMask = []
@@ -229,7 +220,8 @@ final class LoomSwipeSession {
             surfaceInset = inset
             self.surface = l
         }
-        installButtons(animated: false)
+        for index in layout.drawingOrder { container.addSublayer(buttons[index].slot) }
+        configure(animated: false)
     }
 
     private static func makeButtons(_ options: [LoomSwipeOption], direction: CGFloat, size: CGSize, scale: CGFloat, pills: Bool, images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeLayout) {
@@ -245,45 +237,19 @@ final class LoomSwipeSession {
         return (buttons, LoomSwipeLayout(metrics: metrics, buttons: placed, direction: direction, size: size, scale: scale))
     }
 
-    var direction: CGFloat { run.direction }
-    var motion: LoomSwipeMotion { run.motion }
-    var time: CFTimeInterval { run.time }
-    var rest: LoomSwipeRun.Rest? { run.rest }
-    var closingAfterOptionsUpdate: Bool { run.awaitsUpdate }
-
-    private func installButtons(animated: Bool) {
-        for index in layout.drawingOrder { container.addSublayer(buttons[index].slot) }
-        run.configure(layout.parameters(isDestructive: primary?.destructive ?? false), animated: animated)
-    }
-
-    func matchesOptionStructure(_ updated: [LoomSwipeOption]) -> Bool {
-        options.map(\.animationKey) == updated.map(\.animationKey) && options.map(\.destructive) == updated.map(\.destructive)
-    }
-
-    func replaceOptions(_ updated: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, animated shouldAnimate: Bool) {
+    func replaceOptions(images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, animated shouldAnimate: Bool) {
         dropAnimations()
         for button in buttons {
             button.setIconPlaying(false)
             button.slot.removeFromSuperlayer()
         }
-        pressed = nil
         targets.removeAll()
         applied.removeAll()
         animated.removeAll()
-        options = updated
-        (buttons, layout) = Self.makeButtons(updated, direction: direction, size: size, scale: scale, pills: pills, images: images, animatedIcon: animatedIcon)
-        installButtons(animated: shouldAnimate)
+        (buttons, layout) = Self.makeButtons(options, direction: direction, size: size, scale: scale, pills: pills, images: images, animatedIcon: animatedIcon)
+        for index in layout.drawingOrder { container.addSublayer(buttons[index].slot) }
+        configure(animated: shouldAnimate)
         applyCurrent()
-    }
-
-    var primary: LoomSwipeOption? { direction > 0 ? options.first : options.last }
-
-    func catchUp(to now: CFTimeInterval) { run.catchUp(to: now) }
-
-    func close(at now: CFTimeInterval, animated: Bool) {
-        tracking = false
-        completion = nil
-        run.close(at: now, animated: animated)
     }
 
     var offset: CGFloat { layout.header(motion).offset }
@@ -639,8 +605,7 @@ final class LoomSwipeSession {
 extension LoomView {
     func revealElement(at p: CGPoint) -> Element? {
         hit(runtime.root, p, { element in
-            guard !element.style.disabled, element.style.onReveal != nil, case let .record(options) = element.style.reveal,
-                  LoomSwipeOptionLists.isOffered(options), revealEdgeClaims(element, options, at: p) else { return false }
+            guard let options = element.swipeFields, LoomSwipeOptionLists.isOffered(options), revealEdgeClaims(element, options, at: p) else { return false }
             return !LoomSwipeOptionLists.drags(options) || !overflowingStrip(at: p)
         })?.0
     }
@@ -724,29 +689,26 @@ extension LoomView {
             revealSession = closingReveals.remove(at: i)
         }
         if let s = revealSession {
-            guard !s.delivering else { return false }
-            switch s.run.resume(toward: direction, at: now) {
+            switch s.resume(toward: direction, at: now) {
             case .refused: return false
             case .ended: finishReveal(s)
             case .continues: break
             }
         }
         if revealSession == nil {
-            guard let row = e.renderObject as? CALayer, row.superlayer != nil else { return false }
-            guard case let .record(rec) = e.style.reveal else { return false }
+            guard let row = e.renderObject as? CALayer, row.superlayer != nil, let rec = e.swipeFields else { return false }
             let lists = LoomSwipeOptionLists(rec)
-            let r = lists.options(direction: direction, rightToLeft: e.rightToLeft, theme: theme)
-            guard !r.isEmpty else { return false }
             let theme = self.theme
+            let options = lists.options(direction: direction, rightToLeft: e.rightToLeft, theme: theme)
+            guard !options.isEmpty else { return false }
             let surface = rec["surface"].flatMap { ColorRef($0) }.flatMap { theme.colorOrNil($0) }.map { ($0, CGFloat(rec["surfaceRadius"]?.asFiniteDouble ?? 14), CGFloat(rec["surfaceInset"]?.asFiniteDouble ?? 3)) }
-            let session = LoomSwipeSession(element: e, row: row, direction: direction, optionLists: lists, options: r, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, pills: rec["style"]?.asString == "pills", surface: surface, scale: window?.loomRasterScale ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asFiniteDouble ?? 0))
+            let session = LoomSwipeSession(element: e, row: row, direction: direction, optionLists: lists, options: options, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, pills: rec["style"]?.asString == "pills", surface: surface, scale: window?.loomRasterScale ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asFiniteDouble ?? 0))
             _ = session.syncNativeViews(revealNativeViews(in: e))
             revealSession = session
         }
         guard let s = revealSession else { return false }
         s.completion = nil
-        s.tracking = true
-        s.run.begin()
+        s.begin()
         updateReveal(translation: 0)
         return true
     }
@@ -779,7 +741,6 @@ extension LoomView {
     func closeOther(_ s: LoomSwipeSession, _ now: CFTimeInterval) {
         closingReveals.append(s)
         guard s.motion.state != .filling else { return }
-        s.pressed = nil
         s.close(at: now, animated: !LoomMotionPreferences.reduceMotion)
         settleReveal(s, now)
     }
@@ -853,22 +814,19 @@ extension LoomView {
     }
 
     @discardableResult private func deliverReveal(_ s: LoomSwipeSession, _ option: LoomSwipeOption) -> Bool {
-        guard !s.delivering, !s.closingAfterOptionsUpdate, s.motion.state != .filling, let e = s.element, !isBusy(e) else { return false }
-        s.delivering = true
-        if option.fill {
-            fillReveal()
-        } else if option.closeOnUpdate {
-            s.run.awaitUpdate()
+        guard let e = s.element, let delivery = s.deliver(option, busy: isBusy(e)) else { return false }
+        defer { s.finishDelivery() }
+        switch delivery {
+        case .fill: fillReveal()
+        case .update:
             settleReveal(s, CACurrentMediaTime())
             DispatchQueue.main.asyncAfter(deadline: .now() + LoomSwipeRun.updateTimeout) { [weak self, weak s] in
-                guard let self, let s, self.revealSession === s, s.closingAfterOptionsUpdate else { return }
+                guard let self, let s, s.closeAfterUpdate(active: self.revealSession === s) else { return }
                 self.closeReveal()
             }
-        } else {
-            closeReveal(animated: true)
+        case .close: closeReveal(animated: true)
         }
         if let a = e.style.onReveal { runtime.perform(action: a, on: e, arguments: [.string(option.id)]) }
-        s.delivering = false
         return true
     }
 
@@ -936,22 +894,17 @@ extension LoomView {
             finishReveal(s)
             return
         }
-        guard !e.style.disabled, e.style.onReveal != nil, case let .record(record) = e.style.reveal else { finishReveal(s); return }
+        guard let record = e.swipeFields else { finishReveal(s); return }
         let lists = LoomSwipeOptionLists(record)
-        if s.optionLists != lists {
-            let updated = lists.options(direction: s.direction, rightToLeft: e.rightToLeft, theme: theme)
-            guard s.matchesOptionStructure(updated) else { finishReveal(s); return }
-            s.optionLists = lists
-            if updated != s.options {
-                let now = CACurrentMediaTime()
-                s.catchUp(to: now)
-                s.replaceOptions(updated, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, animated: !LoomMotionPreferences.reduceMotion)
-                if s.closingAfterOptionsUpdate { closeReveal() } else { settleReveal(s, now) }
+        if s.lists != lists {
+            switch s.update(lists: lists, at: CACurrentMediaTime(), rightToLeft: e.rightToLeft, active: revealSession === s, convert: { LoomSwipeOption($0, theme: theme) }) {
+            case .ended: finishReveal(s); return
+            case .close: closeReveal(); return
+            case let .replace(close):
+                s.replaceOptions(images: { theme.images?($0) }, animatedIcon: makeRevealIcon, animated: !LoomMotionPreferences.reduceMotion)
+                if close { closeReveal() } else { settleReveal(s, s.time) }
                 return
-            }
-            if s.closingAfterOptionsUpdate {
-                closeReveal()
-                return
+            case .keep: break
             }
         }
         let offsetChanged = s.applied.first.flatMap { $0 }.map { $0.a != row.transform.m41 } ?? false

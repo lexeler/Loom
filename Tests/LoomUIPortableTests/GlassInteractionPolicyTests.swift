@@ -24,13 +24,11 @@ final class GlassInteractionPolicyTests: XCTestCase {
     }
 
     func testPressRoutingAndRelease() {
-        let size = CGSize(width: 40, height: 40)
-        func action(external: Bool = false, layer: Bool = true, tracking: Bool = true, metal: Bool = true) -> LoomGlassTouchAction {
-            LoomGlassTouchPolicy.decide(start: .zero, point: .zero, tracking: tracking, animated: true, hasExternal: external,
+        func action(layer: Bool = true, tracking: Bool = true, metal: Bool = true) -> LoomGlassTouchAction {
+            LoomGlassTouchPolicy.decide(start: .zero, point: .zero, tracking: tracking, animated: true,
                                         hasLayer: layer, metalUsable: metal, hasMetalGlass: true, isInteractive: true,
-                                        elementSize: size, layerSize: CGSize(width: 80, height: 80))
+                                        layerSize: CGSize(width: 80, height: 80))
         }
-        XCTAssertEqual(action(external: true), .external(.init(scaleX: 1.1, scaleY: 1.1, tx: 0, ty: 0), .liftOn))
         XCTAssertEqual(action(layer: false, tracking: false), .missingLayer(release: true))
         XCTAssertEqual(action(), .metal)
         XCTAssertEqual(action(metal: false), .apply(.init(scaleX: 1.05, scaleY: 1.05, tx: 0, ty: 0), .liftOn))

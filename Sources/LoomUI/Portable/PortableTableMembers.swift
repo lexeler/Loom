@@ -30,7 +30,7 @@ public extension LoomView {
     }
 
     func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void, retire: @escaping (LoomLazyRowLifetime) -> Void) -> Bool {
-        trust == .app && runtime.bindLazyRowResources(to: list, prepare: prepare, retire: retire)
+        !retiringRuntime && trust == .app && runtime.bindLazyRowResources(to: list, prepare: prepare, retire: retire)
     }
 
     func autoscroll(_ element: Element, with event: LoomInputEvent) {
@@ -40,10 +40,14 @@ public extension LoomView {
     }
 
     func configureTable(from document: Document, margin: CGFloat? = nil, keep: CGFloat? = nil) {
-        guard case .record? = document.meta["table"] else { return }
+        guard case let .record(options)? = document.meta["table"] else { return }
         if let duration = document.meta["structuralAnimation"]?.asFiniteDouble { structuralAnimation = duration }
         if let background = document.meta["background"]?.asString { backgroundToken = background }
         if let focus = document.meta["acceptsFocus"] { acceptsFocus = focus.isTruthy }
+        if let value = options["suppressRowMotion"] { suppressesRowMotion = value.isTruthy }
+        if let value = margin ?? (options["margin"]?.asFiniteDouble.map { CGFloat($0) }) { lazyMargin = value }
+        if let pad = options["padViewport"] { lazyViewportPadding = pad.isTruthy ? lazyMargin : 0 }
+        if let value = keep ?? (options["keep"]?.asFiniteDouble.map { CGFloat($0) }) { lazyKeep = value }
     }
 }
 #endif

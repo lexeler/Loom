@@ -219,6 +219,31 @@ final class DocumentModalTests: XCTestCase {
         requests = []
     }
 
+    func testAControlOfTwoModalsIsThereAgainAfterTheLastOne() throws {
+        let window = window(), control = NSView(frame: NSRect(x: 20, y: 30, width: 80, height: 40))
+        control.wantsLayer = true
+        control.layer?.opacity = 0.7
+        window.contentView?.addSubview(control)
+        var landings: [() -> Void] = []
+        var host = LoomDocumentModal.Host()
+        host.reduceMotion = { false }
+        host.controlImage = { _, _ in nil }
+        host.morph = {
+            landings.append($0.completion)
+            return Morph()
+        }
+        LoomDocumentModal.host = host
+        let modals = try (0 ..< 2).map { _ in LoomDocumentModal(content: try content(), window: window, morphSource: { [weak control] in control }) }
+        modals.forEach { $0.show() }
+        for (modal, opacity) in zip(modals, [Float(0), 0.7]) {
+            XCTAssertEqual(control.layer?.opacity, 0)
+            modal.dismiss()
+            landings.last?()
+            XCTAssertEqual(control.layer?.opacity, opacity)
+        }
+        landings = []
+    }
+
     private func flyingModal(in window: NSWindow) throws -> LoomDocumentModal {
         let document = try LoomCompiler.compile("""
         state requested = [200, 120]

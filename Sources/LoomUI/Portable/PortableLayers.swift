@@ -162,6 +162,7 @@ open class SimpleLayer: LoomHostLayer {
         shown.affineTransform = .identity
         shown.opacity = Float(shownOpacity)
         shown.frame = shownFrame
+        shown.bounds.origin = playedBounds?.origin ?? bounds.origin
         shown.cornerRadius = shownCornerRadius
         shown.backgroundColor = shownBackground
         return shown
@@ -235,6 +236,7 @@ open class SimpleLayer: LoomHostLayer {
     var isConcealed: Bool { !concealed.isEmpty && concealed.values.contains { $0 > LoomHostMotion.now() } }
 
     var slid: CGPoint? { nil }
+    var restingFrame: CGRect { frame }
     var faded: Double? { nil }
     func stopOwnMotion(forKey key: String) {}
     var playedOpacity: Double? { played("opacity", over: CGFloat(opacity), keyframed: keyframes?.pose.opacity, in: 0 ... 1).map { Double($0) } }
@@ -275,13 +277,34 @@ open class SimpleLayer: LoomHostLayer {
         return CGRect(x: own.minX, y: parent.playedFrame.height - own.maxY, width: own.width, height: own.height)
     }
 
-    var runFrame: CGRect { mirrored(playedFrame) }
+    var runFrame: CGRect {
+        let own = mirrored(playedFrame)
+        guard let scrolled = (superlayer ?? masked)?.playedScroll else { return own }
+        return own.offsetBy(dx: scrolled.x, dy: scrolled.y)
+    }
+
+    private var playedBounds: CGRect? {
+        guard case let .rect(played)? = runs?.pose.plain("bounds", over: .rect(CGRect(origin: bounds.origin, size: restingFrame.size))) else { return nil }
+        return CGRect(origin: played.origin, size: CGSize(width: max(0, played.size.width), height: max(0, played.size.height)))
+    }
+
+    var playedScroll: CGPoint? {
+        guard let played = playedBounds, played.origin != bounds.origin else { return nil }
+        return CGPoint(x: bounds.minX - played.minX, y: (bounds.minY - played.minY) * (hasFlippedSublayers ? -1 : 1))
+    }
+
+    public var shownContent: CGRect? { playedBounds.map { _ in CGRect(origin: playedScroll ?? .zero, size: bounds.size) } }
+
+    private var restingPosition: CGPoint {
+        let size = restingFrame.size
+        return CGPoint(x: position.x + anchorPoint.x * (size.width - bounds.width), y: position.y + anchorPoint.y * (size.height - bounds.height))
+    }
 
     private var playedFrame: CGRect {
-        guard let pose = runs?.pose else { return frame }
-        var (at, size) = (position, bounds.size)
-        if case let .point(played)? = pose.plain("position", over: .point(position)) { at = played }
-        if case let .rect(played)? = pose.plain("bounds", over: .rect(bounds)) { size = CGSize(width: max(0, played.size.width), height: max(0, played.size.height)) }
+        guard let pose = runs?.pose else { return restingFrame }
+        var at = restingPosition
+        let size = playedBounds?.size ?? restingFrame.size
+        if case let .point(played)? = pose.plain("position", over: .point(at)) { at = played }
         return CGRect(x: at.x - anchorPoint.x * size.width, y: at.y - anchorPoint.y * size.height, width: size.width, height: size.height)
     }
     private var transformScale: CGSize { CGSize(width: hypot(placedTransform.a, placedTransform.b), height: hypot(placedTransform.c, placedTransform.d)) }
@@ -334,8 +357,8 @@ open class SimpleLayer: LoomHostLayer {
 
     func modelValue(of property: String) -> LoomRunValue? {
         switch property {
-        case "position": return .plain(.point(CGPoint(x: position.x + (slid?.x ?? 0), y: position.y + (slid?.y ?? 0))))
-        case "bounds": return .plain(.rect(bounds))
+        case "position": return .plain(.point(CGPoint(x: restingPosition.x + (slid?.x ?? 0), y: restingPosition.y + (slid?.y ?? 0))))
+        case "bounds": return .plain(.rect(CGRect(origin: bounds.origin, size: restingFrame.size)))
         case "transform": return .plain(.transform(LoomTransform3D(affine: affineTransform)))
         case "backgroundColor": return .plain(.color(backgroundColor ?? .clear))
         case "borderColor": return .plain(.color(borderColor ?? .clear))
@@ -443,7 +466,7 @@ open class SimpleLayer: LoomHostLayer {
         return turnedOver(CGPoint(x: point.x - start.x, y: point.y - start.y))
     }
 
-    private func resizeSublayers(from previous: CGSize) {
+    func resizeSublayers(from previous: CGSize) {
         let change = CGSize(width: bounds.width - previous.width, height: bounds.height - previous.height)
         for layer in sublayers ?? [] where !layer.autoresizingMask.isEmpty { layer.resize(by: change) }
     }
@@ -461,6 +484,18 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     private static let longestChain = 64
+
+    var ownWindow: LoomViewWindow? { shownIn?.window }
+
+    var movesIn: LoomHostWindow? {
+        var next: SimpleLayer? = self
+        for _ in 0 ..< Self.longestChain {
+            guard let layer = next else { break }
+            if let window = layer.ownWindow { return window }
+            next = layer.superlayer ?? layer.masked
+        }
+        return nil
+    }
 
     var isAttached: Bool {
         var next: SimpleLayer? = self
@@ -487,7 +522,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     func redraw() {
-        if isInHierarchy { LoomHostMotion.requestFrame() } else { masked?.redraw() }
+        if isInHierarchy { LoomHostMotion.requestFrame(in: movesIn) } else { masked?.redraw() }
     }
 
     private func playRuns(depth: Int = 0) {

@@ -58,7 +58,7 @@ extension Painter {
         if rowsShown < rows.count { rows = rows.filter { $0.value.turn == turn - 1 } }
         rowsShown = 0
         lively.removeAll(keepingCapacity: true)
-        for var element in [hoverColored, hoverContent, selection?.element] + layers.values.map(\.element) {
+        for var element in [hoverColored, hoverContent, selection?.element] + layers.values.map(\.element) + overMedia.values.map(Optional.some) {
             while let e = element {
                 lively.insert(ObjectIdentifier(e))
                 element = e.parent

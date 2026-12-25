@@ -14,10 +14,13 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         var cornerRadius: Double?
     }
 
+    weak var layer: SimpleLayer?
+    var movesIn: LoomHostWindow? { layer?.movesIn }
     private(set) var pose = Pose()
     private(set) var moves: Bool
     private let sample: () -> (pose: Pose, ended: Bool)
     private let mask: LoomLayerKeyframeMask?
+    let transitionEnd: Double?
     private let holdsLastFrame: Bool
     private let completesWhenCut: Bool
     private var completion: ((Bool) -> Void)?
@@ -35,6 +38,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
             return (Self.pose(tracks, at: progress ?? end), progress == nil)
         }
         self.mask = mask
+        transitionEnd = frames.repeatCount == 0 && !frames.autoreverse ? LoomHostMotion.now() + clock.duration - clock.elapsed(at: LoomHostMotion.now()) : nil
         moves = tracks.keys.contains { $0 != "opacity" }
         holdsLastFrame = options.holdsLastFrame
         completesWhenCut = options.completesWhenCut
@@ -48,7 +52,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
             let elapsed = LoomHostMotion.now() - start
             return (look(min(duration, max(0, elapsed))), elapsed >= duration)
         }
-        (moves, holdsLastFrame, completesWhenCut, mask) = (true, holds, true, nil)
+        (moves, holdsLastFrame, completesWhenCut, mask, transitionEnd) = (true, holds, true, nil, start + duration)
         (self.completion, self.changed, self.ended) = (completion, changed, ended)
         pose = sample().pose
     }
@@ -67,6 +71,8 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         done?(true)
         return false
     }
+
+    var isUnattended: Bool { transitionEnd != nil && !holdsLastFrame && completion == nil }
 
     func cut() {
         LoomHostMotion.stop(self)
@@ -101,6 +107,7 @@ extension SimpleLayer: LoomKeyframeTarget {
             self?.keyframes = nil
             self?.setNeedsDisplay()
         })
+        player.layer = self
         keyframes?.cut()
         keyframes = player
         LoomHostMotion.play(player)

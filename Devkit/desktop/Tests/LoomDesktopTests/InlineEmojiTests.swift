@@ -178,11 +178,11 @@ final class InlineEmojiTests: XCTestCase {
     }
 
     func testAPlayingEmojiTakesTheInkThatTheHostNames() throws {
-        let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1), view = try show(host, text: try hostText("play", tint: red)), place = try emojiCenter(view)
+        let red = LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1), view = try show(host, text: try hostText("play", tint: red)), place = try emojiCenter(view)
         XCTAssertEqual(color(try screenshot(), place), Self.blue)
         XCTAssertEqual(source.media.map(\.tint), [red])
         _ = try show(host.replacingOccurrences(of: #".id("host")"#, with: ##".color("#00ff00").id("host")"##), text: try hostText("play"))
-        XCTAssertEqual(source.media.last?.tint, LoomColor(red: 0, green: 1, blue: 0, alpha: 1))
+        XCTAssertEqual(source.media.last?.tint, LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1))
     }
 
     func testAPlayingEmojiTakesTheTintOfTheButtonBelowThePointer() throws {
@@ -190,7 +190,7 @@ final class InlineEmojiTests: XCTestCase {
         let screen = try XCTUnwrap(view.surface as? Screen)
         screen.painter.hoverContent = try XCTUnwrap(view.element(id: "button"))
         draw()
-        XCTAssertEqual(source.media.map(\.tint), [LoomColor(red: 0, green: 1, blue: 0, alpha: 1), LoomColor(red: 1, green: 0, blue: 0, alpha: 1)])
+        XCTAssertEqual(source.media.map(\.tint), [LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1), LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)])
     }
 
     func testAPictureThatArrivesLateIsShown() throws {

@@ -784,6 +784,21 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual(SimpleLayer(layer: filling).autoresizingMask, filling.autoresizingMask)
     }
 
+    func testLayersInTheLayerOfAViewFollowTheSizeOfTheView() throws {
+        let view = LoomHostView(frame: CGRect(x: 5, y: 5, width: 100, height: 100)), own = try XCTUnwrap(view.layer)
+        let filling = SimpleLayer(frame: view.bounds), cornered = SimpleLayer(frame: CGRect(x: 90, y: 90, width: 10, height: 10)), still = SimpleLayer(frame: CGRect(x: 1, y: 2, width: 3, height: 4))
+        filling.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        cornered.autoresizingMask = [.layerMinXMargin, .layerMinYMargin]
+        [filling, cornered, still].forEach(own.addSublayer)
+        let changes: [(CGSize) -> Void] = [{ view.frame = CGRect(origin: .zero, size: $0) }, view.setFrameSize, { own.bounds.size = $0 }]
+        for (change, size) in zip(changes, [CGSize(width: 150, height: 60), CGSize(width: 40, height: 30), CGSize(width: 200, height: 90)]) {
+            change(size)
+            XCTAssertEqual(filling.frame, view.bounds)
+            XCTAssertEqual(cornered.frame, CGRect(x: size.width - 10, y: size.height - 10, width: 10, height: 10))
+            XCTAssertEqual(still.frame, CGRect(x: 1, y: 2, width: 3, height: 4))
+        }
+    }
+
     func testASublayerGoesUnderOrOverItsSibling() {
         let layer = SimpleLayer(), first = SimpleLayer(), second = SimpleLayer(), third = SimpleLayer()
         layer.addSublayer(first)

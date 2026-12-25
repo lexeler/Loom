@@ -6,11 +6,11 @@ protocol LoomPaintedHitHost: LoomHitPoseHost {
 }
 
 extension LoomPaintedHitHost {
-    static func foregroundHit(_ e: Element, _ p: CGPoint) -> Bool {
+    static func foregroundHit(_ e: Element, _ p: CGPoint, isRaised: (Element) -> Bool = { $0.style.aboveNatives }) -> Bool {
         let s = e.style
         if s.hidden || s.hitThrough { return false }
-        if s.aboveNatives { return paintedHit(e, p) }
-        if e.kind.isTransparent { return e.children.contains { foregroundHit($0, p) } }
+        if isRaised(e) { return paintedHit(e, p) }
+        if e.kind.isTransparent { return e.children.contains { foregroundHit($0, p, isRaised: isRaised) } }
         var p = p
         if isPosed(e), let pose = localPose(e), isTranslation(pose) {
             p.x -= pose.m41
@@ -19,7 +19,7 @@ extension LoomPaintedHitHost {
         let f = e.frame
         if s.clip && !f.contains(p) { return false }
         let inner = CGPoint(x: p.x - f.minX - (e.kind.isScroll ? -e.scrollOffset.x : 0), y: p.y - f.minY - (e.kind.isScroll ? -e.scrollOffset.y : 0))
-        return e.children.contains { foregroundHit($0, inner) }
+        return e.children.contains { foregroundHit($0, inner, isRaised: isRaised) }
     }
 
     static func paintedHit(_ e: Element, _ p: CGPoint) -> Bool {

@@ -113,7 +113,7 @@ open class ScrollView: LoomHostView {
             contentView.document = newValue
             resizing.map(NotificationCenter.default.removeObserver)
             resizing = newValue.map { view in
-                NotificationCenter.default.addObserver(forName: Self.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in self.map { $0.offset = $0.offset } }
+                NotificationCenter.default.observe(Self.frameDidChangeNotification, of: view) { [weak self] in self.map { $0.offset = $0.offset } }
             }
             offset = .zero
         }

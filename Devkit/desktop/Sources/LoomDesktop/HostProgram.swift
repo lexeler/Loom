@@ -13,6 +13,7 @@ extension Desktop {
 
     #if os(macOS)
     private static let requests = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+        PresentedWindows.shared.settle()
         if loom_host_asks() { loom_host_signal() }
     }
     #endif
@@ -76,6 +77,8 @@ public final class LoomHostProgram {
         let stage = try DesktopStage(window, title: title)
         stage.show()
         if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
+        PresentedWindows.shared.start(with: stage)
+        defer { PresentedWindows.shared.end() }
         return try Desktop.run(stage.screen, options)
     }
 }

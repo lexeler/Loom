@@ -20,11 +20,12 @@ final class HostWindow: LoomRenderWindow {
     var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
-    var stage: DesktopStage?
+    var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     var size = CGSize.zero
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
+    var wasClosed: (() -> Void)?
 
     #if LOOM_PORTABLE
     private(set) lazy var frames = LoomWindowFrames(now: { LoomHostMotion.now() }) { [weak self] wait in
@@ -40,7 +41,8 @@ final class HostWindow: LoomRenderWindow {
 
     var isFullScreen: Bool? { place.map { $0.state == .fullScreen } }
     func retitle(_ title: String) { Desktop.retitle(title) }
-    func dragFiles(_ paths: [String], from screen: Screen) -> Bool { Desktop.dragFiles(paths, from: screen) }
+    func shield(_ isShielded: Bool) { Desktop.shield(isShielded) }
+    func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { Desktop.dragFiles(paths, from: screen, picture: picture) }
 
     var flights: Flights? { screen?.flights }
     var shown: [Screen] { ([screen, leaving?.window] + (leaving?.documents ?? []) + layers.flatMap { [$0.screen] + $0.documents }).compactMap { $0 } }
@@ -53,6 +55,11 @@ final class HostWindow: LoomRenderWindow {
             Desktop.window = current
         }
         return try work()
+    }
+
+    func open(_ title: String, size: CGSize, at place: WindowPlace?, minimumSize: CGSize?) {
+        start(at: place, minimumSize: minimumSize)
+        loom_host_open_window(id, title, Float(size.width), Float(size.height))
     }
 
     func close() {
@@ -108,23 +115,28 @@ extension Desktop {
 
     @discardableResult
     static func openWindow(_ document: Screen, at place: WindowPlace? = nil, minimumSize: CGSize? = nil) throws -> HostWindow {
+        let made = try makeWindow { $0.screen = try start(with: document) }
+        made.open(document.title, size: made.screen?.initialSize ?? document.initialSize, at: place, minimumSize: minimumSize)
+        return made
+    }
+
+    static func makeWindow(_ fill: (HostWindow) throws -> Void) rethrows -> HostWindow {
         lastWindow += 1
         let made = HostWindow(id: lastWindow)
-        try made.perform { made.screen = try start(with: document) }
+        try made.perform { try fill(made) }
         windows[made.id] = made
-        let size = made.screen?.initialSize ?? document.initialSize
-        made.start(at: place, minimumSize: minimumSize)
-        loom_host_open_window(made.id, document.title, Float(size.width), Float(size.height))
         return made
     }
 
     static func followWindows() {
         loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
+        loom_host_on_corner { Desktop.window.stands(at: CGPoint(x: Double($0), y: Double($1))) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }
         }, { id in
             guard let closed = Desktop.windows[id] else { return }
             closed.ended()
+            closed.wasClosed?()
             if id != 0 { Desktop.windows[id] = nil }
             LeftTimers.stop()
         })

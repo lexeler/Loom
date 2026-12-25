@@ -144,6 +144,18 @@ final class PortableViewPictureTests: XCTestCase {
         XCTAssertEqual([try shown(page, 30, 5), try shown(page, 30, 35), try shown(page, 30, 45)], [white, black, white])
     }
 
+    func testAViewThatMovesWithItsClipIsNotCutInThePicture() throws {
+        let page = whitePage(), child = LoomHostView(frame: CGRect(x: 0, y: 0, width: 60, height: 10))
+        child.backgroundColor = .black
+        page.addSubview(child)
+        child.viewport = child.frame
+        child.glide {
+            LoomViewSlot(child).move(to: CGRect(x: 0, y: 40, width: 60, height: 10), curve: LoomCurve(kind: .timing("linear"), duration: 1, delay: 0))
+            child.viewport = child.frame
+        }
+        XCTAssertEqual([try shown(page, 30, 5), try shown(page, 30, 45)], [black, white])
+    }
+
     func testThePictureOfAViewKeepsItsTint() throws {
         let page = whitePage(), view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
         page.addSubview(view)

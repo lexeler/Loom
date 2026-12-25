@@ -608,9 +608,28 @@ final class StreamedText {
     }
 }
 
+final class LoomAfterFrameWork {
+    private let queue: DispatchQueue
+    private var held: [() -> Void] = []
+
+    init(queue: DispatchQueue) { self.queue = queue }
+
+    func add(_ work: @escaping () -> Void) {
+        held.append(work)
+        if held.count == 1 { DispatchQueue.main.async { self.start() } }
+    }
+
+    func start() {
+        var taken: [() -> Void] = []
+        swap(&taken, &held)
+        for work in taken { queue.async(execute: work) }
+    }
+}
+
 final class TextRasterizer {
     static let shared = TextRasterizer()
     let queue = DispatchQueue(label: "loom.text", qos: .userInitiated, attributes: .concurrent)
+    private lazy var afterFrame = LoomAfterFrameWork(queue: queue)
     private let tileQueue = DispatchQueue(label: "loom.text.tiles", qos: .userInitiated)
     struct Key: Hashable {
         let box: UInt64
@@ -744,13 +763,14 @@ final class TextRasterizer {
 
     private let aheadLock = NSLock()
     private var ahead: Set<Key> = []
+    private var drawing: Set<Key> = []
 
     private func takeAhead(_ key: Key) -> Bool { aheadLock.withLock { ahead.remove(key) != nil } }
 
     func drawAhead(_ texts: [(place: Place, box: TextBox)]) {
         var missing: [(plan: Plan, copy: TextBox, store: (CGImage) -> Void)] = []
         for (place, box) in texts {
-            guard let plan = place.plan(box), hit(plan.key, box: box) == nil, aheadLock.withLock({ ahead.insert(plan.key).inserted }) else { continue }
+            guard let plan = place.plan(box), !drawing.contains(plan.key), hit(plan.key, box: box) == nil, aheadLock.withLock({ ahead.insert(plan.key).inserted }) else { continue }
             missing.append((plan, box.snapshot(), { [weak box] image in
                 self.rendered += 1
                 if let box { self.store(plan.key, image, box: box) }
@@ -771,7 +791,10 @@ final class TextRasterizer {
 
     func removeOrphans() { cache.removeOrphans() }
 
-    func waitForPending() { queue.sync(flags: .barrier) {} }
+    func waitForPending() {
+        afterFrame.start()
+        queue.sync(flags: .barrier) {}
+    }
 
     func frame(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
         let key = TextRasterizer.key(box, color, size, scale, inset, align, space, mode: 3)
@@ -928,6 +951,8 @@ final class TextRasterizer {
     }
 
     private var batch: [Job] = []
+    private var liveBatch: [LiveJob] = []
+    var drawsAhead = false
     private var syncDepth = 0
     private var syncJobs: [Job] = []
     private var liveJobs: [LiveJob] = []
@@ -946,6 +971,10 @@ final class TextRasterizer {
             let pending = HostRaster(layer: layer, version: layer.version)
             queue.async(group: hostRasterGroup) { pending.image = raster.draw() }
             hostRasters.append(pending)
+            return true
+        }
+        if drawsAhead, layer.contents == nil {
+            liveBatch.append(LiveJob(layer: layer, version: layer.version, raster: raster))
             return true
         }
         var jobs: [LiveJob] = []
@@ -1078,6 +1107,7 @@ final class TextRasterizer {
             completion(drawing)
             return
         }
+        drawing.insert(plan.key)
         var jobs: [Job] = []
         swap(&jobs, &batch)
         jobs.append(job)
@@ -1085,10 +1115,13 @@ final class TextRasterizer {
     }
 
     func flushBatch() {
-        guard !batch.isEmpty else { return }
+        guard !batch.isEmpty || !liveBatch.isEmpty else { return }
         var taken: [Job] = []
         swap(&taken, &batch)
         let jobs = taken
+        var takenLive: [LiveJob] = []
+        swap(&takenLive, &liveBatch)
+        let live = takenLive
         var unique: [Key: Int] = [:]
         unique.reserveCapacity(jobs.count)
         var first: [Int] = []
@@ -1103,14 +1136,24 @@ final class TextRasterizer {
             }
         }
         let shared = first.count
-        queue.async {
-            let drawings = LoomParallel.map(shared) { jobs[first[$0]].draw() }
+        afterFrame.add {
+            let drawings = LoomParallel.map(shared + live.count) { i in
+                i < shared ? jobs[first[i]].draw() : live[i - shared].raster.draw().map(Drawing.image)
+            }
             DispatchQueue.main.async {
                 for (k, i) in first.enumerated() {
                     self.keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
                 }
+                for job in jobs { self.drawing.remove(job.plan.key) }
                 LoomFrameCommit.deliver(refreshingShaders: true) {
                     for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
+                    for (l, drawing) in zip(live, drawings[shared...]) {
+                        guard case .image(let image) = drawing else {
+                            l.layer.finishContents(nil, version: l.version)
+                            continue
+                        }
+                        l.layer.finishContents(image, version: l.version)
+                    }
                 }
             }
         }
@@ -2174,7 +2217,7 @@ final class TextLayer: LoomLayer {
             return
         }
         let g = generation
-        TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: TextRasterizer.shared.asyncEnabled && !sync && !leavesLive,
+        TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: (TextRasterizer.shared.asyncEnabled || TextRasterizer.shared.drawsAhead) && !sync && !leavesLive,
                                    streamed: streamed, banded: origin != nil) { drawing in
             guard self.generation == g else { return }
             switch drawing {

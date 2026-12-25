@@ -1,5 +1,21 @@
 import Foundation
 
+public enum LoomPinchRule {
+    public static func action(_ kind: LoomEventKind, on e: Element) -> Int32? {
+        kind == .rotate ? e.style.onRotate : e.style.onMagnify
+    }
+
+    public static func target(active: Element?, hit: () -> Element?, isBelowControl: (Element) -> Bool) -> Element? {
+        if let active { return active }
+        guard let found = hit(), !(found.style.yieldsToControls && isBelowControl(found)) else { return nil }
+        return found
+    }
+
+    public static func arguments(_ amount: Double, ended: Bool, x: Double, y: Double, cancelled: Bool) -> [Value] {
+        [.double(amount), .bool(ended), .double(x), .double(y), .bool(cancelled)]
+    }
+}
+
 package extension LoomGestureHost {
     func activePointerTarget(_ handles: (Element) -> Bool) -> Element? {
         var drag = gestures.drag

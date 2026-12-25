@@ -49,14 +49,6 @@ public extension LoomHostView {
 }
 
 @_spi(LoomDesktop) extension LoomView {
-    public func raises(_ element: Element) -> Bool {
-        switch LoomRaisedSpace(of: element, raisesInLists: aboveNativesInScrolls && liftsContentOverMedia && mediaFollowsScroll) {
-        case .root?: return true
-        case .scroll?: return aboveNativesInScrolls
-        case nil: return false
-        }
-    }
-
     public var accessibilityRow: Element? {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
         return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
@@ -132,6 +124,7 @@ public enum LoomShaders {
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
     private weak var view: LoomView?
+    var movesIn: LoomHostWindow? { view?.window }
     private let interval: Double
     private let tick: (Double) -> Void
     private var due = -Double.infinity
@@ -140,7 +133,7 @@ private final class LoomViewFrames: LoomHostMotionPlayer {
 
     func advance(to time: TimeInterval) -> Bool {
         guard let view else { return false }
-        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, time >= due - 0.001 else { return true }
+        guard view.showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), time >= due - 0.001 else { return true }
         due = time - due < interval ? due + interval : time + interval
         tick(time)
         return true

@@ -13,6 +13,16 @@ final class PortableHostMembersTests: XCTestCase {
         override func playbackChanged() { played.append(isPlayable) }
     }
 
+    private final class PressSurface: LoomViewSurface {
+        let session: LoomLayoutSession
+        var inputCaptureHint: String?
+        var presses: [Bool] = []
+
+        init(_ request: LoomViewSurfaceRequest) { session = LoomPlainSurface(request).session }
+        func wear(_ theme: LoomTheme) {}
+        func press(_ element: Element, _ pressed: Bool) { presses.append(pressed) }
+    }
+
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
 
     private func view(_ source: String, layers: LoomHostedLayerFactory? = nil) throws -> LoomView {
@@ -286,6 +296,39 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertGreaterThan(text.frame.height, wide)
     }
 
+    func testAttributedTextContentFilterAndMutableAlignment() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        let font = LoomFont.systemFont(ofSize: 13), black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let label = Label("Wide line\nx", font: font, color: black)
+        let text = LoomAttributedText(frame: .zero, alignment: .leading, usesNativeFontSmoothing: false)
+        window.root.addSubview(text)
+        text.setContentFilter(nil)
+        text.update(label, width: 100, lineLimit: 3, alignment: .center)
+        let loom = try XCTUnwrap(text.subviews.first as? LoomView)
+        let centered = try XCTUnwrap(loom.hostTextRegistry?.entry("text")?.layout)
+        XCTAssertEqual(centered.lines.count, 2)
+        let centerX = try XCTUnwrap(centered.origins.last?.x)
+        XCTAssertGreaterThan(centerX, 0)
+        text.update(label, width: 100, lineLimit: 3, alignment: .trailing)
+        let trailingX = try XCTUnwrap(loom.hostTextRegistry?.entry("text")?.layout.origins.last?.x)
+        XCTAssertEqual(trailingX, centerX * 2, accuracy: 0.5)
+        text.update(label, width: 100, lineLimit: 3, alignment: .center)
+        text.resize(80)
+        let resized = try XCTUnwrap(loom.hostTextRegistry?.entry("text")?.layout)
+        XCTAssertEqual(resized.lines.count, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(resized.origins.last?.x), 0)
+        XCTAssertNil(loom.theme.hostTextContentFilter)
+        let hidden = LoomHostTextContentFilter(id: "hide") { pixels, _, _, _ in
+            for index in pixels.indices { pixels[index] = 0 }
+        }
+        text.setContentFilter(hidden)
+        text.update(label, width: 90, lineLimit: 3, alignment: .center)
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("hide"))
+        text.setContentFilter(nil)
+        text.update(label, width: 95, lineLimit: 3, alignment: .center)
+        XCTAssertNil(loom.theme.hostTextContentFilter)
+    }
+
     func testAnArtworkKnowsWhetherThePointerIsOverIt() throws {
         let artwork = Artwork(), view = try view("Media(\"art\").frame(width: 30, height: 30)", layers: { _ in nil })
         view.hostedLayers = { _ in artwork }
@@ -308,6 +351,22 @@ final class PortableHostMembersTests: XCTestCase {
         view.updateNow()
         XCTAssertTrue(view.pressScale(try XCTUnwrap(view.element(id: "scales")), on: true))
         XCTAssertFalse(view.pressScale(try XCTUnwrap(view.element(id: "plain")), on: true))
+    }
+
+    func testAPressFromOutsideDoesNotScaleWhileTheHostSwitchesScalingOff() throws {
+        let previous = (LoomView.makeSurface, LoomView.allowsPressScaling)
+        defer { (LoomView.makeSurface, LoomView.allowsPressScaling) = previous }
+        LoomView.makeSurface = { PressSurface($0) }
+        let view = try view("Rect().frame(width: 10, height: 10).pressScale(0.9).id(\"scales\")")
+        view.updateNow()
+        let button = try XCTUnwrap(view.element(id: "scales")), surface = try XCTUnwrap(view.surface as? PressSurface)
+        LoomView.allowsPressScaling = false
+        XCTAssertTrue(view.pressScale(button, on: true))
+        XCTAssertEqual(surface.presses, [])
+        XCTAssertTrue(view.pressScale(button, on: false))
+        LoomView.allowsPressScaling = true
+        XCTAssertTrue(view.pressScale(button, on: true))
+        XCTAssertEqual(surface.presses, [false, true])
     }
 }
 #endif

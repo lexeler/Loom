@@ -1,4 +1,4 @@
-use super::{access, drops, field, glass, media, pinch, shader, stage, text, window};
+use super::{access, drops, field, glass, media, panes, pinch, shader, stage, text, window};
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -66,7 +66,11 @@ pub fn opened() {
 
 pub fn closed() {
     LIVE.set(LIVE.get().saturating_sub(1));
-    if LIVE.get() == 0 {
+    recycle_unused();
+}
+
+pub fn recycle_unused() {
+    if LIVE.get() == 0 && !panes::is_opening() {
         recycle();
     }
 }

@@ -7,9 +7,14 @@ import LoomNavigation
 public protocol LoomWindowPresenter: AnyObject {
     func present(_ window: LoomPresentedWindow)
     func withdraw(_ window: LoomPresentedWindow)
+    func activate(_ window: LoomPresentedWindow)
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
     func setTitle(_ window: LoomPresentedWindow, _ title: String)
+}
+
+public extension LoomWindowPresenter {
+    func activate(_ window: LoomPresentedWindow) {}
 }
 
 open class LoomPresentedWindow: LoomViewWindow {
@@ -19,11 +24,12 @@ open class LoomPresentedWindow: LoomViewWindow {
     public var name = "Window"
     open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize = CGSize.zero
-    public var ignoresMouseEvents = false
+    public var ignoresMouseEvents = false { didSet { if ignoresMouseEvents != oldValue { LoomHostMotion.requestFrame(in: self) } } }
     public var closeInterceptor: (() -> Bool)?
     public var onToggleFullScreen: ((Bool) -> Void)?
     public var _canBecomeKey = true
     public private(set) var isShownFullScreen = false
+    @_spi(LoomDesktop) public private(set) var isBecomingKey = false
 
     open func shownChanged(_ shown: Bool) {}
     open func fullScreenChanged(_ full: Bool) {}
@@ -36,8 +42,12 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     open override func makeKeyAndOrderFront(_ sender: Any?) {
+        isBecomingKey = canBecomeKey
         show(true)
-        if canBecomeKey { super.makeKeyAndOrderFront(sender) }
+        isBecomingKey = false
+        guard canBecomeKey else { return }
+        super.makeKeyAndOrderFront(sender)
+        Self.presenter?.activate(self)
     }
 
     open override var isFullScreen: Bool? { super.isFullScreen ?? isShownFullScreen }
@@ -54,10 +64,22 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     public func toggleFullScreen(_ sender: Any?) {
-        isShownFullScreen.toggle()
-        onToggleFullScreen?(isShownFullScreen)
-        fullScreenChanged(isShownFullScreen)
+        turned(fullScreen: !isShownFullScreen)
         Self.presenter?.setFullScreen(self, isShownFullScreen)
+    }
+
+    @_spi(LoomDesktop) public func turned(fullScreen: Bool) {
+        guard fullScreen != isShownFullScreen else { return }
+        isShownFullScreen = fullScreen
+        onToggleFullScreen?(fullScreen)
+        fullScreenChanged(fullScreen)
+    }
+
+    @_spi(LoomDesktop) public func closedBySystem() {
+        guard isVisible else { return }
+        willClose()
+        isVisible = false
+        shownChanged(false)
     }
 
     public func setFrame(_ frame: CGRect, display: Bool, animate: Bool = false) {
@@ -78,24 +100,23 @@ open class LoomPresentedWindow: LoomViewWindow {
 public final class LoomPopoverSurface {
     public enum Motion { case classic, reveal, bottomRight }
 
+    private static let keys = ["popoverOpacity", "popoverPosition", "popoverScale", "popoverBounds", "popoverX", "popoverWidth"]
     private let view: LoomHostView
     private let shadow = LoomMenuShadowLayer(radius: 4, opacity: 0.3)
     private let shade: LoomLayerView
-    private let opening = LoomHostView(frame: .zero)
-    private var ground: LoomHostView
     private let tinted: Bool
+    private let takesInput: Bool
     private let restore: () -> Void
 
     public init(_ host: LoomHost, in parent: LoomHost, frame: CGRect, corner: CGFloat, background: LoomColor) {
-        let view = host.hostView ?? LoomHostView(frame: frame), old = (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor)
-        (self.view, ground, shade) = (view, view, LoomLayerView(shadow))
-        tinted = view.backgroundColor.alpha == 0
-        restore = { (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor) = old }
+        let view = host.hostView ?? LoomHostView(frame: frame), old = (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor, view.userInteractionEnabled)
+        (self.view, shade) = (view, LoomLayerView(shadow))
+        (tinted, takesInput) = (view.backgroundColor.alpha == 0, view.userInteractionEnabled)
+        restore = { (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor, view.userInteractionEnabled) = old }
         (view.autoresizingMask, view.masksToBounds) = ([], true)
         tint(background)
         move(to: frame, corner: corner)
-        opening.isEventLess = true
-        for part in [shade, opening, view] { parent.hostView?.addSubview(part) }
+        for part in [shade, view] { parent.hostView?.addSubview(part) }
     }
 
     public func move(to frame: CGRect, corner: CGFloat) {
@@ -103,67 +124,53 @@ public final class LoomPopoverSurface {
         shadow.update(roundedRect: shade.bounds, cornerRadius: corner)
     }
 
-    public func tint(_ background: LoomColor) { if tinted { ground.backgroundColor = background } }
+    public func tint(_ background: LoomColor) { if tinted { view.backgroundColor = background } }
 
     public func appear(_ motion: Motion, from source: CGRect, of owner: LoomHost, completion: @escaping (Bool) -> Void) {
         guard let owner = owner.hostView, let parent = view.superview, let layer = view.layer else { return completion(true) }
-        let frame = view.frame, start = owner.convert(source, to: parent), fade = LoomAnimationTiming.named("easeOut", 0.2)
-        shade.fade(from: 0, to: 1, fade, completion: nil)
-        guard motion != .reveal else { return reveal(layer, from: start, completion) }
-        view.fade(from: 0, to: 1, fade, completion: completion)
-        guard motion == .classic else { return }
-        for part in [layer, shadow] {
-            spring(0.4, on: part) { left in
-                LoomLayerKeyframes.Pose(offset: CGPoint(x: (start.midX - frame.midX) * left, y: (start.midY - frame.midY) * left), scale: CGSize(width: 1 - 0.9 * left, height: 1 - 0.9 * left))
-            }
+        let frame = view.frame, bounds = layer.bounds, anchor = layer.anchorPoint
+        view.userInteractionEnabled = takesInput
+        if motion == .bottomRight {
+            let corner = CGRect(x: bounds.width * 0.5, y: bounds.height * 0.7, width: bounds.width * 0.5, height: bounds.height * 0.3)
+            let part = LoomLayerPart(showing: corner, of: bounds, anchor: anchor), reveal = { LoomCurve.timed(.bezier(0, 0.55, 0.45, 1), duration: $0, delay: 0) }
+            show(part.across, on: layer, reveal(0.12), bounds: "popoverWidth", position: "popoverX")
+            show(part.down, on: layer, reveal(0.18), bounds: "popoverBounds", position: "popoverPosition")
+            layer.apply(reveal(0.06), keyPath: "opacity", from: 0, to: 1, key: "popoverOpacity")
+            shadow.apply(reveal(0.2), keyPath: "opacity", from: 0, to: 1, completion: completion)
+            return
         }
+        let start = owner.convert(source, to: parent), fade = LoomCurve.timed(.named("easeOut"), duration: 0.2, delay: 0)
+        shadow.apply(fade, keyPath: "opacity", from: 0, to: 1)
+        if motion == .reveal {
+            let part = LoomLayerPart(showing: start.offsetBy(dx: -frame.minX, dy: -frame.minY), of: bounds, anchor: anchor)
+            return show(part, on: layer, .spring(response: 0.25, bounce: 0), bounds: "popoverBounds", position: "popoverPosition", completion: completion)
+        }
+        let spring = LoomCurve.spring(response: 0.4, bounce: 0), scale: CGFloat = 0.1, middle = CGPoint(x: start.midX, y: start.midY)
+        for (part, position, size) in [(layer, "popoverPosition", "popoverScale"), (shadow, "position", "transform.scale")] {
+            let offset = LoomLayerPart.offset(centering: frame, on: middle, scale: scale, anchor: part.anchorPoint)
+            part.apply(spring, keyPath: "position", from: offset, to: CGPoint.zero, key: position, additive: true)
+            part.apply(spring, keyPath: "transform.scale", from: scale, to: 1, key: size)
+        }
+        layer.apply(fade, keyPath: "opacity", from: 0, to: 1, key: "popoverOpacity", completion: completion)
     }
 
-    private func reveal(_ layer: SimpleLayer, from start: CGRect, _ completion: @escaping (Bool) -> Void) {
-        let mask = SimpleLayer(), opening = opening
-        var earlier: SimpleLayer?
-        (mask.name, mask.backgroundColor) = (LoomKeyframeMirrorSampling.maskName, .black)
-        spring(0.25, on: layer, { [weak view] left in
-            guard let view else { return LoomLayerKeyframes.Pose() }
-            func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { to + (from - to) * left }
-            let end = view.frame
-            opening.frame = CGRect(x: mix(start.minX, end.minX), y: mix(start.minY, end.minY), width: mix(start.width, end.width), height: mix(start.height, end.height))
-            mask.frame = opening.frame.offsetBy(dx: -end.minX, dy: -end.minY)
-            (mask.cornerRadius, opening.cornerRadius) = (view.cornerRadius, view.cornerRadius)
-            return LoomLayerKeyframes.Pose()
-        }, completion: { [self] finished in
-            layer.removeKeyframes()
-            layer.mask = earlier
-            ground(on: view)
-            opening.frame = .zero
-            completion(finished)
-        })
-        (earlier, layer.mask) = (layer.mask, mask)
-        ground(on: opening)
-    }
-
-    private func ground(on next: LoomHostView) {
-        guard next !== ground else { return }
-        if next.backgroundColor.alpha == 0 { next.backgroundColor = ground.backgroundColor }
-        ground.backgroundColor = .clear
-        ground = next
-    }
-
-    private func spring(_ response: Double, on layer: SimpleLayer, _ look: @escaping (_ left: CGFloat) -> LoomLayerKeyframes.Pose, completion: ((Bool) -> Void)? = nil) {
-        let spring = LoomSpringCurve(omega: 2 * .pi / response, damping: 1)
-        layer.play(for: spring.settlingTime(distance: 1, tolerance: 0.001, rate: 10), holds: false, { look(CGFloat(spring.remaining(at: $0))) }, completion: completion)
+    private func show(_ part: LoomLayerPart, on layer: SimpleLayer, _ curve: LoomCurve, bounds: String, position: String, completion: ((Bool) -> Void)? = nil) {
+        layer.apply(curve, keyPath: "position", from: part.position, to: CGPoint.zero, key: position, additive: true)
+        layer.apply(curve, keyPath: "bounds", from: part.bounds, to: CGRect.zero, key: bounds, additive: true, completion: completion)
     }
 
     public func fade(completion: @escaping () -> Void) {
-        let curve = LoomAnimationTiming.named("easeOut", 0.15)
-        [shade, opening].forEach { $0.fade(from: $0.shownOpacity, to: 0, curve, completion: nil) }
-        view.fade(from: view.shownOpacity, to: 0, curve) { _ in completion() }
+        let curve = LoomCurve.timed(.named("easeOut"), duration: 0.15, delay: 0)
+        view.userInteractionEnabled = false
+        shadow.apply(curve, keyPath: "opacity", to: 0, removeOnCompletion: false)
+        guard let layer = view.layer else { return completion() }
+        layer.apply(curve, keyPath: "opacity", to: 0, key: "popoverOpacity", removeOnCompletion: false) { _ in completion() }
     }
 
     public func remove() {
-        [view.layer, shadow].forEach { $0?.removeKeyframes() }
-        for part in [shade, opening, view] { part.removeFromSuperview() }
-        view.alphaValue = 1
+        for key in Self.keys { view.layer?.removeAnimation(forKey: key) }
+        shadow.removeAllAnimations()
+        for part in [shade, view] { part.removeFromSuperview() }
         restore()
     }
 }
