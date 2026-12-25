@@ -842,11 +842,15 @@ The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a 
 
 ## Linux appearance
 
-`Platform.current.application` reports the color scheme and the accent color of the desktop, and `Platform.current.accessibility` reports reduced motion. They come from the `org.freedesktop.appearance` settings of the portal, over the connection of the file panels. The host reads them at startup, after each change that the portal's owner reports and when the portal starts again. A setting that is missing, unknown or out of range counts as no preference: light, no accent color, normal motion. While the portal is away the last values stay.
+`Platform.current.application` reports the color scheme and the accent color of the desktop, and `Platform.current.accessibility` reports reduced motion. While the desktop asks for higher contrast it also reports reduced transparency, because macOS joins these two settings. They come from the `org.freedesktop.appearance` settings of the portal, over the connection of the file panels. The host reads them at startup, after each change that the portal's owner reports and when the portal starts again. A setting that is missing, unknown or out of range counts as no preference: light, no accent color, normal motion and contrast. While the portal is away the last values stay.
 
 An open window follows them as described for [Windows](#windows-appearance), and `--verbose` prints them at startup and after each change. If the first read has to start the portal, the window can open light and change when the portal answers.
 
 `LOOM_APPEARANCE_SMOKE` names a program that serves the settings on a disposable session bus for the native test. It receives the step name.
+
+`voiceOverEnabled` follows `ScreenReaderEnabled` of `org.a11y.Status` on the session bus, also without a portal, and `observeAssistiveTechnology` reports a change on the main thread. `announce(_:)` adds a live text to the accessibility tree of the active window, or of the main one when none is active. It stays for two seconds, and AT-SPI turns it into an announcement. A window keeps the last eight.
+
+`the_reader_of_the_bus_is_reported_until_the_watch_stops` in `Devkit/gpui` plays `org.a11y.Bus` on a private bus. It is ignored by default because it needs `dbus-run-session`.
 
 ## Linux global shortcuts
 

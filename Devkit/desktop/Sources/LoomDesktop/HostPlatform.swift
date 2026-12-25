@@ -38,6 +38,7 @@ extension Desktop {
     static func installPlatform(followsSystem: Bool) {
         HostWebViews.makePane = { WebPane() }
         #if os(Linux)
+        LinuxPlatform.speak = { Desktop.announce($0) }
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #else
