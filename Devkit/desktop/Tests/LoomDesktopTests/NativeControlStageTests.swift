@@ -116,6 +116,17 @@ final class NativeControlStageTests: XCTestCase {
         }
     }
 
+    func testAHostedControlFollowsTheAccessibilityRoleAroundIt() throws {
+        for (role, quiet, reading) in [("groupWithChildren", ["amber leaf"], ["amber leaf"]), ("sensitive", [], ["amber leaf"]), ("none", [], [])] {
+            let input = Input()
+            input.field.addSubview(LoomView(document: try LoomCompiler.compile("Text(\"amber leaf\")"), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app))
+            _ = try show("state name = \"\"\nVStack { TextField(\"Name\", text: $name).id(\"name\") }.accessibility(role: \"\(role)\")", context(hosted: input))
+            func read(_ sensitive: Bool) -> [String] { stage.screen.accessNodes(readsSensitive: sensitive).map(\.label).filter { !$0.isEmpty } }
+            XCTAssertEqual(read(false), quiet, role)
+            XCTAssertEqual(read(true), reading, role)
+        }
+    }
+
     func testTheScreenReaderFindsTheFieldOnlyOnce() throws {
         let (view, screen) = try show(source, context(hosted: Input()))
         XCTAssertEqual(screen.accessNodes().map(\.label), ["City"])

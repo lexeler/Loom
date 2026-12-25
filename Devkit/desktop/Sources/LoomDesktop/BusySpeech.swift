@@ -39,9 +39,7 @@ extension Screen {
     private func isCovered(readsSensitive: Bool) -> Bool {
         guard top.confirmation == nil else { return true }
         return sequence(first: self, next: \.parent).contains { screen in
-            screen.hosting.map { host in
-                sequence(first: host.element, next: \.parent).contains { $0.style.hidden || $0.style.accessibilityRole == "none" || $0.style.accessibilityRole == "sensitive" && !readsSensitive }
-            } ?? false
+            screen.isWithheld(readsSensitive) || screen.hosting.map { LoomFocusTraversal.isWithheld($0.element, readsSensitive: readsSensitive) } ?? false
         }
     }
 
