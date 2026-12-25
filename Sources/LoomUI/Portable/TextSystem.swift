@@ -396,14 +396,14 @@ public final class TextSystem: TextMeasurer {
     private func key(_ e: Element, _ s: ElementStyle) -> TextKey {
         let secretName = s.secretText
         if !secretName.isEmpty {
-            var secretKey = TextKey(text: secretText(for: secretName, format: s.secretFormat) ?? "", font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, naturalAlignment: s.naturalTextAlignment)
+            var secretKey = TextKey(text: secretText(for: secretName, format: s.secretFormat) ?? "", font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, indentsFromRight: s.indentsFromRight, naturalAlignment: s.naturalTextAlignment)
             secretKey.secret = true
             secretKey.kern = s.kerning
             return secretKey
         }
         let spans = s.spans
         let text = spans.isNull ? s.rawText : ""
-        var k = TextKey(text: text, font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, markdown: s.markdown, ink: TextSystem.ink(text, e, s), boldInk: s.markdownInk, spans: spans, linkWeight: s.markdownLink, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, naturalAlignment: s.naturalTextAlignment, linkInk: s.markdownLinkInk)
+        var k = TextKey(text: text, font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, markdown: s.markdown, ink: TextSystem.ink(text, e, s), boldInk: s.markdownInk, spans: spans, linkWeight: s.markdownLink, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, indentsFromRight: s.indentsFromRight, naturalAlignment: s.naturalTextAlignment, linkInk: s.markdownLinkInk)
         k.kern = s.kerning
         return k
     }
@@ -1020,7 +1020,7 @@ public final class TextSystem: TextMeasurer {
     public static func key(text: String, like e: Element) -> TextKey {
         let s = e.style
         let text = s.spans.isNull ? text : ""
-        var k = TextKey(text: text, font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, markdown: s.markdown, ink: TextSystem.ink(text, e, s), boldInk: s.markdownInk, spans: s.spans, linkWeight: s.markdownLink, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, naturalAlignment: s.naturalTextAlignment, linkInk: s.markdownLinkInk)
+        var k = TextKey(text: text, font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, markdown: s.markdown, ink: TextSystem.ink(text, e, s), boldInk: s.markdownInk, spans: s.spans, linkWeight: s.markdownLink, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, indentsFromRight: s.indentsFromRight, naturalAlignment: s.naturalTextAlignment, linkInk: s.markdownLinkInk)
         k.kern = s.kerning
         return k
     }
@@ -1574,7 +1574,7 @@ public final class TextSystem: TextMeasurer {
         let base = prepared.base
         let attrs = prepared.attrs
         let string = prepared.string
-        let firstLineIndent = min(k.firstLineIndent, max(0, width - 1))
+        let indent = LoomFirstLineIndent(k.firstLineIndent, in: width, fromRight: k.indentsFromRight), firstLineIndent = indent.width
         let exceedsWidth = natural.map { !$0.wrapped && k.firstLineIndent == 0 && k.spans.isNull && k.markdown.isEmpty && $0.size.width > ceil(width) } ?? false
         func sharedBreaker(from start: Int = 0) -> LoomTypesetter.Breaker {
             if let borrowed, borrowed.start <= start { return borrowed.breaker }
@@ -1608,7 +1608,7 @@ public final class TextSystem: TextMeasurer {
             if occupied <= width {
                 let free = ceil(occupied) - occupied
                 let trailing = k.align == .end || (k.naturalAlignment && TextSystem.attributedLineContainsRightToLeftRuns(line))
-                let x = firstLineIndent + (k.align == .center ? free / 2 : (trailing ? free : 0))
+                let x = indent.left + (k.align == .center ? free / 2 : (trailing ? free : 0))
                 let cacheWidth = firstLineIndent == k.firstLineIndent ? CGFloat.greatestFiniteMagnitude : width
                 let box = TextBox(key: k, width: cacheWidth, lines: [line], origins: [CGPoint(x: x, y: prepared.grid.baseline(0))], size: CGSize(width: ceil(occupied), height: prepared.grid.advance), usesNativeFont: prepared.usesNativeFont)
                 box.links = prepared.parsedLinks
@@ -1643,7 +1643,7 @@ public final class TextSystem: TextMeasurer {
             if revision == generation { previous = isLong ? longWraps.at(width) : shortWraps.at(width) }
             lock.unlock()
         }
-        var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width)
+        var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width, indent: indent)
         if let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
             let count = previous.keptLines(for: string)
             if count > 0 { flow.reuse(previous.lines[..<count], widths: previous.widths, next: previous.lines[count].characterRange.location) }
@@ -1661,7 +1661,7 @@ public final class TextSystem: TextMeasurer {
         } else {
             let breakWidth = k.truncation == TextKey.balance && prepared.limit == Int.max ? breaker.balancedWidth(width) : width
             let kept = KeptLines(breaker: breaker, box: before)
-            flow.wrap(kept, breakWidth: breakWidth, indent: firstLineIndent, limit: prepared.limit, clips: k.truncation == TextKey.clip) { start, count, lineWidth in
+            flow.wrap(kept, breakWidth: breakWidth, limit: prepared.limit, clips: k.truncation == TextKey.clip) { start, count, lineWidth in
                 let rest: LoomShapedLine
                 if start == 0, let measuredLine {
                     rest = measuredLine
@@ -1829,6 +1829,17 @@ public final class TextSystem: TextMeasurer {
 
     func spanSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
         box(for: TextSystem.key(spans: spans, style: style, lineLimit: lineLimit), width: maxWidth).map { ($0.size, $0.lines.count) }
+    }
+
+    func drawnWidth(_ spans: Value, style: Style) -> CGFloat? {
+        guard let box = box(for: TextSystem.key(spans: spans, style: style, lineLimit: nil), width: .greatestFiniteMagnitude) else { return nil }
+        return box.lines.reduce(0) { widest, line in
+            let start = line.characterRange.location
+            var end = start
+            box.string.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
+            let extent = line.glyphExtent(of: NSRange(location: start, length: end - start))
+            return max(widest, extent.map { $0.maxX - $0.minX } ?? 0)
+        }
     }
 
     func box(for k: TextKey, width: CGFloat) -> TextBox? {

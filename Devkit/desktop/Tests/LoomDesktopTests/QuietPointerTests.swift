@@ -48,6 +48,15 @@ final class QuietPointerTests: XCTestCase {
         try check(half("Rect().frame(width: 200, height: 100).cursor(\"pointer\")"), inside: (20, 20), again: (90, 70), outside: (20, 150))
     }
 
+    func testAViewAboveNativesKeepsTheArrowOverTheFieldUnderIt() throws {
+        for (modifier, changes) in [("", true), (".aboveNatives()", false)] {
+            let screen = try open(half("ZStack { SearchField(\"Find\").frame(width: 200, height: 100); Rect().fill(\"#336699\").frame(width: 200, height: 100)\(modifier) }"))
+            _ = asks(screen, 20, 150)
+            screen.frame(size, scale: 1, time: 1)
+            XCTAssertEqual(asks(screen, 100, 50), changes, modifier)
+        }
+    }
+
     func testAViewThatFollowsThePointerAsksForEveryMove() throws {
         let screen = try open(half("ZStack { Rect().frame(width: 100, height: 100).pointerTransform(reference: \"card\", translation: 10) }.frame(width: 200, height: 100).id(\"card\")"))
         for i in 0..<5 {

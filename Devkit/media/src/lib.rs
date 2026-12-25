@@ -4,7 +4,7 @@ mod colors;
 mod frames;
 mod gif;
 mod heif;
-mod large;
+mod jpeg;
 mod large_png;
 mod process;
 mod resample;
@@ -26,7 +26,7 @@ use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
-use large::LargePhoto;
+use jpeg::Jpeg;
 use safer_ffi::{prelude::*, slice};
 use std::{
     cell::RefCell,
@@ -105,6 +105,7 @@ enum Source {
     Pixels(Vec<u8>),
     Frames(Frames),
     Gif(gif::Gif),
+    Webp(webp::Webp),
     Sticker(Arc<Composition>),
     Clip(video::Clip),
     Packed(still::Packed),
@@ -181,7 +182,8 @@ impl Media {
                 decoder.set_limits(limits).ok()?;
                 Self::photo(decoder)
             }
-            ImageFormat::Png | ImageFormat::Jpeg => {
+            ImageFormat::Jpeg => Self::photo(Jpeg::new(data)?),
+            ImageFormat::Png => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
                 let decoder = reader.into_decoder().ok().filter(|decoder| {
@@ -190,9 +192,7 @@ impl Media {
                 });
                 match decoder {
                     Some(decoder) => Self::photo(decoder),
-                    None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
-                    None if format == ImageFormat::Png => large_png::decode(data),
-                    None => None,
+                    None => large_png::decode(data),
                 }
             }
             _ => None,
@@ -302,6 +302,7 @@ impl Media {
             | Source::Packed(_)
             | Source::Frames(_)
             | Source::Gif(_)
+            | Source::Webp(_)
             | Source::Clip(_) => self.duration as f64 / SECOND as f64,
             Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
         }
@@ -334,6 +335,7 @@ impl Media {
             Source::Clip(clip) => clip.take(index, &self.starts, size.bytes)?,
             Source::Frames(frames) => frames.take(index),
             Source::Gif(gif) => gif.take(index)?,
+            Source::Webp(webp) => webp.take(index)?,
             Source::Pixels(_) | Source::Packed(_) | Source::Sticker(_) => {
                 let mut pixels = vec![0; size.bytes];
                 self.draw(index, size, &mut pixels)?;
@@ -357,6 +359,7 @@ impl Media {
             Source::Packed(packed) => packed.copy_to(out),
             Source::Frames(frames) => frames.render(index, out),
             Source::Gif(gif) => gif.render(index, out)?,
+            Source::Webp(webp) => webp.render(index, out)?,
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
             Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }

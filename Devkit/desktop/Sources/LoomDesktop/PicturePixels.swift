@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomCore
@@ -8,17 +8,12 @@ final class PicturePixels: LoomPictureBackend {
     private lazy var palette = try? Palette(file: nil, name: "Day")
 
     static func show(_ image: LoomPixelImage, as id: UInt32) -> Bool {
-        var pixels: [UInt8] = []
-        pixels.reserveCapacity(image.width * image.height * 4)
-        for row in 0..<image.height {
-            for at in stride(from: row * image.bytesPerRow, to: row * image.bytesPerRow + image.width * 4, by: 4) {
-                pixels.append(image.pixels[at + 2])
-                pixels.append(image.pixels[at + 1])
-                pixels.append(image.pixels[at])
-                pixels.append(image.pixels[at + 3])
-            }
-        }
-        return loom_image_show(id, UInt32(image.width), UInt32(image.height), pixels, pixels.count)
+        #if os(macOS)
+        guard let pixels = LoomBitmap.packedRows(image) else { return false }
+        return loom_image_show_rows(id, UInt32(image.width), UInt32(image.height), UInt32(image.width * 4), pixels, pixels.count)
+        #else
+        return loom_image_show_rows(id, UInt32(image.width), UInt32(image.height), UInt32(image.bytesPerRow), image.pixels, image.pixels.count)
+        #endif
     }
 
     func image(of picture: LoomVectorPicture) -> LoomPixelImage? {
@@ -26,8 +21,18 @@ final class PicturePixels: LoomPictureBackend {
         guard width > 0, height > 0, width.isFinite, height.isFinite, max(width, height) <= 4096 else { return nil }
         let columns = max(1, Int(width.rounded())), rows = max(1, Int(height.rounded()))
         guard let pixels = picture.vector.pixels(width: columns, height: rows, current: Ink(0, 0, 0, 1)),
-              let image = LoomPixelImage(width: columns, height: rows, bytesPerRow: columns * 4, pixels: pixels) else { return nil }
+              let image = LoomBitmap.image(pixels, width: columns, height: rows, bytesPerRow: columns * 4, space: LoomRasterSpace.sRGB) else { return nil }
         return LoomImage(image).image(scale: 1, tint: picture.tint)
+    }
+
+    func image(of symbol: LoomSymbolPicture) -> LoomImage? {
+        guard Images.isSymbol(symbol.name), symbol.name.utf8.count <= 128,
+              let made = SystemSymbol(.init(name: symbol.name, points: Double(symbol.size), weight: Palette.weight(symbol.weight), scale: Double(min(symbol.scale, 8)))) else { return nil }
+        defer { loom_image_symbol_close(made.id) }
+        let width = Int(loom_image_width(made.id)), height = Int(loom_image_height(made.id))
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard loom_image_copy(made.id, &pixels, pixels.count) else { return nil }
+        return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels).map { LoomImage($0, size: made.size) }
     }
 }
 
@@ -81,7 +86,7 @@ extension PicturePixels: LoomInkBackend {
         let scale = Double(width) / Double(scene.frame.width), stretch = Double(height) / Double(scene.frame.height) / scale
         let sheet = CGSize(width: scene.frame.width, height: scene.frame.height * CGFloat(stretch))
         guard case let .drawn(columns, rows, texels) = draw(scene, size: sheet, scale: scale, transform: .scale(1, stretch)) else { return nil }
-        let under = previous.map { image in (0 ..< height).flatMap { image.pixels[$0 * image.bytesPerRow ..< $0 * image.bytesPerRow + width * 4] } }
+        let under = previous.flatMap { LoomBitmap.packedRows($0) }
         return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: under, space: space)
     }
 

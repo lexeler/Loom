@@ -53,14 +53,13 @@ extension RasterOverlay3D {
 struct RasterSpriteBrush3D: RasterOverlay3D {
     static let writesDepth = false
 
-    private let emission: RasterEmission3D
+    private let paint: SpritePaint3D?
+    private let blending: SpriteBlend3D
     private let u: F3
     private let v: F3
-    private let level: Int
 
     init(_ frame: RasterFrame3D, _ t: RasterTriangle3D) {
         let emission = frame.emissions[Int(t.surface)]
-        self.emission = emission
         let a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
         u = F3(a.uv.x, b.uv.x, c.uv.x)
         v = F3(a.uv.y, b.uv.y, c.uv.y)
@@ -70,38 +69,93 @@ struct RasterSpriteBrush3D: RasterOverlay3D {
         func slope(_ delta: F3) -> SIMD2<Float> {
             SIMD2(simd_dot(delta, du), simd_dot(delta, dv)) * inverse
         }
-        level = emission.sprite.level(dx: slope(t.weightX), dy: slope(t.weightY), extra: emission.extra)
+        let level = emission.sprite.level(dx: slope(t.weightX), dy: slope(t.weightY), extra: emission.extra)
+        paint = SpritePaint3D(emission.sprite, extra: emission.extra, color: emission.color, level: level, linear: emission.linear)
+        blending = SpriteBlend3D(additive: emission.additive, linear: emission.linear)
     }
 
     func color(_ weight: F3) -> F4 {
         let sum = weight.sum()
-        guard sum > 0 else { return .zero }
-        let uv = SIMD2(simd_dot(weight, u), simd_dot(weight, v)) / sum
-        return emission.sprite.sample(uv, extra: emission.extra, color: emission.color, level: level, linear: emission.linear)
+        guard sum > 0, let paint else { return .zero }
+        return paint.color(SIMD2(simd_dot(weight, u), simd_dot(weight, v)) / sum)
     }
 
     static let decoded: [Float] = (0...255).map { SceneLight3D.linear(Float($0) / 255) }
 
     static func resolveLinear(_ a: SIMD4<UInt8>, _ b: SIMD4<UInt8>, _ c: SIMD4<UInt8>, _ d: SIMD4<UInt8>) -> SIMD4<UInt8> {
         if a == b && b == c && c == d { return a }
-        func channel(_ i: Int) -> UInt8 {
-            let sum = decoded[Int(a[i])] + decoded[Int(b[i])] + decoded[Int(c[i])] + decoded[Int(d[i])]
-            return UInt8(SceneSprite3D.encoded(sum * 0.25) * 255 + 0.5)
-        }
+        let light = SpriteLight3D.shared
+        let sum = light.decoded(a) + light.decoded(b) + light.decoded(c) + light.decoded(d)
         let alpha = (Int(a.w) + Int(b.w) + Int(c.w) + Int(d.w) + 2) / 4
-        return SIMD4(channel(0), channel(1), channel(2), UInt8(alpha))
+        return light.encoded(sum * 0.25, alpha: UInt8(alpha))
     }
 
+    @inline(__always)
+    func blend(_ source: F4, over target: SIMD4<UInt8>) -> SIMD4<UInt8> { blending.blend(source, over: target) }
+}
+
+struct SpriteBlend3D {
+    private let additive: Bool
+    private let light: SpriteLight3D?
+
+    init(additive: Bool, linear: Bool) {
+        self.additive = additive
+        light = linear ? .shared : nil
+    }
+
+    @inline(__always)
     func blend(_ source: F4, over target: SIMD4<UInt8>) -> SIMD4<UInt8> {
-        let scale = emission.additive ? 1 : 1 - source.w
-        if emission.linear {
-            func channel(_ s: Float, _ d: UInt8) -> UInt8 {
-                let light = s + Self.decoded[Int(d)] * scale
-                return UInt8(min(1, SceneSprite3D.encoded(light)) * 255 + 0.5)
+        let scale = additive ? 1 : 1 - source.w
+        guard let light else { return (source * 255 + F4(whole: target) * scale + 0.5).bytes }
+        let alpha = min(255, source.w * 255 + Float(target.w) * scale) + 0.5
+        return light.encoded(source + light.decoded(target) * scale, alpha: UInt8(alpha))
+    }
+}
+
+private extension SIMD4<Float> {
+    @inline(__always)
+    var bytes: SIMD4<UInt8> {
+        let level = replacing(with: 255, where: self .> 255), near = level + 0x1p23
+        let whole = near.replacing(with: near - 1, where: near - 0x1p23 .> level)
+        return SIMD4<UInt8>(truncatingIfNeeded: SIMD4<UInt32>(whole.x.bitPattern, whole.y.bitPattern, whole.z.bitPattern, whole.w.bitPattern))
+    }
+}
+
+final class SpriteLight3D: Sendable {
+    static let shared = SpriteLight3D()
+
+    private static let first = 0x3900
+
+    private let levels: [Float]
+    private let codes: [(code: UInt8, next: Float)]
+
+    private init() {
+        func code(_ light: Float) -> UInt8 { UInt8(min(1, SceneSprite3D.encoded(light)) * 255 + 0.5) }
+        levels = RasterSpriteBrush3D.decoded
+        codes = (Self.first..<0x3F80).map { place in
+            let from = UInt32(place) << 16, start = code(Float(bitPattern: from))
+            var low = from, high = from + 0xFFFF
+            guard code(Float(bitPattern: high)) > start else { return (start, .infinity) }
+            while high - low > 1 {
+                let middle = (low + high) / 2
+                if code(Float(bitPattern: middle)) > start { high = middle } else { low = middle }
             }
-            return SIMD4(channel(source.x, target.x), channel(source.y, target.y), channel(source.z, target.z),
-                         UInt8(min(255, source.w * 255 + Float(target.w) * scale) + 0.5))
+            return (start, Float(bitPattern: high))
         }
-        return mix(source, target, keeping: scale)
+    }
+
+    @inline(__always)
+    func decoded(_ color: SIMD4<UInt8>) -> F4 { F4(levels[Int(color.x)], levels[Int(color.y)], levels[Int(color.z)], 0) }
+
+    @inline(__always)
+    func encoded(_ light: F4, alpha: UInt8) -> SIMD4<UInt8> { SIMD4(code(light.x), code(light.y), code(light.z), alpha) }
+
+    @inline(__always)
+    private func code(_ light: Float) -> UInt8 {
+        let place = Int(light.bitPattern >> 16) - Self.first
+        guard place >= 0 else { return 0 }
+        guard place < codes.count else { return 255 }
+        let (code, next) = codes[place]
+        return light >= next ? code + 1 : code
     }
 }

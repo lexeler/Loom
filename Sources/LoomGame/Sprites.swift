@@ -26,20 +26,33 @@ public struct LoomSpriteEvent: Equatable {
 }
 
 public struct LoomSpriteClip: Equatable {
+    public static let minHold: Double = 0.001
+    public static let maxHold: Double = 3600
+
     public var name: String
     public var frames: [Int32]
     public var fps: Float
+    public var holds: [Double]
     public var loop: Bool
     public var next: String?
     public var events: [LoomSpriteEvent]
 
-    public init(name: String, frames: [Int32], fps: Float = 10, loop: Bool = true, next: String? = nil, events: [LoomSpriteEvent] = []) {
+    public init(name: String, frames: [Int32], fps: Float = 10, holds: [Double] = [], loop: Bool = true, next: String? = nil, events: [LoomSpriteEvent] = []) {
         self.name = name
         self.frames = frames.isEmpty ? [0] : frames
         self.fps = fps.isFinite ? max(0, min(240, fps)) : 10
+        self.holds = holds.count == self.frames.count && holds.allSatisfy { $0.isFinite && $0 > 0 }
+            ? holds.map { min(max($0, Self.minHold), Self.maxHold) } : []
         self.loop = loop
         self.next = next
         self.events = events
+    }
+
+    public var isAnimated: Bool { !holds.isEmpty || fps > 0 }
+
+    public func hold(at index: Int) -> Double {
+        if holds.indices.contains(index) { return holds[index] }
+        return fps > 0 ? 1 / Double(fps) : 0
     }
 }
 
@@ -89,12 +102,26 @@ public struct LoomSpriteAnimator: Equatable {
         var error = 0.0
         var frames = 0
         var rate: Float = 0
+        var holds: [Double] = []
+        var boundary = 0.0
 
         mutating func add(_ dt: Double) {
             let increment = dt - error
             let sum = seconds + increment
             error = (sum - seconds) - increment
             seconds = sum
+        }
+
+        static func start(_ clip: LoomSpriteClip, index: Int, time: Double) -> FrameClock {
+            var clock = FrameClock(seconds: time)
+            clock.rate = clip.fps
+            clock.holds = clip.holds
+            clock.boundary = clip.holds.isEmpty ? 0 : clip.hold(at: index)
+            return clock
+        }
+
+        func matches(_ clip: LoomSpriteClip) -> Bool {
+            rate == clip.fps && holds == clip.holds
         }
     }
     private var clock = FrameClock()
@@ -127,8 +154,12 @@ public struct LoomSpriteAnimator: Equatable {
     public mutating func seek(_ seconds: Double, sheet: LoomSpriteSheet) {
         guard clip >= 0, clip < sheet.clips.count, seconds.isFinite else { return }
         let c = sheet.clips[clip]
-        guard c.fps.isFinite, c.fps > 0, !c.frames.isEmpty else { return }
+        guard c.isAnimated, !c.frames.isEmpty else { return }
         let seconds = max(0, seconds)
+        if !c.holds.isEmpty {
+            seekHolds(seconds, clip: c)
+            return
+        }
         let rate = Double(c.fps)
         let nearest = (seconds * rate).rounded()
         let raw = seconds < nearest / rate ? nearest - 1 : nearest
@@ -153,6 +184,30 @@ public struct LoomSpriteAnimator: Equatable {
         finished = !c.loop && raw >= Double(c.frames.count)
     }
 
+    private mutating func seekHolds(_ seconds: Double, clip c: LoomSpriteClip) {
+        let holds = c.holds
+        let total = holds.reduce(0, +)
+        let last = holds.count - 1
+        let t = c.loop ? seconds.truncatingRemainder(dividingBy: total) : seconds
+        if t.nextUp >= total {
+            index = c.loop ? 0 : last
+            time = 0
+            finished = !c.loop
+            clock = FrameClock()
+            return
+        }
+        var start = 0.0
+        var i = 0
+        while i < last, t.nextUp >= start + holds[i] {
+            start += holds[i]
+            i += 1
+        }
+        index = i
+        time = max(0, t - start)
+        finished = false
+        clock = FrameClock()
+    }
+
     @discardableResult
     public mutating func advance(_ dt: Double, sheet: LoomSpriteSheet, event: (_ clip: Int, _ name: String) -> Void, ended: (_ clip: Int) -> Void) -> Bool {
         guard clip >= 0, clip < sheet.clips.count, dt > 0, dt.isFinite, !finished else { return false }
@@ -161,27 +216,28 @@ public struct LoomSpriteAnimator: Equatable {
         let elapsed = dt * Double(max(0, speed))
         guard elapsed > 0, elapsed.isFinite, (time + elapsed).isFinite else { return false }
         let first = sheet.clips[clip]
-        guard first.fps.isFinite, first.fps > 0, !first.frames.isEmpty else {
+        guard first.isAnimated, !first.frames.isEmpty else {
             time += elapsed
             clock = FrameClock()
             return false
         }
-        if clock.rate != first.fps || clock.frames >= FrameClock.maxFramesPerOrigin {
-            clock = FrameClock(seconds: time, rate: first.fps)
+        if !clock.matches(first) || clock.frames >= FrameClock.maxFramesPerOrigin {
+            clock = FrameClock.start(first, index: index, time: time)
         }
         clock.add(elapsed)
-        time = max(0, clock.seconds - Double(clock.frames) / Double(first.fps))
+        time = max(0, clock.seconds - frameStart(clock, first, index))
         while budget > 0 {
             budget -= 1
             let c = sheet.clips[clip]
-            guard c.fps.isFinite, c.fps > 0, !c.frames.isEmpty else {
+            guard c.isAnimated, !c.frames.isEmpty else {
                 clock = FrameClock()
                 break
             }
-            let boundary = Double(clock.frames + 1) / Double(c.fps)
-            guard clock.seconds.nextUp >= boundary else { break }
+            let end = deadline(clock, c)
+            guard clock.seconds.nextUp >= end else { break }
             clock.frames += 1
-            time = max(0, clock.seconds - boundary)
+            time = max(0, clock.seconds - end)
+            let playing = clip
             if index + 1 < c.frames.count {
                 index += 1
             } else if c.loop {
@@ -191,17 +247,26 @@ public struct LoomSpriteAnimator: Equatable {
                 if let n = c.next, let next = sheet.clipIndex(n), next != clip {
                     clip = next
                     index = 0
-                    clock = FrameClock(seconds: time, rate: sheet.clips[next].fps)
+                    clock = FrameClock.start(sheet.clips[next], index: 0, time: time)
                 } else {
                     finished = true
                     time = 0
                     break
                 }
             }
+            if clip == playing, !c.holds.isEmpty { clock.boundary += c.hold(at: index) }
             fire(sheet, event)
         }
         if time == 0 { clock = FrameClock() }
         return start != (clip, index)
+    }
+
+    private func frameStart(_ clock: FrameClock, _ clip: LoomSpriteClip, _ index: Int) -> Double {
+        clip.holds.isEmpty ? Double(clock.frames) / Double(clip.fps) : clock.boundary - clip.hold(at: index)
+    }
+
+    private func deadline(_ clock: FrameClock, _ clip: LoomSpriteClip) -> Double {
+        clip.holds.isEmpty ? Double(clock.frames + 1) / Double(clip.fps) : clock.boundary
     }
 
     func fire(_ sheet: LoomSpriteSheet, _ event: (Int, String) -> Void) {

@@ -39,6 +39,7 @@ struct EditMenu {
     static let width = 160.0
     static let widest = 320.0
     static let row = 26.0
+    static let lowestRow = 16.0
     static let inset = 5.0
     static let gap = 9.0
     static let spellingHeight = Double(Command.editing.count + 2) * row + gap * 4 + inset * 2
@@ -49,6 +50,7 @@ struct EditMenu {
     let frame: CGRect
     let anchor: CGPoint
     let misspelling: Misspelling?
+    weak var owner: Screen?
     let rows: [(command: Command, frame: CGRect)]
     var selected: Command?
     var pressedInside = false
@@ -68,10 +70,12 @@ struct EditMenu {
     init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize) {
         self.enabled = enabled
         self.misspelling = misspelling
+        let width = min(width, Double(size.width)), gaps = Double(commands.dropFirst().filter(\.opensGroup).count) * Self.gap
+        let row = min(Self.row, max(Self.lowestRow, (Double(size.height) - gaps - Self.inset * 2) / Double(commands.count)))
         var y = Self.inset
         let places = commands.map { command -> (Command, Double) in
             if command.opensGroup, command != commands.first { y += Self.gap }
-            defer { y += Self.row }
+            defer { y += row }
             return (command, y)
         }
         let height = y + Self.inset
@@ -81,7 +85,7 @@ struct EditMenu {
         let origin = CGPoint(x: fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
         frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
-        rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: Self.row)) }
+        rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: row)) }
     }
 
     func command(at p: CGPoint) -> Command? {
@@ -148,7 +152,7 @@ extension Painter {
     }
 
     private func paint(_ menu: EditMenu, radius: Double, on canvas: Canvas) {
-        let radii = Radii(radius), face = palette.face(.init())
+        let radii = Radii(radius), type = menu.owner?.type ?? type, palette = type.palette, face = palette.face(.init())
         canvas.shadow(menu.frame, radius: radius, dx: 0, dy: 4, blur: 14, Ink(0, 0, 0, 0.24))
         canvas.fill(menu.frame, radii, palette.ink(.token("card"), "card").opaque(1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator"))
         for (command, frame) in menu.rows {

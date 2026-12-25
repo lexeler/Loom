@@ -30,7 +30,8 @@ extension LoomCoreTextBackend {
             case let .attributes(at): index = at
             case let .lastLine(start, breaker): index = min(text.length - 1, breaker.clusterEnd(at: start, width: bounded))
             }
-            return LoomTypesetter.line(NSAttributedString(string: "…", attributes: text.attributes(at: index, effectiveRange: nil)))
+            let fields = text.attributes(at: index, effectiveRange: nil).merging([truncationTokenKey: true]) { $1 }
+            return LoomTypesetter.line(NSAttributedString(string: "…", attributes: fields))
         }) else { return nil }
         let advance = shaped.lineHeight + shaped.spacing
         let origins = shaped.lines.enumerated().map { index, line in

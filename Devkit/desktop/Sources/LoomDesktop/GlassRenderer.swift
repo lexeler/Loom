@@ -108,7 +108,7 @@ final class GlassRenderer {
     }
 
     func captureContent(_ member: GlassMember, zoom: Double, opacity: Double) -> (() -> Void)? {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         let id = GlassCacheID(element: ObjectIdentifier(member.element), part: 0)
         guard cache[id]?.bytes?.isEmpty == false, GlassSceneLayout.usable(member.rect) else { return nil }
         let scale = GlassHost.scale * zoom
