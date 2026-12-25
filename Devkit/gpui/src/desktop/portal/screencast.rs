@@ -4,7 +4,6 @@ pub const INTERFACE: &str = "org.freedesktop.portal.ScreenCast";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const BODY_LIMIT: usize = 4 << 10;
 
-/// The `AvailableSourceTypes` of the portal's ScreenCast interface: 1 monitors, 2 windows, 4 virtual.
 pub async fn source_types(connection: &zbus::Connection, generation: u64) -> Option<u32> {
     let message = connection
         .call_method(
