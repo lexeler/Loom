@@ -71,6 +71,20 @@ final class VectorLayerPolicyTests: XCTestCase {
         XCTAssertFalse(ring([5, 6, 1]))
     }
 
+    func testADrawingWithABlurOrAShadowStaysABitmap() throws {
+        var effect = VectorEffect(), content = VectorContent(), blurred = group()
+        effect.blur = 2
+        blurred.effect = 0
+        blurred.end = 2
+        content.nodes = [blurred, shape()]
+        content.effects = [effect]
+        let fixed = VectorLayerPolicy(content)
+        XCTAssertFalse(fixed.layerable)
+        for modifier in ["", ".rasterize(false)", ".stroke(0.5)"] {
+            XCTAssertFalse(fixed.usesLayers(try style(modifier)), modifier)
+        }
+    }
+
     func testSmallDrawingsWithoutGradientsAreLayers() throws {
         let plain = try style()
         XCTAssertTrue(policy([shape()]).usesLayers(plain))

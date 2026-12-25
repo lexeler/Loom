@@ -152,7 +152,7 @@ final class SVGMaskTests: XCTestCase {
             XCTAssertEqual(c.nodes.map(\.fill), [.color(0xff00_00ff)], content)
             XCTAssertTrue(c.clips.isEmpty, content)
         }
-        let around = try compile("<g filter='url(#f)'><mask id='m'><rect width='10' height='10' fill='white'/></mask></g>\(shape)", warnings: ["filters are not supported and are ignored"])
+        let around = try compile("<g filter='url(#f)'><mask id='m'><rect width='10' height='10' fill='white'/></mask></g>\(shape)", warnings: ["filters other than blur and shadows are ignored"])
         XCTAssertEqual(clipBoxes(around), [CGRect(x: 0, y: 0, width: 10, height: 10)])
         let round = "<clipPath id='c' clipPathUnits='objectBoundingBox'><circle cx='.5' cy='.5' r='.5'/></clipPath>"
         XCTAssertEqual(try compile("\(round)<mask id='m'><rect width='10' height='10' fill='white' clip-path='url(#c)'/></mask>\(shape)", warnings: ignored).nodes.count, 1)
