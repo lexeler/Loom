@@ -2,6 +2,10 @@ mod join;
 mod play;
 
 use super::*;
+use crate::desktop::still::{
+    rgba,
+    tests::{planes, quarters},
+};
 use safer_ffi::char_p;
 use std::{
     f64::consts::TAU,
@@ -95,33 +99,6 @@ impl Drop for Take {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
-}
-
-fn weights(format: LoomMovieFormat) -> (f64, f64) {
-    if format.bt601 { (0.299, 0.114) } else { (0.2126, 0.0722) }
-}
-
-fn planes(format: LoomMovieFormat, color: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
-    let (red, blue) = weights(format);
-    let (base, luma, chroma) = if format.full_range { (0., 255., 255.) } else { (16., 219., 224.) };
-    let encoded = |x: u32, y: u32| {
-        let [r, g, b] = color(x, y).map(|value| f64::from(value) / 255.);
-        let y = red * r + (1. - red - blue) * g + blue * b;
-        let (u, v) = ((b - y) / (2. - 2. * blue), (r - y) / (2. - 2. * red));
-        [base + luma * y, 128. + chroma * u, 128. + chroma * v].map(|value| value.round() as u8)
-    };
-    let (width, height) = (format.width, format.height);
-    let luma = (0..width * height).map(|i| encoded(i % width, i / width)[0]);
-    let half = |plane: usize| {
-        (0..width * height / 4).map(move |i| encoded(i % (width / 2) * 2, i / (width / 2) * 2)[plane])
-    };
-    luma.chain(half(1)).chain(half(2)).collect()
-}
-
-const QUARTERS: [[u8; 3]; 4] = [[200, 40, 40], [40, 160, 70], [50, 70, 200], [220, 220, 220]];
-
-fn quarters(format: LoomMovieFormat) -> impl Fn(u32, u32) -> [u8; 3] {
-    move |x, y| QUARTERS[usize::from(x >= format.width / 2) + 2 * usize::from(y >= format.height / 2)]
 }
 
 fn clip(path: &Path) -> MediaClip {
@@ -291,29 +268,6 @@ fn sound_stays_with_the_picture() {
         let start = sound.iter().position(|sample| sample.abs() > 3_000).unwrap();
         assert!(start.abs_diff(48_000) < 200, "{rate}: {start}");
     }
-}
-
-#[test]
-fn a_still_has_the_colors_and_the_turn_of_the_frame() {
-    for (bt601, full_range) in [(false, false), (true, false), (false, true), (true, true)] {
-        for (turn, order) in [(0, [0, 1, 2, 3]), (1, [2, 0, 3, 1]), (2, [3, 2, 1, 0]), (3, [1, 3, 0, 2])] {
-            let format = LoomMovieFormat { width: 8, height: 4, turn, bt601, full_range, ..PLAIN };
-            let picture = planes(format, quarters(format));
-            let mut pixels = vec![0; 8 * 4 * 4];
-            assert!(loom_movie_pixels(picture.as_slice().into(), format, pixels.as_mut_slice().into()));
-            let width = if turn % 2 == 0 { 8 } else { 4 };
-            let last = 32 - width;
-            for (at, index) in [0, width - 1, last, 31].into_iter().zip(order) {
-                let found = &pixels[at * 4..at * 4 + 4];
-                assert!(found.iter().zip(QUARTERS[index]).all(|(a, b)| a.abs_diff(b) <= 2), "{format:?}: {found:?}");
-                assert_eq!(found[3], 255);
-            }
-        }
-    }
-    let format = LoomMovieFormat { width: 8, height: 4, ..PLAIN };
-    let picture = planes(format, quarters(format));
-    assert!(!loom_movie_pixels(picture.as_slice().into(), format, vec![0; 124].as_mut_slice().into()));
-    assert!(!loom_movie_pixels(picture[1..].into(), format, vec![0; 128].as_mut_slice().into()));
 }
 
 #[test]

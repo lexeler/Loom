@@ -4,6 +4,7 @@ import Foundation
 import LoomCore
 import LoomUI
 #if LOOM_PLATFORM_SERVICES
+import HostInput
 import PlatformServices
 #if os(Linux)
 import LinuxPortal
@@ -37,11 +38,11 @@ extension Desktop {
 
     static func installPlatform(followsSystem: Bool) {
         HostWebViews.makePane = { WebPane() }
+        CameraRecording.makeLayer = { CameraLayer() }
         #if os(Linux)
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #else
-        WindowsPlatform.makeCameraLayer = { CameraLayer() }
         WindowsPlatform.install()
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }

@@ -25,8 +25,8 @@ public final class LinuxPlatform: PlatformServicing {
     public let network: PlatformNetwork
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
-    private let devices = LinuxCaptureDevices(microphone: HostMicrophone.bus)
-    private let camera: HostCamera
+    private let devices: LinuxCaptureDevices
+    private let camera: LinuxCameraHost
     public var captureDevices: PlatformCaptureDevices { devices }
     public let accessibility: PlatformAccessibility
     public let sounds: PlatformSounds
@@ -50,7 +50,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, address: @escaping () -> Data? = HostAddress.current) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, devices: LinuxCaptureDevices = LinuxCaptureDevices(microphone: HostMicrophone.bus), camera: LinuxCameraHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
@@ -65,7 +65,8 @@ public final class LinuxPlatform: PlatformServicing {
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
         network = portal.map { PortalNetwork(bus: SettlingNetworkBus($0), address: address) } ?? base.network
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
-        camera = HostCamera(portal: portal != nil)
+        self.devices = devices
+        self.camera = camera ?? HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil })
@@ -91,6 +92,27 @@ public final class LinuxPlatform: PlatformServicing {
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
+
+    private var recording: CameraRecording {
+        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
+    }
+
+    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() }
+
+    public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
+        let films = HostFilms(base: base)
+        return films.canBeWritten ? PortableCameraRecorder(queue: queue, makeWriter: films.open) : nil
+    }
+
+    public var videoMessageMovies: PlatformVideoMessageMovies? {
+        let films = HostFilms(base: base)
+        guard let editing = base.mediaEditing, films.canBeWritten else { return nil }
+        return recording.roundMessages(makeWriter: films.open) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
+    }
+
+    public var mediaEditing: PlatformMediaEditing? { base.mediaEditing }
+    public func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { base.makeAACEncoder(configuration) }
+    public func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { base.makeH264Encoder(configuration) }
 
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
 

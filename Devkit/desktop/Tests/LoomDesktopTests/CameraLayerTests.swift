@@ -1,4 +1,4 @@
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if (os(Linux) || os(Windows)) && LOOM_PLATFORM_SERVICES
 import Foundation
 import LoomUI
 import PlatformServices
