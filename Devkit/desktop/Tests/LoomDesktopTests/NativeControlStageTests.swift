@@ -62,6 +62,16 @@ final class NativeControlStageTests: XCTestCase {
         return (view, try XCTUnwrap(view.surface as? Screen))
     }
 
+    private func hold(_ source: String, in input: Input, _ size: CGSize) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(origin: .zero, size: size), trust: .app)
+        input.field.addSubview(view)
+        return view
+    }
+
+    private func draw() {
+        for _ in 0..<3 { frame(Float(size.width), Float(size.height), 1, LoomHostClock.now) }
+    }
+
     private func ink(_ view: LoomView, _ rows: Range<Int>) throws -> Int {
         let image = try XCTUnwrap(view.snapshotImage(scale: 1))
         return rows.reduce(0) { found, y in found + (0..<image.width).filter { image.pixels[y * image.bytesPerRow + $0 * 4 + 3] > 0 }.count }
@@ -101,6 +111,7 @@ final class NativeControlStageTests: XCTestCase {
 
     func testAClickReachesAViewAboveNativesAndNotTheHostedControlUnderIt() throws {
         for (cover, taps) in [("", 0), (".aboveNatives()", 1)] {
+            let input = Input(), inner = try hold("state taps = 0\nRect().fill(\"#ffffff\").frame(width: 200, height: 80).onTap { taps = taps + 1 }", in: input, size)
             let (view, _) = try show("""
             state name = ""
             state taps = 0
@@ -108,19 +119,21 @@ final class NativeControlStageTests: XCTestCase {
                 TextField("Name", text: $name).frame(width: 200, height: 80).id("name")
                 Rect().fill("#336699").frame(width: 100, height: 40).onTap { taps = taps + 1 }\(cover)
             }
-            """, context(hosted: Input()))
-            for _ in 0..<2 { frame(Float(size.width), Float(size.height), 1, LoomHostClock.now) }
+            """, context(hosted: input))
+            draw()
             stage.screen.down(CGPoint(x: 100, y: 40), button: 0, clicks: 1, modifiers: 0)
             stage.screen.up(CGPoint(x: 100, y: 40), button: 0, clicks: 1, modifiers: 0)
             XCTAssertEqual(view.runtime.value(of: "taps"), .int(taps), cover)
+            XCTAssertEqual(inner.runtime.value(of: "taps"), .int(1 - taps), cover)
         }
     }
 
     func testAHostedControlFollowsTheAccessibilityRoleAroundIt() throws {
         for (role, quiet, reading) in [("groupWithChildren", ["amber leaf"], ["amber leaf"]), ("sensitive", [], ["amber leaf"]), ("none", [], [])] {
             let input = Input()
-            input.field.addSubview(LoomView(document: try LoomCompiler.compile("Text(\"amber leaf\")"), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app))
+            _ = try hold("Text(\"amber leaf\")", in: input, CGSize(width: 200, height: 28))
             _ = try show("state name = \"\"\nVStack { TextField(\"Name\", text: $name).id(\"name\") }.accessibility(role: \"\(role)\")", context(hosted: input))
+            draw()
             func read(_ sensitive: Bool) -> [String] { stage.screen.accessNodes(readsSensitive: sensitive).map(\.label).filter { !$0.isEmpty } }
             XCTAssertEqual(read(false), quiet, role)
             XCTAssertEqual(read(true), reading, role)
