@@ -91,42 +91,21 @@ public final class LoomLazyTextSearch {
             }
             let root = projected.runtime.root!
             guard LoomLazyTextFindSupport.supports(root, hasImage: { projection.image?($0) != nil }, isHostText: { LoomHostText.id($0) != nil }) else { buffer.markOmitted(); continue }
-            var projectionTheme = view.theme
-            projectionTheme.images = projection.image
-            projectionTheme.prefetchImages = nil
-            projectionTheme.wallpaperProvider = nil
-            projectionTheme.hostTextContentFilter = nil
-            let textSystem = TextSystem(theme: projectionTheme)
-            textSystem.sharedBoxes = nil
-            textSystem.scale = view.renderer.scale
-            let layout = LayoutEngine(measurer: textSystem)
-            let size = layout.size(root, CGSize(width: scope.width, height: .infinity))
-            guard size.width.isFinite, size.height.isFinite, size.height > 0, size.height <= 32_768 else { buffer.markOmitted(); continue }
-            layout.place(root, CGRect(x: 0, y: 0, width: scope.width, height: size.height))
-            let renderer = Renderer(theme: projectionTheme, offscreen: CGSize(width: scope.width, height: size.height))
-            renderer.scale = view.renderer.scale
-            renderer.textSystem = textSystem
-            renderer.flattenRows = false
-            renderer.flattenDrawnBoxes = false
-            renderer.createMargin = 32_768
-            renderer.keepMargin = 32_768
-            renderer.render(root, removed: [], animation: 0)
-            if let live = list.lazyRows?[index] {
-                copyReveals(from: live, to: projected.row)
+            var budget = buffer.remainingGlyphs
+            let isRead = view.readProjectedRow(projected, like: list.lazyRows?[index], width: scope.width, image: projection.image, budget: &budget) { snapshot, state in
+                if !snapshot.isComplete { buffer.markOmitted() }
+                for match in snapshot.matches(query) {
+                    guard buffer.records.count < LoomLazyTextFindBuffer.maximumResults else { buffer.markOmitted(); break }
+                    let entry = state.entries[match.segmentID.index]
+                    guard let element = entry.element, let path = LoomTextFindPath.path(of: element, within: projected.row) else { buffer.markOmitted(); continue }
+                    let range = NSRange(location: entry.sourceRange.location + match.range.location, length: match.range.length)
+                    guard let text = entry.text else { continue }
+                    guard let matchIndex = buffer.append(key: projected.row.key, row: index, path: path, location: range.location, length: range.length, text: text.substring(with: range)) else { break }
+                    matches.append(LoomLazyTextMatch(search: id, index: matchIndex))
+                }
             }
-            let snapshotState = LoomRenderedTextState()
-            let snapshot = LoomView.collectRenderedText(root, rootLayer: renderer.root, state: snapshotState, budget: &buffer.remainingGlyphs, hidden: false, theme: view.theme)
-            if !snapshot.isComplete { buffer.markOmitted() }
-            for match in snapshot.matches(query) {
-                guard buffer.records.count < LoomLazyTextFindBuffer.maximumResults else { buffer.markOmitted(); break }
-                let entry = snapshotState.entries[match.segmentID.index]
-                guard let element = entry.element, let path = LoomTextFindPath.path(of: element, within: projected.row) else { buffer.markOmitted(); continue }
-                let range = NSRange(location: entry.sourceRange.location + match.range.location, length: match.range.length)
-                guard let box = entry.box else { continue }
-                guard let matchIndex = buffer.append(key: projected.row.key, row: index, path: path, location: range.location, length: range.length, text: box.string.substring(with: range)) else { break }
-                matches.append(LoomLazyTextMatch(search: id, index: matchIndex))
-            }
-            renderer.detach(root)
+            buffer.remainingGlyphs = budget
+            guard isRead else { buffer.markOmitted(); continue }
             if !validate() { return }
         }
         buffer.finishBatchIfComplete()
@@ -138,19 +117,14 @@ public final class LoomLazyTextSearch {
         guard validate(), match.search == id, let result = buffer.record(at: match.index), let view, let list, let runtime else { return nil }
         let resultRange = NSRange(location: result.location, length: result.length)
         guard let index = runtime.lazyIndex(of: result.key, in: list, hint: result.row),
-              let row = runtime.realize(list, row: index) else { return nil }
-        view.updateNow()
+              let row = view.buildRow(index, of: list) else { return nil }
         guard validate(), let top = row.layoutChildren.first,
-              let target = LoomTextFindPath.scroll(to: top, of: list, frame: { view.frameInRoot($0) }) else { return nil }
+              let target = LoomTextFindPath.scroll(to: top, of: list, frame: \.layoutFrameInRoot) else { return nil }
         view.scroll(target.scroll, toOffset: target.offset, animated: false)
         view.updateNow()
-        let build = { (list: Element, index: Int) -> Void in
-            runtime.realize(list, row: index)
-            view.updateNow()
-        }
-        guard let element = LoomTextFindPath.element(at: result.path, within: row, build: build), let box = element.textLayout as? TextBox,
-              resultRange.upperBound <= box.string.length, box.string.substring(with: resultRange) == result.text else { return nil }
-        LoomTextFindPath.center(element, frame: { view.frameInRoot($0) }) { strip, distance in
+        guard let element = LoomTextFindPath.element(at: result.path, within: row, build: { _ = view.buildRow($1, of: $0) }), let text = view.laidText(of: element),
+              resultRange.upperBound <= text.length, text.substring(with: resultRange) == result.text else { return nil }
+        LoomTextFindPath.center(element, frame: \.layoutFrameInRoot) { strip, distance in
             view.scroll(strip, byX: distance)
             view.updateNow()
         }
@@ -168,7 +142,7 @@ public final class LoomLazyTextSearch {
               let element = LoomTextFindPath.element(at: result.path, within: row) else { return nil }
         for (index, entry) in state.entries.enumerated() where entry.element === element {
             if NSIntersectionRange(entry.sourceRange, resultRange) == resultRange,
-               entry.box?.string.substring(with: resultRange) == result.text {
+               entry.text?.substring(with: resultRange) == result.text {
                 return LoomRenderedTextMatch(segmentID: LoomRenderedTextID(generation: snapshot.generation, index: index), range: NSRange(location: resultRange.location - entry.sourceRange.location, length: resultRange.length))
             }
         }
@@ -201,15 +175,6 @@ public final class LoomLazyTextSearch {
             return false
         }
         return true
-    }
-
-    private func copyReveals(from live: Element, to projected: Element) {
-        if let source = live.renderObject as? TextLayer, let target = projected.renderObject as? TextLayer,
-           source.revealed, source.keepsReveal(target.box) {
-            target.revealForTextProjection()
-        }
-        guard live.children.count == projected.children.count else { return }
-        for (source, target) in zip(live.children, projected.children) where source.node == target.node { copyReveals(from: source, to: target) }
     }
 }
 

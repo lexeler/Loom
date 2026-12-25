@@ -19,11 +19,10 @@ public struct LoomHostedAccessibilityList {
     }
 }
 
-public enum LoomAccessibilitySubrole { case secureTextField }
+public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
     public var role: String?
-    public var subrole: LoomAccessibilitySubrole?
     public var label: String?
     public var value: Any?
     public var help: String?
@@ -67,7 +66,6 @@ public extension LoomView {
     }
 
     func setAccessibilityParent(_ parent: LoomHostView?) { accessibility.parent = parent }
-    func setAccessibilitySubrole(_ subrole: LoomAccessibilitySubrole?) { accessibility.subrole = subrole }
     func setAccessibilityLabel(_ label: String?) { accessibility.label = label }
     func setAccessibilityValue(_ value: Any?) { accessibility.value = value }
     func setAccessibilityHelp(_ help: String?) { accessibility.help = help }
@@ -88,8 +86,19 @@ extension LoomView: LoomFrameHost {
     }
 }
 
+extension LoomHostView {
+    func embeddedInHost(drawsOutsideFrame: Bool) -> LoomHost {
+        if drawsOutsideFrame { masksToBounds = false }
+        return self
+    }
+}
+
 public extension SimpleLayer {
     func contentsAreFlipped() -> Bool { !hasFlippedSublayers }
+}
+
+public enum LoomMaterialWarmup {
+    public static func warm(_ name: String, dark: Bool, behindWindow: Bool = false) {}
 }
 
 extension LoomView {
@@ -153,6 +162,14 @@ public extension LoomHostedArtwork {
     }
 
     func hosted(in host: LoomHostView?) { mount(in: host) }
+}
+
+public extension LoomViewWindow {
+    var colorSpace: LoomColorSpace? { LoomRasterSpace.sRGB }
+}
+
+public extension LoomColorSpace {
+    var cgColorSpace: LoomColorSpace? { self }
 }
 
 public func performSublayerRemoval(_ layer: SimpleLayer, animated: Bool, duration: Double = 0.2) {

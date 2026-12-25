@@ -14,6 +14,9 @@ final class ShieldTests: XCTestCase {
     func testOnlyAProtectedViewRaisesTheShield() throws {
         XCTAssertTrue(try open("Rect().fill(.red).frame(width: 40, height: 40).preventsCapture()").showsGuarded)
         XCTAssertFalse(try open("Rect().fill(.red).frame(width: 40, height: 40).preventsCapture(false)").showsGuarded)
+        for (turn, shown) in [("", false), (".rotation3D(60, axis: \"y\", perspective: 120)", true)] {
+            XCTAssertEqual(try open("Rect().fill(.red).frame(width: 200, height: 100).offset(x: 230)\(turn).preventsCapture()").showsGuarded, shown)
+        }
         XCTAssertFalse(try open("Rect().fill(.red).frame(width: 40, height: 40)").showsGuarded)
     }
 

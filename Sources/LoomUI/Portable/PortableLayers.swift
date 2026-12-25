@@ -226,7 +226,10 @@ open class SimpleLayer: LoomHostLayer {
 
     var keyframes: LoomLayerKeyframes?
 
-    public var shownOpacity: Double { runs?.pose.opacity ?? keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
+    var slid: CGPoint? { slides > 0 ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
+    var faded: Double? { fades > 0 ? motion.presentation.opacity : nil }
+    public var isMoving: Bool { slid != nil || keyframes?.moves == true }
+    public var shownOpacity: Double { runs?.pose.opacity ?? keyframes?.pose.opacity ?? faded ?? Double(opacity) }
     public var shownCornerRadius: CGFloat { runs?.pose.cornerRadius ?? cornerRadius }
     public var shownBackground: LoomColor? { runs?.pose.background ?? backgroundColor }
     public var shownTurn: Double {
@@ -279,7 +282,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     public var shownFrame: CGRect {
-        let placed = transformedFrame(around: anchorPoint), resting = slides > 0 ? placed.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : placed
+        let placed = transformedFrame(around: anchorPoint), resting = slid.map { placed.offsetBy(dx: $0.x, dy: $0.y) } ?? placed
         guard let pose = keyframes?.pose else { return resting }
         let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
         return CGRect(x: resting.minX + pose.offset.x + anchorPoint.x * (resting.width - size.width), y: resting.minY + pose.offset.y + anchorPoint.y * (resting.height - size.height),
@@ -659,14 +662,17 @@ open class LoomLayerSlot {
     public var onResize: ((CGSize) -> Void)?
     public var onMove: ((Bool) -> Void)?
     private weak var lastWindow: LoomViewWindow?
+    private var size: CGSize
     private let observations = LoomHostObservations()
 
     public init(content: LoomHostView? = nil, flipped: Bool = true, interactive: Bool = false) {
         view = content ?? LoomHostView(frame: .zero)
+        size = view.frame.size
         view.isEventLess = !interactive
         observations.watch(LoomHostView.frameDidChangeNotification, of: view) { [weak self] in
-            guard let self else { return }
-            self.onResize?(self.view.frame.size)
+            guard let self, self.size != self.view.frame.size else { return }
+            self.size = self.view.frame.size
+            self.onResize?(self.size)
         }
         observations.watch(LoomHostView.didMoveToWindowNotification, of: view) { [weak self] in
             guard let self else { return }

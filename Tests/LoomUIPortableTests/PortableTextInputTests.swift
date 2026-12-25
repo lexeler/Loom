@@ -12,7 +12,7 @@ final class PortableTextInputTests: XCTestCase {
     private let host = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 40))
 
     override func setUp() {
-        Self.clock = max(Self.clock, LoomHostMotion.latest)
+        Self.clock = max(Self.clock, LoomHostMotion.latest, LoomHostClock.now)
         LoomHostMotion.now = { Self.clock }
         window.root.addSubview(host)
     }
@@ -46,7 +46,7 @@ final class PortableTextInputTests: XCTestCase {
         XCTAssertTrue(host.masksToBounds)
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: host.bounds, trust: .app)
         view.setAccessibilitySubrole(.secureTextField)
-        XCTAssertEqual(view.accessibility.subrole, .secureTextField)
+        XCTAssertEqual(view.accessibilitySubrole(), .secureTextField)
     }
 
     #if !(canImport(AppKit) && canImport(CoreText))
@@ -56,8 +56,10 @@ final class PortableTextInputTests: XCTestCase {
         XCTAssertGreaterThan(wide.width, 10)
         XCTAssertLessThanOrEqual(narrow.width, 60)
         XCTAssertGreaterThan(narrow.height, wide.height * 2)
-        XCTAssertEqual(LoomTypesetter.Text("").containerSize(width: 60), CGSize(width: 10, height: 0))
-        XCTAssertEqual(text.containerSize(width: 4), CGSize(width: 10, height: 0))
+        let empty = LoomTypesetter.Text("").containerSize(width: 60)
+        XCTAssertEqual(empty.width, 10)
+        XCTAssertGreaterThan(empty.height, 0)
+        XCTAssertEqual(text.containerSize(width: 4), CGSize(width: 4, height: wide.height * 22))
     }
 
     func testADoubleClickPicksAWord() {

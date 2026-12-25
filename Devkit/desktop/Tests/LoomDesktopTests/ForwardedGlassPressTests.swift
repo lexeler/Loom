@@ -15,7 +15,11 @@ final class ForwardedGlassPressTests: XCTestCase {
         try checkForwardedPresses(grouped: false)
     }
 
-    private func checkForwardedPresses(grouped: Bool) throws {
+    func testForwardedPressInATransformedGroup() throws {
+        try checkForwardedPresses(grouped: true, transformed: true)
+    }
+
+    private func checkForwardedPresses(grouped: Bool, transformed: Bool = false) throws {
         let previousSurface = LoomView.makeSurface
         let previousNow = LoomHostMotion.now
         let previousGlassClock = GlassClock.override
@@ -33,22 +37,24 @@ final class ForwardedGlassPressTests: XCTestCase {
 
         let size = CGSize(width: 240, height: 120)
         let window = LoomViewWindow(size: size)
+        let anchor = transformed ? ".anchor(x: 0.25, y: 1)" : ""
+        let parent = transformed ? ".scale(1.25).offset(x: 7, y: -4)" : ""
         let source = """
         state generation = 0
         ZStack {
             HStack(spacing: 48) {
                 if generation == 0 {
                     ZStack { Image("targetFace").frame(width: 32, height: 20) }
-                        .frame(width: 64, height: 44).glass(interactive: true).id("target")
+                        .frame(width: 64, height: 44).glass(interactive: true)\(anchor).id("target")
                 } else if generation == 2 {
                     ZStack { Image("targetFace").frame(width: 32, height: 20).id("newFace") }
-                        .frame(width: 64, height: 44).glass(interactive: true).id("target")
+                        .frame(width: 64, height: 44).glass(interactive: true)\(anchor).id("target")
                 } else {
                     Spacer().frame(width: 64, height: 44)
                 }
                 ZStack { Image("otherFace").frame(width: 32, height: 20) }
                     .frame(width: 64, height: 44).glass(interactive: true).id("other")
-            }\(grouped ? ".glassGroup(spacing: 4)" : "")
+            }\(grouped ? ".glassGroup(spacing: 4)" : "")\(parent)
         }.fillWidth().fillHeight()
         """
         let document = try LoomCompiler.compile(source)
@@ -71,17 +77,28 @@ final class ForwardedGlassPressTests: XCTestCase {
             return true
         }
 
-        func draw(at seconds: Double) throws -> CGRect {
+        func checkFrame(_ id: String, at time: Double, line: UInt) throws -> CGRect {
+            let face = try XCTUnwrap(painted["\(id)Face"], line: line)
+            let frame = try XCTUnwrap(view.hostedGlassFrame(id: id), line: line)
+            XCTAssertEqual(frame.midX, face.midX, accuracy: 0.001, "\(id) at \(time)", line: line)
+            XCTAssertEqual(frame.midY, face.midY, accuracy: 0.001, "\(id) at \(time)", line: line)
+            XCTAssertEqual(frame.width, face.width * 64 / 32, accuracy: 0.001, "\(id) at \(time)", line: line)
+            XCTAssertEqual(frame.height, face.height * 44 / 20, accuracy: 0.001, "\(id) at \(time)", line: line)
+            return face
+        }
+
+        func draw(at seconds: Double, line: UInt = #line) throws -> CGRect {
             time = seconds
             painted.removeAll()
             screen.frame(size, scale: 1, time: seconds)
-            return try XCTUnwrap(painted["targetFace"])
+            _ = try checkFrame("other", at: seconds, line: line)
+            return try checkFrame("target", at: seconds, line: line)
         }
 
         _ = try draw(at: 0)
         let resting = try draw(at: 0)
         let other = try XCTUnwrap(painted["otherFace"])
-        XCTAssertEqual(resting.size, CGSize(width: 32, height: 20))
+        XCTAssertEqual(resting.size, transformed ? CGSize(width: 40, height: 25) : CGSize(width: 32, height: 20))
         XCTAssertGreaterThan(other.minX, resting.maxX)
         let glass = try XCTUnwrap(view.element(id: "target"))
         let glassSize = glass.frame.size
@@ -92,19 +109,29 @@ final class ForwardedGlassPressTests: XCTestCase {
 
         XCTAssertTrue(view.pressGlass(id: "target", transform: lift, motion: .liftOn))
         _ = try draw(at: 0.1)
+        let rising = try draw(at: 0.13)
+        XCTAssertGreaterThan(rising.width, resting.width)
+        let shown = try XCTUnwrap(view.hostedGlassFrame(id: "target"))
+        time = 0.3
+        XCTAssertEqual(view.hostedGlassFrame(id: "target"), shown)
         let lifted = try draw(at: 1.1)
+        XCTAssertNotEqual(rising, lifted)
         XCTAssertGreaterThan(lifted.width, resting.width)
         XCTAssertGreaterThan(lifted.height, resting.height)
         XCTAssertEqual(painted["otherFace"], other)
 
         let drag = LoomView.glassPressTransform(size: glassSize, stretch: CGPoint(x: 72, y: 0))
         XCTAssertTrue(view.pressGlass(id: "target", transform: drag, motion: .immediate))
+        let immediate = try XCTUnwrap(view.hostedGlassFrame(id: "target"))
         let dragged = try draw(at: 1.1)
+        XCTAssertEqual(view.hostedGlassFrame(id: "target"), immediate)
+        XCTAssertEqual(view.rect(of: glass).midX, resting.midX, accuracy: 0.001)
         XCTAssertGreaterThan(dragged.midX, lifted.midX)
         XCTAssertEqual(painted["otherFace"], other)
 
         XCTAssertTrue(view.pressGlass(id: "target", transform: nil, motion: .liftOff))
         _ = try draw(at: 1.1)
+        _ = try draw(at: 1.14)
         XCTAssertEqual(try draw(at: 2.7), resting)
         XCTAssertEqual(painted["otherFace"], other)
 
@@ -115,6 +142,7 @@ final class ForwardedGlassPressTests: XCTestCase {
         painted.removeAll()
         screen.frame(size, scale: 1, time: 3)
         XCTAssertNil(painted["targetFace"])
+        XCTAssertNil(view.hostedGlassFrame(id: "target"))
         XCTAssertFalse(view.pressGlass(id: "target", transform: nil, motion: .liftOff))
         view.publish("generation", .int(2))
         view.updateNow()

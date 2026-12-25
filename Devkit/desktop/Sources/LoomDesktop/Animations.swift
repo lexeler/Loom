@@ -107,6 +107,15 @@ struct Turn: Blended {
         }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
+
+    var isDeep: Bool { matrix != nil || !spin.isZero }
+
+    func whole(_ frame: CGRect) -> Homography? {
+        guard isDeep, let tilted = Homography(tilted: matrix?.turned(by: spin) ?? spin.transform) else { return nil }
+        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
+        let rest = Affine.rotation(angle * .pi / 180).then(.scale(sx, sy)).then(.translation(w + x + Double(frame.minX), h + y + Double(frame.minY)))
+        return Homography(.translation(-w, -h)).then(tilted).then(Homography(rest))
+    }
 }
 
 struct Tone: Blended {

@@ -30,7 +30,7 @@ fn run(paths: &[&PathBuf], start: i64, end: i64, stops: bool) -> Joined {
     Joined(output, joined.recv_timeout(Duration::from_secs(60)).unwrap())
 }
 
-fn part(format: LoomMovieFormat, frames: i64, color: impl Fn(i64) -> Vec<u8>) -> Take {
+pub(super) fn part(format: LoomMovieFormat, frames: i64, color: impl Fn(i64) -> Vec<u8>) -> Take {
     let take = Take::new(format);
     for index in 0..frames {
         assert_eq!(take.frame(&color(index), index * SECOND / 30), WRITTEN);
@@ -43,7 +43,7 @@ fn part(format: LoomMovieFormat, frames: i64, color: impl Fn(i64) -> Vec<u8>) ->
     take
 }
 
-const ROUND: LoomMovieFormat = LoomMovieFormat { width: 300, height: 300, sound_rate: 48_000, bit_rate: 1_000_000, ..PLAIN };
+pub(super) const ROUND: LoomMovieFormat = LoomMovieFormat { width: 300, height: 300, sound_rate: 48_000, bit_rate: 1_000_000, ..PLAIN };
 
 fn assert_length(joined: &Joined, wanted: i64) {
     let real = clip(&joined.0).OriginalDuration().unwrap().Duration;

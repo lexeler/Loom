@@ -19,23 +19,51 @@ public final class LoomMenuPanel: LoomHostView {
     public let content: LoomHostView
     public let backdrop: Backdrop
     public var view: LoomHostView { self }
+    public let materialView: LoomHostView?
+    public var clipsContentHitsToReveal = false
+    public var bodyRect: CGRect? { didSet { if bodyRect != oldValue { relayout() } } }
+    public var backdropRect: CGRect? { didSet { if backdropRect != oldValue { relayout() } } }
+    private let fill = LoomHostView(frame: .zero)
     package var moved: ((LoomInputEvent) -> Void)?
     package var exited: ((LoomInputEvent) -> Void)?
 
     public init(content: LoomHostView, backdrop: Backdrop, fill: LoomColor, cornerRadius: CGFloat) {
         self.content = content
         self.backdrop = LoomMenuPanelLook(backdrop, hasGlass: Self.supportsGlass, dark: false, scale: 1, glassHostsContent: false, rasterizesVeil: false).backdrop
+        materialView = self.backdrop == .blur ? LoomHostView(frame: .zero) : nil
         super.init(frame: CGRect(origin: .zero, size: content.frame.size))
         self.cornerRadius = cornerRadius
-        backgroundColor = fill
+        self.fill.backgroundColor = fill
+        for part in [materialView, self.fill].compactMap({ $0 }) {
+            (part.cornerRadius, part.isEventLess) = (cornerRadius, true)
+            addSubview(part)
+        }
         addSubview(content)
+        relayout()
     }
 
     required convenience init(frame: CGRect) { self.init(content: LoomHostView(frame: frame), backdrop: .veil, fill: .clear, cornerRadius: Self.cornerRadius) }
 
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
-        content.frame = bounds
+        relayout()
+    }
+
+    private func relayout() {
+        let layout = LoomMenuPanelLayout(bounds: bounds, body: bodyRect, backdrop: backdropRect, clipsBackdrop: false, hostsContent: false)
+        materialView?.frame = layout.effect
+        fill.frame = layout.content
+        content.frame = layout.content
+    }
+
+    public override func hitTest(_ point: CGPoint) -> LoomHostView? {
+        guard let hit = super.hitTest(point), clipsContentHitsToReveal, hit.isDescendant(of: content) else { return super.hitTest(point) }
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        switch LoomMenuPanelLayout.hit(at: local, body: bodyRect, backdrop: backdropRect, glass: backdrop == .glass, revealed: content.shownFrame.contains(local)) {
+        case .content: return hit
+        case .panel: return self
+        case .siblings: return subviews.reversed().lazy.filter { $0 !== self.content }.compactMap { $0.hitTest(local) }.first ?? self
+        }
     }
 
     public func animateShow(anchor: CGPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) { appear(Self.motion?.show ?? LoomMenuBubble.duration) }

@@ -41,6 +41,7 @@ public final class LoomWindowRouter {
     private var keys: [UInt16: [Handler<Action>]] = [:]
     private var shortcuts: [String: [ShortcutHandler]] = [:]
     private var pointers: [LoomEventKind: [Handler<Action>]] = [:]
+    package var dropsPress = false
     private var responders: [Handler<(ignored: Set<UInt16>, target: () -> LoomFocusTarget?)>] = []
     private var copies: [Handler<() -> Void>] = []
     private var order = 0

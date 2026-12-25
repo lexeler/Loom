@@ -47,7 +47,7 @@ extension LoomViewWindow {
         guard event.eventKind == .primaryDragged || event.eventKind == .primaryUp, isPressingText else { return nil }
         let view = LoomPortableInput.shared.pressedText
         if event.eventKind == .primaryUp { LoomPortableInput.shared.pressedText = nil }
-        return view?.takesPointer(event) == true
+        return view?.takesOffered(event) == true
     }
 }
 #endif

@@ -115,6 +115,7 @@ public final class LoomNativeSlotRegistry {
     }
 
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
+    func control(of element: Element) -> LoomNativeControl? { slots[ObjectIdentifier(element)]?.control }
 
     func focusTarget(of element: Element) -> LoomFocusTarget? {
         guard let slot = slots[ObjectIdentifier(element)], let host = slot.host,

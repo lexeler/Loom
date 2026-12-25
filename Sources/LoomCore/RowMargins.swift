@@ -1,8 +1,9 @@
 import Foundation
 
 package struct LoomRowMargins {
-    package let list: CGFloat?
+    package var list: CGFloat?
     package let grid: CGFloat?
+    static let standard: CGFloat = 0.5
 
     package init(_ document: Document) {
         func margin(_ name: String) -> CGFloat? {
@@ -15,6 +16,6 @@ package struct LoomRowMargins {
 
     func ahead(of rows: Element, atLeast padding: CGFloat) -> CGFloat {
         let asked = rows.isLazyGrid ? grid ?? list : list
-        return asked.map { max(padding, $0) } ?? 0.5
+        return asked.map { max(padding, $0) } ?? Self.standard
     }
 }

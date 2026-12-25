@@ -6,6 +6,7 @@ public final class LoomLayoutSession {
     public var keptElements: [Element] = []
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
+    public private(set) var lastUpdate: TimeInterval = 0
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
@@ -16,7 +17,7 @@ public final class LoomLayoutSession {
     private var listMoves = LoomNotedListMoves()
     public weak var freeScroll: Element?
     private let visibleRowsOnly: Bool
-    private let margins: LoomRowMargins
+    private var margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedGroups: [PlacedRowGroup] = []
@@ -35,7 +36,6 @@ public final class LoomLayoutSession {
         engine = LayoutEngine(measurer: measurer)
     }
 
-
     public func holdsRowContent(_ element: Element) -> Bool {
         guard hostRules.rigidRows, element.style.animation <= 0 else { return false }
         var isDeeper = false, isHeld = false
@@ -44,6 +44,13 @@ public final class LoomLayoutSession {
             if !ancestor.kind.isTransparent { isDeeper = true }
         }
         return isHeld
+    }
+
+    public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
+
+    public var lazyMargin: CGFloat? {
+        get { margins.list }
+        set { margins.list = newValue }
     }
 
     public func runAppearanceHandlers() -> Bool {
@@ -78,6 +85,7 @@ public final class LoomLayoutSession {
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
         let result = update()
+        lastUpdate = LoomHostClock.now
         let kept: Set<ObjectIdentifier> = freeScroll.map { [ObjectIdentifier($0)] } ?? []
         freeScroll = nil
         let visible = visibleRowsByScroll(except: kept)

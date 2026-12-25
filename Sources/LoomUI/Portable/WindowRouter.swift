@@ -62,20 +62,27 @@ extension LoomViewWindow: LoomRoutedWindow {
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if event.eventKind == .primaryDown { dragTarget = nil }
-        if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
+        let taken = router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping)
+        LoomPointerTracking.track(event, in: self, reportsMoves: !taken)
+        if taken { return true }
+        if event.eventKind == .primaryDown { router.dropsPress = !(isKeyWindow && LoomPortableInput.shared.isActive) && viewUnder(event)?.takesFirstPress(event) == false }
+        if router.dropsPress, [.primaryDown, .primaryDragged, .primaryUp].contains(event.eventKind) { return true }
         if let taken = takesTextPress(event) { return taken }
         if event.eventKind == .primaryDragged || event.eventKind == .primaryUp, let held = heldMagnifyView {
             if event.eventKind == .primaryUp { dragTarget = nil }
             return held.takesPointer(event)
         }
-        let hit = root.hitTest(event.locationInWindow)
-        let pressed = sequence(first: hit, next: { $0?.chosenResponder.map(Optional.some) }).prefix(Self.longestChain).first { ($0 as? LoomView)?.takesPointer(event) == true }
+        let pressed = sequence(first: LoomPointerTracking.receiver(of: event, in: self)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (pressed as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
         if pressed != nil { return true }
-        guard let hit else { return false }
+        guard let hit = root.hitTest(event.locationInWindow) else { return false }
         let taker = sequence(first: hit, next: \.superview).first { ($0 as? LoomMagnifyView)?.takesPointer(event) == true }
         if event.eventKind == .primaryDown { dragTarget = taker }
         return taker != nil
+    }
+
+    private func viewUnder(_ event: LoomInputEvent) -> LoomView? {
+        sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).lazy.compactMap { $0 as? LoomView }.first
     }
 }
 #endif

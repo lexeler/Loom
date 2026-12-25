@@ -103,7 +103,7 @@ Shapes, strokes and linear gradients are painted directly. A drawing with a radi
 The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips.
 ## Turned views
 
-A view with `rotation`, a negative or uneven `scale`, `rotation3D`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. A matrix with perspective is drawn as the slanted rectangle nearest to its four corners, and clicks land on that rectangle. A picture without rounded corners that is only stretched needs no bitmap either. In a view with an inner shadow or more than 4096 parts, each child is turned on its own, and so is each child of a stretched view with a backdrop or a `.blend(...)` in it. What cannot be turned is drawn as before: shapes and their shadows turn, text and pictures only move, and corners and borders are not stretched. On a renderer without effects the turned bitmap is drawn in software too, and a view that shows more than a million pixels is drawn coarser while it turns.
+A view with `rotation`, a negative or uneven `scale`, `rotation3D`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. With perspective, in a matrix, `rotation3D`, a cube or a pointer tilt, the bitmap is drawn as the true trapezoid. Clicks land on the slanted rectangle nearest to its four corners. Views that cross in depth are drawn in their usual order. A picture without rounded corners that is only stretched needs no bitmap either. In a view with an inner shadow or more than 4096 parts, each child is turned on its own, and so is each child of a stretched view with a backdrop or a `.blend(...)` in it. What cannot be turned is drawn as before: shapes and their shadows turn, text and pictures only move, and corners and borders are not stretched. On a renderer without effects the turned bitmap is drawn in software too, and a view that shows more than a million pixels is drawn coarser while it turns.
 
 ## Opacity
 
@@ -525,9 +525,11 @@ LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The 
 
 `LOOM_IDLE_SMOKE` turns on the native test on Windows. It moves the pointer.
 
-## Windows network state
+## Network state
 
 LoomDesktop reports the connection that Windows uses for the internet as `Platform.current.network`: whether there is one, and whether it is metered, which includes roaming and going over the data limit. In a window, `--verbose` prints the state at startup and after each change, for example after turning on "Metered connection" in the Windows settings.
+
+On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. There the state also holds the local address that the system would use for the internet, so the app notices another network while the system says "connected" the whole time. Asking for the address sends nothing.
 
 ## Windows appearance
 
@@ -635,7 +637,7 @@ The page is a child window, so it lies above everything Loom draws in its place,
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
 
-On Linux the pages come from WebKitGTK in a program of its own, `loom-webkit` from `Devkit/webkit`. LoomDesktop starts it on the first use of `webViews` and talks to it over a socket pair, so it doesn't link GTK. The program lies next to `LoomDesktop`, or `LOOM_WEBKIT` names it. Without it, or without WebKitGTK 4.1, `webViews` is `nil`. `package.sh` adds it when the WebKitGTK headers are there.
+On Linux the pages come from WebKitGTK in a program of its own, `loom-webkit` from `Devkit/webkit`. LoomDesktop starts it on the first use of `webViews` and talks to it over a socket pair, so it doesn't link GTK. The rules are in `PlatformLinux`, and `HostWebPage.swift` passes the events on. The program lies next to `LoomDesktop`, or `LOOM_WEBKIT` names it. Without it, or without WebKitGTK 4.1, `webViews` is `nil`. `package.sh` adds it when the WebKitGTK headers are there.
 
 ```sh
 sudo apt-get install libwebkit2gtk-4.1-dev

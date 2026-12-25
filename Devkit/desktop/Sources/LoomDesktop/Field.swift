@@ -304,7 +304,7 @@ struct FieldLayout {
 
     var sizes: [CGSize] { [area.size, CGSize(width: textWidth, height: Double(block.size.height))] }
 
-    private var showsHint: Bool { edit.text.isEmpty && prefix == 0 }
+    var showsHint: Bool { edit.text.isEmpty && prefix == 0 }
 
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : prefix + edit.bytes(before: offset) }
 

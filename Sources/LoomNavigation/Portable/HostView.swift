@@ -149,11 +149,14 @@ open class LoomHostView: NSObject, LoomFocusHost {
     package var windowChanged: (() -> Void)?
     package var pose: (() -> (opacity: Double?, offset: CGPoint, scale: CGSize)?)?
 
+    public var shownScale: CGSize { pose?()?.scale ?? CGSize(width: 1, height: 1) }
+
     public var shownFrame: CGRect {
         let resting = frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY))
-        guard let pose = pose?() else { return resting }
-        let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
-        return CGRect(x: resting.midX - size.width / 2 + pose.offset.x, y: resting.midY - size.height / 2 + pose.offset.y, width: size.width, height: size.height)
+        let offset = pose?()?.offset ?? .zero, scale = shownScale
+        guard offset != .zero || scale != CGSize(width: 1, height: 1) else { return resting }
+        let size = CGSize(width: resting.width * scale.width, height: resting.height * scale.height)
+        return CGRect(x: resting.midX - size.width / 2 + offset.x, y: resting.midY - size.height / 2 + offset.y, width: size.width, height: size.height)
     }
 
     public var shownOpacity: Double { pose?()?.opacity ?? (isFading ? motion.presentation.opacity : Double(alphaValue)) }
@@ -182,6 +185,43 @@ open class LoomHostView: NSObject, LoomFocusHost {
         guard let next = nextResponder else { return }
         (event as? LoomTrackedEvent)?.reached(next)
         next.magnify(with: event)
+    }
+
+    open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame() } } }
+    private var laidOutSize: CGSize?
+
+    public func layoutIfNeeded() {
+        guard needsLayout || laidOutSize != frame.size else { return }
+        laidOutSize = frame.size
+        layout()
+        needsLayout = false
+    }
+
+    open func layoutSubtreeIfNeeded() {
+        layoutIfNeeded()
+        for view in subviews { view.layoutSubtreeIfNeeded() }
+    }
+
+    open func rightMouseDown(with event: LoomInputEvent) { nextResponder?.rightMouseDown(with: event) }
+
+    private var subrole: LoomAccessibilitySubrole?
+    open func accessibilitySubrole() -> LoomAccessibilitySubrole? { subrole }
+
+    open func setAccessibilitySubrole(_ subrole: LoomAccessibilitySubrole?) {
+        guard self.subrole != subrole else { return }
+        self.subrole = subrole
+        LoomHostMotion.requestFrame()
+    }
+
+    public var isInSecureTextField: Bool { sequence(first: self, next: \.superview).contains { $0.accessibilitySubrole() == .secureTextField } }
+
+    open func deliver(_ event: LoomInputEvent) {
+        switch event.eventKind {
+        case .secondaryDown: rightMouseDown(with: event)
+        case .scroll: scrollWheel(with: event)
+        case .magnify: magnify(with: event)
+        default: nextResponder?.deliver(event)
+        }
     }
 
     open var isFlipped: Bool { true }
@@ -233,13 +273,16 @@ open class LoomHostView: NSObject, LoomFocusHost {
         guard view.superview !== self else { return }
         view.superview = self
         view.move(to: window)
+        if !view.isHidden, isHiddenOrHasHiddenAncestor { view.report(true) }
     }
 
     public func removeFromSuperview() {
         guard let superview else { return }
+        let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor
         superview.subviews.removeAll { $0 === self }
         self.superview = nil
         move(to: nil)
+        if appears { report(false) }
         stopSliding()
         stopFading()
         LoomHostMotion.requestFrame()
@@ -303,8 +346,19 @@ open class LoomHostView: NSObject, LoomFocusHost {
         }
     }
 
+    package var slid: CGPoint? { isSliding ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
+
+    package func showFade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+        stopFading()
+        runFade(from: start, to: target, timing, completion: completion)
+    }
+
     public func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         alphaValue = CGFloat(target)
+        runFade(from: start, to: target, timing, completion: completion)
+    }
+
+    private func runFade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         fade += 1
         let turn = fade, now = LoomHostMotion.now()
         LoomHostMotion.timeline.commit(at: now) { $0.set(motion, .opacity, to: start) }
@@ -318,7 +372,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         LoomHostMotion.requestFrame()
     }
 
-    func stopFading() {
+    package func stopFading() {
         guard isFading else { return }
         fade += 1
         isFading = false
@@ -331,6 +385,16 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 }
 
+public enum LoomAccessibilitySubrole { case secureTextField }
+
+public protocol LoomWindowSystem: AnyObject {
+    func isOccluded(_ window: LoomViewWindow) -> Bool?
+    func visibleScreenFrame(of window: LoomViewWindow) -> CGRect?
+    func setCaptureExclusion(_ rect: CGRect?, of window: LoomViewWindow) -> Bool
+    func isFullScreen(_ window: LoomViewWindow) -> Bool?
+    func titleChanged(of window: LoomViewWindow)
+}
+
 open class LoomViewWindow: NSObject, LoomHostWindow {
     private static var numbers = 0
     public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
@@ -339,6 +403,9 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public let root: LoomHostView
     public let router = LoomWindowRouter(endsSwipeWithOwner: true)
     public var blocksSwipe: ((LoomViewWindow) -> Bool)?
+    public weak var system: LoomWindowSystem?
+    open var title = "" { didSet { if title != oldValue { system?.titleChanged(of: self) } } }
+    public var isMovable = true
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
     public var mouseLocationOutsideOfEventStream = CGPoint(x: -1, y: -1)
@@ -379,6 +446,14 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public func convertPoint(toScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x + origin.x, y: point.y + origin.y) }
     public func convertPoint(fromScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
     open func makeKeyAndOrderFront(_ sender: Any?) { (isVisible, isKeyWindow) = (true, true) }
+    open func orderFrontRegardless() { isVisible = true }
+    open var canBecomeKey: Bool { true }
+    public var isOccluded: Bool? { isVisible ? system?.isOccluded(self) : true }
+    open var isFullScreen: Bool? { system?.isFullScreen(self) }
+    public var visibleScreenFrame: CGRect? { system?.visibleScreenFrame(of: self) }
+
+    @discardableResult
+    public func setCaptureExclusion(_ rect: CGRect?) -> Bool { system?.setCaptureExclusion(rect, of: self) ?? (rect == nil) }
 
     @discardableResult
     open func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool {

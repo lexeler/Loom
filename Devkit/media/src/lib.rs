@@ -5,6 +5,7 @@ mod frames;
 mod gif;
 mod large;
 mod process;
+mod resample;
 mod sound;
 mod stickers;
 mod still;

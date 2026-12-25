@@ -505,7 +505,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var windowPointerPress: WindowPointerPress?
     private var longPress: DispatchWorkItem?
     private var firedLongPress = false
-    public private(set) weak var activeElement: Element?
+    public internal(set) weak var activeElement: Element?
     public private(set) var activationEvent: NSEvent?
     public static var buttonPointer = false
     public static var buttonFeedback = false
@@ -3702,27 +3702,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var toggleEscape: Any?
     private var toggleResign: [NSObjectProtocol] = []
 
-    func opensMenu(_ e: Element) -> Bool { e.style.onMenu != nil && !e.style.disabled }
-
-    func menuTarget(_ e: Element) -> Element? {
-        var p: Element? = e
-        while let x = p {
-            if opensMenu(x) { return x }
-            p = x.parent
-        }
-        return nil
-    }
-
     func frameInRoot(_ e: Element) -> CGRect { e.layoutFrameInRoot }
-
-    @discardableResult
-    func openMenu(_ e: Element, event: NSEvent) -> Bool {
-        guard let a = e.style.onMenu, !isBusy(e) else { return false }
-        menuEvent = event
-        defer { menuEvent = nil }
-        runtime.perform(action: a, on: e, arguments: e.style.menuPoint ? menuPointArguments(e, event) : [])
-        return true
-    }
 
     func openMenuForAccessibility(_ e: Element) -> Bool {
         guard let initialTarget = menuTarget(e), window != nil else { return false }
@@ -3744,11 +3724,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func rightMouseDown(with event: NSEvent) {
-        releasePointerLock()
-        if let onHostSecondaryPointer, onHostSecondaryPointer(event, convert(event.locationInWindow, from: nil)) { return }
-        if !openContextMenu(event, at: convert(event.locationInWindow, from: nil)) {
-            super.rightMouseDown(with: event)
-        }
+        if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
     }
 
     private var pressedLink: (Element, String)?
@@ -4318,21 +4294,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return box.overlappingFrames
         }
         return (e.renderObject as? SegmentsLayer)?.slotFrames ?? []
-    }
-
-    func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil, turning side: Bool? = nil) {
-        if e.kind == .button && e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
-        activeElement = e
-        if e.kind == .toggle, !e.style.disabled {
-            let newValue = Value.bool(side ?? (e.style.value == 0))
-            if e.style.binding != nil {
-                runtime.writeBinding(e, newValue)
-            } else if action == nil, let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [newValue], directInput: directInput)
-                return
-            }
-        }
-        if let a = action ?? e.style.onTap { runtime.perform(action: a, on: e, arguments: action == nil ? tapPointArguments(e, local) : [], directInput: directInput) }
     }
 
     private func scrub(_ e: Element, _ phase: String, _ value: Double?) {

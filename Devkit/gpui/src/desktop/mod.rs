@@ -1,4 +1,6 @@
 mod access;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod address;
 #[cfg(target_os = "linux")]
 mod activation;
 #[cfg(any(target_os = "linux", target_os = "windows"))]

@@ -76,6 +76,13 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         page?.sizeChanged()
     }
 
+    #if os(Linux)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        page?.windowChanged()
+    }
+    #endif
+
     #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 

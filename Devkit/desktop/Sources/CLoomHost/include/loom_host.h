@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     uint32_t start, length;
     float advance;
-    bool rtl;
+    bool rtl, color;
 } LoomTextCluster;
 typedef struct {
     float ascent, descent, cap_height;
@@ -325,6 +325,7 @@ void loom_snapshot_begin(void);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
+void loom_turn_depth(float p, float q, float r);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { uint32_t state, width, height; } LoomPanel;
 void loom_panel_begin(float width, float height);
@@ -407,6 +408,7 @@ void loom_access_character(uint8_t bytes, bool starts_word, float x, float width
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
 bool loom_host_active(void);
+bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
 void loom_host_hide(void);
@@ -415,6 +417,8 @@ void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
 void loom_host_shield(bool wanted);
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+typedef struct { uint8_t bytes[16]; } LoomLocalAddress;
+LoomLocalAddress loom_local_address(void);
 typedef struct { uint32_t width, height, rotation; bool bt601, full; int64_t time; } LoomCameraFrame;
 #ifdef _WIN32
 void loom_camera_start(uint32_t id, const char *_Nonnull link, bool (*_Nonnull active)(uint32_t), void (*_Nonnull frame)(uint32_t, LoomCameraFrame), void (*_Nonnull finish)(uint32_t, uint32_t));
@@ -692,6 +696,17 @@ static inline uint32_t loom_movie_add_sound(uint32_t id, const uint8_t *_Nonnull
 }
 static inline bool loom_movie_still(const uint8_t *_Nonnull planes, size_t count, LoomMovieFormat format, uint8_t *_Nonnull rgba, size_t length) {
     return count > 0 && length > 0 && loom_movie_pixels((LoomVideoPixels){planes, count}, format, (LoomMaskBuffer){rgba, length});
+}
+bool loom_film_open(uint32_t id, const char *_Nonnull path, void (*_Nonnull picture)(uint32_t id, uint32_t width, uint32_t height), void (*_Nonnull event)(uint32_t id, uint32_t kind, int64_t value));
+void loom_film_play(uint32_t id);
+void loom_film_pause(uint32_t id);
+void loom_film_seek(uint32_t id, int64_t time);
+void loom_film_volume(uint32_t id, float volume);
+int64_t loom_film_time(uint32_t id);
+bool loom_film_read(uint32_t id, LoomMaskBuffer planes);
+void loom_film_close(uint32_t id);
+static inline bool loom_film_copy(uint32_t id, uint8_t *_Nonnull planes, size_t length) {
+    return length > 0 && loom_film_read(id, (LoomMaskBuffer){planes, length});
 }
 static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time, int64_t duration) {
     if (length > 0) { loom_video_frame(id, (LoomVideoPixels){data, length}, time, duration); }

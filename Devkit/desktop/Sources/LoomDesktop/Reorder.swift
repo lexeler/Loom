@@ -77,7 +77,12 @@ final class Reorder {
         guard isCurrent else { return false }
         if !drag.lazy { slots = loop.rowSlots(in: container) }
         drag.lift(at: slot.origin)
+        session.runtime.holdDisplayOrder(of: loop)
         return true
+    }
+
+    func releaseOrder() {
+        if drag.isActive { session.runtime.releaseDisplayOrder() }
     }
 
     func position(at time: Double) -> CGPoint {

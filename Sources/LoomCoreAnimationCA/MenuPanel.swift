@@ -40,6 +40,11 @@ public final class LoomMenuShadowLayer: CALayer {
         cutout.add(LoomMenuLayerAnimation.keyframe("path", masks, times, duration), forKey: "unfold")
     }
 
+    public func update(roundedRect shape: CGRect, cornerRadius: CGFloat) {
+        let corner = LoomMenuPanelLayout.corner(cornerRadius, in: shape)
+        update(shape: CGPath(roundedRect: shape, cornerWidth: corner, cornerHeight: corner, transform: nil), in: shape)
+    }
+
     public func update(shape: CGPath, in bounds: CGRect) {
         let inset = LoomMenuShadowLayer.inset
         CATransaction.begin()

@@ -13,8 +13,10 @@ final class LoomMountedLayer {
     private var shown = false
     private var playable: Bool?
     private var stopped = false
+    var visibleSince = 0.0
     private var ownsLayer: Bool { view.hosted.hostedMount === self }
     var isCurrent: Bool { !stopped && ownsLayer }
+    var isPlayable: Bool { playable == true }
 
     init?(_ element: Element, _ hosted: LoomHostedLayer) {
         guard let layer = hosted.mountLayer as? SimpleLayer else { return nil }
@@ -143,13 +145,18 @@ extension LoomView {
 
     func syncHostedPlayback() {
         syncNativePlayback()
-        lazy var viewport = visibleRect
+        let viewport = visibleRect
+        var starts = hostedPace.starts(in: viewport, at: LoomHostMotion.now()), waits = false
         for mounted in mountedLayers where mounted.isCurrent {
             mounted.setShown(documentLayer != nil ? playsHostedLayers : isShown)
             if mounted.isCurrent, mounted.hosted.playsMedia {
-                mounted.setPlayable(canPlay(mounted, in: viewport))
+                let plays = canPlay(mounted, in: viewport), admitted = plays && admits(mounted, &starts, in: viewport)
+                if !plays { mounted.visibleSince = 0 }
+                mounted.setPlayable(admitted)
+                if plays, !admitted { waits = true }
             }
         }
+        if waits { retryHostedStarts() }
     }
 
     func rescaleHostedLayers() {

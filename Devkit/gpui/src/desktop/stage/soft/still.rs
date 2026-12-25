@@ -248,7 +248,7 @@ mod tests {
         media::tests::exclusive,
         stage::{
             STAGE, Shape, begin, expect_single_frame, layer::{loom_fade_begin, loom_mix_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
-            loom_shadow, reset, soft::{SHADOW_AREA, loom_blur_begin, loom_blur_end, shadow},
+            loom_shadow, reset, soft::{SHADOW_AREA, loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_depth, loom_turn_end, shadow},
         },
     };
     use gpui::{Hsla, RenderImage, rgba};
@@ -387,6 +387,30 @@ mod tests {
             let whole = canvas();
             assert!(!whole.2 && whole.0.iter().zip(&patched.0).all(|(a, b)| a.abs_diff(*b) <= 1), "{mode}");
         }
+        reset();
+    }
+
+    #[test]
+    fn a_changed_view_with_depth_is_drawn_into_the_kept_content() {
+        let _guard = exclusive();
+        let draw = |color: u32| {
+            page(RED, &PLACES);
+            assert!(loom_turn_begin());
+            loom_quad(0., 0., 60., 40., 0., 0., 0., 0., color, 0., 0);
+            loom_turn_depth(0.002, 0.001, 1.);
+            assert!(loom_turn_end(1., 0.1, 0., 1., 210., 230., 1.));
+        };
+        let blur = |color: u32| assert!(still(4.4, [1., 0., 0.], 1., || draw(color)));
+        reset();
+        blur(RED);
+        sweep();
+        blur(BLUE);
+        let patched = canvas();
+        reset();
+        blur(BLUE);
+        let whole = canvas();
+        assert_eq!((patched.2, whole.2), (true, false));
+        assert!(whole.0.iter().zip(&patched.0).all(|(a, b)| a.abs_diff(*b) <= 1));
         reset();
     }
 

@@ -269,6 +269,10 @@ final class WallpaperTests: XCTestCase {
         }
         XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"", ".cornerRadius(30)"))
         XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"", ".opacity(0.5)"))
+        let turn = ".rotation3D(30, axis: \"y\")"
+        let flat = try patterned(", pattern: \"missing\"", turn)
+        XCTAssertNotEqual(flat, try patterned(", pattern: \"stars\"", turn))
+        XCTAssertNotEqual(flat, try patterned("", turn))
         XCTAssertNotEqual(try patterned(", pattern: \"stars\"", colors: "[]"), try patterned("", ".hidden(true)"))
     }
 }

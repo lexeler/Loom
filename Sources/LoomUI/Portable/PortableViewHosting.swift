@@ -100,8 +100,17 @@ public extension LoomView {
     func announceLayoutChange(focusingFirst: Bool = false) { postLayoutChange() }
     func adoptBacking(of window: LoomViewWindow?) {}
 
-    func mouseMoved(with event: LoomInputEvent) { surface.pointerMoved(event) }
-    func mouseExited(with event: LoomInputEvent) { surface.pointerMoved(nil) }
+    func mouseMoved(with event: LoomInputEvent) {
+        _ = surfaceTakes(event)
+        onHostPointerMove?(convert(event.locationInWindow, from: nil))
+    }
+
+    func mouseExited(with event: LoomInputEvent) {
+        _ = surfaceTakes(event)
+        onHostPointerMove?(nil)
+    }
+
+    func preferLayerBackedListRendering() {}
 
     @discardableResult
     func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {

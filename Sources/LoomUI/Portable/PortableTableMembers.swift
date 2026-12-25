@@ -25,8 +25,9 @@ public extension LoomView {
     static func keyName(_ event: LoomInputEvent) -> String? { LoomKeyNames.navigation(event.keyCode) }
     func isLifted(_ element: Element) -> Bool { surface.isLifted(element) }
     func renderedImage(ofElement id: String, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
-        guard let element = element(id: id), let image = surface.picture(in: rect(of: element), scale: scale) else { return nil }
-        return (image, rect(of: element))
+        updateIfPending()
+        guard let frame = element(id: id).map({ rect(of: $0) }), let image = renderedImage(of: frame, scale: scale) else { return nil }
+        return (image, frame)
     }
 
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? {

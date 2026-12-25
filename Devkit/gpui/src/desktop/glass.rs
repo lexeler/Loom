@@ -370,24 +370,45 @@ fn reset_mask_buffer(mask: &mut Vec<u8>, needed: usize) {
     }
 }
 
-fn compose_into(glyphs: &[Glyph], mask: &mut Vec<u8>) -> Option<([i64; 2], [i64; 2])> {
-    let Some(first) = glyphs.first() else {
-        reset_mask_buffer(mask, 0);
-        return None;
-    };
-    let mut low = first.origin;
-    let mut high = low;
-    for glyph in glyphs {
+struct MaskBounds {
+    low: [i64; 2],
+    high: [i64; 2],
+}
+
+impl MaskBounds {
+    fn empty() -> Self {
+        Self { low: [i64::MAX; 2], high: [i64::MIN; 2] }
+    }
+
+    fn include(&mut self, glyph: &Glyph) -> bool {
         for axis in 0..2 {
-            low[axis] = low[axis].min(glyph.origin[axis]);
-            high[axis] = high[axis].max(glyph.origin[axis] + glyph.size[axis]);
+            self.low[axis] = self.low[axis].min(glyph.origin[axis]);
+            self.high[axis] = self.high[axis].max(glyph.origin[axis] + glyph.size[axis]);
+            if self.high[axis].saturating_sub(self.low[axis]) > MAX_MASK_SIDE {
+                return false;
+            }
         }
+        true
     }
-    let extent = [high[0] - low[0], high[1] - low[1]];
-    if extent.iter().any(|side| *side > MAX_MASK_SIDE) {
+}
+
+#[cfg(test)]
+fn compose_into(glyphs: &[Glyph], mask: &mut Vec<u8>) -> Option<([i64; 2], [i64; 2])> {
+    let mut bounds = MaskBounds::empty();
+    if !glyphs.iter().all(|glyph| bounds.include(glyph)) {
         reset_mask_buffer(mask, 0);
         return None;
     }
+    compose_bounded(glyphs, bounds, mask)
+}
+
+fn compose_bounded(glyphs: &[Glyph], bounds: MaskBounds, mask: &mut Vec<u8>) -> Option<([i64; 2], [i64; 2])> {
+    if glyphs.is_empty() {
+        reset_mask_buffer(mask, 0);
+        return None;
+    }
+    let MaskBounds { low, high } = bounds;
+    let extent = [high[0] - low[0], high[1] - low[1]];
     let [width, height] = extent;
     let needed = (width * height) as usize;
     reset_mask_buffer(mask, needed);
@@ -437,7 +458,8 @@ fn rasterize(system: &WindowTextSystem, label: Label, scratch: &mut LabelScratch
     let advance = f32::from(shaped.width);
     let variants = f32::from(SUBPIXEL_VARIANTS_X);
     scratch.glyphs.clear();
-    for run in &shaped.runs {
+    let mut bounds = MaskBounds::empty();
+    'runs: for run in &shaped.runs {
         for glyph in run.glyphs.iter() {
             let x = ((label.origin[0] + f32::from(glyph.position.x)) * label.scale * variants)
                 .round()
@@ -456,18 +478,23 @@ fn rasterize(system: &WindowTextSystem, label: Label, scratch: &mut LabelScratch
             let Some(resolved) = scratch.resolve_glyph(system, params, label.light, color) else {
                 continue;
             };
-            scratch.glyphs.push(Glyph {
+            let glyph = Glyph {
                 origin: [
                     x.floor() as i64 + resolved.origin[0],
                     y as i64 + resolved.origin[1],
                 ],
                 size: resolved.size,
                 coverage: resolved.coverage,
-            });
+            };
+            if !bounds.include(&glyph) {
+                scratch.glyphs.clear();
+                break 'runs;
+            }
+            scratch.glyphs.push(glyph);
         }
     }
     let glyph_count = scratch.glyphs.len();
-    let composed = compose_into(&scratch.glyphs, &mut scratch.mask);
+    let composed = compose_bounded(&scratch.glyphs, bounds, &mut scratch.mask);
     scratch.glyphs.clear();
     if scratch.glyphs.capacity() > MAX_GLYPH_SCRATCH
         && glyph_count <= scratch.glyphs.capacity() / 4
@@ -780,6 +807,61 @@ mod tests {
 
         assert!(compose_into(&small_glyph, &mut mask).is_some());
         assert!(mask.capacity() <= MAX_MASK_SCRATCH);
+    }
+
+    #[test]
+    fn label_mask_accepts_the_exact_limit_in_either_direction() {
+        for sign in [-1, 1] {
+            let at_limit = glyph([sign * (MAX_MASK_SIDE - 2), 0], 91);
+            let (_, extent, pixels) = compose(&[glyph([0, 0], 73), at_limit]).unwrap();
+            assert_eq!(extent, [MAX_MASK_SIDE, 1]);
+            assert_eq!(pixels.len(), MAX_MASK_SIDE as usize);
+            let outside = glyph([sign * (MAX_MASK_SIDE - 1), 0], 91);
+            assert!(compose(&[glyph([0, 0], 73), outside]).is_none());
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn oversized_label_stops_resolving_glyphs_and_clears_the_previous_mask() {
+        use gpui::{AppContext, TestAppContext};
+
+        let _guard = crate::desktop::media::tests::exclusive();
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(
+            gpui::size(px(320.), px(240.)),
+            crate::desktop::window::screen_view,
+        );
+        cx.update_window(handle.into(), |_, window, _| {
+            let system = window.text_system();
+            let mut scratch = LabelScratch::default();
+            let render = |text: &str, scratch: &mut LabelScratch| {
+                rasterize(system, Label {
+                    text,
+                    face: font("IBM Plex Sans"),
+                    size: 96.,
+                    scale: 1.,
+                    origin: [0., 0.],
+                    light: false,
+                }, scratch)
+            };
+            let first = render("W", &mut scratch);
+            assert!(!scratch.mask.is_empty());
+            let start = scratch.glyph_tick;
+            let long = "W".repeat(256);
+            let rejected = render(&long, &mut scratch);
+            assert!(rejected.advance > MAX_MASK_SIDE as f32);
+            assert_eq!((rejected.width, rejected.height), (0, 0));
+            assert!(scratch.mask.is_empty());
+            assert!(scratch.glyphs.is_empty());
+            assert!(scratch.glyph_tick - start < long.len() as u64);
+            let last = render("W", &mut scratch);
+            assert_eq!(last, first);
+            assert!(!scratch.mask.is_empty());
+        })
+        .unwrap();
+        drop(cx);
+        surface::recycle();
     }
 
     #[cfg(feature = "capture")]

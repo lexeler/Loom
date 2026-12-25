@@ -5449,12 +5449,12 @@ public final class LoomRuntime {
         itemsInDisplayOrder(e, rawItems(e, node: node))
     }
 
-    package func holdDisplayOrder(of e: Element) {
+    public func holdDisplayOrder(of e: Element) {
         let node = nodes[Int(e.node)]
         heldOrder = HeldOrder(loop: e, keys: rowKeys(e, node: node, items: rawItems(e, node: node)))
     }
 
-    package func releaseDisplayOrder() { heldOrder = nil }
+    public func releaseDisplayOrder() { heldOrder = nil }
 
     private func rowKeys(_ e: Element, node: Node, items: [Value]) -> [Value] {
         items.enumerated().map { index, item in rowKey(node, locals: rowLocals(e, node: node, item: item, index: index), item: item) }

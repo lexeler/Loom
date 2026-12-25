@@ -2,8 +2,17 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+struct HostWheel {
+    var dx = 0.0
+    var dy = 0.0
+    var precise = true
+    var momentum: LoomEventPhase = []
+}
+
 struct GlideOwner {
-    enum Kind { case scroll, action, field, screen, titles }
+    enum Kind { case scroll, action, field, screen, titles, host }
+
+    static let host = GlideOwner(.host)
 
     let kind: Kind
     private(set) weak var element: Element?
@@ -11,6 +20,8 @@ struct GlideOwner {
     private(set) weak var screen: Screen?
     var last: CGPoint?
     var time: Double?
+
+    private init(_ kind: Kind) { self.kind = kind }
 
     init(_ element: Element, _ kind: Kind) { (self.element, self.kind) = (element, kind) }
 
@@ -91,10 +102,17 @@ extension Screen {
         return moves
     }
 
+    func passesToHost(_ p: CGPoint, _ wheel: HostWheel) -> Bool {
+        guard pageSwipes.isEmpty, hostWheel?(p, wheel) == true else { return false }
+        glideOwner = wheel.precise ? .host : nil
+        return true
+    }
+
     func endGlide() {
         guard let owner = glideOwner else { return }
         glideOwner = nil
         if owner.kind == .screen { owner.screen?.endGlide() }
+        if owner.kind == .host, let last = owner.last { _ = hostWheel?(last, HostWheel(momentum: .ended)) }
         guard owner.kind == .action, let last = owner.last, let e = owner.element, fieldIsVisible(e), !e.style.disabled,
               let action = e.style.onScroll, let local = window(e).inverse?.apply(last) else { return }
         performScroll(action, on: e, at: local, dx: 0, dy: 0, precise: true, momentum: "ended")
@@ -158,6 +176,7 @@ extension Screen {
             guard let child = owner.screen, nested.values.contains(where: { $0 === child }) else { return false }
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
+        if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
         if owner.kind == .field {
             guard let field = owner.field, field === painter.field, let e = field.element else { return false }
             let limit = FieldLayout(e, type, field: field, texts: painter.texts).overflow, step = GlideOwner.step(min(field.scroll, limit), limit, by: dy)

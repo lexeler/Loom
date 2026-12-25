@@ -3,7 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 import XCTest
 
 final class PortableLoomViewTests: XCTestCase {
@@ -16,6 +16,7 @@ final class PortableLoomViewTests: XCTestCase {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
         var textFieldInset: CGFloat = 8
+        var dragThreshold: CGFloat = 3
         var events: [String] = []
         var takesPinch = false
         var secretTexts: [String: String] = [:]
@@ -32,6 +33,13 @@ final class PortableLoomViewTests: XCTestCase {
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
         func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("magnify \(Int(point.x)) \(Int(point.y))"); return takesPinch }
+        var inspects = false
+        func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? {
+            guard inspects else { return nil }
+            events.append("inspect \(Int(bounds.width)) \(Int(bounds.height))")
+            return LoomElementInspector(runtime: session.runtime, bounds: bounds, pressed: session.runtime.root.children.first, drawnFrameInRoot: { $0.frame },
+                                        isInteractive: isInteractive, inspectionColor: { _ in nil }, inspectionText: { _, _ in ("", nil, 0) })
+        }
         func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
@@ -168,6 +176,36 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(view.textInputResponder(id: "field") === host)
         view.media = nil
         XCTAssertNil(view.textInputResponder(id: "field"))
+    }
+
+    func testMetricsKeepTheLastUpdateAndCountHostedLayers() throws {
+        var reported: LoomMetrics?
+        view.onUpdate = { reported = $0 }
+        view.runtime.set("name", .string("Ann"))
+        view.updateNow()
+        XCTAssertEqual(view.metrics.elements, view.runtime.liveElements)
+        XCTAssertEqual(view.metrics.liveLayers, 0)
+        XCTAssertGreaterThan(view.metrics.lastFlush, 0)
+        XCTAssertGreaterThan(view.metrics.lastLayout, 0)
+        XCTAssertEqual(reported?.lastLayout, view.metrics.lastLayout)
+        XCTAssertEqual(reported?.lastRender, view.metrics.lastRender)
+        let media = LoomView(document: try LoomCompiler.compile("VStack { Media(\"clip\").frame(width: 20, height: 20) }"), context: LoomUIContext(theme: .light, localize: { $0 }),
+                             frame: CGRect(x: 0, y: 0, width: 100, height: 60), layers: { _ in
+                                Thread.sleep(forTimeInterval: 0.002)
+                                return LoomLayerHostSlot(plane: .content, name: "clip")
+                             }, trust: .app)
+        XCTAssertGreaterThanOrEqual(media.metrics.lastRender, 1)
+        media.updateNow()
+        XCTAssertEqual(media.metrics.liveLayers, 1)
+    }
+
+    func testTheInspectorOfTheSurfaceComesFirst() throws {
+        XCTAssertEqual(view.agentTree(limit: 10).compactMap { $0["id"] as? String }, ["button", "field", "plain"])
+        surface.inspects = true
+        let button = try XCTUnwrap(view.agentTree(limit: 10, details: true, element: "button").first)
+        XCTAssertEqual(button["pressed"] as? Bool, true)
+        XCTAssertEqual(button["tappable"] as? Bool, true)
+        XCTAssertEqual(surface.events, ["inspect 100 60"])
     }
 
     func testFocusReachesTheFieldAndTheHost() throws {
@@ -427,6 +465,16 @@ final class PortableLoomViewTests: XCTestCase {
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
         XCTAssertFalse(surface === first)
         XCTAssertEqual(surface.textFieldInset, 0)
+    }
+
+    func testTheDragThresholdReachesEverySurface() throws {
+        XCTAssertEqual(view.dragThreshold, 3)
+        view.dragThreshold = 0
+        XCTAssertEqual(surface.dragThreshold, 0)
+        let first = surface
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
+        XCTAssertFalse(surface === first)
+        XCTAssertEqual(surface.dragThreshold, 0)
     }
 
     func testASecretTextStaysWithTheSurfaceAndOutOfTheDocument() throws {

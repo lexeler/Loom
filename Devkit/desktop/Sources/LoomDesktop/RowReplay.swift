@@ -23,6 +23,7 @@ final class RowRecording {
     }
 
     static let longest = 120
+    static let longestRest = 8
     let element: Element
     var turn = 0
     var fits = true
@@ -43,6 +44,9 @@ final class RowRecording {
     var blocks: [TextBlock] = []
     var wait = 1
     var resumes = 0
+    var isUsed = false
+    var rest = 0
+    var rests = 0
 
     init(_ element: Element) { self.element = element }
 }
@@ -63,14 +67,24 @@ extension Painter {
     func row(_ e: Element) -> RowRecording? {
         let id = ObjectIdentifier(e), isChanging = animations.isChanging
         guard !isChanging || rows[id] != nil, !animations.displaces(e) else { return nil }
-        if let known = rows[id], known.element === e, known.isKnown, !e.isRevised {
+        let known = rows[id].flatMap { $0.element === e && $0.isKnown ? $0 : nil }
+        if let known, !e.isRevised || turn < known.rests {
             show(known)
             return known
         }
         guard !isChanging else { return nil }
         let made = RowRecording(e)
-        made.reach = .null
-        survey(e, made, at: .zero)
+        if let known, !known.isUsed {
+            made.rest = known.rest
+            if known.rests == 0 {
+                made.rest = min(RowRecording.longestRest, max(1, known.rest * 2))
+                (made.rests, made.fits) = (turn + made.rest, false)
+            }
+        }
+        if made.rests == 0 {
+            made.reach = .null
+            survey(e, made, at: .zero)
+        }
         rows[id] = made
         show(made)
         return made
@@ -104,6 +118,7 @@ extension Painter {
         guard let reach = row.reach else { return false }
         let area = c.t.area(reach.offsetBy(dx: row.element.frame.minX, dy: row.element.frame.minY))
         guard !area.touches(visible, within: 60) else { return false }
+        row.isUsed = true
         let isFar = !area.touches(visible, within: 400)
         return row.animated.allSatisfy { !transitions.changes($0) && (stands($0) || isFar && cycles($0)) }
     }
@@ -129,6 +144,7 @@ extension Painter {
         row.origin = origin
         row.visible = visible
         row.age += 1
+        row.isUsed = true
         row.wait = 1
         replayed += 1
         row.blocks.forEach(type.keep)
@@ -192,11 +208,11 @@ extension Painter {
             return
         }
         let children = e.children
-        if row.fits { row.fits = look.repeats && look.children == nil && Self.repeats(e.kind) && e.renderObject === look && (children.isEmpty || showsPlainly(e)) }
+        if row.fits { row.fits = look.repeats && look.children == nil && Self.repeats(e.kind) && e.renderObject === look && (children.isEmpty || showsAll(e)) }
         if let changes = look.changes { row.changes.append(changes) }
         if !animations.leaves(e) || transitions.changes(e) { row.animated.append(e) }
         if let reach = row.reach {
-            let isBound = look.isPlain && look.children == nil && !e.rightToLeft && !e.kind.isScroll && e.kind != .hscroll && Self.staysNear(look.shadow?.plan) && e.style.replicate == .null
+            let isBound = look.isPlain && look.children == nil && !e.rightToLeft && !e.kind.isScroll && e.kind != .hscroll && Self.staysNear(look.shadow?.plan) && e.style.replicate == .null && !animations.matches(e)
             row.reach = isBound ? e.kind.isTransparent ? reach : reach.union(CGRect(origin: origin, size: e.frame.size)) : nil
         }
         guard row.fits || row.reach != nil else { return }

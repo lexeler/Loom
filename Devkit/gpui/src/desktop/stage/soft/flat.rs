@@ -1,7 +1,8 @@
-use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, rounded, seen};
+use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, projected, rounded, seen};
 use crate::desktop::{
     media,
     stage::{Shape, Stage, layer::{is_on_grid, touches, whole_pixels}, rect},
+    turn::Placement,
 };
 use gpui::{Bounds, Pixels, RenderImage, px};
 use std::sync::Arc;
@@ -27,12 +28,12 @@ fn output_size(place: &Bounds<Pixels>, resolution: f32) -> [u32; 2] {
     [place.size.width, place.size.height].map(|side| (f32::from(side) * resolution).round().max(1.) as u32)
 }
 
-fn sign_turn(key: &mut Vec<u32>, [width, height]: [u32; 2], t: Transform) {
-    key.extend([u32::MAX - 2, width, height]);
-    key.extend([t.sx, t.kx, t.ky, t.sy, t.tx, t.ty].map(f32::to_bits));
+fn sign_turn(key: &mut Vec<u32>, resolution: f32, [width, height]: [u32; 2], turn: Placement) {
+    key.extend([u32::MAX - 2, resolution.to_bits(), width, height]);
+    key.extend(turn.bits());
 }
 
-pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Transform>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
+pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Placement>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
     let (scale, [left, top, ..]) = (s.scale, edges(&place));
     let [width, height] = output_size(&place, scale);
     let size = if turn.is_some() { group.size(scale) } else { [width, height] };
@@ -54,13 +55,13 @@ pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn:
     let (mut resolution, mut output) = (scale, [width, height]);
     if let Some(t) = turn {
         let [x, y, ..] = edges(&group.bounds);
-        let (t, cut) = (t.pre_translate(x, y).post_translate(-left, -top), key.len());
-        sign_turn(&mut key, output, t);
+        let (t, cut) = (t.on_grid(x, y, 1.).moved(-left, -top), key.len());
+        sign_turn(&mut key, scale, output, t);
         if !s.is_single && !s.layers.held.contains_key(key.as_slice()) {
             let coarse = scale.min((TURNING_AREA / (f32::from(place.size.width) * f32::from(place.size.height))).sqrt());
             if coarse < scale && s.layers.turns[1] {
                 let fine = key.split_off(cut);
-                sign_turn(&mut key, output_size(&place, coarse), t);
+                sign_turn(&mut key, coarse, output_size(&place, coarse), t);
                 if s.layers.held.contains_key(key.as_slice()) {
                     key.truncate(cut);
                     key.extend(fine);
@@ -95,11 +96,20 @@ pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn:
             return bitmap(map.width(), map.height(), map.take());
         };
         let [x, y, ..] = edges(&group.bounds);
-        let t = t.pre_translate(x, y).pre_scale(1. / scale, 1. / scale);
-        let mut turned = Pixmap::new(width, height)?;
-        let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t), anti_alias: true, ..Paint::default() };
-        let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t)?;
-        turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
+        let t = t.on_grid(x, y, scale);
+        let turned = if t.is_flat() {
+            let mut turned = Pixmap::new(width, height)?;
+            let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t.flat), anti_alias: true, ..Paint::default() };
+            let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t.flat)?;
+            turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
+            turned
+        } else {
+            let (mut turned, _) = projected(&t, map.as_ref(), &place, [left, top], [resolution; 2], [width, height])?;
+            if let Some(mask) = &mask {
+                turned.apply_mask(mask);
+            }
+            turned
+        };
         let canvas = Canvas { map, resolution: scale, sigma: 0., used: true, marks: Vec::new(), is_patched: false };
         s.layers.canvases.insert(key[..content].to_vec(), canvas);
         bitmap(width, height, turned.take())
@@ -116,15 +126,11 @@ pub(super) fn is_drawable(area: &Bounds<Pixels>, scale: f32) -> bool {
     w.max(h) <= MAX_TURNED_SIDE && w * h <= STILL_AREA
 }
 
-pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Option<Transform>, clips: &[RoundedArea], opacity: f32) -> bool {
+pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Option<Placement>, clips: &[RoundedArea], opacity: f32) -> bool {
     let Some(mut group) = s.frame.items.get(start..).and_then(|items| Group::gather(items, start, &s.frame.stops, &s.layers.drawn)) else { return false };
     let (scale, Some(&clip)) = (s.scale, s.clips.last()) else { return false };
     let whole = match turn {
-        Some(t) => {
-            let [l, t0, r, b] = edges(&group.bounds);
-            let Some(area) = Rect::from_ltrb(l, t0, r, b).and_then(|area| area.transform(t)) else { return false };
-            rect(area.left(), area.top(), area.width(), area.height())
-        }
+        Some(t) => t.area(edges(&if t.is_flat() { group.bounds } else { whole_pixels(group.bounds, scale).dilate(px(1. / scale)) })).unwrap_or(clip),
         None => group.bounds,
     };
     let whole = whole_pixels(whole, scale);
@@ -133,7 +139,7 @@ pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Opti
     if !place.is_empty() {
         group.bounds = match turn {
             Some(t) => {
-                let shown = if is_drawable(&group.bounds, scale) { Some(group.bounds) } else { seen(t, &clip).map(|seen| group.bounds.intersect(&seen)) };
+                let shown = if is_drawable(&group.bounds, scale) { Some(group.bounds) } else { seen(t.flat, &clip).filter(|_| t.is_flat()).map(|seen| group.bounds.intersect(&seen)) };
                 let Some(shown) = shown.filter(|shown| !shown.is_empty() && is_drawable(shown, scale)) else { return false };
                 whole_pixels(shown, scale).dilate(px(1. / scale))
             }
@@ -204,7 +210,7 @@ mod tests {
         media::tests::exclusive,
         stage::{
             STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_end},
+            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
         },
     };
 
@@ -348,6 +354,74 @@ mod tests {
         let [draw] = &pictures()[..] else { panic!() };
         assert_eq!((count(), draw.opacity), (1, 0.5));
         assert_eq!([color(draw, 95., 60.), color(draw, 95., 80.)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+    }
+
+    #[test]
+    fn a_view_with_depth_is_a_trapezoid_in_software() {
+        let _guard = exclusive();
+        for scale in [1., 2., 4.] {
+            let draw = |depth: f32, rounds: f32| {
+                start(scale);
+                assert!(loom_turn_begin());
+                loom_shadow(0., 0., 100., 50., 0., 0., 0., 0., 0., 0., 0., 0., false, RED);
+                loom_shadow(0., 50., 100., 50., 0., 0., 0., 0., 0., 0., 0., 0., false, BLUE);
+                if rounds > 0. {
+                    loom_turn_clip(20., 20., 100., 100., rounds, 0., 0., 0.);
+                }
+                loom_turn_depth(0., depth, 1.);
+                assert!(loom_turn_end(1., 0., 0., 1., 20., 20., 1.));
+                let [draw] = &pictures()[..] else { panic!() };
+                media::Draw { data: draw.data(), ..*draw }
+            };
+            let flat = draw(0., 0.);
+            assert_eq!([color(&flat, 22., 118.), color(&flat, 118., 118.), color(&flat, 60., 72.)], [[0, 0, 255, 255]; 3]);
+            let deep = draw(0.01, 0.);
+            let [left, top, right, bottom] = edges(&deep.bounds);
+            assert!([10. - left, 20. - top, right - 120., bottom - 60.].iter().all(|soft| (0.0..4.).contains(soft)), "{:?}", deep.bounds);
+            let shown = [(22., 21.), (112., 21.), (60., 50.), (12., 58.), (58., 58.), (66., 58.), (110., 50.)].map(|(x, y)| color(&deep, x, y));
+            assert_eq!(shown, [[255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255], [0, 0, 255, 255], [0; 4], [0; 4]]);
+            let round = draw(0.01, 20.);
+            assert_eq!([color(&round, 22., 21.), color(&round, 60., 30.), color(&round, 12., 58.)], [[0; 4], [255, 0, 0, 255], [0; 4]]);
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_view_that_reaches_the_eye_is_drawn_in_software() {
+        let _guard = exclusive();
+        for (view, depth, [sx, tx], (x, y)) in [([0., 0., 100., 100.], 0.125, [0.984375, -0.125], (7.2, 0.5)), ([-1000., 0., 2000., 100.], 0.0009989, [2., 0.], (80., 40.))] {
+            start(1.);
+            assert!(loom_turn_begin());
+            loom_shadow(view[0], view[1], view[2], view[3], 0., 0., 0., 0., 0., 0., 0., 0., false, RED);
+            loom_turn_depth(depth, 0., 1.);
+            assert!(loom_turn_end(sx, 0., 0., 1., tx, 0., 1.));
+            let [draw] = &pictures()[..] else { panic!("{depth}") };
+            assert!(color(draw, x, y)[0] > 0, "{depth}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_kept_picture_belongs_to_one_depth_and_one_resolution() {
+        let _guard = exclusive();
+        reset();
+        let mut turned = |depth: f32, side: f32, moves: bool| {
+            begin(rect(0., 0., side, side), 1.);
+            set_window_effects(false);
+            STAGE.with_borrow_mut(|s| s.layers.turns[1] = moves);
+            assert!(loom_turn_begin());
+            loom_shadow(0., 0., 600., 600., 0., 0., 0., 0., 0., 0., 0., 0., false, RED);
+            loom_turn_depth(depth, 0., 1.);
+            assert!(loom_turn_end(4., 0., 0., 4., 0., 0., 1.));
+            Arc::clone(&pictures()[0].data)
+        };
+        let coarse = turned(1. / 8192., 2048., true);
+        let fine = turned(1. / 8192., 1024., false);
+        assert_eq!(coarse.size(0), fine.size(0));
+        assert!(!Arc::ptr_eq(&coarse, &fine));
+        assert!(Arc::ptr_eq(&fine, &turned(1. / 8192., 1024., false)));
+        assert!(!Arc::ptr_eq(&fine, &turned(1. / 4096., 1024., false)));
+        reset();
     }
 
     #[test]

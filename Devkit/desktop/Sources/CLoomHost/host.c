@@ -108,6 +108,7 @@ void loom_snapshot_begin(void) { }
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h) { return 0; }
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
+void loom_turn_depth(float p, float q, float r) { }
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity) { return 0; }
 void loom_reveal_begin(void) { }
 bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y) { return 0; }

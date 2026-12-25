@@ -62,6 +62,11 @@ public final class WindowsPlatform: PlatformServicing {
                                    makeWriter: HostMovieWriter.init, join: HostMovieJoin.start)
     }
 
+    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) } }
+    public func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? {
+        PortableLoopingVideoPlayer(url: url, range: range, surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) }
+    }
+
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
     public func makeVideoEditSession(url: URL) -> PlatformVideoEditSession? { HostVideoEditSession(url) }
     public func makeVideoFileExport(_ request: PlatformVideoFileExportRequest) -> PlatformVideoFileExport? { HostVideoFileExport(request) }
@@ -125,7 +130,7 @@ public final class WindowsPlatform: PlatformServicing {
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
         self.filePreviews = WindowsFilePreviews(bus: previewBus, workspace: workspace, deliver: Self.onMain)
-        sharing = WindowsSharing(transport: HostShare())
+        sharing = DesktopSharing(transport: HostShare())
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         network = WindowsNetwork(source: HostNetwork(), address: address)
         power = WindowsPower(source: HostPower())

@@ -15,7 +15,7 @@ PNG, JPEG and still WebP files produce still frames. Lossy WebP is decoded in `s
 
 ## Sounds
 
-`decode_sound` returns a sound as interleaved stereo samples at 48 kHz. It is a Rust function without a C interface. The format comes from the bytes: WAV, Ogg with Vorbis, Opus or FLAC, MP3, AAC on its own (ADTS), AAC or ALAC in MP4, FLAC, CAF and AIFF. Plain WAV with one or two channels is read without FFmpeg. The limit is three minutes.
+`decode_sound` returns a sound as interleaved stereo samples at 48 kHz. It is a Rust function without a C interface. The format comes from the bytes: WAV, Ogg with Vorbis, Opus or FLAC, MP3, AAC on its own (ADTS), AAC or ALAC in MP4, FLAC, CAF and AIFF. Plain WAV with one or two channels is read without FFmpeg, and another sample rate is converted with a windowed sinc filter (`resample.rs`): flat up to 20 kHz for 44.1 kHz files. The limit is three minutes.
 
 ## Writing videos
 

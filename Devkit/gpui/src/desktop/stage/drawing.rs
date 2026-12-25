@@ -1,7 +1,7 @@
-use super::{Shape, Stop, corners, media, rect, soft, stage};
+use super::{KeyHasher, Shape, Stop, corners, media, rect, soft, stage};
 use gpui::{BgraImage, ImageFrame, RenderImage};
 use safer_ffi::prelude::*;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, hash::BuildHasherDefault, sync::Arc, time::Duration};
 use tiny_skia::{
     Color, FillRule, LinearGradient, Mask, Paint, Pixmap, PixmapPaint, Point, RadialGradient, Shader, SpreadMode, Transform,
 };
@@ -142,8 +142,9 @@ impl Drawing {
         if pixels.len() != bgra.len() {
             return false;
         }
-        for (to, &[r, g, b, a]) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(pixels.as_chunks::<4>().0) {
-            *to = [b, g, r, a];
+        for (to, from) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(pixels.as_chunks::<4>().0) {
+            let word = u32::from_le_bytes(*from);
+            *to = ((word & 0xff00_ff00) | ((word & 0x00ff_0000) >> 16) | ((word & 0x0000_00ff) << 16)).to_le_bytes();
         }
         true
     }
@@ -187,7 +188,14 @@ struct Held {
 #[derive(Default)]
 pub(super) struct Drawings {
     open: Option<Drawing>,
-    held: HashMap<u64, Held>,
+    held: HashMap<u64, Held, BuildHasherDefault<KeyHasher>>,
+}
+
+fn fade_alpha(pixels: &mut [u8], opacity: u8) {
+    let scale: [u8; 256] = std::array::from_fn(|alpha| ((alpha as u16 * u16::from(opacity) + 127) / 255) as u8);
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel[3] = scale[usize::from(pixel[3])];
+    }
 }
 
 impl Drawings {
@@ -204,9 +212,7 @@ impl Drawings {
         }
         let size = held.whole.size(0);
         let mut pixels = held.whole.as_bytes(0)?.to_vec();
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel[3] = ((u16::from(pixel[3]) * u16::from(opacity) + 127) / 255) as u8;
-        }
+        fade_alpha(&mut pixels, opacity);
         let image = BgraImage::from_bgra(u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?, pixels).ok()?;
         let image = Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]));
         held.retired.extend(held.faded.replace((opacity, image.clone())).map(|(_, old)| old));
@@ -612,5 +618,17 @@ mod tests {
         assert!(!loom_drawing_begin(MAX_SIDE, MAX_SIDE));
         assert!(!loom_drawing_begin(0, 4));
         assert!(!loom_drawing_end(3, 0));
+    }
+
+    #[test]
+    fn fade_alpha_matches_rounded_division_for_every_level() {
+        for opacity in [0u8, 1, 63, 127, 128, 180, 254, 255] {
+            let mut pixels: Vec<u8> = (0u8..=255).flat_map(|a| [10, 20, 30, a]).collect();
+            let expected: Vec<u8> = (0u8..=255)
+                .flat_map(|a| [10, 20, 30, ((u16::from(a) * u16::from(opacity) + 127) / 255) as u8])
+                .collect();
+            super::fade_alpha(&mut pixels, opacity);
+            assert_eq!(pixels, expected, "opacity {opacity}");
+        }
     }
 }

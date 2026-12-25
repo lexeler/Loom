@@ -305,28 +305,31 @@ impl Program {
         if out.is_empty() {
             return out;
         }
-        let threads = if self.work(grid.columns, grid.rows) < PARALLEL_WORK { 1 } else { std::thread::available_parallelism().map_or(1, usize::from).min(MAX_THREADS) };
         let pair = grid.columns * 2;
-        let share = grid.rows.div_ceil(2).div_ceil(threads);
-        let paint = |first: usize, out: &mut [[u8; 4]]| {
+        in_parts(out.as_chunks_mut().0, pair, self.work(grid.columns, grid.rows) >= PARALLEL_WORK, |first, out| {
             let mut machine = self.machine(frame, grid, pictures);
             for (i, rows) in out.chunks_mut(pair).enumerate() {
                 machine.rows(grid, (first + i) * 2, rows, &each);
             }
-        };
-        std::thread::scope(|scope| {
-            let mut parts = out.as_chunks_mut::<4>().0.chunks_mut(pair * share).enumerate();
-            let own = parts.next();
-            for (i, part) in parts {
-                let paint = &paint;
-                scope.spawn(move || paint(i * share, part));
-            }
-            if let Some((_, part)) = own {
-                paint(0, part);
-            }
         });
         out
     }
+}
+
+pub fn in_parts(out: &mut [[u8; 4]], row: usize, is_large: bool, paint: impl Fn(usize, &mut [[u8; 4]]) + Sync) {
+    let threads = if is_large { std::thread::available_parallelism().map_or(1, usize::from).min(MAX_THREADS) } else { 1 };
+    let share = out.len().div_ceil(row).div_ceil(threads);
+    std::thread::scope(|scope| {
+        let mut parts = out.chunks_mut(row * share).enumerate();
+        let own = parts.next();
+        for (i, part) in parts {
+            let paint = &paint;
+            scope.spawn(move || paint(i * share, part));
+        }
+        if let Some((_, part)) = own {
+            paint(0, part);
+        }
+    });
 }
 
 impl Machine<'_> {

@@ -80,8 +80,9 @@ final class PortableTextMetricsTests: XCTestCase {
         XCTAssertGreaterThan(wide.width, narrow.width)
         XCTAssertLessThanOrEqual(narrow.width, 60)
         XCTAssertGreaterThan(narrow.height, wide.height)
-        XCTAssertEqual(LoomTextMetrics.containerSize("", font: spec), CGSize(width: 10, height: 0))
-        XCTAssertEqual(LoomTextMetrics.containerSize(text, font: spec, width: 4), CGSize(width: 10, height: 0))
+        XCTAssertEqual(LoomTextMetrics.containerSize("", font: spec).width, 10)
+        XCTAssertGreaterThan(LoomTextMetrics.containerSize("", font: spec).height, 0)
+        XCTAssertEqual(LoomTextMetrics.containerSize(text, font: spec, width: 4), CGSize(width: 4, height: wide.height * 22))
     }
 
     func testTheSameTextUsesTheCurrentShaper() {

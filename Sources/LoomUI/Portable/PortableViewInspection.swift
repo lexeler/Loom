@@ -119,13 +119,6 @@ extension LoomView: LoomHitRoutingHost {
     var isHosted: Bool { superview != nil }
 }
 
-public extension LoomHostView {
-    func layoutSubtreeIfNeeded() {
-        (self as? LoomView)?.updateIfPending()
-        for view in subviews { view.layoutSubtreeIfNeeded() }
-    }
-}
-
 public extension LoomView {
     func update(theme context: LoomUIContext) { theme = context.theme }
 
@@ -146,7 +139,7 @@ public extension LoomView {
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
 
-    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point) { $0.isInteractive(nativeKinds: context.nativeControls) } }
+    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }
 
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
@@ -162,7 +155,7 @@ public extension LoomView {
     }
 
     func hideFromAccessibility() { isAccessibilityHidden = true }
-
+    var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
@@ -177,8 +170,32 @@ public extension LoomView {
         return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
     }
 
-    @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {
-        LoomElementReach(element, in: bounds) { self.renderedFrame($0) }.isVisible
+    @_spi(LoomTools) func snapshotPNG(scale: CGFloat) -> Data? {
+        guard let image = snapshotImage(scale: scale).flatMap({ LoomPixelGrid($0) }) else { return nil }
+        var pixels: [UInt8] = []
+        pixels.reserveCapacity(image.width * image.height * 4)
+        for row in 0 ..< image.height {
+            for start in stride(from: row * image.bytesPerRow, to: row * image.bytesPerRow + image.width * 4, by: 4) {
+                let alpha = image.pixels[start + 3], divisor = max(1, Int(alpha))
+                for channel in stride(from: 2, through: 0, by: -1) { pixels.append(UInt8(min(255, (Int(image.pixels[start + channel]) * 255 + divisor / 2) / divisor))) }
+                pixels.append(alpha)
+            }
+        }
+        return LoomPortablePNG.encodeRGBA(width: image.width, height: image.height, pixels: pixels).map { Data($0) }
+    }
+
+    @_spi(LoomTools) static func withSoftwareSnapshot<T>(_ body: () throws -> T) rethrows -> T { try body() }
+
+    func renderedImage(of rect: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        updateIfPending()
+        return LoomElementPicturePlan.fits(rect.size, scale: scale) ? surface.picture(in: rect, scale: scale) : nil
+    }
+
+    func tokenRect(_ e: Element, token id: Int64) -> CGRect? {
+        updateIfPending()
+        guard sequence(first: e, next: \.parent).contains(where: { $0 === runtime.root }) else { return nil }
+        let origin = rect(of: e).origin
+        return surface.tokenRect(e, token: id)?.offsetBy(dx: origin.x, dy: origin.y)
     }
 
     func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? { interactionView(id: id) }
@@ -204,6 +221,17 @@ public extension LoomView {
         case .scroll: return shouldScroll?(event) == false || onHostScrollWheel?(event) == true
         default: return false
         }
+    }
+
+    internal func surfaceTakes(_ event: LoomInputEvent) -> Bool {
+        updateIfPending()
+        return surface.deliver(event, at: convert(event.locationInWindow, from: nil))
+    }
+
+    internal func takesFirstPress(_ event: LoomInputEvent) -> Bool {
+        guard let firstMouse else { return true }
+        let keyed: Set<NodeKind> = [.timePicker, .codeField, .keyEntry]
+        return deepestElement(at: convert(event.locationInWindow, from: nil)) { keyed.contains($0.kind) } != nil || firstMouse(event)
     }
 
     func showInputCaptureHint() { surface.showInputCaptureHint() }
