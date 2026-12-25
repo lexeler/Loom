@@ -2089,6 +2089,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                             rootFrame: contentResized ? contentFrame : nil, crossfades: crossfades)
             renderer.holdsRowPlacement = false
             heldPositionMoved = false
+            if !removed.isEmpty { runtime.parkDetachedLazyRows(removed) }
         } else if settled {
             settleMotionMarks(result.changed)
             if textsPlaced, let moved { settleMotionMarks(moved) }
