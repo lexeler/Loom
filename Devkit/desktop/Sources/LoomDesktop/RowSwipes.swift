@@ -88,12 +88,27 @@ final class RowSwipes {
         case view(Element, CGFloat)
     }
 
+    private struct WheelStart {
+        private var last: Double?
+        private(set) var isFirst = true
+
+        mutating func note(at time: Double, within timeout: Double) {
+            isFirst = last.map { time < $0 || time - $0 > timeout } ?? true
+            last = time
+        }
+
+        mutating func end() { (last, isFirst) = (nil, true) }
+    }
+
     private let type: Typesetter
     private let images: Images
     private let clock: Clock
     var perform: (Int32, Element, [Value]) -> Void = { _, _, _ in }
     var reducesMotion: () -> Bool = { false }
     var allows: ((CGFloat) -> Bool)?
+    var needsHorizontalStart = false
+    var isInverted: () -> Bool = { true }
+    private var start = WheelStart()
     var makeIcon: ((SwipeOption, CGFloat) -> SwipeIcon?)?
     var onChange: ((String?) -> Void)?
     private var shownId: String?
@@ -110,6 +125,16 @@ final class RowSwipes {
     var elements: [Element] { ([open] + closing).compactMap { $0?.element } }
 
     var isEmpty: Bool { open == nil && closing.isEmpty }
+    var tracksReveal: Bool {
+        switch gesture {
+        case .row, .drag: true
+        case .view, nil: false
+        }
+    }
+
+    func noteWheel(within timeout: Double) { start.note(at: clock.now, within: timeout) }
+    func endWheel() { start.end() }
+    func mayBeginRow(dx: Double, dy: Double) -> Bool { !needsHorizontalStart || start.isFirst && dy == 0 && dx != 0 }
 
     private func noteChange() {
         let id = (open ?? closing.last)?.id
@@ -137,9 +162,11 @@ final class RowSwipes {
         return LoomSwipeOptionLists.edgeClaims(fields) { (x, e.frame.width) }
     }
 
-    func begin(_ e: Element, by dx: CGFloat) -> Bool {
+    private func turned(_ dx: CGFloat) -> CGFloat { isInverted() ? dx : -dx }
+
+    func begin(_ e: Element, by wheel: CGFloat) -> Bool {
         guard let fields = SwipeOption.fields(e) else { return false }
-        let now = clock.now
+        let now = clock.now, dx = turned(wheel)
         if open?.element !== e, allows?((dx > 0) != e.rightToLeft ? 1 : -1) == false { return false }
         guard SwipeOption.drags(fields) else {
             guard let swipe = take(e, fields, direction: dx > 0 ? 1 : -1, now) else { return false }
@@ -148,7 +175,7 @@ final class RowSwipes {
             swipe.pressed = nil
             swipe.delivered = false
             gesture = .row
-            move(by: dx)
+            move(by: wheel)
             return true
         }
         guard LoomSwipeOptionLists.allowsDrag(fields, direction: dx, rightToLeft: e.rightToLeft) else { return false }
@@ -157,7 +184,7 @@ final class RowSwipes {
         samples.add(0, at: now)
         gesture = .drag(e, samples)
         report(e, samples, "began", now)
-        move(by: dx)
+        move(by: wheel)
         return true
     }
 
@@ -171,9 +198,9 @@ final class RowSwipes {
         switch gesture {
         case .row:
             guard let swipe = open else { return gesture = nil }
-            _ = swipe.run.drag(to: swipe.run.samples.translation + dx, sampledAt: now, now: now, reduceMotion: reducesMotion())
+            _ = swipe.run.drag(to: swipe.run.samples.translation + turned(dx), sampledAt: now, now: now, reduceMotion: reducesMotion())
         case .drag(let e, var samples):
-            samples.add(samples.translation + dx, at: now)
+            samples.add(samples.translation + turned(dx), at: now)
             gesture = .drag(e, samples)
             report(e, samples, "changed", now)
         case let .view(e, moved): gesture = .view(e, moved + dx)

@@ -53,6 +53,19 @@ final class GlyphMaskTests: XCTestCase {
     }
     #endif
 
+    func testLettersAreCentredByTheirInk() throws {
+        let size = CGSize(width: 60, height: 40)
+        for text in ["A", "g", "Ag", "-", "x."] {
+            var drawing = LoomPictureDrawing(size: size, scale: 2)
+            drawing.drawCentered(LoomCoreTextBackend.Label(text, font: font(20), color: .black), in: drawing.bounds)
+            let image = try XCTUnwrap(drawing.image(), text), all = (0..<image.height).flatMap { y in (0..<image.width).map { (x: $0, y: y) } }
+            let ink = all.filter { image.pixels[$0.y * image.bytesPerRow + $0.x * 4 + 3] > 20 }
+            let xs = ink.map(\.x), ys = ink.map(\.y)
+            XCTAssertEqual(Double(try XCTUnwrap(xs.min()) + (try XCTUnwrap(xs.max()))) / 2, 59.5, accuracy: 2, text)
+            XCTAssertEqual(Double(try XCTUnwrap(ys.min()) + (try XCTUnwrap(ys.max()))) / 2, 39.5, accuracy: 2, text)
+        }
+    }
+
     func testABlankTextAndAScaleOutOfReachHaveNoMask() {
         XCTAssertNil(LoomGlyphMask.make(" ", font: font(34), scale: 2))
         XCTAssertNil(LoomGlyphMask.make("8", font: font(34), scale: 9))
