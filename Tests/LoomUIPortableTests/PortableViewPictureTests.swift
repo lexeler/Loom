@@ -370,6 +370,15 @@ final class PortableViewPictureTests: XCTestCase {
         }
     }
 
+    func testAScaledLayerIsAsSmallInThePictureAsOnTheScreen() throws {
+        let layer = filled(CGRect(x: 0, y: 0, width: 60, height: 60)), blue: [UInt8] = [0, 0, 200, 255]
+        let view = try document("Media(\"photo\").frame(width: 60, height: 60).scale(0.5)", CGRect(x: 0, y: 0, width: 60, height: 60), layers: { _ in Mounted(layer) })
+        view.updateNow()
+        for (x, y, expected) in [(30, 30, green), (17, 17, green), (43, 43, green), (10, 10, blue), (50, 30, blue), (30, 50, blue)] {
+            XCTAssertEqual(try shown(view, x, y), expected, "\(x) \(y)")
+        }
+    }
+
     func testAnElementThatIsAboutToBeProtectedIsNotPictured() throws {
         let slot = LoomHostView(frame: .zero)
         slot.backgroundColor = .white

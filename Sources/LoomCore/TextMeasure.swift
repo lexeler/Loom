@@ -76,12 +76,6 @@ public enum LoomTextMeasure {
         return .record(LoomRecord(fields))
     }
 
-    public static func lineFont(_ source: Value, font base: Value) -> Value? {
-        guard case let .list(spans) = source, let first = spans.first(where: { !LoomSpans.text($0).isEmpty }) else { return nil }
-        guard case let .record(span) = first else { return base }
-        return spanFontValue(span, base: base)
-    }
-
     private static func shapesSpans(_ name: String, _ source: Value, font: Value) -> Bool {
         guard case .list = source else { return false }
         if case let .record(record) = font, record["rendered"]?.isTruthy == true { return name == "text.size" }

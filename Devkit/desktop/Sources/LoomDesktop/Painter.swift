@@ -95,6 +95,7 @@ final class Painter {
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     var effectClocks: [ObjectIdentifier: EffectClock] = [:]
     private weak var shaded: Element?
+    var themePattern: (image: LoomPixelImage, picture: OwnedDerivedImage, turn: Int)?
     private var window = CGRect.zero
     private(set) var screen = CGSize.zero
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
@@ -124,6 +125,8 @@ final class Painter {
     var selection: TextSelection?
     var textDrag: TextDrag?
     var selectionInk: ((Element) -> Ink?)?
+    var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> (() -> [InlineEmoji.Picture?])?)?
+    private var shownEmoji: InlineEmoji?
     var found: [ObjectIdentifier: [FoundMark]] = [:]
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
@@ -227,7 +230,7 @@ final class Painter {
     var swappingNodes: [Bool] = []
     var nativeControls: Set<NodeKind> = []
     private(set) var turn = 0
-    private var oldestTurn: Int { flights == nil && held.isEmpty && lifted.isEmpty && presented.isEmpty ? turn : turn - 1 }
+    var oldestTurn: Int { flights == nil && held.isEmpty && lifted.isEmpty && presented.isEmpty ? turn : turn - 1 }
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
     let glassLabels = GlassLabels()
@@ -343,6 +346,7 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn >= oldest }
         }
         if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn >= oldest } }
+        if let pattern = themePattern, pattern.turn < oldest { themePattern = nil }
         if !restless.isEmpty { restless = restless.filter { $0.value >= oldest } }
         if !refused.isEmpty { refused = refused.filter { $0.value.turn >= oldest } }
         if portableFills.finish(turn: oldest) { again(1.0 / 60) }
@@ -512,6 +516,7 @@ final class Painter {
         if e.kind == .codeField { made.digits = (kept as? Look)?.digits ?? CodeDigits(e) }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         made.roll = (kept as? Look)?.roll
+        made.tiles = (kept as? Look)?.tiles
         if e.kind == .image, e.style.holdsFirst {
             let first = (kept as? Look)?.first
             made.first = first?.link === e.link ? first : FirstPicture(e)
@@ -587,7 +592,7 @@ final class Painter {
 
     private func stablePanelPose(_ e: Element, in rect: CGRect, anchor: CGPoint) -> Affine? {
         #if !os(Android)
-        guard let panels = bodies as? ScenePanels, e.style.panel3d != .null else { return nil }
+        guard let panels = bodies as? ScenePanels, !e.style.panel3d.isNull else { return nil }
         let point = CGPoint(x: anchor.x + swipes.offset(e), y: anchor.y)
         if let placed = panels.placement(of: e, stableAnchor: point) { return placed.pose(Turn(e), rect) }
         return Cubes.Face(e)?.pose(rect) ?? Turn(e).pose(rect)
@@ -913,7 +918,7 @@ final class Painter {
         if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
             let posture = shown?.turn, own = turned ?? pose(e, posture, frame)
             c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
-            if side != nil || posture?.isDeep ?? (look.hasMatrix || e.style.rotation3D != .null), bodies?.placement(of: e) == nil {
+            if side != nil || posture?.isDeep ?? (look.hasMatrix || !e.style.rotation3D.isNull), bodies?.placement(of: e) == nil {
                 let rest = (tab?.pose.affine(e, frame) ?? .scale(1, 1)).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
                 bend = .bend(own, side.map { $0.face.whole(frame) } ?? (posture ?? Turn(e)).whole(frame), before: rest)
             }
@@ -995,7 +1000,7 @@ final class Painter {
             blurDepth -= 1
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight)
+        let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight) && !(c.t.isUniform && turnsExactly(e, look, shown))
         if look.blend != nil { blends += 1 }
         let id = ObjectIdentifier(e), blendsBefore = blends
         var isRefused = false
@@ -1149,6 +1154,7 @@ final class Painter {
             return
         }
         if hasMask, let mask = mask(e, bounds, shown?.pathMask) {
+            if strokes(mask, e, look, shown, c, bounds, radii) { return }
             if shown == nil, fills(mask, e, look, c, bounds, radii), !mask.isImage { return }
             if !(mask.isImage && fills(mask, e, look, c, bounds, radii)) {
                 func body() {
@@ -1425,7 +1431,12 @@ final class Painter {
         session.runtime.willChange = { [weak self] in self?.record($0) }
         session.onAnimatedUpdate = { [weak self] update in
             guard let self else { return }
-            for place in update.places where wasShown(place.element) { animations.leave(place.element, place.element.layerFrame(in: place.frame)) }
+            var parent: Element?, isParentShown = true
+            for place in update.places where isOwnShown(place.element) {
+                let above = place.element.parent
+                if above !== parent { (parent, isParentShown) = (above, areShown(from: above)) }
+                if isParentShown { animations.leave(place.element, place.element.layerFrame(in: place.frame)) }
+            }
             for scroll in update.scrolls { animations.shift(scroll.element, carried: scroll.carried, slid: scroll.slid) }
             animations.lend(update.curve, onlyMoves: update.onlyMoves)
             moveRows(update)
@@ -1441,7 +1452,18 @@ final class Painter {
     }
 
     private func wasShown(_ e: Element) -> Bool {
-        e.renderObject != nil && sequence(first: e, next: \.parent).allSatisfy { ($0.renderObject as? Look)?.hidden != true }
+        isOwnShown(e) && areShown(from: e.parent)
+    }
+
+    private func isOwnShown(_ e: Element) -> Bool { e.renderObject.map { ($0 as? Look)?.hidden != true } ?? false }
+
+    private func areShown(from e: Element?) -> Bool {
+        var node = e
+        while let above = node {
+            if (above.renderObject as? Look)?.hidden == true { return false }
+            node = above.parent
+        }
+        return true
     }
 
     private func record(_ e: Element) {
@@ -1457,7 +1479,7 @@ final class Painter {
     }
 
     private static func clipRadii(_ e: Element, _ look: Look, _ radii: Radii) -> Radii {
-        look.shadow == nil && (e.roundsLayer || e.style.corners != .null) ? radii : Radii()
+        look.shadow == nil && (e.roundsLayer || !e.style.corners.isNull) ? radii : Radii()
     }
 
     static func inner(_ bounds: CGRect, _ padding: Insets) -> CGRect {
@@ -1552,12 +1574,12 @@ final class Painter {
         if baked {
             if let ink, !hasStencil { c.fill(bounds, radii, ink) }
             BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
-        } else if s.backdrop != .null, isFlat {
+        } else if !s.backdrop.isNull, isFlat {
             blurred = Backdrop(s.backdrop, palette).map { backdrop in
-                if c.isFlat, c.place.isStraight { needsWindow = true }
+                if c.isFlat, c.place.isStraight, backdrop.isBlurred { needsWindow = true }
                 return c.backdrop(backdrop, bounds, radii)
             } ?? false
-            if !blurred, backdrop != .null { surface(backdrop, c, bounds, radii) }
+            if !blurred, !backdrop.isNull { surface(backdrop, c, bounds, radii) }
         }
         if let ink, case let .image(id, size, mode)? = stencil {
             self.stencil(id, size, mode, c, bounds, ink)
@@ -1611,7 +1633,7 @@ final class Painter {
     }
 
     private static func mixesFill(_ style: ElementStyle) -> Bool {
-        guard style.shader == .null else { return false }
+        guard style.shader.isNull else { return false }
         guard let fields = style.gradient.fields else { return true }
         let type = fields["type"]?.asString
         return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
@@ -1861,23 +1883,27 @@ final class Painter {
         #if LOOM_PORTABLE
         if let scene = inkScene, !e.style.id.isEmpty, let label = scene.labels[e.style.id] {
             let color = scene.theme.color(e.effectiveForeground, default: "text")
-            guard let layout = LabelShaper.pictureLayout(label.replacingForeground(color), using: type.shaper) else { return }
+            guard let layout = label.replacingForeground(color).layout(width: .greatestFiniteMagnitude) else { return }
             let text = HostedText(layout, generation: 0, palette: palette)
             return draw(text, at: .zero, ink: palette.ink(e.effectiveForeground, "text"), c)
         }
         #endif
         if let hosted = type.hosted(e) {
             let placed = HostedText.Placed(hosted: hosted, origin: HostedText.origin(of: hosted.size, e, in: inner), view: view)
-            return c.cut(to: placed.cut) { c in
+            let cut = placed.cut
+            c.cut(to: cut) { c in
                 drawSelection(e, c)
-                draw(hosted, at: placed.origin, ink: palette.ink(e.effectiveForeground, "text"), c)
+                draw(hosted, e, look, c, at: placed.origin, visible)
             }
+            return c.cut(to: LoomTextOutset.emojiCut(cut, of: e)) { drawEmoji(of: placed, e, $0) }
         }
         let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y), view: s.counter.isEmpty ? view : nil)
         if selection != nil { c.cut(to: placed.cut) { drawSelection(e, $0) } }
+        shownEmoji = emoji(in: placed, of: e)
+        defer { shownEmoji = nil }
         if let path = look.path {
             let run = look.pathText ?? TextAlongPath()
             look.pathText = run
@@ -1887,7 +1913,7 @@ final class Painter {
                 return
             }
         }
-        if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
+        if !s.roll.isNull || look.roll != nil, rolls(placed, e, look, c) { return }
         if physicsLetters?(e, placed, c, visible) == true { return }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
@@ -1944,7 +1970,15 @@ final class Painter {
     private static let capHeight = 0.7
 
     func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil) {
-        c.cut(to: roll == nil ? placed.cut : nil) { paint(placed, e, $0, lines: lines, roll: roll) }
+        let cut = roll == nil ? placed.cut : nil
+        c.cut(to: cut) { paint(placed, e, $0, lines: lines, roll: roll) }
+        guard mountEmoji != nil else { return }
+        let pictures = shownEmoji?.block === placed.block ? shownEmoji?.pictures : nil
+        c.cut(to: LoomTextOutset.emojiCut(cut, of: e)) { c in
+            drawAttachments(placed, on: c) { name, mark, c, rect in
+                if mark.isEmoji { draw(pictures?[mark.start], named: name, of: e, c, rect) }
+            }
+        }
     }
 
     private func paint(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>?, roll: (digits: TextRoll, progress: Double)?) {
@@ -1960,7 +1994,8 @@ final class Painter {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint, lines: lines)
         }
         dust(e, c, placed)
-        drawAttachments(placed, on: c) { name, c, rect in
+        drawAttachments(placed, on: c) { name, mark, c, rect in
+            if mark.isEmoji, mountEmoji != nil { return }
             let face = face(e, name)
             if isFixture, art == nil, images.art(face.name) == nil { return }
             image(e, face, c, rect, Radii())
@@ -1971,20 +2006,18 @@ final class Painter {
         let placed = Typesetter.Placed(content: placed.content, block: placed.block, align: placed.align, width: placed.width, origin: origin)
         c.backgrounds(of: placed)
         drawText(placed.block, c, x: Double(origin.x), y: Double(origin.y), width: placed.width, align: placed.align, tint: placed.content.tint)
-        drawAttachments(placed, on: c) { name, c, rect in
+        drawAttachments(placed, on: c) { name, _, c, rect in
             guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
             draw(name, c, rect, Radii(), mode: "fit", current: current, tint: images.takesInk(name) ? current : nil)
         }
     }
 
-    private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Canvas, CGRect) -> Void) {
-        let block = placed.block, x = placed.origin.x, y = placed.origin.y
-        block.forEachImageRect(placed.content.marks, origin: { line in
-            CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
-        }) { name, rect, mark in
-            if mark.isEmoji { return picture(name, c.forInlineImage(mark), rect.offsetBy(dx: x, dy: y)) }
+    private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Mark, Canvas, CGRect) -> Void) {
+        let x = placed.origin.x, y = placed.origin.y
+        placed.forEachImage(placed.content.marks) { name, rect, mark in
+            if mark.isEmoji { return picture(name, mark, c.forInlineImage(mark), rect.offsetBy(dx: x, dy: y)) }
             let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
-            picture(name, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
+            picture(name, mark, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
         }
     }
 
@@ -2397,20 +2430,26 @@ final class Painter {
     func indicator(_ e: Element) -> Double {
         if bar.shown === e { return 1 }
         guard let scrolled, scrolled.element === e else { return 0 }
-        return LoomScroller.strength(after: time - scrolled.at)
+        return LoomScrollIndicator.strength(age: time - scrolled.at, style: ScrollBar.style(for: e))
     }
 
     private func scroller(_ e: Element, _ c: Canvas) {
         let strength = indicator(e)
-        guard strength > 0, var knob = Self.scrollIndicator(e) else { return }
-        let ink = palette.ink(.token("text"), "text").faded(0.35 * strength)
-        if bar.shown === e {
-            let wider = e.kind == .tokenField ? 2 : LoomScroller.hoverWidth - LoomScroller.width
-            knob = CGRect(x: knob.minX - wider, y: knob.minY, width: knob.width + wider, height: knob.height)
-        } else if let scrolled {
-            let age = time - scrolled.at
-            again(age < LoomScroller.hold ? LoomScroller.hold - age : 1.0 / 60)
+        guard strength > 0, let track = ScrollBar.Track(e) else { return }
+        let expanded = bar.shown === e, knob = track.rect(expanded: expanded)
+        let style = track.style
+        let ink: Ink
+        if let style {
+            let color = LoomScrollIndicator.color(dark: palette.isDark, style: style)
+            let base = color.flatMap(Ink.init) ?? palette.ink(.token("secondary"), "secondary").opaque(0.6)
+            ink = base.faded(strength)
+        } else {
+            ink = palette.ink(.token("text"), "text").faded(0.35 * strength)
         }
-        c.fill(knob, Radii(Double(knob.width) / 2), ink)
+        if !expanded, let scrolled {
+            let age = time - scrolled.at, hold = LoomScrollIndicator.holdTime(style: style)
+            again(age < hold ? hold - age : 1.0 / 60)
+        }
+        c.fill(knob, Radii(Double(LoomScrollIndicator.radius(width: knob.width, expanded: expanded, style: style))), ink)
     }
 }

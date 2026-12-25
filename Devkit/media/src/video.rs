@@ -8,7 +8,7 @@ use std::{
     process::{ChildStderr, ChildStdout},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, Weak,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, Sender, SyncSender, channel, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -128,13 +128,13 @@ impl Input {
     }
 
     fn open(self) -> Option<Media> {
-        if self.decoder == "h264" && !self.is_fragmented {
-            if let Some((full, frames)) = self.preview() {
+        if !self.is_fragmented {
+            if let Some((full, frames, live)) = self.preview() {
                 if frames.len() == full.starts.len() {
                     return Media::animation(full.starts, full.duration, frames);
                 }
                 if frames.fits(full.starts.len()) {
-                    return self.cached(full, Some(frames));
+                    return self.cached(full, Some(frames), live);
                 }
                 return self.streamed(full);
             }
@@ -142,18 +142,53 @@ impl Input {
         self.open_whole()
     }
 
-    fn preview(&self) -> Option<(Timeline, Frames)> {
+    fn preview(&self) -> Option<(Timeline, Frames, Option<Player>)> {
+        let mut command = self.command(None, MAX_CLIP_FRAMES + 1);
+        command.args([
+            "-f",
+            "tee",
+            "[f=framecrc:flush_packets=1]pipe:2|[f=rawvideo]pipe:1",
+        ]);
         let (prefix, packets) = thread::scope(|scope| {
             let packets = scope.spawn(|| packet_times(&self.packets()?));
-            let prefix = self.whole(Arc::default(), MIN_SHOWN);
+            let prefix = (|| {
+                let (send_size, recv_size) = sync_channel(1);
+                let (live, recv_info) =
+                    process::Frames::start_with_info(command, move |info, send_bytes| {
+                        read_preview_info(info, send_size, send_bytes)
+                    })?;
+                let mut frames = Frames::new(recv_size.recv_timeout(process::DEADLINE).ok()?);
+                for _ in 0..MIN_SHOWN {
+                    let Some(frame) = live.next() else {
+                        break;
+                    };
+                    frames.push(frame)?;
+                }
+                let info = recv_info.recv_timeout(process::DEADLINE).ok()??;
+                Some((frames, info, live))
+            })();
             (prefix, packets.join().ok().flatten())
         });
-        let (frames, info) = prefix?;
-        let frames = frames?;
+        let (frames, info, live) = prefix?;
         let shown = timeline(&info, MIN_SHOWN)?;
         let full = packet_timeline(&packets?, &shown)?;
-        (shown.starts.len() == frames.len() && full.duration <= MAX_DURATION)
-            .then_some((full, frames))
+        if shown.starts.len() != frames.len() || full.duration > MAX_DURATION {
+            return None;
+        }
+        if frames.len() < MIN_SHOWN || frames.len() == full.starts.len() {
+            if frames.len() != full.starts.len() {
+                return None;
+            }
+            live.finish()?;
+            return Some((full, frames, None));
+        }
+        let player = frames.fits(full.starts.len()).then(|| Player {
+            frames: live,
+            next: MIN_SHOWN,
+            pixels: Vec::new(),
+            used: Instant::now(),
+        });
+        Some((full, frames, player))
     }
 
     fn open_whole(self) -> Option<Media> {
@@ -182,11 +217,7 @@ impl Input {
             .or_else(|| timeline(&self.decoded()?, MAX_CLIP_FRAMES))
     }
 
-    fn whole(
-        &self,
-        count: Arc<OnceLock<usize>>,
-        limit: usize,
-    ) -> Option<(Option<Frames>, String)> {
+    fn whole(&self, count: Arc<OnceLock<usize>>, limit: usize) -> Option<(Option<Frames>, String)> {
         let mut command = self.command(None, limit);
         command.args([
             "-f",
@@ -213,24 +244,38 @@ impl Input {
     }
 
     fn streamed(self, timeline: Timeline) -> Option<Media> {
-        self.cached(timeline, None)
+        self.cached(timeline, None, None)
     }
 
-    fn cached(self, timeline: Timeline, cache: Option<Frames>) -> Option<Media> {
+    fn cached(
+        self,
+        timeline: Timeline,
+        cache: Option<Frames>,
+        live: Option<Player>,
+    ) -> Option<Media> {
         let Timeline {
             size,
             first,
             starts,
             duration,
         } = timeline;
-        (duration <= MAX_DURATION).then(|| Media {
+        if duration > MAX_DURATION {
+            return None;
+        }
+        let has_live = live.is_some();
+        let player = Arc::new(Mutex::new(live));
+        if has_live {
+            track_seat(&player)?;
+            leave_unless_played(&player);
+        }
+        Some(Media {
             size,
             starts,
             duration,
             source: Source::Clip(Clip {
                 input: self,
                 first,
-                player: Arc::default(),
+                player,
                 cache: cache.map(|frames| Mutex::new(Some(frames))),
             }),
         })
@@ -368,22 +413,7 @@ impl Clip {
     }
 
     fn start(&self, index: usize, starts: &[u64], bytes: usize) -> Option<Player> {
-        let mut seats = SEATS.lock().ok()?;
-        seats.retain(|seat| {
-            let Some(seat) = seat.upgrade() else {
-                return false;
-            };
-            if Arc::ptr_eq(&seat, &self.player) {
-                return false;
-            }
-            let Ok(mut player) = seat.try_lock() else {
-                return true;
-            };
-            player.take_if(|player| player.used.elapsed() > IDLE);
-            player.is_some()
-        });
-        seats.push(Arc::downgrade(&self.player));
-        drop(seats);
+        track_seat(&self.player)?;
         let shown = index
             .checked_sub(1)
             .map(|before| starts[before].midpoint(starts[index]));
@@ -403,6 +433,76 @@ impl Clip {
             used: Instant::now(),
         })
     }
+}
+
+fn track_seat(current: &Arc<Seat>) -> Option<()> {
+    let mut seats = SEATS.lock().ok()?;
+    seats.retain(|seat| {
+        let Some(seat) = seat.upgrade() else {
+            return false;
+        };
+        if Arc::ptr_eq(&seat, current) {
+            return false;
+        }
+        let Ok(mut player) = seat.try_lock() else {
+            return true;
+        };
+        player.take_if(|player| player.used.elapsed() > IDLE);
+        player.is_some()
+    });
+    seats.push(Arc::downgrade(current));
+    Some(())
+}
+
+fn leave_unless_played(seat: &Arc<Seat>) {
+    let waiting = Arc::downgrade(seat);
+    let leave = move || {
+        thread::sleep(IDLE + IDLE / 4);
+        if let Some(seat) = waiting.upgrade()
+            && let Ok(mut player) = seat.lock()
+        {
+            player.take_if(|player| player.used.elapsed() > IDLE);
+        }
+    };
+    let _ = thread::Builder::new().spawn(leave);
+}
+
+fn read_preview_info(
+    info: &mut BufReader<ChildStderr>,
+    send_size: SyncSender<Size>,
+    send_bytes: SyncSender<usize>,
+) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut sent_size = false;
+    let mut shown = 0;
+    while shown < MIN_SHOWN {
+        let start = lines.len();
+        let limit = MAX_INFO.checked_sub(start)?;
+        if limit == 0 {
+            return None;
+        }
+        let read = info
+            .by_ref()
+            .take(limit as u64)
+            .read_until(b'\n', &mut lines)
+            .ok()?;
+        if read == 0 {
+            break;
+        }
+        if lines.last() != Some(&b'\n') && lines.len() == MAX_INFO {
+            return None;
+        }
+        let line = std::str::from_utf8(&lines[start..]).ok()?;
+        if !sent_size && let Some(found) = dimensions(line) {
+            let _ = send_bytes.send(found.bytes);
+            let _ = send_size.send(found);
+            sent_size = true;
+        }
+        if !line.starts_with('#') && !line.trim().is_empty() {
+            shown += 1;
+        }
+    }
+    String::from_utf8(lines).ok()
 }
 
 struct Timeline {
@@ -836,7 +936,12 @@ mod tests {
     #[test]
     fn a_ten_bit_film_keeps_its_colours() {
         let shown = first(include_bytes!("../fixtures/hevc-hdr.mp4"));
-        let bars = [[230, 120, 60], [40, 140, 70], [48, 76, 204], [128, 128, 128]];
+        let bars = [
+            [230, 120, 60],
+            [40, 140, 70],
+            [48, 76, 204],
+            [128, 128, 128],
+        ];
         for (bar, color) in (0..).zip(bars) {
             let pixel = shown.get_pixel(bar * 24 + 12, 32).0;
             let apart = pixel.iter().zip(color).map(|(&a, b)| a.abs_diff(b)).max();
@@ -879,23 +984,51 @@ mod tests {
     fn a_short_clip_caches_only_the_frames_it_needs() {
         let file = NamedTempFile::new().unwrap();
         let mut command = process::command();
-        command.args([
-            "-i", "fixtures/long.mp4", "-map", "0:v:0", "-frames:v", "90",
-            "-c:v", "copy", "-movflags", "faststart", "-f", "mp4", "-y",
-        ]).arg(file.path());
+        command
+            .args([
+                "-i",
+                "fixtures/long.mp4",
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "90",
+                "-c:v",
+                "copy",
+                "-movflags",
+                "faststart",
+                "-f",
+                "mp4",
+                "-y",
+            ])
+            .arg(file.path());
         let result = process::run(
             command,
             |output| read_bounded(output, MAX_INFO),
             |info| read_bounded(info, MAX_INFO),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(result.0.is_some());
         let data = std::fs::read(file.path()).unwrap();
-        let baseline = Input::new(&data, "mov", "h264").unwrap().open_whole().unwrap();
+        let baseline = Input::new(&data, "mov", "h264")
+            .unwrap()
+            .open_whole()
+            .unwrap();
         let actual = Input::new(&data, "mov", "h264").unwrap().open().unwrap();
         assert_eq!(actual.starts, baseline.starts);
         assert_eq!(actual.duration, baseline.duration);
-        let Source::Clip(clip) = &actual.source else { panic!("expected lazy clip") };
-        let cached = || clip.cache.as_ref().unwrap().lock().unwrap().as_ref().unwrap().len();
+        let Source::Clip(clip) = &actual.source else {
+            panic!("expected lazy clip")
+        };
+        let cached = || {
+            clip.cache
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .len()
+        };
         assert_eq!(cached(), MIN_SHOWN);
         let last = actual.starts.len() - 1;
         assert!(last >= MIN_SHOWN + MAX_SKIP);
@@ -909,10 +1042,171 @@ mod tests {
         assert_eq!(cached(), MIN_SHOWN);
         check(MIN_SHOWN);
         assert_eq!(cached(), MIN_SHOWN + 1);
-        for index in 0..actual.starts.len() { check(index); }
+        for index in 0..actual.starts.len() {
+            check(index);
+        }
         assert_eq!(cached(), actual.starts.len());
         assert!(clip.player.lock().unwrap().is_none());
-        for index in [last, 0, MIN_SHOWN, 1, last] { check(index); }
+        for index in [last, 0, MIN_SHOWN, 1, last] {
+            check(index);
+        }
+    }
+
+    #[test]
+    fn hevc_and_av1_clips_cache_only_the_frames_they_need() {
+        for (name, decoder) in [("hevc-long.mp4", "hevc"), ("av1-long.mp4", "libdav1d")] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let baseline = Input::new(&data, "mov", decoder)
+                .unwrap()
+                .open_whole()
+                .unwrap();
+            let actual = Input::new(&data, "mov", decoder).unwrap().open().unwrap();
+            assert_eq!(actual.starts, baseline.starts, "{name}");
+            assert_eq!(actual.duration, baseline.duration, "{name}");
+            let Source::Clip(clip) = &actual.source else {
+                panic!("expected lazy clip for {name}");
+            };
+            let cached = || {
+                clip.cache
+                    .as_ref()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .len()
+            };
+            assert_eq!(cached(), MIN_SHOWN, "{name}");
+            let last = actual.starts.len() - 1;
+            let time = |index: usize| actual.starts[index] as f64 / SECOND as f64;
+            let check = |index| {
+                let (_, _, expected) = baseline.take(time(index), u32::MAX).unwrap();
+                let (_, _, observed) = actual.take(time(index), u32::MAX).unwrap();
+                assert_eq!(expected, observed, "{name} frame {index}");
+            };
+            check(last);
+            assert_eq!(cached(), MIN_SHOWN, "{name}");
+            check(MIN_SHOWN);
+            assert_eq!(cached(), MIN_SHOWN + 1, "{name}");
+            for index in 0..actual.starts.len() {
+                check(index);
+            }
+            assert_eq!(cached(), actual.starts.len(), "{name}");
+            assert!(clip.player.lock().unwrap().is_none(), "{name}");
+            for index in [last, 0, MIN_SHOWN, 1, last] {
+                check(index);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cached_clip_keeps_its_opening_decoder_for_the_rest_of_the_loop() {
+        let h264_file = NamedTempFile::new().unwrap();
+        let mut h264_cmd = process::command();
+        h264_cmd
+            .args([
+                "-i",
+                "fixtures/long.mp4",
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "90",
+                "-c:v",
+                "copy",
+                "-movflags",
+                "faststart",
+                "-f",
+                "mp4",
+                "-y",
+            ])
+            .arg(h264_file.path());
+        assert!(
+            process::run(
+                h264_cmd,
+                |output| read_bounded(output, MAX_INFO),
+                |info| read_bounded(info, MAX_INFO),
+            )
+            .unwrap()
+            .0
+            .is_some()
+        );
+        let vp9_file = NamedTempFile::new().unwrap();
+        let mut vp9_cmd = process::command();
+        vp9_cmd
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=96x64:rate=30:alpha=160",
+                "-frames:v",
+                "40",
+                "-c:v",
+                "libvpx-vp9",
+                "-pix_fmt",
+                "yuva420p",
+                "-f",
+                "webm",
+                "-y",
+            ])
+            .arg(vp9_file.path());
+        let built = process::run(
+            vp9_cmd,
+            |output| read_bounded(output, MAX_INFO),
+            |info| read_bounded(info, MAX_INFO),
+        )
+        .unwrap();
+        assert!(built.0.is_some());
+        let h264 = std::fs::read(h264_file.path()).unwrap();
+        let vp9 = std::fs::read(vp9_file.path()).unwrap();
+        let hevc = std::fs::read("fixtures/hevc-long.mp4").unwrap();
+        let av1 = std::fs::read("fixtures/av1-long.mp4").unwrap();
+        for (label, data, demuxer, decoder) in [
+            ("h264", h264.clone(), "mov", "h264"),
+            ("hevc", hevc, "mov", "hevc"),
+            ("av1", av1, "mov", "libdav1d"),
+            ("vp9", vp9, "matroska", "libvpx-vp9"),
+        ] {
+            let baseline = Input::new(&data, demuxer, decoder)
+                .unwrap()
+                .open_whole()
+                .unwrap();
+            let actual = Input::new(&data, demuxer, decoder).unwrap().open().unwrap();
+            let Source::Clip(clip) = &actual.source else {
+                panic!("expected lazy clip for {label}");
+            };
+            let opening_id = {
+                let mut guard = clip.player.lock().unwrap();
+                let player = guard.as_mut().expect(label);
+                assert_eq!(player.next, MIN_SHOWN, "{label}");
+                player.frames.id()
+            };
+            let mut expected = vec![0; baseline.size.bytes];
+            let mut observed = vec![0; actual.size.bytes];
+            for index in 0..actual.starts.len() {
+                let at = actual.starts[index] as f64 / SECOND as f64;
+                baseline.render(at, &mut expected).unwrap();
+                actual.render(at, &mut observed).unwrap();
+                assert!(observed == expected, "{label} frame {index}");
+                if index + 1 < actual.starts.len() {
+                    let mut guard = clip.player.lock().unwrap();
+                    let player = guard.as_mut().expect(label);
+                    assert_eq!(player.frames.id(), opening_id, "{label} frame {index}");
+                }
+            }
+            assert!(clip.player.lock().unwrap().is_none(), "{label}");
+        }
+        let idle = Input::new(&h264, "mov", "h264").unwrap().open().unwrap();
+        if let Source::Clip(clip) = &idle.source {
+            clip.player.lock().unwrap().as_mut().unwrap().used -= IDLE * 2;
+        }
+        let _other = Input::new(&h264, "mov", "h264").unwrap().open().unwrap();
+        let Source::Clip(idle_clip) = &idle.source else {
+            unreachable!()
+        };
+        assert!(idle_clip.player.lock().unwrap().is_none());
+        let mut frame = vec![0; idle.size.bytes];
+        idle.render(idle.starts[MIN_SHOWN] as f64 / SECOND as f64, &mut frame)
+            .unwrap();
     }
 
     #[test]
@@ -951,7 +1245,13 @@ mod tests {
         let mut command = process::command();
         command
             .args(["-i", "fixtures/long.mp4", "-c", "copy"])
-            .args(["-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"]);
+            .args([
+                "-movflags",
+                "frag_keyframe+empty_moov",
+                "-f",
+                "mp4",
+                "pipe:1",
+            ]);
         let (data, _) = process::run(
             command,
             |output| read_bounded(output, MAX_OUTPUT),
@@ -962,7 +1262,9 @@ mod tests {
         let fragmented = Media::open(&data.unwrap()).unwrap();
         assert_eq!(fragmented.starts, whole.starts);
         assert_eq!(
-            [&whole, &fragmented].map(|media| matches!(&media.source, Source::Clip(clip) if clip.input.is_fragmented)),
+            [&whole, &fragmented].map(
+                |media| matches!(&media.source, Source::Clip(clip) if clip.input.is_fragmented)
+            ),
             [false, true]
         );
         let (mut expected, mut out) = (vec![0; whole.size.bytes], vec![0; whole.size.bytes]);
@@ -976,15 +1278,20 @@ mod tests {
 
     #[test]
     fn fragments_are_found_only_as_whole_boxes() {
-        let sized = |size: u32, kind: &[u8], body: &[u8]| [&size.to_be_bytes()[..], kind, body].concat();
+        let sized =
+            |size: u32, kind: &[u8], body: &[u8]| [&size.to_be_bytes()[..], kind, body].concat();
         let moof = sized(8, b"moof", b"");
         let long = sized(1, b"free", &[&20u64.to_be_bytes()[..], b"moof"].concat());
-        assert!(has_fragments(&[sized(12, b"ftyp", b"isom"), moof.clone()].concat()));
+        assert!(has_fragments(
+            &[sized(12, b"ftyp", b"isom"), moof.clone()].concat()
+        ));
         assert!(has_fragments(&[long.clone(), moof.clone()].concat()));
         assert!(!has_fragments(&long));
         assert!(!has_fragments(&sized(16, b"mdat", &moof)));
         for size in [0, 7, u32::MAX] {
-            assert!(!has_fragments(&[sized(size, b"free", b""), moof.clone()].concat()));
+            assert!(!has_fragments(
+                &[sized(size, b"free", b""), moof.clone()].concat()
+            ));
         }
         assert!(!has_fragments(b""));
     }

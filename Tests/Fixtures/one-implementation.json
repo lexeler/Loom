@@ -3,6 +3,7 @@
   "mostLinesOfScreen": 4293,
   "shell": {
     "Android.swift": "the Android activity",
+    "Announcements.swift": "words that the app says to a screen reader",
     "Bench.swift": "--bench",
     "BenchPictures.swift": "pictures of the benches",
     "CameraLayer.swift": "camera picture of the platform",
@@ -76,6 +77,7 @@
     "Homography.swift": "perspective",
     "HostedText.swift": "text laid out by an app",
     "Images.swift": "pictures on the GPU",
+    "InlineEmoji.swift": "custom emoji of the host in text",
     "InlineImageLines.swift": "inline pictures in text",
     "InstanceRaster.swift": "instanced shaders on the CPU",
     "LayerMatrix.swift": "matrices of LoomUI layers",

@@ -78,7 +78,7 @@ public final class LoomPortableInput: LoomInputHost {
 
     private func isConsumed(_ event: LoomInputEvent) -> Bool {
         (modifiers, eventTime) = (event.eventModifiers, event.timestamp)
-        if event.eventKind != .keyDown, event.eventKind != .keyUp, let window = event.eventWindow { pointer = window.convertPoint(toScreen: event.locationInWindow) }
+        if ![.keyDown, .keyUp, .modifiersChanged].contains(event.eventKind), let window = event.eventWindow { pointer = window.convertPoint(toScreen: event.locationInWindow) }
         monitors.removeAll { $0.monitor?.isActive != true }
         for case let monitor? in monitors.map(\.monitor).reversed() where monitor.isActive && monitor.kinds.contains(event.eventKind) {
             if monitor.consumes(event) { return true }

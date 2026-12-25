@@ -513,6 +513,7 @@ open class SimpleLayer: LoomHostLayer {
 
 public final class LoomLayerView: LoomHostView {
     public let hosted: SimpleLayer
+    public internal(set) var contentScale = CGSize(width: 1, height: 1)
 
     public init(_ layer: SimpleLayer) {
         hosted = layer

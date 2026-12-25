@@ -764,7 +764,9 @@ struct Codegen {
         if snapsPixels { meta["pixelSnap"] = .bool(true) }
         if focusSlot != nil { state.append(StateSlot(name: Codegen.focusedFieldSlotName, initial: Codegen.noFocusedField)) }
         nodes += reachable.names
-        return Document(title: file.title, state: state, exprs: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+        let document = Document(title: file.title, state: state, exprs: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+        if collectsWarnings { lintIdleClocks(document) }
+        return document
     }
 
     static let headerMeta: Set<String> = ["requires", "libraries"]

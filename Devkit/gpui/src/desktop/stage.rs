@@ -1,9 +1,14 @@
 mod conic;
+mod cycle;
 mod hidden;
 mod layer;
 mod drawing;
 mod replay;
 pub(super) mod soft;
+
+pub use cycle::Steps;
+#[cfg(all(test, feature = "capture"))]
+pub use {cycle::loom_path_cycle, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, soft::{loom_blur_begin, loom_blur_end}};
 
 use super::{
     backdrop::Backdrop,
@@ -12,7 +17,7 @@ use super::{
     group::{self, Group},
     media, pointer, shader, text,
     turn::Turned,
-    window::loom_host_redraw,
+    window::{loom_host_redraw, loom_host_wake, staged_at},
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
@@ -25,6 +30,7 @@ use std::{
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
     mem::take,
+    ops::Range,
     rc::Rc,
     sync::Arc,
 };
@@ -187,6 +193,14 @@ impl CachedPath {
     }
 }
 
+impl Outline {
+    fn paint(&self, fill: &Fill, stops: &[Stop], window: &mut Window) {
+        fill.paint(stops, window, self.bounds, self.area, None, |window, background, _| {
+            window.paint_path(self.path.clone(), background);
+        });
+    }
+}
+
 impl PartialEq for Outline {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -205,7 +219,19 @@ struct Frame {
     viewport: Bounds<Pixels>,
     items: Vec<Item>,
     stops: Vec<Stop>,
+    colors: Vec<u32>,
+    cycles: Vec<cycle::Cycling>,
     specks: usize,
+}
+
+impl Frame {
+    fn clear(&mut self) {
+        self.items.clear();
+        self.stops.clear();
+        self.colors.clear();
+        self.cycles.clear();
+        self.specks = 0;
+    }
 }
 
 struct OpenGroup {
@@ -237,11 +263,13 @@ pub struct Stage {
     name: Option<u64>,
     cursor: u32,
     blend: Option<Blend>,
+    cycle: Option<cycle::Cycle>,
     curve: CornerCurve,
     groups: Vec<OpenGroup>,
     layering: layer::Open,
     text_scales: [Vec<f32>; 2],
     is_single: bool,
+    is_painting: bool,
     replay: replay::Replay,
     lingering: Vec<Arc<RenderImage>>,
 }
@@ -250,14 +278,16 @@ pub struct Stage {
 pub struct Scene {
     frame: Option<Rc<Frame>>,
     cursor: u32,
+    time: f64,
 }
 
 impl PartialEq for Scene {
     fn eq(&self, other: &Self) -> bool {
         self.cursor == other.cursor
+            && self.cycles_alike(other)
             && match (&self.frame, &other.frame) {
                 (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
-                _ => self.items() == other.items() && self.stops() == other.stops(),
+                _ => self.items_alike(other) && self.stops() == other.stops(),
             }
     }
 }
@@ -269,9 +299,7 @@ impl Drop for Scene {
         if frame.items.capacity() == 0 && frame.stops.capacity() == 0 {
             return;
         }
-        frame.items.clear();
-        frame.stops.clear();
-        frame.specks = 0;
+        frame.clear();
         let _ = STAGE.try_with(|stage| {
             if let Ok(mut s) = stage.try_borrow_mut() {
                 s.recycle(frame);
@@ -299,10 +327,10 @@ fn oversized_stops(capacity: usize) -> bool {
 pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     shader::begin();
     STAGE.with_borrow_mut(|s| {
+        s.is_painting = true;
         s.scale = scale;
         s.layers.begin();
-        s.frame.items.clear();
-        s.frame.stops.clear();
+        s.frame.clear();
         if s.frame.items.capacity() == 0
             && let Some(best) = s
                 .spares
@@ -313,7 +341,6 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         {
             s.frame = s.spares.swap_remove(best);
         }
-        s.frame.specks = 0;
         s.frame.viewport = viewport;
         s.clips.clear();
         s.clips.push(viewport);
@@ -323,6 +350,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.dash.clear();
         s.cursor = 0;
         s.blend = None;
+        s.cycle = None;
         s.curve = CornerCurve::Circular;
         s.groups.clear();
         s.layering.clear();
@@ -341,8 +369,9 @@ pub fn expect_single_frame() {
 }
 
 pub fn end() -> Scene {
-    let (scene, moves) = STAGE.with_borrow_mut(|s| {
-        s.is_single = false;
+    let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
+        (s.is_single, s.is_painting) = (false, false);
+        let next = s.end_cycles();
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
         let stops_used = s.frame.stops.len();
@@ -383,14 +412,16 @@ pub fn end() -> Scene {
         }
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
         if let Some(mut old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
-            old.items.clear();
-            old.stops.clear();
+            old.clear();
             s.recycle(old);
         }
-        (Scene { frame, cursor: pointer::show(s.cursor) }, s.layers.asks_again())
+        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at() }, s.layers.asks_again(), next)
     });
     if moves {
         loom_host_redraw();
+    }
+    if let Some(next) = next {
+        loom_host_wake((next - scene.time).max(0.001));
     }
     scene
 }
@@ -485,12 +516,16 @@ impl Stage {
     }
 
     fn zooms(&mut self, scale: f32) -> bool {
-        if scale == 1. {
+        if scale == 1. || !self.is_painting {
             return false;
         }
         let [now, before] = &mut self.text_scales;
         now.push(scale);
-        !self.is_single && before.get(now.len() - 1) != Some(&scale)
+        let zooms = !self.is_single && before.get(now.len() - 1) != Some(&scale);
+        if zooms && !loom_glass_supported() && self.is_layered() {
+            self.replay.lose();
+        }
+        zooms
     }
 
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
@@ -843,22 +878,36 @@ fn clip_run_end(items: &[Item], start: usize) -> usize {
 }
 
 impl Scene {
-    pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
+    fn show_cursor(&self, window: &mut Window) {
         window.set_window_cursor_style(pointer::style(self.cursor));
-        let all = self.items();
-        let items = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
-        let stops = self.stops();
+    }
+
+    pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.show_cursor(window);
         group::begin_frame();
+        let all = self.items();
+        let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
+        self.paint_items(all.len() - shown.len()..all.len(), window, cx);
+    }
+
+    fn paint_items(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
+        let (items, stops) = (self.items(), self.stops());
+        let mut turning = self.cycles_in(&range).iter().peekable();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
         let mut letters = text::Letters::default();
-        let mut i = 0;
-        while i < items.len() {
-            let end = clip_run_end(items, i);
+        let mut i = match items {
+            [background, next, ..] if range.start == 0 && next.covers(background) => 1,
+            _ => range.start,
+        };
+        while i < range.end {
+            let end = clip_run_end(&items[..range.end], i);
             let clip = items[i].clip;
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 for (at, item) in (i..).zip(run).filter(|(_, item)| !item.is_outside()) {
+                    let turned = turning.next_if(|cycling| cycling.item == at).map(|cycling| cycling.color(self.colors(), self.time));
                     let mut paint = |window: &mut Window| match item.curve {
+                        _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(&Fill::Solid(color), stops, window),
                         CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, &mut letters),
                         curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, &mut letters)),
                     };
@@ -918,11 +967,7 @@ impl Shape {
                     window.paint_drop_shadows(*bounds, radii, std::slice::from_ref(shadow));
                 }
             }
-            Shape::Path(outline, fill) => {
-                fill.paint(stops, window, outline.bounds, outline.area, None, |window, background, _| {
-                    window.paint_path(outline.path.clone(), background);
-                });
-            }
+            Shape::Path(outline, fill) => outline.paint(fill, stops, window),
             Shape::Text(id, line, x, baseline, scale, zooms, opacity, ink) => {
                 if last_text.as_ref().is_none_or(|(cached_id, _)| *cached_id != *id) {
                     *last_text = text::block(*id).map(|block| (*id, block));
@@ -1192,6 +1237,7 @@ pub fn loom_path_begin() {
         s.dash.clear();
         s.kept = 0;
         s.name = None;
+        s.cycle = None;
         s.miter = MITER_LIMIT;
     });
 }
@@ -1501,7 +1547,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         if let Some(path) = path {
             let fill = s.fill(color);
             s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
-            s.push(None, Shape::Path(path, fill));
+            s.push_path(path, fill);
         } else {
             s.clear_stops(s.stops.len());
         }
@@ -1529,7 +1575,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         if let Some(path) = path {
             let fill = s.fill(color);
             s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), style, &s.steps, &s.dash);
-            s.push(None, Shape::Path(path, fill));
+            s.push_path(path, fill);
         } else {
             s.clear_stops(s.stops.len());
         }
@@ -2527,10 +2573,12 @@ mod speck_tests {
     }
 
     fn shot(stage: impl FnOnce() -> Scene) -> Vec<u8> {
-        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let system = gpui_platform::current_text_system();
+        let mut cx = TestAppContext::builder().with_text_system(system.clone()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
         let window = cx
             .open_headless_window(size(px(80.), px(60.)), |window, cx| {
                 text::install(window.text_system().clone());
+                text::install_platform(system);
                 let scene = stage();
                 cx.new(|_| Shown(scene))
             })
@@ -2600,6 +2648,59 @@ mod speck_tests {
         let exact = last(&[0.9345], true);
         assert!(last(&[0.9, 0.9345], false) != exact);
         assert!(last(&[0.9, 0.9345, 0.9345], false) == exact);
+        text::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_zooming_text_looks_the_same_in_a_view_that_is_cut_or_fades() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum View {
+            Open,
+            Cut,
+            Fading,
+        }
+        let last = |scales: &[f32], view: View| {
+            shot(|| {
+                text::reset();
+                reset();
+                crate::desktop::glass::set_window_effects(false);
+                text::loom_text_begin();
+                text::loom_text_span(c"Zo\u{1f44b}".into(), c".SystemUIFont".into(), 20., 400., 0, 0xffffffff, 0., 0.);
+                text::loom_text_line(0, u32::MAX, false, 0, 0);
+                let id = text::loom_text_end();
+                let mut scene = Scene::default();
+                for &scale in scales {
+                    begin(rect(0., 0., 80., 60.), 2.);
+                    loom_quad(0., 0., 80., 60., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+                    loom_quad(0., 0., 36., 60., 0., 0., 0., 0., 0x203a50ff, 0., 0);
+                    match view {
+                        View::Open => {}
+                        View::Cut => layer::loom_round_begin(),
+                        View::Fading => assert!(layer::loom_fade_begin()),
+                    }
+                    loom_quad(20., 34., 40., 18., 0., 0., 0., 0., 0x3390ecff, 0., 0);
+                    loom_text_paint(id, 0, 20., 40., scale, 1., false, 0);
+                    match view {
+                        View::Open => {}
+                        View::Cut => layer::loom_round_end(0., 0., 80., 60., 28., 28., 28., 28., true),
+                        View::Fading => assert!(layer::loom_fade_end(0.998)),
+                    }
+                    scene = end();
+                }
+                assert_eq!(scene.items().iter().any(|item| matches!(item.shape, Shape::Image(_))), view != View::Open);
+                scene
+            })
+        };
+        let gap = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        for scales in [&[0.8, 0.82][..], &[0.8, 0.9345], &[0.8, 0.9345, 0.9345], &[1., 1.11], &[1.2, 1.1723]] {
+            let open = last(scales, View::Open);
+            for view in [View::Cut, View::Fading] {
+                let gap = gap(&last(scales, view), &open);
+                assert!(gap <= 3, "{view:?} at {scales:?}: {gap}");
+            }
+        }
+        assert!(gap(&last(&[0.8, 0.9345], View::Open), &last(&[0.8, 0.9345, 0.9345], View::Open)) > 3);
         text::reset();
     }
 

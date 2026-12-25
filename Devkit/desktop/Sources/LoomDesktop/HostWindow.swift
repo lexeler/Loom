@@ -1,6 +1,8 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomNavigation
+import LoomUI
 
 final class HostWindow: LoomRenderWindow {
     let id: UInt32
@@ -19,9 +21,17 @@ final class HostWindow: LoomRenderWindow {
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
     var stage: DesktopStage?
+    var announcements = Announcements()
     var size = CGSize.zero
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
+
+    #if LOOM_PORTABLE
+    private(set) lazy var frames = LoomWindowFrames(now: { LoomHostMotion.now() }) { [weak self] wait in
+        guard let self else { return }
+        perform { if Desktop.frameHost.selected() == self.id { Desktop.frameHost.link(wait) } }
+    }
+    #endif
 
     init(id: UInt32) {
         self.id = id
@@ -58,6 +68,7 @@ final class HostWindow: LoomRenderWindow {
             layer.leave()
         }
         (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
+        Desktop.leaves(self)
     }
 }
 
@@ -119,3 +130,65 @@ extension Desktop {
         })
     }
 }
+
+#if LOOM_PORTABLE
+extension HostWindow {
+    var isHidden: Bool { Desktop.isHidden(id) }
+    var frameScreen: LoomFrameScreen? { Desktop.drivesFrames ? frames : nil }
+    private var takesFocus: Bool { (stage?.window as? LoomPresentedWindow)?.canBecomeKey != false }
+    fileprivate var frontOrder: (Int, Int, UInt32) { (isHidden ? 1 : 0, takesFocus ? 0 : 1, id) }
+}
+
+extension Desktop {
+    static weak var front: HostWindow? { didSet { if front !== oldValue { LoomWindowFrames.currentChanged() } } }
+
+    static var drivesFrames = false {
+        didSet {
+            LoomWindowFrames.current = { drivesFrames ? stepping?.frames : nil }
+            LoomWindowFrames.currentChanged()
+        }
+    }
+
+    static var isHidden: (UInt32) -> Bool = loom_window_hidden
+    static var frameHost = FrameHost()
+    private static weak var stepped: HostWindow?
+
+    struct FrameHost {
+        var selected: () -> UInt32 = { loom_host_select_window(Desktop.window.id) }
+        var link: (Double) -> Void = loom_host_link
+        var refresh: () -> Double = loom_host_refresh
+        var drawing: () -> Void = loom_host_drawing
+    }
+
+    fileprivate static func nextFront(after window: HostWindow) -> HostWindow? {
+        windows.values.filter { $0 !== window && $0.screen != nil }.min { $0.frontOrder < $1.frontOrder }
+    }
+
+    static var stepping: HostWindow? {
+        guard let front, front.isHidden, let next = nextFront(after: front), !next.isHidden else { return front }
+        return next
+    }
+
+    static func stepFrames() {
+        guard drivesFrames else { return }
+        if front == nil || Screen.isWindowActive() { front = window }
+        if stepping !== stepped {
+            stepped = stepping
+            LoomWindowFrames.currentChanged()
+        }
+        guard window.frames.isRunning else { return }
+        window.frames.step(at: LoomHostMotion.now(), refresh: frameHost.refresh())
+        frameHost.drawing()
+    }
+
+    static func leaves(_ window: HostWindow) {
+        if front === window { front = nextFront(after: window) }
+    }
+}
+#else
+extension Desktop {
+    static var drivesFrames = false
+    static func stepFrames() {}
+    static func leaves(_: HostWindow) {}
+}
+#endif

@@ -171,12 +171,19 @@ public final class WindowsPlatform: PlatformServicing {
         drained = false
         DispatchQueue.main.async { drained = true }
         var message = MSG(), quit: WPARAM?
-        for _ in 0..<16 where !drained {
+        for _ in 0..<16 where !drained && !keysWait {
             if PeekMessageW(&message, nil, UINT(WM_QUIT), UINT(WM_QUIT), UINT(PM_REMOVE)) { quit = message.wParam }
             _ = RunLoop.main.run(mode: .default, before: .distantPast)
         }
         if let quit { PostQuitMessage(Int32(truncatingIfNeeded: quit)) }
         if !drained { loom_host_signal() }
+    }
+
+    public static var keysWait: Bool {
+        var message = MSG()
+        return [WM_KEYFIRST...WM_IME_KEYLAST, WM_IME_CHAR...WM_IME_CHAR].contains {
+            PeekMessageW(&message, nil, UINT($0.lowerBound), UINT($0.upperBound), UINT(PM_NOREMOVE)) && message.message != UINT(WM_QUIT)
+        }
     }
 
     static func onMain(_ work: @escaping () -> Void) {

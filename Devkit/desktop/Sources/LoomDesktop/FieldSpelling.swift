@@ -81,7 +81,7 @@ struct FieldSpelling {
             range = range.lowerBound..<LoomSpellingWord.surroundings(of: cut..<cut, in: letters).upperBound
         }
         let words = LoomSpellingWord.words(in: letters, range)
-        let typed = caret.flatMap { caret in words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound } }
+        let typed = caret.flatMap { LoomSpellingWord.typed(at: $0, in: words) }
         var found: [Range<Int>] = []
         let start = DispatchTime.now().uptimeNanoseconds
         for word in words where word != typed {

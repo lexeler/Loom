@@ -1,9 +1,9 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, Window, WindowOptions,
     Pixels, canvas, div, px, size,
 };
@@ -11,6 +11,7 @@ use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -36,6 +37,7 @@ struct Pending {
     paste_selection: bool,
     wake: Option<f64>,
     pace: Option<f64>,
+    link: Option<f64>,
     copy: Option<String>,
     selection: Option<String>,
     url: Option<String>,
@@ -89,7 +91,10 @@ thread_local! {
     static STAGING: Cell<bool> = const { Cell::new(false) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static STAGED_AT: Cell<f64> = const { Cell::new(0.) };
+    static REFRESH: Cell<f64> = const { Cell::new(0.) };
+    static TURN_AT: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
+    static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
     #[cfg(feature = "capture")]
     static TICK: Cell<Option<extern "C" fn() -> f64>> = const { Cell::new(None) };
@@ -104,9 +109,11 @@ thread_local! {
 #[derive(Clone)]
 struct Shown {
     window: gpui::AnyWindowHandle,
+    view: gpui::EntityId,
     bounds: Bounds<Pixels>,
     scale: f32,
     scene: stage::Scene,
+    steps: Option<Rc<stage::Steps>>,
 }
 
 #[derive(Default)]
@@ -123,7 +130,9 @@ pub struct Kept {
     staging: bool,
     generation: u64,
     staged_at: f64,
+    turn_at: Option<f64>,
     paced: Option<f64>,
+    linked: Option<f64>,
     following: bool,
 }
 
@@ -151,7 +160,9 @@ pub fn swap(kept: &mut Kept) {
     kept.staging = STAGING.replace(kept.staging);
     kept.generation = GENERATION.replace(kept.generation);
     kept.staged_at = STAGED_AT.replace(kept.staged_at);
+    kept.turn_at = TURN_AT.replace(kept.turn_at);
     kept.paced = PACED.replace(kept.paced);
+    kept.linked = LINKED.replace(kept.linked);
     kept.following = FOLLOWING.replace(kept.following);
 }
 
@@ -176,6 +187,8 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         let time = now();
         STAGED_AT.set(time);
         PACED.set(None);
+        LINKED.set(None);
+        REFRESH.set(window.refresh_interval(cx).map_or(0., |interval| interval.as_secs_f64()));
         #[cfg(feature = "capture")]
         DUE.set(None);
         #[cfg(feature = "capture")]
@@ -212,13 +225,31 @@ fn follow(window: &mut Window) {
         window.on_next_frame(|window, cx| {
             panes::enter(window);
             FOLLOWING.set(false);
-            match PACED.get() {
+            match PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min) {
                 Some(due) if now() < due => follow(window),
                 Some(_) if !STAGING.get() && surface::request_redraw() => advance(window, cx),
                 _ => {}
             }
         });
     }
+}
+
+fn rest_until(due: f64, window: &mut Window, cx: &mut App) {
+    let wait = due - now();
+    if wait <= REFRESH.get() {
+        return follow(window);
+    }
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(wait)).await;
+            let _ = cx.update(|window, _| {
+                panes::enter(window);
+                if LINKED.get() == Some(due) {
+                    follow(window);
+                }
+            });
+        })
+        .detach();
 }
 
 #[cfg(feature = "capture")]
@@ -234,9 +265,16 @@ fn advance(window: &mut Window, cx: &mut App) {
     let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
+        if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|shown| shown.scene.turns_by(now()))) {
+            return turn_scene(window, cx);
+        }
         surface::unchanged();
         return settle(window, cx);
     }
+    restage(window, cx);
+}
+
+fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor())
     else {
@@ -247,9 +285,60 @@ fn advance(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        NEXT.set(Some(Shown { scene, ..shown }));
+        NEXT.set(Some(Shown { scene, steps: None, ..shown }));
         window.refresh();
     }
+}
+
+pub fn staged_at() -> f64 {
+    STAGED_AT.get()
+}
+
+fn next_turn() -> Option<f64> {
+    SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_turn())
+}
+
+fn turn_scene(window: &mut Window, cx: &mut App) {
+    if STAGING.get() || NEXT.with_borrow(Option::is_some) {
+        return;
+    }
+    let time = now();
+    let Some(shown) = SHOWN.with_borrow(Option::clone)
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && !window.is_a11y_active())
+        .filter(|s| s.scene.turns_by(time))
+    else {
+        return restage(window, cx);
+    };
+    let steps = shown.steps.clone().unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
+    cx.notify(shown.view);
+    NEXT.set(Some(Shown { scene: shown.scene.at(time), steps: Some(steps), ..shown }));
+}
+
+fn await_turn(window: &mut Window, cx: &mut App) {
+    let Some(at) = next_turn() else { return };
+    if TURN_AT.replace(Some(at)) == Some(at) {
+        return;
+    }
+    let delay = Duration::from_secs_f64((at - now()).clamp(0.001, 3600.));
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = cx.update(|window, _| {
+                panes::enter(window);
+                if TURN_AT.get() != Some(at) {
+                    return;
+                }
+                if next_turn() != Some(at) || !surface::request_redraw() {
+                    return TURN_AT.set(None);
+                }
+                window.on_next_frame(|window, cx| {
+                    panes::enter(window);
+                    TURN_AT.set(None);
+                    turn_scene(window, cx);
+                });
+            });
+        })
+        .detach();
 }
 
 pub fn forget() {
@@ -262,7 +351,9 @@ pub fn forget() {
     SHOWN.set(None);
     NEXT.set(None);
     STAGING.set(false);
+    TURN_AT.set(None);
     PACED.set(None);
+    LINKED.set(None);
     FOLLOWING.set(false);
     #[cfg(feature = "capture")]
     {
@@ -316,6 +407,13 @@ fn alt_gr(m: Modifiers) -> bool {
 
 fn mask(m: Modifiers) -> u32 {
     u32::from(m.shift) | u32::from(m.control) << 1 | u32::from(m.alt) << 2 | u32::from(m.platform) << 3 | u32::from(secondary(m)) << 4
+}
+
+fn tell_modifiers(modifiers: Modifiers, window: &mut Window, cx: &mut App) {
+    if held_keys::change_modifiers(mask(modifiers)) {
+        input(|h| (h.key)(1, 0, mask(modifiers)));
+        settle(window, cx);
+    }
 }
 
 fn button(b: MouseButton) -> u32 {
@@ -411,17 +509,25 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         request_frame(window);
     }
     let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
-    let paced = pending.pace.map(|pace| STAGED_AT.get() + pace - EARLY);
+    let due = |wait: f64| STAGED_AT.get() + wait - EARLY;
+    let paced = pending.pace.map(due);
+    let linked = pending.link.filter(|wait| wait.is_finite()).map(due);
+    if pending.link.is_some() {
+        LINKED.set(linked);
+    }
     #[cfg(feature = "capture")]
     if TICK.get().is_some() {
         let woken = delay.map(|delay| if delay <= 0.02 { f64::MIN } else { now() + delay });
-        DUE.set(DUE.get().into_iter().chain(paced).chain(woken).reduce(f64::min));
+        DUE.set(DUE.get().into_iter().chain(paced).chain(linked).chain(woken).reduce(f64::min));
         return queue_frame(window);
     }
     if paced.is_some() {
         PACED.set(paced);
         follow(window);
+    } else if let Some(due) = linked {
+        rest_until(due, window, cx);
     }
+    await_turn(window, cx);
     let Some(delay) = delay else { return };
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
@@ -542,6 +648,10 @@ impl Render for Screen {
                 cx.stop_propagation();
                 settle(window, cx);
             }))
+            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, window, cx| {
+                panes::enter(window);
+                tell_modifiers(event.modifiers, window, cx);
+            }))
             .on_key_up(cx.listener(|_, event: &KeyUpEvent, window, cx| {
                 panes::enter(window);
                 if held_keys::release(&event.keystroke.key) {
@@ -559,24 +669,29 @@ impl Render for Screen {
                         let scale = window.scale_factor();
                         let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
                         let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
-                        let staged = next.map(|n| n.scene).or_else(|| {
+                        let staged = next.or_else(|| {
                             stage::expect_single_frame();
-                            stage_frame(bounds, window, cx)
+                            let scene = stage_frame(bounds, window, cx)?;
+                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None })
                         });
-                        let Some(scene) = staged else {
+                        let Some(shown) = staged else {
                             if !window.is_visible() {
-                                return SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default();
+                                return (SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default(), None);
                             }
                             SHOWN.set(None);
-                            return stage::Scene::default();
+                            return Default::default();
                         };
-                        surface::painted(scene.len());
-                        SHOWN.set(Some(Shown { window: handle, bounds, scale, scene: scene.clone() }));
-                        scene
+                        surface::painted(shown.scene.len());
+                        SHOWN.set(Some(shown.clone()));
+                        let stills = shown.steps.map(|steps| (steps.prepaint(bounds, window, cx), steps));
+                        (shown.scene, stills)
                     },
-                    |_, scene, window, cx| {
+                    |_, (scene, stills), window, cx| {
                         panes::enter(window);
-                        scene.paint(window, cx);
+                        match stills {
+                            Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
+                            None => scene.paint(window, cx),
+                        }
                         listen(window);
                         drops::listen(window);
                         drag_out::listen(window, cx);
@@ -834,10 +949,12 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, cx| {
+    let activation = cx.observe_window_activation(window, move |_, window, cx| {
         panes::enter(window);
+        stay::seen(pane, window);
         if !window.is_window_active() {
             super::pointer_lock::loom_pointer_unlock();
+            tell_modifiers(Modifiers::none(), window, cx);
         }
         report_presence(window);
         if !window.is_window_active() && held_keys::release_all() {
@@ -850,6 +967,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         }
         window.refresh();
     });
+    window.on_window_should_close(cx, move |window, _| !stay::takes_close(pane, window));
     let bounds = cx.observe_window_bounds(window, |_, window, _| {
         panes::enter(window);
         place::report(window);
@@ -1027,6 +1145,7 @@ pub fn loom_host_run(
                                 }
                             });
                         }
+                        stay::settle(cx);
                     });
                 }
                 gpui::Result::<()>::Ok(())
@@ -1297,6 +1416,17 @@ pub fn loom_host_redraw() {
     PENDING.with_borrow_mut(|p| p.redraw = true);
 }
 
+#[ffi_export]
+pub fn loom_host_drawing() {
+    panes::share_requests();
+    PENDING.with_borrow_mut(|p| p.redraw = false);
+}
+
+#[ffi_export]
+pub fn loom_host_refresh() -> f64 {
+    REFRESH.get()
+}
+
 #[cfg(not(feature = "capture"))]
 #[ffi_export]
 pub fn loom_host_lifecycle() -> bool {
@@ -1315,13 +1445,14 @@ pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
 
 #[ffi_export]
 pub fn loom_host_activate() {
-    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (true, false));
+    let comes_back = stay::comes_back();
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (!comes_back, false));
     loom_host_signal();
 }
 
 #[ffi_export]
 pub fn loom_host_hide() {
-    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (false, true));
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (false, !stay::hides_current()));
     loom_host_signal();
 }
 
@@ -1343,6 +1474,11 @@ pub fn loom_host_pace(seconds: f64) {
     if seconds.is_finite() {
         PENDING.with_borrow_mut(|p| p.pace = Some(p.pace.map_or(seconds, |pace| pace.min(seconds)).max(0.)));
     }
+}
+
+#[ffi_export]
+pub fn loom_host_link(seconds: f64) {
+    PENDING.with_borrow_mut(|p| p.link = Some(seconds));
 }
 
 #[cfg(feature = "capture")]
@@ -1416,6 +1552,7 @@ pub fn loom_host_shield(wanted: bool) {
 
 #[ffi_export]
 pub fn loom_host_quit() {
+    stay::quits();
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
 
@@ -1423,6 +1560,9 @@ pub fn loom_host_quit() {
 mod sway_tests;
 #[cfg(all(test, target_os = "linux"))]
 pub mod x11_tests;
+
+#[cfg(all(test, feature = "capture"))]
+mod step_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
@@ -1556,10 +1696,15 @@ mod tests {
         static FRAME_REDRAWS: Cell<bool> = const { Cell::new(false) };
         static MOUSE_REDRAWS: Cell<bool> = const { Cell::new(false) };
         static PACES: Cell<bool> = const { Cell::new(false) };
+        static STEPS: Cell<bool> = const { Cell::new(false) };
     }
 
     extern "C" fn animated_frame(_: f32, _: f32, _: f32, _: f64) {
         PREPARED.set(PREPARED.get() + 1);
+        if STEPS.get() {
+            loom_host_redraw();
+            loom_host_drawing();
+        }
         stage::loom_quad(PREPARED.get() as f32, 0., 10., 10., 0., 0., 0., 0., 0xff00_00ff, 0., 0);
         if FRAME_REDRAWS.get() {
             loom_host_redraw();
@@ -1640,6 +1785,102 @@ mod tests {
     fn pointer_input_keeps_the_next_animation_frame_for_a_screen_reader() {
         let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: Some(false), is_described: true });
         assert_eq!(counts, [(1, 1); 6]);
+    }
+
+    #[test]
+    fn a_change_before_the_drawing_prepares_no_second_frame() {
+        (PACES.set(true), STEPS.set(true));
+        let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: None, is_described: false });
+        (PACES.set(false), STEPS.set(false));
+        assert_eq!(counts, [(0, 0), (1, 1), (0, 0), (1, 1), (0, 0), (1, 1)]);
+    }
+
+    #[test]
+    fn a_link_that_ends_prepares_no_frame_and_leaves_the_pace_of_the_picture() {
+        thread_local! {
+            static LINKS: Cell<bool> = const { Cell::new(false) };
+        }
+        extern "C" fn linked(_: f32, _: f32, _: f32, _: f64) {
+            PREPARED.set(PREPARED.get() + 1);
+            if LINKS.get() {
+                loom_host_link(1. / 120.);
+            }
+            if PACES.get() {
+                loom_host_pace(3. / 120.);
+            }
+        }
+        extern "C" fn unlink(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+            LINKS.set(false);
+            loom_host_link(f64::INFINITY);
+        }
+        for (paces, expected) in [(false, [1, 1, 0, 0, 0, 0]), (true, [1, 1, 0, 0, 1, 0])] {
+            let _guard = media::tests::exclusive();
+            forget();
+            surface::recycle();
+            PREPARED.set(0);
+            (LINKS.set(true), PACES.set(paces));
+            TEST_TIME.set(Some(10.));
+            install_hooks(linked, unlink, scroll, key);
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+            let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+            let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+            visual.update(|window, _| window.activate_window());
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.run_until_parked();
+            let counts = [1, 2, 3, 4, 5, 6].map(|frame| {
+                let before = PREPARED.get();
+                if frame == 3 {
+                    let event = MouseMoveEvent { position: gpui::point(px(20.), px(40.)), pressed_button: None, modifiers: Modifiers::default() };
+                    visual.update(|window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx));
+                }
+                TEST_TIME.set(Some(10. + f64::from(frame) / 120.));
+                visual.platform_window().simulate_scheduled_frame();
+                visual.run_until_parked();
+                PREPARED.get() - before
+            });
+            (TEST_TIME.set(None), PACES.set(false));
+            assert_eq!(counts, expected, "{paces}");
+        }
+        forget();
+        surface::recycle();
+    }
+
+    #[test]
+    fn a_slow_link_sleeps_until_its_frame() {
+        extern "C" fn slow(_: f32, _: f32, _: f32, _: f64) {
+            PREPARED.set(PREPARED.get() + 1);
+            loom_host_link(0.1);
+        }
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        PREPARED.set(0);
+        TEST_TIME.set(Some(10.));
+        install_hooks(slow, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.run_until_parked();
+        let first = PREPARED.get();
+        let states = [0.05, 0.1].map(|time| {
+            TEST_TIME.set(Some(10. + time));
+            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.run_until_parked();
+            let follows = FOLLOWING.get();
+            visual.platform_window().simulate_scheduled_frame();
+            visual.run_until_parked();
+            (follows, PREPARED.get() - first)
+        });
+        TEST_TIME.set(None);
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
+        assert_eq!(states, [(false, 0), (true, 1)]);
     }
 
     #[test]

@@ -123,7 +123,7 @@ enum Ink {
 enum Part {
     Quad(Bounds<Pixels>, Corners<Pixels>, Ink, f32, Hsla),
     Path(usize, Bounds<Pixels>, Ink),
-    Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla },
+    Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla, zooms: bool },
     Shadow(Bounds<Pixels>, Corners<Pixels>, f32, Hsla),
     Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, f32, Arc<RenderImage>),
     Turned(Rc<Turned>),
@@ -473,7 +473,7 @@ impl Group {
                     cursor = Some(at + 1);
                     group.add(item.clip, outline.area, Part::Path(at, outline.bounds, Ink::new(*fill, stops)));
                 }
-                Shape::Text(id, line, x, baseline, scale, _, opacity, ink) => {
+                Shape::Text(id, line, x, baseline, scale, zooms, opacity, ink) => {
                     let marks = text::block(*id).and_then(|block| block.marks(*line as usize, *x, *baseline, *scale, *opacity, *ink));
                     if marks.is_none() {
                         if !partial {
@@ -498,7 +498,7 @@ impl Group {
                                     dilation: UNSMOOTHED_GLYPH,
                                 };
                                 let (side, [x, y]) = (f32::from(size), origin);
-                                group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color });
+                                group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms });
                             }
                         }
                     }
@@ -567,6 +567,14 @@ impl Group {
                     _ => false,
                 }
         })
+    }
+
+    fn step_letters(&mut self, resolution: f32) {
+        for (_, part) in &mut self.parts {
+            if let Part::Glyph { params, zooms, .. } = part {
+                params.font_size = text::raster_size(f32::from(params.font_size), *zooms, params.is_emoji, resolution);
+            }
+        }
     }
 
     fn write_key(&self, key: &mut Vec<u32>, resolution: f32, sigma: f32, drawn: &[Drawn]) {
@@ -655,7 +663,7 @@ impl Group {
                         key.extend(radii.map(f32::to_bits));
                     }
                 }
-                Part::Glyph { origin, params, color } => {
+                Part::Glyph { origin, params, color, .. } => {
                     key.extend([4, params.font_id.0 as u32, params.glyph_id.0, f32::from(params.font_size).to_bits()]);
                     key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color))]);
                 }
@@ -889,7 +897,7 @@ impl Group {
                         map.draw_pixmap(x, y, sheet.as_ref(), &paint, Transform::identity(), rounds.as_ref().or(mask));
                     }
                 }
-                Part::Glyph { origin, params, color } => {
+                Part::Glyph { origin, params, color, .. } => {
                     let mut params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let is_emoji = params.is_emoji;
                     let mut at = [origin[0] - left, origin[1] - top].map(|v| (v * resolution).round() as i32);
@@ -2091,7 +2099,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, turn: Placement, clips: Vec<fl
         return false;
     }
     if (turn.is_flat() || loom_glass_supported())
-        && let Some(sprite::Placed { id, picture, place, alpha }) = sprite::zooming_emoji(s, start, &group, turn)
+        && let Some(sprite::Placed { id, picture, place, alpha }) = sprite::zooming_emoji(s, &group, turn)
     {
         s.frame.items.truncate(start);
         let clip = s.clips.last().copied().unwrap_or_else(boundless);
@@ -3785,7 +3793,7 @@ mod tests {
             let [width, height] = [right - left, bottom - top].map(|side| (side * resolution).ceil() as u32);
             let mut plain = Pixmap::new(width, height).unwrap();
             for (_, part) in &group.parts {
-                let Part::Glyph { origin, params, color } = part else { panic!() };
+                let Part::Glyph { origin, params, color, .. } = part else { panic!() };
                 let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                 let (place, coverage) = letter(&params, *color).unwrap();
                 let at = [(origin[0] - left, place.origin.x), (origin[1] - top, place.origin.y)].map(|(v, by)| (v * resolution).round() as i32 + by.0);
@@ -3796,6 +3804,52 @@ mod tests {
             assert!(drawn == plain, "{resolution}");
             assert!((glyphs.len() - known) * 3 < group.parts.len(), "{} {known} {}", glyphs.len(), group.parts.len());
         });
+        reset();
+        text::reset();
+    }
+
+    #[test]
+    fn a_zooming_letter_in_a_picture_is_rastered_in_the_steps_of_the_window() {
+        let _guard = exclusive();
+        text::reset();
+        text::tests::install_bundled();
+        set_window_effects(false);
+        let id = written(&[(c"o", 0xff)], &[14.])[0];
+        let paint = |scale: f32| super::super::loom_text_paint(id, 0, 10. * scale, 20., scale, 1., false, 0);
+        let rastered = || STAGE.with_borrow_mut(|s| {
+            s.layers.sweep(drop);
+            s.layers.glyphs.keys().map(|(params, _)| f32::from(params.font_size)).collect::<Vec<_>>()
+        });
+        let scales = [0.9, 0.904, 0.92, 0.92];
+        let sizes = |open: fn(), close: fn()| {
+            reset();
+            scales.map(|scale| {
+                begin(rect(0., 0., 400., 400.), 2.);
+                square(0., 0.);
+                open();
+                square(0., 0.);
+                paint(scale);
+                close();
+                rastered()
+            })
+        };
+        let steps = [12.625, 12.625, 12.875, 14. * 0.92].map(|size| vec![size]);
+        assert_eq!(sizes(|| loom_round_begin(), || loom_round_end(0., 0., 400., 400., 60., 60., 60., 60., true)), steps);
+        assert_eq!(sizes(|| assert!(loom_fade_begin()), || assert!(loom_fade_end(0.5))), steps);
+        assert_eq!(sizes(|| assert!(loom_fade_begin()), || assert!(loom_mix_end(1, false, 1.))), steps);
+        assert_eq!(sizes(|| {}, || { loom_blend(1, false); square(0., 0.); }), steps);
+        let [first, second, third, _] = scales.map(|scale| vec![14. * scale]);
+        let exact = [first, second, third, vec![]];
+        assert_eq!(sizes(|| loom_blur_begin(), || assert!(loom_blur_end(1.))), exact);
+        assert_eq!(sizes(|| assert!(loom_turn_begin()), || assert!(quarter(100., 0.))), exact);
+        super::super::end();
+        loom_snapshot_begin();
+        assert!(loom_fade_begin());
+        square(0., 0.);
+        paint(0.904);
+        assert!(loom_fade_end(0.5));
+        loom_snapshot_end(0, 0., 0., 40., 40.);
+        assert_eq!(rastered(), [14. * 0.904]);
         reset();
         text::reset();
     }

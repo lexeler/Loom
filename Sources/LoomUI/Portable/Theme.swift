@@ -1,21 +1,7 @@
 import Foundation
 import LoomCore
+@_exported import enum LoomCore.LoomWallpaperMode
 import LoomGeometry
-
-public enum LoomWallpaperMode: Equatable {
-    case color(LoomColor)
-    case gradient([LoomColor], rotation: CGFloat)
-    case pattern(LoomPixelImage, size: CGSize, colors: [LoomColor], intensity: CGFloat, rotation: CGFloat)
-
-    public static func == (a: LoomWallpaperMode, b: LoomWallpaperMode) -> Bool {
-        switch (a, b) {
-        case let (.color(x), .color(y)): return x == y
-        case let (.gradient(x, r1), .gradient(y, r2)): return x == y && r1 == r2
-        case let (.pattern(i1, s1, c1, n1, r1), .pattern(i2, s2, c2, n2, r2)): return i1 === i2 && s1 == s2 && c1 == c2 && n1 == n2 && r1 == r2
-        default: return false
-        }
-    }
-}
 
 extension LoomColorFilter {
     public func apply(_ color: LoomColor) -> LoomColor {
@@ -167,6 +153,7 @@ public struct LoomTheme {
     public var wallpaper: LoomWallpaperMode?
     public var wallpaperPhase = 0
     public var wallpaperProvider: (() -> (mode: LoomWallpaperMode?, phase: Int))?
+    @_spi(LoomDesktop) public var currentWallpaper: (mode: LoomWallpaperMode?, phase: Int) { wallpaperProvider?() ?? (wallpaper, wallpaperPhase) }
     public var hostTextContentFilter: LoomHostTextContentFilter?
 
     public init(colors: [String: LoomColor], fontSizes: [String: (CGFloat, String)]? = nil, isDark: Bool, images: ((String) -> LoomPixelImage?)? = nil) {

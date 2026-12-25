@@ -20,6 +20,46 @@ extension VectorContent {
         let bounds = pathBounds(n, at: Affine(), moves: true)
         return bounds.isNull ? nil : bounds
     }
+
+    func spreadsEvenly(_ n: VectorNode, _ stroke: ElementMask.Stroke) -> Bool {
+        typealias Point = SIMD2<Double>
+        var start = Point.zero, from = start, first: Point?, last: Point?, smooth = true, isOpen = false, isDrawn = true
+        func toward(_ to: Point...) -> Point? {
+            for point in to.lazy.map({ $0 - from }) {
+                let length = hypot(point.x, point.y)
+                if length > 1e-3 { return point / length }
+            }
+            return nil
+        }
+        func turn(_ a: Point?, _ b: Point?) {
+            if stroke.join != 1, let a, let b, (a * b).sum() < 0.99 { smooth = false }
+        }
+        steps(n) { verb, points in
+            func point(_ i: Int) -> Point { Point(points[i].x, points[i].y) }
+            guard verb != .move else {
+                if !isDrawn || isOpen && stroke.cap != 1 { smooth = false }
+                return (start, from, first, last, isOpen, isDrawn) = (point(0), point(0), nil, nil, false, false)
+            }
+            (isOpen, isDrawn) = (verb != .close, true)
+            let to = verb == .close ? start : point(verb.pointCount - 1)
+            let leaves = verb.pointCount > 1 ? toward(point(0), point(1), to) : toward(to)
+            turn(last, leaves)
+            first = first ?? leaves
+            if verb.pointCount > 1 {
+                let origin = from
+                from = to
+                last = toward(point(verb.pointCount - 2), verb == .cubic ? point(0) : origin, origin).map { -$0 } ?? last
+            } else {
+                last = leaves ?? last
+            }
+            from = to
+            if verb == .close {
+                turn(last, first)
+                (first, last) = (nil, nil)
+            }
+        }
+        return smooth && isDrawn && (!isOpen || stroke.cap == 1)
+    }
 }
 
 struct VectorStroke {

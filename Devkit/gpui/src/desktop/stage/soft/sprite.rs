@@ -1,6 +1,6 @@
 use super::{Group, Part, boundless, channels, emoji, overlay};
 use crate::desktop::{
-    stage::{Shape, Stage},
+    stage::Stage,
     turn::{self, Placement},
 };
 use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture, RenderGlyphParams, px};
@@ -68,9 +68,8 @@ impl Sprites {
     }
 }
 
-pub(super) fn zooming_emoji(s: &mut Stage, start: usize, group: &Group, turn: Placement) -> Option<Placed> {
-    let [(clip, Part::Glyph { origin, params, color })] = &group.parts[..] else { return None };
-    let zooms = s.frame.items[start..].iter().any(|item| matches!(item.shape, Shape::Text(_, _, _, _, _, true, _, _)));
+pub(super) fn zooming_emoji(s: &mut Stage, group: &Group, turn: Placement) -> Option<Placed> {
+    let [(clip, Part::Glyph { origin, params, color, zooms })] = &group.parts[..] else { return None };
     let device = s.scale;
     let side = f32::from(params.font_size) * device;
     if !params.is_emoji || !zooms || *clip != boundless() || !(side > 0. && side <= MAX_FONT_SIDE) {
@@ -87,7 +86,7 @@ pub(super) fn zooming_emoji(s: &mut Stage, start: usize, group: &Group, turn: Pl
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
-    use super::super::super::{STAGE, begin, expect_single_frame, loom_quad, loom_text_paint, rect, reset};
+    use super::super::super::{STAGE, Shape, begin, expect_single_frame, loom_quad, loom_text_paint, rect, reset};
     use super::super::{loom_turn_begin, loom_turn_depth, loom_turn_end};
     use super::*;
     use crate::desktop::{glass::set_window_effects, media::tests::exclusive, text, turn::Turned, window::load_fonts};
