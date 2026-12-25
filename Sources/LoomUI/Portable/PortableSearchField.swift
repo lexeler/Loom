@@ -4,7 +4,7 @@ import LoomCore
 import LoomLayoutPlans
 import LoomNavigation
 
-public final class LoomSearchField {
+public class LoomSearchField {
     public typealias State = LoomSearchFieldState
     public typealias Snapshot = LoomSearchFieldSnapshot
 
@@ -81,7 +81,7 @@ public final class LoomSearchField {
     public var textInput: LoomFocusTarget? { editor.view.firstTextInputResponder() }
 
     private let images = Images()
-    private let editor: Editor
+    private lazy var editor = makeEditor()
     private weak var presentation: LoomView?
     private var chrome = LoomSearchChromeState()
     private var policy: LoomRuntime?
@@ -92,10 +92,16 @@ public final class LoomSearchField {
 
     public init(frame: CGRect, style: Style, editorOnly: Bool = true) {
         (self.style, self.frame) = (style, frame)
-        editor = Editor(LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false))
-        editor.view.backgroundToken = "clear"
-        editor.view.onUpdate = { [weak self] _ in self?.textChanged() }
         applyStyle()
+    }
+
+    init(unstyled style: Style) { (self.style, frame) = (style, .zero) }
+
+    private func makeEditor() -> Editor {
+        let view = LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false)
+        view.backgroundToken = "clear"
+        view.onUpdate = { [weak self] _ in self?.textChanged() }
+        return Editor(view)
     }
 
     deinit { focusObservation.map(NotificationCenter.default.removeObserver) }

@@ -27,12 +27,9 @@ extension LoomImageNames {
         layers[name, default: [:]][ObjectIdentifier(layer)] = Entry(layer, theme: theme)
     }
 
-    public static func invalidate(_ names: Set<String>) {
-        guard !names.isEmpty else { return }
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { invalidate(names) }
-            return
-        }
+    static func letGo(_ names: Set<String>) { ImageLayer.forget(names) }
+
+    static func refresh(_ names: Set<String>) {
         ImageLayer.forget(names)
         guard names.contains(where: { layers[$0] != nil }) else { return }
         LoomFrameCommit.deliver { reload(names) }
@@ -51,11 +48,6 @@ extension LoomImageNames {
             if layers[name]?.isEmpty == true { layers[name] = nil }
         }
         LoomMetalGlass.contentsChanged()
-    }
-
-    public static func forget(_ names: Set<String>) {
-        guard !names.isEmpty else { return }
-        ImageLayer.forget(names)
     }
 }
 

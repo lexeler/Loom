@@ -135,10 +135,10 @@ final class PressGlass {
     weak var element: Element?
     var press: MetalGlassPress
 
-    init(_ element: Element, at local: CGPoint) {
+    init(_ element: Element, at local: CGPoint, press: MetalGlassPress? = nil) {
         self.element = element
-        press = MetalGlassPress(width: Double(element.layerFrame.width), height: Double(element.layerFrame.height))
-        press.press(at: local, time: GlassClock.now())
+        self.press = press ?? MetalGlassPress(width: Double(element.layerFrame.width), height: Double(element.layerFrame.height))
+        self.press.press(at: local, time: GlassClock.now())
     }
 
     func state(at t: Double) -> (state: MetalGlassPress.State, moving: Bool) {

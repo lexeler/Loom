@@ -18,6 +18,8 @@ public struct GlassTabLens {
     }
 
     public var iconOpacity: Double { min(1, 4 * optics) }
+    public var magnification: Double { 1 + 0.16 * progress }
+    public var innerShadow: (drop: Double, blur: Double, opacity: Double) { (7 * optics, 3 * optics, 0.06 * optics) }
 
     public static func wholePixels(_ rect: CGRect, scale: Double) -> [Int] {
         func first(_ v: CGFloat) -> Int { Int((Double(v) * scale - 0.5 - 1e-6).rounded(.up)) }

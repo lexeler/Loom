@@ -114,6 +114,7 @@ extension LoomView: LoomControlTimelineHost {
 public enum LoomShaders {
     public static var isAvailable: Bool { LoomView.makeSurface != nil }
     public static func register(bundle: Bundle) {}
+    public static func compileError(_ document: Document) -> (message: String, line: Int, column: Int)? { nil }
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
@@ -150,7 +151,9 @@ public extension LoomView {
 
     func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
 
-    func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
+    func renderedFrame(_ element: Element) -> CGRect {
+        RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
+    }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         RenderedInspection.elements(in: runtime.root, limit: limit, where: match)

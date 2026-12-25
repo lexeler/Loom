@@ -192,7 +192,7 @@ fn quantize(c: H4) -> vec4f { return round(saturate(vec4f(c)) * 255.0) / 255.0; 
     let s = scene_sdf(whole / p(22) / p(6), false);
     let e = f32(-s.x);
     let fw = max(fwidth(e), 0.0001);
-    let dst = frame_texel(pos);
+    let dst = frame_texel(pos) * (1.0 - p(8));
     if (whole.x < p(0) || whole.x >= p(2) || whole.y < p(1) || whole.y >= p(3)) { return dst; }
     var cov = saturate(e / fw + 0.5) * f32(s.w);
     if (e < -5.0) { cov = 0.0; }
@@ -204,9 +204,14 @@ fn quantize(c: H4) -> vec4f { return round(saturate(vec4f(c)) * 255.0) / 255.0; 
     let z = H(cov);
     if (f32(z) < 0.003921569) { return dst; }
     v = H2(vec2f(v) * disp_scale());
-    let at = (px + p(5) * vec2f(v)) / vec2f(textureDimensions(tex));
-    let c = quantize(H4(textureSampleLevel(tex, smp, at, 0.0)) * z);
-    let k = aux_texel(pos).a;
+    var bend = p(5) * vec2f(v);
+    var k = max(aux_texel(pos).a, max(p(7), p(8)));
+    if (p(7) > 0.0) {
+        bend = clamp(whole + bend, ceil(vec2f(p(0), p(1)) - 0.001) + 0.5, floor(vec2f(p(2), p(3)) + 0.001) - 0.5) - whole;
+        let corner = 0.5 * min((p(2) - p(0)) / disp_scale().x, (p(3) - p(1)) / disp_scale().y) * disp_scale();
+        if (all((whole < vec2f(p(0), p(1)) + corner) | (whole >= vec2f(p(2), p(3)) - corner))) { k = f32(z); }
+    }
+    let c = quantize(H4(textureSampleLevel(tex, smp, (px + bend) / vec2f(textureDimensions(tex)), 0.0)) * z);
     return dst * (1.0 - k * c.a) + k * c;
 }
 
