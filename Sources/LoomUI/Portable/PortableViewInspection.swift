@@ -16,6 +16,15 @@ public final class LoomViewInput: LoomFocusObserver {
     }
 }
 
+extension LoomViewInput: LoomFocusProxy {
+    package var focusHost: LoomFocusHost? { view }
+
+    package var resolvedFocus: LoomFocusTarget? {
+        guard let view, let element, view.isRendered(element), !element.style.disabled else { return nil }
+        return view.inputTarget(of: element)
+    }
+}
+
 extension LoomView: LoomFocusObserver {
     public func focusChanged(_ focused: Bool) {
         if !focused {

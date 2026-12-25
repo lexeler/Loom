@@ -571,6 +571,149 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(LoomDocumentModal.presented.count, 1)
     }
 
+    func testEscapeReturnsToTheLowerModalThenToTheEditorAndItsSelection() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let editor = LoomTypesetEditor()
+        editor.attach(to: view)
+        let paste = LoomTypesetEditor.pastesText
+        defer { editor.detach(); LoomTypesetEditor.pastesText = paste }
+        window.makeFirstResponder(view)
+        editor.paste("a draft")
+        editor.select(NSRange(location: 2, length: 5))
+        let below = present(animated: false)
+        content = Content(content.chrome)
+        let top = present(animated: false)
+        XCTAssertTrue(window.focusTarget === content.view)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        wait(1)
+        XCTAssertTrue(top.isClosing)
+        XCTAssertTrue(window.focusTarget === below.content?.view)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        wait(1)
+        XCTAssertTrue(below.isClosing)
+        let input = try XCTUnwrap(window.focusedTextInput?.documentTextInput)
+        LoomTypesetEditor.pastesText = { "message" }
+        XCTAssertTrue(input.performCommand("paste:"))
+        XCTAssertEqual(editor.string, "a message")
+    }
+
+    func testTwoEscapesBeforeTheAnimationsFinishReturnToTheOriginalField() {
+        let field = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        window.makeFirstResponder(field)
+        let first = present(animated: false)
+        content = Content(content.chrome)
+        let second = present(animated: false)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        XCTAssertTrue(second.isClosing && first.isClosing)
+        wait(1)
+        XCTAssertTrue(window.focusTarget === field)
+    }
+
+    func testClearingFocusForAModalRestoresTheDocumentFieldOnlyWhileEnabled() throws {
+        let document = try LoomCompiler.compile("""
+        state name = ""
+        state locked = false
+        TextField(text: $name).disabled(locked).id("field")
+        """)
+        let view = LoomView(document: document, frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        for locked in [false, true] {
+            XCTAssertTrue(view.focusField(id: "field"))
+            content = Content(content.chrome)
+            content.modalTraits.focus = false
+            let modal = present(animated: false)
+            XCTAssertNil(window.focusTarget)
+            modal.dismiss()
+            view.runtime.set("locked", .bool(locked))
+            view.updateNow()
+            wait(1)
+            XCTAssertEqual(view.focusedFieldId, locked ? nil : "field")
+        }
+    }
+
+    func testDismissalDoesNotFocusAnotherEditorInTheSameView() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let first = LoomTypesetEditor(), replacement = LoomTypesetEditor()
+        first.attach(to: view)
+        window.makeFirstResponder(view)
+        let modal = present(animated: false)
+        modal.dismiss()
+        first.detach()
+        replacement.attach(to: view)
+        defer { replacement.detach() }
+        wait(1)
+        XCTAssertNil(window.focusedTextInput)
+    }
+
+    func testDismissalRespectsFocusChosenDuringTheAnimation() {
+        let field = LoomHostView(frame: window.root.bounds), next = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        window.root.addSubview(next)
+        window.makeFirstResponder(field)
+        let modal = present(animated: false)
+        modal.dismiss()
+        window.makeFirstResponder(next)
+        wait(1)
+        XCTAssertTrue(window.focusTarget === next)
+    }
+
+    func testDismissalSkipsHiddenDetachedAndInactiveFields() {
+        let other = LoomViewWindow(size: window.root.bounds.size)
+        let field = LoomHostView(frame: window.root.bounds)
+        for change: () -> Void in [
+            { field.isHidden = true },
+            { field.removeFromSuperview() },
+            { other.root.addSubview(field) },
+            { self.window.isKeyWindow = false }
+        ] {
+            field.isHidden = false
+            window.root.addSubview(field)
+            window.makeFirstResponder(field)
+            content = Content(content.chrome)
+            let modal = present(animated: false)
+            modal.dismiss()
+            change()
+            wait(1)
+            XCTAssertNil(window.focusTarget)
+            XCTAssertNil(other.focusTarget)
+        }
+    }
+
+    func testPreservingFocusAndPassivePreviewsLeaveItAloneOnDismissal() {
+        let field = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        for all in [true, false] {
+            window.makeFirstResponder(field)
+            content = Content(content.chrome)
+            content.modalTraits.focus = nil
+            content.modalTraits.handlesAllEvents = all
+            let modal = present(animated: false)
+            XCTAssertTrue(window.focusTarget === field)
+            window.makeFirstResponder(nil)
+            modal.dismiss()
+            wait(1)
+            XCTAssertNil(window.focusTarget)
+        }
+    }
+
+    func testAReplacementModalCanLeaveFocusEmptyWhileThePreviousOneCloses() {
+        let field = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(field)
+        window.makeFirstResponder(field)
+        let closing = present(animated: false)
+        closing.dismiss()
+        content = Content(content.chrome)
+        content.modalTraits.focus = false
+        let replacement = present(animated: false)
+        wait(1)
+        XCTAssertFalse(replacement.isClosing)
+        XCTAssertNil(window.focusTarget)
+    }
+
     func testAModalResizesAndFollowsItsWindow() {
         let modal = present(animated: false)
         modal.resize(to: CGSize(width: 400, height: 300), animated: false)

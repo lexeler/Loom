@@ -197,14 +197,6 @@ extension Flattener {
         return kind
     }
 
-    static func isBareTextBox(_ e: Element, theme: LoomTheme) -> Bool {
-        isBareText(e, margin: TextLayer.outset) { (theme.colorOrNil($0)?.alpha ?? 0) > 0 } && !e.defaultHoverFeedback && hasFlatStyles(e, scope: .bareRoot, drawsItself: drawsItself)
-    }
-
-    static func isSolidTextBox(_ e: Element, theme: LoomTheme) -> Bool {
-        isSolidText(e, margin: TextLayer.outset) { (theme.colorOrNil($0)?.alpha ?? 0) > 0 } && !e.defaultHoverFeedback && hasFlatStyles(e, scope: .bareRoot, drawsItself: drawsItself)
-    }
-
     private static func drawsItself(_ e: Element) -> Bool {
         guard e.kind == .text else {
             let s = e.style

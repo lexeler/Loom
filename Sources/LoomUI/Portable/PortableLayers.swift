@@ -602,6 +602,7 @@ public final class LoomLayerHost {
     public private(set) var intrinsicSize = CGSize.zero
     public let foreground = LoomPlaneLayer.make()
     weak var foregroundSlot: LoomLayerHostSlot?
+    weak var contentSlot: LoomLayerHostSlot?
     private var arranging = false
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero, images: LoomImageSource? = nil,
