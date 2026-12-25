@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import CLoomHost
@@ -55,7 +55,7 @@ final class LayerStageTests: XCTestCase {
         try show(view)
     }
 
-    private let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+    private let red = LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
 
     func testArtworkImageDrawsOneNamedElementOnItsOwn() throws {
         let source = ##"VStack(spacing: 0) { VStack { Rect().fill("#ff0000").frame(width: 20, height: 10).id("hidden") }.opacity(0); Rect().fill("#ff0000").frame(width: 20, height: 10).offset(x: 6, y: 3).id("moved") }"##
@@ -230,7 +230,7 @@ final class LayerStageTests: XCTestCase {
         }
         """
         let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
-        film.layer.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+        film.layer.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
         page.hostedLayers = { $0.kind == .media ? film : nil }
         try show(page)
         XCTAssertEqual(try colors([(125, 65), (150, 90), (102, 52), (198, 128)]), ["blue", "green", "clear", "clear"])
@@ -269,7 +269,7 @@ final class LayerStageTests: XCTestCase {
         var frames = LoomKeyframes(values: ["maskWidth": [0, 80], "maskHeight": [0, 80], "maskRadius": [0, 40]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         frames.maskInverted = true
         let page = try page(), inner = LoomHostView(frame: CGRect(x: 140, y: 0, width: 60, height: 60))
-        inner.backgroundColor = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+        inner.backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
         page.addSubview(inner)
         inner.applyKeyframes(LoomKeyframes(values: ["maskWidth": [20, 20]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear")),
                              LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
@@ -286,7 +286,7 @@ final class LayerStageTests: XCTestCase {
 
     func testAMirroredRevealClipsALayer() throws {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 200, height: 160)), child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 160))
-        (layer.backgroundColor, child.backgroundColor) = (red, LoomColor(red: 0, green: 0, blue: 1, alpha: 1))
+        (layer.backgroundColor, child.backgroundColor) = (red, LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
         layer.addSublayer(child)
         let view = LoomLayerView(layer)
         view.frame = CGRect(x: 100, y: 50, width: 200, height: 160)
@@ -316,7 +316,7 @@ final class LayerStageTests: XCTestCase {
             let views = (0 ..< 4).map { _ in LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 160)) }
             views[0].frame.origin = CGPoint(x: 100, y: 50)
             views.forEach { $0.backgroundColor = red }
-            views[3].backgroundColor = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+            views[3].backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
             for (outer, inner) in zip(views, views.dropFirst()) { outer.addSubview(inner) }
             for (view, width) in zip(views.dropFirst(), [120.0, 100, 40]) {
                 view.applyKeyframes(still(["maskWidth": width], inverted: inverted && width == 40), LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)

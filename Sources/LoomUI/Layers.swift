@@ -1028,7 +1028,7 @@ final class TextLayer: LoomLayer {
         box?.usesRectangularSelection == true ? nil : selection
     }
 
-    static let outset = TextRasterOutset.standard
+    static let outset = LoomTextOutset.standard
     var rasterOutset: CGSize { box?.outset ?? Self.outset }
 
     private(set) var revealed = false

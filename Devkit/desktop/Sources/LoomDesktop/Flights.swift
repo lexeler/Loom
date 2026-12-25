@@ -1,7 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 #endif
 
@@ -11,7 +11,7 @@ final class FlightPicture {
 
     private init(_ id: UInt32) { self.id = id }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     init?(_ image: LoomPixelImage) {
         id = loom_image_create()
         guard id > 0, PicturePixels.show(image, as: id) else { return nil }

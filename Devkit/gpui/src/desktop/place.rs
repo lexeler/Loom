@@ -1,5 +1,5 @@
 use super::{panes, window};
-use gpui::{App, Bounds, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, DisplayId, Pixels, Point, Size, TitlebarOptions, Window, WindowBounds, point, px, size};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -27,6 +27,7 @@ pub struct LoomWindowPlace {
 struct Start {
     place: Option<LoomWindowPlace>,
     minimum: Option<Size<Pixels>>,
+    buttons: Option<Point<Pixels>>,
 }
 
 #[derive(Default)]
@@ -92,6 +93,11 @@ fn holder(frame: Bounds<Pixels>, screens: &[(DisplayId, Bounds<Pixels>)]) -> Opt
     shared.filter(|(_, area)| *area > 0.).reduce(|most, next| if next.1 > most.1 { next } else { most }).map(|(id, _)| id)
 }
 
+pub fn title_bar(id: u32, title: String) -> TitlebarOptions {
+    let buttons = STARTS.with_borrow(|starts| starts.get(&id).and_then(|start| start.buttons));
+    TitlebarOptions { title: Some(title.into()), appears_transparent: buttons.is_some(), traffic_light_position: buttons }
+}
+
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
     let least = start.minimum.unwrap_or_default();
@@ -152,6 +158,18 @@ pub fn loom_host_limit_window(id: u32, width: f32, height: f32) {
 }
 
 #[ffi_export]
+pub fn loom_host_cover_title_bar(id: u32, x: f32, y: f32) {
+    if !panes::is_open(id) && x.is_finite() && y.is_finite() {
+        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().buttons = Some(point(px(x), px(y))));
+    }
+}
+
+#[ffi_export]
+pub fn loom_host_move_window(clicks: u32) {
+    window::ask_move(clicks);
+}
+
+#[ffi_export]
 pub fn loom_host_full_screen(wanted: u32) {
     window::ask_full_screen(match wanted {
         0 => Some(false),
@@ -192,6 +210,16 @@ mod tests {
         assert_eq!(holder(bounds(-300., 100., 500., 400.), &screens), Some(side));
         assert_eq!(holder(bounds(-250., 100., 500., 400.), &screens), Some(main));
         assert_eq!(holder(bounds(5000., 100., 500., 400.), &screens), None);
+    }
+
+    #[test]
+    fn a_window_covers_its_title_bar_only_when_asked() {
+        assert!(!title_bar(91, "Loom".into()).appears_transparent);
+        loom_host_cover_title_bar(91, 19., 18.);
+        loom_host_cover_title_bar(92, f32::NAN, 18.);
+        let bar = title_bar(91, "Loom".into());
+        assert_eq!((bar.title.as_deref(), bar.appears_transparent, bar.traffic_light_position), (Some("Loom"), true, Some(point(px(19.), px(18.)))));
+        assert!(!title_bar(92, "Loom".into()).appears_transparent);
     }
 
     #[test]

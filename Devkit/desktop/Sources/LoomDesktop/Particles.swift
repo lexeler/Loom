@@ -1,6 +1,6 @@
 import Foundation
 import LoomCore
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 #endif
 
@@ -97,7 +97,7 @@ final class Particles {
     private(set) var names: [String] = []
     private(set) var sides: [Double] = []
     private(set) var tinted: [Bool] = []
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private var sprite: LoomSpriteSimulation?
     private var spriteColors: [(at: Double, ink: Ink)] = []
     private var spriteID = ""
@@ -236,7 +236,7 @@ final class Particles {
         sources.append((elapsed, source))
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private func updateSprite(_ e: Element, _ palette: Palette, _ time: Double, _ size: CGSize, _ now: Value, limit: Int, active: Bool, turn: Int) -> Bool {
         let restart = sprite?.limit != limit || now != shape || spriteID != e.style.id || time < since || palette.isDark != dark
         if restart || palette.colors != paletteColors || foreground != e.style.foreground {
@@ -286,7 +286,7 @@ final class Particles {
         }
         let native = LoomParticles.usesSpriteKit(e)
         if native { tinted.removeAll(keepingCapacity: true) }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if native, !image.hasSuffix(".sks"), LoomParticles.field(v, "image")?.text.hasSuffix(".sks") != true {
             guard time.isFinite else { return false }
             isSprite = true

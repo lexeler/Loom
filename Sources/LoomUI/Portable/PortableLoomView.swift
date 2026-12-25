@@ -846,9 +846,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
-        #if os(Linux) || os(Windows)
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
-        #endif
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
@@ -1328,9 +1326,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
-        #if os(Linux) || os(Windows)
         if self.window != nil, self.window !== window { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
-        #endif
         isPointerInside = false
         onWindowWillChange?(window)
     }

@@ -584,27 +584,3 @@ private final class LoomSearchEditorControl: LoomNativeMotionControl, LoomHostPr
         nativeHost.slideDocument(to: frame, curve: curve)
     }
 }
-
-private final class LoomSearchImages: LoomImageSource {
-    private var images: [String: CGImage] = [:]
-    private var revision = 0
-    private(set) var search = ""
-    private(set) var clear = ""
-    private(set) var placeholder = ""
-
-    func update(search: CGImage, clear: CGImage, placeholder: CGImage?) {
-        revision += 1
-        self.search = "loom.search.icon.\(revision)"
-        self.clear = "loom.search.clear.\(revision)"
-        self.placeholder = placeholder == nil ? "" : "loom.search.placeholder.\(revision)"
-        images = [self.search: search, self.clear: clear]
-        images[self.placeholder] = placeholder
-    }
-
-    func handles(_ name: String) -> Bool { name.hasPrefix("loom.search.") }
-
-    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
-        update(images[name], false)
-        return nil
-    }
-}

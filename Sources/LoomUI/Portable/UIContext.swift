@@ -52,6 +52,7 @@ public struct LoomUIContext {
 protocol LoomContextTextSystem: AnyObject {
     var theme: LoomTheme { get set }
     func spanSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
+    func drawnWidth(_ spans: Value, style: Style) -> CGFloat?
 }
 
 final class ContextEnvironment: LoomEnvironment, LoomTextFontProvider, LoomSpanTextLayout, LoomSeedObserver {
@@ -88,12 +89,15 @@ final class ContextEnvironment: LoomEnvironment, LoomTextFontProvider, LoomSpanT
         theme.font(FontSpec(style: style, size: size, weight: weight))
     }
     func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+        measuringTextSystem()?.spanSize(spans, style: style, maxWidth: maxWidth, lineLimit: lineLimit)
+    }
+    func loomDrawnWidth(_ spans: Value, style: Style) -> CGFloat? { measuringTextSystem()?.drawnWidth(spans, style: style) }
+    private func measuringTextSystem() -> LoomContextTextSystem? {
         if let textSystem {
             detachedTextSystem = nil
-            return textSystem.spanSize(spans, style: style, maxWidth: maxWidth, lineLimit: lineLimit)
+            return textSystem
         }
-        guard let detached = detachedTextSystem ?? LoomPlatformContext.textSystem(theme: theme) else { return nil }
-        detachedTextSystem = detached
-        return detached.spanSize(spans, style: style, maxWidth: maxWidth, lineLimit: lineLimit)
+        if detachedTextSystem == nil { detachedTextSystem = LoomPlatformContext.textSystem(theme: theme) }
+        return detachedTextSystem
     }
 }

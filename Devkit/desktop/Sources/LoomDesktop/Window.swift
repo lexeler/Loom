@@ -123,8 +123,13 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         switch kind {
         case 0: screen.move(p, held: button == 1, modifiers: modifiers)
         case 1:
+            let moves = button == 0 && Desktop.window.movesByBackground && screen.isBackground(at: p)
             screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
             PointerLock.current?.start(at: p)
+            if moves {
+                screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+                loom_host_move_window(clicks)
+            }
         case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
         default: screen.exit()
         }

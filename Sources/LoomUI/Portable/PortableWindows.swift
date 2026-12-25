@@ -76,31 +76,41 @@ public final class LoomPopoverSurface {
     public enum Motion { case classic, reveal, bottomRight }
 
     private let view: LoomHostView
+    private let shadow = LoomMenuShadowLayer(radius: 4, opacity: 0.3)
+    private let shade: LoomLayerView
     private let tinted: Bool
     private let restore: () -> Void
 
     public init(_ host: LoomHost, in parent: LoomHost, frame: CGRect, corner: CGFloat, background: LoomColor) {
         let view = host.hostView ?? LoomHostView(frame: frame), old = (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor)
-        self.view = view
+        (self.view, shade) = (view, LoomLayerView(shadow))
         tinted = view.backgroundColor.alpha == 0
         restore = { (view.frame, view.autoresizingMask, view.cornerRadius, view.masksToBounds, view.backgroundColor) = old }
         (view.autoresizingMask, view.masksToBounds) = ([], true)
         tint(background)
         move(to: frame, corner: corner)
-        parent.hostView?.addSubview(view)
+        for part in [shade, view] { parent.hostView?.addSubview(part) }
     }
 
-    public func move(to frame: CGRect, corner: CGFloat) { (view.frame, view.cornerRadius) = (frame, corner) }
+    public func move(to frame: CGRect, corner: CGFloat) {
+        (view.frame, view.cornerRadius, shade.frame) = (frame, corner, frame)
+        shadow.update(roundedRect: shade.bounds, cornerRadius: corner)
+    }
+
     public func tint(_ background: LoomColor) { if tinted { view.backgroundColor = background } }
 
     public func appear(_ motion: Motion, from source: CGRect, of owner: LoomHost, completion: @escaping (Bool) -> Void) {
+        shade.fade(from: 0, to: 1, .named("easeOut", 0.2), completion: nil)
         view.fade(from: 0, to: 1, .named("easeOut", 0.2), completion: completion)
     }
 
-    public func fade(completion: @escaping () -> Void) { view.fade(from: view.shownOpacity, to: 0, .named("easeOut", 0.15)) { _ in completion() } }
+    public func fade(completion: @escaping () -> Void) {
+        shade.fade(from: Double(shade.shownOpacity), to: 0, .named("easeOut", 0.15), completion: nil)
+        view.fade(from: view.shownOpacity, to: 0, .named("easeOut", 0.15)) { _ in completion() }
+    }
 
     public func remove() {
-        view.removeFromSuperview()
+        for part in [shade, view] { part.removeFromSuperview() }
         view.alphaValue = 1
         restore()
     }

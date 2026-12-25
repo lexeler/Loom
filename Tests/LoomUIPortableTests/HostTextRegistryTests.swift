@@ -8,7 +8,7 @@ import XCTest
 final class HostTextRegistryTests: XCTestCase {
     private final class Shaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10) }
+            text.utf16.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10, rightToLeft: (0x590 ... 0x5FF).contains($0.element)) }
         }
     }
 
@@ -46,6 +46,17 @@ final class HostTextRegistryTests: XCTestCase {
         registry.removeAll()
         XCTAssertEqual(registry.count, 0)
         XCTAssertEqual(registry.cost, 0)
+    }
+
+    private func places(_ text: String) throws -> [String] {
+        try layout(text, width: 1000).pieces.map { "[\($0.text)] \(Int($0.frame.minX))..\(Int($0.frame.maxX))" }
+    }
+
+    func testARightToLeftPieceBeginsAtItsLastLetterAndNotAtTheSpaceAfterIt() throws {
+        XCTAssertEqual(try places("אב cd 12 הו"), ["[ הו] 0..30", "[cd 12] 30..80", "[אב] 90..110"])
+        XCTAssertEqual(try places("אב  cd"), ["[cd] 0..20", "[אב] 40..60"])
+        XCTAssertEqual(try places("ab אב cd"), ["[ab ] 0..30", "[אב] 30..50", "[ cd] 50..80"])
+        XCTAssertEqual(try places("ab cd "), ["[ab cd ] 0..60"])
     }
 
     func testAScopeLeavesAlone() throws {

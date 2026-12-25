@@ -8,7 +8,7 @@ import Loom2D
 import Loom3D
 import LoomUI
 #endif
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomAudio
 import LoomSpelling
 @_spi(LoomDesktop) import LoomUI
@@ -93,7 +93,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private(set) var menuPoint = CGPoint.zero
     private(set) var menuButton: CGRect?
     static var isWindowActive: () -> Bool = loom_host_active
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     static var speller: LoomSpellingChecker?
     #endif
     var wasActive = false
@@ -129,6 +129,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollPoint = CGPoint.zero
     private(set) var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
+    var isReached: ((CGPoint) -> Bool)?
     var routesKeys = true
     var routesShortcutKeys = true
     var isAccessibilityHidden = false
@@ -156,7 +157,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     weak var textHost: ScreenTextHost?
     var offersSelected = true
     var pointerCursor: ((CGPoint) -> String?)?
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: LoomNativeControlMeasure?
     var pinchPath: [PinchedView] = []
@@ -182,7 +183,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
     private var pendingFieldText: [String: String] = [:]
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private var carried: Carried?
     #endif
     private var shown = false
@@ -213,6 +214,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var draggedChild: Screen?
     private(set) var placement = Affine()
     var keyScreen: (() -> Screen?)?
+    var turnsSection: (() -> Bool)?
     var hasKeyboard = { true }
     var paintsBackground = true
     var startsSourcesOnOpen = true
@@ -248,7 +250,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var syncedBodies: BodySyncStamp?
     private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
     #endif
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private var secretInputs: [String: DesktopSecretInput] = [:]
     private var refreshingInputs = false
     private(set) lazy var sound = LoomAudioPlugin.applies(to: document) ? LoomAudioPlugin(view: self) : nil
@@ -349,7 +351,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
         var document = try fixture?.document ?? Self.load(options, prelude: prelude, cache: cache), registry = fixture?.registry ?? prelude.libraries
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if fixture == nil, let folder = options.overrides {
             let served = UserScreens.serve(screenURL.deletingPathExtension().lastPathComponent, bundled: document, from: screenURL, prelude: prelude, in: folder)
             (document, registry) = (served.document, served.libraries)
@@ -447,7 +449,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         dress(tokenState)
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func keepOpenerTheme(of old: Screen) {
         takeTheme(of: old)
         if let edited = try? chosenTheme?() { wear(edited) }
@@ -647,7 +649,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         stepSlides(at: time)
         stepEdge()
         var root = layout(in: size)
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if let carried {
             self.carried = nil
             restore(carried)
@@ -834,7 +836,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             loom_host_shield(showsGuarded)
             speaking = describe(at: time)
         }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         sound?.didRender()
         tiltsMoved()
         #endif
@@ -844,7 +846,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         if parent == nil, pinsLag { painter.again(0) }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if hostingView?.slotsLag == true { loom_host_redraw() }
         #endif
         drawnDue = clock.next
@@ -976,7 +978,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return found
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private var hostRow: Element? { hostingView?.accessibilityRow }
     private var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
     private func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
@@ -1259,6 +1261,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)]?.screen ?? lifted[Painter.source($0.element)] }
     }
 
+    func isBackground(at p: CGPoint) -> Bool {
+        if let child = child(p) { return child.isBackground(at: child.local(p)) }
+        return top.painter.menu == nil && top.painter.hostMenu == nil && painter.bar.target(at: p, in: self) == nil
+            && hit(p) { Self.interactive($0) || Self.draggable($0) || Self.scrollable($0) || Field.takes($0) } == nil
+    }
+
     private func takesAboveNatives(_ p: CGPoint) -> Bool {
         hit(p) { e in (Self.interactive(e) || Self.draggable(e)) && sequence(first: e, next: \.parent).contains { $0.style.aboveNatives } } != nil
     }
@@ -1273,7 +1281,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return layer.presented.map { $0.isForeground && $0.takes(p) } ?? layer.screen.takesAboveNatives(layer.screen.local(p))
         }
         if e.kind == .media, let child = lifted[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
-        guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }) else { return false }
+        guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }), child.isReached?(p) != false else { return false }
         return !child.passesThroughNonInteractive || child.hit(child.local(p), Self.interactive) != nil || child.child(child.local(p)) != nil
     }
 
@@ -1773,7 +1781,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         cancelTextDrag()
         cancelGlass()
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         cancelExternalGlassPresses()
         #endif
         cancelBody()
@@ -2672,7 +2680,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.kind == .codeField { enabled = [.paste] }
         let at = placement.apply(p)
         top.pressStart = at
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         let over = placing && e.kind != .codeField ? character(e, field, under: p) : edit.caret
         openMenu = spellingMenu(field, over: over, at: at, enabled: enabled) ?? EditMenu(at: at, enabled: enabled, in: top.size)
         #else
@@ -2688,7 +2696,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         openMenu = nil
         loom_host_redraw()
         if let copied = menu.copied { return copy(copied, ofSelection: painter.selection?.selected == copied) }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if let misspelling = menu.misspelling, choose(command, for: misspelling) { return }
         #endif
         switch command {
@@ -2811,7 +2819,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 }
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && (!e.style.stripWheel || !precise && e.passingWheelDistance(CGFloat(dy)) != nil)
-                target.mirrorsVerticalWheel = e.style.stripPassesWheel && e.rightToLeft
+                target.mirrorsVerticalWheel = !precise && e.mirrorsPlainWheel
                 if !e.isPager, target.maxOffset > 0 { blocksPaging = true }
                 targets.append(target)
                 elements[id] = e
@@ -3011,7 +3019,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pendingFieldText[name] = nil
             setText(key, text)
         }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         guard !secretInputs.isEmpty else { return }
         let nested = refreshingInputs
         refreshingInputs = true
@@ -3120,7 +3128,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if old.editor.endSession().committed { save(old) }
             takeBoundText(old)
             painter.texts.keepSearch(old, in: runtime)
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             painter.leave(old)
             #endif
             nameFocusedField(nil)
@@ -3346,7 +3354,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let text = FieldTexts.value(text, for: e)
         guard e.kind != .codeField || text.count == Field.limit(e) else { return shakeEmptyCell(e) }
         if !e.style.secretField.isEmpty {
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             secretInputs[e.style.secretField]?.field.onSubmit?(text)
             #endif
             submitted?(e.style.secretField, text)
@@ -3387,7 +3395,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func holds(_ key: String) -> Bool { input(key) != nil }
 
     private func textKey(_ name: String) -> FieldTexts.Key? {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if secretInputs[name] != nil { return .secret(name) }
         #endif
         guard shown, let e = input(name) else { return nil }
@@ -3983,6 +3991,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func takesShortcut(_ name: String, modifiers: UInt32) -> Bool {
+        if name == "tab", modifiers & 30 == 0, let turnsSection, !keepsShortcuts, turnsSection() { return true }
         if let menu = painter.hostMenu, name.count == 1 {
             if modifiers & 16 != 0, modifiers & 5 == 0 { menu.press(LoomMenuKeyPress(command: name)) }
             loom_host_redraw()
@@ -4408,7 +4417,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 }
 
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 extension Screen: LoomSecretFieldHost {
     func secretField(_ name: String) -> LoomSecretField {
         guard !name.isEmpty else { return LoomSecretField() }

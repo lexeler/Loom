@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomCore
@@ -8,7 +8,7 @@ import HostInput
 import PlatformServices
 #if os(Linux)
 import LinuxPortal
-#else
+#elseif os(Windows)
 import WindowsClipboard
 #endif
 #endif
@@ -37,13 +37,15 @@ extension Desktop {
     }
 
     static func installPlatform(followsSystem: Bool) {
+        #if os(Linux)
         HostWebViews.makePane = { WebPane() }
         CameraRecording.makeLayer = { CameraLayer() }
-        #if os(Linux)
         LinuxPlatform.speak = { Desktop.announce($0) }
         LinuxPlatform.install()
         running = LinuxPlatform.run
-        #else
+        #elseif os(Windows)
+        HostWebViews.makePane = { WebPane() }
+        CameraRecording.makeLayer = { CameraLayer() }
         WindowsPlatform.install()
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
@@ -52,8 +54,10 @@ extension Desktop {
         Screen.beep = { Platform.current.sounds.beep() }
         #if os(Linux)
         let copy = LinuxPlatform.copyThroughPasteboard()
-        #else
+        #elseif os(Windows)
         let copy: ((String) -> Bool)? = WindowsPlatform.copy
+        #else
+        let copy: ((String) -> Bool)? = nil
         #endif
         if let copy {
             Screen.copy = copy

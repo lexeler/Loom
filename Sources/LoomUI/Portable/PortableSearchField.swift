@@ -32,30 +32,6 @@ public class LoomSearchField {
         func update(_ element: Element, theme: LoomTheme, animated: Bool) { view.theme = theme }
     }
 
-    private final class Images: LoomImageSource {
-        private var images: [String: LoomPixelImage] = [:]
-        private var revision = 0
-        private(set) var search = ""
-        private(set) var clear = ""
-        private(set) var placeholder = ""
-
-        func update(search: LoomPixelImage, clear: LoomPixelImage, placeholder: LoomPixelImage?) {
-            revision += 1
-            self.search = "loom.search.icon.\(revision)"
-            self.clear = "loom.search.clear.\(revision)"
-            self.placeholder = placeholder == nil ? "" : "loom.search.placeholder.\(revision)"
-            images = [self.search: search, self.clear: clear]
-            images[self.placeholder] = placeholder
-        }
-
-        func handles(_ name: String) -> Bool { name.hasPrefix("loom.search.") }
-
-        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
-            update(images[name], false)
-            return nil
-        }
-    }
-
     public private(set) var state: State = .none
     public private(set) var isResponder = false
     public private(set) var snapshot = Snapshot(state: .none, query: "", responder: false)
@@ -80,7 +56,7 @@ public class LoomSearchField {
     public var window: LoomViewWindow? { presentation?.window }
     public var textInput: LoomFocusTarget? { editor.view.firstTextInputResponder() }
 
-    private let images = Images()
+    private let images = LoomSearchImages()
     private lazy var editor = makeEditor()
     private weak var presentation: LoomView?
     private var chrome = LoomSearchChromeState()
@@ -100,6 +76,7 @@ public class LoomSearchField {
     private func makeEditor() -> Editor {
         let view = LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false)
         view.backgroundToken = "clear"
+        view.textFieldInset = 3
         view.onUpdate = { [weak self] _ in self?.textChanged() }
         view.onHostFieldCommand = { [weak self] in self?.takes($0) ?? false }
         return Editor(view)
