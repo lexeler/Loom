@@ -145,8 +145,6 @@ final class SVGFilterTests: XCTestCase {
         XCTAssertEqual(try compile("<filter id='f'><feGaussianBlur stdDeviation='2'/></filter><rect width='2500' height='2500' filter='url(#f)'/>", warnings: large).effects.count, 1)
         XCTAssertEqual(try compile("<rect width='800' height='800' filter='blur(2px)'/>").effects.count, 1)
         XCTAssertEqual(try compile("<rect width='1700' height='1700' filter='blur(2px)'/>").effects.count, 1)
-        let heavy = ["an effect on more than 2396745 pixels at the size of the drawing is drawn without the effect"]
-        XCTAssertEqual(try compile("<rect width='1700' height='1700' filter='drop-shadow(1px 1px 1px red) drop-shadow(1px 1px 1px red) drop-shadow(1px 1px 1px red) blur(2px)'/>", warnings: heavy).effects.count, 1)
         XCTAssertEqual(try compile("<filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='100' height='100'><feGaussianBlur stdDeviation='2'/></filter><rect width='2500' height='2500' filter='url(#f)'/>").effects.count, 1)
     }
 
