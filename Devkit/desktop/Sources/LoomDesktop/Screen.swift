@@ -2758,7 +2758,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                     continue
                 }
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
-                target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel
+                target.mapsVerticalWheel = !e.isPager && (!e.style.stripWheel || !precise && e.passingWheelDistance(CGFloat(dy)) != nil)
+                target.mirrorsVerticalWheel = e.style.stripPassesWheel && e.rightToLeft
                 if !e.isPager, target.maxOffset > 0 { blocksPaging = true }
                 targets.append(target)
                 elements[id] = e

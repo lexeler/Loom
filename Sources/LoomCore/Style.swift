@@ -601,6 +601,7 @@ final class RareBox: StyleValueBox {
     var morphRadius: Value = .null
     var alignsOverflow: Bool = false
     var stripWheel: Bool = false
+    var stripPassesWheel: Bool = false
     var blocksPaging: Bool = false
     var swallowsScroll: Bool = false
     var controlled: Bool = false
@@ -726,7 +727,7 @@ final class RareBox: StyleValueBox {
     @usableFromInline var progressUpdateID: Int? = nil
     @usableFromInline var finishRingFadeOnUpdate: Bool = false
     @usableFromInline var pager: Bool = false
-    @usableFromInline var elastic: LoomElastic = .both
+    @usableFromInline var elastic: LoomElastic? = nil
     @usableFromInline var position: Double? = nil
     @usableFromInline var lineWidth: CGFloat? = nil
     @usableFromInline var twist: Bool = true
@@ -1733,6 +1734,10 @@ public struct Style: Hashable {
         get { rare?.v.stripWheel ?? false }
         set { mutateRare { $0.stripWheel = newValue } }
     }
+    public var stripPassesWheel: Bool {
+        get { rare?.v.stripPassesWheel ?? false }
+        set { if !newValue && rare == nil { return }; mutateRare { $0.stripPassesWheel = newValue } }
+    }
     public var blocksPaging: Bool {
         get { rare?.v.blocksPaging ?? false }
         set { if !newValue && rare == nil { return }; mutateRare { $0.blocksPaging = newValue } }
@@ -1830,6 +1835,7 @@ public struct Style: Hashable {
         get { rare?.v.control?.v.elastic ?? .both }
         set { mutateControl { $0.elastic = newValue } }
     }
+    public var stripElastic: LoomElastic { rare?.v.control?.v.elastic ?? .none }
     public var position: Double? {
         get { rare?.v.control?.v.position }
         set { mutateControl { $0.position = newValue } }
@@ -2419,7 +2425,9 @@ public struct Style: Hashable {
             if holds || holdsFirst { holdsFirst = holds }
         case .hitShape: if v == .string("circle") || roundHit { roundHit = v == .string("circle") }
         case .alignsOverflow: alignsOverflow = v.isTruthy
-        case .stripWheel: stripWheel = v.isTruthy
+        case .stripWheel:
+            stripWheel = v.isTruthy
+            stripPassesWheel = v.asString == "pass"
         case .blocksPaging: blocksPaging = v.isTruthy
         case .swallowsScroll: swallowsScroll = v.isTruthy
         case .controlled: controlled = v.isTruthy
@@ -2582,8 +2590,8 @@ public enum LoomElastic: UInt8, Hashable {
         default:
             switch v.text {
             case "none", "false", "off": self = .none
-            case "top": self = .top
-            case "bottom": self = .bottom
+            case "top", "leading": self = .top
+            case "bottom", "trailing": self = .bottom
             default: self = .both
             }
         }

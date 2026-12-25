@@ -231,6 +231,7 @@ public struct ElementStyle {
     public var caretColor: ColorRef? { element.storedStyle.caretColor }
     public var morphRadius: Value { element.storedStyle.morphRadius }
     public var stripWheel: Bool { element.storedStyle.stripWheel }
+    public var stripPassesWheel: Bool { element.storedStyle.stripPassesWheel }
     public var blocksPaging: Bool { element.storedStyle.blocksPaging }
     public var swallowsScroll: Bool { element.storedStyle.swallowsScroll }
     public var controlled: Bool { element.storedStyle.controlled }
@@ -263,6 +264,7 @@ public struct ElementStyle {
     public var progress: Double? { element.storedStyle.progress }
     public var pager: Bool { element.storedStyle.pager }
     public var elastic: LoomElastic { element.storedStyle.elastic }
+    public var stripElastic: LoomElastic { element.storedStyle.stripElastic }
     public var position: Double? { element.storedStyle.position }
     public var lineWidth: CGFloat? { element.storedStyle.lineWidth }
     public var knob: CGFloat? { element.storedStyle.knob }

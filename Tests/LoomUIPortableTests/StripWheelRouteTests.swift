@@ -1,6 +1,6 @@
 import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 import XCTest
 
 final class StripWheelRouteTests: XCTestCase {
@@ -42,6 +42,31 @@ final class StripWheelRouteTests: XCTestCase {
         XCTAssertTrue(send(InputEventStub(dy: -4), to: plain) === plain)
         XCTAssertNil(send(InputEventStub(dx: 4), to: nil))
         XCTAssertTrue(wheel.buffered.isEmpty)
+    }
+
+    func testAPassingStripTakesAPlainWheelOnlyUntilItsEnd() throws {
+        let strip = try strip(", wheel: \"pass\"")
+        func plain(_ dy: CGFloat) -> InputEventStub {
+            let event = InputEventStub(dy: dy)
+            event.hasPreciseScrollingDeltas = false
+            return event
+        }
+        XCTAssertTrue(strip.style.stripWheel)
+        XCTAssertTrue(send(plain(-2), to: strip) === strip)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(plain(-2), strip: strip), 24)
+        XCTAssertNil(send(plain(2), to: strip))
+        strip.scrollOffset.x = strip.contentSize.width - strip.frame.width
+        XCTAssertNil(send(plain(-2), to: strip))
+        XCTAssertTrue(send(plain(2), to: strip) === strip)
+        XCTAssertNil(send(InputEventStub(dy: 2), to: strip))
+        XCTAssertNil(send(plain(-2), to: try self.strip()))
+    }
+
+    func testAPassingStripStartsAtItsRightEdgeInARightToLeftLayout() throws {
+        let strip = try page("ScrollView(.horizontal, wheel: \"pass\") { for i in range(12) key i { Rect().frame(width: 90, height: 40) } }", rightToLeft: true)
+        XCTAssertEqual(strip.scrollOffset.x, 880)
+        XCTAssertEqual(strip.passingWheelDistance(-3), -3)
+        XCTAssertNil(strip.passingWheelDistance(3))
     }
 
     func testAGestureStaysWithTheStripThatItsFirstMovingEventChose() throws {
