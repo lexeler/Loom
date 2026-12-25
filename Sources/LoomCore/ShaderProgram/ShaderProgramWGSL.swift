@@ -50,6 +50,7 @@ struct LoomShaderWGSL {
         targetSize: vec2<f32>,
         origin: vec2<f32>,
         lodBias: vec2<f32>,
+        zero: f32,
     }
 
     struct LoomInstance {
@@ -104,6 +105,7 @@ struct LoomShaderWGSL {
         time: f32,
         scale: f32,
         args: array<vec4<f32>, 8>,
+        zero: f32,
     }
 
     struct LoomSurface {
@@ -213,6 +215,18 @@ struct LoomShaderWGSL {
 
     func count(of t: LoomShaderType) -> Int { t.isArray ? t.count : t.isMatrix ? t.columns : t.size }
 
+    // Mesa 25.2.8 (seen with llvmpipe) unrolls a loop whose count it knows and drops an early exit from the last pass. The host always passes zero.
+    static func leaves(_ body: [LoomShaderStmt]) -> Bool {
+        body.contains { s in
+            switch s {
+            case .assign: false
+            case let .branch(_, a, b): leaves(a) || leaves(b)
+            case let .loop(_, _, _, _, inner): leaves(inner)
+            case .result, .exit, .skip: true
+            }
+        }
+    }
+
     mutating func stmt(_ s: LoomShaderStmt, indent: Int) {
         let pad = String(repeating: "    ", count: indent)
         switch s {
@@ -252,7 +266,8 @@ struct LoomShaderWGSL {
             }
         case let .loop(slot, start, n, step, body):
             let k = "lk\(loopDepth)"
-            out += "\(pad)for (var \(k): i32 = 0i; \(k) < \(n)i; \(k)++) {\n"
+            let count = Self.leaves(body) ? "\(n)i + i32(u.zero)" : "\(n)i"
+            out += "\(pad)for (var \(k): i32 = 0i; \(k) < \(count); \(k)++) {\n"
             out += "\(pad)    v\(slot) = \(Self.type(function!.locals[slot]))(\(start)i + \(k) * \(step)i);\n"
             loopDepth += 1
             block(body, indent: indent + 1)

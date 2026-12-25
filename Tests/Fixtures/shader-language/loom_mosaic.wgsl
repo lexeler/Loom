@@ -10,6 +10,7 @@ struct LoomUniforms {
     targetSize: vec2<f32>,
     origin: vec2<f32>,
     lodBias: vec2<f32>,
+    zero: f32,
 }
 
 struct LoomInstance {

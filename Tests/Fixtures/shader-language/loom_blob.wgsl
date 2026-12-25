@@ -10,6 +10,7 @@ struct LoomUniforms {
     targetSize: vec2<f32>,
     origin: vec2<f32>,
     lodBias: vec2<f32>,
+    zero: f32,
 }
 
 struct LoomInstance {
@@ -126,7 +127,7 @@ fn lf1(p0: i32, p1: i32, p2: f32, p3: f32, p4: f32, p5: f32, p6: f32) -> f32 {
     v9 = max(u.size, vec2<f32>(1.0f));
     v10 = 0.0f;
     v11 = 0i;
-    for (var lk0: i32 = 0i; lk0 < 4i; lk0++) {
+    for (var lk0: i32 = 0i; lk0 < 4i + i32(u.zero); lk0++) {
         v12 = i32(0i + lk0 * 1i);
         v13 = (v11 + (v12 * 1i));
         if ((v13 < v6)) {

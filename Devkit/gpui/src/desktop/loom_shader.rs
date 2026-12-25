@@ -13,7 +13,7 @@ use tiny_skia::Transform;
 
 pub const MAX_SOURCE: usize = 1 << 20;
 const MAX_SIDE: f32 = 8192.;
-const UNIFORMS: usize = 44;
+const UNIFORMS: usize = 48;
 
 pub struct Source(Rc<str>);
 
@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(*span as usize, UNIFORMS * 4);
         let arguments = std::array::from_fn(|i| std::array::from_fn(|j| (100 + 4 * i + j) as f32));
         let given = uniforms(&Frame { size: [50., 20.], time: 7., arguments }, [100, 41]);
-        let expected: [(&str, &[f32]); 9] = [
+        let expected: [(&str, &[f32]); 10] = [
             ("size", &[50., 20.]),
             ("time", &[7.]),
             ("scale", &[2.05]),
@@ -125,6 +125,7 @@ mod tests {
             ("targetSize", &[100., 41.]),
             ("origin", &[0., 0.]),
             ("lodBias", &[0., 0.]),
+            ("zero", &[0.]),
         ];
         assert_eq!(members.len(), expected.len());
         for (member, (name, values)) in members.iter().zip(expected) {
@@ -220,6 +221,16 @@ mod tests {
                 let (half, full) = (shot.get_pixel(x, y).0, sharp.get_pixel(x, y).0);
                 assert!((0..3).all(|i| half[i].abs_diff(full[i] / 2) <= 6), "{half:?} {full:?} at {x} {y}");
             }
+        }
+
+        #[test]
+        fn a_return_in_the_last_pass_of_a_loop_is_kept_for_a_uniform() {
+            let source = include_str!("../../../../Tests/Fixtures/shader-language/leaving_loop.wgsl");
+            assert!(source.contains("k0 < 4i + i32(u.zero)"), "{source}");
+            let shot = capture::shot("leaving loop", SIDE / 2., || {
+                alone(EffectShader { label: "leaving", source: include_str!("../../../../Tests/Fixtures/shader-language/leaving_loop.wgsl"), half_source: None });
+            });
+            assert!(shot.pixels().all(|pixel| pixel.0.iter().zip([77_u8, 128, 51, 255]).all(|(a, b)| a.abs_diff(b) <= 1)), "{:?}", shot.get_pixel(9, 9));
         }
 
         #[test]

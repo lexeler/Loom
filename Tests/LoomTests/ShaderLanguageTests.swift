@@ -105,7 +105,16 @@ final class ShaderLanguageTests: XCTestCase {
             return half4(half3(light * total), all(!(light < 0.0)) ? 1.0h : 0.0h);
         }
         """)
-        for (name, source) in try Self.builtInCorpus() + [material, place, search] {
+        let leaving = ("leaving_loop", """
+        static float turn(float x) { for (int i = 0; i < 4; i++) { if (x > 1) { return x - 1; } x += 0.4; } return x; }
+        LOOM_FILL(leaving_loop) {
+            float x = u.args[0].w * 0.1;
+            float count = 0;
+            for (int i = 0; i < 5; i++) { if (x + count > 4.05) { count = 0.5; break; } count += 1; }
+            return half4(half3(turn(x), count, turn(u.args[0].w * 0.0)), 1.0h);
+        }
+        """)
+        for (name, source) in try Self.builtInCorpus() + [material, place, search, leaving] {
             guard let program = try? LoomShaderLanguage.compile(source, name: name) else { continue }
             let file = dir.appendingPathComponent("\(name).wgsl")
             expected.insert(file.lastPathComponent)

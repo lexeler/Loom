@@ -7,6 +7,7 @@ struct LoomSceneUniforms {
     time: f32,
     scale: f32,
     args: array<vec4<f32>, 8>,
+    zero: f32,
 }
 
 struct LoomSurface {
