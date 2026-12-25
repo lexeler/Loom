@@ -461,10 +461,10 @@ final class TokenTests: XCTestCase {
     }
 
     func testAFieldThatTurnedBusyAsksToRemoveNothing() throws {
-        let screen = try open(Self.plain + ".busy(people.count == 2)")
+        let screen = try open(Self.plain + ".busy(query == \"\")", people: 0, query: "x")
         screen.focus(on: "t")
-        press(screen, "backspace", "backspace", "backspace")
-        XCTAssertEqual(events, ["remove 3"])
+        press(screen, "backspace", "backspace")
+        XCTAssertEqual(events, ["change "])
     }
 
     func testAScreenThatDeclinesFocusSelectsNoToken() throws {
