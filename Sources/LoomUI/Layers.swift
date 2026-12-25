@@ -562,7 +562,11 @@ final class TextRasterizer {
         let mode: UInt8
 
         static func gravity(_ mode: UInt8) -> CALayerContentsGravity {
-            mode == 1 ? .left : (mode == 2 ? .right : .center)
+            switch LoomTextGravity(rawValue: mode) {
+            case .left: return .left
+            case .right: return .right
+            default: return .center
+            }
         }
     }
 
@@ -578,8 +582,7 @@ final class TextRasterizer {
     static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, ink: (() -> CGRect?)? = nil) -> Plan {
         let o = TextLayer.outset
         if box.key.host == nil, align == .start || align == .end {
-            let sideInset = align == .start ? inset.leading : inset.trailing
-            if size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
+            if LoomTextGravity(align, text: box.size.width, in: size.width, inset: inset) != .center {
                 let resolved = ink.map { $0() } ?? box.ink()
                 let edgePad = (box.key.smooth ? 1.5 : 0.5) / max(1, scale)
                 if align == .start {

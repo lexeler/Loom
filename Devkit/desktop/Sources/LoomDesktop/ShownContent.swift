@@ -17,7 +17,7 @@ final class ShownContent {
     private var turn = 0
     private var text: Text?
     private(set) var face: Face?
-    private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, origin: CGPoint)>?
+    private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, origin: CGPoint, moves: Bool)>?
     private(set) var morph: (letters: LoomTextMorph, old: Typesetter.Placed)?
     private(set) var stream: StreamedText?
     private(set) var fade: LoomContentSwap<Face>?
@@ -77,7 +77,7 @@ final class ShownContent {
             guard let transition = LoomContentTransition.text(s.contentTransition, from: old.placed.string, to: next.string, reducesMotion: reducesMotion) else { return true }
             var swap = swap ?? LoomContentSwap()
             let origin = LoomContentTransition.origin(leaving: old.frame, for: shown.frame)
-            swap.replace((old.placed, CGPoint(x: origin.x - carried.x, y: origin.y - carried.y)), with: transition, at: time)
+            swap.replace((old.placed, CGPoint(x: origin.x - carried.x, y: origin.y - carried.y), moves), with: transition, at: time)
             self.swap = swap
         } else if !next.matches(old.placed) || reducesMotion {
             roll = nil

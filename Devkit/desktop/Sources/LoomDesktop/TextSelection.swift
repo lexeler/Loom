@@ -65,6 +65,7 @@ protocol SelectableText {
     var text: String { get }
     var area: CGRect { get }
     var cut: CGRect? { get }
+    func held(in shown: CGSize) -> CGPoint
     func covers(_ p: CGPoint) -> Bool
     func offset(_ p: CGPoint, under: Bool) -> Int
     func selectionRects(_ range: Range<Int>) -> [CGRect]

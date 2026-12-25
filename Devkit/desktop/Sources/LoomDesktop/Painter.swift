@@ -1360,8 +1360,7 @@ final class Painter {
         switch e.kind {
         case .image, .svg, .media, .divider, .progress: return bounds
         case .text:
-            let x = e.style.textAlign == .center ? (bounds.width - e.frame.width) / 2 : e.style.textAlign == .end ? bounds.width - e.frame.width : 0
-            return CGRect(x: x, y: (bounds.height - e.frame.height) / 2, width: e.frame.width, height: e.frame.height)
+            return CGRect(origin: e.frame.size == bounds.size ? .zero : type.selectable(e).held(in: bounds.size), size: e.frame.size)
         default: return CGRect(origin: .zero, size: e.layerFrame.size)
         }
     }
@@ -1622,8 +1621,9 @@ final class Painter {
         let inner = Self.inner(CGRect(origin: .zero, size: bounds.size), padding)
         switch e.kind {
         case .text:
-            defer { paintFound(e, c) }
-            guard let letters = shown?.letters else { return text(e, look, c, inner, bounds.size, visible) }
+            let held = bounds.origin == .zero ? c : c.moved(Double(bounds.minX), Double(bounds.minY), opacity: 1)
+            defer { paintFound(e, held) }
+            guard let letters = shown?.letters else { return text(e, look, c, held, inner, bounds.size, visible, box: shown?.frame.size ?? bounds.size) }
             draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
         case .image:
             let imageRadii = s.clip || (LoomImagePlacement(s.contentMode) ?? .fit).clips ? radii : Radii()
@@ -1735,7 +1735,7 @@ final class Painter {
         if let height = rects.map(\.height).min() { c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink) }
     }
 
-    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ view: CGSize, _ visible: Area) {
+    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ held: Canvas, _ inner: CGRect, _ view: CGSize, _ visible: Area, box: CGSize) {
         #if os(Linux) || os(Windows)
         if let scene = inkScene, !e.style.id.isEmpty, let label = scene.labels[e.style.id] {
             let color = scene.theme.color(e.effectiveForeground, default: "text")
@@ -1746,7 +1746,7 @@ final class Painter {
         #endif
         if let hosted = type.hosted(e) {
             let placed = HostedText.Placed(hosted: hosted, origin: HostedText.origin(of: hosted.size, e, in: inner), view: view)
-            return c.cut(to: placed.cut) { c in
+            return held.cut(to: placed.cut) { c in
                 drawSelection(e, c)
                 draw(hosted, at: placed.origin, ink: palette.ink(e.effectiveForeground, "text"), c)
             }
@@ -1755,7 +1755,7 @@ final class Painter {
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y), view: s.counter.isEmpty ? view : nil)
-        if selection != nil { c.cut(to: placed.cut) { drawSelection(e, $0) } }
+        if selection != nil { held.cut(to: placed.cut) { drawSelection(e, $0) } }
         if let path = look.path {
             let run = look.pathText ?? TextAlongPath()
             look.pathText = run
@@ -1767,7 +1767,7 @@ final class Painter {
         }
         if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
         if physicsLetters?(e, placed, c, visible) == true { return }
-        guard let shown = look.changes else { return draw(placed, e, c) }
+        guard let shown = look.changes else { return draw(placed, e, held) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {
             c.backgrounds(of: placed)
@@ -1777,15 +1777,16 @@ final class Painter {
                 draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, e, c, visible)
             }
         } else if let stream = shown.stream {
-            draw(stream, placed, e, shown.frame, c)
+            draw(stream, placed, e, shown.frame, c, held)
         } else if let swap = shown.swap {
             for (old, pose) in swap.leaving(at: time) {
-                draw(old.placed, e, c.moved(Double(old.origin.x - shown.frame.minX), Double(old.origin.y - shown.frame.minY) + pose.offset * Double(e.frame.height), opacity: pose.opacity))
+                let hold = old.moves ? old.placed.held(in: box) : .zero
+                draw(old.placed, e, c.moved(Double(old.origin.x - shown.frame.minX + hold.x), Double(old.origin.y - shown.frame.minY + hold.y) + pose.offset * Double(e.frame.height), opacity: pose.opacity))
             }
             let pose = swap.entering(at: time)
-            if pose.opacity > 0 { draw(placed, e, c.moved(0, pose.offset * Double(e.frame.height), opacity: pose.opacity)) }
+            if pose.opacity > 0 { draw(placed, e, held.moved(0, pose.offset * Double(e.frame.height), opacity: pose.opacity)) }
         } else {
-            return draw(placed, e, c)
+            return draw(placed, e, held)
         }
         contentSteps += 1
         again(1.0 / 60)

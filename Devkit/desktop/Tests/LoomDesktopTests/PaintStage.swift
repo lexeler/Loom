@@ -26,7 +26,9 @@ final class PaintStage {
         return painter.paint(session.layout(in: size), size: size, background: painter.palette.ink(.token("background"), "background"))
     }
 
-    func shot(_ times: Double...) throws -> Data {
+    func shot(_ times: Double...) throws -> Data { try shot(times) }
+
+    func shot(_ times: [Double]) throws -> Data {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         Self.shown = (self, times.isEmpty ? [0] : times)
         defer {
