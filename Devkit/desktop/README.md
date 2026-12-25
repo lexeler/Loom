@@ -320,6 +320,8 @@ A view with `.matchedGeometry("id")` moves out of the view with the same id that
 
 `plusL`, `plusD` and names ending in `BlendMode` use display colors. The other color blends use linear light. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
 
+A layer of a hosted view with a `compositingFilter` of `plusL`, `plusD` or a name ending in `BlendMode` mixes in the same way, with its sublayers as one picture. A layer inside a layer that is drawn as one picture, under a mask or a cross-fade, is drawn plain.
+
 Radial and conic gradients are mixed as the view's picture. If a view contains glass or a backdrop, only its fill is mixed. A renderer without effects mixes boxes, views and wallpaper patterns on the CPU, up to 4,194,304 pixels for each.
 
 Inside a view that is drawn into a picture first (a blur, a layer effect, a flight), blends are mixed in software by the same formulas, only with what that view draws, and kept while nothing in it changes. A picture with more than 2 million mixed pixels isn't made: the view stays as it is without the effect. For `hue`, `saturation`, `color`, `luminosity` and gradients the limit is an eighth of that.

@@ -15,6 +15,11 @@ struct Blend: Equatable {
         linear = animation == nil
     }
 
+    init?(layer filter: String?) {
+        guard let filter, filter.hasPrefix("plus") || filter.hasSuffix(Self.suffix) else { return nil }
+        self.init(filter)
+    }
+
     static func cuts(_ name: String) -> Bool { name == "sourceOut" || name == "destinationOut" || name == "copy" }
 
     func apply() { loom_blend(mode, linear) }
