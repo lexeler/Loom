@@ -65,7 +65,7 @@ public extension LoomHostView {
     }
 
     var wantsLayer: Bool {
-        get { backing is LoomViewLayer || (self as? LoomLayerView)?.hosted != nil }
+        get { self is LoomView || backing is LoomViewLayer || (self as? LoomLayerView)?.hosted != nil }
         set { if newValue { _ = layer } }
     }
 

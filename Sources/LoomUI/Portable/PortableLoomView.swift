@@ -381,7 +381,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
     public var onHostAppearanceChange: (() -> Void)?
-    public var wantsLayer = true
     private(set) var contextPaint: LoomContextPaintTiles?
     public var onHostMagnify: ((LoomInputEvent) -> Bool)?
     public weak var documentTextInput: LoomDocumentTextInput?

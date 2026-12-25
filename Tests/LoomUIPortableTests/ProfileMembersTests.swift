@@ -48,7 +48,8 @@ final class ProfileMembersTests: XCTestCase {
         return (view, view.surface as! Pictures)
     }
 
-    func testAViewBecomesLayerBackedWhenItWantsALayer() {
+    func testAViewBecomesLayerBackedWhenItWantsALayer() throws {
+        XCTAssertTrue(try page().view.wantsLayer)
         let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         XCTAssertFalse(view.wantsLayer)
         view.wantsLayer = true
