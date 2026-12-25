@@ -6176,5 +6176,137 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(navigation.controller === settings)
         XCTAssertEqual(info.events, ["shown", "hidden"])
     }
+    private struct Walk {
+        let window: LoomViewWindow
+        let stage: DesktopStage
+        let views: [String: LoomView]
+    }
+
+    private func walk(_ documents: [(stops: [String], frame: CGRect, accepts: Bool, through: Bool)], size: CGSize = CGSize(width: 600, height: 400)) throws -> Walk {
+        prepareDesktopText()
+        let window = LoomViewWindow(size: size)
+        var views: [String: LoomView] = [:]
+        for document in documents {
+            let rows = document.stops.map { $0.hasPrefix("field") ? "TextField(\"Name\", text: $text).frame(width: 80, height: 20).id(\"\($0)\")" : "Rect().fill(\"#336699\").frame(width: 40, height: 20).id(\"\($0)\").onTap {}" }.joined(separator: "\n")
+            let view = LoomView(document: try LoomCompiler.compile("state text = \"\"\nVStack(spacing: 30) {\n\(rows)\nSpacer()\n}"), context: context(.standard), frame: document.frame, trust: .app)
+            view.acceptsFocus = document.accepts
+            view.passesThroughUnpainted = document.through
+            window.root.addSubview(view)
+            views[document.stops[0]] = view
+        }
+        let stage = try DesktopStage(window, title: "Walk")
+        stage.show()
+        let (drew, screen, shown) = (Desktop.drawsFrames, Desktop.screen, Desktop.stage)
+        addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
+        (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
+        for _ in 0 ..< 3 {
+            stage.arrange(in: size, scale: 1, time: 0)
+            stage.screen.frame(size, scale: 1, time: 0)
+        }
+        return Walk(window: window, stage: stage, views: views)
+    }
+
+    private func press(_ name: String, modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
+
+    private func holder(_ walk: Walk) -> String? {
+        walk.views.lazy.compactMap { $0.value.surface as? Screen }.first { $0.holdsKeyboard }.flatMap { ($0.painter.field?.element ?? $0.focused)?.style.id }
+    }
+
+    private func begin(_ walk: Walk, at id: String) throws {
+        let view = try XCTUnwrap(walk.views[id])
+        walk.window.makeFirstResponder(view)
+        try XCTUnwrap(view.surface as? Screen).focusControl(try XCTUnwrap(view.element(id: id)))
+        XCTAssertEqual(holder(walk), id)
+    }
+
+    private func appLike() throws -> Walk {
+        try walk([
+            (["compose"], CGRect(x: 0, y: 0, width: 200, height: 400), false, true),
+            (["query"], CGRect(x: 20, y: 60, width: 150, height: 40), true, false),
+            (["row1", "row2"], CGRect(x: 0, y: 120, width: 200, height: 200), true, false),
+            (["tabbar"], CGRect(x: 0, y: 350, width: 200, height: 50), false, false),
+            (["title"], CGRect(x: 200, y: 0, width: 400, height: 40), false, true),
+            (["message"], CGRect(x: 200, y: 50, width: 400, height: 250), true, false),
+            (["send"], CGRect(x: 200, y: 340, width: 400, height: 60), true, false),
+        ])
+    }
+
+    func testTabWalksEveryDocumentOfTheWindowInReadingOrderAndShiftTabWalksBack() throws {
+        let walk = try appLike()
+        try begin(walk, at: "compose")
+        var seen: [String] = ["compose"]
+        for _ in 0 ..< 8 {
+            try press("tab")
+            seen.append(holder(walk) ?? "none")
+        }
+        XCTAssertEqual(seen, ["compose", "query", "row1", "row2", "tabbar", "title", "message", "send", "compose"])
+        var back: [String] = []
+        for _ in 0 ..< 4 {
+            try press("tab", modifiers: 1)
+            back.append(holder(walk) ?? "none")
+        }
+        XCTAssertEqual(back, ["send", "message", "title", "tabbar"])
+    }
+
+    func testDocumentsThatDeclineClicksOrLetThemThroughAreStillWalked() throws {
+        let walk = try appLike()
+        try begin(walk, at: "compose")
+        for _ in 0 ..< 4 { try press("tab") }
+        XCTAssertEqual(holder(walk), "tabbar")
+        try press("tab")
+        XCTAssertEqual(holder(walk), "title")
+    }
+
+    func testHiddenAndOutsideDocumentsAreSkipped() throws {
+        let walk = try walk([
+            (["a"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false),
+            (["ghost"], CGRect(x: 100, y: 0, width: 100, height: 100), true, false),
+            (["away"], CGRect(x: 900, y: 0, width: 100, height: 100), true, false),
+            (["b"], CGRect(x: 200, y: 0, width: 100, height: 100), true, false),
+        ])
+        walk.views["ghost"]?.isHidden = true
+        for _ in 0 ..< 3 {
+            walk.stage.arrange(in: CGSize(width: 600, height: 400), scale: 1, time: 0)
+            walk.stage.screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
+        }
+        try begin(walk, at: "a")
+        var seen: [String] = []
+        for _ in 0 ..< 3 {
+            try press("tab")
+            seen.append(holder(walk) ?? "none")
+        }
+        XCTAssertEqual(seen, ["b", "a", "b"])
+    }
+
+    func testTabLeavesATextFieldForTheNextDocumentAfterTheLayoutHasSettled() throws {
+        let walk = try walk([
+            (["field"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false),
+            (["next"], CGRect(x: 200, y: 0, width: 100, height: 100), true, false),
+        ])
+        try begin(walk, at: "field")
+        try press("tab")
+        for _ in 0 ..< 4 {
+            walk.stage.arrange(in: CGSize(width: 600, height: 400), scale: 1, time: 0)
+            walk.stage.screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
+        }
+        XCTAssertEqual(holder(walk), "next")
+        try press("tab", modifiers: 1)
+        for _ in 0 ..< 4 {
+            walk.stage.arrange(in: CGSize(width: 600, height: 400), scale: 1, time: 0)
+            walk.stage.screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
+        }
+        XCTAssertEqual(holder(walk), "field")
+    }
+
+    func testOneDocumentAloneStillCycles() throws {
+        let walk = try walk([(["first", "last"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false)])
+        try begin(walk, at: "first")
+        var seen: [String] = []
+        for _ in 0 ..< 3 {
+            try press("tab")
+            seen.append(holder(walk) ?? "none")
+        }
+        XCTAssertEqual(seen, ["last", "first", "last"])
+    }
 }
 #endif

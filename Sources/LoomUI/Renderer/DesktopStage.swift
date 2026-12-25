@@ -1235,6 +1235,7 @@ public final class DesktopStage: LoomWindowSystem {
                     surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
                     surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map(part))) }, uniquingKeysWith: { $1 })
                     order.append(view)
+                    (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
                     hosts = true
                 }
             }
@@ -1276,6 +1277,7 @@ public final class DesktopStage: LoomWindowSystem {
             shown = next
             screen.show(["views": next])
         }
+        resumeHandOver()
         if LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
     }
 
@@ -1292,6 +1294,90 @@ public final class DesktopStage: LoomWindowSystem {
         defer { isActive = active }
         if active, let presenter = LoomPresentedWindow.presenter, !isActive || !presenter.hasKeyWindow { presenter.becameKey(window) }
         if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
+    }
+
+    private var pendingHandOver: (own: Screen, back: Bool, turns: Int)?
+
+    func handOverFocus(from screen: Screen, back: Bool) -> Bool {
+        guard !screen.top.showsMenu, !order.contains(where: { ($0.surface as? Screen)?.showsMenu == true }) else { return false }
+        let own = sequence(first: screen, next: \.parent).first { holder in order.contains { $0.surface === holder } } ?? screen
+        guard walkOrder(keeping: own).count > 1 else { return false }
+        guard screen.painter.field?.element != nil else { return moveFocus(from: own, back: back) }
+        own.releaseKeyboard()
+        pendingHandOver = (own, back, 0)
+        loom_host_redraw()
+        return true
+    }
+
+    private func resumeHandOver() {
+        guard var waiting = pendingHandOver else { return }
+        waiting.turns += 1
+        guard waiting.turns >= 3 else {
+            pendingHandOver = waiting
+            return loom_host_redraw()
+        }
+        pendingHandOver = nil
+        if !order.contains(where: { ($0.surface as? Screen)?.holdsKeyboard == true }) { _ = moveFocus(from: waiting.own, back: waiting.back) }
+    }
+
+    private func moveFocus(from own: Screen, back: Bool) -> Bool {
+        let panes = walkOrder(keeping: own)
+        guard panes.count > 1, let at = panes.firstIndex(where: { $0.surface === own }) else { return false }
+        let target = panes[(at + (back ? -1 : 1) + panes.count) % panes.count]
+        guard let next = target.surface as? Screen else { return false }
+        own.releaseKeyboard()
+        window.makeFirstResponder(target)
+        return next.takeKeyboard(back: back)
+    }
+
+    private func walkOrder(keeping own: Screen?) -> [LoomView] {
+        let modal = LoomDocumentModal.accessibilityChildren(of: window.root).map { Set($0.map { ObjectIdentifier($0 as AnyObject) }) }
+        func isReachable(_ view: LoomView) -> Bool {
+            guard let modal else { return true }
+            var next: LoomHostView? = view
+            while let current = next {
+                if modal.contains(ObjectIdentifier(current)) { return true }
+                next = current.superview
+            }
+            return false
+        }
+        return Self.readingOrder(order.compactMap { view -> (view: LoomView, frame: CGRect, top: CGFloat)? in
+            guard isReachable(view), !view.isHidden, view.superview?.isHidden == false, let pane = view.surface as? Screen, let frame = shownFrame(of: view) else { return nil }
+            let first = pane.tabStops(keeping: nil).first
+            guard pane === own || first != nil else { return nil }
+            return (view, frame, first.map { view.convert(LoomFocusTraversal.absoluteFrame($0), to: nil).minY } ?? frame.minY)
+        })
+    }
+
+    private func shownFrame(of view: LoomView) -> CGRect? {
+        var origin = CGPoint.zero, opacity = 1.0
+        var next: LoomHostView? = view
+        while let current = next {
+            origin = CGPoint(x: origin.x + current.shownFrame.minX, y: origin.y + current.shownFrame.minY)
+            opacity *= current.shownOpacity
+            next = current.superview
+        }
+        let frame = CGRect(origin: origin, size: view.shownFrame.size).intersection(CGRect(origin: .zero, size: window.root.bounds.size))
+        return opacity > 0 && !frame.isNull && frame.width > 0 && frame.height > 0 ? frame : nil
+    }
+
+    static func readingOrder(_ panes: [(view: LoomView, frame: CGRect, top: CGFloat)]) -> [LoomView] {
+        var columns: [(range: ClosedRange<CGFloat>, panes: [(view: LoomView, frame: CGRect, top: CGFloat)])] = []
+        for pane in panes.sorted(by: { $0.frame.minX < $1.frame.minX }) {
+            let own = pane.frame.minX ... pane.frame.maxX
+            if let index = columns.firstIndex(where: { column in
+                let shared = min(column.range.upperBound, own.upperBound) - max(column.range.lowerBound, own.lowerBound)
+                return shared > min(column.range.upperBound - column.range.lowerBound, own.upperBound - own.lowerBound) / 2
+            }) {
+                columns[index].panes.append(pane)
+                columns[index].range = min(columns[index].range.lowerBound, own.lowerBound) ... max(columns[index].range.upperBound, own.upperBound)
+            } else {
+                columns.append((own, [pane]))
+            }
+        }
+        return columns.sorted { $0.range.lowerBound < $1.range.lowerBound }.flatMap { column in
+            column.panes.sorted { ($0.top, $0.frame.minX) < ($1.top, $1.frame.minX) }.map(\.view)
+        }
     }
 
     private func entersPane(back: Bool) -> Bool {
