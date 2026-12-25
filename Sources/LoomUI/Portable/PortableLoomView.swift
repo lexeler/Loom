@@ -1212,6 +1212,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if let explicitLayoutDirection { _ = turnLayout(rightToLeft: explicitLayoutDirection == .rightToLeft) }
     }
 
+    public override func accessibilityLabel() -> String? { accessibility.label }
+
+    public override func setAccessibilityLabel(_ label: String?) {
+        guard accessibility.label != label else { return }
+        accessibility.label = label
+        LoomHostMotion.requestFrame()
+    }
+
     public override func accessibilityParent() -> Any? {
         if let hostAccessibilityParent { return hostAccessibilityParent(defaultAccessibilityParent) }
         return defaultAccessibilityParent()

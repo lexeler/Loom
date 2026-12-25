@@ -38,6 +38,19 @@ extension LoomView {
     }
 }
 
+public extension LoomHostWindow {
+    private var focusedField: Element? {
+        (focusTarget as? LoomViewInput)?.element.flatMap { [.textField, .searchField, .tokenField].contains($0.kind) ? $0 : nil }
+    }
+
+    var hasEditableTextResponder: Bool {
+        if let editor = (focusTarget as? LoomView)?.documentTextInput as? LoomTextEditor { return editor.isEditable }
+        return focusedField?.style.disabled == false
+    }
+
+    var hasTextResponder: Bool { focusedField != nil || hasEditableTextResponder }
+}
+
 extension LoomViewWindow {
     public var focusedTextInput: LoomView? { (focusTarget as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
 

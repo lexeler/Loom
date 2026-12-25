@@ -133,6 +133,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var routesShortcutKeys = true
     var isAccessibilityHidden = false
     var viewRole: LoomAccessibilityRole?
+    var viewLabel: String?
     var isSecret = false
     var dragThreshold = LoomPressTravel.dragThreshold
     var accessHost: () -> (isOutside: Bool, screen: Screen?) = { (false, nil) }
@@ -4180,7 +4181,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isOutsideAccess ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
         for index in nodes.indices where nodes[index].screen === self && !nodes[index].frame.isEmpty && !takesAccess(CGPoint(x: nodes[index].frame.midX, y: nodes[index].frame.midY)) { nodes[index].frame = .zero }
         if let viewRole {
-            nodes.insert(Access.Node(element: runtime.root, screen: self, role: Access.Role(viewRole), frame: area?.intersection(shown) ?? shown, panel: self), at: 0)
+            nodes.insert(Access.Node(element: runtime.root, screen: self, role: Access.Role(viewRole), frame: area?.intersection(shown) ?? shown, label: viewLabel ?? "", panel: self), at: 0)
         }
         if !nested.isEmpty { Access.joinHosts(&nodes) }
         if !nodes.contains(where: \.focused), let current {

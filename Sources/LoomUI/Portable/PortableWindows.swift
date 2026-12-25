@@ -62,7 +62,7 @@ open class LoomPresentedWindow: LoomViewWindow {
         Self.presenter?.place(self, frame)
     }
 
-    public func setFrameOrigin(_ origin: CGPoint) { setFrame(CGRect(origin: origin, size: frame.size), display: true) }
+    open override func setFrameOrigin(_ origin: CGPoint) { setFrame(CGRect(origin: origin, size: frame.size), display: true) }
     public func slide(by offset: CGSize) { setFrame(frame.offsetBy(dx: offset.width, dy: offset.height), display: true) }
 
     public func fill(with content: LoomHostView) {
