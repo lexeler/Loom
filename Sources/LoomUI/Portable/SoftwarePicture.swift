@@ -278,14 +278,76 @@ struct LoomPixelSampler {
     }
 }
 
+final class LoomPathArea: LoomPathSink {
+    private var edges: [(from: CGPoint, to: CGPoint)] = []
+    private var start = CGPoint.zero
+    private var last = CGPoint.zero
+    private let place: CGAffineTransform
+    private(set) var bounds = CGRect.null
+
+    init?(_ data: String, box: CGSize, in rect: CGRect) {
+        guard box.width > 0, box.height > 0 else { return nil }
+        place = CGAffineTransform(a: rect.width / box.width, b: 0, c: 0, d: -(rect.height / box.height), tx: rect.minX, ty: rect.maxY)
+        guard LoomPathData.parse(data, into: self) else { return nil }
+        pathClose()
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        var turns = 0
+        for edge in edges where (edge.from.y <= point.y) != (edge.to.y <= point.y) {
+            let x = edge.from.x + (point.y - edge.from.y) / (edge.to.y - edge.from.y) * (edge.to.x - edge.from.x)
+            if x > point.x { turns += edge.to.y > edge.from.y ? 1 : -1 }
+        }
+        return turns != 0
+    }
+
+    func hasEdge(in box: CGRect) -> Bool {
+        edges.contains { min($0.from.x, $0.to.x) <= box.maxX && max($0.from.x, $0.to.x) >= box.minX && min($0.from.y, $0.to.y) <= box.maxY && max($0.from.y, $0.to.y) >= box.minY }
+    }
+
+    func pathMove(_ point: CGPoint) {
+        pathClose()
+        (start, last) = (point.applying(place), point.applying(place))
+    }
+
+    func pathLine(_ point: CGPoint) { line(to: point.applying(place)) }
+
+    func pathCurve(_ point: CGPoint, control1: CGPoint, control2: CGPoint) {
+        let from = last, first = control1.applying(place), second = control2.applying(place), to = point.applying(place)
+        let length = hypot(first.x - from.x, first.y - from.y) + hypot(second.x - first.x, second.y - first.y) + hypot(to.x - second.x, to.y - second.y)
+        let count = length.isFinite ? max(4, min(64, Int(length.squareRoot() * 2))) : 4
+        for step in 1 ... count {
+            let t = CGFloat(step) / CGFloat(count), u = 1 - t
+            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+            line(to: CGPoint(x: a * from.x + b * first.x + c * second.x + d * to.x, y: a * from.y + b * first.y + c * second.y + d * to.y))
+        }
+    }
+
+    func pathQuad(_ point: CGPoint, control: CGPoint) {
+        let from = last.applying(place.inverted())
+        pathCurve(point, control1: CGPoint(x: (from.x + control.x * 2) / 3, y: (from.y + control.y * 2) / 3), control2: CGPoint(x: (point.x + control.x * 2) / 3, y: (point.y + control.y * 2) / 3))
+    }
+
+    func pathClose() { if last != start { line(to: start) } }
+
+    private func line(to point: CGPoint) {
+        bounds = bounds.union(CGRect(x: min(last.x, point.x), y: min(last.y, point.y), width: abs(point.x - last.x), height: abs(point.y - last.y)))
+        edges.append((last, point))
+        last = point
+    }
+}
+
 struct LoomShapeCoverage {
     enum Shape {
         case rect(CGRect)
         case ellipse(CGRect)
+        case roundedRect(CGRect, CGFloat)
+        case path(LoomPathArea)
 
         var bounds: CGRect {
             switch self {
-            case let .rect(rect), let .ellipse(rect): return rect
+            case let .rect(rect), let .ellipse(rect), let .roundedRect(rect, _): return rect
+            case let .path(area): return area.bounds
             }
         }
 
@@ -296,6 +358,11 @@ struct LoomShapeCoverage {
             case let .ellipse(rect):
                 let x = (point.x - rect.midX) / (rect.width / 2), y = (point.y - rect.midY) / (rect.height / 2)
                 return x * x + y * y <= 1
+            case let .roundedRect(rect, radius):
+                let radius = min(max(0, radius), min(rect.width, rect.height) / 2)
+                let x = max(0, abs(point.x - rect.midX) - rect.width / 2 + radius), y = max(0, abs(point.y - rect.midY) - rect.height / 2 + radius)
+                return x * x + y * y <= radius * radius && rect.minX <= point.x && point.x <= rect.maxX && rect.minY <= point.y && point.y <= rect.maxY
+            case let .path(area): return area.contains(point)
             }
         }
     }
@@ -306,6 +373,7 @@ struct LoomShapeCoverage {
     private let place: CGAffineTransform
     private let frame: CGRect
     private let isUpright: Bool
+    private var hole: [LoomShapeCoverage] = []
 
     init?(_ shape: Shape, transform: CGAffineTransform) {
         let bounds = shape.bounds, determinant = transform.a * transform.d - transform.b * transform.c
@@ -315,6 +383,13 @@ struct LoomShapeCoverage {
         frame = bounds.applying(transform)
         guard LoomRuntimeLimits.isSane(frame) else { return nil }
         if case .rect = shape { isUpright = (transform.b == 0 && transform.c == 0) || (transform.a == 0 && transform.d == 0) } else { isUpright = false }
+    }
+
+    static func ring(_ rect: CGRect, width: CGFloat, transform: CGAffineTransform) -> LoomShapeCoverage? {
+        guard width > 0 else { return nil }
+        var ring = LoomShapeCoverage(.ellipse(rect.insetBy(dx: width / -2, dy: width / -2)), transform: transform)
+        if min(rect.width, rect.height) > width { ring?.hole = LoomShapeCoverage(.ellipse(rect.insetBy(dx: width / 2, dy: width / 2)), transform: transform).map { [$0] } ?? [] }
+        return ring
     }
 
     func visible(in width: Int, _ height: Int) -> CGRect? {
@@ -337,11 +412,13 @@ struct LoomShapeCoverage {
         fileprivate var height: CGFloat = -1
         fileprivate var corners: [Bool] = []
         fileprivate var line = Int.min
+        fileprivate var hole: [Row] = []
     }
 
     func row(over columns: Range<Int>) -> Row {
         var row = Row(values: [Float](repeating: 0, count: columns.count))
         if isUpright { row.widths = columns.map { max(0, min(CGFloat($0) + 1, frame.maxX) - max(CGFloat($0), frame.minX)) } }
+        row.hole = hole.map { $0.row(over: columns) }
         return row
     }
 
@@ -358,6 +435,10 @@ struct LoomShapeCoverage {
             row.values[index] = above[index] && above[index + 1] && below[index] && below[index + 1] ? 1 : part(x: x, y: y)
         }
         (row.corners, row.line) = (below, y + 1)
+        for (place, hole) in hole.enumerated() {
+            hole.fill(&row.hole[place], columns: columns, y: y)
+            for index in row.values.indices { row.values[index] -= row.hole[place].values[index] }
+        }
     }
 
     private func corners(_ columns: Range<Int>, _ y: Int) -> [Bool] {
@@ -377,6 +458,9 @@ struct LoomShapeCoverage {
             }
             let closest = CGPoint(x: nearest(rect.midX, a.x, b.x, c.x, d.x), y: nearest(rect.midY, a.y, b.y, c.y, d.y))
             if !shape.contains(closest) { return 0 }
+        }
+        if case let .path(area) = shape, !area.hasEdge(in: CGRect(x: left, y: top, width: 1, height: 1).applying(place)) {
+            return area.contains(CGPoint(x: left + 0.5, y: top + 0.5).applying(place)) ? 1 : 0
         }
         func holds(_ dx: CGFloat, _ dy: CGFloat) -> Bool { shape.contains(CGPoint(x: left + dx, y: top + dy).applying(place)) }
         return Self.share { holds($0.x, $0.y) }
@@ -423,14 +507,17 @@ struct LoomShapeCoverage {
 
 struct LoomLinearRamp {
     private let colors: [SIMD4<Float>]
+    private let stops: [Float]?
     private let start: CGPoint
     private let axis: CGPoint
     private let place: CGAffineTransform
 
-    init?(_ colors: [SIMD4<Float>], from start: CGPoint, to end: CGPoint, place: CGAffineTransform) {
+    init?(_ colors: [SIMD4<Float>], locations: [CGFloat]? = nil, from start: CGPoint, to end: CGPoint, place: CGAffineTransform) {
         let dx = end.x - start.x, dy = end.y - start.y, length = dx * dx + dy * dy
         guard !colors.isEmpty, length > 0, length.isFinite else { return nil }
-        (self.colors, self.start, self.place, axis) = (colors, start, place, CGPoint(x: dx / length, y: dy / length))
+        (self.start, self.place, axis) = (start, place, CGPoint(x: dx / length, y: dy / length))
+        let stops = locations.map { places in places.indices.sorted { places[$0] < places[$1] }.map { (color: colors[$0], place: Float(places[$0])) } }
+        (self.colors, self.stops) = (stops?.map(\.color) ?? colors, stops?.map(\.place))
     }
 
     func fill(_ colors: inout [SIMD4<Float>], columns: Range<Int>, y: Int, opacity: Float) {
@@ -441,9 +528,15 @@ struct LoomLinearRamp {
     func color(x: Int, y: Int) -> SIMD4<Float> {
         let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5).applying(place)
         let part = (point.x - start.x) * axis.x + (point.y - start.y) * axis.y
-        let position = Float(max(0, min(1, part))) * Float(colors.count - 1), index = min(Int(position), colors.count - 1)
+        let position = position(Float(max(0, min(1, part)))), index = min(Int(position), colors.count - 1)
         let next = min(index + 1, colors.count - 1), fraction = position - Float(index)
         return LoomSoftwarePicture.premultiplied(colors[index] * (1 - fraction) + colors[next] * fraction)
+    }
+
+    private func position(_ part: Float) -> Float {
+        guard let stops else { return part * Float(colors.count - 1) }
+        guard let next = stops.firstIndex(where: { $0 > part }) else { return Float(colors.count - 1) }
+        return next == 0 ? 0 : Float(next - 1) + (part - stops[next - 1]) / (stops[next] - stops[next - 1])
     }
 }
 
@@ -456,7 +549,7 @@ struct LoomSoftwarePicture {
 
     private struct Cut {
         let area: LoomShapeCoverage
-        let sampler: LoomPixelSampler
+        let sampler: LoomPixelSampler?
     }
 
     struct Clip {
@@ -481,18 +574,18 @@ struct LoomSoftwarePicture {
         pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
         if isOpaque { for index in stride(from: 3, to: pixels.count, by: 4) { pixels[index] = 255 } }
         let base = CGAffineTransform(a: drawing.scale, b: 0, c: 0, d: -drawing.scale, tx: 0, ty: CGFloat(height))
-        var mask: LoomPictureDrawing.Mask?, cut: Cut?
+        var masks: [LoomPictureDrawing.Mask] = [], cuts: [Cut] = []
         for step in drawing.steps {
-            if step.mask != mask {
-                mask = step.mask
-                cut = mask.flatMap { Self.cut($0, base: base, width: width, height: height, grid: grid) }
+            if step.masks != masks {
+                masks = step.masks
+                cuts = masks.compactMap { Self.cut($0, base: base, width: width, height: height, grid: grid) }
             }
-            if mask == nil || cut != nil { draw(step, transform: step.transform.concatenating(base), cut: cut, grid: grid) }
+            if cuts.count == masks.count { draw(step, transform: step.transform.concatenating(base), cuts: cuts, grid: grid) }
         }
     }
 
     mutating func paint(_ content: LoomPictureDrawing.Content, transform: CGAffineTransform, clip: Clip, grid: (LoomPixelImage) -> LoomPixelGrid?) {
-        draw(.init(content: content, blend: .normal, opacity: 1, transform: transform, mask: nil), transform: transform, cut: nil, clip: clip, grid: grid)
+        draw(.init(content: content, blend: .normal, opacity: 1, transform: transform, masks: []), transform: transform, cuts: [], clip: clip, grid: grid)
     }
 
     var grid: LoomPixelGrid {
@@ -515,13 +608,21 @@ struct LoomSoftwarePicture {
 
     private static func cut(_ mask: LoomPictureDrawing.Mask, base: CGAffineTransform, width: Int, height: Int, grid: (LoomPixelImage) -> LoomPixelGrid?) -> Cut? {
         let transform = mask.transform.concatenating(base)
-        guard let area = LoomShapeCoverage(.rect(mask.rect), transform: transform), let visible = area.visible(in: width, height), let grid = grid(mask.image),
-              let sampler = LoomPixelSampler(grid, in: mask.rect, quality: mask.quality, place: transform.inverted(), visible: visible) else { return nil }
-        return Cut(area: area, sampler: sampler)
+        switch mask.shape {
+        case let .roundedRect(radius):
+            return LoomShapeCoverage(.roundedRect(mask.rect, radius), transform: transform).map { Cut(area: $0, sampler: nil) }
+        case let .path(data, box):
+            return LoomPathArea(data, box: box, in: mask.rect).flatMap { LoomShapeCoverage(.path($0), transform: transform) }.map { Cut(area: $0, sampler: nil) }
+        case let .image(image, quality):
+            guard let area = LoomShapeCoverage(.rect(mask.rect), transform: transform), let visible = area.visible(in: width, height), let grid = grid(image),
+                  let sampler = LoomPixelSampler(grid, in: mask.rect, quality: quality, place: transform.inverted(), visible: visible) else { return nil }
+            return Cut(area: area, sampler: sampler)
+        }
     }
 
-    private mutating func draw(_ step: LoomPictureDrawing.Step, transform: CGAffineTransform, cut: Cut?, clip: Clip? = nil, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+    private mutating func draw(_ step: LoomPictureDrawing.Step, transform: CGAffineTransform, cuts: [Cut], clip: Clip? = nil, grid: (LoomPixelImage) -> LoomPixelGrid?) {
         let shape: LoomShapeCoverage.Shape?, source: Source?
+        var stroke: CGFloat?
         switch step.content {
         case let .clear(rect):
             (shape, source) = (.rect(rect), nil)
@@ -529,20 +630,25 @@ struct LoomSoftwarePicture {
             (shape, source) = (.rect(rect), .color(Self.premultiplied(Self.parts(color))))
         case let .ellipse(color, rect):
             (shape, source) = (.ellipse(rect), .color(Self.premultiplied(Self.parts(color))))
+        case let .ellipseStroke(color, rect, width):
+            (shape, source, stroke) = (.ellipse(rect), .color(Self.premultiplied(Self.parts(color))), width)
+        case let .line(label, rect):
+            guard let image = label.centeredPicture(size: rect.size, scale: hypot(transform.a, transform.b)) else { return }
+            return draw(.init(content: .image(image, rect, .automatic), blend: step.blend, opacity: step.opacity, transform: step.transform, masks: step.masks), transform: transform, cuts: cuts, clip: clip, grid: grid)
         case let .image(image, rect, quality):
             guard let visible = LoomShapeCoverage(.rect(rect), transform: transform)?.visible(in: width, height), let grid = grid(image),
                   let sampler = LoomPixelSampler(grid, in: rect, quality: quality, place: transform.inverted(), visible: visible) else { return }
             (shape, source) = (.rect(rect), .picture(sampler))
-        case let .gradient(colors, start, end):
+        case let .gradient(colors, locations, start, end):
             guard transform.a * transform.d - transform.b * transform.c != 0,
-                  let ramp = LoomLinearRamp(colors.map(Self.parts), from: start, to: end, place: transform.inverted()) else { return }
+                  let ramp = LoomLinearRamp(colors.map(Self.parts), locations: locations, from: start, to: end, place: transform.inverted()) else { return }
             (shape, source) = (nil, .ramp(ramp))
         }
-        let area = shape.flatMap { LoomShapeCoverage($0, transform: transform) }
+        let area = shape.flatMap { shape in stroke.map { LoomShapeCoverage.ring(shape.bounds, width: $0, transform: transform) } ?? LoomShapeCoverage(shape, transform: transform) }
         guard shape == nil || area != nil else { return }
         let columns = (area?.columns(in: width) ?? 0 ..< width).clamped(to: clip?.columns ?? 0 ..< width), opacity = Float(max(0, min(1, step.opacity)))
         guard !columns.isEmpty else { return }
-        var row = area?.row(over: columns), cutRow = cut?.area.row(over: columns)
+        var row = area?.row(over: columns), cutRows = cuts.map { $0.area.row(over: columns) }
         var coverage = [Float](repeating: 1, count: columns.count), colors = [SIMD4<Float>](repeating: .zero, count: columns.count), shades = colors
         let replaces = step.blend == .copy && !isOpaque, filled = SIMD4<UInt8>(0, 0, 0, isOpaque ? 255 : 0)
         var plain: SIMD4<UInt8>?, copied: LoomPixelSampler?
@@ -557,12 +663,15 @@ struct LoomSoftwarePicture {
         }
         for y in (area?.rows(in: height) ?? 0 ..< height).clamped(to: clip?.rows ?? 0 ..< height) {
             if let area, row != nil { area.fill(&row!, columns: columns, y: y) }
-            if let cut, cutRow != nil {
-                cut.area.fill(&cutRow!, columns: columns, y: y)
-                cut.sampler.fill(&shades, columns: columns, y: y, opacity: 1, where: cutRow!.values)
-                for index in coverage.indices { coverage[index] = (row?.values[index] ?? 1) * (cutRow!.values[index] * shades[index].w) }
-            } else if let row {
+            if let row {
                 coverage = row.values
+            } else {
+                for index in coverage.indices { coverage[index] = 1 }
+            }
+            for (place, cut) in cuts.enumerated() {
+                cut.area.fill(&cutRows[place], columns: columns, y: y)
+                cut.sampler?.fill(&shades, columns: columns, y: y, opacity: 1, where: cutRows[place].values)
+                for index in coverage.indices { coverage[index] *= cutRows[place].values[index] * (cut.sampler == nil ? 1 : shades[index].w) }
             }
             if let clip {
                 if clip.isCrisp { for index in coverage.indices { coverage[index] = Clip.crisp(coverage[index]) } }
@@ -589,6 +698,8 @@ struct LoomSoftwarePicture {
             case .softLight: mix.draw(on: &pixels, at: start, Self.softLight)
             case .sourceIn: mix.draw(on: &pixels, at: start) { $0 * $1.w }
             case .destinationIn: mix.draw(on: &pixels, at: start) { $1 * $0.w }
+            case .destinationOut: mix.draw(on: &pixels, at: start) { $1 * (1 - $0.w) }
+            case .difference: mix.draw(on: &pixels, at: start, Self.difference)
             }
         }
     }
@@ -613,6 +724,12 @@ struct LoomSoftwarePicture {
                 at &+= 4
             }
         }
+    }
+
+    private static func difference(_ source: SIMD4<Float>, over under: SIMD4<Float>) -> SIMD4<Float> {
+        var result = source + under - 2 * pointwiseMin(source * under.w, under * source.w)
+        result.w = source.w + under.w * (1 - source.w)
+        return result
     }
 
     private static func softLight(_ source: SIMD4<Float>, over under: SIMD4<Float>) -> SIMD4<Float> {
