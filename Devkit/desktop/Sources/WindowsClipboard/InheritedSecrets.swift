@@ -2,9 +2,6 @@
 import Foundation
 import PlatformServices
 
-/// The secrets of a program under its own id that still find what the program kept under an earlier id, until the first one has been copied:
-/// then the file `done` is written and the earlier id is never asked again, so a secret that is removed later does not come back. The earlier
-/// folder is never changed, so the program can go back.
 final class InheritedSecrets: PlatformSecrets {
     private let own: PlatformSecrets, earlier: PlatformSecrets, done: URL
 

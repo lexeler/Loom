@@ -4,7 +4,6 @@ import PlatformServices
 @testable import LoomDesktop
 import XCTest
 
-/// A program that links LoomDesktop can say who it is: its notifications, its secrets and its links are then its own and not LoomDesktop's.
 final class HostIdentityTests: XCTestCase {
     private var saved: PlatformServicing?
     private let id = "org.telegram.identity-test." + UUID().uuidString
@@ -40,7 +39,6 @@ final class HostIdentityTests: XCTestCase {
     func testTheNotificationsOfTheProgramCarryItsName() throws {
         Desktop.installPlatform(followsSystem: false, identity: HostIdentity(id: id, name: "Identity Test"))
         let key = try reg("query", "HKCU\\Software\\Classes\\AppUserModelId\\" + id, "/v", "DisplayName")
-        // The notifications connect once for a process: an earlier test that installed the platform has taken that place.
         try XCTSkipIf(key.isEmpty, "the notifications of this process were connected before this test, or this session has none")
         XCTAssertTrue(key.contains("Identity Test"), key)
     }
