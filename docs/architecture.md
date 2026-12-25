@@ -64,6 +64,18 @@ A host that ships compiled documents separately from its app, such as a screen-u
 
 Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`LoomCore` uses only the game data types of `LoomGame`, such as pixel art and tilemaps); they register themselves with the runtime when a host installs them (for example `Loom2D.install()`).
 
+## One implementation, thin shells
+
+| You are adding | Put it in |
+|---|---|
+| A rule or state without a view: text editing, gesture phases, layout, timing | `LoomCore` |
+| Windows, modals, navigation, menus of the host | `LoomUI` |
+| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `Screen` and `Painter` of LoomDesktop on Linux and Windows, with as few rules of its own as possible |
+| A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
+| Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
+
+Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs. The renderer in LoomDesktop will move to LoomUI ([#3425](https://github.com/TelegramMessenger/Loom/issues/3425)).
+
 ## Host profile
 
 `LoomHostProfile` is everything host-specific the compiler and the tools need, installed once at startup as `LoomHostProfile.current`:

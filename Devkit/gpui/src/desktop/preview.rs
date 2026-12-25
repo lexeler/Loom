@@ -1,8 +1,11 @@
-use loom_win32_shell::preview::{
-    PreviewHost, is_safe_regular_file, preview_handler_clsid, validate_path,
+use super::processes;
+use loom_win32_shell::{
+    assistive::owned_window,
+    preview::{PreviewHost, is_safe_regular_file, preview_handler_clsid, validate_path},
 };
 use safer_ffi::prelude::*;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use winsafe::HWND;
 
 type VisibilityChanged = extern "C" fn(bool);
 type ShowReply = extern "C" fn(u32, bool);
@@ -19,6 +22,14 @@ fn emit_visibility(visible: bool) {
     if let Some(callback) = callback {
         callback(visible);
     }
+}
+
+fn dpi(owner: u64) -> u32 {
+    owned_window(owner)
+        .and_then(|window| processes::find(window.0 as u64))
+        .unwrap_or_else(HWND::GetDesktopWindow)
+        .GetDpiForWindow()
+        .max(96)
 }
 
 #[ffi_export]
@@ -60,7 +71,7 @@ pub fn loom_file_preview_show(
     let Some(host) = guard.as_ref() else {
         return false;
     };
-    host.show(path_str.to_owned(), title_str.to_owned(), owner, move |shown| {
+    host.show(path_str.to_owned(), title_str.to_owned(), owner, dpi(owner), move |shown| {
         reply(id, shown);
     })
 }
@@ -83,6 +94,7 @@ mod tests {
         },
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
+    use winsafe::co;
 
     static REPLY_ID: AtomicU32 = AtomicU32::new(0);
     static REPLY_SHOWN: AtomicBool = AtomicBool::new(false);
@@ -123,6 +135,39 @@ mod tests {
         }
         assert!(lock(&HOST).is_none());
         loom_file_preview_stop();
+    }
+
+    #[test]
+    fn a_minimized_preview_comes_back_for_the_next_file() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        if preview_handler_clsid(".rtf").is_none() {
+            return;
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let name = format!("loom_minimized_preview_{stamp}");
+        let file = std::env::temp_dir().join(format!("{name}.rtf"));
+        fs::write(&file, br"{\rtf1\ansi Hello again.\par}").unwrap();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        *lock(&REPLY_TX) = Some(reply_tx);
+        loom_file_preview_stop();
+        let path = char_p::Box::try_from(file.to_string_lossy().into_owned()).unwrap();
+        let title = char_p::Box::try_from(name.clone()).unwrap();
+        let show = |id| {
+            assert!(loom_file_preview_show(id, 0, path.as_ref(), title.as_ref(), on_reply));
+            assert_eq!(reply_rx.recv_timeout(Duration::from_secs(10)), Ok((id, true)));
+        };
+
+        show(1);
+        let window = HWND::FindWindow(None, Some(&name)).unwrap().unwrap();
+        window.ShowWindow(co::SW::SHOWMINNOACTIVE);
+        assert!(window.IsIconic());
+        show(2);
+        let minimized = window.IsIconic();
+
+        loom_file_preview_stop();
+        *lock(&REPLY_TX) = None;
+        let _ = fs::remove_file(&file);
+        assert!(!minimized);
     }
 
     #[test]

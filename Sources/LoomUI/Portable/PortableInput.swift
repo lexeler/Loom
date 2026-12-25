@@ -58,9 +58,17 @@ public final class LoomPortableInput: LoomInputHost {
     }
 
     func deliver(_ event: LoomInputEvent, to send: (LoomInputEvent) -> Bool) -> Bool {
+        handling(event) { route(event, to: send) }
+    }
+
+    public func handling<Result>(_ event: LoomInputEvent, _ body: () -> Result) -> Result {
         let previous = currentEvent
         currentEvent = event
         defer { currentEvent = previous }
+        return body()
+    }
+
+    private func route(_ event: LoomInputEvent, to send: (LoomInputEvent) -> Bool) -> Bool {
         (modifiers, eventTime) = (event.eventModifiers, event.timestamp)
         if event.eventKind != .keyDown, event.eventKind != .keyUp, let window = event.eventWindow { pointer = window.convertPoint(toScreen: event.locationInWindow) }
         monitors.removeAll { $0.monitor?.isActive != true }

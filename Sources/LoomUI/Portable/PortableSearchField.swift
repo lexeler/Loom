@@ -76,7 +76,7 @@ public final class LoomSearchField {
 
     public init(frame: CGRect, style: Style, editorOnly: Bool = true) {
         self.style = style
-        editor = Editor(LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, rendersInitially: false))
+        editor = Editor(LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false))
         editor.view.backgroundToken = "clear"
         editor.view.onUpdate = { [weak self] _ in self?.textChanged() }
         applyStyle()
@@ -92,6 +92,11 @@ public final class LoomSearchField {
         presentation = view
         (view.backgroundToken, view.acceptsFocus) = ("clear", false)
         view.media = { [weak self] element, _ in element.style.image == "search.editor" ? self?.editor : nil }
+        view.hostHitTest = { [weak self, weak view] _, fallback in
+            let hit = fallback()
+            guard let self, let view, let hit, !model.showsText, hit === editor.view || hit.isDescendant(of: editor.view) else { return hit }
+            return view
+        }
         view.onHostPrimaryPointer = { [weak view] event, point in
             guard event.eventKind != .primaryDragged else { return false }
             _ = view?.handle(event.eventKind == .primaryDown ? "searchPointerDown" : "searchPointerUp", [.double(point.x), .double(point.y)])

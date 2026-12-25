@@ -23,6 +23,7 @@ final class PortableTextEditorTests: XCTestCase {
     override func tearDown() {
         editor.detach()
         LoomTypesetEditor.copiesText = { _ in false }
+        LoomTypesetEditor.pastesText = { nil }
     }
 
     private var page: LoomView { view.subviews.compactMap { $0 as? LoomView }[0] }
@@ -93,6 +94,57 @@ final class PortableTextEditorTests: XCTestCase {
         key("a", main)
         key("c", main)
         XCTAssertEqual(copied.last, "rich  two")
+    }
+
+    func testThePasteCommandInsertsTheTextOfTheHost() {
+        _ = editor.performCommand("paste:")
+        XCTAssertEqual(editor.string, "")
+        LoomTypesetEditor.pastesText = { "pasted" }
+        _ = editor.performCommand("paste:")
+        XCTAssertEqual(editor.string, "pasted")
+        key("z", main)
+        XCTAssertEqual(editor.string, "")
+        _ = editor.performCommand("paste:")
+        editor.isEditable = false
+        _ = editor.performCommand("paste:")
+        XCTAssertEqual(editor.string, "pasted")
+    }
+
+    #if !canImport(ObjectiveC)
+    func testAnAppThatChangesTheTextItselfKeepsItsUndoSteps() {
+        func write(_ text: String, before: String) {
+            editor.registerUndo { write(before, before: text) }
+            editor.editedText.text.setAttributedString(NSAttributedString(string: text, attributes: editor.typingAttributes))
+        }
+        editor.insert("typed", replacing: NSRange(location: NSNotFound, length: 0))
+        write("one", before: "typed")
+        write("two", before: "one")
+        key("z", main)
+        XCTAssertEqual(editor.string, "one")
+        key("z", main)
+        XCTAssertEqual(editor.string, "typed")
+        key("z", main.union(.shift))
+        key("z", main.union(.shift))
+        XCTAssertEqual(editor.string, "two")
+        XCTAssertFalse(editor.isApplyingHistory)
+        editor.clearHistory()
+        key("z", main)
+        XCTAssertEqual(editor.string, "two")
+    }
+    #endif
+
+    func testAnAppMeasuresAndFindsTextInTheEditor() throws {
+        editor.insert("one two\nthree", replacing: NSRange(location: NSNotFound, length: 0))
+        let text = editor.editedText
+        XCTAssertEqual(text.lines.map(\.range), [NSRange(location: 0, length: 8), NSRange(location: 8, length: 5)])
+        let word = try XCTUnwrap(text.segments(of: NSRange(location: 4, length: 3)).first?.bounds)
+        XCTAssertEqual(text.index(at: CGPoint(x: word.minX + 1, y: word.midY)), 4)
+        XCTAssertEqual(text.range(in: text.usedRect), NSRange(location: 0, length: 13))
+        XCTAssertEqual(text.segments(of: NSRange(location: 6, length: 4)).map(\.range), [NSRange(location: 6, length: 2), NSRange(location: 8, length: 2)])
+        let height = text.usedRect.height
+        text.rules = LoomEditorLineRules(line: { proposed, _ in proposed.insetBy(dx: 10, dy: 0) }, before: { _ in 0 }, after: { $0 < 8 ? 7 : 0 })
+        XCTAssertEqual(try XCTUnwrap(text.segments(of: NSRange(location: 0, length: 1)).first).bounds.minX, 10, accuracy: 0.5)
+        XCTAssertEqual(text.usedRect.height, height + 7, accuracy: 0.5)
     }
 
     func testAPressSelectsAndKeepsTheDragOutsideTheView() {
@@ -175,6 +227,21 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(editor.markedRange.location, NSNotFound)
         XCTAssertEqual(editor.string, "a\u{4F60}h")
     }
+
+    #if !canImport(CoreText)
+    func testEveryParagraphIsDrawnWithItsOwnText() throws {
+        let text = "one two three\nsecond paragraph that is long enough to wrap\n\nשלום\nlast"
+        editor.insert(text, replacing: NSRange(location: NSNotFound, length: 0))
+        view.updateNow()
+        let shown = try XCTUnwrap(layout)
+        XCTAssertGreaterThan(shown.lines.count, 4)
+        XCTAssertEqual(shown.pieces.sorted { $0.range.location < $1.range.location }.map(\.text).joined(), text.replacingOccurrences(of: "\n", with: ""))
+        XCTAssertEqual(drawn?.filter { $0 != "\n" }, text.filter { $0 != "\n" })
+        _ = editor.replace(NSRange(location: 0, length: 14), with: NSAttributedString(string: ""))
+        view.updateNow()
+        XCTAssertEqual(try XCTUnwrap(layout).pieces.first?.text.hasPrefix("second"), true)
+    }
+    #endif
 
     func testTheViewShowsTextSelectionAndCaret() throws {
         XCTAssertNil(drawn)

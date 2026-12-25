@@ -222,6 +222,22 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
 }
 
 extension LoomCoreTextBackend.Label {
+    public func fitting(width: CGFloat) -> (label: Self, truncated: Bool) {
+        guard length > 0, width > 0 else { return (self, length > 0) }
+        guard line.metrics.width > width else { return (self, false) }
+        let tail = NSAttributedString(string: "\u{2026}", attributes: storage.attributes(at: length - 1, effectiveRange: nil))
+        let remaining = width - LoomTypesetter.line(tail).metrics.width
+        guard remaining > 0 else { return (Self(storage: tail), true) }
+        let last = min(breaker.clusterEnd(at: 0, width: remaining), length - 1)
+        let count = NSMaxRange((string as NSString).rangeOfComposedCharacterSequence(at: last))
+        let result = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: 0, length: count)))
+        guard LoomTypesetter.line(result).metrics.width <= remaining else { return (Self(storage: tail), true) }
+        result.append(tail)
+        return (Self(storage: result), true)
+    }
+}
+
+extension LoomCoreTextBackend.Label {
     #if canImport(CoreText)
     var paragraphText: Self { self }
     #else

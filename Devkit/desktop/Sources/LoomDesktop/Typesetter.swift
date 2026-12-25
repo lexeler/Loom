@@ -260,7 +260,7 @@ final class TextBlock {
     func byte(_ line: Int, _ x: Double) -> Int { Int(loom_text_byte(id, UInt32(line), Float(x))) }
     func glyph(_ line: Int, _ byte: Int) -> GlyphEdges {
         let glyph = loom_text_glyph(id, UInt32(line), UInt32(byte))
-        return GlyphEdges(left: Double(glyph.left), right: Double(glyph.right), start: Int(glyph.start), backwards: glyph.backwards, glyphs: Int(glyph.glyphs))
+        return GlyphEdges(left: Double(glyph.left), right: Double(glyph.right), start: Int(glyph.start), backwards: glyph.backwards, glyphs: Int(glyph.glyphs), emoji: glyph.emoji)
     }
     func start(_ line: Int) -> Int { bounds.indices.contains(line) ? bounds[line].lowerBound : 0 }
     func end(_ line: Int) -> Int { bounds.indices.contains(line) ? bounds[line].upperBound : 0 }

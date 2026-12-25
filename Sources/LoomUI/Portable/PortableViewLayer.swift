@@ -11,9 +11,9 @@ public final class LoomViewLayer: SimpleLayer {
         self.view = view
         super.init()
         view.pose = { [weak self] in
-            guard let self, self.keyframes != nil || !self.placedTransform.isIdentity else { return nil }
+            guard let self, self.keyframes != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
             let own = self.frame, moved = self.transformedFrame(around: .zero), played = self.keyframes?.pose
-            return (played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), CGSize(width: 1, height: 1))
+            return (self.isConcealed ? 0 : played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), CGSize(width: 1, height: 1))
         }
         view.windowChanged = { [weak self] in self?.syncHost() }
         syncHost()
@@ -24,6 +24,7 @@ public final class LoomViewLayer: SimpleLayer {
     public override var opacity: Float { get { Float(view.alphaValue) } set { view.alphaValue = CGFloat(newValue) } }
     public override var masksToBounds: Bool { get { view.masksToBounds } set { view.masksToBounds = newValue } }
     public override var cornerRadius: CGFloat { get { view.cornerRadius } set { view.cornerRadius = newValue } }
+    public override var maskedCorners: CACornerMask { get { view.maskedCorners } set { view.maskedCorners = newValue } }
     public override var isHidden: Bool { get { view.isHidden } set { view.isHidden = newValue } }
     public override var backgroundColor: LoomColor? { get { view.backgroundColor } set { view.backgroundColor = newValue ?? .clear } }
     public override var bounds: CGRect { get { view.bounds } set { view.setFrameSize(newValue.size) } }
@@ -61,6 +62,11 @@ public extension LoomHostView {
         let layer = LoomViewLayer(self)
         backing = layer
         return layer
+    }
+
+    var wantsLayer: Bool {
+        get { self is LoomView || backing is LoomViewLayer || (self as? LoomLayerView)?.hosted != nil }
+        set { if newValue { _ = layer } }
     }
 
     var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { ($0.backing as? LoomViewLayer)?.zPosition ?? 0 } }

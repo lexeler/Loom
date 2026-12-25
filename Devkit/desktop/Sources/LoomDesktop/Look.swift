@@ -121,7 +121,7 @@ final class Look {
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
-        repeats = path == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+        repeats = path == nil && s.gradient.fields?["space"] == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
             && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
     }
 

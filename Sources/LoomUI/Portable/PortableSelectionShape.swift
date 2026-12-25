@@ -11,7 +11,7 @@ public struct LoomShapePath: Equatable {
         case close
     }
 
-    public fileprivate(set) var elements: [Element] = []
+    public internal(set) var elements: [Element] = []
 
     public var isEmpty: Bool { elements.isEmpty }
 

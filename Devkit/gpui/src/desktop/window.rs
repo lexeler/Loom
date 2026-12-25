@@ -838,6 +838,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let bounds = cx.observe_window_bounds(window, |_, window, _| {
         panes::enter(window);
         place::report(window);
+        #[cfg(target_os = "windows")]
+        super::web::moved();
     });
     report_presence(window);
     Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
@@ -901,7 +903,8 @@ pub(super) fn ask_full_screen(wanted: Option<bool>) {
 
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), cx);
+        let near = if cfg!(target_os = "windows") { panes::front_display(cx) } else { None };
+        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {
             let made = made.await;
@@ -915,10 +918,11 @@ pub(super) fn open_asked(cx: &mut App) {
     }
 }
 
-fn options(id: u32, title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
-    let (bounds, least) = place::opening(id, extent, cx);
+fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
+    let (bounds, least, display_id) = place::opening(id, extent, near, cx);
     WindowOptions {
         window_bounds: Some(bounds),
+        display_id,
         window_min_size: least,
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         #[cfg(feature = "capture")]
@@ -965,7 +969,7 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
-            let first = options(0, title, extent, cx);
+            let first = options(0, title, extent, None, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
@@ -2372,6 +2376,40 @@ mod tests {
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
         visual.update(settle);
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_reopens_on_the_screen_where_it_was_left() {
+        thread_local! { static SEEN: RefCell<Vec<(gpui::DisplayId, Bounds<Pixels>, Option<gpui::DisplayId>, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
+        gpui_platform::application().run(|cx| {
+            let screens = cx.displays();
+            let overlap = screens.iter().enumerate().any(|(at, screen)| screens[..at].iter().any(|other| other.bounds().intersects(&screen.bounds())));
+            cx.spawn(async move |cx| {
+                for screen in screens.into_iter().filter(|_| !overlap) {
+                    let left = Bounds::centered_at(screen.visible_bounds().center(), size(px(500.), px(400.)));
+                    let place = place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. };
+                    let window = cx.update(|cx| {
+                        place::loom_host_place_window(90, place);
+                        let options = options(90, String::new(), size(px(300.), px(200.)), None, cx);
+                        cx.open_window(WindowOptions { show: false, focus: false, ..options }, |_, cx| cx.new(|_| gpui::Empty))
+                    });
+                    if let Ok(window) = window.await {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let shown = window.display(cx).map(|shown| shown.id());
+                            SEEN.with_borrow_mut(|seen| seen.push((screen.id(), left, shown, window.bounds())));
+                        });
+                    }
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        for (screen, left, shown, bounds) in SEEN.take() {
+            let shift = [bounds.origin.x - left.origin.x, bounds.origin.y - left.origin.y, bounds.size.width - left.size.width, bounds.size.height - left.size.height];
+            assert_eq!(shown, Some(screen), "{bounds:?} instead of {left:?}");
+            assert!(shift.into_iter().all(|shift| shift.abs() <= px(1.)), "{bounds:?} instead of {left:?}");
+        }
     }
 
     #[test]

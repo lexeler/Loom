@@ -121,6 +121,7 @@ struct Access {
     let strings: [String: String]
     var readsSensitive = false
     var hidesText = false
+    var leavesOut: (Element) -> Bool = { _ in false }
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
     private let parsed = Parsed()
@@ -135,6 +136,18 @@ struct Access {
         visit(root, in: area ?? bounds(root), &found)
         prefix(&found)
         return found
+    }
+
+    static func joinHosts(_ nodes: inout [Node]) {
+        func belongs(_ node: Node, to screen: Screen) -> Bool { node.screen.map { sequence(first: $0, next: \.parent).contains { $0 === screen } } == true }
+        var screens: [Screen] = []
+        for case let screen? in nodes.lazy.map(\.screen) where screens.last !== screen { screens.append(screen) }
+        for child in screens.reversed() {
+            guard let host = child.accessHost().screen, host !== child, nodes.contains(where: { belongs($0, to: host) }) else { continue }
+            let own = nodes.filter { belongs($0, to: child) }
+            nodes.removeAll { belongs($0, to: child) }
+            nodes.insert(contentsOf: own, at: (nodes.lastIndex { belongs($0, to: host) } ?? nodes.count - 1) + 1)
+        }
     }
 
     private static func clips(_ e: Element) -> Bool { e.kind.isScroll || e.style.clip }
@@ -156,7 +169,7 @@ struct Access {
 
     private func visit(_ e: Element, in area: CGRect, _ found: inout [Node]) {
         let s = e.style
-        if s.hidden || s.accessibilityRole == "none" || isWithheld(e) { return }
+        if s.hidden || s.accessibilityRole == "none" || isWithheld(e) || leavesOut(e) { return }
         let start = found.count
         defer {
             if s.busy {

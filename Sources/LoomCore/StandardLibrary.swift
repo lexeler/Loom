@@ -323,7 +323,7 @@ extension VM {
             return string(first.text.capitalized)
         case .percentEncode:
             guard let allowed = percentAllowed(second), let encoded = first.text.addingPercentEncoding(withAllowedCharacters: allowed) else { return .null }
-            return string(encoded)
+            return string(second == .string("unreserved") ? encoded : encoded.replacingOccurrences(of: "%3B", with: ";"))
         case .placeDisc:
             return LoomDiscPlacement.call(first)
         case .symbolAvailable:

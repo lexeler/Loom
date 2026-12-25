@@ -197,11 +197,11 @@ final class ScreenTimersTests: XCTestCase {
     }
 
     func testAMissedIntervalRingsOnceAndKeepsItsBeat() throws {
-        let page = try show(keeps: true, every: 0.1)
-        Thread.sleep(forTimeInterval: 0.45)
+        let page = try show(keeps: true, every: 0.4)
+        Thread.sleep(forTimeInterval: 1)
         spin(0.02)
         XCTAssertEqual(ticks(page), 1)
-        spin(0.3)
+        spin(1)
         XCTAssertGreaterThanOrEqual(ticks(page), 3)
         XCTAssertLessThanOrEqual(ticks(page), 5)
     }
@@ -265,6 +265,10 @@ final class ScreenTimersTests: XCTestCase {
         for trust in [LoomTrust.untrusted, .user, .app] {
             let screen = try Screen(document: document, title: "", size: CGSize(width: 100, height: 100), state: [:], trust: trust)
             XCTAssertEqual(screen.keepsTimers, trust == .app)
+            for later in [LoomTrust.app, .user] {
+                screen.runtime.trust = later
+                XCTAssertEqual(screen.keepsTimers, later == .app)
+            }
         }
         XCTAssertFalse(try timed(keeps: false).keepsTimers)
     }

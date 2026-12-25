@@ -18,10 +18,24 @@ protocol TextEditorHistory: AnyObject {
 }
 
 final class TextEditorUndoStack: TextEditorHistory {
-    private struct Action {
-        weak var editor: LoomTextEditor?
-        let run: (LoomTextEditor) -> Void
+    private enum Action {
+        case edit(Held, (LoomTextEditor) -> Void)
+        case hosted(() -> Void)
+
+        func isEdit(of editor: LoomTextEditor) -> Bool {
+            guard case let .edit(held, _) = self else { return false }
+            return held.editor === editor
+        }
+
+        func run() {
+            switch self {
+            case let .edit(held, action): held.editor.map(action)
+            case let .hosted(action): action()
+            }
+        }
     }
+
+    private struct Held { weak var editor: LoomTextEditor? }
 
     private enum Phase {
         case editing
@@ -41,6 +55,7 @@ final class TextEditorUndoStack: TextEditorHistory {
     private var undone: [[Action]] = []
     private var redone: [[Action]] = []
 
+    var isApplying: Bool { phase != .editing }
     var canUndo: Bool { allowsChanges?() != false && (hasPendingGroup?() == true || !undone.isEmpty) }
     var canRedo: Bool { allowsChanges?() != false && !redone.isEmpty }
 
@@ -53,7 +68,13 @@ final class TextEditorUndoStack: TextEditorHistory {
     }
 
     func register(for editor: LoomTextEditor, _ action: @escaping (LoomTextEditor) -> Void) {
-        open.append(Action(editor: editor, run: action))
+        add(.edit(Held(editor: editor), action))
+    }
+
+    func register(_ action: @escaping () -> Void) { add(.hosted(action)) }
+
+    private func add(_ action: Action) {
+        open.append(action)
         if phase == .editing { redone.removeAll() }
         if groupingLevel == 0 { closeStep() }
     }
@@ -65,7 +86,7 @@ final class TextEditorUndoStack: TextEditorHistory {
     }
 
     func removeActions(of editor: LoomTextEditor) {
-        func others(_ step: [Action]) -> [Action] { step.filter { $0.editor !== editor } }
+        func others(_ step: [Action]) -> [Action] { step.filter { !$0.isEdit(of: editor) } }
         open = others(open)
         undone = undone.map(others).filter { !$0.isEmpty }
         redone = redone.map(others).filter { !$0.isEmpty }
@@ -79,9 +100,7 @@ final class TextEditorUndoStack: TextEditorHistory {
         closesPendingGroup?()
         phase = next
         beginUndoGrouping()
-        for action in (step() ?? []).reversed() {
-            if let editor = action.editor { action.run(editor) }
-        }
+        for action in (step() ?? []).reversed() { action.run() }
         endUndoGrouping()
         phase = .editing
         didApply?()

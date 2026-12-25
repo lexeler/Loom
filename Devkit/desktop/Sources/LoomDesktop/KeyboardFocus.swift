@@ -61,11 +61,7 @@ extension Screen {
             activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
         case let .adjust(direction):
             guard !e.style.disabled else { return true }
-            let style = e.style
-            let isStepSlider = e.kind == .stepSlider
-            let current = isStepSlider ? Double(shownStep(e)) : currentValue(style)
-            let increment = isStepSlider ? 1 : style.step.flatMap { $0 > 0 ? $0 : nil } ?? (style.maxValue - style.minValue) / 20
-            step(e, to: current + Double(direction) * increment)
+            step(e, by: direction)
         }
         return true
     }

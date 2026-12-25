@@ -5,13 +5,23 @@ import LoomNavigation
 
 public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     public static var copiesText: (String) -> Bool = { _ in false }
+    public static var pastesText: () -> String? = { nil }
 
     public private(set) weak var view: LoomView?
     public var caretColor: LoomColor? { didSet { refresh() } }
     public var selectionColor: LoomColor? { didSet { refresh() } }
     public var keyHandler: ((LoomInputEvent) -> Bool)?
+    public var pressHandler: ((_ event: LoomInputEvent, _ native: () -> Void) -> Void)?
+    public var commandHandler: ((_ name: String, _ native: () -> Void) -> Bool)?
+    public var pasteHandler: ((_ native: () -> Void) -> Void)?
+    public var onProcessEditing: ((NSRange) -> Void)?
 
     let typeset: TextEditorTypesetterLayout
+    public private(set) lazy var editedText: LoomEditorText = {
+        let text = LoomEditorText(typeset)
+        text.refresh = { [weak self] in self?.refreshAll() }
+        return text
+    }()
     private let texts = LoomHostText(limit: 1, keepsTextForRegistration: true)
     private let page: LoomView
     private var below: [LoomHostView] = []
@@ -27,7 +37,9 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         (page.isEventLess, page.acceptsFocus, page.allowsHitTest) = (true, false, { _ in false })
         page.backgroundToken = "clear"
         super.init(typeset, history: TextEditorUndoStack(), attributes: attributes, substitutions: .init(quote: false, dash: false, correction: false, replacement: false))
-        typeset.onEdit = { [weak self] in self?.processEdit(range: $0, delta: $1, characters: $2, attributes: $3) }
+        typeset.onEdit = { [weak self] range, delta, characters, attributes in
+            self?.processEdit(range: range, delta: delta, characters: characters, attributes: attributes) { self?.onProcessEditing?(range) }
+        }
     }
 
     deinit { ([page] + below + above + carets).forEach { $0.removeFromSuperview() } }
@@ -67,9 +79,35 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     public func handleKey(_ event: LoomInputEvent) -> Bool { keyHandler?(event) ?? false }
 
-    public func performCommand(_ name: String) -> Bool { performAction(name, sender: nil) }
+    public func performCommand(_ name: String) -> Bool {
+        var done = true
+        if commandHandler?(name, { done = performAction(name, sender: nil) }) == true { return done }
+        return performAction(name, sender: nil)
+    }
+
+    private func refreshAll() {
+        (needsFullRedraw, paintIsCurrent) = (true, false)
+        refresh()
+    }
+
+    public var isApplyingHistory: Bool { (history as? TextEditorUndoStack)?.isApplying == true }
+
+    public func registerUndo(_ action: @escaping () -> Void) {
+        if !isApplyingHistory { closeUndoGroup() }
+        (history as? TextEditorUndoStack)?.register(action)
+    }
+
+    public func clearHistory() {
+        closeUndoGroup()
+        history.removeAllActions()
+    }
 
     public func paste(_ text: String) {
+        guard let pasteHandler else { return insertPasted(text) }
+        pasteHandler { insertPasted(text) }
+    }
+
+    private func insertPasted(_ text: String) {
         guard isEditable else { return }
         unmark()
         _ = edit(.other, replacing: selection, with: NSAttributedString(string: text, attributes: typingAttributes), checks: true)
@@ -85,7 +123,12 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     private func routePointer(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         guard isPressed || event.eventKind == .primaryDown else { return false }
         isPressed = event.eventKind != .primaryUp
-        guard dragsText else { return press(event, at: point) }
+        guard dragsText else {
+            guard let pressHandler, event.eventKind == .primaryDown else { return press(event, at: point) }
+            var taken = true
+            pressHandler(event) { taken = press(event, at: point) }
+            return taken
+        }
         let drag = LoomTextDrop.offer(withinApplication: true, isEditable: isEditable)
         let action = dropAction(at: point, offer: LoomTextDropOffer(copy: drag.copy, move: drag.move, generic: false), fromSelf: true)
         guard event.eventKind != .primaryDragged else { return true }
@@ -101,6 +144,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     override func isVisible(_ point: CGPoint) -> Bool { view?.visibleRect.contains(point) == true }
     override func takeFocus() { _ = view.map { $0.window?.makeFirstResponder($0) } }
     override func startDrag(_ text: NSAttributedString, frame: CGRect, event: LoomInputEvent) { dragsText = isEditable }
+    override func pastedText(rich _: Bool) -> NSAttributedString? { Self.pastesText().map { NSAttributedString(string: $0, attributes: typingAttributes) } }
     override func writeCopy(_ text: NSAttributedString) -> Bool { view?.copyAttributedText?(text) == true || Self.copiesText(text.string) }
 
     override func display(_ base: [TextEditorPaint]?, caret: [TextEditorPaint], invalidating area: CGRect?) {

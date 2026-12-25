@@ -32,6 +32,8 @@ extension LoomView {
 
     func isInteractive(_ e: Element) -> Bool { e.isInteractive(nativeKinds: context.nativeControls) }
 
+    func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { surface.hit(p, match) }
+
     func drawnFrameInRoot(_ e: Element) -> CGRect { LoomViewInspection(self).drawnFrameInRoot(e) }
 
     func automationTypeSecret(_ input: String, into element: Element) -> Bool { false }

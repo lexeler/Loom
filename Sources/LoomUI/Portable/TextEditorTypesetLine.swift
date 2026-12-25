@@ -75,7 +75,7 @@ final class TextEditorTypesetLine {
     let pieces: [Piece]
     let frame: Frame
     private let text: NSString
-    private let offset: Int
+    let offset: Int
     private let shaped: LoomShapedLine?
     private let edges: Edges
     private let end: CGFloat

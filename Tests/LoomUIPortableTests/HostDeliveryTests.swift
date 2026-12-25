@@ -143,6 +143,14 @@ final class HostDeliveryTests: XCTestCase {
         XCTAssertEqual(window.isFullScreen, false)
     }
 
+    func testAWindowOfTheAppAnswersForItsScreen() {
+        final class AppWindow: LoomViewWindow {
+            override var visibleScreenFrame: CGRect? { super.visibleScreenFrame ?? CGRect(x: 0, y: 0, width: 640, height: 480) }
+        }
+        let window: LoomViewWindow = AppWindow(size: CGSize(width: 50, height: 50))
+        XCTAssertEqual(window.visibleScreenFrame, CGRect(x: 0, y: 0, width: 640, height: 480))
+    }
+
     func testAWindowComesForwardWithoutTheKeys() {
         let shown = LoomPresentedWindow(size: CGSize(width: 50, height: 50))
         (shown.isVisible, shown.isKeyWindow, shown._canBecomeKey) = (false, false, false)
@@ -156,14 +164,14 @@ final class HostDeliveryTests: XCTestCase {
     func testALayerMovesWhileItSlidesButNotWhileItFades() {
         let now = LoomHostMotion.now
         defer { LoomHostMotion.now = now }
-        var time = 100.0
+        var time = max(LoomHostClock.now, LoomHostMotion.latest)
         LoomHostMotion.now = { time }
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         layer.animateAlpha(from: 0, to: 1, duration: 0.2)
         XCTAssertFalse(layer.isMoving)
         layer.animatePosition(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 50, y: 0), duration: 0.2)
         XCTAssertTrue(layer.isMoving)
-        time = 101
+        time += 1
         LoomHostMotion.advance(to: time)
         XCTAssertFalse(layer.isMoving)
     }

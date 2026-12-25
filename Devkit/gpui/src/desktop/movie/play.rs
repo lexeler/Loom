@@ -5,16 +5,17 @@ use std::{
     sync::{
         Arc, LazyLock, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
+    time::Duration,
 };
 use windows::{
     Foundation::{TimeSpan, TypedEventHandler},
     Graphics::{DirectX::DirectXPixelFormat, Imaging::SoftwareBitmap},
     Media::{
         Core::MediaSource,
-        Playback::{MediaPlaybackSession, MediaPlayer},
+        Playback::{MediaPlaybackSession, MediaPlaybackState, MediaPlayer},
         VideoFrame,
     },
     Storage::{StorageFile, Streams::{Buffer, DataReader}},
@@ -26,6 +27,8 @@ const ENDED: u32 = 1;
 const FAILED: u32 = 2;
 const SOUGHT: u32 = 3;
 const LARGEST_SIDE: f64 = 1280.;
+const FRAME_AFTER_SEEK: Duration = Duration::from_millis(300);
+const STEPS: u32 = 3;
 
 enum Step {
     Opened,
@@ -152,7 +155,19 @@ fn open(path: &str, steps: &Sender<Step>, waits: &Arc<AtomicBool>) -> Result<Med
 fn follow(id: u32, player: &MediaPlayer, steps: &Receiver<Step>, waits: &AtomicBool, picture: Picture, event: Event) -> Result<()> {
     let session = player.PlaybackSession()?;
     let mut screen = None;
-    while let Ok(step) = steps.recv() {
+    let mut frameless: Option<u32> = None;
+    loop {
+        let step = match if frameless.is_some() { steps.recv_timeout(FRAME_AFTER_SEEK) } else { steps.recv().map_err(RecvTimeoutError::from) } {
+            Ok(step) => step,
+            Err(RecvTimeoutError::Timeout) => {
+                frameless = frameless.filter(|taken| *taken < STEPS).map(|taken| taken + 1);
+                if frameless.is_some() && session.PlaybackState()? == MediaPlaybackState::Paused {
+                    player.StepForwardOneFrame()?;
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         match step {
             Step::Opened => {
                 screen = Screen::new(&session)?;
@@ -163,6 +178,7 @@ fn follow(id: u32, player: &MediaPlayer, steps: &Receiver<Step>, waits: &AtomicB
             }
             Step::Frame => {
                 waits.store(false, Ordering::Release);
+                frameless = None;
                 if let Some(screen) = &mut screen && screen.read(player).is_ok() && films().get_mut(&id).map(|film| film.planes.clone_from(&screen.planes)).is_some() {
                     picture(id, screen.size[0] as u32, screen.size[1] as u32);
                 }
@@ -170,7 +186,10 @@ fn follow(id: u32, player: &MediaPlayer, steps: &Receiver<Step>, waits: &AtomicB
             Step::Sought => event(id, SOUGHT, session.Position()?.Duration),
             Step::Play => player.Play()?,
             Step::Pause => player.Pause()?,
-            Step::Seek(time) => session.SetPosition(TimeSpan { Duration: time })?,
+            Step::Seek(time) => {
+                frameless = Some(0);
+                session.SetPosition(TimeSpan { Duration: time })?;
+            }
             Step::Volume(volume) => {
                 player.SetIsMuted(volume <= 0.)?;
                 player.SetVolume(f64::from(volume))?;

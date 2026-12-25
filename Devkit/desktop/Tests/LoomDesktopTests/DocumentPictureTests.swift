@@ -16,6 +16,32 @@ final class DocumentPictureTests: XCTestCase {
 
     private func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
 
+    func testPicturesMeasureTheirOwnTextOnAnyThread() throws {
+        let lock = NSLock()
+        var all: [[CGSize]] = []
+        DispatchQueue.concurrentPerform(iterations: 24) { _ in
+            let ink = try? ink("""
+            import text
+            ZStack {
+                let font = ["size": 20, "weight": "bold", "design": "rounded"]
+                let size = text.measure("AC", font, nil, 1)
+                let edges = text.ink("AC", font)
+                Rect().frame(width: size[0] ?? 0, height: size[1] ?? 0).id("box")
+                Rect().frame(width: edges[2] ?? 0, height: edges[3] ?? 0).id("ink")
+            }
+            """, CGSize(width: 100, height: 100))
+            let measured = ["box", "ink"].map { ink?.geometry(of: $0)?.frame.size ?? .zero }
+            lock.lock()
+            all.append(measured)
+            lock.unlock()
+        }
+        let first = try XCTUnwrap(all.first)
+        XCTAssertGreaterThan(first[0].width, 20)
+        XCTAssertGreaterThan(first[1].width, 15)
+        XCTAssertLessThan(first[1].height, first[0].height)
+        XCTAssertEqual(all, Array(repeating: first, count: 24))
+    }
+
     func testADocumentBecomesAPicture() throws {
         let stamp = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
         let source = "ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 20, height: 20); Path(\"M0 0h1v1h-1zM20 0h20v10h-20zM39 19h1v1h-1z\").fill(\"#00ff00\").frame(width: 40, height: 20); Image(\"stamp\").frame(width: 10, height: 10).offset(x: 30, y: 10) }.frame(width: 40, height: 20)"

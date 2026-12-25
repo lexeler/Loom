@@ -10,7 +10,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var onEdit: ((_ range: NSRange, _ delta: Int, _ characters: Bool, _ attributes: Bool) -> Void)?
     private(set) var underlines = TextEditorMarks<TextEditorUnderline>()
-    private let storage = NSMutableAttributedString(string: "")
+    let storage: NSMutableAttributedString
+    private var changesItself = false
     private var spelling = TextEditorMarks<LoomTextCheckingSession.Mark>()
     private var settings: TextEditorTypesetSettings
     private let heights = TextEditorFontHeights()
@@ -21,6 +22,55 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     init(width: CGFloat = 0, padding: CGFloat = 0) {
         settings = TextEditorTypesetSettings(width: width, padding: padding)
+        #if LOOM_PORTABLE && !canImport(ObjectiveC)
+        let storage = TextEditorStorage()
+        self.storage = storage
+        storage.onChange = { [weak self] in self?.follow($0, length: $1, characters: $2) }
+        #else
+        storage = NSMutableAttributedString(string: "")
+        #endif
+    }
+
+    var padding: CGFloat {
+        get { settings.padding }
+        set {
+            guard newValue != settings.padding else { return }
+            settings.padding = newValue
+            invalidate()
+        }
+    }
+
+    func setInk(_ color: LoomColor?, in range: NSRange) {
+        guard range.length > 0 else { return }
+        if let color { settings.inks.set(color, in: range) } else { settings.inks.clear(range) }
+        reset(range)
+    }
+
+    private func reset(_ range: NSRange) {
+        guard !entries.isEmpty else { return }
+        let region = paragraphs(from: range.location, through: max(range.location, NSMaxRange(range) - 1))
+        for index in region { entries[index] = Entry(length: entries[index].length) }
+        moved(from: region.lowerBound)
+    }
+
+    private func follow(_ range: NSRange, length: Int, characters: Bool) {
+        guard !changesItself else { return }
+        guard characters else {
+            reset(range)
+            onEdit?(range, 0, false, true)
+            return
+        }
+        let last = starts[starts.count - 1], region = paragraphs(from: max(0, range.location - 1), through: min(last, NSMaxRange(range)))
+        edited(range, length: length, in: region)
+    }
+
+    private func edited(_ range: NSRange, length: Int, in region: Range<Int>) {
+        let delta = length - range.length
+        split(region, edit: range, delta: delta)
+        spelling.edit(range, length: length)
+        underlines.edit(range, length: length)
+        settings.inks.edit(range, length: length)
+        onEdit?(NSRange(location: range.location, length: length), delta, true, true)
     }
 
     var text: NSAttributedString { storage }
@@ -50,12 +100,10 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     func replace(_ range: NSRange, with text: NSAttributedString) {
         let last = storage.length
         let region = paragraphs(from: max(0, range.location - 1), through: min(last, NSMaxRange(range)))
+        changesItself = true
         storage.replaceExactly(in: range, with: text.storable)
-        let delta = text.length - range.length
-        split(region, edit: range, delta: delta)
-        spelling.edit(range, length: text.length)
-        underlines.edit(range, length: text.length)
-        onEdit?(NSRange(location: range.location, length: text.length), delta, true, true)
+        changesItself = false
+        edited(range, length: text.length, in: region)
     }
 
     func setText(_ text: NSAttributedString) {
@@ -261,7 +309,9 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
                 changes.append((range, TextEditorParagraphStyle.aligned(value, toRight: right)))
             }
             guard let first = changes.first, let last = changes.last else { continue }
+            changesItself = true
             for change in changes { storage.addAttribute(.paragraphStyle, value: change.value, range: change.range) }
+            changesItself = false
             entries[index] = Entry(length: entries[index].length)
             moved(from: index)
             onEdit?(NSUnionRange(first.range, last.range), 0, false, true)

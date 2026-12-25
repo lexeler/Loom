@@ -196,6 +196,19 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(events, ["changed 1", "changed 2", "changed 1"])
     }
 
+    func testSliderCanReachAndLeaveAMaximumBetweenSteps() throws {
+        let screen = try open("""
+        state volume = 90
+        Slider(value: $volume, min: 0, max: 100, step: 30).accessibilityLabel("Volume")
+            .onChange { emit("changed", volume) }
+        """)
+        try perform(screen, "Volume", .increment)
+        try perform(screen, "Volume", .increment)
+        try perform(screen, "Volume", .decrement)
+        try perform(screen, "Volume", .edit, value: 100)
+        XCTAssertEqual(events, ["changed 100", "changed 70", "changed 100"])
+    }
+
     func testASliderWithoutAStepMovesByATwentiethOfItsRange() throws {
         let screen = try open("""
         state volume = 40

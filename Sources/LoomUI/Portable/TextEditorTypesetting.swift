@@ -37,7 +37,7 @@ struct TextEditorTypesetting {
 
     private func window(from start: Int, top: CGFloat, stop: Int?, reach: Int) -> TextEditorTypesetWindow? {
         let isWhole = start + reach == contents, end = stop.flatMap { $0 < reach ? $0 : nil } ?? (isWhole ? reach : TextEditorTypesetWindow.length)
-        let source = Source(storage, NSRange(location: range.location + start, length: reach), isFirst: start == 0, isRightToLeft: isRightToLeft, style: style)
+        let source = Source(storage, NSRange(location: range.location + start, length: reach), isFirst: start == 0, isRightToLeft: isRightToLeft, style: style, inks: settings.inks)
         var lines: [TextEditorTypesetLine] = []
         var location = 0, y: CGFloat = 0
         func add(_ visible: NSRange, _ length: Int, isLast: Bool) {
@@ -89,7 +89,7 @@ private struct Source {
     private let breaker: LoomTypesetter.Breaker?
     private let hasTabs: Bool
 
-    init(_ storage: NSMutableAttributedString, _ range: NSRange, isFirst: Bool, isRightToLeft: Bool, style: TextEditorParagraphStyle) {
+    init(_ storage: NSMutableAttributedString, _ range: NSRange, isFirst: Bool, isRightToLeft: Bool, style: TextEditorParagraphStyle, inks: TextEditorMarks<LoomColor>) {
         let context = isFirst || range.length == 0 ? "" : isRightToLeft ? "\u{05D0}" : "a", offset = context.utf16.count
         let content = NSMutableAttributedString(string: context + storage.mutableString.substring(with: range))
         var found: [(location: Int, item: TextEditorInlineItem)] = []
@@ -114,6 +114,10 @@ private struct Source {
                 for unit in local.location..<NSMaxRange(local) { found.append((unit, item)) }
             }
             content.setAttributes(kept, range: local.moved(offset))
+        }
+        for ink in inks.runs {
+            let part = NSIntersectionRange(ink.range, range)
+            if part.length > 0 { content.addAttribute(LoomCoreTextBackend.colorKey, value: ink.value, range: part.moved(offset - range.location)) }
         }
         items = found
         breaker = LoomTypesetter.breaker(content, offset: Double(style.indent))
@@ -175,6 +179,7 @@ extension NSRange {
 
 extension LoomShapedLine {
     #if canImport(CoreText)
+    func moved(by _: Int) -> LoomShapedLine { self }
     var fonts: [LoomFont] { glyphRuns.compactMap { $0.attributes[LoomTypesetter.spacerKey.rawValue] == nil ? $0.font : nil } }
     #else
     var fonts: [LoomFont] {

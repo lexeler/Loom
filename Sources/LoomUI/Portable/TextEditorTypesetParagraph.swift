@@ -13,6 +13,7 @@ struct TextEditorTypesetSettings {
     var width: CGFloat
     var padding: CGFloat
     var rules: TextEditorLineRules?
+    var inks = TextEditorMarks<LoomColor>()
 
     func rect(height: CGFloat, character: Int) -> CGRect {
         let full = CGRect(x: 0, y: 0, width: width > 0 ? width : Self.unlimited, height: height)

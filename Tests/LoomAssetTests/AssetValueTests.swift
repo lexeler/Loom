@@ -197,4 +197,40 @@ final class AssetValueTests: XCTestCase {
         }
         return bytes.dropFirst(3)
     }
+
+    func testParserAcceptsTrailingCommasFirstDuplicateKeyAndLeadingByteOrderMark() throws {
+        let accepted: [(String, LoomAssetValue)] = [
+            ("[1,]", .list([.int(1)])),
+            ("[1, ]", .list([.int(1)])),
+            ("[1 ,]", .list([.int(1)])),
+            ("[1,\n]\n", .list([.int(1)])),
+            ("[1,2,]", .list([.int(1), .int(2)])),
+            ("[[1,],{\"a\":[2,]}]", .list([.list([.int(1)]), .record(["a": .list([.int(2)])])])),
+            (#"{"a":1,}"#, .record(["a": .int(1)])),
+            (#"{"a":1, }"#, .record(["a": .int(1)])),
+            (#"{"a":1 , }"#, .record(["a": .int(1)])),
+            (#"{"a":{"b":[1,],},}"#, .record(["a": .record(["b": .list([.int(1)])])]))
+        ]
+        for (text, value) in accepted {
+            XCTAssertEqual(try LoomAssetJSONParser.parse(Data(text.utf8), limits: .json, requiresRecord: false), value, text)
+        }
+        for text in ["[,]", "[ , ]", "[1,,]", "[1,,2]", "{,}", "{ , }", #"{"a":1,,}"#, #"{"a":1,,"b":2}"#] {
+            XCTAssertThrowsError(try LoomAssetJSONParser.parse(Data(text.utf8), limits: .json, requiresRecord: false), text)
+        }
+        XCTAssertEqual(try LoomAssetJSONParser.parse(Data(#"{"a":1,}"#.utf8), limits: .widgetState, requiresRecord: true), .record(["a": .int(1)]))
+
+        XCTAssertEqual(try LoomAssetJSONParser.parse(Data(#"{"a":1,"a":2}"#.utf8), limits: .json, requiresRecord: false), .record(["a": .int(1)]))
+        XCTAssertEqual(try LoomAssetJSONParser.parse(Data(#"{"a":1,"b":0,"\u0061":2,"a":3}"#.utf8), limits: .json, requiresRecord: false),
+                       .record(["a": .int(1), "b": .int(0)]))
+        XCTAssertEqual(try LoomAssetJSONParser.parse(Data(#"[{"k":"first","k":"second"}]"#.utf8), limits: .json, requiresRecord: false),
+                       .list([.record(["k": .string("first")])]))
+        XCTAssertThrowsError(try LoomAssetJSONParser.parse(Data(#"{"a":1,"a":2}"#.utf8), limits: .json, requiresRecord: false, uniqueKeys: true))
+
+        let mark = Data([0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(try LoomAssetJSONParser.parse(mark + Data("[1]".utf8), limits: .json, requiresRecord: false), .list([.int(1)]))
+        XCTAssertEqual(try LoomAssetJSONParser.parse(mark + Data(#" {"a":1} "#.utf8), limits: .widgetState, requiresRecord: true), .record(["a": .int(1)]))
+        XCTAssertThrowsError(try LoomAssetJSONParser.parse(mark + mark + Data("[1]".utf8), limits: .json, requiresRecord: false))
+        XCTAssertThrowsError(try LoomAssetJSONParser.parse(Data(" ".utf8) + mark + Data("[1]".utf8), limits: .json, requiresRecord: false))
+        XCTAssertThrowsError(try LoomAssetJSONParser.parse(mark, limits: .json, requiresRecord: false))
+    }
 }

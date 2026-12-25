@@ -11,7 +11,7 @@ extension TextEditorTypesetterLayout {
             let baseline = line.frame.rect.minY + top + line.frame.baseline
             height = max(height, line.frame.used.height)
             for piece in line.pieces {
-                lines.append(piece.line)
+                lines.append(piece.line.moved(by: start - line.offset))
                 origins.append(CGPoint(x: piece.x, y: baseline))
             }
             let visible = NSRange(location: start + line.visible.location, length: line.visible.length)

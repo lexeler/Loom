@@ -157,6 +157,7 @@ public enum LoomDesktopProgram {
                 SoundFiles.advice = ", --sounds can name its file"
                 options.sounds?.prepare()
                 HostAudio.install()
+                Desktop.followMainQueue()
             }
             if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
                 Desktop.installSpeller(inBackground: options.shot == nil)

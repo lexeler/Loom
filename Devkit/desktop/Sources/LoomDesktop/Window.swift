@@ -119,14 +119,18 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     guard let screen = Desktop.screen else { return }
     let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
     defer { if kind == 0 || button == 0 { Desktop.stage?.yieldTyping(to: screen, selected: selected) } }
-    switch kind {
-    case 0: screen.move(p, held: button == 1, modifiers: modifiers)
-    case 1:
-        screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
-        PointerLock.current?.start(at: p)
-    case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
-    default: screen.exit()
+    func handle() {
+        switch kind {
+        case 0: screen.move(p, held: button == 1, modifiers: modifiers)
+        case 1:
+            screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+            PointerLock.current?.start(at: p)
+        case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+        default: screen.exit()
+        }
     }
+    guard let stage = Desktop.stage else { return handle() }
+    stage.handling(kind, p, button: button, clicks: clicks, modifiers: modifiers, handle)
 }
 
 func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {

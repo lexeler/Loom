@@ -75,6 +75,20 @@ final class SplitHostTests: XCTestCase {
         XCTAssertEqual(frame(columns.chat).width, 500)
     }
 
+    func testTheListLiesAboveTheChatAlsoWhenItComesBack() throws {
+        let columns = Columns(width: 1000), split = columns.split
+        func listIsAbove() throws -> Bool {
+            split.view.updateNow()
+            let views = split.view.subviews
+            let list = try XCTUnwrap(views.firstIndex { $0 === columns.list.splitPaneView }), chat = try XCTUnwrap(views.firstIndex { $0 === columns.chat.splitPaneView })
+            return list > chat
+        }
+        XCTAssertTrue(try listIsAbove())
+        split.setFrameSize(CGSize(width: 500, height: 300))
+        split.setFrameSize(CGSize(width: 1000, height: 300))
+        XCTAssertTrue(try listIsAbove())
+    }
+
     func testTheDividerWidensTheListAndFoldsIt() {
         let columns = Columns(width: 1000)
         columns.drag(by: 80)

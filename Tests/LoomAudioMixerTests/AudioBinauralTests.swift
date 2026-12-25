@@ -415,18 +415,20 @@ final class AudioBinauralTests: XCTestCase {
     #endif
 
     func testPauseLoopEndAndReuseKeepTheSoundWhole() {
-        let clip = noise(3000), looped = Stage(at: place(80)), unrolled = Stage(at: place(80))
+        let fade = LoomAudioMixer.rampFrames, clip = noise(3000), looped = Stage(at: place(80)), unrolled = Stage(at: place(80))
         guard case let .floats(samples) = clip.storage else { return XCTFail("storage") }
         looped.play(clip, loop: true)
         unrolled.play(.mono(name: "long", samples: (0..<12000).map { samples[$0 % 3000] }))
         let first = looped.render(5000)
         looped.player.pause()
-        XCTAssertEqual(level(looped.render(700).right), 0)
+        XCTAssertEqual(level(Array(looped.render(700).right[fade...])), 0)
         looped.player.play()
         let second = looped.render(5000)
-        assertClose((first.left + second.left, first.right + second.right), unrolled.render(10000), accuracy: 1e-6)
+        let whole = unrolled.render(10000)
+        assertClose(first, (Array(whole.left[..<5000]), Array(whole.right[..<5000])), accuracy: 1e-6)
+        assertClose((Array(second.left[fade...]), Array(second.right[fade...])), (Array(whole.left[(5000 + fade)...]), Array(whole.right[(5000 + fade)...])), accuracy: 1e-6)
         looped.player.stop()
-        XCTAssertEqual(level(looped.render(700).right), 0)
+        XCTAssertEqual(level(Array(looped.render(700).right[fade...])), 0)
 
         looped.player.position = place(-20)
         looped.play(clip)

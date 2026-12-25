@@ -83,7 +83,17 @@ extension LoomFuzz {
         UZlEbABQDRRKDwuLR9Hk5Ib0+KHdMCgAA/eMGarYJZzRDYhAAXICxQ6PyCDweMReBJhc4r+K3i5KsR+UAAGtKTAIxH5RMY5DkKiRe0Kc3H1Ik8WeYAARaMwaKx6Jw6Im5CcNEKFnLJiPQCOg6YAIfGID
         CIZDY+DckA==
         """,
-        "Rk9STQAAAGBBSUZDRlZFUgAAAASigFFAQ09NTQAAABgAAgAAAAgAEEANrEQAAAAAAAB0d29zAABTU05EAAAAKAAAAAAAAAAA2PDY8Pff6UEWzvmS550J4waMGjQle9xl9krsthU5/Qc="
+        "Rk9STQAAAGBBSUZDRlZFUgAAAASigFFAQ09NTQAAABgAAgAAAAgAEEANrEQAAAAAAAB0d29zAABTU05EAAAAKAAAAAAAAAAA2PDY8Pff6UEWzvmS550J4waMGjQle9xl9krsthU5/Qc=",
+        """
+        T2dnUwACAAAAAAAAAAAHAAAAAAAAALPyvvwBHgF2b3JiaXMAAAAAAkAfAAAAAAAAAAAAAAAAAACGAU9nZ1MAAAAAAAAAAAAABwAAAAEAAAAejwCOAxD/eQN2b3JiaXMAAAAAAAAAAAEFdm9yYmlzBkJD
+        VgIABgAAgDDGGCA0ZCUAkAAAUJwxAAAgHgAAIDZgTGjIigBgAADAQCADAADiAQAAYnNIBgBAZkpoyCoAoAEAABDEIMUclNRaMQAAIB4AACA2IGSo7DB1WWjIagBAAABAgQwAAIgHAACIDQAoIaEhqwAA
+        IACAAAAAAABAEBqyGgAgAAAghBBkAABAPAAAQGymrqZuZq4CAAACAMAB0AcKAIESBgYBAAMCgoECADCo2KCH+xQAAD4BAAAAAAAQAOAAACAAKI0BAwIDBAEABgAAWgAACwAAAUBpDBgQGCAQAAAAANAH
+        ADgAAAgASmPAgMAAgQEAIIAAAAAAAAgQAAEBAAACCACAAACAAAEQAAAAIIAAAAQAAAgQAAECAAAjgEAACAAABAQ0AAAAAAACAAAAAAAAAAAICAAAABAAAAAAQCAAAACAAAAAAICBAAAAAAMAAAAACAIA
+        AAAQAAAAACgIAAAAUAAAAADAIAAAAIBBT2dnUwAA8AAAAAAAAAAHAAAAAgAAAHY5Lf0ENRUdDQBJwhZEymQgtMJk2d/8j0uAI7W1+Ez8TsomVXzDuwYfo/NymB+rODCI2S4q2gRvsZ6GTQsR5Io3ZpPh
+        gACOx8Gd8NZV9DKgVLwUcjmg7hSHaXHeS3MBqUDip9gMezOyHKegj8At+Adym7vXkHgQxxc/naIbT2dnUwAAkAIAAAAAAAAHAAAAAwAAAJgu0jIEIAQXE1RMqFeIKE8egvTkgfcXVdn0iPlqDfyQ6zgv
+        YuyFQkcfYtHKO+KX9BZ11z3WuFWWBIVhnP+SmTXmtoF4ajlsgP4dCA+XkE44M0c3kiPcNk9nZ1MABAADAAAAAAAABwAAAAQAAAA0ofUbAhUuYIuzGU83Su0SmOXL9vHkiIACN5cDdJitgJLquJLMt8Zi
+        qrL8hr0lJJuOjnXcmEozN4Sk8AG+2rB6DfOU2KuRvVZ/Gw==
+        """
     ].compactMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
 
     private static let soundFields = ["moov", "mvhd", "mdhd", "elst", "stsd", "stts", "stsc", "stsz", "stco", "esds", "alac", "desc", "kuki", "pakt", "data", "Info", "Lavc", "COMM", "SSND"]
@@ -97,7 +107,24 @@ extension LoomFuzz {
             let value: UInt32 = rng.pick([0, 1, 2, 3, 4, 7, 0x7f, 0xffff, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, UInt32(rng.below(4096))])
             file.replaceSubrange(at..<(at + 4), with: (0..<4).map { UInt8(truncatingIfNeeded: value >> UInt32(24 - $0 * 8)) })
         }
-        return iteration.isMultiple(of: 3) ? file : mutate(file, &rng)
+        return sealed(iteration.isMultiple(of: 3) ? file : mutate(file, &rng))
+    }
+
+    private static func sealed(_ file: Data) -> Data {
+        var bytes = [UInt8](file), start = 0
+        while start + 27 <= bytes.count, bytes[start...].starts(with: "OggS".utf8) {
+            let body = start + 27 + Int(bytes[start + 26])
+            guard body <= bytes.count else { break }
+            let end = min(bytes.count, bytes[(start + 27)..<body].reduce(body) { $0 + Int($1) })
+            var checksum: UInt32 = 0
+            for index in start..<end {
+                checksum ^= (start + 22..<start + 26).contains(index) ? 0 : UInt32(bytes[index]) << 24
+                for _ in 0..<8 { checksum = checksum << 1 ^ (checksum >> 31 == 1 ? 0x04c1_1db7 : 0) }
+            }
+            for index in 0..<4 { bytes[start + 22 + index] = UInt8(truncatingIfNeeded: checksum >> UInt32(index * 8)) }
+            start = end
+        }
+        return Data(bytes)
     }
 
     static func executeSound(_ data: Data) {

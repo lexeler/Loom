@@ -71,6 +71,26 @@ final class PortableTextMetricsTests: XCTestCase {
         XCTAssertTrue(LoomTextMetrics.lineFrames(LoomRichText(string: text, runs: [unsupported]), font: spec, width: 80).isEmpty)
     }
 
+    func testALabelIsCutToItsWidthWithAnEllipsis() {
+        let text = "Cafe\u{301} \u{1F423} \u{6771}\u{4EAC} \u{5E9}\u{5DC}\u{5D5}\u{5DD} tail"
+        let label = LoomCoreTextBackend.Label(spans: [.init(text, font: font(13)), .init(" bold end", font: font(26))])
+        let whole = label.fitting(width: label.line.metrics.width)
+        XCTAssertFalse(whole.truncated)
+        XCTAssertEqual(whole.label, label)
+        for width in stride(from: CGFloat(30), to: label.line.metrics.width, by: 7) {
+            let cut = label.fitting(width: width)
+            XCTAssertTrue(cut.truncated)
+            XCTAssertTrue(cut.label.string.hasSuffix("\u{2026}"))
+            XCTAssertTrue(label.string.hasPrefix(cut.label.string.dropLast()))
+            XCTAssertLessThanOrEqual(cut.label.line.metrics.width, width)
+            XCTAssertEqual(LoomFont.attribute(cut.label.bridged.attribute(.font, at: cut.label.length - 1, effectiveRange: nil))?.pointSize, 26)
+        }
+        XCTAssertEqual(label.fitting(width: 1).label.string, "\u{2026}")
+        XCTAssertTrue(label.fitting(width: 0).truncated)
+        XCTAssertEqual(label.fitting(width: 0).label, label)
+        XCTAssertFalse(LoomCoreTextBackend.Label.empty.fitting(width: 40).truncated)
+    }
+
     func testContainerHasTheTextViewPaddingAndWraps() {
         let text = "one two three four five six"
         let wide = LoomTextMetrics.containerSize(text, font: spec)

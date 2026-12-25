@@ -61,7 +61,7 @@ extension TextEditorTypesetterLayout {
     }
 }
 
-private extension LoomLabelAlignment {
+extension LoomLabelAlignment {
     var paragraph: TextEditorParagraphStyle {
         var style = TextEditorParagraphStyle()
         switch self {

@@ -19,6 +19,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `state x: computing its value when compiling takes more than 100000 evaluation steps` | A large `state` initialiser | Supply the data from the host or from `"state"` in the mock file |
 | `This for loop builds every row at once and its collection has no compile-time bound` | A `for` over a state list, or over a top-level `let` (which is a slot), outside `List` | `slice(items, 0, 50)`, a `List` in a `ScrollView`, or the literal list inline |
 | A loop warning about records without an id | Rows that move or animate need a stable key | `for item in list key item.id` |
+| `… in every row of a List` | Glass, a backdrop, `blur`, `shadow(path: false)` or an animated shader is drawn again for each visible row | The replacement in the message (the `lists` topic, Effects in rows) |
 | `Button takes ("title") { actions } or { label views }.onTap { actions }, not two blocks` | The SwiftUI form `Button { action } { label }` | Use one of the two forms |
 | `send(…) is emit(…), which needs an event name …` | A function of your own is named `send` | Rename it (`sendDraft`) |
 | `unknown action modifier .onScrollGeometryChange: …` (also `.task`, `.onSubmit`) | SwiftUI events that do not reach a document | The `start` topic, What a document cannot see or do |

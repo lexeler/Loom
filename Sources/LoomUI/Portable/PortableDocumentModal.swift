@@ -10,10 +10,12 @@ extension SimpleLayer: Equatable {
     public static func == (a: SimpleLayer, b: SimpleLayer) -> Bool { a === b }
 }
 
-public struct LoomPlatformCorners: OptionSet, Sendable {
-    public let rawValue: UInt8
-    public init(rawValue: UInt8) { self.rawValue = rawValue }
-    public static let all = LoomPlatformCorners(rawValue: 15)
+public typealias LoomPlatformCorners = CACornerMask
+
+public extension LoomDocumentModal.Region {
+    init(host: LoomHost, rect: CGRect, cornerRadius: CGFloat = 0, onHold: ((Bool) -> Void)? = nil, landing: (() -> LoomHostLayer?)? = nil) {
+        self.init(view: host.hostView ?? LoomPlatformView(), rect: rect, cornerRadius: cornerRadius, onHold: onHold, landingLayer: landing.map { layer in { layer() as? LoomPlatformLayer } })
+    }
 }
 
 public enum LoomModalMorph {
@@ -29,7 +31,7 @@ struct ModalLiveControl {
 
 extension LoomDocumentModal {
     static let platform = PlatformHost(reduceMotion: { LoomModalMorph.reduceMotion() }, morph: { _ in nil }, hold: { _ in {} }, arrowCursor: {}, prepare: { _, attach in attach(); return {} },
-                                       controlImage: { _, _ in nil }, displayedBounds: { $0.bounds }, controlShape: { ($0.cornerRadius, .all) }, overlayRoot: { _ in false },
+                                       controlImage: { _, _ in nil }, displayedBounds: { $0.bounds }, controlShape: { ($0.cornerRadius, $0.maskedCorners) }, overlayRoot: { _ in false },
                                        floatsAbove: { $0 is LoomFloatingAboveModals })
 }
 

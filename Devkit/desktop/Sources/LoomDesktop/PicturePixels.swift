@@ -66,7 +66,12 @@ extension PicturePixels: LoomInkBackend {
             canvas.t = Affine.scale(1, stretch).then(canvas.t)
             _ = painter.paint(scene.root, size: scene.frame.size, background: Ink(0, 0, 0, 0), on: canvas)
         }) else { return nil }
-        var pixels = previous.map { image in (0 ..< height).flatMap { image.pixels[$0 * image.bytesPerRow ..< $0 * image.bytesPerRow + width * 4] } } ?? [UInt8](repeating: 0, count: width * height * 4)
+        let under = previous.map { image in (0 ..< height).flatMap { image.pixels[$0 * image.bytesPerRow ..< $0 * image.bytesPerRow + width * 4] } }
+        return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: under, space: space)
+    }
+
+    private static func picture(_ texels: [SIMD4<UInt8>], columns: Int, rows: Int, width: Int, height: Int, over previous: [UInt8]?, space: LoomColorSpace?) -> LoomPixelImage? {
+        var pixels = previous ?? [UInt8](repeating: 0, count: width * height * 4)
         for y in 0 ..< min(rows, height) {
             for x in 0 ..< min(columns, width) {
                 let texel = texels[y * columns + x], start = (y * width + x) * 4, under = 255 - Int(texel.w)
@@ -76,6 +81,42 @@ extension PicturePixels: LoomInkBackend {
             }
         }
         return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: space ?? LoomRasterSpace.sRGB)
+    }
+}
+
+extension PicturePixels: LoomContextPictureBackend {
+    func image(of text: LoomHostTextLayout, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        let width = Int((frame.width * scale).rounded()), height = Int((frame.height * scale).rounded())
+        guard width > 0, height > 0, let palette = try? Palette(.light), let images = try? Images(icons: nil, media: nil) else { return nil }
+        let borrowsFonts = loom_ink_begin()
+        defer { if borrowsFonts { loom_ink_end() } }
+        let painter = Painter(type: Typesetter(palette: palette, images: images), images: images, document: Document(nodes: []))
+        painter.isFixture = true
+        painter.scale = scale
+        let hosted = HostedText(text, generation: 0, palette: palette)
+        let drawn = PictureSheet().draw(frame.size, scale: Double(scale), with: painter) { canvas in
+            painter.draw(hosted, at: CGPoint(x: -frame.minX, y: -frame.minY), ink: Ink(0, 0, 0, 1), canvas)
+        }
+        guard case let .drawn(columns, rows, texels) = drawn else { return nil }
+        return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: nil, space: nil)
+    }
+
+    func image(of ink: LoomInkScene, region: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        let width = Int((region.width * scale).rounded()), height = Int((region.height * scale).rounded())
+        guard width > 0, height > 0, let palette = try? Palette(ink.theme), let images = try? Images(icons: nil, media: nil) else { return nil }
+        images.wear(ink.theme)
+        let borrowsFonts = loom_ink_begin()
+        defer { if borrowsFonts { loom_ink_end() } }
+        let painter = Painter(type: Typesetter(palette: palette, images: images), images: images, document: ink.document)
+        painter.isFixture = true
+        painter.scale = scale
+        let drawn = PictureSheet().draw(region.size, scale: Double(scale), with: painter) { canvas in
+            var canvas = canvas
+            canvas.t = Affine.translation(-Double(region.minX), -Double(region.minY)).then(canvas.t)
+            _ = painter.paint(ink.root, size: ink.frame.size, background: Ink(0, 0, 0, 0), on: canvas)
+        }
+        guard case let .drawn(columns, rows, texels) = drawn else { return nil }
+        return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: nil, space: nil)
     }
 }
 #endif

@@ -57,6 +57,12 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual([inside.isPlayable, outside.isPlayable], [true, true])
     }
 
+    func testShownOpacityWithoutADesktopSurfaceUsesTheElementsOwnStyle() throws {
+        let view = try view(#"ZStack { Rect().opacity(0.75).id("item") }.opacity(0.5)"#)
+        let item = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(view.shownOpacity(of: item), 0.75)
+    }
+
     func testATransformedLayerIsShownMovedAndScaled() {
         let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 60))
         layer.setAffineTransform(LoomTransform(a: 0.5, b: 0, c: 0, d: 0.5, tx: 4, ty: 6))
@@ -111,6 +117,15 @@ final class PortableHostMembersTests: XCTestCase {
         SpoilerDust.update(dust, rect: CGRect(x: 1, y: 2, width: 40, height: 12), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
         XCTAssertTrue(dust.picture === first)
         XCTAssertEqual(dust.contentsTint, LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+    }
+
+    func testSpoilerDustOfALowerWordLiesInTheLowerPartOfThePicture() throws {
+        let dust = SpoilerDust.make()
+        SpoilerDust.update(dust, rect: CGRect(x: 0, y: 0, width: 40, height: 40), color: .white, wordRects: [CGRect(x: 4, y: 28, width: 30, height: 10)], birthRate: 100)
+        let picture = try XCTUnwrap(dust.picture.flatMap { LoomPixelGrid($0) }), row = picture.bytesPerRow
+        func ink(_ rows: Range<Int>) -> Bool { picture.pixels[(rows.lowerBound * row) ..< (rows.upperBound * row)].contains { $0 > 0 } }
+        XCTAssertFalse(ink(0 ..< picture.height * 27 / 40))
+        XCTAssertTrue(ink(picture.height * 28 / 40 ..< picture.height * 38 / 40))
     }
 
     func testAnEventGoesOnToTheResponderTheHostChose() throws {

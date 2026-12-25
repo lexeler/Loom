@@ -180,6 +180,7 @@ extension ScrollLayer {
         }
         glidePins = (content.sublayers ?? []).filter { $0.zPosition == 1 }
         for sub in glidePins { ScrollLayer.counter(a, key: key, on: sub) }
+        if !glidePins.isEmpty { pinnedCounterLayers = true }
         glideTrack = track
         glideChanged?()
     }
@@ -195,6 +196,7 @@ extension ScrollLayer {
         b.isAdditive = true
         b.fillMode = .both
         b.isRemovedOnCompletion = false
+        pinnedCounterLayers = true
         for sub in glidePins where sub.superlayer === content && sub.zPosition == 1 { sub.add(b, forKey: LoomLayerScrolling.glidePinKey) }
     }
 
@@ -211,7 +213,10 @@ extension ScrollLayer {
         let key = LoomLayerScrolling.trackingBlendKey
         content.add(a, forKey: key)
         mirror?.add(a, forKey: key)
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 { ScrollLayer.counter(a, key: key, on: sub) }
+        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
+            ScrollLayer.counter(a, key: key, on: sub)
+            pinnedCounterLayers = true
+        }
         if !horizontal, showsIndicator, indicator.opacity > 0, appliedContentSize.height > bounds.height + 1, let thumb = a.copy() as? CABasicAnimation {
             let end = appliedContentSize.height - bounds.height
             let travel = knobRect(offset: end, contentSize: appliedContentSize, rounded: false).minY - knobRect(offset: 0, contentSize: appliedContentSize, rounded: false).minY

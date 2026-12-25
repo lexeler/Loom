@@ -27,7 +27,7 @@ extension LoomPaintedHitHost {
         if s.hitThrough || s.hidden || s.opacity <= 0 { return false }
         if e.kind.isTransparent { return e.children.contains { paintedHit($0, p) } }
         var p = p
-        if e.hitFlags & hitPosed != 0 {
+        if isPosed(e) {
             guard let q = unpose(e, p) else { return false }
             p = q
         }

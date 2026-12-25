@@ -119,10 +119,13 @@ final class HostDependentBuiltinTests: XCTestCase {
         var samples = ["EQDx_-9/ab+c=", "a b/c?d#e%20", "Привет мир", "日本語/テスト", "🎁 gift", "مرحبا", "e\u{301}", "", ";:@&=+$,!'()*~"]
         samples += (0x20 ... 0x2FF).compactMap { Unicode.Scalar($0).map { String(Character($0)) } }
         for (name, allowed) in sets {
-            XCTAssertEqual(try run("map(arg, s => percentEncode(s, \(name)))", .list(samples.map { .string($0) })), .list(samples.map { .string($0.addingPercentEncoding(withAllowedCharacters: allowed)!) }), name)
+            XCTAssertEqual(try run("map(arg, s => percentEncode(s, \(name)))", .list(samples.map { .string($0) })), .list(samples.map { .string($0.addingPercentEncoding(withAllowedCharacters: allowed)!.replacingOccurrences(of: "%3B", with: ";")) }), name)
         }
         XCTAssertEqual(try run("percentEncode(arg)", "a b/c"), .string("a%20b/c"))
-        XCTAssertEqual(try run("percentEncode(arg, \"unreserved\")", "a&b=c d~"), .string("a%26b%3Dc%20d~"))
+        XCTAssertEqual(try run("percentEncode(arg)", "a:b;c"), .string("a%3Ab;c"))
+        XCTAssertEqual(try run("percentEncode(arg)", "a/b:c%3B"), .string("a/b:c%253B"))
+        XCTAssertEqual(try run("percentEncode(arg, \"segment\")", "a:b;c/d"), .string("a:b;c%2Fd"))
+        XCTAssertEqual(try run("percentEncode(arg, \"unreserved\")", "a&b=c;d~"), .string("a%26b%3Dc%3Bd~"))
         XCTAssertEqual(try run("percentEncode(arg, \"other\")", "a"), .null)
         XCTAssertThrowsError(try LoomCompiler.compile("Text(percentEncode())"))
     }

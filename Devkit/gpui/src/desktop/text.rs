@@ -66,6 +66,7 @@ struct Cluster {
     right: f32,
     backward: bool,
     glyphs: u32,
+    emoji: bool,
 }
 
 impl Cluster {
@@ -77,9 +78,10 @@ impl Cluster {
                 if let Some(last) = clusters.last_mut() {
                     last.right = left;
                 }
-                clusters.push(Self { index: glyph.index, left, right: layout.width.into(), backward: rtl, glyphs: 1 });
+                clusters.push(Self { index: glyph.index, left, right: layout.width.into(), backward: rtl, glyphs: 1, emoji: glyph.is_emoji });
             } else if let Some(last) = clusters.last_mut() {
                 last.glyphs += 1;
+                last.emoji |= glyph.is_emoji;
             }
         }
         clusters.sort_by_key(|cluster| cluster.index);
@@ -90,6 +92,7 @@ impl Cluster {
             kept.left = kept.left.min(next.left);
             kept.right = kept.right.max(next.right);
             kept.glyphs += next.glyphs;
+            kept.emoji |= next.emoji;
             true
         });
         let touches = |a: f32, b: f32| (a - b).abs() < 0.01;
@@ -131,6 +134,7 @@ pub struct LoomTextGlyph {
     start: u32,
     glyphs: u32,
     backwards: bool,
+    emoji: bool,
 }
 
 struct ReadingOrder {
@@ -1255,18 +1259,18 @@ impl Line {
         };
         let s = &self.segments[i];
         if s.len == 0 && index == s.start || s.layout.is_none() && index < s.start + s.len {
-            return LoomTextGlyph { left: s.x, right: s.x + s.width, start: s.start as u32, glyphs: 1, backwards: s.rtl };
+            return LoomTextGlyph { left: s.x, right: s.x + s.width, start: s.start as u32, glyphs: 1, backwards: s.rtl, emoji: false };
         }
         if index < s.start + s.len {
             let clusters = s.clusters();
             let at = clusters.partition_point(|c| c.index <= index - s.start).saturating_sub(1);
             if let Some(c) = clusters.get(at) {
                 let start = s.start + if at == 0 { 0 } else { c.index };
-                return LoomTextGlyph { left: s.x + c.left, right: s.x + c.right, start: start as u32, glyphs: c.glyphs, backwards: c.backward };
+                return LoomTextGlyph { left: s.x + c.left, right: s.x + c.right, start: start as u32, glyphs: c.glyphs, backwards: c.backward, emoji: c.emoji };
             }
         }
         let x = s.x + if s.len == 0 { 0. } else { s.offset(s.len) };
-        LoomTextGlyph { left: x, right: x, start: index as u32, glyphs: 0, backwards: s.rtl }
+        LoomTextGlyph { left: x, right: x, start: index as u32, glyphs: 0, backwards: s.rtl, emoji: false }
     }
 
     fn index(&self, x: f32) -> usize {
@@ -1876,20 +1880,9 @@ fn push(text: &str, style: Style) {
 }
 
 fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
-    let mut face: Font = font(SharedString::from(family.to_str()));
-    face.weight = FontWeight(finite(weight).clamp(100., 900.));
-    if flags & 1 != 0 {
-        face.style = FontStyle::Italic;
-    }
     let kern = finite(kern);
-    face.features = STATE.with_borrow(|s| {
-        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
-        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
-        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
-        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
-    });
     Style {
-        font: face,
+        font: text_font(SharedString::from(family.to_str()), weight, flags, kern),
         size: finite(size).clamp(1., 400.),
         color: rgba(color).into(),
         gap: finite(gap).max(0.),
@@ -1898,6 +1891,21 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
         kern,
         attachment: None,
     }
+}
+
+pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    let mut face: Font = font(family);
+    face.weight = FontWeight(finite(weight).clamp(100., 900.));
+    if flags & 1 != 0 {
+        face.style = FontStyle::Italic;
+    }
+    face.features = STATE.with_borrow(|s| {
+        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
+        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
+        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
+        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
+    });
+    face
 }
 
 #[ffi_export]
@@ -2647,6 +2655,17 @@ pub mod tests {
                 assert_eq!((left, right), if c.is_ascii() { (index, next) } else { (next, index) }, "{text:?} {c:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_color_emoji_are_reported_as_emoji() {
+        let system = system();
+        let text = "a🐱🐶1é👨\u{200d}👩\u{200d}👧";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        let emoji: Vec<bool> = text.char_indices().take(6).map(|(index, _)| line.glyph(index).emoji).collect();
+        assert_eq!(emoji, [false, true, true, false, false, true]);
+        assert!(!line.glyph(text.len()).emoji);
     }
 
     #[test]
