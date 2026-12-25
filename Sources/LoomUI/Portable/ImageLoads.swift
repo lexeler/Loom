@@ -100,6 +100,8 @@ final class LoomImageLoads {
 
     private func loader(for name: String) -> Loader? { loaders.first { name.hasPrefix($0.prefix) } }
 
+    func hasReadyImage(_ key: LoomImageKey) -> Bool { (stores.ready.get(key) ?? stores.partial.get(key) ?? nil) != nil }
+
     func load(_ key: LoomImageKey, update: @escaping Update) -> LoomImageRequest? {
         if let ready = stores.ready.get(key) {
             update(ready, false)

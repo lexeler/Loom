@@ -67,17 +67,21 @@ struct LoomLineBitmapPlan: Equatable {
 final class LoomBitmapPool<Key: Hashable, Surface> {
     final class Slot {
         let key: Key
-        fileprivate var surface: Surface?
+        fileprivate var surfaces: [Surface] = []
 
         fileprivate init(_ key: Key) { self.key = key }
     }
 
     private let lock = NSLock()
     private let limit: Int
+    private let perSlot: Int
     private var slots: [Key: Slot] = [:]
     private var recent: Slot?
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, perSlot: Int = 4) {
+        self.limit = limit
+        self.perSlot = max(1, perSlot)
+    }
 
     func take(_ key: Key) -> (slot: Slot, surface: Surface?) {
         lock.lock()
@@ -94,14 +98,19 @@ final class LoomBitmapPool<Key: Hashable, Surface> {
             slots[key] = slot
             recent = slot
         }
-        let surface = slot.surface
-        slot.surface = nil
-        return (slot, surface)
+        return (slot, slot.surfaces.popLast())
     }
 
     func put(_ surface: Surface, in slot: Slot) {
         lock.lock()
-        slot.surface = surface
+        if slot.surfaces.count < perSlot { slot.surfaces.append(surface) }
+        lock.unlock()
+    }
+
+    func removeAll() {
+        lock.lock()
+        slots.removeAll(keepingCapacity: false)
+        recent = nil
         lock.unlock()
     }
 }

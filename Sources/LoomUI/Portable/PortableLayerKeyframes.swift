@@ -98,10 +98,12 @@ extension SimpleLayer: LoomKeyframeTarget {
 
     private func play(_ make: (_ changed: @escaping () -> Void, _ ended: @escaping () -> Void) -> LoomLayerKeyframes) {
         removeKeyframes()
+        runs?.cover()
         let player = make({ [weak self] in self?.setNeedsDisplay() }, { [weak self] in
             self?.keyframes = nil
             self?.setNeedsDisplay()
         })
+        keyframes?.cut()
         keyframes = player
         LoomHostMotion.play(player)
     }
@@ -109,9 +111,8 @@ extension SimpleLayer: LoomKeyframeTarget {
     public func removeAllAnimations() {
         keyframes?.restMask()
         stopKeyframes()
+        for key in ["opacity", "position"] { stopOwnMotion(forKey: key) }
         runs?.removeAll()
-        removeAnimation(forKey: "position")
-        removeAnimation(forKey: "opacity")
     }
 
     public func removeKeyframes() {

@@ -30,7 +30,8 @@ final class DeclaredRowSlideTests: XCTestCase {
 
     @MainActor private func thread() throws -> LoomView {
         let rows: [Value] = (0..<DeclaredRowSlideTests.count).map { i in
-            .record(["id": .int(i), "height": .double(i % 5 == 0 ? 210 : 24 + Double(i * 37 % 60))])
+            let height = i % 5 == 0 ? 210 : 24 + i * 37 % 60
+            return .record(["id": .int(i), "height": .double(Double(height))])
         }
         let view = LoomView(document: try LoomCompiler.compile(DeclaredRowSlideTests.source), initialState: ["rows": .list(rows)],
                             frame: NSRect(x: 0, y: 0, width: 300, height: 400))

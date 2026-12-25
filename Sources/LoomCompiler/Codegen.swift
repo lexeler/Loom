@@ -159,6 +159,7 @@ public enum LoomCompiler {
         var parser = Parser(tokens, recordsViewSpans: includesSourceMap)
         var file = try parser.file()
         let sourceIsModule = file.isModule
+        let ownFile = performanceChecks && warnings != nil ? file : nil
         var graph: ModuleGraph?
         var referencing = [source]
         if !file.moduleImports.isEmpty {
@@ -261,6 +262,10 @@ public enum LoomCompiler {
             lexer.warnings.forEach(warnings)
             parser.warnings.forEach(warnings)
             gen.warnings.forEach(warnings)
+            if let ownFile {
+                let found = RepeatedScans(file: ownFile, work: gen.work).warnings
+                if !found.isEmpty, !source.utf8.contains(1) { found.forEach(warnings) }
+            }
         }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {

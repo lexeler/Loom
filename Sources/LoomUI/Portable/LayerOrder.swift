@@ -13,18 +13,7 @@ enum LoomLayerOrder {
     static let slotBudget = 256
     static let restackBudget = 512
 
-    static func needsLayer(_ e: Element) -> Bool {
-        switch e.kind {
-        case .text, .image, .button, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments,
-             .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .colorPicker, .codeField, .keyEntry, .chart,
-             .chartPreview, .chartLegend, .glassWave:
-            return true
-        case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:
-            return e.mayPaint || e.style.needsLayer
-        case .spacer, .conditional, .forEach, .group, .bind:
-            return false
-        }
-    }
+    static func needsLayer(_ e: Element) -> Bool { e.needsLayer }
 
     static func slot<Layer: AnyObject>(for e: Element, layer: (Element) -> Layer?, isHere: (Layer) -> Bool, holdsLayers: (Element) -> Bool, isLifted: (Element) -> Bool) -> Slot<Layer> {
         var budget = slotBudget

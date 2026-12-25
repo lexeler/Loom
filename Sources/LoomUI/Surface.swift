@@ -28,6 +28,7 @@ final class LoomSurface {
     var glassGroup: LoomHostedGlassGroupSlot?
     var material: LoomMaterial?
     var variableBlur: LoomVariableBlur?
+    var displacement: LoomBackdropDisplacement?
     var pointer: LoomPointerBinding?
     var morphology: LoomAlphaMorphology?
     var blend = ""
@@ -35,7 +36,7 @@ final class LoomSurface {
     var beginTime: CGFloat = 0
     var hostChanged = false
     var childHost: CALayer? { replicator ?? scene }
-    var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil && pointer == nil }
+    var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && displacement == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil && pointer == nil }
 }
 
 extension LoomLayer {
@@ -135,6 +136,7 @@ extension Renderer {
         applyGlass(l, e)
         applyMaterial(l, e)
         applyVariableBlur(l, e)
+        applyDisplacement(l, e)
         applyTiming(l, s)
         applyReplicator(l, e)
         applyScene(l, e)
@@ -424,6 +426,7 @@ extension Renderer {
             if let m = s.material { recycleMaterial(m) }
             if s.morphology != nil { l.shouldRasterize = false }
             s.variableBlur?.layer.removeFromSuperlayer()
+            removeDisplacement(l)
             l.surface = nil
         }
         let center = CGPoint(x: 0.5, y: 0.5)

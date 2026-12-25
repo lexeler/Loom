@@ -94,6 +94,7 @@ const STRETCHED_AREA: usize = 1 << 20;
 const WHOLE_FLOATS: f32 = 12_582_912.;
 const LEVEL: f32 = 1. / 255.;
 const MAX_TURNED_SIDE: f32 = 4096.;
+const NOT_ONE: f32 = 1.000_001;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
 const PARALLEL_AREA: u32 = 65_536;
 const BOUNDLESS: f32 = 65_536.;
@@ -419,6 +420,11 @@ struct Group {
     bounds: Bounds<Pixels>,
 }
 
+fn blended(t: Transform) -> Transform {
+    let is_moved = t.sx > 0. && t.sx == t.sy && t.kx == 0. && t.ky == 0.;
+    if is_moved { t.pre_scale(NOT_ONE, NOT_ONE) } else { t }
+}
+
 fn grid(v: f32) -> u32 {
     (v * GRID).round() as i32 as u32
 }
@@ -552,7 +558,7 @@ impl Group {
         let (across, down) = (t.sx.hypot(t.ky), t.kx.hypot(t.sy));
         let even = (across - down).abs() <= across * 1e-4 && (t.sx * t.kx + t.ky * t.sy).abs() <= across * down * 1e-4;
         let upright = t.sx > 0. && t.sy > 0. && t.kx.abs() < 1e-6 && t.ky.abs() < 1e-6;
-        self.parts.iter().all(|(clip, part)| {
+        !(even && upright) && self.parts.iter().all(|(clip, part)| {
             *clip == boundless()
                 && match part {
                     Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
@@ -873,7 +879,7 @@ impl Group {
                     }
                     let source = PixmapRef::from_bytes(pixels, width, height)?;
                     if turned.place.is_flat() {
-                        let shader = Pattern::new(source, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, turned.place.flat);
+                        let shader = Pattern::new(source, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, blended(turned.place.flat));
                         let paint = Paint { shader, anti_alias: true, ..Paint::default() };
                         let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place.flat)?;
                         map.fill_path(&path, &paint, FillRule::Winding, view, rounds.as_ref().or(mask));
@@ -3222,6 +3228,38 @@ mod tests {
         let [left, top] = [outer.place.flat.tx, outer.place.flat.ty];
         let pixel = |x: f32, y: f32| texel(&outer, (left - x) as u32, (y - top) as u32);
         assert_eq!((pixel(20., 20.), pixel(120., 120.), pixel(60., 60.)), ([255, 0, 0, 255], [200, 0, 0, 255], [0; 4]));
+        reset();
+    }
+
+    #[test]
+    fn a_view_between_two_pixels_is_blended_with_its_neighbors() {
+        let _guard = exclusive();
+        reset();
+        start();
+        let supported = loom_glass_supported();
+        let moved = |x: f32| loom_turn_end(1., 0., 0., 1., x, 0., 1.);
+        assert!(loom_turn_begin());
+        square(0., 0.);
+        assert!(moved(10.25));
+        assert_eq!(turned().pop().unwrap().place.flat.tx, 9.25);
+        assert!(loom_turn_begin());
+        assert!(loom_turn_begin());
+        square(0., 0.);
+        assert!(moved(10.25));
+        assert!(quarter(200., 0.));
+        let outer = turned().pop().unwrap();
+        let nested = |across: f32| texel(&outer, (across - outer.place.flat.ty) as u32, 20)[3];
+        assert_eq!([9., 11., 49., 51.].map(nested), [0, 255, 255, 0]);
+        assert!((190..=192).contains(&nested(10.)) && (63..=65).contains(&nested(50.)), "{} {}", nested(10.), nested(50.));
+        set_window_effects(false);
+        assert!(loom_turn_begin());
+        square(0., 0.);
+        assert!(moved(10.25));
+        let (place, flat) = images().pop().unwrap();
+        let alpha = |x: f32| flat.as_bytes(0).unwrap().as_chunks::<4>().0[20 * flat.size(0).width.0 as usize + (x - f32::from(place.left())) as usize][3];
+        assert_eq!([11., 49.].map(alpha), [255, 255]);
+        assert!((190..=192).contains(&alpha(10.)) && (63..=65).contains(&alpha(50.)), "{} {}", alpha(10.), alpha(50.));
+        set_window_effects(supported);
         reset();
     }
 

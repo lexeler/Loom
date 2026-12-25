@@ -380,7 +380,8 @@ extension SceneRenderer {
             let relief = material.normalScale == 0 ? nil : asset.texture(at: material.normalIndex).flatMap(metal.gpu)
             let finish = n.gloss != nil || n.hasMaterialOverride ? nil : asset.texture(at: material.finishIndex).flatMap(metal.gpu)
             enc.setCullMode(material.isDoubleSided ? .none : .back)
-            draw(g.vertices, g.indices, count: piece.indexCount < 0 ? g.indexCount : piece.indexCount, start: piece.indexStart, type: .uint32, color: SceneColor3D.multiplied(material.packedColor, n.color), gloss: .surface(n, material),
+            let shape = n.animPlayer?.morphed(submesh: piece.submesh).flatMap { metal.gpu($0) }
+            draw(shape ?? g.vertices, g.indices, count: piece.indexCount < 0 ? g.indexCount : piece.indexCount, start: piece.indexStart, type: .uint32, color: SceneColor3D.multiplied(material.packedColor, n.color), gloss: .surface(n, material),
                  own: own, relief: relief, reliefScale: material.normalScale, finish: finish)
         }
     }

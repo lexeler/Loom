@@ -53,6 +53,7 @@ fi
 cp -R demo fixtures README.md "$out/"
 cp ../gpui/fonts/license.txt "$out/IBM-Plex-license.txt"
 cp ../gpui/unicode-license.txt "$out/Unicode-license.txt"
+[[ "$name" == *.dylib ]] || cp ../gpui/symbols/license.txt "$out/Phosphor-license.txt"
 for bundle in "$products"/Loom_*.bundle "$products"/Loom_*.resources; do
     [[ -e "$bundle" ]] && cp -R "$bundle" "$out/"
 done

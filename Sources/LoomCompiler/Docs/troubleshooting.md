@@ -18,6 +18,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `state x needs a constant initial value` | A top-level `let` or `state` reads state or calls a non-constant function | Move the `let` inside the root view to make it a local |
 | `state x: computing its value when compiling takes more than 100000 evaluation steps` | A large `state` initialiser | Supply the data from the host or from `"state"` in the mock file |
 | `This for loop builds every row at once and its collection has no compile-time bound` | A `for` over a state list, or over a top-level `let` (which is a slot), outside `List` | `slice(items, 0, 50)`, a `List` in a `ScrollView`, or the literal list inline |
+| `… goes through the whole list … again for every item` | A row, or the function of a `filter` or a `map`, searches the list it comes from | A `let` before the loop, or a dictionary from `groupBy` ([Search a list once](#search-a-list-once)) |
 | A loop warning about records without an id | Rows that move or animate need a stable key | `for item in list key item.id` |
 | `… in every row of a List` | Glass, a backdrop, `blur`, `shadow(path: false)` or an animated shader is drawn again for each visible row | The replacement in the message (the `lists` topic, Effects in rows) |
 | `This list row changes height … when its appearance request returns` | The row is shorter or taller while it loads, so the rows around it move | One height for both states ([Rows that wait for a request](#rows-that-wait-for-a-request)) |
@@ -82,6 +83,52 @@ ScrollView {
 ```
 
 The check reports only what it can prove: both heights are fixed numbers, and the request fills the value that was missing. An ordinary compile doesn't run it. A host that checks the text of an editor passes `performanceChecks: true`.
+
+## Search a list once
+
+When a row goes through the list of its own loop, every row takes longer the longer the list is, and an eager loop takes 100 times as long for 10 times as many rows. The same happens to a `filter` or a `map` whose function goes through the same list, and past the step limit (the `language` topic, Functions) its result is `nil`.
+The search is easy to miss in a function that reads like a value. `loomc check` warns about it and names the call, the list and the loop:
+
+<!-- fragment -->
+```loom
+state tasks = []
+func longest() = maxBy(tasks, t => t.minutes).minutes
+
+ScrollView {
+    List {
+        for task in tasks key task.id {
+            let steps = filter(tasks, t => t.parent == task.id)
+            Text("\(task.name) \(count(steps)) \(task.minutes / longest())")
+        }
+    }
+}
+```
+
+What is the same for every row goes into a `let` before the loop. For a search by a field, group the list once and search the group:
+
+```loom
+state tasks = []
+func longest() = maxBy(tasks, t => t.minutes).minutes
+
+ScrollView {
+    List {
+        let shared = longest()
+        let groups = groupBy(tasks, t => str(t.parent))
+        for task in tasks key task.id {
+            let steps = filter(groups[str(task.id)] ?? [], t => t.parent == task.id)
+            Text("\(task.name) \(count(steps)) \(task.minutes / shared)")
+        }
+    }
+}
+```
+
+Keep the comparison: `str` puts `1` and `"1"` into one group, also `nil` and `""`, and `true` and `"true"`, which aren't equal. `str` also keeps the items without the field, because `groupBy` returns `nil` when a key is `nil`.
+
+The check stays quiet when it isn't sure. It says nothing about a search in the arguments or the content of a component, in a branch that depends on the row, in an action or in an imported module.
+Nor does it warn about one that calls a host function, compares with `<` or `!=` or sits in a loop inside the row, or about a list from `slice(tasks, 0, 50)`. A list known to stay short can keep the search, and inside `if count(tasks) <= 5 { … }` there is no warning.
+It misses a search in a function that also gets the row, such as `steps(task.id)`, and any search in a document with code nested more than 64 levels deep.
+
+An ordinary compile doesn't run it. A host that checks the text of an editor passes `performanceChecks: true`.
 
 ## Test messages
 

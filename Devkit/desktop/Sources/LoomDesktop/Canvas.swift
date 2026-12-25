@@ -70,6 +70,8 @@ struct Canvas {
     var blend: Blend?
     var frame: Affine?
     var isFlat = false
+    var isBetween = false
+    var isShifted = false
     var fade = 1.0
     var isExact = false
     var mixing: Element?
@@ -249,7 +251,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed && !isExact else {
+        guard t.isStraight && !dashed && !isExact && !isBetween else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }
@@ -564,7 +566,7 @@ struct Canvas {
         return loom_fade_end(body(canvas) ? Float(alpha) : 0)
     }
 
-    func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
+    func mixed(_ e: Element?, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
         guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)

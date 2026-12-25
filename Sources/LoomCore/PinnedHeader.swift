@@ -3,10 +3,10 @@ import Foundation
 public final class LoomHeaderPins {
     private let loops: Set<Int32>
     private let lists: Set<Int32>
-    private let holders: Set<Int32>
+    private let headers: Set<Int32>
 
     public init(_ document: Document) {
-        (loops, lists, holders) = document.uses(.sticky) ? document.memoized("headerPins") { Self.pins(in: document.nodes) } : ([], [], [])
+        (loops, lists, headers) = document.uses(.sticky) ? document.memoized("headerPins") { Self.pins(in: document.nodes) } : ([], [], [])
     }
 
     private static func pins(in nodes: [Node]) -> (Set<Int32>, Set<Int32>, Set<Int32>) {
@@ -21,8 +21,8 @@ public final class LoomHeaderPins {
             return loops.contains(index) || node.kind.isTransparent && node.kind != .forEach && node.children.contains(where: holds)
         }
         for index in nodes.indices where [.list, .grid].contains(nodes[index].kind) && nodes[index].children.contains(where: holds) { lists.insert(Int32(index)) }
-        let holders = nodes.indices.map(Int32.init).filter { nodes[Int($0)].kind.isTransparent && nodes[Int($0)].children.contains(where: sticks) }
-        return (loops, lists, Set(holders))
+        let headers = nodes.indices.map(Int32.init).filter { nodes[Int($0)].prop(.sticky) != nil }
+        return (loops, lists, Set(headers))
     }
 
     public func mayPin(in list: Element) -> Bool { !lists.isEmpty && (list.kind == .list || list.kind == .grid) && lists.contains(list.node) }
@@ -32,7 +32,10 @@ public final class LoomHeaderPins {
         return loop.pinnedHeader
     }
 
-    public func mayHoldHeader(_ e: Element) -> Bool { !holders.isEmpty && e.kind.isTransparent && holders.contains(e.node) }
+    public func mayHoldHeader(_ e: Element) -> Bool {
+        if e.kind == .forEach { return mayStick(e) }
+        return !headers.isEmpty && e.kind.isTransparent && e.children.contains { headers.contains($0.node) }
+    }
 
     func headerIndex(of loop: Element) -> Int? {
         guard mayStick(loop) else { return nil }

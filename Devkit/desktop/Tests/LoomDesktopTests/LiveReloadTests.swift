@@ -527,7 +527,7 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(notes, [])
     }
 
-    private var pose: CardMotion.Pose? { Desktop.card?.window.painter.poses["card"] }
+    private var pose: Pose? { Desktop.card?.window.painter.poses["card"] }
 
     func testAnOpenCardDoesNotOpenAgainWhenItIsReloaded() throws {
         _ = try openMovingCard()

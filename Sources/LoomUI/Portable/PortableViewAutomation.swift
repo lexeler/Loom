@@ -30,7 +30,7 @@ extension LoomView {
         return [.double(Double(point.x)), .double(Double(point.y)), .double(Double(drawn.x)), .double(Double(drawn.y)), tapModifiers(onPress: e.style.tapOnPress)]
     }
 
-    func isInteractive(_ e: Element) -> Bool { e.isInteractive(nativeKinds: context.nativeControls) }
+    func isInteractive(_ e: Element) -> Bool { e.isInteractive(nativeKinds: nativeKinds) }
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { surface.hit(p, match) }
 

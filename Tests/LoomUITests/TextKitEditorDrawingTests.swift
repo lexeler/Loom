@@ -1,6 +1,6 @@
 import AppKit
 import LoomCore
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class TextKitEditorDrawingTests: XCTestCase {
@@ -86,6 +86,28 @@ final class TextKitEditorDrawingTests: XCTestCase {
         editor.usesCalibratedTextDrawing = false
         reference.origin = CGPoint(x: 0, y: 5)
         XCTAssertGreaterThan(try bitmap(of: view).size.width, 0)
+    }
+
+    func testLetterSmoothingFollowsTheScaleOfTheScreenAndNotOfTheViewsOwnCoordinates() throws {
+        final class Probe: NSView {
+            var smooths: Bool?
+            override func draw(_ dirtyRect: NSRect) { smooths = NSGraphicsContext.current?.cgContext.smoothsFontsAtItsScale }
+        }
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        let probe = Probe(frame: NSRect(origin: .zero, size: size))
+        window.contentView?.wantsLayer = true
+        probe.wantsLayer = true
+        window.contentView?.addSubview(probe)
+        probe.layer?.setNeedsDisplay()
+        probe.layer?.displayIfNeeded()
+        XCTAssertEqual(try XCTUnwrap(probe.smooths), window.backingScaleFactor <= 1)
+
+        for scale in [CGFloat(1), 2] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.scaleBy(x: scale, y: -scale)
+            XCTAssertEqual(context.smoothsFontsAtItsScale, scale == 1)
+        }
     }
 
     func testTheBackgroundColourIsMirroredInTheLayer() {

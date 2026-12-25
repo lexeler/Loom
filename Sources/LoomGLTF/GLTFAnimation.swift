@@ -24,6 +24,13 @@ struct GLTFSamplerDef {
     let input: Int
     let output: Int
     let interpolation: GLTFInterpolation
+
+    struct Clock: Hashable {
+        let input: Int
+        let interpolation: GLTFInterpolation
+    }
+
+    var clock: Clock { Clock(input: input, interpolation: interpolation) }
 }
 
 struct GLTFSamplerData {
@@ -37,6 +44,7 @@ struct GLTFAnimationDef {
     let name: String
     let samplers: [GLTFSamplerDef]
     let channels: [GLTFChannelDef]
+    let weights: [Int: Int]
 }
 
 struct GLTFAnimationSet {
@@ -44,6 +52,7 @@ struct GLTFAnimationSet {
     let options: GLTFImportOptions
     var animations: [GLTFAnimationDef] = []
     var animatedNodes = Set<Int>()
+    var morphedNodes = Set<Int>()
 
     init(json: JObject, nodeCount: Int, store: GLTFStore, options: GLTFImportOptions) throws {
         self.store = store
@@ -55,7 +64,7 @@ struct GLTFAnimationSet {
             var samplers: [GLTFSamplerDef] = []
             samplers.reserveCapacity(samplerList.count)
             for (si, s) in samplerList.enumerated() {
-                let what = "animation \(ai) sampler \(si)"
+                var what: String { "animation \(ai) sampler \(si)" }
                 let input = try J.requiredIndex(s, "input", below: store.accessors.count, what: what)
                 let output = try J.requiredIndex(s, "output", below: store.accessors.count, what: what)
                 let interpolation: GLTFInterpolation
@@ -72,8 +81,9 @@ struct GLTFAnimationSet {
             guard channelTotal <= options.maxChannels else { throw GLTFError.limitExceeded("more than \(options.maxChannels) animation channels") }
             var channels: [GLTFChannelDef] = []
             channels.reserveCapacity(channelList.count)
+            var weights: [Int: Int] = [:]
             for (ci, c) in channelList.enumerated() {
-                let what = "animation \(ai) channel \(ci)"
+                var what: String { "animation \(ai) channel \(ci)" }
                 let sampler = try J.requiredIndex(c, "sampler", below: samplers.count, what: what)
                 guard let target = J.object(c["target"]) else { throw GLTFError.malformed("\(what) has no target") }
                 guard let node = try J.optionalIndex(target, "node", below: nodeCount, what: what) else { continue }
@@ -82,33 +92,52 @@ struct GLTFAnimationSet {
                 case "translation": path = .translation
                 case "rotation": path = .rotation
                 case "scale": path = .scale
-                case "weights": continue
+                case "weights":
+                    weights[node] = sampler
+                    morphedNodes.insert(node)
+                    continue
                 default: throw GLTFError.malformed("\(what) path is invalid")
                 }
                 channels.append(GLTFChannelDef(node: node, path: path, sampler: sampler))
                 animatedNodes.insert(node)
             }
-            animations.append(GLTFAnimationDef(name: GLTFNames.sanitize(J.string(a["name"]), fallback: "animation\(ai)", maxBytes: options.limits.maxNameBytes), samplers: samplers, channels: channels))
+            animations.append(GLTFAnimationDef(name: GLTFNames.sanitize(J.string(a["name"]), fallback: "animation\(ai)", maxBytes: options.limits.maxNameBytes), samplers: samplers, channels: channels, weights: weights))
         }
     }
 
-    private func data(_ def: GLTFSamplerDef, path: GLTFPath, what: String) throws -> GLTFSamplerData {
-        guard store.element(def.input) == .scalar else { throw GLTFError.malformed("\(what) input is not scalar") }
-        let times = try store.floats(def.input, [.scalar], what: "\(what) input")
+    func keyTimes(_ def: GLTFSamplerDef, what: @autoclosure () -> String) throws -> [Float] {
+        guard store.element(def.input) == .scalar else { throw GLTFError.malformed("\(what()) input is not scalar") }
+        let times = try store.floats(def.input, [.scalar], what: "\(what()) input")
         var prev: Float = 0
         for t in times {
-            guard t >= prev else { throw GLTFError.malformed("\(what) times are negative or decreasing") }
+            guard t >= prev else { throw GLTFError.malformed("\(what()) times are negative or decreasing") }
             prev = t
         }
-        guard times.count <= options.limits.maxKeyframesPerTrack * 4 else { throw GLTFError.limitExceeded("\(what) has too many keyframes") }
+        guard times.count <= options.limits.maxKeyframesPerTrack * 4 else { throw GLTFError.limitExceeded("\(what()) has too many keyframes") }
+        return times
+    }
+
+    private func data(_ def: GLTFSamplerDef, path: GLTFPath, what: @autoclosure () -> String) throws -> GLTFSamplerData {
+        let times = try keyTimes(def, what: what())
         let comps = path == .rotation ? 4 : 3
-        let values = try store.floats(def.output, path == .rotation ? [.vec4] : [.vec3], what: "\(what) output")
+        let values = try store.floats(def.output, path == .rotation ? [.vec4] : [.vec3], what: "\(what()) output")
         let expected = times.count * comps * (def.interpolation == .cubic ? 3 : 1)
-        guard values.count == expected else { throw GLTFError.malformed("\(what) output count does not match its input") }
+        guard values.count == expected else { throw GLTFError.malformed("\(what()) output count does not match its input") }
         return GLTFSamplerData(times: times, values: values, interpolation: def.interpolation, comps: comps)
     }
 
-    func clips(nodeJoints: [[Int]]) throws -> [ModelPreviewPayload.AnimationClip] {
+    func uniqueName(_ raw: String, index: Int, taken: inout Set<String>) -> String {
+        var name = raw
+        var suffix = 2
+        while taken.contains(name) {
+            name = GLTFNames.sanitize(raw, fallback: "animation\(index)", maxBytes: max(1, options.limits.maxNameBytes - 8)) + "_\(suffix)"
+            suffix += 1
+        }
+        taken.insert(name)
+        return name
+    }
+
+    func clips(nodeJoints: [[Int]], clipNames: inout [Int: String]) throws -> [ModelPreviewPayload.AnimationClip] {
         let limits = options.limits
         var clips: [ModelPreviewPayload.AnimationClip] = []
         var names = Set<String>()
@@ -125,6 +154,7 @@ struct GLTFAnimationSet {
             var tracks: [ModelPreviewPayload.AnimationTrack] = []
             var duration: Float = 0
             var sampledTracks: [[Int?]: Int] = [:]
+            var mergedTimes: [[GLTFSamplerDef.Clock]: [Float]] = [:]
             func append(_ track: ModelPreviewPayload.AnimationTrack, for node: Int) throws {
                 for joint in nodeJoints[node] {
                     totalKeys += track.times.count
@@ -153,48 +183,23 @@ struct GLTFAnimationSet {
                         samplers[p] = d
                     }
                 }
-                let times = GLTFAnimationSet.unionTimes(samplers.compactMap { $0 }, maxKeys: limits.maxKeyframesPerTrack)
+                let present = samplers.compactMap { $0 }
+                let clocks = slots.compactMap { $0.map { anim.samplers[$0.sampler].clock } }
+                let merged = mergedTimes[clocks] ?? GLTFAnimationSet.mergedTimes(present)
+                if merged.count <= limits.maxKeyframesPerTrack { mergedTimes[clocks] = merged }
+                let times = GLTFAnimationSet.trackTimes(merged, samplers: present, maxKeys: limits.maxKeyframesPerTrack)
                 guard !times.isEmpty else { continue }
                 duration = max(duration, times[times.count - 1])
-                var translations: [Float] = []
-                var rotations: [Float] = []
-                var scales: [Float] = []
-                if let s = samplers[0] {
-                    translations.reserveCapacity(times.count * 3)
-                    var lowerKey = 0
-                    for t in times {
-                        let v = GLTFAnimationSet.sampleAscending(s, at: t, lowerKey: &lowerKey)
-                        translations.append(v.x); translations.append(v.y); translations.append(v.z)
-                    }
-                }
-                if let s = samplers[1] {
-                    rotations.reserveCapacity(times.count * 4)
-                    var lowerKey = 0
-                    for t in times {
-                        let v = GLTFMath.normalized(GLTFAnimationSet.sampleAscending(s, at: t, lowerKey: &lowerKey))
-                        rotations.append(v.x); rotations.append(v.y); rotations.append(v.z); rotations.append(v.w)
-                    }
-                }
-                if let s = samplers[2] {
-                    scales.reserveCapacity(times.count * 3)
-                    var lowerKey = 0
-                    for t in times {
-                        let v = GLTFAnimationSet.sampleAscending(s, at: t, lowerKey: &lowerKey)
-                        scales.append(v.x); scales.append(v.y); scales.append(v.z)
-                    }
-                }
+                let translations = samplers[0].map { GLTFAnimationSet.sampled($0, at: times) } ?? []
+                let rotations = samplers[1].map { GLTFAnimationSet.sampled($0, at: times) } ?? []
+                let scales = samplers[2].map { GLTFAnimationSet.sampled($0, at: times) } ?? []
                 sampledTracks[key] = tracks.count
                 try append(ModelPreviewPayload.AnimationTrack(jointIndex: UInt32(nodeJoints[node][0]), times: times, translations: translations, rotations: rotations, scales: scales), for: node)
             }
             guard !tracks.isEmpty else { continue }
             guard duration <= limits.maxAnimationDuration else { throw GLTFError.limitExceeded("animation \(ai) is longer than \(limits.maxAnimationDuration) s") }
-            var name = anim.name
-            var suffix = 2
-            while names.contains(name) {
-                name = GLTFNames.sanitize(anim.name, fallback: "animation\(ai)", maxBytes: max(1, limits.maxNameBytes - 8)) + "_\(suffix)"
-                suffix += 1
-            }
-            names.insert(name)
+            let name = uniqueName(anim.name, index: ai, taken: &names)
+            clipNames[ai] = name
             tracks.sort { $0.jointIndex < $1.jointIndex }
             clips.append(ModelPreviewPayload.AnimationClip(name: name, duration: duration, tracks: tracks))
             guard clips.count <= limits.maxAnimationClips else { throw GLTFError.limitExceeded("more than \(limits.maxAnimationClips) animations") }
@@ -203,9 +208,12 @@ struct GLTFAnimationSet {
     }
 
     static func unionTimes(_ samplers: [GLTFSamplerData], maxKeys: Int) -> [Float] {
+        trackTimes(mergedTimes(samplers), samplers: samplers, maxKeys: maxKeys)
+    }
+
+    private static func mergedTimes(_ samplers: [GLTFSamplerData]) -> [Float] {
         var ts: [Float] = []
         var stepTimes: Set<Float> = []
-        let cubics = samplers.filter { $0.interpolation == .cubic }
         for s in samplers {
             ts.append(contentsOf: s.times)
             if s.interpolation == .step, s.times.count > 1 {
@@ -231,6 +239,12 @@ struct GLTFAnimationSet {
                 unique[unique.count - 1] = t
             }
         }
+        return unique
+    }
+
+    private static func trackTimes(_ merged: [Float], samplers: [GLTFSamplerData], maxKeys: Int) -> [Float] {
+        var unique = merged
+        let cubics = samplers.filter { $0.interpolation == .cubic }
         if !cubics.isEmpty && unique.count > 1 {
             var dense: [Float] = []
             dense.reserveCapacity(unique.count * 2)
@@ -267,13 +281,31 @@ struct GLTFAnimationSet {
             let from = s.values[entry + s.comps + c], to = s.values[entry + 4 * s.comps + c]
             let leaving = span * s.values[entry + 2 * s.comps + c], arriving = span * s.values[entry + 3 * s.comps + c]
             let move = to - from
-            bend = max(bend, abs(6 * move - 4 * leaving - 2 * arriving), abs(6 * move - 2 * leaving - 4 * arriving))
-            reach = max(reach, abs(move), abs(leaving), abs(arriving))
+            bend = max(max(bend, abs(6 * move - 4 * leaving - 2 * arriving)), abs(6 * move - 2 * leaving - 4 * arriving))
+            reach = max(max(max(reach, abs(move)), abs(leaving)), abs(arriving))
         }
         guard reach > 0, bend.isFinite, reach.isFinite else { return 1 }
         let maxDeviation: Float = 0.01
         let share = min(1, (end - start) / span)
         return Int((share * (bend / (8 * maxDeviation * reach)).squareRoot()).rounded(.up))
+    }
+
+    private static func sampled(_ s: GLTFSamplerData, at times: [Float]) -> [Float] {
+        var out = [Float](repeating: 0, count: times.count * s.comps)
+        var place = 0
+        var lowerKey = 0
+        for t in times {
+            var v = sampleAscending(s, at: t, lowerKey: &lowerKey)
+            if s.comps == 4 {
+                v = GLTFMath.normalized(v)
+                out[place + 3] = v.w
+            }
+            out[place] = v.x
+            out[place + 1] = v.y
+            out[place + 2] = v.z
+            place += s.comps
+        }
+        return out
     }
 
     private static func sampleAscending(_ s: GLTFSamplerData, at t: Float, lowerKey: inout Int) -> GF4 {

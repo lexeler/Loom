@@ -1,5 +1,13 @@
 import Foundation
 
+public extension NSString {
+    func replacingExactly(in range: NSRange, with text: String) -> String {
+        let result = NSMutableString(string: self as String)
+        result.replaceExactly(in: range, with: text)
+        return result as String
+    }
+}
+
 public extension NSMutableString {
     func replaceExactly(in range: NSRange, with text: String) {
         #if canImport(Darwin)

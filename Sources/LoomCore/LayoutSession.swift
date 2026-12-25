@@ -38,6 +38,8 @@ public final class LoomLayoutSession {
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedGroups: [PlacedRowGroup] = []
+    public private(set) var awaitsRows = false
+    private var laterRows = Set<ObjectIdentifier>()
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
@@ -51,6 +53,7 @@ public final class LoomLayoutSession {
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
+        engine.fractionalFrames = document.usesFractionalFrames
     }
 
     public func holdsRowContent(_ element: Element) -> Bool {
@@ -229,10 +232,39 @@ public final class LoomLayoutSession {
         return changed
     }
 
+    public func buildMoreRows() {
+        for rows in runtime.lazyForEaches where rows.lazyState.openedAhead != nil && rows.realizedSpan != nil { rows.lazyState.openedAhead? += LoomRowMargins.step }
+    }
+
+    public func buildAllRows() {
+        for rows in runtime.lazyForEaches where rows.lazyState.openedAhead != nil && rows.realizedSpan != nil { rows.lazyState.openedAhead = .infinity }
+    }
+
+    public func awaitsRows(in scroll: Element, _ viewport: CGSize) -> Bool {
+        awaitsRows && runtime.lazyForEaches.contains { $0.lazyState.openedAhead != nil && RowWindow($0, in: viewport)?.scroll === scroll }
+    }
+
+    public func takeLaterRows() -> Set<ObjectIdentifier> {
+        defer { laterRows = [] }
+        return laterRows
+    }
+
+    private func opensWithItsWindow(_ rows: Element, in viewport: CGSize) -> Bool {
+        guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll, scroll.restsAtItsStart,
+              !runtime.hasLoadMore || scroll.sticksToBottom else { return false }
+        return !runtime.document.hasAppearanceHandlers || !runtime.document.handlesAppearance(under: rows.node)
+    }
+
     private func settleVisibleRows(in viewport: CGSize, holding held: [RowAnchor], except kept: Set<ObjectIdentifier>) {
         engine.settlesRows = true
         defer { engine.settlesRows = false }
+        awaitsRows = false
         guard !runtime.lazyForEaches.isEmpty else { return }
+        if hostRules.buildsRowsAheadLater {
+            for rows in runtime.lazyForEaches where rows.realizedSpan == nil {
+                rows.lazyState.openedAhead = opensWithItsWindow(rows, in: viewport) ? 0 : nil
+            }
+        }
         let released = releaseDistantRows(in: viewport)
         var changed = released
         while realizeVisibleRows(in: viewport) || changed {
@@ -245,21 +277,72 @@ public final class LoomLayoutSession {
         }
         if released { runtime.pruneGeometryTargets() }
         runtime.endInsertions()
-        for rows in runtime.lazyForEaches { rows.orderRealizedRows() }
+        for rows in runtime.lazyForEaches {
+            rows.orderRealizedRows()
+            guard rows.lazyState.openedAhead != nil, rows.realizedSpan != nil, !rows.isConcealed, !isHeld(rows) else { continue }
+            if missesRowsAhead(rows, in: viewport) { awaitsRows = true } else { rows.lazyState.openedAhead = nil }
+        }
+    }
+
+    private func missesRowsAhead(_ rows: Element, in viewport: CGSize) -> Bool {
+        let ahead = margins.ahead(of: rows, atLeast: hostRules.rowPadding)
+        guard let window = RowWindow(rows, in: viewport) else { return false }
+        if missingPlannedRow(rows, in: window) != nil { return true }
+        guard let opened = rows.lazyState.openedAhead, opened < ahead else { return false }
+        let offsets = rows.rowOffsets, limit = window.top + window.length * (1 + ahead)
+        let next = rows.firstUnrealizedLazyRow(from: window.firstBuiltRow(from: window.top - window.length * ahead), offsets: offsets, limit: limit, forward: true)
+        return next < offsets.count && offsets[next] <= limit
+    }
+
+    private func missingPlannedRow(_ rows: Element, in window: RowWindow, from start: Int = 0, ahead: CGFloat = .infinity) -> Int? {
+        guard let plan = rows.lazyState.plannedRows, plan.count == rows.rowCount, plan.rows.overlaps(window.shownRows) else { return nil }
+        let offsets = rows.rowOffsets, reach = window.length * ahead
+        return plan.rows.first { $0 >= start && !rows.isLazyRowRealized($0) && offsets[$0] >= window.top - reach && offsets[$0] <= window.top + window.length + reach }
+    }
+
+    private func planRows(_ rows: Element, in window: RowWindow, ahead margin: CGFloat) {
+        let shown = window.shownRows
+        if let plan = rows.lazyState.plannedRows, plan.rows.overlaps(shown) { return }
+        let first = window.firstBuiltRow(from: window.top - window.length * margin)
+        rows.lazyState.plannedRows = (first..<max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + margin))), rows.rowCount)
+    }
+
+    private func buildPlannedRows(_ rows: Element, in window: RowWindow, ahead: CGFloat) -> Bool {
+        var changed = false, next = 0
+        while let index = missingPlannedRow(rows, in: window, from: next, ahead: ahead), let row = runtime.realize(rows, row: index) {
+            changed = true
+            if rows.insertedSpan?.contains(index) != true { laterRows.insert(ObjectIdentifier(row)) }
+            next = index + 1
+        }
+        return changed
     }
 
     private func realizeVisibleRows(in viewport: CGSize) -> Bool {
         var changed = false
         for rows in runtime.lazyForEaches where rows.rowCount > 0 && !rows.isConcealed && !isHeld(rows) {
-            let window = RowWindow(rows, in: viewport), ahead = margins.ahead(of: rows, atLeast: hostRules.rowPadding)
+            let window = RowWindow(rows, in: viewport), margin = margins.ahead(of: rows, atLeast: hostRules.rowPadding)
+            let ahead = window.flatMap { window in rows.lazyState.openedAhead.map { min(margin, $0 + LoomRowMargins.edge / max(1, window.length)) } } ?? margin
             let offsets = window == nil ? [CGFloat](repeating: 0, count: rows.rowCount) : rows.rowOffsets
             let limit = window.map { $0.top + $0.length * (1 + ahead) } ?? 0
             let needsEstimate = window != nil && rows.estimatedRowHeight == 0 && rows.realizedSpan == nil
-            var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * ahead) } ?? 0
+            if let window, !needsEstimate, let opened = rows.lazyState.openedAhead {
+                if opened == 0 {
+                    planRows(rows, in: window, ahead: margin)
+                } else {
+                    let built = buildPlannedRows(rows, in: window, ahead: opened < margin ? ahead : .infinity)
+                    if opened >= margin { rows.lazyState.plannedRows = nil }
+                    if built {
+                        changed = true
+                        continue
+                    }
+                }
+            }
+            var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * (needsEstimate ? margin : ahead)) } ?? 0
             while true {
                 index = rows.firstUnrealizedLazyRow(from: index, offsets: offsets, limit: limit, forward: true)
-                guard index < offsets.count, offsets[index] <= limit, runtime.realize(rows, row: index) != nil else { break }
+                guard index < offsets.count, offsets[index] <= limit, let row = runtime.realize(rows, row: index) else { break }
                 changed = true
+                if let opened = rows.lazyState.openedAhead, opened > 0, rows.insertedSpan?.contains(index) != true { laterRows.insert(ObjectIdentifier(row)) }
                 if needsEstimate { break }
                 index += 1
             }
@@ -650,7 +733,7 @@ private extension Element {
         return found
     }
 
-    private var restsAtItsStart: Bool {
+    var restsAtItsStart: Bool {
         guard revealed.id == nil else { return false }
         if kind == .hscroll, rightToLeft { return scrollOffset.x >= contentSize.width - frame.width }
         return anchorsBottom ? sticksToBottom : scrollOffset == .zero

@@ -187,6 +187,10 @@ public struct ElementStyle {
     public var blend: String { element.storedStyle.blend }
     public var sampling: String { element.storedStyle.sampling }
     public var backdrop: Value { element.storedStyle.backdrop }
+    public var displacesBackdrop: Bool {
+        guard case let .record(fields) = backdrop else { return false }
+        return fields["material"]?.text == "displacement"
+    }
     public var stroke: Value { element.storedStyle.stroke }
     public var dash: Value { element.storedStyle.dash }
     public var lineCap: String { element.storedStyle.lineCap }

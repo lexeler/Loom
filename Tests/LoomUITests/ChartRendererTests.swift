@@ -697,7 +697,7 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertTrue(chartLayer.isEffectivelyZoomed)
         XCTAssertTrue(preview.isPieZoomed)
         XCTAssertEqual(preview.range.upperBound - preview.range.lowerBound, 1.0 / 7.0, accuracy: 1e-12)
-        let nextPage = try XCTUnwrap(preview.selectAdjacentPage(1))
+        let nextPage = try XCTUnwrap(preview.take(.page(1)))
         view.applyChartRange(previewElement, nextPage)
         view.updateNow()
         XCTAssertEqual(chartLayer.effectiveRange, nextPage)

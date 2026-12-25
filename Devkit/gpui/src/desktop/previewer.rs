@@ -7,8 +7,9 @@ use std::{
     time::Duration,
 };
 use zbus::{
-    blocking::{Connection, MessageIterator, connection::Builder, fdo::DBusProxy},
+    blocking::{Connection, MessageIterator, Proxy, connection::Builder, fdo::DBusProxy},
     message::{Message, Type},
+    proxy::MethodFlags,
     zvariant::OwnedValue,
 };
 
@@ -80,6 +81,11 @@ fn show(connection: &Connection, uri: &str) -> bool {
     }
 }
 
+fn hide(connection: &Connection) -> zbus::Result<()> {
+    let proxy = Proxy::new(connection, SERVICE, PATH, INTERFACE)?;
+    proxy.call_with_flags::<_, _, ()>("Close", MethodFlags::NoAutoStart.into(), &()).map(|_| ())
+}
+
 #[ffi_export]
 pub fn loom_previewer_connect(changed: extern "C" fn(bool)) -> bool {
     lock().is_none()
@@ -90,6 +96,14 @@ pub fn loom_previewer_connect(changed: extern "C" fn(bool)) -> bool {
 pub fn loom_previewer_show(uri: char_p::Ref<'_>) -> bool {
     let connection = lock().clone();
     connection.is_some_and(|connection| show(&connection, uri.to_str()))
+}
+
+#[ffi_export]
+pub fn loom_previewer_hide() {
+    let connection = lock().clone();
+    if let Some(connection) = connection {
+        let _ = hide(&connection);
+    }
 }
 
 #[cfg(test)]
@@ -123,5 +137,49 @@ mod tests {
         assert_eq!(visibility(&owner(BUS, SERVICE, "")), None);
         assert_eq!(visibility(&owner(BUS, "org.example.Other", ":1.4")), None);
         assert_eq!(visibility(&owner(":1.9", SERVICE, ":1.4")), None);
+    }
+
+    struct Previewer(std::sync::Arc<Mutex<Vec<String>>>);
+
+    #[zbus::interface(name = "org.gnome.NautilusPreviewer2")]
+    impl Previewer {
+        fn show_file(&self, uri: &str, _parent: &str, _toggle: bool, _activation_token: &str) {
+            self.0.lock().unwrap().push(format!("show:{uri}"));
+        }
+
+        fn close(&self) {
+            self.0.lock().unwrap().push("close".into());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires dbus-run-session"]
+    fn hiding_the_window_reaches_the_previewer() {
+        let Some(parent_bus) = std::env::var_os("LOOM_PREVIEWER_PARENT_BUS") else {
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let status = std::process::Command::new("dbus-run-session")
+                .arg("--").arg(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact"])
+                .arg(format!("{module}::hiding_the_window_reaches_the_previewer"))
+                .env("LOOM_PREVIEWER_PARENT_BUS", std::env::var_os("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default())
+                .env_remove("DBUS_SESSION_BUS_ADDRESS").status().unwrap();
+            assert!(status.success());
+            return;
+        };
+        let address = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").unwrap();
+        assert!(!address.is_empty() && address != parent_bus);
+        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let service = Builder::session().unwrap().name(SERVICE).unwrap()
+            .serve_at(PATH, Previewer(calls.clone())).unwrap().build().unwrap();
+        let connection = Builder::session().unwrap().method_timeout(PATIENCE).build().unwrap();
+        let uri = "file:///tmp/report.pdf";
+        assert!(show(&connection, uri));
+        *lock() = Some(connection.clone());
+        loom_previewer_hide();
+        lock().take();
+        assert_eq!(*calls.lock().unwrap(), [format!("show:{uri}"), "close".into()]);
+        service.release_name(SERVICE).unwrap();
+        assert!(hide(&connection).is_err());
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 }

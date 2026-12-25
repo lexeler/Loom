@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import LoomLayoutPlans
 
-final class Card {
+final class Card: LeavingCard {
     static let header: CGFloat = 56
     static let inset: CGFloat = 46
     static let footer: CGFloat = 60
@@ -264,8 +264,6 @@ final class Card {
 }
 
 extension Screen {
-    var showsMenu: Bool { painter.hostMenu != nil || painter.menu != nil || openMenu != nil }
-
     fileprivate var popoverOrigin: (frame: CGRect?, anchor: Card.Anchor?) {
         if let element = hit(menuPoint, Self.interactive)?.element {
             return (popoverAnchorFrame(for: element), Card.Anchor(screen: self, element: element))

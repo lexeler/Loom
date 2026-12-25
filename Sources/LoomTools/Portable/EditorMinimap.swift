@@ -38,15 +38,42 @@ enum EditorMinimap {
         }
 
         func forEachRow(_ body: (CGRect, Role) -> Void) {
-            let utf16 = text.utf16
+            let bytes = text.utf8, utf16 = text.utf16
             let maxCols = CGFloat(width - 14)
-            var start = utf16.startIndex
+            var start = bytes.startIndex
             for row in 0..<lineCount {
-                let separator = utf16[start...].firstIndex(of: 10)
-                let end = separator ?? utf16.endIndex
+                var end = start, length = 0, ascii = true
+                while end < bytes.endIndex {
+                    let byte = bytes[end]
+                    if byte == 10 { break }
+                    ascii = ascii && byte < 128
+                    length += 1
+                    bytes.formIndex(after: &end)
+                }
+                let hasSeparator = end < bytes.endIndex
+                let next = hasSeparator ? bytes.index(after: end) : end
+                if ascii {
+                    let crlf = hasSeparator && start < end && bytes[bytes.index(before: end)] == 13
+                    let lineEnd = crlf ? bytes.index(before: end) : end
+                    var first = start, spaces = 0
+                    while first < lineEnd && (bytes[first] == 32 || bytes[first] == 9) {
+                        bytes.formIndex(after: &first)
+                        spaces += 1
+                    }
+                    if first < lineEnd {
+                        let indent = min(maxCols - 4, CGFloat(spaces) * 0.65)
+                        let span = min(maxCols - indent, max(3, CGFloat(length - spaces - (crlf ? 1 : 0)) * 0.65))
+                        let trimmed = length <= EditorMinimap.maximumCopiedLineUnits
+                            ? String(decoding: bytes[first..<lineEnd], as: UTF8.self)[...]
+                            : text[first..<lineEnd]
+                        body(CGRect(x: 7 + indent, y: EditorMinimap.rowY(row), width: span, height: 1.5), role(for: trimmed))
+                    }
+                    start = next
+                    continue
+                }
                 let units = utf16[start..<end]
-                start = separator.map { utf16.index(after: $0) } ?? end
-                let hasCRLF = separator != nil && units.last == 13
+                start = next
+                let hasCRLF = hasSeparator && units.last == 13
                 let lineEnd = hasCRLF ? units.index(before: end) : end
                 let line = units.count <= EditorMinimap.maximumCopiedLineUnits
                     ? String(decoding: units[..<lineEnd], as: UTF16.self)[...]
