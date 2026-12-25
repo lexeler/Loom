@@ -7,6 +7,8 @@ public protocol LoomDocumentTextInput: AnyObject {
     var string: String { get }
     var selection: NSRange { get }
     var markedRange: NSRange { get }
+    var accessibility: LoomEditorAccessibility { get }
+    func setAccessibilityLabel(_ label: String?)
     func insert(_ text: String, replacing range: NSRange)
     func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
     func unmark()
@@ -19,6 +21,7 @@ public protocol LoomDocumentTextInput: AnyObject {
 }
 
 public extension LoomDocumentTextInput {
+    func setAccessibilityLabel(_ label: String?) {}
     func handleKey(_ event: LoomInputEvent) -> Bool { false }
 }
 
