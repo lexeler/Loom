@@ -214,8 +214,8 @@ mod tests {
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            OUTLINED, STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, stage, soft::{loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
+            Item, OUTLINED, STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
+            loom_path_again, loom_path_begin, loom_path_close, loom_path_dash, loom_path_fill, loom_path_stroke, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, stage, soft::{loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
         },
     };
     use std::cell::Cell;
@@ -593,6 +593,124 @@ mod tests {
         stage(|s| (s.sweep_long_paths(), s.sweep_long_paths()));
         assert!(stage(|s| s.long_paths.is_empty() && s.earlier_long_paths.is_empty()));
         assert!(!loom_path_again(kept, RED));
+        reset();
+    }
+
+    #[test]
+    fn a_path_that_gpui_cannot_build_changes_no_pixel_of_a_picture() {
+        let _guard = exclusive();
+        let faded: fn(&dyn Fn()) = |content| {
+            assert!(loom_fade_begin());
+            quad(0., 0., 50., 20., BLUE);
+            content();
+            assert!(loom_fade_end(0.5));
+        };
+        let masked: fn(&dyn Fn()) = |content| {
+            assert!(loom_group_begin(0., 0., 100., 100., true));
+            quad(0., 0., 100., 100., BLUE);
+            loom_group_next();
+            content();
+            quad(0., 0., 40., 40., RED);
+            assert!(loom_group_end(0, 1.));
+        };
+        let blurred: fn(&dyn Fn()) = |content| {
+            loom_blur_begin();
+            quad(0., 0., 50., 20., BLUE);
+            content();
+            assert!(loom_blur_end(2.));
+        };
+        let one_point: &dyn Fn() = &|| {
+            loom_path_begin();
+            loom_path_move(10., 10.);
+            loom_path_fill(RED, false);
+        };
+        let huge: &dyn Fn() = &|| shape(&[(0., 0.), (3e38, 3e38), (-3e38, 3e38)], RED);
+        let none: &dyn Fn() = &|| ();
+        for within in [faded, masked, blurred] {
+            let frame = |bad: &dyn Fn()| {
+                start(1.);
+                within(bad);
+                let [draw] = &pictures()[..] else { panic!() };
+                (draw.bounds, draw.data.size(0), draw.data.as_bytes(0).unwrap().to_vec())
+            };
+            let plain = frame(none);
+            for bad in [one_point, huge] {
+                assert!(frame(bad) == plain);
+            }
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_path_under_an_empty_clip_is_outside_and_one_under_a_pixel_is_not() {
+        let _guard = exclusive();
+        start(1.);
+        for (width, height) in [(0., 20.), (20., 0.), (1., 1.)] {
+            loom_clip_push(10., 10., width, height);
+            block(10., 10., 20., 20., RED);
+            loom_clip_pop();
+        }
+        let outside = STAGE.with_borrow(|s| s.frame.items.iter().map(Item::is_outside).collect::<Vec<_>>());
+        assert_eq!(outside, [true, true, false]);
+        reset();
+    }
+
+    #[test]
+    fn a_kept_dashed_stroke_is_sent_again_in_a_picture_with_its_dash() {
+        let _guard = exclusive();
+        let blurred: fn(&dyn Fn()) = |content| {
+            loom_blur_begin();
+            content();
+            assert!(loom_blur_end(2.));
+        };
+        let masked: fn(&dyn Fn()) = |content| {
+            assert!(loom_group_begin(0., 0., 100., 100., true));
+            quad(0., 0., 100., 100., BLUE);
+            loom_group_next();
+            content();
+            assert!(loom_group_end(0, 1.));
+        };
+        let line = |dash: f32| {
+            let points: Vec<_> = (0..64).map(|i| (10. + i as f32, 20. + (i % 2) as f32)).collect();
+            loom_path_begin();
+            loom_path_move(points[0].0, points[0].1);
+            for (x, y) in &points[1..] {
+                loom_path_line(*x, *y);
+            }
+            if dash > 0. {
+                loom_path_dash(dash);
+                loom_path_dash(dash);
+            }
+            loom_path_stroke(RED, 4., 0, 0);
+        };
+        for within in [blurred, masked] {
+            reset();
+            let play = |again: Option<u64>, dash: f32| {
+                begin(rect(0., 0., 200., 200.), 1.);
+                set_window_effects(false);
+                let (kept, sent) = (Cell::new(0), Cell::new(false));
+                within(&|| {
+                    if let Some(name) = again && loom_path_again(name, RED) {
+                        (kept.set(name), sent.set(true));
+                        return;
+                    }
+                    line(dash);
+                    kept.set(loom_path_kept());
+                });
+                let [draw] = &pictures()[..] else { panic!() };
+                let bytes = draw.data.as_bytes(0).unwrap().to_vec();
+                stage(|s| {
+                    s.layers.sweep(drop);
+                    s.sweep_long_paths();
+                });
+                (kept.get(), bytes, sent.get())
+            };
+            let (name, first, _) = play(None, 6.);
+            assert_ne!(name, 0);
+            let (_, second, sent) = play(Some(name), 6.);
+            assert!(sent && second == first);
+            assert!(play(None, 0.).1 != first);
+        }
         reset();
     }
 }
