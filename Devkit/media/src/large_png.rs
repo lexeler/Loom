@@ -1,4 +1,4 @@
-use super::{Colors, MAX_EDGE, Media, Size, large::fits_file, premultiply, still};
+use super::{Colors, MAX_EDGE, Media, Size, jpeg::fits_file, premultiply, still};
 use image::{DynamicImage, RgbaImage, metadata::Orientation};
 use png::{BitDepth, ColorType, Decoder, Limits, Transformations};
 use std::io::Cursor;

@@ -443,6 +443,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { first.append($0) }
         advanceScroll(by: 0.5)
         XCTAssertEqual(scroll.scrollOffset.y, 200, accuracy: 0.01)
+        XCTAssertEqual(view.animatedScrollOffset(of: scroll), scroll.scrollOffset.y)
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { second.append($0) }
         XCTAssertTrue(first.isEmpty && second.isEmpty)
         advanceScroll(by: 0.5)
@@ -450,6 +451,7 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(first, [true])
         XCTAssertEqual(second, [true])
         XCTAssertNil(view.scrollFlight(of: scroll))
+        XCTAssertNil(view.animatedScrollOffset(of: scroll))
     }
 
     func testUserCanStopBothRequestsAtTheShownOffset() throws {

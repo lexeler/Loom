@@ -76,8 +76,8 @@ struct FlatDrawing<Theme: FlatTheme> {
 
     init() {}
 
-    init(_ e: Element, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, isLifted: (Element) -> Bool) {
-        visit(e, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), theme: theme, grid: grid, shaper: shaper, isLifted: isLifted, root: true)
+    init(_ e: Element, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, isLifted: (Element) -> Bool, skipRootBackground: Bool = false) {
+        visit(e, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), theme: theme, grid: grid, shaper: shaper, isLifted: isLifted, root: true, skipBackground: skipRootBackground)
     }
 
     func overlay(_ index: Int, scale: CGFloat) -> (box: CGRect, ops: [Op])? {
@@ -104,7 +104,7 @@ struct FlatDrawing<Theme: FlatTheme> {
         overlays[level - 1].append(op)
     }
 
-    private mutating func visit(_ e: Element, origin: CGPoint, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, isLifted: (Element) -> Bool, root: Bool = false) {
+    private mutating func visit(_ e: Element, origin: CGPoint, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, isLifted: (Element) -> Bool, root: Bool = false, skipBackground: Bool = false) {
         let s = e.style
         if s.hidden { return }
         if isLifted(e) {
@@ -120,28 +120,28 @@ struct FlatDrawing<Theme: FlatTheme> {
         let alpha = root ? 1 : s.opacity
         if alpha < 1, e.children.isEmpty, e.kind == .svg || e.kind == .text || s.borderWidth > 0 {
             var content = FlatDrawing()
-            content.paint(e, s, in: r, alpha: 1, roundsImage: r != frame, theme: theme, grid: grid, shaper: shaper)
+            content.paint(e, s, in: r, alpha: 1, roundsImage: r != frame, theme: theme, grid: grid, shaper: shaper, skipBackground: skipBackground)
             if !content.ops.isEmpty { append(.translucent(r, alpha, content.ops)) }
             return
         }
-        paint(e, s, in: r, alpha: alpha, roundsImage: !root || r != frame, theme: theme, grid: grid, shaper: shaper)
+        paint(e, s, in: r, alpha: alpha, roundsImage: !root || r != frame, theme: theme, grid: grid, shaper: shaper, skipBackground: skipBackground)
         let childOrigin = CGPoint(x: r.minX, y: r.minY)
         for c in e.children { visit(c, origin: childOrigin, theme: theme, grid: grid, shaper: shaper, isLifted: isLifted) }
     }
 
-    private mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?) {
+    private mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, skipBackground: Bool = false) {
         func color(_ c: LoomColor) -> LoomColor { alpha < 1 ? Theme.faded(c, by: alpha) : c }
         switch e.kind {
         case .circle:
-            if let c = theme.colorOrNil(s.background ?? s.foreground) { append(.fill(r, color(c), min(r.width, r.height) / 2, ellipse: r.width == r.height)) }
+            if !skipBackground, let c = theme.colorOrNil(s.background ?? s.foreground) { append(.fill(r, color(c), min(r.width, r.height) / 2, ellipse: r.width == r.height)) }
         case .rect:
-            if let c = theme.colorOrNil(s.background ?? s.foreground) { append(.fill(r, color(c), s.cornerRadius, ellipse: false)) }
+            if !skipBackground, let c = theme.colorOrNil(s.background ?? s.foreground) { append(.fill(r, color(c), s.cornerRadius, ellipse: false)) }
         case .divider:
             let slot = r.inset(by: s.padding)
             let ink = grid.divider(slot, slot: slot.size, vertical: e.isInRow)
             append(.fill(ink, color(theme.color(s.foreground ?? s.background, default: "separator")), 0, ellipse: false))
         default:
-            if let c = theme.colorOrNil(s.background) {
+            if !skipBackground, let c = theme.colorOrNil(s.background) {
                 if let corners = Theme.drawnCorners(s) {
                     append(.drawnFill(r, color(c), corners))
                 } else {

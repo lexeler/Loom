@@ -6,7 +6,7 @@ public enum LoomCaches {
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
-        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
+        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + BareFlatTextKey.cache.bytes + LoomImagePipeline.cachedBytes
             + RadialRaster.cache.bytes + BarLayer.knobs.bytes + ChartTextCache.labels.bytes
     }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
@@ -19,6 +19,10 @@ public enum LoomCaches {
         ImageLayer.placeholders.removeAll()
         LoomDrawnBox.cache.removeAll()
         FlatImageKey.cache.removeAll()
+        BareFlatTextKey.cache.removeAll()
+        #if (DEBUG || LOOM_BENCH) && os(macOS)
+        BareFlatTextKey.purgeScenes()
+        #endif
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()
         LoomIconRaster.shared.removeAll()

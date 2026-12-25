@@ -4,6 +4,7 @@ enum LoomUnicode {
     static let zeroWidthJoiner: Unicode.Scalar = "\u{200D}"
     static let emojiPresentationSelector: Unicode.Scalar = "\u{FE0F}"
     private static let handshake: Unicode.Scalar = "\u{1F91D}"
+    private static let skinTones: ClosedRange<Unicode.Scalar> = "\u{1F3FB}" ... "\u{1F3FF}"
 
     static func call(_ fn: Builtin, _ args: ValueBuffer) -> Value {
         let first = args.first ?? .null
@@ -37,19 +38,32 @@ enum LoomUnicode {
 
     static func fromCodepoints(_ value: Value) -> Value {
         guard let items = value.asList, items.count <= VM.collectionLimit else { return .null }
-        var scalars = String.UnicodeScalarView()
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(items.count)
         for item in items {
             guard let code = VM.exactInt(item), code >= 0, code <= Int(UInt32.max),
                   let scalar = Unicode.Scalar(UInt32(code)) else { return .null }
-            scalars.append(scalar)
+            if scalar.isASCII {
+                bytes.append(UInt8(truncatingIfNeeded: scalar.value))
+            } else {
+                bytes.append(contentsOf: UTF8.encode(scalar)!)
+            }
         }
-        return VM.string(String(scalars))
+        return VM.string(String(decoding: bytes, as: UTF8.self))
     }
 
     static func withoutSkinTone(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.filter {
-            $0 != emojiPresentationSelector && !$0.properties.isEmojiModifier
-        }))
+        let scalars = text.unicodeScalars
+        var result = "", kept = scalars.startIndex, index = kept
+        while index != scalars.endIndex {
+            let scalar = scalars[index], next = scalars.index(after: index)
+            if scalar == emojiPresentationSelector || skinTones.contains(scalar) {
+                result += text[kept ..< index]
+                kept = next
+            }
+            index = next
+        }
+        return kept == scalars.startIndex ? text : result + text[kept...]
     }
 
     static func withSkinTone(_ text: String, _ modifier: String) -> String? {
@@ -91,19 +105,30 @@ enum LoomUnicode {
     }
 
     static func normalizedEmoji(_ text: String) -> String {
-        var result = ""
+        let scalars = text.unicodeScalars
+        var result = "", kept = scalars.startIndex, index = kept
         var needsSelector = false
-        for scalar in text.unicodeScalars {
-            if needsSelector, !scalar.properties.isVariationSelector, !scalar.properties.isEmojiModifier {
+        while index != scalars.endIndex {
+            let scalar = scalars[index]
+            if needsSelector, !scalar.properties.isVariationSelector, !skinTones.contains(scalar) {
+                result += text[kept ..< index]
                 result.unicodeScalars.append(emojiPresentationSelector)
+                kept = index
             }
-            result.unicodeScalars.append(scalar)
-            needsSelector = scalar.properties.isEmoji && !scalar.properties.isEmojiPresentation
+            needsSelector = mayBeEmoji(scalar) && scalar.properties.isEmoji && !scalar.properties.isEmojiPresentation
+            scalars.formIndex(after: &index)
         }
-        if needsSelector {
-            result.unicodeScalars.append(emojiPresentationSelector)
-        }
+        guard needsSelector || kept != scalars.startIndex else { return text }
+        result += text[kept...]
+        if needsSelector { result.unicodeScalars.append(emojiPresentationSelector) }
         return result
+    }
+
+    private static func mayBeEmoji(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x23, 0x2A, 0x30 ... 0x39, 0xA9, 0xAE, 0x203C ... 0x3299, 0x1F000...: true
+        default: false
+        }
     }
 }
 
