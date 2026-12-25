@@ -691,5 +691,123 @@ final class PortableHostedLayerTests: XCTestCase {
             XCTAssertNil(LoomAssets.data(name), name)
         }
     }
+
+    func testAnImageLoadFadesOverTheOldPictureInAFifthOfASecond() throws {
+        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), new = try solid([0, 0, 255, 255])
+        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        _ = try placed(load.layer)
+        load.image = old
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        load.load { deliver = $0; return nil }
+        deliver?(new, true)
+        XCTAssertEqual(load.layer.animationKeys(), ["contents"])
+        XCTAssertEqual(try pixel(load.layer, 10, 10), [255, 0, 0, 255])
+        pass(0.1)
+        let middle = try pixel(load.layer, 10, 10)
+        XCTAssertEqual(Double(middle[0]), 128, accuracy: 2)
+        XCTAssertEqual(Double(middle[2]), 128, accuracy: 2)
+        XCTAssertEqual(middle[3], 255)
+        pass(0.1)
+        XCTAssertEqual(try pixel(load.layer, 10, 10), [0, 0, 255, 255])
+    }
+
+    func testAnImageLoadShowsItsFirstPictureWithoutAFade() throws {
+        let load = LoomImageLoad(), picture = try solid([255, 0, 0, 255])
+        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        _ = try placed(load.layer)
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        load.load { deliver = $0; return nil }
+        deliver?(picture, true)
+        XCTAssertNil(load.layer.animationKeys())
+        XCTAssertNil(load.layer.runs?.pose.transition)
+        XCTAssertEqual(try pixel(load.layer, 10, 10), [255, 0, 0, 255])
+    }
+
+    func testAnImageLoadDoesNotFadeWhenTheArrivalIsNotAnimated() throws {
+        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), new = try solid([0, 0, 255, 255])
+        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        _ = try placed(load.layer)
+        load.image = old
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        load.load { deliver = $0; return nil }
+        deliver?(new, false)
+        XCTAssertNil(load.layer.animationKeys())
+        XCTAssertNil(load.layer.runs?.pose.transition)
+        XCTAssertEqual(try pixel(load.layer, 10, 10), [0, 0, 255, 255])
+    }
+
+    func testSettingAnImageDirectlyEndsAFade() throws {
+        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), middle = try solid([0, 0, 255, 255]), last = try solid([0, 255, 0, 255])
+        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        _ = try placed(load.layer)
+        load.image = old
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        load.load { deliver = $0; return nil }
+        deliver?(middle, true)
+        XCTAssertEqual(load.layer.animationKeys(), ["contents"])
+        pass(0.1)
+        load.image = last
+        XCTAssertNil(load.layer.animationKeys())
+        XCTAssertNil(load.layer.runs?.pose.transition)
+        XCTAssertEqual(try pixel(load.layer, 10, 10), [0, 255, 0, 255])
+    }
+
+    func testClearingAnImageEndsAFade() throws {
+        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255]), new = try solid([0, 0, 255, 255])
+        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        _ = try placed(load.layer)
+        load.image = old
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        load.load { deliver = $0; return nil }
+        deliver?(new, true)
+        XCTAssertEqual(load.layer.animationKeys(), ["contents"])
+        load.clear()
+        XCTAssertNil(load.image)
+        XCTAssertNil(load.layer.contents)
+        XCTAssertNil(load.layer.animationKeys())
+        XCTAssertNil(load.layer.runs?.pose.transition)
+    }
+
+    func testAnImageLoadReportsEachDeliveryOnce() throws {
+        let load = LoomImageLoad(), first = try solid([255, 0, 0, 255], side: 4), second = try solid([0, 0, 255, 255], side: 5)
+        var shown: [Int] = []
+        load.didDisplay = { shown.append($0.width) }
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        load.load { deliver = $0; return nil }
+        deliver?(first, true)
+        deliver?(second, false)
+        deliver?(nil, true)
+        XCTAssertEqual(shown, [4, 5])
+    }
+
+    func testAnImageLoadReportsItsShownPictureAndSpaceOnlyWhileStarting() throws {
+        let load = LoomImageLoad(), old = try solid([255, 0, 0, 255], side: 4), new = try solid([0, 0, 255, 255], side: 5)
+        load.layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        _ = try placed(load.layer)
+        XCTAssertNil(LoomImageLoad.shownImage)
+        XCTAssertNil(LoomImageLoad.rasterSpace)
+        load.image = old
+        var shown: [Int] = []
+        load.didDisplay = { shown.append($0.width) }
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        var offered: LoomPixelImage?, space: LoomColorSpace?
+        load.load { update in
+            deliver = update
+            space = LoomImageLoad.rasterSpace
+            offered = LoomImageLoad.shownImage
+            update(old, false)
+            return LoomImageRequest {}
+        }
+        XCTAssertTrue(offered === old)
+        XCTAssertEqual(space, LoomRasterSpace.sRGB)
+        XCTAssertNil(LoomImageLoad.shownImage)
+        XCTAssertNil(LoomImageLoad.rasterSpace)
+        XCTAssertEqual(shown, [4])
+        XCTAssertNil(load.layer.animationKeys())
+        deliver?(new, true)
+        XCTAssertTrue(load.image === new)
+        XCTAssertEqual(shown, [4, 5])
+        XCTAssertEqual(load.layer.animationKeys(), ["contents"])
+    }
 }
 #endif

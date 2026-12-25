@@ -174,7 +174,7 @@ final class SoftwarePictureTests: XCTestCase {
     }
 
     func testMasksAndBlends() throws {
-        for blend in [LoomPictureDrawing.Blend.normal, .copy, .softLight, .sourceIn, .destinationIn] {
+        for blend in [LoomPictureDrawing.Blend.normal, .copy, .softLight, .sourceIn, .destinationIn, .destinationOut, .difference] {
             var drawing = drawing()
             drawing.fill(drawing.bounds, green)
             drawing.draw(try dot(), in: CGRect(x: 6, y: 3, width: 12, height: 12), blend: blend)
@@ -186,6 +186,71 @@ final class SoftwarePictureTests: XCTestCase {
         drawing.clip(to: CGRect(x: 1, y: 2, width: 12, height: 12), mask: try dot())
         drawing.fill(drawing.bounds, red)
         try compare(drawing, worst: 3, mean: 0.5)
+        drawing.clip(to: CGRect(x: 4, y: 5, width: 12, height: 12), mask: try dot())
+        drawing.fill(drawing.bounds, blue, blend: .difference)
+        drawing.clear(CGRect(x: 6, y: 6, width: 4, height: 9))
+        try compare(drawing, worst: 3, mean: 0.5, note: "nested")
+        drawing.fillGradient([red, blue], from: .zero, to: CGPoint(x: 0, y: 18))
+        try compare(drawing, worst: 4, mean: 0.5, note: "nested gradient")
+    }
+
+    func testStrokedEllipses() throws {
+        for (rect, width) in [(CGRect(x: 2, y: 2, width: 14, height: 14), 2), (CGRect(x: 2, y: 2, width: 14, height: 14), 1), (CGRect(x: 1.5, y: 3, width: 21, height: 11), 1), (CGRect(x: 8, y: 6, width: 7, height: 7), 5)] as [(CGRect, CGFloat)] {
+            var drawing = drawing()
+            drawing.strokeEllipse(rect, red, width: width)
+            try compare(drawing, worst: 22, mean: 0.6, note: "\(rect) \(width)")
+        }
+    }
+
+    func testRoundedClips() throws {
+        for (rect, radius) in [(CGRect(x: 1, y: 1, width: 16, height: 16), 8), (CGRect(x: 2, y: 3, width: 20, height: 12), 4), (CGRect(x: 2, y: 3, width: 20, height: 12), 0)] as [(CGRect, CGFloat)] {
+            var drawing = drawing()
+            drawing.clip(to: rect, cornerRadius: radius)
+            drawing.fillGradient([red, green], from: .zero, to: CGPoint(x: 0, y: 18))
+            drawing.clip(to: CGRect(x: 4, y: 2, width: 12, height: 12), mask: try dot())
+            drawing.fill(drawing.bounds, blue)
+            try compare(drawing, worst: 14, mean: 0.8, note: "\(rect) \(radius)")
+        }
+    }
+
+    func testClipsWithAPath() throws {
+        let ring = "M0 0H10V10H0ZM3 3V7H7V3Z", drop = "M5 0C9 4 10 5 10 7 10 9 8 10 5 10Q0 10 0 7C0 5 1 4 5 0"
+        for (data, mirrored) in [(ring, false), (drop, false), (drop, true)] {
+            for scale: CGFloat in [1, 2] {
+                var drawing = drawing(scale: scale)
+                if mirrored { drawing.mirror(vertically: true) }
+                drawing.clip(to: CGRect(x: 2, y: 1, width: 18, height: 15), path: data, box: CGSize(width: 10, height: 10))
+                drawing.fill(drawing.bounds, blue)
+                try compare(drawing, worst: 24, mean: 0.8, note: "\(data) \(mirrored) \(scale)")
+            }
+        }
+    }
+
+    func testGradientsWithPlacesForTheirColors() throws {
+        for (colors, places) in [([red, green], [0.2, 1]), ([green, red], [1, 0.2]), ([red, blue, green], [0, 0.7, 0.9])] as [([LoomColor], [CGFloat])] {
+            var drawing = drawing()
+            drawing.fillGradient(colors, locations: places, from: .zero, to: CGPoint(x: 0, y: 18))
+            try compare(drawing, worst: places.count > 2 ? 10 : 3, mean: 1.2, note: "\(places)")
+        }
+    }
+
+    func testALineIsDrawnInTheMiddleByItsInk() throws {
+        var drawing = LoomPictureDrawing(size: CGSize(width: 40, height: 40), scale: 2)
+        drawing.fill(drawing.bounds, blue)
+        drawing.drawCentered(LoomCoreTextBackend.Label("H", font: .systemFont(ofSize: 20), color: red), in: drawing.bounds)
+        let picture = try XCTUnwrap(drawing.image().flatMap(grid))
+        let inked: (Int, Int) -> Bool = { picture.bytes($0, $1).z > 200 }
+        let columns = (0 ..< 80).filter { x in (0 ..< 80).contains { inked(x, $0) } }, rows = (0 ..< 80).filter { y in (0 ..< 80).contains { inked($0, y) } }
+        XCTAssertEqual(Double(try XCTUnwrap(columns.first) + XCTUnwrap(columns.last)) / 2, 39.5, accuracy: 1.5)
+        XCTAssertEqual(Double(try XCTUnwrap(rows.first) + XCTUnwrap(rows.last)) / 2, 39.5, accuracy: 1.5)
+        try compare(drawing, worst: 40, mean: 1)
+    }
+
+    func testAShadedAreaKeepsItsMaskOnEveryRow() throws {
+        var picture = try XCTUnwrap(LoomSoftwarePicture(drawing(4, 6, scale: 1), grid: grid))
+        let clip = LoomSoftwarePicture.Clip(columns: 0 ..< 4, rows: 0 ..< 6, mask: [Float](repeating: 0.5, count: 24), isCrisp: false)
+        picture.paint(.gradient([green, green], locations: nil, from: .zero, to: CGPoint(x: 0, y: 6)), transform: .identity, clip: clip, grid: grid)
+        XCTAssertEqual((0 ..< 6).map { picture.pixels[$0 * picture.bytesPerRow + 3] }, [128, 128, 128, 128, 128, 128])
     }
 
     func testGradientsAndOpaquePictures() throws {

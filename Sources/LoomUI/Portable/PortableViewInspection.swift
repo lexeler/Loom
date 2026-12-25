@@ -114,6 +114,7 @@ extension LoomView: LoomControlTimelineHost {
 public enum LoomShaders {
     public static var isAvailable: Bool { LoomView.makeSurface != nil }
     public static func register(bundle: Bundle) {}
+    public static func compileError(_ document: Document) -> (message: String, line: Int, column: Int)? { nil }
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
