@@ -135,6 +135,22 @@ struct GridSectionCursor {
         isHeader(index) ? nil : (index - start) % columns
     }
 
+    func forEachFirstColumn(in span: ClosedRange<Int>, columns: Int, _ visit: (Int) -> Void) {
+        var section = headers.lowerBound(of: span.lowerBound)
+        var first = section == 0 ? 0 : headers[section - 1] + 1
+        while first <= span.upperBound {
+            let end = section < headers.count ? min(headers[section], span.upperBound + 1) : span.upperBound + 1
+            let skip = max(0, span.lowerBound - first)
+            var index = first + (skip + columns - 1) / columns * columns
+            while index < end {
+                visit(index)
+                index += columns
+            }
+            first = end + 1
+            section += 1
+        }
+    }
+
     mutating func hasSibling(atLeast height: CGFloat, for index: Int, columns: Int, heights: [CGFloat]) -> Bool {
         guard let column = column(index, columns: columns) else { return false }
         let first = index - column
@@ -444,6 +460,19 @@ extension LayoutEngine {
                 let w = col == nil ? g.width : g.cellWidth
                 var y = origin.y + offsets[i]
                 let views = row.layoutChildren
+                if col != nil, views.count == 1, uniform {
+                    let rc = views[0]
+                    let rs = rc.storedStyle
+                    if LayoutEngine.fillsColumn(rc), rs.height == nil, rs.heightPercent == nil, rs.maxHeight?.isFinite != true,
+                       rs.minWidth == nil, rs.minHeight == nil, rs.margin == nil, rs.layoutBox == nil {
+                        let r = CGRect(x: x, y: y, width: w, height: g.cellHeight)
+                        if !LayoutEngine.settled(rc, r) { self.place(rc, r) }
+                        if !rc.bit(Element.measuredBit) { rc.remember(cellProposal, r.size, .exact) }
+                        row.subtreeNeedsLayout = false
+                        row.needsLayout = false
+                        continue
+                    }
+                }
                 for rc in views {
                     let sz = size(rc, col == nil ? headerProposal : cellProposal)
                     let h = col == nil || views.count > 1 ? sz.height : gridCellHeight(rc, sz.height, g)

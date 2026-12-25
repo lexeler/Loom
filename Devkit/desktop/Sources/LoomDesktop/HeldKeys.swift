@@ -4,9 +4,11 @@ extension Screen {
     func keyUp(_ name: String) { releaseKey(Self.documented[name] ?? name.lowercased()) }
 }
 
+#if !os(Android)
+import Loom2D
+
 #if os(Linux) || os(Windows)
 import CLoomHost
-import Loom2D
 
 extension Desktop {
     private static var hearsGamepads = false
@@ -17,6 +19,11 @@ extension Desktop {
         loom_host_on_gamepad { Desktop.reader?.playsGame == true }
     }
 }
+#else
+extension Desktop {
+    static func hearGamepads() {}
+}
+#endif
 
 extension Screen {
     var playsGame: Bool { physicsSimulation?.isRunning == true || scenes?.isRunning == true || nestedScreens.contains(where: \.playsGame) }
@@ -30,10 +37,10 @@ extension Screen {
         return physicsSimulation?.hearsKeys == true || scenes?.hearsKeys == true ? false : nil
     }
 
-    func releaseKey(_ name: String) {
-        physicsSimulation?.releaseKey(name)
-        scenes?.releaseKey(name)
-        for child in nestedScreens { child.releaseKey(name) }
+    @discardableResult
+    func releaseKey(_ name: String) -> Bool {
+        let taken = [physicsSimulation?.releaseKey(name), scenes?.releaseKey(name)].contains(true)
+        return nestedScreens.reduce(taken) { $1.releaseKey(name) || $0 }
     }
 
     func releaseKeys() {
@@ -50,7 +57,7 @@ extension Desktop {
 extension Screen {
     var playsGame: Bool { false }
     func playKey(_ name: String, modifiers: UInt32) -> Bool? { nil }
-    func releaseKey(_ name: String) {}
+    @discardableResult func releaseKey(_ name: String) -> Bool { false }
     func releaseKeys() {}
 }
 #endif

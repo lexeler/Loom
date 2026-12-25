@@ -328,6 +328,28 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(reported, ["1:5"])
     }
 
+    func testLeavingAPagerPageEndsTimeEditing() throws {
+        let screen = try Screen(document: LoomCompiler.compile("""
+        state page = 0
+        Pager(selection: $page) {
+            VStack { TimePicker(time: ["hours": 9, "minutes": 5]).onChange { emit("changed") } }
+            VStack { TextField("Name").id("name") }
+        }
+        """), title: "", size: size, state: [:])
+        screen.emitted = { _, _ in XCTFail("The inactive picker changed"); return true }
+        draw(screen)
+        screen.key("tab", modifiers: 0)
+        draw(screen)
+        XCTAssertTrue(screen.editing)
+        screen.change(0) { $0.set("page", .int(1)) }
+        draw(screen)
+        XCTAssertFalse(screen.editing)
+        type(screen, "4")
+        screen.key("tab", modifiers: 0)
+        type(screen, "5")
+        XCTAssertEqual(screen.text("name"), "5")
+    }
+
     func testBadTimesAreShownAndEdited() throws {
         for (time, count, edited) in [("nil", 2, "1:0"), ("\"noon\"", 2, "1:0"), ("[\"hours\": 0.0 / 0.0, \"minutes\": 1.0 / 0.0, \"seconds\": 0.0 / 0.0]", 2, "1:0"),
                                       ("[\"hours\": 4000000000000000000, \"minutes\": -4000000000000000000, \"seconds\": 99]", 3, "1:-4000000000000000000:99")] {

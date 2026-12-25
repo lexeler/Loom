@@ -50,6 +50,40 @@ final class ShaderFastPathTests: XCTestCase {
         XCTAssertEqual(state.draws, draws, "nor does the text path")
     }
 
+    @MainActor func testViewsThatChangeTogetherShareOneCommandBuffer() throws {
+        guard LoomShaders.isAvailable, LoomShaders.shared.pipeline("gradient") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
+        let (view, window) = try host(##"""
+        state top = "#FF0000"
+        state wide = 16
+        HStack {
+            MetalView("gradient", top, "#0000FF").frame(width: 16, height: 16).id("a")
+            MetalView("gradient", top, "#00FF00").frame(width: 16, height: 16).id("b")
+            MetalView("gradient", top, "#000000").frame(width: wide, height: 16).id("c")
+        }
+        """##, trust: .app, width: 96)
+        defer { window.close() }
+        let states = try ["a", "b", "c"].map { try shader(view, $0) }
+        for (name, value) in [("top", Value.string("#FFFFFF")), ("wide", .double(24))] {
+            let batches = LoomShaders.batchCount, shown = states.map(\.shown)
+            view.runtime.set(name, value)
+            view.updateNow()
+            XCTAssertEqual(LoomShaders.batchCount, batches + 1, name)
+            XCTAssertEqual(states[2].shown, shown[2] + 1, "the picture is on its layer when the update returns")
+        }
+        LoomShaderBatch.record(0.02, for: states)
+        XCTAssertEqual(states.map(\.soloDraws), [60, 60, 60], "a slow batch draws its views alone, so that each is timed by itself")
+        let batches = LoomShaders.batchCount
+        view.runtime.set("top", .string("#222222"))
+        view.updateNow()
+        XCTAssertEqual(LoomShaders.batchCount, batches)
+        XCTAssertEqual(states.map(\.soloDraws), [59, 59, 59])
+        states.forEach { $0.soloDraws = 1 }
+        view.runtime.set("top", .string("#333333"))
+        view.updateNow()
+        XCTAssertEqual(LoomShaders.batchCount, batches + 1)
+        XCTAssertNotNil(states[0].owner?.shader)
+    }
+
     @MainActor func testAnUnchangedSourceIsDrawnOnceWhileItsPassesChange() throws {
         guard LoomShaders.isAvailable, LoomShaders.shared.pipeline("gradient") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let (view, window) = try host(##"""

@@ -11,9 +11,9 @@ public struct CompileError: Error, CustomStringConvertible {
     public var description: String { "\(line):\(column): \(message)" }
 }
 
-struct Location { var line: Int; var column: Int; var offset: Int = 0 }
+package struct Location { package var line: Int; var column: Int; package var offset: Int = 0 }
 
-enum TokenKind: Equatable {
+package enum TokenKind: Equatable {
     case ident(String)
     case number(Double, isInt: Bool)
     case string(String)
@@ -21,16 +21,16 @@ enum TokenKind: Equatable {
     case eof
 }
 
-struct Token {
-    var kind: TokenKind
-    var loc: Location
-    var end: Int = 0
+package struct Token {
+    package var kind: TokenKind
+    package var loc: Location
+    package var end: Int = 0
     var contentLine: Int = 0
-    var interpolations: [Location] = []
+    package var interpolations: [Location] = []
     var integerMagnitude: UInt? = nil
 }
 
-struct Lexer {
+package struct Lexer {
     struct RestartPoint {
         let offset: Int
         let line: Int
@@ -229,7 +229,7 @@ struct Lexer {
     var col = 1
     var u16 = 0
     var comments: [(Int, Int)] = []
-    var produced: [Token] = []
+    package var produced: [Token] = []
     var warnings: [CompileError] = []
     private(set) var spanningStrings: [Location] = []
     private(set) var unclosedComment: Location?
@@ -237,7 +237,7 @@ struct Lexer {
     private var lastRestartOffset: Int?
     private let skipsInvalidCharacters: Bool
 
-    init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false, skipsInvalidCharacters: Bool = false) {
+    package init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false, skipsInvalidCharacters: Bool = false) {
         chars = Characters(source)
         u16 = offsetBase
         self.line = line
@@ -478,7 +478,7 @@ struct Lexer {
         i = end
     }
 
-    mutating func tokens() throws -> [Token] {
+    package mutating func tokens() throws -> [Token] {
         produced = []
         produced.reserveCapacity(chars.count / 3 + 1)
         while true {

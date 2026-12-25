@@ -33,7 +33,21 @@ extension LoomTheme: FlatTheme {
 }
 
 final class FlatLayer: LoomLayer {
+    override var canHaveNativeDescendants: Bool { false }
     var generation = 0
+    var bareTextCell = false
+    var nativeBackground = false
+    var appliedBackground: CGColor?
+    var usesContentsRect = false
+    var appliedContentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+    func resetContentsRect() {
+        guard usesContentsRect else { return }
+        usesContentsRect = false
+        contentsGravity = .bottomLeft
+        appliedContentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        contentsRect = appliedContentsRect
+    }
     private(set) var displayedGeneration: Int?
     weak var renderer: Renderer?
 
@@ -65,6 +79,18 @@ final class FlatLayer: LoomLayer {
         scene = GPUIFlatScene(ops, size: size, scale: scale, space: rasterSpace)
         displayedGeneration = generation
         (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        return true
+    }
+
+    func showScene(_ cached: GPUIFlatScene) -> Bool {
+        guard GPUIFlatScene.enabled, shader == nil else { return false }
+        generation += 1
+        if super.contents != nil { super.contents = nil }
+        if scene !== cached {
+            scene = cached
+            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        }
+        displayedGeneration = generation
         return true
     }
 
@@ -165,16 +191,29 @@ extension Flattener {
         return hasFlatStyles(e, scope: .drawnRoot, drawsItself: drawsItself)
     }
 
+    static func textCellKind(_ e: Element, theme: LoomTheme) -> TextCellKind {
+        let kind = textCellKind(e, margin: TextLayer.outset) { (theme.colorOrNil($0)?.alpha ?? 0) > 0 }
+        guard kind != .none, !e.defaultHoverFeedback, hasFlatStyles(e, scope: .bareRoot, drawsItself: drawsItself) else { return .none }
+        return kind
+    }
+
     static func isBareTextBox(_ e: Element, theme: LoomTheme) -> Bool {
         isBareText(e, margin: TextLayer.outset) { (theme.colorOrNil($0)?.alpha ?? 0) > 0 } && !e.defaultHoverFeedback && hasFlatStyles(e, scope: .bareRoot, drawsItself: drawsItself)
     }
 
+    static func isSolidTextBox(_ e: Element, theme: LoomTheme) -> Bool {
+        isSolidText(e, margin: TextLayer.outset) { (theme.colorOrNil($0)?.alpha ?? 0) > 0 } && !e.defaultHoverFeedback && hasFlatStyles(e, scope: .bareRoot, drawsItself: drawsItself)
+    }
+
     private static func drawsItself(_ e: Element) -> Bool {
-        let s = e.style
         guard e.kind == .text else {
+            let s = e.style
             return LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image) || Renderer.viewportRect(s.contentMode) != nil
         }
-        if TextSystem.hasSpoilers(s) || TextSystem.hasEmoji(s) { return true }
+        if e.hasExtendedStyle {
+            let s = e.style
+            if TextSystem.hasSpoilers(s) || TextSystem.hasEmoji(s) { return true }
+        }
         guard let box = e.textLayout as? TextBox else { return false }
         return box.rastersOnMain || !box.spoilers.isEmpty || !box.emojis.isEmpty
     }
@@ -183,8 +222,8 @@ extension Flattener {
         plan(e, theme: theme, scale: scale, text: text).ops
     }
 
-    static func plan(_ e: Element, theme: LoomTheme, scale: CGFloat, interfaceScale: CGFloat = 1, text: TextSystem? = nil, lift: (Element) -> Bool = { _ in false }) -> FlatPlan {
-        FlatPlan(e, theme: theme, grid: LoomInterfaceScale(factor: interfaceScale, density: scale), shaper: text, isLifted: lift)
+    static func plan(_ e: Element, theme: LoomTheme, scale: CGFloat, interfaceScale: CGFloat = 1, text: TextSystem? = nil, lift: (Element) -> Bool = { _ in false }, skipRootBackground: Bool = false) -> FlatPlan {
+        FlatPlan(e, theme: theme, grid: LoomInterfaceScale(factor: interfaceScale, density: scale), shaper: text, isLifted: lift, skipRootBackground: skipRootBackground)
     }
 
     static func draw(_ ops: [DrawOp], size full: CGSize, scale: CGFloat, space: CGColorSpace) -> CGImage? {
@@ -258,8 +297,110 @@ extension Flattener {
     }
 }
 
+struct BareFlatTextKey: Hashable {
+    static let cache = LoomImageCache<BareFlatTextKey>(byteLimit: 8 << 20, countLimit: 256)
+    #if (DEBUG || LOOM_BENCH) && os(macOS)
+    private static var scenes: [BareFlatTextKey: GPUIFlatScene] = [:]
+
+    static func scene(for key: BareFlatTextKey, op: DrawOp, size: CGSize, scale: CGFloat, space: CGColorSpace) -> GPUIFlatScene {
+        if let hit = scenes[key] { return hit }
+        let made = GPUIFlatScene([op], size: size, scale: scale, space: space)
+        if scenes.count >= 256 { scenes.removeAll(keepingCapacity: true) }
+        scenes[key] = made
+        return made
+    }
+
+    static func purgeScenes() {
+        scenes.removeAll(keepingCapacity: true)
+    }
+    #endif
+
+    let boxSerial: UInt64
+    let width: CGFloat
+    let height: CGFloat
+    let rectX: CGFloat
+    let rectY: CGFloat
+    let rectWidth: CGFloat
+    let rectHeight: CGFloat
+    let insetTop: CGFloat
+    let insetLeading: CGFloat
+    let insetBottom: CGFloat
+    let insetTrailing: CGFloat
+    let align: UInt8
+    let scale: CGFloat
+    let palette: Int
+    let color: CGColor
+    let space: CGColorSpace
+
+    init?(box: TextBox, rect: CGRect, size: CGSize, color: CGColor, inset: Insets, align: Align, scale: CGFloat, space: CGColorSpace) {
+        if box.key.secret { return nil }
+        boxSerial = box.serial
+        width = size.width
+        height = size.height
+        rectX = rect.minX
+        rectY = rect.minY
+        rectWidth = rect.width
+        rectHeight = rect.height
+        insetTop = inset.top
+        insetLeading = inset.leading
+        insetBottom = inset.bottom
+        insetTrailing = inset.trailing
+        self.align = align.rawValue
+        self.scale = scale
+        palette = box.themed ? box.paletteIdentity : 0
+        self.color = color
+        self.space = space
+    }
+
+    static func == (lhs: BareFlatTextKey, rhs: BareFlatTextKey) -> Bool {
+        lhs.boxSerial == rhs.boxSerial &&
+        lhs.width == rhs.width &&
+        lhs.height == rhs.height &&
+        lhs.rectX == rhs.rectX &&
+        lhs.rectY == rhs.rectY &&
+        lhs.rectWidth == rhs.rectWidth &&
+        lhs.rectHeight == rhs.rectHeight &&
+        lhs.scale == rhs.scale &&
+        lhs.align == rhs.align &&
+        lhs.palette == rhs.palette &&
+        lhs.insetTop == rhs.insetTop &&
+        lhs.insetLeading == rhs.insetLeading &&
+        lhs.insetBottom == rhs.insetBottom &&
+        lhs.insetTrailing == rhs.insetTrailing &&
+        lhs.color == rhs.color &&
+        lhs.space == rhs.space
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(boxSerial)
+        hasher.combine(width)
+        hasher.combine(height)
+        hasher.combine(rectX)
+        hasher.combine(rectY)
+        hasher.combine(rectWidth)
+        hasher.combine(rectHeight)
+        hasher.combine(scale)
+        hasher.combine(align)
+        hasher.combine(palette)
+        hasher.combine(insetTop)
+        hasher.combine(insetLeading)
+        hasher.combine(insetBottom)
+        hasher.combine(insetTrailing)
+        hasher.combine(CFHash(color))
+        hasher.combine(CFHash(space))
+    }
+
+    func image(box: TextBox, rect: CGRect, inset: Insets, align: Align) -> CGImage? {
+        if let hit = BareFlatTextKey.cache.get(self) { return hit }
+        let ops: [DrawOp] = [.text(rect, box, color, inset, align)]
+        let image = Flattener.draw(ops, size: CGSize(width: width, height: height), scale: scale, space: space)
+        BareFlatTextKey.cache.set(self, image)
+        return image
+    }
+}
+
 struct FlatImageKey: Hashable {
-    static let cache = LoomImageCache<FlatImageKey>(byteLimit: 2 << 20, countLimit: 256)
+    static let cache = LoomImageCache<FlatImageKey>(byteLimit: 4 << 20, countLimit: 256)
 
     private var numbers: [CGFloat] = []
     private var colors: [CGColor] = []

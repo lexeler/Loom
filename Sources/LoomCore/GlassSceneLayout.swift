@@ -51,7 +51,7 @@ public struct GlassSceneLayout {
         frames.reduce(CGRect.null) { $0.union(CGRect(glassBox: $1.frame)) }
     }
 
-    public func plan(size: CGSize, scale: Double, gamma: Double, zoom: Double = 1, pressScale: Double, members: Int, clipPath: Bool = false, groupLimit: Double = 4096) -> (core: MetalGlassPlan, group: MetalGlassGroupLayout?)? {
+    public func plan(size: CGSize, scale: Double, gamma: Double, zoom: Double = 1, pressScale: Double, members: Int, clipPath: Bool = false, tabBar: Bool = false, groupLimit: Double = 4096) -> (core: MetalGlassPlan, group: MetalGlassGroupLayout?)? {
         guard !frames.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
         var elements = frames
         var innerMin: Double?
@@ -67,6 +67,7 @@ public struct GlassSceneLayout {
                                                               elements: elements, layerScale: single ? pressScale : 1)
         scene.scale *= zoom
         scene.renderOptions.targetGamma = gamma
+        if tabBar { (scene.renderOptions.pyramidEdgeMode, scene.renderOptions.pyramidReach) = (1, 0) }
         if let innerMin { scene.tuneGroup(innerMinimum: innerMin) }
         if single && look.contentLensing { scene.foreground = .contentLensing }
         if clipPath {

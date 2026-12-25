@@ -65,6 +65,7 @@ public struct ElementStyle {
     public var matchedGeometry: String { element.storedStyle.matchedGeometry }
     public var onDrag: Int32? { element.storedStyle.onDrag }
     public var firstLineIndent: CGFloat { element.storedStyle.firstLineIndent }
+    public var indentsFromRight: Bool { firstLineIndent > 0 && element.rightToLeft && !naturalTextAlignment }
     public var kerning: CGFloat { element.storedStyle.kerning }
     public var glyphRange: Value { element.storedStyle.glyphRange }
     public var truncation: UInt8 { element.storedStyle.truncation }
@@ -186,6 +187,10 @@ public struct ElementStyle {
     public var blend: String { element.storedStyle.blend }
     public var sampling: String { element.storedStyle.sampling }
     public var backdrop: Value { element.storedStyle.backdrop }
+    public var displacesBackdrop: Bool {
+        guard case let .record(fields) = backdrop else { return false }
+        return fields["material"]?.text == "displacement"
+    }
     public var stroke: Value { element.storedStyle.stroke }
     public var dash: Value { element.storedStyle.dash }
     public var lineCap: String { element.storedStyle.lineCap }
@@ -231,6 +236,7 @@ public struct ElementStyle {
     public var caretColor: ColorRef? { element.storedStyle.caretColor }
     public var morphRadius: Value { element.storedStyle.morphRadius }
     public var stripWheel: Bool { element.storedStyle.stripWheel }
+    public var stripPassesWheel: Bool { element.storedStyle.stripPassesWheel }
     public var blocksPaging: Bool { element.storedStyle.blocksPaging }
     public var swallowsScroll: Bool { element.storedStyle.swallowsScroll }
     public var controlled: Bool { element.storedStyle.controlled }
@@ -263,6 +269,7 @@ public struct ElementStyle {
     public var progress: Double? { element.storedStyle.progress }
     public var pager: Bool { element.storedStyle.pager }
     public var elastic: LoomElastic { element.storedStyle.elastic }
+    public var stripElastic: LoomElastic { element.storedStyle.stripElastic }
     public var position: Double? { element.storedStyle.position }
     public var lineWidth: CGFloat? { element.storedStyle.lineWidth }
     public var knob: CGFloat? { element.storedStyle.knob }
@@ -368,14 +375,17 @@ package struct PointerCensus: OptionSet {
     package static let textActions = PointerCensus(rawValue: 16)
 
     init(of e: LoomCore.Element) {
-        let style = e.style
         self = []
-        if style.hoverColor != nil { insert(.hoverColor) }
-        if !style.cursor.isEmpty || e.kind == .stepSlider { insert(.cursor) }
-        if style.onTextAction != nil { insert(.textActions) }
+        guard e.hasExtendedStyle else {
+            if e.kind == .stepSlider { insert(.cursor) }
+            return
+        }
+        if e.storedStyle.hoverColor != nil { insert(.hoverColor) }
+        if !e.storedStyle.cursor.isEmpty || e.kind == .stepSlider { insert(.cursor) }
+        if e.storedStyle.onTextAction != nil { insert(.textActions) }
         if e.kind == .text {
-            if style.hasMarkup { insert(.markupText) }
-            if style.selectable { insert(.selectableText) }
+            if !e.storedStyle.markdown.isEmpty || !e.storedStyle.spans.isNull { insert(.markupText) }
+            if e.storedStyle.selectable { insert(.selectableText) }
         }
     }
 }

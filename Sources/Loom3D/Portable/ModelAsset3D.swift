@@ -76,11 +76,22 @@ public struct ModelMaterial3D {
     public let roughness: UInt8
     public let materialKind: UInt8
     public let textureIndex: Int
+    public let normalIndex: Int
+    public let normalScale: Float
+    public let finishIndex: Int
     public let isDoubleSided: Bool
     public let glyphKey: String
+    let coverage: ModelPreviewPayload.Coverage
+    let wrap: ModelPreviewPayload.Wrap
+    let emission: ModelPreviewPayload.Emission
+    let isPlain: Bool
 
     init(_ material: ModelPreviewPayload.Material) {
         glyphKey = Self.key(material.name)
+        coverage = material.coverage
+        wrap = material.wrap
+        emission = material.emission
+        isPlain = coverage == .opaque && wrap == .init() && emission == .init()
         color = material.color
         let r = UInt32(max(0, min(255, Int((material.color.x * 255).rounded()))))
         let g = UInt32(max(0, min(255, Int((material.color.y * 255).rounded()))))
@@ -95,6 +106,9 @@ public struct ModelMaterial3D {
         default: materialKind = 1
         }
         textureIndex = Int(material.texture)
+        normalIndex = Int(material.normalTexture)
+        normalScale = material.normalScale
+        finishIndex = Int(material.finishTexture)
         isDoubleSided = material.isDoubleSided
     }
 
@@ -149,12 +163,17 @@ public final class ModelSubmesh3D {
     public let triangles: Int
     public let materialIndex: Int
     public let isSkinned: Bool
+    public let morph: ModelMorph3D?
     public let lo: F3
     public let hi: F3
     let rankOffsets: [Int32]
     let rankBounds: [F3]
     var upload: ModelUpload3D? {
-        didSet { if upload != nil { vertices = []; indices = [] } }
+        didSet {
+            guard upload != nil else { return }
+            indices = []
+            if morph == nil { vertices = [] }
+        }
     }
 
     private static func generatedNormals(_ mesh: ModelPreviewPayload.Mesh) -> [F3]? {
@@ -213,12 +232,13 @@ public final class ModelSubmesh3D {
         return sums
     }
 
-    init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
+    init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = [], reach: MorphReach3D? = nil) {
         name = mesh.name
         hasCards = mesh.cards.count == mesh.vertexCount * 2 && mesh.cards.contains { $0 != 0 }
         let count = mesh.vertexCount
         let hasNormals = mesh.normals.count == count * 3
         let hasUV = mesh.texcoords.count == count * 2
+        let hasColors = mesh.colors.count == count * 4
         let skinned = mesh.isSkinned
         var verts: [ModelVertex3D] = []
         verts.reserveCapacity(count)
@@ -234,8 +254,14 @@ public final class ModelSubmesh3D {
         }
         for i in 0 ..< count {
             let p = F3(mesh.positions[i * 3], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2])
-            lo = simd_min(lo, p)
-            hi = simd_max(hi, p)
+            let box = reach?.box(i, p)
+            if let box {
+                lo = simd_min(lo, box.0)
+                hi = simd_max(hi, box.1)
+            } else if !(p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y && p.z > lo.z && p.z < hi.z) {
+                lo = simd_min(lo, p)
+                hi = simd_max(hi, p)
+            }
             let n: F3
             if hasNormals {
                 let raw = F3(mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2])
@@ -261,13 +287,18 @@ public final class ModelSubmesh3D {
                 joints = SIMD4<UInt16>(0, 0, 0, 0)
             }
             var vertex = ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints)
+            if hasColors {
+                let at = i * 4
+                vertex.pad1 = ~(UInt32(mesh.colors[at]) | UInt32(mesh.colors[at + 1]) << 8 | UInt32(mesh.colors[at + 2]) << 16 | UInt32(mesh.colors[at + 3]) << 24)
+            }
             if hasCards {
                 let ox = mesh.cards[i * 2], oy = mesh.cards[i * 2 + 1]
                 let qx = Int16(max(-32767, min(32767, (ox * 1024).rounded()))), qy = Int16(max(-32767, min(32767, (oy * 1024).rounded())))
                 vertex.pad0 = UInt32(UInt16(bitPattern: qx)) | UInt32(UInt16(bitPattern: qy)) << 16
-                let reach = max(abs(ox), abs(oy))
-                lo = simd_min(lo, p - F3(repeating: reach))
-                hi = simd_max(hi, p + F3(repeating: reach))
+                let side = max(abs(ox), abs(oy))
+                let (near, far) = box ?? (p, p)
+                lo = simd_min(lo, near - F3(repeating: side))
+                hi = simd_max(hi, far + F3(repeating: side))
             }
             verts.append(vertex)
         }
@@ -287,13 +318,15 @@ public final class ModelSubmesh3D {
                 counts[Int(r) + 1] += 1
             }
             var offsets = [Int32](repeating: 0, count: ranks.count + 1)
-            for r in 0 ..< ranks.count { offsets[r + 1] = offsets[r] + counts[r + 1] }
-            var cursor = offsets
+            for r in 0 ..< ranks.count {
+                offsets[r + 1] = offsets[r] + counts[r + 1]
+                counts[r] = offsets[r]
+            }
             var sorted = [UInt32](repeating: 0, count: triangleCount * 3)
             for t in 0 ..< triangleCount {
                 let r = Int(triangleRank[t])
-                let at = Int(cursor[r]) * 3
-                cursor[r] += 1
+                let at = Int(counts[r]) * 3
+                counts[r] += 1
                 sorted[at] = mesh.indices[t * 3]
                 sorted[at + 1] = mesh.indices[t * 3 + 1]
                 sorted[at + 2] = mesh.indices[t * 3 + 2]
@@ -302,13 +335,25 @@ public final class ModelSubmesh3D {
             self.rankOffsets = offsets
             var bounds = [F3](repeating: F3(repeating: .greatestFiniteMagnitude), count: ranks.count * 2)
             for r in 0 ..< ranks.count {
-                bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
-                for k in Int(offsets[r]) * 3 ..< Int(offsets[r + 1]) * 3 {
-                    let v = verts[min(Int(sorted[k]), count - 1)]
-                    let p = F3(v.px, v.py, v.pz)
-                    bounds[r * 2] = simd_min(bounds[r * 2], p)
-                    bounds[r * 2 + 1] = simd_max(bounds[r * 2 + 1], p)
+                guard offsets[r + 1] > offsets[r] else {
+                    bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
+                    continue
                 }
+                var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+                for k in Int(offsets[r]) * 3 ..< Int(offsets[r + 1]) * 3 {
+                    let i = min(Int(sorted[k]), count - 1), v = verts[i]
+                    if let box = reach?.box(i, F3(v.px, v.py, v.pz)) {
+                        lo = simd_min(lo, box.0)
+                        hi = simd_max(hi, box.1)
+                        continue
+                    }
+                    if v.px > lo.x, v.px < hi.x, v.py > lo.y, v.py < hi.y, v.pz > lo.z, v.pz < hi.z { continue }
+                    let p = F3(v.px, v.py, v.pz)
+                    lo = simd_min(lo, p)
+                    hi = simd_max(hi, p)
+                }
+                bounds[r * 2] = lo
+                bounds[r * 2 + 1] = hi
             }
             self.rankBounds = bounds
         } else {
@@ -319,6 +364,7 @@ public final class ModelSubmesh3D {
         self.triangles = mesh.triangleCount
         self.materialIndex = Int(mesh.material)
         self.isSkinned = skinned
+        self.morph = ModelMorph3D(mesh)
         self.lo = count > 0 ? lo : .zero
         self.hi = count > 0 ? hi : .zero
     }
@@ -417,10 +463,14 @@ public final class AnimationClip3D {
     public let tracks: [AnimationTrack3D]
     public let trackForJoint: [Int32]
     public let events: [AnimationEvent3D]
+    public let morphTracks: [MorphTrack3D]
 
-    init(_ clip: ModelPreviewPayload.AnimationClip, jointCount: Int) {
+    init(_ clip: ModelPreviewPayload.AnimationClip, morphs: ModelPreviewPayload.MorphClip? = nil, jointCount: Int) {
         name = clip.name
-        duration = clip.duration
+        duration = max(clip.duration, morphs?.duration ?? 0)
+        morphTracks = (morphs?.tracks ?? []).map {
+            MorphTrack3D(submesh: Int($0.meshIndex), targets: $0.weights.count / $0.times.count, times: $0.times, weights: $0.weights)
+        }
         var list: [AnimationTrack3D] = []
         list.reserveCapacity(clip.tracks.count)
         var lut = [Int32](repeating: -1, count: jointCount)
@@ -469,6 +519,7 @@ public final class Model3DAsset {
     public let skeleton: Skeleton3D?
     public let clips: [AnimationClip3D]
     public let clipIndexByName: [String: Int]
+    let morphLayout: MorphLayout3D?
     public let bindLo: F3
     public let bindHi: F3
     public let lo: F3
@@ -542,8 +593,10 @@ public final class Model3DAsset {
     }
 
     private init(id: String, validatedPayload payload: ModelPreviewPayload) throws {
-        guard payload.meshes.allSatisfy({ mesh in mesh.positions.allSatisfy { abs($0) <= ModelPreviewPayload.maxPositionMagnitude } }) else {
-            throw ModelPreviewPayloadError.limitExceeded
+        for mesh in payload.meshes {
+            var furthest: Int32 = 0
+            for position in mesh.positions { furthest = max(furthest, Int32(bitPattern: position.bitPattern & 0x7FFF_FFFF)) }
+            guard furthest <= Int32(bitPattern: ModelPreviewPayload.maxPositionMagnitude.bitPattern) else { throw ModelPreviewPayloadError.limitExceeded }
         }
         self.id = id
         let mats = payload.materials.map { ModelMaterial3D($0) }
@@ -579,12 +632,18 @@ public final class Model3DAsset {
         jointRank = ranks
         jointsByRank = byRank
         subtreeSize = sizes
-        let subs = payload.meshes.map { ModelSubmesh3D($0, ranks: ranks) }
+        let reaches = MorphReach3D.all(payload)
+        let subs = payload.meshes.indices.map { ModelSubmesh3D(payload.meshes[$0], ranks: ranks, reach: reaches[$0]) }
         var clipList: [AnimationClip3D] = []
         var clipMap: [String: Int] = [:]
-        clipList.reserveCapacity(payload.animations.count)
-        for c in payload.animations {
-            let built = AnimationClip3D(c, jointCount: jointCount)
+        var morphClips: [String: ModelPreviewPayload.MorphClip] = [:]
+        for c in payload.morphClips { morphClips[c.name] = c }
+        let jointClips = Set(payload.animations.map(\.name))
+        let morphOnly = payload.morphClips.filter { !jointClips.contains($0.name) }
+            .map { ModelPreviewPayload.AnimationClip(name: $0.name, duration: $0.duration, tracks: []) }
+        clipList.reserveCapacity(payload.animations.count + morphOnly.count)
+        for c in payload.animations + morphOnly {
+            let built = AnimationClip3D(c, morphs: morphClips[c.name], jointCount: jointCount)
             if clipMap[built.name] == nil { clipMap[built.name] = clipList.count }
             clipList.append(built)
         }
@@ -594,6 +653,7 @@ public final class Model3DAsset {
         skeleton = skel
         clips = clipList
         clipIndexByName = clipMap
+        morphLayout = MorphLayout3D(payload.meshes, jointCount: jointCount)
 
         var bLo = F3(repeating: .greatestFiniteMagnitude)
         var bHi = F3(repeating: -.greatestFiniteMagnitude)
@@ -603,7 +663,7 @@ public final class Model3DAsset {
             bLo = simd_min(bLo, s.lo)
             bHi = simd_max(bHi, s.hi)
             tris += s.triangles
-            bytes += s.vertices.count * MemoryLayout<ModelVertex3D>.stride + s.indices.count * 4
+            bytes += s.vertices.count * MemoryLayout<ModelVertex3D>.stride + s.indices.count * 4 + (s.morph?.byteCost ?? 0)
         }
         for t in texs {
             bytes += t.pixels.count
@@ -615,6 +675,7 @@ public final class Model3DAsset {
             for tr in c.tracks {
                 bytes += tr.times.count * 4 + tr.translations.count * 12 + tr.rotations.count * 16 + tr.scales.count * 12
             }
+            for tr in c.morphTracks { bytes += (tr.times.count + tr.weights.count) * 4 }
         }
         if subs.isEmpty {
             bLo = .zero
@@ -629,7 +690,7 @@ public final class Model3DAsset {
         var animHi = bHi
         if let skel, !clipList.isEmpty {
             let jointCount = skel.joints.count
-            var jointRadii = [Float](repeating: -1, count: jointCount)
+            var squares = [Float](repeating: -1, count: jointCount)
             var minWeightSum: Float = 1, maxWeightSum: Float = 1
             var cardReach: Float = 0
             var bindPos = [F3](repeating: .zero, count: jointCount)
@@ -637,11 +698,17 @@ public final class Model3DAsset {
                 let c = skel.bindGlobal[j].columns.3
                 bindPos[j] = F3(c.x, c.y, c.z)
             }
-            for s in subs where s.isSkinned {
-                for v in s.vertices {
-                    let p = F3(v.px, v.py, v.pz)
-                    let js = [Int(v.j0), Int(v.j1), Int(v.j2), Int(v.j3)]
-                    let ws = [v.w0, v.w1, v.w2, v.w3]
+            @inline(__always) func widen(_ joint: Int, _ weight: Float, _ p: F3, _ box: (F3, F3)?) {
+                guard weight > 0, joint < jointCount else { return }
+                let bind = bindPos[joint]
+                var far = p - bind
+                if let box { far = simd_max(simd_abs(box.0 - bind), simd_abs(box.1 - bind)) }
+                let squared = simd_length_squared(far)
+                if squared > squares[joint] { squares[joint] = squared }
+            }
+            for (s, reach) in zip(subs, reaches) where s.isSkinned {
+                for (i, v) in s.vertices.enumerated() {
+                    let p = F3(v.px, v.py, v.pz), box = reach?.box(i, p)
                     let sum = v.w0 + v.w1 + v.w2 + v.w3
                     minWeightSum = min(minWeightSum, sum)
                     maxWeightSum = max(maxWeightSum, sum)
@@ -650,12 +717,14 @@ public final class Model3DAsset {
                         let y = Float(Int16(truncatingIfNeeded: v.pad0 >> 16)) / 1024
                         cardReach = max(cardReach, (x * x + y * y).squareRoot())
                     }
-                    for k in 0 ..< 4 where ws[k] > 0 && js[k] < jointCount {
-                        let d = simd_length(p - bindPos[js[k]])
-                        if d > jointRadii[js[k]] { jointRadii[js[k]] = d }
-                    }
+                    widen(Int(v.j0), v.w0, p, box)
+                    widen(Int(v.j1), v.w1, p, box)
+                    widen(Int(v.j2), v.w2, p, box)
+                    widen(Int(v.j3), v.w3, p, box)
                 }
             }
+            for j in squares.indices where squares[j] > 0 { squares[j] = squares[j].squareRoot() }
+            let jointRadii = squares
             var cardLo = bLo, cardHi = bHi
             var gPose = [M4](repeating: M3D.identity, count: jointCount)
             for clip in clipList {
@@ -720,6 +789,8 @@ public final class Model3DAsset {
         guard index >= 0 && index < materials.count else { return .fallback }
         return materials[index]
     }
+
+    func texture(at index: Int) -> ModelTexture3D? { textures.indices.contains(index) ? textures[index] : nil }
 }
 
 public struct AnimationLayer3D: Equatable {
@@ -775,6 +846,8 @@ public final class AnimationPlayer3D {
     private var snapT: [F3] = []
     private var snapR: [F4] = []
     private var snapS: [F3] = []
+    private var morph: MorphPose3D?
+    private var morphedMeshes: [Int: MorphedMesh3D] = [:]
 
     public internal(set) var globalPose: [M4]
     public private(set) var skinMatrices: [M4]
@@ -847,6 +920,7 @@ public final class AnimationPlayer3D {
 
     public init(asset: Model3DAsset) {
         self.asset = asset
+        morph = asset.morphLayout.map(MorphPose3D.init)
         let n = asset.skeleton?.joints.count ?? 0
         localT = [F3](repeating: .zero, count: n)
         localR = [F4](repeating: F4(0, 0, 0, 1), count: n)
@@ -888,6 +962,8 @@ public final class AnimationPlayer3D {
         if clampedBlend > 1e-4 && clipIndex >= 0 {
             if isBlending {
                 evaluateBasePose()
+                evaluateBaseMorphs()
+                morph?.capture()
                 snapT = localT
                 snapR = localR
                 snapS = localS
@@ -1145,15 +1221,64 @@ public final class AnimationPlayer3D {
         }
     }
 
+    private var phase: Float {
+        guard clipIndex >= 0, asset.clips[clipIndex].duration > 1e-6 else { return -1 }
+        return max(0, min(1, time / asset.clips[clipIndex].duration))
+    }
+
+    public func morphWeights(submesh: Int) -> ArraySlice<Float> {
+        guard let morph else { return [] }
+        return morph.weights[morph.range(of: submesh)]
+    }
+
+    var isMorphed: Bool {
+        guard morph != nil else { return false }
+        ensureEvaluated()
+        return asset.submeshes.indices.contains { asset.submeshes[$0].morph?.moves(morphWeights(submesh: $0)) == true }
+    }
+
+    func morphed(submesh index: Int) -> MorphedMesh3D? {
+        guard morph != nil, asset.submeshes.indices.contains(index), let shape = asset.submeshes[index].morph else { return nil }
+        ensureEvaluated()
+        let weights = morphWeights(submesh: index)
+        guard shape.moves(weights) else { return nil }
+        let mesh = morphedMeshes[index] ?? MorphedMesh3D()
+        morphedMeshes[index] = mesh
+        mesh.update(shape, weights, base: asset.submeshes[index].vertices)
+        return mesh
+    }
+
+    private func evaluateBaseMorphs() {
+        guard morph != nil else { return }
+        morph?.pose(clipIndex >= 0 ? asset.clips[clipIndex].morphTracks : [], at: time)
+        guard isBlending else { return }
+        if !blendFromSnapshot { morph?.poseOrigin(asset.clips[blendFromClip].morphTracks, at: blendFromTime) }
+        morph?.blendFromOrigin(max(0, min(1, blendElapsed / blendDuration)))
+    }
+
+    private func evaluateMorphs() {
+        guard morph != nil else { return }
+        evaluateBaseMorphs()
+        let phase = self.phase
+        if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
+            let clip = asset.clips[locomotionClip]
+            morph?.mix(clip.morphTracks, at: phase * clip.duration, weight: locomotionWeight, mask: [])
+        }
+        for layer in layers where layer.weight > 0 && layer.root >= -1 {
+            let clip = asset.clips[layer.clip]
+            let at = layer.sync && phase >= 0 ? phase * clip.duration : layer.time
+            if layer.additive {
+                morph?.add(clip.morphTracks, at: at, weight: layer.weight, mask: layer.mask)
+            } else {
+                morph?.mix(clip.morphTracks, at: at, weight: layer.weight, mask: layer.mask)
+            }
+        }
+    }
+
     private func evaluateLocalPose() {
         guard let skel = asset.skeleton else { return }
         evaluateBasePose()
-        let phase: Float
-        if clipIndex >= 0, asset.clips[clipIndex].duration > 1e-6 {
-            phase = max(0, min(1, time / asset.clips[clipIndex].duration))
-        } else {
-            phase = -1
-        }
+        let phase = self.phase
         if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
             let clip = asset.clips[locomotionClip]
             Self.mix(clip, at: phase * clip.duration, weight: locomotionWeight, mask: [], replaces: false, joints: skel.joints, &localT, &localR, &localS)
@@ -1170,6 +1295,7 @@ public final class AnimationPlayer3D {
     }
 
     public func evaluatePose() {
+        evaluateMorphs()
         guard let skel = asset.skeleton else {
             poseDirty = false
             return

@@ -4,6 +4,11 @@ import LoomCore
 import XCTest
 
 final class SpanStyleTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        prepareDesktopText()
+    }
+
     private func faces(_ text: String) throws -> [Face] {
         let size = CGSize(width: 300, height: 100)
         let screen = try Screen(document: LoomCompiler.compile("VStack { \(text) }"), title: "", size: size, state: [:])

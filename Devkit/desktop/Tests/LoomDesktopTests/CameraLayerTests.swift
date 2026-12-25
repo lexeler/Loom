@@ -1,0 +1,42 @@
+#if os(Windows) && LOOM_PLATFORM_SERVICES
+import Foundation
+import LoomUI
+import PlatformServices
+import XCTest
+@testable import LoomDesktop
+
+final class CameraLayerTests: XCTestCase {
+    private func frame(_ luma: UInt8, turn: PlatformVideoFrame.Turn = .none) throws -> PlatformVideoFrame {
+        let planes = [UInt8](repeating: luma, count: 32) + [UInt8](repeating: 128, count: 16)
+        return try XCTUnwrap(PlatformVideoFrame(width: 8, height: 4, look: .init(isFullRange: true, turn: turn), planes: planes))
+    }
+
+    private func settle() {
+        let settled = expectation(description: "main queue")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 10)
+    }
+
+    func testTheNewestFrameFillsTheLayer() throws {
+        let layer = CameraLayer()
+        layer.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        layer.show(try frame(10))
+        layer.show(try frame(200, turn: .quarter))
+        XCTAssertNil(layer.picture)
+        settle()
+        let picture = try XCTUnwrap(layer.picture)
+        XCTAssertEqual([picture.width, picture.height], [4, 8])
+        XCTAssertEqual(Array(picture.pixels.prefix(4)), [200, 200, 200, 255])
+        let shown = try XCTUnwrap(layer.pictureFrame)
+        XCTAssertEqual(shown.width, 40, accuracy: 0.01)
+        XCTAssertEqual(shown.height, 80, accuracy: 0.01)
+        layer.clear()
+        settle()
+        XCTAssertNil(layer.picture)
+        layer.show(try frame(10))
+        layer.clear()
+        settle()
+        XCTAssertNil(layer.picture)
+    }
+}
+#endif

@@ -15,11 +15,11 @@ final class GPUIMirrorVideoTests: XCTestCase {
     private var savedPlays = GPUIVideoFrames.plays
 
     override func setUp() {
-        savedNatives = GPUIMirror.nativeClasses
+        savedNatives = GPUIMirror.classes.natives
         savedDisplayed = GPUIVideoFrames.displayed
         savedPlays = GPUIVideoFrames.plays
         GPUIVideoFrames.plays = { $0 is FakeVideoLayer }
-        GPUIMirror.nativeClasses.append(FakeVideoLayer.self)
+        GPUIMirror.classes.natives.append(FakeVideoLayer.self)
         GPUIVideoFrames.displayed = { layer in
             guard let video = layer as? FakeVideoLayer, let frame = video.shown else { return nil }
             return (frame.buffer, { frame.image }, video.gravity)
@@ -27,7 +27,7 @@ final class GPUIMirrorVideoTests: XCTestCase {
     }
 
     override func tearDown() {
-        GPUIMirror.nativeClasses = savedNatives
+        GPUIMirror.classes.natives = savedNatives
         GPUIVideoFrames.displayed = savedDisplayed
         GPUIVideoFrames.plays = savedPlays
     }

@@ -1,5 +1,6 @@
 #if DEBUG && os(macOS)
 import AppKit
+import LoomCoreAnimationCA
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -81,6 +82,30 @@ final class GPUIFlatSceneTests: XCTestCase {
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,
                                   bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
         try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+    }
+
+    func testDrawnBadgesShareAnImageButOrdinaryAndLargeFillsStayNative() {
+        var corners = LoomCornerRadii()
+        corners.drawn = true
+        corners.topLeading = 8
+        corners.topTrailing = 8
+        corners.bottomLeading = 8
+        corners.bottomTrailing = 8
+        let rect = CGRect(x: 2.25, y: 3.5, width: 20, height: 21)
+        let shifted = rect.offsetBy(dx: 50, dy: 12)
+        let large = CGRect(x: 0, y: 50, width: 300, height: 100)
+        let color = LoomTheme.rgb(0x2188DF)
+        let scene = GPUIFlatScene([
+            .drawnFill(rect, color, corners), .drawnFill(shifted, color, corners),
+            .fill(rect, color, 8, ellipse: false), .drawnFill(large, color, corners)
+        ], size: CGSize(width: 300, height: 150), scale: 2, space: LoomRasterSpace.sRGB)
+        guard scene.parts.count == 4,
+              case let .image(first, firstRect, _, _, _) = scene.parts[0],
+              case let .image(second, secondRect, _, _, _) = scene.parts[1],
+              case .quad = scene.parts[2], case .quad = scene.parts[3] else { return XCTFail("Unexpected flat scene parts") }
+        XCTAssertTrue(first === second)
+        XCTAssertEqual(firstRect.offsetBy(dx: 50, dy: 12), secondRect)
+        XCTAssertTrue(firstRect.contains(rect))
     }
 
     func testRowsDrawnFromTheirScenesMatchTheirPictures() throws {

@@ -17,28 +17,61 @@ struct GLTFMeshoptIndices {
 
     mutating func sequence(_ count: Int) -> [UInt32]? {
         var out = [UInt32](repeating: 0, count: count)
-        var bases = SIMD2<UInt32>()
+        var base0: UInt32 = 0
+        var base1: UInt32 = 0
+        var pos = position
+        let limit = end
         for i in 0..<count {
-            guard let value = number() else { return nil }
-            let base = Int(value & 1)
-            bases[base] &+= Self.signed(value &>> 1)
-            out[i] = bases[base]
+            guard pos < limit else { return nil }
+            let first = bytes[pos]
+            pos &+= 1
+            var value: UInt32
+            if first < 0x80 {
+                value = UInt32(first)
+            } else {
+                value = UInt32(first & 0x7F)
+                var shift: UInt32 = 7
+                var done = false
+                while shift < 35 {
+                    guard pos < limit else { return nil }
+                    let byte = bytes[pos]
+                    pos &+= 1
+                    value |= UInt32(byte & 0x7F) &<< shift
+                    if byte < 0x80 { done = true; break }
+                    shift &+= 7
+                }
+                guard done else { return nil }
+            }
+            let delta = Self.signed(value &>> 1)
+            if value & 1 == 0 {
+                base0 &+= delta
+                out[i] = base0
+            } else {
+                base1 &+= delta
+                out[i] = base1
+            }
         }
-        return position == end ? out : nil
+        position = pos
+        return pos == limit ? out : nil
     }
 
     mutating func triangles(_ count: Int) -> [UInt32]? {
-        let table = Array(bytes[end...])
-        guard table[14] == 0, table[15] == 0, table.allSatisfy({ $0 &>> 4 != 15 && $0 & 15 != 15 }) else { return nil }
+        guard bytes[end &+ 14] == 0, bytes[end &+ 15] == 0 else { return nil }
+        for k in 0..<16 {
+            let entry = bytes[end &+ k]
+            guard entry &>> 4 != 15 && entry & 15 != 15 else { return nil }
+        }
         var out = [UInt32](repeating: 0, count: count * 3)
         position = 1 + count
         guard position <= end else { return nil }
+        var target = 0
         for i in 0..<count {
-            let code = bytes[1 + i]
-            guard let (a, b, c) = code < 0xF0 ? neighbor(code) : separate(code, table) else { return nil }
-            out[i * 3] = a
-            out[i * 3 + 1] = b
-            out[i * 3 + 2] = c
+            let code = bytes[1 &+ i]
+            guard let (a, b, c) = code < 0xF0 ? neighbor(code) : separate(code, tableStart: end) else { return nil }
+            out[target] = a
+            out[target &+ 1] = b
+            out[target &+ 2] = c
+            target &+= 3
         }
         return position == end ? out : nil
     }
@@ -74,10 +107,10 @@ struct GLTFMeshoptIndices {
         return (edge.x, edge.y, c)
     }
 
-    private mutating func separate(_ code: UInt8, _ table: [UInt8]) -> (UInt32, UInt32, UInt32)? {
+    private mutating func separate(_ code: UInt8, tableStart: Int) -> (UInt32, UInt32, UInt32)? {
         let pair: UInt8
         if code < 0xFE {
-            pair = table[Int(code & 15)]
+            pair = bytes[tableStart &+ Int(code & 15)]
         } else {
             guard position < end else { return nil }
             pair = bytes[position]

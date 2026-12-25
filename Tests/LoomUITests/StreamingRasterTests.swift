@@ -72,6 +72,66 @@ final class StreamingRasterTests: XCTestCase {
         }
     }
 
+    func testACanvasThatGrowsWithItsTextMatchesFullDrawing() throws {
+        let styles: [[String: Value]] = [
+            [:], ["italic": .bool(true)], ["code": .bool(true), "background": .string("#8040c080")], ["strike": .bool(true)], ["color": .string("#d02040")], ["weight": .string("bold")]
+        ]
+        for (scale, align) in [(CGFloat(1), Align.start), (2, .start), (2, .center), (2, .end)] {
+            let system = TextSystem(theme: .light), streamed = StreamedText()
+            var spans = [Span](repeating: (String(repeating: "m", count: 16) + " ", [:]), count: 40), widths = Set<Int>(), reused = 0, last: TextBox?
+            for step in 0..<48 {
+                spans.append((String(repeating: "m", count: 16 + step / 4) + "gj ", styles[step % styles.count]))
+                let next = try box(system, spans), size = next.size
+                let made = TextRasterizer.plan(next, color: color, size: size, scale: scale, inset: Insets(), align: align, space: LoomRasterSpace.sRGB)
+                let kept = try XCTUnwrap(streamed.draw(next, made)), full = try XCTUnwrap(TextRasterizer.raster(made, box: next, color: made.key.color, scale: scale))
+                XCTAssertEqual([kept.width, kept.height, Int(made.key.mode)], [full.width, full.height, 0])
+                let shownPixels = try pixels(kept), expected = try pixels(full)
+                XCTAssertTrue(shownPixels == expected || zip(shownPixels, expected).allSatisfy { max($0, $1) - min($0, $1) <= 1 }, "scale \(scale) step \(step)")
+                shown = kept
+                if widths.insert(kept.width).inserted, let last, next.unchangedHeight(since: last) != nil { reused += 1 }
+                last = next
+            }
+            XCTAssertGreaterThan(reused, 5)
+        }
+    }
+
+    func testKeepsTheLinesBeforeTheChangeAndBreaksTheRestAsWithoutThem() throws {
+        let kept = TextSystem(theme: .light)
+        let body = (0..<40).map { i -> Span in ("word\(i) longer text привет 日本語 well-known gjpqy ", i % 5 == 0 ? ["weight": .string("bold")] : [:]) }
+        func change(_ tail: [Span], from last: TextBox) throws -> (box: TextBox, same: Int) {
+            let next = try box(kept, tail)
+            let fresh = try box(TextSystem(theme: .light), tail)
+            XCTAssertEqual(next.lines.map { [$0.characterRange.location, $0.characterRange.length] }, fresh.lines.map { [$0.characterRange.location, $0.characterRange.length] })
+            XCTAssertEqual(next.origins, fresh.origins)
+            XCTAssertEqual(next.size, fresh.size)
+            return (next, zip(next.lines, last.lines).prefix { $0 === $1 }.count)
+        }
+        var last = try box(kept, body + [("first ending", [:])])
+        XCTAssertGreaterThan(last.lines.count, 12)
+
+        var (next, same) = try change(body + [("first ending grows", [:])], from: last)
+        XCTAssertGreaterThanOrEqual(same, last.lines.count - 2)
+        last = next
+
+        (next, same) = try change(body + [("another tail that is long enough to fill the line and the lines after it with new words", [:])], from: last)
+        XCTAssertGreaterThanOrEqual(same, last.lines.count - 4)
+        last = next
+
+        (next, same) = try change(Array(body.dropLast()) + [("short", [:])], from: last)
+        XCTAssertGreaterThan(same, 0)
+        last = next
+
+        var early = body
+        early[0].text = "changed at the start "
+        (next, same) = try change(early, from: last)
+        XCTAssertEqual(same, 0)
+        last = next
+
+        early[39].style = ["weight": .string("bold")]
+        (_, same) = try change(early, from: last)
+        XCTAssertGreaterThan(same, 0)
+    }
+
     func testHeightChangesMatchFullDrawingInBothDirections() throws {
         let system = TextSystem(theme: .light)
         let body = (0..<30).map { i -> Span in

@@ -1,5 +1,6 @@
 import Foundation
 @testable import LoomAudio
+import LoomAudioPayload
 import LoomCompiler
 import LoomCore
 import LoomUI
@@ -9,7 +10,7 @@ private final class Host: LoomAudioHost {
     let runtime: LoomRuntime
     let trust = LoomTrust.app
     let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
-    let sounds: LoomAudioAssetSource? = nil
+    var sounds: LoomAudioAssetSource?
     let spatialAudioSources: [LoomSpatialAudioSource] = []
     let loomIsVisible = true
     var audioPlugin: LoomAudioPlugin?
@@ -38,6 +39,19 @@ private final class Host: LoomAudioHost {
     func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void { {} }
 }
 
+private final class LateSounds: LoomAudioAssetSource {
+    let audioAssetScope = UUID().uuidString
+    var asked: [String] = []
+    var finish: ((Data?) -> Void)?
+
+    func audioPayloadData(named name: String) -> Data? { nil }
+
+    func loadAudioPayload(named name: String, _ completion: @escaping (Data?) -> Void) {
+        asked.append(name)
+        finish = completion
+    }
+}
+
 final class AudioEmitterTests: XCTestCase {
     private func host(_ sound: String) throws -> Host {
         try Host("state shown = []\nVStack { for row in shown key row { Text(\"Row\").sound(\(sound)) } }")
@@ -47,6 +61,26 @@ final class AudioEmitterTests: XCTestCase {
         let host = try host("\"builtin:blip\"")
         for step in 0..<20 { host.show([step * 2], [step * 2 + 1]) }
         XCTAssertEqual(host.audioPlugin?.session.stats.plays, 20)
+    }
+
+    func testAHostMayGiveASoundLater() throws {
+        let host = try Host("Text(\"Quiet\").audio(volume: 1)"), sounds = LateSounds(), plugin = try XCTUnwrap(host.audioPlugin)
+        host.sounds = sounds
+        XCTAssertEqual(plugin.query("audio.duration", ["ding"]), .null)
+        plugin.perform("audio.start", ["key", "ding"])
+        XCTAssertEqual(plugin.session.stats.plays, 0)
+        sounds.finish?(LoomAudioPayload(sampleRate: 8000, channels: 1, frames: 800, samples: [Float](repeating: 0.5, count: 800)).encoded())
+        XCTAssertEqual(plugin.session.stats.plays, 1)
+        XCTAssertTrue(plugin.session.isPlaying("key"))
+        plugin.perform("audio.play", ["gone"])
+        sounds.finish?(nil)
+        plugin.perform("audio.play", ["gone"])
+        XCTAssertEqual(sounds.asked, ["ding", "gone"])
+        plugin.perform("audio.play", ["late"])
+        plugin.detach()
+        sounds.finish?(LoomAudioPayload(sampleRate: 8000, channels: 1, frames: 1, samples: [0]).encoded())
+        XCTAssertNil(plugin.heldScope)
+        XCTAssertEqual(plugin.session.stats.plays, 1)
     }
 
     func testALoopFollowsTheRowThatReplacedItsOwn() throws {

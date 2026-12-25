@@ -194,6 +194,52 @@ final class ShaderTests: XCTestCase {
         _ = window
     }
 
+    private final class LayoutProbe: CALayer {
+        var onLayout: (() -> Void)?
+
+        override func layoutSublayers() {
+            super.layoutSublayers()
+            let action = onLayout
+            onLayout = nil
+            action?()
+        }
+    }
+
+    func testAViewThatChangesWhileAnotherIsCapturedIsCapturedToo() throws {
+        let (view, window) = try render("""
+        state label = "One"
+        state wide = false
+        state amount = 0.2
+        VStack {
+            VStack { Text(label) }.shader("identity").id("first")
+            VStack { Rect().fill("red").frame(width: wide ? 60 : 30, height: 10) }.colorEffect("grayscale", amount).id("second")
+        }
+        """)
+        let first = try XCTUnwrap(try layer(view, id: "first").shader), second = try XCTUnwrap(try layer(view, id: "second").shader)
+        view.runtime.set("amount", .double(0.8))
+        view.updateNow()
+        settle()
+        XCTAssertTrue(second.holdsTexture, "a view that redraws keeps its picture")
+        let captures = [first.captures, second.captures], width = try XCTUnwrap(second.lastCapture).width
+        let root = try XCTUnwrap(view.layer), probe = LayoutProbe()
+        root.addSublayer(probe)
+        settle()
+        view.runtime.set("label", .string("Two"))
+        view.updateNow()
+        XCTAssertTrue(first.waitsForCapture)
+        probe.onLayout = {
+            view.runtime.set("wide", .bool(true))
+            view.updateNow()
+        }
+        probe.setNeedsLayout()
+        LoomShaders.snapshotFrames(under: [root]).forEach { $0.removeFromSuperlayer() }
+        XCTAssertNil(probe.onLayout, "the flush of the capture laid the probe out")
+        settle()
+        XCTAssertEqual([first.captures, second.captures], captures.map { $0 + 1 })
+        XCTAssertEqual(try XCTUnwrap(second.lastCapture).width, width * 2)
+        _ = window
+    }
+
     func testRemovingTheShaderRestoresThePlainLayer() throws {
         let (view, window) = try render("""
         state on = true

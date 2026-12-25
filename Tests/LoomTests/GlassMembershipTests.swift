@@ -31,7 +31,7 @@ final class GlassMembershipTests: XCTestCase {
 
     func testOnlyUnchangedGlassMerges() throws {
         let changes = ["opacity(0.9)", "scale(1.1)", "scaleX(0.5)", "scaleY(0.5)", "rotation(10)", "blur(3)", "border(\"#FF0000\", width: 1)", "shadow(4)", "background(\"#FF0000\")", "hoverColor(\"#FF0000\")", "pressColor(\"#FF0000\")",
-                       "clip()", "mask(\"m\")", "rasterize()", "aboveNatives()", "belowNatives()", "blend(\"multiply\")", "hidden(true)",
+                       "rowPin(from: 0)", "clip()", "mask(\"m\")", "rasterize()", "aboveNatives()", "belowNatives()", "blend(\"multiply\")", "hidden(true)",
                        "keyframes(opacity: [0, 1], duration: 1)", "keyframes(y: [0, 1], duration: 1)", "keyframes(blur: [0, 1], duration: 1)", "keyframes(background: [\"#FF0000\", \"#00FF00\"], duration: 1)"]
         let views = changes.enumerated().map { "ZStack {}.frame(width: 40, height: 40).glass(radius: 16).\($1).id(\"v\($0)\")" }
         let found = try roles("ZStack {\nZStack {}.glass(radius: 16).id(\"plain\")\nZStack {}.glass(radius: 16).id(\"raised\")\nZStack {}.offset(x: 4).id(\"empty\")\n\(views.joined(separator: "\n"))\n}")

@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomBenchScenes
@@ -45,16 +45,26 @@ enum DesktopDocumentTests {
     }
 
     static func run(_ path: URL, options: Options) throws -> LoomTestReport {
-        try withHost(scale: options.scale) {
+        var texts: [URL: [String: String]] = [:]
+        func strings(_ file: URL?) throws -> [String: String]? {
+            guard let file else { return nil }
+            if let known = texts[file] { return known }
+            let read = try Environment(file).strings
+            texts[file] = read
+            return read
+        }
+        return try withHost(scale: options.scale) {
             try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
                 var file = try Options([url.path])
                 file.prelude = options.prelude ?? file.prelude
+                let texts = try strings(options.strings ?? file.strings)
+                file.strings = nil
                 let prelude = try Prelude.cached(file.prelude)
                 let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
                 let document = try LoomTestReport.compileFixture(url) {
                     try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
                 }
-                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
+                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file, texts: texts) }
             }
         }
     }
@@ -205,11 +215,11 @@ enum DesktopDocumentTests {
             profiled.screen.runtime.profiler = nil
 
             func sample<T>(_ work: () throws -> T) rethrows -> (value: T, milliseconds: Double, memoryDeltaBytes: Int) {
-                let memoryBefore = ProcessMemory.isReadable ? ProcessMemory.megabytes : 0
+                let memoryBefore = HostMemory.isReadable ? HostMemory.megabytes : 0
                 let start = ContinuousClock.now
                 let value = try work()
                 let elapsed = (.now - start) / .milliseconds(1)
-                let memoryDelta = ProcessMemory.isReadable ? Int((ProcessMemory.megabytes - memoryBefore) * 1_048_576) : 0
+                let memoryDelta = HostMemory.isReadable ? Int((HostMemory.megabytes - memoryBefore) * 1_048_576) : 0
                 return (value, elapsed, memoryDelta)
             }
 
@@ -280,19 +290,19 @@ enum DesktopDocumentTests {
             var scrolled = false
             let count = max(1, repetitions)
             let samples = try (0..<count).map { _ -> [String: Double] in
-                let memoryBefore = ProcessMemory.isReadable ? ProcessMemory.megabytes : 0
+                let memoryBefore = HostMemory.isReadable ? HostMemory.megabytes : 0
                 let cpuBefore = Usage().seconds
                 let start = ContinuousClock.now
                 let session = try open()
                 let firstFrameMs = (.now - start) / .milliseconds(1)
-                var peak = ProcessMemory.isReadable ? max(memoryBefore, ProcessMemory.megabytes) : 0
+                var peak = HostMemory.isReadable ? max(memoryBefore, HostMemory.megabytes) : 0
                 try session.playScenario()
                 var frames = [Double]()
                 func measureFrame(_ action: () throws -> Void) rethrows {
                     let begin = ContinuousClock.now
                     try action()
                     frames.append((.now - begin) / .milliseconds(1))
-                    if ProcessMemory.isReadable { peak = max(peak, ProcessMemory.megabytes) }
+                    if HostMemory.isReadable { peak = max(peak, HostMemory.megabytes) }
                 }
                 if let target = firstScrollable(in: session, includeHorizontal: false) {
                     scrolled = true
@@ -318,7 +328,7 @@ enum DesktopDocumentTests {
                     "frameMs": frames.max() ?? 0,
                     "hitches": Double(frames.filter { $0 > 1000 / 60 }.count),
                 ]
-                if ProcessMemory.isReadable {
+                if HostMemory.isReadable {
                     values["memoryMB"] = max(0, peak - memoryBefore)
                 }
                 return values
@@ -624,7 +634,7 @@ enum DesktopDocumentTests {
                             id, 0,
                             Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
                             Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
-                            0, 0, 0, 0, 0, 1
+                            0, 0, 0, 0, 0, 1, 1
                         )
                     }
                 }
@@ -700,6 +710,7 @@ private final class DesktopTestScreen: LoomTestScreen {
         registry: LoomLibraries,
         scenario: LoomScenario,
         options: Options,
+        texts: [String: String]? = nil,
         diagnostics: LoomDiagnostics? = nil,
         recordCalls: Bool = true,
         profiler: LoomProfiler? = nil,
@@ -749,6 +760,7 @@ private final class DesktopTestScreen: LoomTestScreen {
             profiler: profiler
         )
         screen = try Screen(settings, state: initialState, fixture: fixture)
+        if let texts { screen.environment.strings = texts.merging(screen.environment.strings) { $1 } }
         currentSize = screen.initialSize
         screen.clock.uptime = { test.seconds }
         screen.emitted = { name, args in
@@ -778,36 +790,22 @@ private final class DesktopTestScreen: LoomTestScreen {
     private static let advice = LoomElementReach.Advice(outside: "scroll to it with scroll(…) or set width and height in the mock file",
                                                         clipped: "scroll to it with scroll(…, id:)")
 
-    func pinShift(_ element: Element) -> CGFloat {
-        var shift: CGFloat = 0
-        var row = element
-        while let loop = row.parent {
-            if let pin = PinnedRow(loop), pin.row === row { shift += pin.dy }
-            row = loop
-        }
-        return shift
-    }
-
+    func pinShift(_ element: Element) -> CGFloat { screen.pinShift(element) }
     func isVisible(_ element: Element) -> Bool { screen.reach(element).isVisible }
     func hiddenReason(_ element: Element) -> String? { screen.reach(element).hiddenReason(Self.advice) }
     func tapProblem(_ element: Element) -> String? { screen.reach(element).tapProblem(Self.advice, responds: Screen.interactive) }
 
     func tap(_ element: Element, at local: CGPoint?) -> Bool {
         guard isVisible(element) else { return false }
-        if element.style.disabled || screen.isBusy(element) { return true }
-        guard Screen.interactive(element) else { return false }
+        if element.kind == .button && element.style.disabled || screen.isBusy(element) { return true }
+        guard Screen.interactive(element) else { return element.style.disabled }
         let point = local ?? CGPoint(x: element.frame.width / 2, y: element.frame.height / 2)
         screen.activate(element, point, screen.window(element).apply(point), 0)
         return true
     }
 
     func enter(_ text: String, into element: Element) -> Bool {
-        if !element.style.secretField.isEmpty {
-            screen.focusControl(element)
-            guard screen.editing else { return false }
-            screen.type(text)
-            return true
-        }
+        if !element.style.secretField.isEmpty { return screen.type(text, intoSecretField: element) }
         let value = Value.string(element.style.text + text)
         if element.style.binding != nil {
             runtime.writeBinding(element, value)
@@ -815,30 +813,6 @@ private final class DesktopTestScreen: LoomTestScreen {
             runtime.perform(action: action, on: element, arguments: [value])
         } else {
             return false
-        }
-        return true
-    }
-
-    func openMenu(of element: Element, at local: CGPoint?) -> Bool {
-        guard let target = sequence(first: element, next: { $0.parent }).first(where: Screen.opensMenu),
-              let action = target.style.onMenu else { return false }
-        let point = screen.window(element).apply(local ?? CGPoint(x: element.frame.width / 2, y: element.frame.height / 2))
-        screen.showMenu(target, action, screen.window(target).inverse?.apply(point) ?? .zero, point)
-        return true
-    }
-
-    func focus(on element: Element) { screen.focusControl(element) }
-
-    func press(_ key: String) -> Bool {
-        guard let chord = LoomKeyChord(key) else { return false }
-        let name = HostKeystroke.key(chord.key)
-        var mask: UInt32 = 0
-        if chord.modifiers.contains(.shift) { mask |= 1 }
-        if chord.modifiers.contains(.control) { mask |= 2 | 16 }
-        if chord.modifiers.contains(.option) { mask |= 4 }
-        if chord.modifiers.contains(.command) { mask |= 8 }
-        if !screen.takesShortcut(name, modifiers: mask), screen.editing || !screen.takes(name, modifiers: mask) {
-            screen.key(name, modifiers: mask)
         }
         return true
     }
@@ -852,23 +826,14 @@ private final class DesktopTestScreen: LoomTestScreen {
                                 newOffset: next, consumed: next - previous), to: element)
     }
 
-    func select(_ index: Int, in element: Element) -> Bool {
-        guard !element.style.disabled, !screen.isBusy(element) else { return false }
-        screen.pick(element, index)
-        return true
-    }
+    func openMenu(of element: Element, at local: CGPoint?) -> Bool { screen.openMenu(of: element, at: local) }
 
-    func move(_ element: Element, to index: Int) -> String? {
-        guard !screen.isBusy(element) else { return "it is busy" }
-        guard let (loop, row) = element.reorderableRow else { return "neither it nor a row around it is in a loop with .onMove { … }" }
-        guard let from = loop.reorderIndex(of: row) else { return "its row is not realised; scroll(…) to it first" }
-        guard let range = loop.movableRange(around: from) else { return "its row cannot move (.moveDisabled)" }
-        guard range.contains(index) else { return "index \(index) is outside \(range.lowerBound)…\(range.upperBound), where its row can move" }
-        if index == from { return nil }
-        guard runtime.moveRow(loop, from: from, to: index) else { return "the loop refused the move" }
-        screen.relayout()
-        runtime.performMove(loop, from: from, to: index)
-        return nil
-    }
+    func focus(on element: Element) { screen.focus(on: element) }
+
+    func press(_ key: String) -> Bool { screen.press(key) }
+
+    func select(_ index: Int, in element: Element) -> Bool { screen.select(index, in: element) }
+
+    func move(_ element: Element, to index: Int) -> String? { screen.move(element, to: index) }
 }
 #endif

@@ -1,4 +1,9 @@
+import LoomCore
 import LoomGeometry
+
+public protocol LoomInteractionSnapshotSource: AnyObject {
+    var interactionSnapshot: LoomPixelImage? { get }
+}
 
 public struct LoomHostedSubviewPressRegion {
     public let rect: CGRect

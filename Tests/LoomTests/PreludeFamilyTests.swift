@@ -23,6 +23,18 @@ final class PreludeFamilyTests: XCTestCase {
         XCTAssertEqual(split.encoded(), monolithic.encoded())
     }
 
+    func testTheWordsOfATextAreItsNames() {
+        let parts = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_".unicodeScalars)
+        let many = (0..<9000).map { "Row\($0 * 7919 % 5000)(\($0), k\($0 % 13): .id\($0))" }
+        for text in ["", "a", "9", "12px", "0x1F_a", "_a1 a1_ __", "Row(a: 12px,b:0x1F)Row", "caf\u{e9}s \u{430}b\u{430}", "x\u{0}y\n\nz", many.joined(separator: " "), many.joined()] {
+            let runs = text.unicodeScalars.split { !parts.contains($0) }.map { String(String.UnicodeScalarView($0)) }
+            let expected = Set(runs.filter { !($0.first?.isNumber ?? true) })
+            XCTAssertEqual(Set(LoomPreludeNames.words(in: text)), expected, String(text.prefix(40)))
+            XCTAssertEqual(LoomPreludeNames.identifiers(in: text), expected, String(text.prefix(40)))
+        }
+        XCTAssertEqual(LoomPreludeNames.words(in: String(repeating: "one ", count: 500)), ["one"])
+    }
+
     func testOnlyTheFamiliesADocumentNamesAreParsed() throws {
         let broken = bundle(stars: "component StarBadge(count) { Text(")
         XCTAssertNoThrow(try LoomCompiler.compile("Card(title: \"x\")", prelude: broken.text))
@@ -75,6 +87,22 @@ final class PreludeFamilyTests: XCTestCase {
         XCTAssertFalse(tokens.affects("StarBadge(count: 1)"))
         XCTAssertTrue(LoomPreludeChanges(base: base.text, prelude: base.text).isEmpty)
     }
+
+    #if !os(macOS)
+    func testAScreenWithItsOwnShaderIsBuiltWithTheSourceOfTheShader() throws {
+        let manager = FileManager.default, root = manager.temporaryDirectory.appendingPathComponent("loom-shader-\(UUID().uuidString)"), source = root.appendingPathComponent("Loom"), output = root.appendingPathComponent("Output")
+        try manager.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let shader = "LOOM_COLOR_EFFECT(tint) { return half4(1, 0, 0, 1); }"
+        try "shader tint \"\"\"\n\(shader)\n\"\"\"\nRect().fillWidth().fillHeight()".write(to: source.appendingPathComponent("dust.loom"), atomically: true, encoding: .utf8)
+        let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: root.appendingPathComponent("Cache"), identity: "test", prelude: "", libraries: { .standard }, log: { XCTFail($0) })
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.compiled, ["dust.loom"])
+        let document = try Document(data: Data(contentsOf: output.appendingPathComponent("dust.loomb")), limits: .bundled)
+        XCTAssertEqual(LoomShaderCode.shaders(in: document.meta).map(\.name), ["tint"])
+        XCTAssertNil(document.meta["shaderLibrary"])
+    }
+    #endif
 
     func testFolderBuildRecompilesOnlyTheScreensOfAChangedFamily() throws {
         let manager = FileManager.default

@@ -217,6 +217,39 @@ final class PortableAgentToolsTests: XCTestCase {
         }
     }
 
+    func testErrorsAndTitlesReadWindowsLineEnds() throws {
+        let repo = try makeRepository()
+        let tools = LoomReadingTools(reading: LoomReadingDirectoryHost(overrides: repo, root: nil, profile: profile, libraries: []))
+        let source = "state count = 1\r\nshop.buy(\"tea\")\r\nText(\"a\")\r\n"
+        let errors = tools.compileErrors(LoomCompilation.Failure(message: "bad", line: 2, column: 1), source: source)["errors"] as? [[String: Any]]
+        XCTAssertEqual((errors?.first?["text"] as? String).map { Array($0.utf8) }, Array("shop.buy(\"tea\")".utf8))
+        XCTAssertEqual(LoomReadingTools.firstLine(mentioning: "shop.buy is not allowed", in: source), 2)
+
+        let saved = LoomHostProfile.current
+        LoomHostProfile.current = LoomHostProfile(name: "Shop", prelude: { "" }, docs: ["checkout": { "# Checkout guide\r\n\r\nShow the currency.\r\n" }], libraries: { .standard })
+        defer { LoomHostProfile.current = saved }
+        XCTAssertEqual(Array(LoomReadingTools.hostTopicsDescription.utf8), Array(" Host topics: checkout (Checkout guide).".utf8))
+    }
+
+    func testAModuleErrorQuotesOneLineOfAWindowsSource() throws {
+        let folder = try makeDirectory()
+        let screen = try write("news.loom", "import \"./row.loom\"\nVStack { Row() }\n", in: folder)
+        try write("row.loom", "component Row() { Text(\"a\") }\n", in: folder)
+        let savedCompile = LoomCompilation.compile, savedCompileWithModules = LoomCompilation.compileWithModules
+        LoomCompilation.useCompiler { _ in nil }
+        defer { (LoomCompilation.compile, LoomCompilation.compileWithModules) = (savedCompile, savedCompileWithModules) }
+        let saved = LoomScreenResolver.sources
+        let catalog = LoomSourceCatalog()
+        catalog.update(screens: ["news": screen])
+        LoomScreenResolver.sources = catalog
+        defer { LoomScreenResolver.sources = saved }
+        let host = LoomReadingDirectoryHost(overrides: folder.appendingPathComponent("overrides"), root: nil, profile: profile, libraries: [])
+        let result = host.checkModule(id: "row", source: "component Line() {\r\n    Text(\"a\")\r\n}\r\n")
+        let error = try XCTUnwrap((result["errors"] as? [[String: Any]])?.first)
+        XCTAssertEqual(error["line"] as? Int, 2, "\(error)")
+        XCTAssertEqual((error["text"] as? String).map { Array($0.utf8) }, Array("    Text(\"a\")".utf8), "\(error)")
+    }
+
     func testScreenIdsCannotLeaveTheFolders() throws {
         let repo = try makeRepository()
         try write("secret.loom", "Text(\"secret\")\n", in: repo)

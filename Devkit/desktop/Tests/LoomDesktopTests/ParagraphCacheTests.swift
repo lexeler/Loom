@@ -116,7 +116,7 @@ final class ParagraphCacheTests: XCTestCase {
                 }
                 for cluster in shaper.clusters(of: String(line), style: style) {
                     expected.append(LoomGlyphCluster(range: NSRange(location: offset + cluster.range.location, length: cluster.range.length),
-                                                     advance: cluster.advance, rightToLeft: cluster.rightToLeft))
+                                                     advance: cluster.advance, rightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor))
                 }
                 offset += line.utf16.count
             }

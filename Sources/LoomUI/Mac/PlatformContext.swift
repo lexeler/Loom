@@ -14,11 +14,6 @@ public struct LoomPlatformContext {
 }
 
 public extension LoomUIContext {
-    var makeNativeControl: LoomNativeControlFactory? {
-        get { platform.makeNativeControl }
-        set { platform.makeNativeControl = newValue }
-    }
-
     var previewNativeControl: LoomNativeControlPreview? {
         get { platform.previewNativeControl }
         set { platform.previewNativeControl = newValue }
@@ -32,16 +27,6 @@ public extension LoomUIContext {
     var makeGlassGroup: LoomGlassGroupFactory? {
         get { platform.makeGlassGroup }
         set { platform.makeGlassGroup = newValue }
-    }
-
-    var textMenu: LoomTextMenuPresenter? {
-        get { platform.textMenu }
-        set { platform.textMenu = newValue }
-    }
-
-    init(theme: LoomTheme, localize: @escaping (String) -> String, nativeControls: Set<NodeKind> = [], makeNativeControl: LoomNativeControlFactory?, measureNativeControl: LoomNativeControlMeasure? = nil) {
-        self.init(theme: theme, localize: localize, nativeControls: nativeControls, measureNativeControl: measureNativeControl)
-        self.makeNativeControl = makeNativeControl
     }
 }
 

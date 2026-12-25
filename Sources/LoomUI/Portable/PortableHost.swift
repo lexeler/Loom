@@ -36,7 +36,7 @@ extension LoomNavigation.LoomHostView: LoomEventTransparentView {}
 extension LoomNavigation.LoomHostView: AssistantContextView {
     var contextParent: AssistantContextView? { superview }
     var contextChildren: [AssistantContextView] { subviews }
-    var attachedContext: AssistantContextProviding? { nil }
+    var attachedContext: AssistantContextProviding? { assistantContextProvider }
     var controllerContext: AssistantContextProviding? { nil }
     var hidesContextText: Bool { false }
     var contextText: String? { (self as? LoomView).flatMap { AssistantContextPolicy.sharedText(of: $0.runtime, trust: $0.trust) } }
@@ -52,7 +52,7 @@ public extension LoomScreenReport {
 }
 
 extension LoomViewWindow {
-    var isCoveredBySheetOrMenu: Bool { false }
+    var hasOwnSheetOrMenu: Bool { system?.hasSheetOrMenu(self) == true }
 }
 
 public enum LoomSwipeInput {
@@ -66,12 +66,28 @@ enum LoomHostCommit {
 }
 
 extension LoomView {
-    func exposeSubviewsToAccessibility() {}
-    func orderPageAccessibility(of screen: LoomScreenHost) {}
+    func exposeSubviewsToAccessibility() {
+        hostAccessibilityChildren = { [weak self] _ in self?.subviews }
+    }
+
+    func orderPageAccessibility(of screen: LoomScreenHost) {
+        hostAccessibilityChildren = { [weak screen, weak self] _ in
+            guard let screen, let content = self else { return nil }
+            let bar = screen.navigationBarSurface
+            return content.subviews.filter { $0 === bar } + content.subviews.filter { $0 !== bar }
+        }
+    }
 }
 
 public extension LoomNativeControl {
     var view: LoomPlatformView { mountHost.hostView ?? LoomPlatformView() }
+}
+
+public extension LoomNavigation.LoomHostView {
+    var assistantContextProvider: (any AssistantContextProviding)? {
+        get { contextProvider?() as? any AssistantContextProviding }
+        set { contextProvider = newValue.map { provider in { [weak provider] in provider } } }
+    }
 }
 
 #if !canImport(ObjectiveC)

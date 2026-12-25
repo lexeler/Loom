@@ -6,6 +6,7 @@ final class FakeOwner: ClipboardOwner {
     var sequence: UInt32 = 0
     var offers: [Format: [UInt8]] = [:]
     var contention = 0
+    var busyUntil = 0.0
     var opens = 0
     var closes = 0
     var reads = 0
@@ -15,7 +16,7 @@ final class FakeOwner: ClipboardOwner {
 
     func open(writing: Bool) -> Bool {
         opens += 1
-        return opens > contention
+        return opens > contention && ProcessInfo.processInfo.systemUptime >= busyUntil
     }
 
     func close() -> UInt32? {
@@ -56,12 +57,27 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(board.text, value)
         XCTAssertEqual(owner.offers[.text]?.suffix(2), [0, 0])
         XCTAssertFalse(board.copy("truncate\0here"))
-        owner.contention = 100
+        owner.contention = .max
         XCTAssertFalse(board.copy("busy"))
-        XCTAssertEqual(owner.opens, 9)
         XCTAssertEqual(owner.closes, 2)
         owner.contention = 0
         XCTAssertEqual(board.text, value)
+    }
+
+    func testACopyWaitsForAProgramThatReadsTheClipboard() {
+        let owner = FakeOwner(), board = Clipboard(owner)
+        XCTAssertTrue(board.copy("old"))
+        XCTAssertTrue(board.replace([:]))
+        owner.busyUntil = ProcessInfo.processInfo.systemUptime + 0.05
+        XCTAssertTrue(board.copy("new"))
+        owner.busyUntil = ProcessInfo.processInfo.systemUptime + 0.05
+        XCTAssertEqual(board.text, "new")
+        let start = ProcessInfo.processInfo.systemUptime
+        owner.busyUntil = .infinity
+        XCTAssertFalse(board.copy("stuck"))
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1)
+        owner.busyUntil = 0
+        XCTAssertEqual(board.text, "new")
     }
 
     func testUnicodeTextNormalizesCRAndLF() throws {

@@ -216,13 +216,12 @@ final class ViewAppearanceTests: XCTestCase {
 
     func testAppearanceHandlersAreFoundOncePerDocument() throws {
         let plain = try LoomCompiler.compile("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
-        XCTAssertEqual(plain.appearanceHandlerScans, 0)
         for _ in 0..<3 {
             let view = LoomView(document: plain, frame: NSRect(x: 0, y: 0, width: 200, height: 200))
             view.updateNow()
             XCTAssertNil(view.activeLazyAppearances)
         }
-        XCTAssertEqual(plain.appearanceHandlerScans, 1)
+        XCTAssertEqual(plain.usedPropScans, 1)
 
         let watched = try LoomCompiler.compile("state log = []\nVStack { Text(\"a\").onAppear { log = log + [\"in\"] }.id(\"a\") }")
         for _ in 0..<2 {
@@ -231,6 +230,6 @@ final class ViewAppearanceTests: XCTestCase {
             XCTAssertNotNil(view.activeLazyAppearances)
             XCTAssertEqual((view.runtime.value(of: "log")?.asList ?? []).map { $0.text }, ["in"])
         }
-        XCTAssertEqual(watched.appearanceHandlerScans, 1)
+        XCTAssertEqual(watched.usedPropScans, 1)
     }
 }

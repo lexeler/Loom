@@ -4,10 +4,14 @@ import LoomCompiler
 import XCTest
 
 final class PressTests: XCTestCase {
-    func testDisablingAPressedButtonOnlyReleasesThePress() throws {
+    func testDisablingAPressedButtonOnlyReleasesThePress() throws { try releasesOnly("disabled") }
+
+    func testAPressedButtonThatTurnsBusyOnlyReleasesThePress() throws { try releasesOnly("busy") }
+
+    private func releasesOnly(_ modifier: String) throws {
         let document = try LoomCompiler.compile("""
         state locked = false
-        Button { Text("Send") }.frame(width: 100, height: 100).disabled(locked)
+        Button { Text("Send") }.frame(width: 100, height: 100).\(modifier)(locked)
             .onPress { emit("press", pressed) }.onTap { emit("tap") }
             .onDoubleTap { emit("double") }.onLongPress { emit("hold") }
         """)
@@ -26,6 +30,7 @@ final class PressTests: XCTestCase {
             screen.down(point, button: 0, clicks: clicks, modifiers: 0)
             screen.change(0) { $0.set("locked", .bool(true)) }
             screen.frame(size, scale: 1, time: 0.1)
+            XCTAssertNil(screen.painter.pressed)
             if reenable {
                 screen.change(0) { $0.set("locked", .bool(false)) }
                 screen.frame(size, scale: 1, time: 0.15)

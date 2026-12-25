@@ -397,7 +397,7 @@ final class HostMenuTests: HostMenuTestCase {
         XCTAssertEqual(nodes.map(\.enabled), [true, false, true])
         XCTAssertEqual(nodes.map(\.on), [nil, nil, true])
         XCTAssertEqual(nodes.map(\.value), ["", "", "One"])
-        XCTAssertEqual(nodes.map(\.help), ["", "", HostMenu.shortcut("⌘M")])
+        XCTAssertEqual(nodes.map(\.help), ["", "", LoomKeyNames.label("⌘M")])
         XCTAssertEqual(nodes.map(\.frame), [0, 1, 3].map { level.frame(of: $0) })
         XCTAssertEqual(focused(), [])
         XCTAssertTrue(screen.takes("down", modifiers: 0))

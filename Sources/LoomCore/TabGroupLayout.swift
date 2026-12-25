@@ -8,6 +8,9 @@ extension LoomSegmentsTransition {
         case let .spring(duration), let .easeOut(duration): return duration
         }
     }
+
+    public static func selectingTab(animated: Bool) -> Self { animated ? .spring(0.4) : .immediate }
+    public static func settlingTabs(reduceMotion: Bool) -> Self { reduceMotion ? .immediate : .easeOut(0.22) }
 }
 
 public struct LoomTabGroupLayout {

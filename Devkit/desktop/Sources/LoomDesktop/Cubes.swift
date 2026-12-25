@@ -20,9 +20,18 @@ final class Cubes {
 
         var opacity: Double { Double(cube.faceOpacity(index, at: CGFloat(fade))) }
 
+        private func transform(_ frame: CGRect) -> LoomTransform3D {
+            LoomCubeGeometry.transform(state: cube, face: index, at: CGFloat(turn), around: cube.box ?? frame, in: cube.box ?? CGRect(origin: .zero, size: container))
+        }
+
+        func whole(_ frame: CGRect) -> Homography? {
+            let frame = frame.offsetBy(dx: offset.x, dy: offset.y)
+            return Homography(tilted: transform(frame)).map { Homography(.translation(Double(frame.minX), Double(frame.minY))).then($0) }
+        }
+
         func pose(_ frame: CGRect) -> Affine {
             let frame = frame.offsetBy(dx: offset.x, dy: offset.y)
-            let turned = LoomCubeGeometry.transform(state: cube, face: index, at: CGFloat(turn), around: cube.box ?? frame, in: cube.box ?? CGRect(origin: .zero, size: container))
+            let turned = transform(frame)
             return Affine.translation(Double(frame.minX), Double(frame.minY)).then(Affine(flat: turned.flattened(around: CGPoint(x: frame.midX, y: frame.midY))))
         }
 

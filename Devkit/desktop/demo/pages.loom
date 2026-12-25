@@ -1,11 +1,19 @@
 title "Contacts"
+meta search = "searching"
+meta barButtons = "buttons"
 state people = ["Anna", "Boris", "Clara", "David", "Elena", "Felix"]
+state searching = false
+state query = ""
+state buttons = [["id": "search", "title": "Search"]]
+
+on barButton(id) { searching = !searching }
+on search(text) { query = text }
 
 VStack(spacing: 14, alignment: .leading) {
-    Text("Contacts").font(size: 24).weight(.bold)
+    if searching { Spacer().frame(height: 36) }
     Text("Each row pushes a page. The back button, Escape and a two-finger swipe to the right return here.").color(.secondary)
     VStack(spacing: 0, alignment: .leading) {
-        for name, i in people key name {
+        for name, i in filter(people, p => contains(lower(p), lower(query))) key name {
             if i > 0 { Divider().margin(leading: 14) }
             HStack { Text(name); Spacer(); Text("›").color(.secondary) }.padding(h: 14, v: 11).fillWidth().hoverColor(.highlight)
                 .onTap { emit("open", "pages.contact", ["name": name]) }.id(name)

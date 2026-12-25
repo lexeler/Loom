@@ -38,14 +38,14 @@ struct GlossUniforms3D {
     var coat: F4
     var maps: F4
 
-    init(_ n: Node3D, _ gloss: Gloss3D, color: F4, time: Double, textured: Bool, glowing: Bool) {
+    init(_ n: Node3D, _ gloss: Gloss3D, color: F4, time: Double, textured: Bool, glowing: Bool, reliefScale: Float?, finished: Bool) {
         world = n.instance
         self.color = color
-        textureTransform = gloss.texture.transform(at: time)
+        textureTransform = gloss.texture.isEmpty ? GlossMap3D.ownPicture : gloss.texture.transform(at: time)
         emissiveTransform = gloss.emissive.transform(at: time)
         surface = F4(gloss.metalness, gloss.roughness, gloss.emission, gloss.fill)
-        coat = F4(gloss.clearcoat, gloss.coatRoughness, gloss.lit ? 1 : 0, 0)
-        maps = F4(textured ? 1 : 0, glowing ? 1 : 0, 0, 0)
+        coat = F4(gloss.clearcoat, gloss.coatRoughness, gloss.lit ? 1 : 0, finished ? 1 : 0)
+        maps = F4(textured ? 1 : 0, glowing ? 1 : 0, reliefScale == nil ? 0 : 1, reliefScale ?? 0)
     }
 }
 
@@ -171,6 +171,8 @@ final class LinearPipelines3D {
         return glossOut(float3(v.p), float3(v.n.xyz) / 127.0, float2(v.p[0] + 0.5, 0.5 - v.p[2]), float3(decode(c.r), decode(c.g), decode(c.b)), g, s);
     }
 
+    \(Metal3D.relief)
+
     struct Lobes { float3 diffuse; float3 specular; };
 
     static void light(thread Lobes &lobes, float3 L, float3 power, float3 N, float3 V, float3 f0, float alpha, float2 coat) {
@@ -196,15 +198,26 @@ final class LinearPipelines3D {
 
     fragment float4 loom3dGlossFragment(GlossOut in [[stage_in]], bool front [[front_facing]], constant Gloss &g [[buffer(0)]], constant Scene &s [[buffer(1)]],
                                         texture2d<float> base [[texture(0)]], sampler baseSampler [[sampler(0)]],
-                                        texture2d<float> glow [[texture(1)]], sampler glowSampler [[sampler(1)]]) {
+                                        texture2d<float> glow [[texture(1)]], sampler glowSampler [[sampler(1)]],
+                                        texture2d<float> relief [[texture(2)]], texture2d<float> finish [[texture(3)]], sampler ownSampler [[sampler(2)]]) {
         float3 albedo = g.color.rgb * in.tint;
         if (g.maps.x > 0.5) { albedo *= base.sample(baseSampler, in.uv * g.textureTransform.xy + g.textureTransform.zw).rgb; }
         float3 emission = float3(0.0);
         if (g.maps.y > 0.5) { emission = straight(glow.sample(glowSampler, in.uv * g.emissiveTransform.xy + g.emissiveTransform.zw)) * g.surface.z; }
         if (g.coat.z < 0.5) { return float4(albedo + emission, 1.0); }
-        float metal = g.surface.x, rough = max(g.surface.y, 0.089);
+        float metal = g.surface.x, rough = g.surface.y, open = 1.0;
+        float2 own = float2(in.uv.x, 1.0 - in.uv.y);
+        if (g.coat.w > 0.5) {
+            float3 t = finish.sample(ownSampler, own).rgb;
+            open = t.r;
+            rough *= t.g;
+            metal *= t.b;
+        }
+        rough = max(rough, 0.089);
         float2 coat = float2(g.coat.x, max(g.coat.y, 0.089) * max(g.coat.y, 0.089));
-        float3 N = normalize(in.normal) * (front ? 1.0 : -1.0);
+        float3 bent = in.normal;
+        if (g.maps.z > 0.5) { bent = loom3dRelief(bent, relief.sample(ownSampler, own).xyz, g.maps.w, dfdx(in.world), dfdy(in.world), dfdx(own), dfdy(own)); }
+        float3 N = normalize(bent) * (front ? 1.0 : -1.0);
         float3 V = normalize(s.camera.xyz - in.world);
         float3 f0 = mix(float3(0.04), albedo, metal);
         Lobes lobes = {float3(0.0), float3(0.0)};
@@ -216,10 +229,10 @@ final class LinearPipelines3D {
             light(lobes, to / sqrt(square), s.pointColor[i].rgb * (window * window / square), N, V, f0, rough * rough, coat);
         }
         float3 matte = albedo * (1.0 - metal);
-        float3 color = matte * lobes.diffuse + lobes.specular + albedo * s.ambient.rgb + emission;
+        float3 color = matte * lobes.diffuse + lobes.specular + albedo * s.ambient.rgb * open + emission;
         if (g.surface.w > 0.0) {
             float r2 = rough * rough;
-            color += g.surface.w * matte * (1.0 - 0.2772 * r2 + 0.3631 * r2 * matte) * (1.0 - (1.0 - 1.1 * r2) * pow(1.0 - saturate(dot(N, V)), 5.0));
+            color += g.surface.w * open * matte * (1.0 - 0.2772 * r2 + 0.3631 * r2 * matte) * (1.0 - (1.0 - 1.1 * r2) * pow(1.0 - saturate(dot(N, V)), 5.0));
         }
         return float4(color, 1.0);
     }
@@ -328,12 +341,13 @@ extension SceneRenderer {
 
     private func drawSurface(_ n: Node3D, scene: Scene3DModel, pipelines: LinearPipelines3D, encoder enc: MTLRenderCommandEncoder, triangleCap: Int, triangles: inout Int, calls: inout Int) {
         let maps = n.materialInputs as? LoomMaterialTextures
-        func draw(_ vertices: MTLBuffer, _ indices: MTLBuffer, count: Int, start: Int, type: MTLIndexType, color: UInt32, gloss: Gloss3D, own: MTLTexture?) {
+        func draw(_ vertices: MTLBuffer, _ indices: MTLBuffer, count: Int, start: Int, type: MTLIndexType, color: UInt32, gloss: Gloss3D, own: MTLTexture? = nil, relief: MTLTexture? = nil, reliefScale: Float = 1, finish: MTLTexture? = nil) {
             let base = gloss.texture.isEmpty ? own.flatMap { t in metal.repeatSampler.map { (texture: t, sampler: $0) } } : maps?.binding(0)
             let glow = gloss.emissive.isEmpty ? nil : maps?.binding(gloss.texture.isEmpty ? 0 : 1)
             guard gloss.texture.isEmpty || base != nil, gloss.emissive.isEmpty || glow != nil else { texturesPending = true; return }
             guard triangles + count / 3 <= triangleCap else { return }
-            var surface = GlossUniforms3D(n, gloss, color: SceneLight3D.linear(color), time: scene.time, textured: base != nil, glowing: glow != nil)
+            var surface = GlossUniforms3D(n, gloss, color: SceneLight3D.linear(color), time: scene.time, textured: base != nil, glowing: glow != nil,
+                                           reliefScale: relief == nil ? nil : reliefScale, finished: finish != nil)
             enc.setVertexBuffer(vertices, offset: 0, index: 0)
             enc.setVertexBytes(&surface, length: MemoryLayout<GlossUniforms3D>.stride, index: 1)
             enc.setFragmentBytes(&surface, length: MemoryLayout<GlossUniforms3D>.stride, index: 0)
@@ -341,6 +355,9 @@ extension SceneRenderer {
                 enc.setFragmentTexture(map.map { i == 0 ? pipelines.decoded($0.texture) : $0.texture } ?? metal.whiteTexture, index: i)
                 enc.setFragmentSamplerState(map?.sampler ?? metal.linearSampler, index: i)
             }
+            enc.setFragmentTexture(relief ?? metal.whiteTexture, index: 2)
+            enc.setFragmentTexture(finish ?? metal.whiteTexture, index: 3)
+            enc.setFragmentSamplerState(metal.repeatSampler ?? metal.linearSampler, index: 2)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: type, indexBuffer: indices, indexBufferOffset: start * 4, instanceCount: 1)
             triangles += count / 3
             calls += 1
@@ -349,7 +366,7 @@ extension SceneRenderer {
             guard mesh.geometry == .ordinary, let g = metal.gpu(mesh) else { return }
             enc.setRenderPipelineState(pipelines.mesh)
             enc.setCullMode(.back)
-            draw(g.vertices, g.indices, count: g.indexCount, start: 0, type: g.indexType, color: n.color, gloss: n.gloss ?? .plain(n), own: nil)
+            draw(g.vertices, g.indices, count: g.indexCount, start: 0, type: g.indexType, color: n.color, gloss: n.gloss ?? .plain(n))
             return
         }
         guard let asset = n.modelAsset, n.partName.isEmpty || n.modelPart != nil else { return }
@@ -359,9 +376,13 @@ extension SceneRenderer {
             let sub = asset.submeshes[piece.submesh]
             guard !n.hiddenSubmeshes.contains(ObjectIdentifier(sub)), let g = metal.gpu(sub) else { continue }
             let material = asset.material(at: sub.materialIndex)
-            let own = asset.textures.indices.contains(material.textureIndex) ? metal.gpu(asset.textures[material.textureIndex]) : nil
+            let own = asset.texture(at: material.textureIndex).flatMap(metal.gpu)
+            let relief = material.normalScale == 0 ? nil : asset.texture(at: material.normalIndex).flatMap(metal.gpu)
+            let finish = n.gloss != nil || n.hasMaterialOverride ? nil : asset.texture(at: material.finishIndex).flatMap(metal.gpu)
             enc.setCullMode(material.isDoubleSided ? .none : .back)
-            draw(g.vertices, g.indices, count: piece.indexCount < 0 ? g.indexCount : piece.indexCount, start: piece.indexStart, type: .uint32, color: SceneColor3D.multiplied(material.packedColor, n.color), gloss: .surface(n, material), own: own)
+            let shape = n.animPlayer?.morphed(submesh: piece.submesh).flatMap { metal.gpu($0) }
+            draw(shape ?? g.vertices, g.indices, count: piece.indexCount < 0 ? g.indexCount : piece.indexCount, start: piece.indexStart, type: .uint32, color: SceneColor3D.multiplied(material.packedColor, n.color), gloss: .surface(n, material),
+                 own: own, relief: relief, reliefScale: material.normalScale, finish: finish)
         }
     }
 

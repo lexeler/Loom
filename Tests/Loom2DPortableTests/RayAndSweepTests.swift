@@ -57,6 +57,79 @@ final class RayAndSweepTests: XCTestCase {
         XCTAssertEqual(world.position(body).x, -0.15, accuracy: 0.02)
     }
 
+    private let gaps: [Float] = [0.099, 0.101, 0.103, 0.105, 0.11]
+    private let stop: Float = -0.148
+
+    private func wallAndBody(gap: Float, speed: Float, bullet: Bool = false) -> (P2World, Int32) {
+        let world = world()
+        world.addShape(world.createBody(P2BodyDef(type: .static)), .box(0.1, 6))
+        var definition = P2BodyDef(type: .dynamic, position: V2(-0.15 - gap, 0))
+        definition.bullet = bullet
+        definition.linearVelocity = V2(speed, 0)
+        let body = world.createBody(definition)
+        world.addShape(body, .circle(0.1))
+        return (world, body)
+    }
+
+    func testFastBodiesStopAtAThinWall() {
+        for (speed, bullet) in [(Float(30), true), (30, false), (7, false)] {
+            for gap in gaps {
+                let (world, body) = wallAndBody(gap: gap, speed: speed, bullet: bullet)
+                for _ in 0..<4 {
+                    world.step(1 / 60)
+                    XCTAssertLessThan(world.position(body).x, stop, "gap \(gap), speed \(speed), bullet \(bullet)")
+                }
+            }
+        }
+    }
+
+    func testKickedBodyStopsAtAThinWallAfterRollingUpToIt() {
+        for gap in gaps {
+            let (world, body) = wallAndBody(gap: gap, speed: 0.3)
+            for _ in 0..<30 where world.position(body).x < -0.156 { world.step(1 / 60) }
+            world.setLinearVelocity(body, V2(30, 0))
+            for _ in 0..<2 { world.step(1 / 60) }
+            XCTAssertLessThan(world.position(body).x, stop, "gap \(gap)")
+        }
+    }
+
+    func testSlowBodyDoesNotSinkIntoAWall() {
+        for gap in gaps {
+            let (world, body) = wallAndBody(gap: gap, speed: 1)
+            for _ in 0..<12 {
+                world.step(1 / 60)
+                XCTAssertLessThan(world.position(body).x, stop, "gap \(gap)")
+            }
+        }
+    }
+
+    private func passing(_ shape: P2Geometry, velocity: V2, spin: Float = 0) -> Int {
+        var numbers = Numbers(state: 5)
+        return (0..<200).filter { _ in
+            let world = world()
+            world.addShape(world.createBody(P2BodyDef(type: .static)), .box(0.1, 60))
+            var definition = P2BodyDef(type: .dynamic, position: V2(-0.6 + numbers.point(0.3).x, 0), angle: numbers.point(.pi).x)
+            definition.linearVelocity = velocity
+            definition.angularVelocity = spin
+            let body = world.createBody(definition)
+            world.addShape(body, shape)
+            for _ in 0..<30 { world.step(1 / 60) }
+            return world.center(body).x > 0
+        }.count
+    }
+
+    func testTurnedBodiesDoNotSwingThroughAThinWall() {
+        XCTAssertEqual(passing(.box(0.2, 0.2), velocity: V2(60, 0)), 0)
+        XCTAssertEqual(passing(.capsule(V2(-0.2, 0), V2(0.2, 0), radius: 0.05), velocity: V2(60, 0)), 0)
+        XCTAssertEqual(passing(.polygon([V2(-0.15, -0.1), V2(0.2, -0.05), V2(0, 0.2)], radius: 0), velocity: V2(60, 0)), 0)
+    }
+
+    func testSpinningCapsuleDoesNotTurnThroughAThinWall() {
+        let capsule = P2Geometry.capsule(V2(-0.2, 0), V2(0.2, 0), radius: 0.05)
+        XCTAssertEqual(passing(capsule, velocity: V2(60, 24), spin: 20), 0)
+        XCTAssertEqual(passing(capsule, velocity: V2(90, 0), spin: 20), 0)
+    }
+
     private func bullets(_ workers: Int) -> [V2] {
         var numbers = Numbers(state: 3)
         let world = world(workers)
@@ -88,7 +161,7 @@ final class RayAndSweepTests: XCTestCase {
 
     func testBulletsStopAtWallsTheSameWithAnyNumberOfWorkers() {
         let positions = bullets(1)
-        XCTAssertGreaterThan(positions.filter { max(abs($0.x), abs($0.y)) < 10 }.count, 140)
+        XCTAssertEqual(positions.filter { max(abs($0.x), abs($0.y)) < 10 }.count, 160)
         XCTAssertEqual(positions, bullets(4))
     }
 }

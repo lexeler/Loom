@@ -623,6 +623,15 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
 
     public mutating func reserveCapacity(_ n: Int) {}
 
+    package mutating func renumber(_ places: [Int32], from start: Int32 = 0) {
+        guard let first = list.first else {
+            if run > 0 { base = places[Int(base - start)] }
+            return
+        }
+        for index in list.indices { list[index] = places[Int(list[index] - start)] }
+        if NodeChildren.isRun(list, from: places[Int(first - start)]) { self = NodeChildren(list) }
+    }
+
     public static func == (a: NodeChildren, b: NodeChildren) -> Bool {
         if a.list.isEmpty && b.list.isEmpty { return a.run == b.run && (a.run == 0 || a.base == b.base) }
         return a.elementsEqual(b)
@@ -792,15 +801,6 @@ final class LoomDocumentFacts {
         return scans
     }
 
-    private var appearances: Bool?
-    private var appearanceScanCount = 0
-
-    var appearanceScans: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return appearanceScanCount
-    }
-
     private var used: [Bool]?
     private var usedPropScanCount = 0
 
@@ -835,16 +835,6 @@ final class LoomDocumentFacts {
         lock.unlock()
         return made
     }
-
-    func appearanceHandlers(_ find: () -> Bool) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if let appearances { return appearances }
-        appearanceScanCount += 1
-        let found = find()
-        appearances = found
-        return found
-    }
 }
 
 struct LoomDocumentFactsBox: Hashable {
@@ -862,7 +852,12 @@ public struct Document: Hashable {
     public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state) } }
     private var slotIndex: LoomSlotIndex
     public var exprs: [Expr] { didSet { facts = LoomDocumentFactsBox() } }
-    public var actions: [Action] { didSet { hasAsyncActions = actions.contains(where: \.isAsync) } }
+    public var actions: [Action] {
+        didSet {
+            hasAsyncActions = actions.contains(where: \.isAsync)
+            facts = LoomDocumentFactsBox()
+        }
+    }
     private(set) var hasAsyncActions: Bool
     public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
     public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
@@ -879,6 +874,12 @@ public struct Document: Hashable {
     }
 
     public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
+        var linked = exprs
+        Expr.link(&linked)
+        self.init(title: title, state: state, linked: linked, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+    }
+
+    init(title: String, state: [StateSlot], linked exprs: [Expr], actions: [Action], nodes: [Node], root: Int32, functions: [String], handlers: [Handler], sources: [Source], meta: LoomRecord, vectors: [LoomVector]) {
         self.vectors = vectors
         self.sources = sources
         self.meta = meta
@@ -888,7 +889,6 @@ public struct Document: Hashable {
         self.state = state
         self.slotIndex = LoomSlotIndex(state)
         self.exprs = exprs
-        Expr.link(&self.exprs)
         self.actions = actions
         self.hasAsyncActions = actions.contains(where: \.isAsync)
         self.nodes = nodes
@@ -925,15 +925,13 @@ public struct Document: Hashable {
 
     package var tooltipNodeScans: Int { facts.facts.tooltipScans }
 
-    package var hasAppearanceHandlers: Bool {
-        facts.facts.appearanceHandlers { nodes.contains { node in node.props.contains { $0.key == .onAppear || $0.key == .onDisappear } } }
-    }
-
-    package var appearanceHandlerScans: Int { facts.facts.appearanceScans }
+    package var hasAppearanceHandlers: Bool { uses(.onAppear, .onDisappear) }
 
     package var hasRowPins: Bool { uses(.rowPin) }
 
     public var hasFlightTargets: Bool { uses(.flightTarget) }
+
+    public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
 
     private func findTooltipNodes() -> Set<Int32>? {
         var visited = [Bool](repeating: false, count: nodes.count)

@@ -22,6 +22,85 @@ enum ChartTraces: ChartPathBuilder {
     static func rectangle(_ rect: CGRect) -> ChartTrace { .bars([rect]) }
 }
 
+struct ChartSteps {
+    static let move: UInt8 = 0, line: UInt8 = 1, close: UInt8 = 4
+    private(set) var verbs: [UInt8] = []
+    private(set) var points: [Float] = []
+
+    init(_ trace: ChartTrace, _ t: Affine) {
+        func add(_ verb: UInt8, _ x: CGFloat, _ y: CGFloat) {
+            let p = t.apply(Double(x), Double(y)), x = Float(p.x), y = Float(p.y)
+            verbs.append(verb)
+            points.append(x.isFinite ? x : 0)
+            points.append(y.isFinite ? y : 0)
+        }
+        switch trace {
+        case let .line(corners), let .polygon(corners):
+            verbs.reserveCapacity(corners.count + 1)
+            points.reserveCapacity(corners.count * 2)
+            for (i, p) in corners.enumerated() { add(i == 0 ? Self.move : Self.line, p.x, p.y) }
+            if case .polygon = trace { verbs.append(Self.close) }
+        case let .bars(rects):
+            verbs.reserveCapacity(rects.count * 5)
+            points.reserveCapacity(rects.count * 8)
+            for r in rects {
+                add(Self.move, r.minX, r.minY)
+                add(Self.line, r.maxX, r.minY)
+                add(Self.line, r.maxX, r.maxY)
+                add(Self.line, r.minX, r.maxY)
+                verbs.append(Self.close)
+            }
+        }
+    }
+
+    func send() {
+        #if os(Android)
+        var at = 0
+        for verb in verbs {
+            if verb == Self.close { loom_path_close(); continue }
+            (verb == Self.move ? loom_path_move : loom_path_line)(points[at], points[at + 1])
+            at += 2
+        }
+        #else
+        loom_path_trace_part(verbs, 0, verbs.count, points, 0, points.count, LoomPathPlace(a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0))
+        #endif
+    }
+}
+
+final class ChartOutline {
+    let trace: ChartTrace
+    let type: ChartType
+    let place: Affine
+    private(set) var kept: UInt64 = 0
+    private(set) lazy var top: CGFloat? = {
+        guard case let .polygon(points) = trace else { return nil }
+        return points.lazy.map(\.y).min()
+    }()
+
+    init(_ trace: ChartTrace, _ type: ChartType, at place: Affine) {
+        (self.trace, self.type, self.place) = (trace, type, place)
+    }
+
+    func draw(_ color: UInt32, _ paint: () -> Void) {
+        if kept == 0, loom_path_again(0, color) { return }
+        kept = TracedPath.draw(kept, color) {
+            ChartSteps(trace, place).send()
+            paint()
+        }
+    }
+}
+
+final class ChartOutlines {
+    private(set) var known: [Int: ChartOutline] = [:]
+
+    func outline(_ part: Int, _ trace: ChartTrace, _ type: ChartType, at place: Affine) -> ChartOutline {
+        if let made = known[part], made.type == type, made.place == place, made.trace == trace { return made }
+        let made = ChartOutline(trace, type, at: place)
+        known[part] = made
+        return made
+    }
+}
+
 struct ChartPlane {
     let data: ChartData
     let type: ChartType
@@ -85,7 +164,6 @@ struct ChartPlot {
             shapes = []
             return
         }
-        xTicks = ChartMath.horizontalTicks(x: data.x, plotWidth: area.width, sideInset: area.minX, xFormat: options.xFormat, stepInterval: data.stepInterval, range: viewport.range, type: type)
         shapes = data.isEmpty ? [] : plane.shapes(layout)
     }
 
@@ -118,11 +196,10 @@ final class ChartState {
     private let cache = ChartDataCache(includeValues: true)
     private var givenRange = Value.null
     private var givenSeries = Value.null
-    private var drag: ChartPreviewInteraction.Drag?
     private var needsAim = true
-    private var smallKey: ChartPreviewPlotKey<Bool>?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
-    private var small: (plane: ChartPlane, shapes: [ChartShape])?
+    private(set) var outlines = ChartOutlines()
+    private var labels = ChartXLabels()
     private var jumps = false
     private var stepped = 0.0
     private var leaving: (state: ChartState, fade: ChartFade)?
@@ -152,9 +229,8 @@ final class ChartState {
         if change.reveal { leave() }
         if change.changedData {
             _ = interaction.clearHover()
-            drag = nil
+            outlines = ChartOutlines()
             drawn = nil
-            smallKey = nil
         }
         (givenRange, givenSeries) = (s.chartRange, s.chartVisible)
         interaction.configure(change, data: data, type: type, options: options, range: givenRange, visible: givenSeries)
@@ -182,7 +258,6 @@ final class ChartState {
         }
         needsAim = true
         drawn = nil
-        smallKey = nil
     }
 
     private func picture() -> ChartState {
@@ -209,7 +284,11 @@ final class ChartState {
         let key = ChartPlot.Key(size: size, scale: scale, type: shownType, range: shownRange, weights: motion.weights, left: motion.left, right: motion.right, mask: mask, options: options)
         if let drawn, drawn.key == key { return drawn.plot }
         if shownType == .pie { _ = interaction.cutPie() } else { interaction.dropPie() }
-        let plot = ChartPlot(interaction, scale: scale, size: size)
+        var plot = ChartPlot(interaction, scale: scale, size: size)
+        if shownType != .pie {
+            plot.xTicks = labels.ticks(x: data.x, plotWidth: plot.area.width, sideInset: plot.area.minX, xFormat: options.xFormat,
+                                       stepInterval: data.stepInterval, range: plot.plane.range, type: shownType)
+        }
         drawn = (key, plot)
         interaction.markRendered()
         return plot
@@ -244,35 +323,48 @@ final class ChartState {
             return interaction.pointer.index
         }
     }
+}
+
+final class ChartPreview {
+    var state = ChartPreviewState()
+    var scale: CGFloat = 2
+    private(set) var outlines = ChartOutlines()
+    private let cache = ChartDataCache(includeValues: true)
+    private var given: (range: Value, visible: Value) = (.null, .null)
+    private var key: ChartPreviewPlotKey<Bool>?
+    private var small: (plane: ChartPlane, shapes: [ChartShape])?
+
+    static func of(_ e: Element) -> ChartPreview {
+        let preview = e.renderObject as? ChartPreview ?? ChartPreview()
+        e.renderObject = preview
+        preview.sync(e)
+        return preview
+    }
+
+    static func area(_ size: CGSize) -> CGRect { ChartPreviewLayout.previewRect(in: CGRect(origin: .zero, size: size)) }
+
+    private func sync(_ e: Element) {
+        let s = e.style
+        let data = cache.resolve(x: s.axisX, series: s.series), type = ChartType.parse(s.chartType), options = ChartOptions.parse(s.chartOptions)
+        guard data != state.data || type != state.chartType || options != state.options || s.chartRange != given.range || s.chartVisible != given.visible else { return }
+        given = (s.chartRange, s.chartVisible)
+        guard state.configure(data: data, type: type, options: options, range: given.range, visible: given.visible) else { return }
+        outlines = ChartOutlines()
+        key = nil
+    }
+
+    func show(_ zoom: ChartPieZoom?) {
+        if let zoom { state.beginPieZoom(data: zoom.data, range: zoom.range) } else { state.endPieZoom() }
+        key = nil
+    }
 
     func miniature(_ size: CGSize) -> (plane: ChartPlane, shapes: [ChartShape])? {
-        switch ChartPreviewPlotStep(replacing: &smallKey, data: zoom?.data ?? data, type: type, options: options, visibleMask: mask, isPieZoomed: zoom != nil,
-                                    size: size, scale: scale, space: false, themeIdentity: 0) {
+        switch state.plotStep(replacing: &key, size: size, scale: scale, space: false, themeIdentity: 0) {
         case .keep: break
         case .clear: small = nil
         case let .draw(input): small = (ChartPlane(input), ChartShapes().makePaths(input))
         }
         return small
-    }
-
-    static func preview(_ size: CGSize) -> CGRect { ChartPreviewLayout.previewRect(in: CGRect(origin: .zero, size: size)) }
-
-    func cursor(at p: CGPoint, in size: CGSize) -> String {
-        let area = Self.preview(size)
-        guard area.contains(p) else { return "" }
-        return ChartPreviewInteraction.hit(at: p.x, in: area, range: range, paged: zoom != nil || options.paged).cursor
-    }
-
-    func press(at p: CGPoint, in size: CGSize, clicks: Int) -> ClosedRange<Double>? {
-        drag = nil
-        guard let start = ChartPreviewInteraction.begin(at: p.x, in: Self.preview(size), range: range, clicks: clicks, paged: zoom != nil || options.paged, pageCount: zoom?.data.count) else { return nil }
-        drag = start.drag
-        return start.range
-    }
-
-    func drag(to p: CGPoint, in size: CGSize) -> ClosedRange<Double>? {
-        guard let drag else { return nil }
-        return ChartPreviewInteraction.continueDrag(drag, to: p.x, in: Self.preview(size), range: range, minRange: options.minRange, pageCount: zoom?.data.count)
     }
 }
 
@@ -343,5 +435,28 @@ extension Typesetter {
         func measure(_ title: String) -> CGFloat { line(title, Self.chip, Ink(0, 0, 0)).size.width }
         if e.kind == .chartLegend { return ChartLegendState.measure(series: e.style.series, maxWidth: width, textWidth: measure) }
         return ChartLegendState.measureChart(options: e.style.chartOptions, maxWidth: width, textWidth: measure)
+    }
+}
+
+extension Screen {
+    func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
+        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartPreview.of)
+        switch state.click(at: p, in: e.frame.size) {
+        case .none:
+            return false
+        case .closePie:
+            state.leave()
+            state.show(nil)
+            preview?.show(nil)
+        case .zoomOut:
+            runtime.performChartZoomOut(e)
+        case let .openPie(zoom):
+            state.leave()
+            state.show(zoom)
+            preview?.show(zoom)
+        case let .zoom(x, index):
+            runtime.performChartZoom(e, x: x, index: index)
+        }
+        return true
     }
 }

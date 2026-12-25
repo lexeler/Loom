@@ -53,4 +53,9 @@ struct LoomAudioReadHead {
     mutating func pass(_ count: Int) {
         cursor = (cursor + count - 1) % frames + 1
     }
+
+    mutating func back(_ count: Int) {
+        cursor -= count
+        if cursor < 0 { cursor = (cursor % frames + frames) % frames }
+    }
 }

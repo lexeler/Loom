@@ -533,11 +533,38 @@ impl Shade<'_> {
         let span = (self.size[0] + self.size[1] * SLANT).max(1.);
         let turn = self.time / period;
         let band = (turn - turn.floor()) * (1. + 2. * width) - width;
-        content.each(|[x, y], color| {
-            let far = (((x + y * SLANT) / span - band).abs() / width).clamp(0., 1.);
-            let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
-            lit(color, |i| light[i] * share)
-        })
+        const STEP: usize = 16;
+        let bounded = width > 0. && light[..3].iter().all(|v| v.is_finite());
+        let mut out = vec![0; content.pixels.len() * 4];
+        let rows = out.as_chunks_mut::<4>().0.chunks_exact_mut(content.columns);
+        for (y, (row, source)) in rows.zip(content.pixels.chunks_exact(content.columns)).enumerate() {
+            let y = (y as f32 + 0.5 - content.origin[1]) / content.density[1];
+            let offset = |x: usize| {
+                let x = (x as f32 + 0.5 - content.origin[0]) / content.density[0];
+                (x + y * SLANT) / span - band
+            };
+            let (mut start, mut end) = (0, content.columns);
+            if bounded {
+                while start + STEP <= end && offset(start + STEP - 1) <= -width {
+                    start += STEP;
+                }
+                while end >= start + STEP && offset(end - STEP) >= width {
+                    end -= STEP;
+                }
+            }
+            for range in [0..start, end..content.columns] {
+                for (pixel, &[r, g, b, a]) in row[range.clone()].iter_mut().zip(&source[range]) {
+                    *pixel = [r.min(a), g.min(a), b.min(a), a];
+                }
+            }
+            for (x, (pixel, &input)) in row[start..end].iter_mut().zip(&source[start..end]).enumerate() {
+                let far = (offset(start + x).abs() / width).clamp(0., 1.);
+                let color = input.map(|v| f32::from(v) / 255.);
+                let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
+                *pixel = lit(color, |i| light[i] * share).map(|v| (v * 255. + 0.5) as u8);
+            }
+        }
+        out
     }
 
     fn ripple(&self, content: &Content<'_>) -> Vec<u8> {
@@ -761,15 +788,22 @@ impl Shade<'_> {
             }
         }
         let alphas: Vec<_> = content.pixels.iter().map(|pixel| f32::from(pixel[3])).collect();
+        let spans: Vec<_> = alphas.chunks_exact(content.columns).map(|row| {
+            let first = row.iter().position(|a| *a != 0.)?;
+            let last = row.iter().rposition(|a| *a != 0.)?;
+            Some((first as isize, &row[first..=last]))
+        }).collect();
         let mut near = vec![0.; content.columns];
         let mut out = Vec::with_capacity(content.pixels.len() * 4);
         for (y, row) in content.pixels.chunks_exact(content.columns).enumerate() {
             near.fill(0.);
             for (dx, dy, share) in &taps {
                 let Some(from) = y.checked_add_signed(*dy).filter(|from| *from < content.rows) else { continue };
-                let source = &alphas[from * content.columns..][..content.columns];
-                let (skip, start) = ((-dx).max(0) as usize, (*dx).max(0) as usize);
-                for (sum, alpha) in near.iter_mut().skip(skip).zip(source.iter().skip(start)) {
+                let Some((first, source)) = spans[from] else { continue };
+                let offset = first - dx;
+                let Some(target) = near.get_mut(offset.max(0) as usize..) else { continue };
+                let Some(source) = source.get((-offset).max(0) as usize..) else { continue };
+                for (sum, alpha) in target.iter_mut().zip(source) {
                     *sum += alpha * share;
                 }
             }
@@ -800,6 +834,29 @@ mod tests {
         let content = Content { pixels: &pixels, columns: side, rows: side, origin: [0.; 2], density: [1.; 2] };
         let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len(), passes: &[] };
         shade.draw(&content).unwrap().as_chunks::<4>().0.to_vec()
+    }
+
+    #[test]
+    fn a_glow_is_the_same_wherever_its_view_stands() {
+        let glow = |side: usize, x: usize, y: usize| {
+            let block = |column: usize, row: usize| {
+                let (column, row) = (column.wrapping_sub(x), row.wrapping_sub(y));
+                if column < 6 && row < 4 && column != row { RED } else { EMPTY }
+            };
+            draw(Kind::Glow, 0., &[[1.; 4], [8., 0., 0., 0.]], &[], side, block)
+        };
+        let middle = glow(48, 20, 22);
+        assert!(middle[22 * 48 + 14][3] > 0 && middle[22 * 48 + 20][3] > 0);
+        for (side, x, y) in [(48, 0, 0), (48, 42, 44), (48, 3, 40), (12, 0, 5), (12, 6, 8), (7, 1, 3)] {
+            let moved = glow(side, x, y);
+            for row in 0..side {
+                for column in 0..side {
+                    let from = (row + 22).checked_sub(y).zip((column + 20).checked_sub(x)).filter(|(row, column)| *row < 48 && *column < 48);
+                    let expected = from.map_or(EMPTY, |(row, column)| middle[row * 48 + column]);
+                    assert_eq!(moved[row * side + column], expected, "{side} {x} {y} {column} {row}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -854,6 +911,38 @@ mod tests {
                         let shade = Shade { kind: Kind::Wave, time, size: [columns as f32, rows as f32], arguments: arguments(&given), starts: &[], columns: 0, passes: &[] };
                         let expected = content.each(|[x, y], _| content.sample([x, y + (x / length * TAU + time * speed).sin() * height]));
                         assert_eq!(shade.draw(&content).unwrap(), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shimmer_matches_the_light_of_every_pixel() {
+        let mut rng = 47u32;
+        for (columns, rows) in [(1, 1), (15, 2), (16, 2), (17, 3), (31, 2), (32, 2), (33, 3), (127, 9), (400, 5)] {
+            let pixels: Vec<_> = (0..columns * rows).map(|_| {
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                rng.to_le_bytes()
+            }).collect();
+            for (density, origin) in [([1., 1.], [0., 0.]), ([2., 2.], [0.3, -1.7]), ([0.75, 1.25], [73.25, -8.5])] {
+                let content = Content { pixels: &pixels, columns, rows, origin, density };
+                let size = [columns as f32 / density[0], rows as f32 / density[1]];
+                for (light, width, period) in [([1., 1., 1., 0.3], 0.35, 2.), ([1., 0.4, 0., 1.], 0.02, 1.6), ([0.2, 0.9, 1., 0.7], 3., 0.7), ([1., 1., 1., 1.], -0.2, 1.)] {
+                    for step in 0..24 {
+                        let time = step as f32 * 0.09;
+                        let given = [light, [width, 0., 0., 0.], [period, 0., 0., 0.]];
+                        let shade = Shade { kind: Kind::Shimmer, time, size, arguments: arguments(&given), starts: &[], columns: 0, passes: &[] };
+                        let (ink, width, period) = (premultiplied(shade.arguments[0], WHITE), shade.number(1, 0.35), shade.number(2, 1.6));
+                        let span = (size[0] + size[1] * 0.3).max(1.);
+                        let turn = time / period;
+                        let band = (turn - turn.floor()) * (1. + 2. * width) - width;
+                        let expected = content.each(|[x, y], color| {
+                            let far = (((x + y * 0.3) / span - band).abs() / width).clamp(0., 1.);
+                            let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
+                            lit(color, |i| ink[i] * share)
+                        });
+                        assert_eq!(shade.draw(&content).unwrap(), expected, "{columns}x{rows}, {density:?}, {width}, {time}");
                     }
                 }
             }

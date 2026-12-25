@@ -51,6 +51,58 @@ final class ChildScreenTests: XCTestCase {
         }
     }
 
+    func testControlsOfAnEmbeddedScreenStopWhileTheViewAroundItIsBusy() throws {
+        let window = try open("state waiting = false\nVStack { Media(\"screen:child\").frame(width: 200, height: 300) }.busy(waiting)")
+        let child = try open("""
+        VStack(spacing: 0, alignment: .leading) {
+            Button("Send") { emit("tap") }.onLongPress { emit("hold") }.frame(width: 200, height: 100)
+            Slider(0, min: 0, max: 100).onChange { emit("change") }.frame(width: 200, height: 100)
+        }
+        """)
+        var events: [String] = []
+        child.emitted = { name, _ in
+            events.append(name)
+            return true
+        }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.clock.uptime = { 0 }
+        child.clock.uptime = { 0 }
+        var time = 0.0
+        func draw(waiting: Bool) {
+            time += 0.1
+            window.show(["waiting": .bool(waiting)])
+            window.frame(size, scale: 1, time: time)
+        }
+        for waiting in [false, true] {
+            let button = CGPoint(x: 100, y: 50)
+            for (pause, expected) in [(0.0, "tap"), (1, "hold")] {
+                draw(waiting: false)
+                events = []
+                window.down(button, button: 0, clicks: 1, modifiers: 0)
+                draw(waiting: waiting)
+                time += pause
+                draw(waiting: waiting)
+                window.up(button, button: 0, clicks: 1, modifiers: 0)
+                XCTAssertEqual(events, waiting ? [] : [expected])
+            }
+            draw(waiting: false)
+            window.down(CGPoint(x: 20, y: 150), button: 0, clicks: 1, modifiers: 0)
+            draw(waiting: waiting)
+            events = []
+            window.move(CGPoint(x: 150, y: 150), held: true)
+            window.up(CGPoint(x: 150, y: 150), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events.isEmpty, waiting)
+            draw(waiting: false)
+            child.key("tab", modifiers: 0)
+            XCTAssertNotNil(child.focused)
+            draw(waiting: waiting)
+            events = []
+            XCTAssertTrue(window.takes("enter", modifiers: 0))
+            XCTAssertEqual(events, waiting ? [] : ["tap"])
+            child.unfocus()
+        }
+    }
+
     func testFieldsOfStateAreWrittenIntoTheChildWhenTheyChange() throws {
         let window = try open("""
         state name = "Alpha"
@@ -366,6 +418,30 @@ final class ChildScreenTests: XCTestCase {
         XCTAssertFalse(page.scroll(CGPoint(x: 60, y: 20), dx: 0, dy: -30, precise: false))
     }
 
+    func testAPressReachesAScreenInsideAScreenThatLetsPressesThrough() throws {
+        let page = try open("ZStack(alignment: .topLeading) { for name in [\"below\", \"layer\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
+        let below = try open("Rect().fillWidth().fillHeight().onTap { emit(\"below\") }")
+        let layer = try open("ZStack(alignment: .topLeading) { Media(\"pane\").frame(width: 100, height: 100) }.fillWidth().fillHeight()")
+        let pane = try open("Rect().fillWidth().fillHeight().onTap { emit(\"pane\") }")
+        page.embedded = { ["below": below, "layer": layer][$0] }
+        layer.embedded = { $0 == "pane" ? pane : nil }
+        layer.passesThroughNonInteractive = true
+        var taps: [String] = []
+        for screen in [below, pane] {
+            screen.emitted = { name, _ in
+                taps.append(name)
+                return true
+            }
+        }
+        for _ in 0 ..< 3 { draw(page) }
+        for p in [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 150)] {
+            page.move(p, held: false)
+            page.down(p, button: 0, clicks: 1, modifiers: 0)
+            page.up(p, button: 0, clicks: 1, modifiers: 0)
+        }
+        XCTAssertEqual(taps, ["pane", "below"])
+    }
+
     func testAnOverlayKeepsItsOpenMenuAndTheFocusOfTheWindow() throws {
         let page = try open("""
         VStack(spacing: 0) {
@@ -390,10 +466,9 @@ final class ChildScreenTests: XCTestCase {
         let far = CGPoint(x: 100, y: 200)
         XCTAssertTrue(page.child(far) === below)
         press(CGPoint(x: 20, y: 55), button: 1)
-        XCTAssertNotNil(above.painter.menu)
-        XCTAssertTrue(page.child(far) === above)
+        XCTAssertNotNil(above.openMenu)
         press(CGPoint(x: 195, y: 295))
-        XCTAssertNil(above.painter.menu)
+        XCTAssertNil(above.openMenu)
         XCTAssertTrue(page.child(far) === below)
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 public enum LoomDocs {
-    public static let index = ["start", "state", "language", "layout", "lists", "overlays", "input", "accessibility", "controls", "views", "text", "theme", "skins", "surface", "animation", "testing", "troubleshooting", "stdlib", "recipes", "screens", "agents", "metrics", "effect-metrics", "hosting", "hosting-surfaces", "hosting-editor", "hosting-windows", "specialised", "shaders", "physics", "scene3d", "glyphs3d", "emitters3d", "game", "audio"]
+    public static let index = ["start", "state", "language", "layout", "lists", "overlays", "input", "accessibility", "controls", "views", "text", "theme", "skins", "surface", "animation", "testing", "troubleshooting", "stdlib", "recipes", "screens", "agents", "metrics", "effect-metrics", "cost-metrics", "hosting", "hosting-surfaces", "hosting-editor", "hosting-windows", "specialised", "shaders", "physics", "scene3d", "glyphs3d", "emitters3d", "game", "audio"]
     public static let generatedTopics = ["prelude", "reference", "libraries"]
     public static let pages: [String] = {
         #if canImport(Darwin)

@@ -156,10 +156,7 @@ extension LoomPhysicsSimulation {
     }
 
     public func deformableLook(of element: Element) -> LoomDeformableLook? {
-        for w in worlds {
-            if let model = w.deformable(for: element) { return LoomDeformableLook(element: element, form: model.form) }
-        }
-        return nil
+        world(of: element)?.deformable(for: element).map { LoomDeformableLook(element: element, form: $0.form) }
     }
 
     var deformablesAwake: Bool { deformables.contains { !$0.body.sleeping } }

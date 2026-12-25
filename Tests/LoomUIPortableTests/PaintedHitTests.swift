@@ -13,8 +13,8 @@ final class PaintedHitTests: XCTestCase {
     private final class Host: LoomPaintedHitHost {
         static func localPose(_ e: Element) -> LoomTransform3D? {
             var moved = LoomTransform3D()
-            moved.m41 = 30
-            moved.m42 = 5
+            moved.m41 = e.style.offsetX
+            moved.m42 = e.style.offsetY
             return moved
         }
         static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { !e.style.roundHit || inHitCircle(e.frame.size, p) }
@@ -38,6 +38,18 @@ final class PaintedHitTests: XCTestCase {
         var match = session.runtime.root.style.id == id ? session.runtime.root : nil
         session.runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
         return try XCTUnwrap(match)
+    }
+
+    func testForegroundFollowsPosedAncestor() throws {
+        let tree = try root("""
+        VStack { Rect().frame(width: 20, height: 20).aboveNatives() }.offset(x: 30, y: 5).id("parent")
+        """)
+        let parent = try element("parent")
+        Host.notePose(parent, parent.style.offsetX != 0 || parent.style.offsetY != 0)
+        XCTAssertFalse(Host.foregroundHit(tree, CGPoint(x: 40, y: 2)))
+        XCTAssertTrue(Host.foregroundHit(tree, CGPoint(x: 40, y: 23)))
+        XCTAssertFalse(Host.foregroundHit(tree, CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(Host.foregroundHit(tree, CGPoint(x: 40, y: 15)))
     }
 
     func testOnlyPaintedPartsAreHit() throws {
@@ -107,7 +119,7 @@ final class PaintedHitTests: XCTestCase {
 
     func testPosesAndHitShapesMoveThePaintedArea() throws {
         _ = try root("""
-        Rect().background("#000000").frame(width: 20, height: 20).id("leaf")
+        Rect().background("#000000").frame(width: 20, height: 20).offset(x: 30, y: 5).id("leaf")
         """)
         let leaf = try element("leaf")
         XCTAssertTrue(Host.paintedHit(leaf, CGPoint(x: 10, y: 10)))
@@ -123,11 +135,11 @@ final class PaintedHitTests: XCTestCase {
         VStack { }.border("#000000", width: 1).id("bordered")
         Rect().id("rect")
         """)
-        XCTAssertFalse(Host.paintsItself(try element("spacer")))
-        XCTAssertFalse(Host.paintsItself(try element("plain")))
-        XCTAssertTrue(Host.paintsItself(try element("filled")))
-        XCTAssertTrue(Host.paintsItself(try element("bordered")))
-        XCTAssertTrue(Host.paintsItself(try element("rect")))
+        XCTAssertFalse(try element("spacer").paintsItself)
+        XCTAssertFalse(try element("plain").paintsItself)
+        XCTAssertTrue(try element("filled").paintsItself)
+        XCTAssertTrue(try element("bordered").paintsItself)
+        XCTAssertTrue(try element("rect").paintsItself)
     }
 
     func testClicksStopAtPaintScrollsAndInteractiveElements() throws {

@@ -51,4 +51,11 @@ final class DrawerMotionPlanTests: XCTestCase {
         XCTAssertEqual(LoomDrawerMotionPlan.keyDisposition(isClosing: false, sameWindow: true, keyCode: 12, hasCommand: true), .passThrough)
         XCTAssertEqual(LoomDrawerMotionPlan.keyDisposition(isClosing: false, sameWindow: true, keyCode: 12, hasCommand: false), .swallow)
     }
+
+    func testEachDirectionHasItsOwnCurves() {
+        let motion = LoomDrawerMotionPlan(duration: 0.2, enter: .easeOut, exit: .easeIn, scrimEnter: .easeInOut, scrimExit: .linear)
+        let enter = motion.curves(entering: true), exit = motion.curves(entering: false)
+        XCTAssertEqual([enter.slide, enter.scrim], [.easeOut, .easeInOut])
+        XCTAssertEqual([exit.slide, exit.scrim], [.easeIn, .linear])
+    }
 }

@@ -24,7 +24,7 @@ final class TextQueriesTests: XCTestCase {
         let height = 18.0, ascent = 12.5, descent = 3.5
         func start(_ line: Int) -> Int { ranges[line].lowerBound }
         func end(_ line: Int) -> Int { ranges[line].upperBound }
-        func isRightToLeft(_ line: Int) -> Bool { backwards }
+        func direction(_ line: Int) -> LineDirection { LineDirection(starts: backwards, contains: backwards) }
         func x(_ line: Int, _ byte: Int) -> Double { Double(min(byte, ranges[line].upperBound) - ranges[line].lowerBound) * 10 }
         func glyph(_ line: Int, _ byte: Int) -> GlyphEdges {
             let range = ranges[line]
@@ -89,6 +89,15 @@ final class TextQueriesTests: XCTestCase {
         }
     }
 
+    func testAColorEmojiNamesItsFontAndLettersKeepTheirs() throws {
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let list = queries.clusters(["a🐱🐶b", 50]), fonts = column(list, "font").compactMap(\.asString)
+        XCTAssertEqual(column(list, "text"), ["a", "🐱", "🐶", "b"])
+        XCTAssertEqual(fonts.map { $0.contains("ColorEmoji") }, [false, true, true, false])
+        XCTAssertEqual(fonts.first, fonts.last)
+    }
+
     func testQueriesRejectMoreSpansThanTheRendererCanRead() {
         let input = Value.list(Array(repeating: ["text": "a"], count: LoomSpans.maxSpans + 1))
         let text = queries(Grid(ranges: [0..<1]))
@@ -146,6 +155,21 @@ final class TextQueriesTests: XCTestCase {
         XCTAssertEqual(column(queries(Grid(ranges: [0..<3])).frames(["abc", 13]), "rtl"), [false])
     }
 
+    func testAFrameHasTheDirectionOfItsFirstRunAndTheLastAllowedLineOfAnyRun() throws {
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        func directions(_ text: String, _ limit: Value = .null, width: Value = 400) -> [Value] { column(queries.frames([.string(text), 13, width, limit]), "rtl") }
+        let mixed = "Hello \u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", arabic = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}"
+        XCTAssertEqual(directions(mixed), [false])
+        XCTAssertEqual(directions(mixed, 2), [false])
+        XCTAssertEqual(directions(mixed, 1), [true])
+        XCTAssertEqual(directions("\(mixed)\n\(mixed)", 3), [false, false])
+        XCTAssertEqual(directions("\(mixed)\n\(mixed)", 2), [false, true])
+        XCTAssertEqual(directions("\(arabic)\nHello\n12 \(arabic)"), [true, false, true])
+        XCTAssertEqual(directions("Hello wonderful world \(arabic) \(arabic)", 1, width: 60), [false])
+        XCTAssertEqual(directions("\(arabic) \(arabic) \(arabic)", 1, width: 60), [true])
+    }
+
     func testLinesAndFramesDescribeEachLine() {
         let grid = Grid(ranges: [0..<3, 3..<6], trailing: 1), lines = queries(grid).lines(["ab cde", 13, 30])
         XCTAssertEqual(column(lines, "text"), ["ab ", "cde"])
@@ -184,8 +208,13 @@ final class TextQueriesTests: XCTestCase {
     func testFontRecordsAreReadLikeOnMacOS() {
         XCTAssertEqual(TextQueries.plain(.null), 13)
         XCTAssertEqual(TextQueries.plain(["name": "Menlo-Bold", "size": 12]), ["size": 12, "monospaced": true])
-        XCTAssertEqual(TextQueries.flat([["text": "a", "font": 20], ["text": "b", "size": 9, "font": ["size": 11, "weight": "bold"]], ["text": "c", "name": "Menlo"]]),
-                       [["text": "a", "size": 20], ["text": "b", "size": 11, "weight": "bold"], ["text": "c", "mono": true]])
+        XCTAssertEqual(TextQueries.plain(["name": "Menlo", "design": "serif"]), ["monospaced": true])
+        let spans: Value = [["text": "a", "font": 20], ["text": "b", "size": 9, "font": ["size": 11, "weight": "bold"]], ["text": "c", "name": "Menlo"], "d", ["text": "e", "color": "accent"]]
+        XCTAssertEqual(TextQueries.fonts(spans, base: ["size": 12, "name": "Helvetica"]),
+                       [["text": "a", "size": 20], ["text": "b", "size": 11, "weight": "bold"], ["text": "c", "size": 12, "monospaced": true], ["text": "d", "size": 12], ["text": "e", "size": 12]])
+        XCTAssertEqual(TextQueries.fonts(["a", ["text": "b", "name": "Helvetica"]], base: ["size": 12, "name": "Menlo"]),
+                       [["text": "a", "size": 12, "monospaced": true], ["text": "b", "size": 12]])
+        XCTAssertEqual(TextQueries.fonts("a", base: 12), "a")
     }
 
     func testTextSizeKeepsTheFractionalWidthThatTextMeasureRoundsUp() throws {
@@ -218,6 +247,163 @@ final class TextQueriesTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(shown["middle"]), widest, accuracy: 1e-4)
         XCTAssertEqual(shown["narrow"], 5)
         XCTAssertEqual(shown["narrower"], 8)
+    }
+
+    func testTheFirstSpanSetsTheLineHeightOfMeasuredSpans() throws {
+        prepareDesktopText()
+        let mixed = "[[\"text\": \"\", \"size\": 40], [\"text\": \"ab \", \"size\": 24, \"weight\": \"medium\"], [\"text\": \"cd\", \"size\": 14]]"
+        let document = try LoomCompiler.compile("""
+        import text
+        let mixed = \(mixed)
+        func show(v) = join(map(v, n => str(n)), " ")
+        VStack {
+            Text(show(text.measure(mixed, 13, 40))).id("measure")
+            Text(show(text.size(mixed, 13, 40))).id("size")
+            Text(show(text.measure(mixed, ["name": "Menlo", "size": 13], 40))).id("named")
+            Text(show(text.measure(mixed, 13, 40, 1))).id("limited")
+            Text(show(text.measure(mixed, ["size": 13, "rendered": true], 40))).id("rendered")
+            Text(show(text.measure(["ab", ["text": "cd", "size": 30]], 13))).id("plainFirst")
+            Text(show(text.measure([["text": "ab", "font": ["size": 24]]], 13))).id("record")
+            Text(show(text.measure([["text": "ab", "size": 24]], ["weight": "medium"]))).id("weight")
+            Text(show(map(text.clusters(mixed, 13, 40), c => c.top))).id("tops")
+            Text(show(map(text.clusters(mixed, 13, 40), c => c.baseline))).id("baselines")
+            Text(show(map(text.clusters(mixed, 13, 40, 1), c => c.size))).id("sizes")
+            Text(show(map(text.lines(mixed, 13, 40), l => l.baseline))).id("lines")
+            Text(show(map(text.frames(mixed, 13, 40), f => f.y))).id("frames")
+        }
+        """, libraries: .standard)
+        let size = CGSize(width: 400, height: 400), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        var shown: [String: [Double]] = [:]
+        screen.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text.split(separator: " ").compactMap { Double($0) } } }
+        func line(_ size: CGFloat, _ weight: String? = nil, monospaced: Bool? = nil) -> TextBlock {
+            screen.type.block(.init(spans: [Span(text: "ab", face: screen.type.palette.face(FontSpec(size: size, weight: weight, monospaced: monospaced)))], width: .infinity))
+        }
+        let small = line(13), large = line(24, "medium"), height = large.height
+        XCTAssertGreaterThan(height, small.height + 10)
+        for (id, line) in [("measure", large), ("size", large), ("named", line(24, "medium", monospaced: true))] {
+            XCTAssertEqual(shown[id]?.dropFirst().map { $0 }, [line.height * 2, 2], id)
+        }
+        XCTAssertEqual(shown["limited"]?.dropFirst().map { $0 }, [height, 1])
+        XCTAssertEqual(shown["rendered"]?.dropFirst().map { $0 }, [small.height * 2, 2])
+        XCTAssertEqual(shown["plainFirst"]?.dropFirst().map { $0 }, [small.height, 1])
+        XCTAssertEqual(shown["record"], [line(24).widths[0].rounded(.up), line(24).height, 1])
+        XCTAssertEqual(shown["weight"], [large.widths[0].rounded(.up), height, 1])
+        XCTAssertEqual(shown["tops"], [0, 0, 0, height, height])
+        XCTAssertEqual(shown["sizes"]?.last, 24)
+        let first = large.baselines[0]
+        for (id, expected) in [("baselines", [first, first, first, first + height, first + height]), ("lines", [first, first]), ("frames", [first, first + height])] {
+            let values = try XCTUnwrap(shown[id])
+            XCTAssertEqual(values.count, expected.count, id)
+            for (value, wanted) in zip(values, expected) { XCTAssertEqual(value, wanted, accuracy: 1e-4, id) }
+        }
+    }
+
+    func testADocumentWithoutAScreenMeasuresItsTextToo() throws {
+        prepareDesktopText()
+        let source = """
+        import text
+        state size = [0, 0, 0]
+        on measure(words, width) { size = text.measure(words, 13, width) }
+        Rect()
+        """
+        let document = try LoomCompiler.compile(source), hosted = try Screen(document: document, title: "", size: CGSize(width: 10, height: 10), state: [:]), alone = LoomRuntime(document: document, libraries: .standard, trust: .app)
+        for arguments: [Value] in [["One line", 400], ["Several words that need more than one line", 90]] {
+            hosted.runtime.handle("measure", arguments)
+            alone.handle("measure", arguments)
+            XCTAssertEqual(alone.value(of: "size"), hosted.runtime.value(of: "size"))
+            XCTAssertGreaterThan(alone.value(of: "size")?.asList?.last?.asInt ?? 0, 0)
+        }
+    }
+
+    func testTheDrawingSizeIncludesTrailingSpaces() throws {
+        prepareDesktopText()
+        let document = try LoomCompiler.compile("""
+        import text
+        func edge(value, font) = max(map(text.clusters(value, font), c => c.x + c.width))
+        VStack {
+            for value, i in ["title", "title  ", "  ", "title  \\nab", "ab\\ntitle  "] key i {
+                for font, j in [13, ["name": "Menlo", "size": 12]] key j {
+                    let drawn = text.drawingSize(value, font)
+                    let size = text.size(value, font)
+                    Text(join([str(drawn[0]), str(edge(value, font)), str(size[0]), str(drawn[1]), str(size[1])], " ")).id("\\(i).\\(j)")
+                }
+            }
+        }
+        """, libraries: .standard)
+        let size = CGSize(width: 400, height: 400), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        var shown: [String: [Double]] = [:]
+        screen.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text.split(separator: " ").compactMap { Double($0) } } }
+        XCTAssertEqual(shown.count, 10)
+        for font in 0..<2 {
+            let plain = try XCTUnwrap(shown["0.\(font)"])
+            for text in 0..<5 {
+                let note = "\(text).\(font)", values = try XCTUnwrap(shown[note])
+                XCTAssertEqual(values[0], values[1], accuracy: 0.01, note)
+                XCTAssertEqual(values[2], text == 2 ? 0 : plain[0], accuracy: 0.01, note)
+                XCTAssertEqual(values[3], values[4], note)
+                if text > 0 { XCTAssertGreaterThan(values[0], values[2] + 4, note) }
+            }
+        }
+    }
+
+    func testOnlyTheFontOfASpanCountsWhenItIsMeasured() throws {
+        prepareDesktopText()
+        let kinds = [
+            "quote": "\"quote\": [\"id\": \"q\", \"code\": true, \"header\": \"Swift\"]", "code": "\"code\": true", "italic": "\"italic\": true",
+            "image": "\"image\": \"star\"", "emoji": "\"emoji\": \"1\"", "background": "\"background\": \"accent\", \"backgroundPadding\": 12",
+            "pill": "\"background\": \"accent\", \"pill\": true", "record": "\"font\": [\"quote\": [\"id\": \"q\"], \"code\": true]",
+        ]
+        func rows(_ id: String, _ field: String) -> String {
+            let spans = "[[\"text\": \"before \"], [\"text\": \"a sample of text that wraps\"\(field.isEmpty ? "" : ", " + field)], [\"text\": \" after\"]]"
+            return """
+                Text(show(text.measure(\(spans), 13, 120))).id("\(id).measure")
+                Text(show(text.measure(\(spans), ["name": "Menlo", "size": 13], 120))).id("\(id).named")
+                Text(show(text.size(\(spans), ["size": 13, "rendered": true], 120))).id("\(id).size")
+                Text(show(map(text.clusters(\(spans), 13, 120), c => c.x))).id("\(id).clusters")
+                Text(show(map(text.lines(\(spans), 13, 120), l => l.width))).id("\(id).lines")
+                Text(show(map(text.frames(\(spans), 13, 120), f => f.y))).id("\(id).frames")
+            """
+        }
+        let document = try LoomCompiler.compile("""
+        import text
+        func show(v) = join(map(v, n => str(n)), " ")
+        VStack {
+        \((kinds.sorted { $0.key < $1.key } + [(key: "plain", value: "")]).map { "    VStack {\n\(rows($0.key, $0.value))\n    }" }.joined(separator: "\n"))
+        }
+        """, libraries: .standard)
+        let size = CGSize(width: 400, height: 400), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        var shown: [String: String] = [:]
+        screen.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text } }
+        for query in ["measure", "named", "size", "clusters", "lines", "frames"] {
+            let plain = try XCTUnwrap(shown["plain." + query])
+            XCTAssertFalse(plain.isEmpty, query)
+            for kind in kinds.keys { XCTAssertEqual(shown[kind + "." + query], plain, "\(kind) \(query)") }
+        }
+    }
+
+    func testTheDesignOfAMeasuredSpanIsItsOwn() throws {
+        prepareDesktopText()
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)), queries = TextQueries(type)
+        for design in ["rounded", "serif", "monospaced"] {
+            var spec = FontSpec(size: 17)
+            spec.design = FontSpec.designCode(.string(design))
+            let face = type.palette.face(spec)
+            for span in [["text": "ab", "size": 17, "design": .string(design)], ["text": "ab", "font": ["size": 17, "design": .string(design)]]] as [Value] {
+                let laid = try XCTUnwrap(queries.laid([[span, " c"], 13], width: .null))
+                XCTAssertEqual(laid.spans.map(\.face), [face, type.palette.face(FontSpec(size: 13))], design)
+                XCTAssertEqual(laid.base, face, design)
+            }
+        }
+    }
+
+    func testMarkdownOfTheFontLeavesMeasuredSpansAsTheyAre() throws {
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))), font: Value = ["size": 13, "markdown": "bold"]
+        XCTAssertEqual(queries.laid([["**a** b"], font], width: .null)?.text, "**a** b")
+        XCTAssertEqual(queries.laid(["**a** b", font], width: .null)?.text, "a b")
     }
 
     func testEmptyTextHasNoSize() {

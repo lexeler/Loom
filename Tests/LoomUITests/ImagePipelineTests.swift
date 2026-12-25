@@ -27,6 +27,20 @@ final class ImagePipelineTests: XCTestCase {
         }
     }
 
+    func testUndoOrientationKeepsTheColorSpaceAndTheDepth() throws {
+        let float = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+        for (name, bits, info) in [(CGColorSpace.displayP3, 8, LoomBitmap.bgra), (CGColorSpace.extendedLinearSRGB, 16, float)] {
+            let space = try XCTUnwrap(CGColorSpace(name: name))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 3, height: 2, bitsPerComponent: bits, bytesPerRow: 0, space: space, bitmapInfo: info))
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: space, components: [0.5, 0.25, 0.75, 1])))
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            let result = try XCTUnwrap(LoomImageTransform.undoOrientation(rawValue: 6, of: try XCTUnwrap(context.makeImage())))
+            XCTAssertEqual([result.width, result.height, result.bitsPerComponent], [2, 3, bits])
+            XCTAssertEqual(result.colorSpace, space)
+            XCTAssertEqual(result.bitmapInfo.rawValue, info)
+        }
+    }
+
     func testTemplateTintPreservesAlphaAndUsesTheTargetSpace() throws {
         let mask = try XCTUnwrap(LoomRasterSpace.context(width: 3, height: 2))
         mask.setFillColor(CGColor(gray: 1, alpha: 0.5))
@@ -161,6 +175,8 @@ final class ImagePipelineTests: XCTestCase {
         var updates: [(Bool, Bool)] = []
         let firstStage = expectation(description: "first stage delivered")
         let finalStage = expectation(description: "final stage delivered")
+        func isReady() -> Bool { pipeline.hasReadyImage("photo:3", size: CGSize(width: 20, height: 10), scale: 2, options: LoomImageOptions(radius: 4)) }
+        XCTAssertFalse(isReady())
         let r = pipeline.loadImage("photo:3", size: CGSize(width: 20, height: 10), scale: 2, options: LoomImageOptions(radius: 4), update: { image, animated in
             updates.append((image != nil, animated))
             if updates.count == 1 {
@@ -176,6 +192,7 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(updates.first?.1, false)
         XCTAssertEqual(updates.last?.1, true)
         _ = r
+        XCTAssertTrue(isReady())
         var hit: CGImage?
         let again = pipeline.loadImage("photo:3", size: CGSize(width: 20, height: 10), scale: 2, options: LoomImageOptions(radius: 4), update: { image, _ in hit = image })
         XCTAssertNil(again)
@@ -183,6 +200,7 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertGreaterThan(LoomImagePipeline.cachedBytes, 0)
         LoomCaches.purge()
         XCTAssertEqual(LoomImagePipeline.cachedBytes, 0)
+        XCTAssertFalse(isReady())
     }
 
     func testAFailedLoadIsTriedAgainByTheNextRequest() {

@@ -51,8 +51,17 @@ final class StreamingLineTests: XCTestCase {
         compare(try render(system, edited, "end"), try render(TextSystem(theme: .light), edited, "end"))
     }
 
-    func testBypassesParagraphAndDirectionChanges() throws {
-        for separator in ["\n", "\u{2067}"] {
+    func testKeepsTheLinesOfEarlierParagraphs() throws {
+        let system = TextSystem(theme: .light)
+        let body = String(repeating: "Some longer text \n", count: 100)
+        let first = try render(system, body, "first")
+        let next = try render(system, body, "next")
+        XCTAssertTrue(first.lines[0] === next.lines[0])
+        compare(next, try render(TextSystem(theme: .light), body, "next"))
+    }
+
+    func testBypassesDirectionChanges() throws {
+        for separator in ["\u{2029}", "\u{2067}"] {
             let system = TextSystem(theme: .light)
             let body = String(repeating: "Some longer text " + separator, count: 100)
             let first = try render(system, body, "first")
@@ -99,12 +108,11 @@ final class StreamingLineTests: XCTestCase {
         XCTAssertEqual(box.lines.count, full.lines.count)
         for (a, b) in zip(box.lines, full.lines) {
             XCTAssertEqual(CTLineGetGlyphCount(a), CTLineGetGlyphCount(b))
-            let range = CTLineGetStringRange(b)
-            for i in [range.location, range.location + range.length / 2, range.location + range.length] {
-                XCTAssertEqual(CTLineGetOffsetForStringIndex(a, i, nil), CTLineGetOffsetForStringIndex(b, i, nil))
+            let range = b.characterRange
+            for i in [range.location, range.location + range.length / 2, NSMaxRange(range)] {
+                XCTAssertEqual(a.caret(at: i), b.caret(at: i))
             }
-            XCTAssertEqual(CTLineGetStringRange(a).location, CTLineGetStringRange(b).location)
-            XCTAssertEqual(CTLineGetStringRange(a).length, CTLineGetStringRange(b).length)
+            XCTAssertEqual(a.characterRange, range)
             XCTAssertEqual(CTLineGetTypographicBounds(a, nil, nil, nil), CTLineGetTypographicBounds(b, nil, nil, nil))
         }
     }

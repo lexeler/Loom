@@ -17,8 +17,8 @@ final class LoomRowPins: LoomViewPlugin {
     private weak var view: LoomView?
     private var elements: [(element: Element, spec: LoomRowPinSpec, top: CGFloat)] = []
     private var placed: [ObjectIdentifier: Placed] = [:]
-    private var keys: (list: ObjectIdentifier, generation: Int, indices: [Value: Int])?
-    private var keysGeneration = 0
+    private var keys: (list: ObjectIdentifier, rows: LoomRuntime.RowKeyIndices)?
+    private var keysAreStale = false
     private var held = false
     private var before: (pins: [ObjectIdentifier: Placed], rows: LoomPinRows?, offset: CGFloat, viewport: CGFloat)?
     private var motionSerial = 0
@@ -67,7 +67,7 @@ final class LoomRowPins: LoomViewPlugin {
     }
 
     func rowsChanged() {
-        keysGeneration &+= 1
+        keysAreStale = true
         place()
     }
 
@@ -91,6 +91,7 @@ final class LoomRowPins: LoomViewPlugin {
             guard let motion = end.resting.release(from: start, previousTop: known?.top, to: end.top) else { continue }
             animate(element, motion.values, motion.progress)
         }
+        view?.pluginMovedLayers()
     }
 
     func place() {
@@ -105,6 +106,7 @@ final class LoomRowPins: LoomViewPlugin {
         let origin = LoomRowPins.top(of: scroll) + scroll.frame.minY
         let plan = LoomRowPinPlan(elements.map { ($0.spec, $0.element.frame.height) }, rows: rows, viewport: scroll.frame.height)
         var now: [String: Bool] = [:]
+        var moved = false
         motion.place(in: view, source: source, scroll: scroll) { scale, glide in
             for (index, item) in plan.items.enumerated() {
                 guard let item else { continue }
@@ -117,17 +119,21 @@ final class LoomRowPins: LoomViewPlugin {
                 let previous = placed[id]
                 let leader = placement.leader.map { elements[$0].spec.id }
                 placed[id] = Placed(element: element, id: spec.id, shift: shift, resting: item.pin.placed(at: offset), top: top - offset, leader: leader)
-                if previous?.shift != shift { view.refreshTransform(element) }
+                if previous?.shift != shift {
+                    view.refreshTransform(element)
+                    moved = true
+                }
                 var hop: CGFloat?
                 if before == nil, let previous, let old = previous.leader, let leader, old != leader, view.window != nil {
                     let distance = previous.top - top + offset
                     if abs(distance) > 0.25 { hop = distance }
                 }
-                motion.apply(to: element, shift: shift, hop: hop, key: nextMotionKey(), glide: glide) { path in
+                motion.apply(to: element, in: view, shift: shift, hop: hop, key: nextMotionKey(), glide: glide) { path in
                     plan.glide(item, times: path.times, offsets: path.offsets, from: offset)
                 }
             }
         }
+        if moved { view.pluginMovedLayers() }
         report(now, to: view)
     }
 
@@ -175,11 +181,11 @@ final class LoomRowPins: LoomViewPlugin {
             let offsets = list.rowOffsets, heights = list.rowHeightList
             guard offsets.count == list.rowCount, heights.count == list.rowCount else { return nil }
             let id = ObjectIdentifier(list)
-            if keys?.list != id || keys?.generation != keysGeneration || keys?.indices.count != list.rowCount {
-                let indices = Dictionary(source.runtime.rowKeys(list).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-                keys = (id, keysGeneration, indices)
+            if keysAreStale || keys?.list != id || keys?.rows.indices.count != list.rowCount {
+                keys = (id, source.runtime.rowKeyIndices(list, reusing: keys?.list == id ? keys?.rows : nil))
+                keysAreStale = false
             }
-            return LoomPinRows(offsets: offsets, heights: heights, origin: origin, indices: keys?.indices ?? [:])
+            return LoomPinRows(offsets: offsets, heights: heights, origin: origin, indices: keys?.rows.indices ?? [:])
         }
         return nil
     }

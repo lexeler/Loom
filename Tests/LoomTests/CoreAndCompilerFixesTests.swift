@@ -103,7 +103,7 @@ final class CoreAndCompilerFixesTests: XCTestCase {
         XCTAssertEqual(styled.width, 20)
         XCTAssertEqual(styled.height, 20)
         let styledRect = styled.nodes[0]
-        XCTAssertEqual(Array(styled.points[Int(styledRect.pointStart)..<Int(styledRect.pointStart) + 8]), [0, 0, 24, 0, 24, 16, 0, 16])
+        XCTAssertEqual(Array(styled.points[Int(styledRect.pointStart)..<Int(styledRect.pointStart) + 8]), [0, 0, 24, 0, 24, 20, 0, 20])
     }
 
     func testGlyphCaretRules() {

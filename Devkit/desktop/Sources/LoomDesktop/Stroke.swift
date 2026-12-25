@@ -112,6 +112,7 @@ private final class StrokeOutline {
     let edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)]
     let length: Double
     private var halves: [StrokeHalves]
+    private var cuts: [(distance: Double, parameter: Double)]
 
     init(_ content: VectorContent, _ node: VectorNode) {
         var edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)] = []
@@ -147,14 +148,30 @@ private final class StrokeOutline {
         self.edges = edges
         length = total
         halves = Array(repeating: StrokeHalves(), count: edges.count)
+        cuts = Array(repeating: (0, 0), count: edges.count * 2)
     }
 
-    func parameter(_ index: Int, at distance: Double) -> Double {
+    func start(of index: Int, at distance: Double) -> Double { parameter(index, at: distance, cut: index * 2) }
+    func end(of index: Int, at distance: Double) -> Double { parameter(index, at: distance, cut: index * 2 + 1) }
+
+    private func parameter(_ index: Int, at distance: Double, cut: Int) -> Double {
         let (edge, length, _, _) = edges[index]
         if distance <= 0 { return 0 }
         if distance >= length { return 1 }
         guard edge.controls != nil else { return distance / length }
-        return edge.parameter(distance, &halves[index])
+        if cuts[cut].distance != distance { cuts[cut] = (distance, edge.parameter(distance, &halves[index])) }
+        return cuts[cut].parameter
+    }
+}
+
+private struct StrokeDrawing {
+    let verbs: [UInt8]
+    let points: [Float]
+    let node: VectorNode
+    let outline: StrokeOutline
+
+    func shows(_ content: VectorContent, _ other: VectorNode) -> Bool {
+        (node.verbStart, node.verbCount, node.pointStart) == (other.verbStart, other.verbCount, other.pointStart) && verbs == content.verbs && points == content.points
     }
 }
 
@@ -163,10 +180,18 @@ final class StrokeOutlines {
     static let capacity = 4096
 
     private var known: [StrokePath: StrokeOutline] = [:]
+    private var last: StrokeDrawing?
     private var size = 0
     var count: Int { known.count }
 
     fileprivate func outline(_ content: VectorContent, _ node: VectorNode) -> StrokeOutline {
+        if let last, last.shows(content, node) { return last.outline }
+        let outline = find(content, node)
+        last = StrokeDrawing(verbs: content.verbs, points: content.points, node: node, outline: outline)
+        return outline
+    }
+
+    private func find(_ content: VectorContent, _ node: VectorNode) -> StrokeOutline {
         let path = StrokePath(content, node)
         if let outline = known[path] { return outline }
         let outline = StrokeOutline(content, node), room = outline.edges.count + 1
@@ -205,8 +230,8 @@ extension VectorContent {
 
         func draw(_ index: Int, offset: Double, lower: Double, upper: Double, move: Bool) {
             let (edge, length, _, _) = outline.edges[index]
-            let t0 = lower > offset ? outline.parameter(index, at: lower - offset) : 0
-            let t1 = upper < offset + length ? outline.parameter(index, at: upper - offset) : 1
+            let t0 = lower > offset ? outline.start(of: index, at: lower - offset) : 0
+            let t1 = upper < offset + length ? outline.end(of: index, at: upper - offset) : 1
             var part = t1 < 1 ? edge.split(t1).0 : edge
             if t0 > 0 { part = part.split(t0 / t1).1 }
             if move {

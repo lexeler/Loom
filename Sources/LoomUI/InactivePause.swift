@@ -24,6 +24,7 @@ extension LoomView {
             pauseRepeatingLayers()
         }
         for layer in inactivePausedLayers.allObjects { LoomInactivePauseTree.removeStalledAnimations(in: layer) }
+        renderer.finishRetirements { $0.animation(forKey: "retire") == nil }
     }
 
     func resetInactivePause() {

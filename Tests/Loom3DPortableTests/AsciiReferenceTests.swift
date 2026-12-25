@@ -51,18 +51,20 @@ final class AsciiReferenceTests: XCTestCase {
             let angle = atan2(y, x)
             return UInt8((angle < 0 ? angle + 3.1415927 : angle) / 0.7853982 + 0.5) & 3
         }
-        return (0..<width * height).map { i in
+        func edge(_ i: Int) -> UInt8 {
             func signs(_ x: Int, _ y: Int) -> F3 {
                 let p = at(i % width + x, i / width + y)
                 return F3(input.depth[p], Float(input.info[p].w) / 255, detail(p))
             }
             let a = signs(-1, -1), b = signs(0, -1), c = signs(1, -1), d = signs(-1, 0), e = signs(1, 0), f = signs(-1, 1), g = signs(0, 1), h = signs(1, 1)
-            let x = (c + 2 * e + h) - (a + 2 * d + f), y = (f + 2 * g + h) - (a + 2 * b + c), strength = x * x + y * y, center = input.depth[i]
+            let right: F3 = c + 2 * e + h, left: F3 = a + 2 * d + f, below: F3 = f + 2 * g + h, above: F3 = a + 2 * b + c
+            let x = right - left, y = below - above, strength = x * x + y * y, center = input.depth[i]
             let bend = abs(4 * center - b.x - g.x - d.x - e.x), near = max(1e-6, 1 - max(center, b.x, g.x, d.x, e.x))
             if bend > 0.6 * near, strength.x > 0 { return 5 + direction(x.x, y.x) }
             if strength.y > 0.55 * 0.55, center < 1 { return 1 + direction(x.y, y.y) }
             return input.info[i].y != 1 && input.info[i].y != 2 && strength.z > 2.25 ? 1 + direction(x.z, y.z) : 0
         }
+        return (0..<width * height).map(edge)
     }
 
     func testEdgesFollowTheirFormulaForEveryWidth() {
@@ -87,37 +89,36 @@ final class AsciiReferenceTests: XCTestCase {
             return F3((color.x * steps).rounded(), (color.y * steps).rounded(), (color.z * steps).rounded()) / steps
         }
         func mix(_ a: F3, _ b: F3, _ share: Float) -> F3 { a * (1 - share) + b * share }
-        return (0..<height).flatMap { y in
-            (0..<width).flatMap { x -> [UInt8] in
-                let col = x / cw, row = y / ch, index = row * frame.cols + col, cell = image.coarse[index]
-                let u = Float(x) + 0.5, v = Float(y) + 0.5
-                var color: F3
-                if cell.mode == 1 {
-                    let uv = SIMD2(u, v) / SIMD2(Float(frame.cols * cw), Float(frame.rows * ch))
-                    let p = min(frame.height - 1, Int(uv.y * Float(frame.height))) * frame.width + min(frame.width - 1, Int(uv.x * Float(frame.width)))
-                    color = frame.sample(uv) * frame.sets[Int(frame.info[p].z)].x
-                } else if cell.mode == 0.5, let fine = image.fine {
-                    let level = frame.fineLevel, w = max(1, cw / level), h = max(1, ch / level)
-                    let sx = min(x / w, (col + 1) * level - 1), sy = min(y / h, (row + 1) * level - 1)
-                    let start = image.coarse[..<index].count { $0.mode == 0.5 } * block
-                    let part = image.detail[start + (sy - row * level) * level + sx - col * level]
-                    color = mix(quantize(part.paper), quantize(part.ink), fine.coverage(part.glyph, min(x - sx * w, w - 1), min(y - sy * h, h - 1)))
-                } else {
-                    let px = max(0, u / Float(cw) - 0.5), py = max(0, v / Float(ch) - 0.5), left = Int(px), top = Int(py)
-                    func paper(_ x: Int, _ y: Int) -> F3 { image.coarse[min(y, frame.rows - 1) * frame.cols + min(x, frame.cols - 1)].paper }
-                    let upper = mix(paper(left, top), paper(left + 1, top), px - Float(left)), lower = mix(paper(left, top + 1), paper(left + 1, top + 1), px - Float(left))
-                    let base = frame.config.crisp ? cell.paper : mix(upper, lower, py - Float(top))
-                    color = mix(quantize(base), quantize(cell.ink), image.atlas.coverage(cell.glyph, x - col * cw, y - row * ch))
-                }
-                if frame.config.vignette > 0 {
-                    let place = frame.config.crisp ? SIMD2(Float(col * cw) + Float(cw) * 0.5, Float(row * ch) + Float(ch) * 0.5) : SIMD2(u, v)
-                    let q = place / SIMD2(Float(width), Float(height)) * 2 - 1
-                    color *= 1 - frame.config.vignette * 0.225 * (q.x * q.x + q.y * q.y)
-                }
-                func byte(_ value: Float) -> UInt8 { UInt8(value > 0 ? (min(value, 1) * 255).rounded(.toNearestOrEven) : 0) }
-                return [byte(color.x), byte(color.y), byte(color.z), 255]
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+            let col = x / cw, row = y / ch, index = row * frame.cols + col, cell = image.coarse[index]
+            let u = Float(x) + 0.5, v = Float(y) + 0.5
+            var color: F3
+            if cell.mode == 1 {
+                let uv = SIMD2(u, v) / SIMD2(Float(frame.cols * cw), Float(frame.rows * ch))
+                let p = min(frame.height - 1, Int(uv.y * Float(frame.height))) * frame.width + min(frame.width - 1, Int(uv.x * Float(frame.width)))
+                color = frame.sample(uv) * frame.sets[Int(frame.info[p].z)].x
+            } else if cell.mode == 0.5, let fine = image.fine {
+                let level = frame.fineLevel, w = max(1, cw / level), h = max(1, ch / level)
+                let sx = min(x / w, (col + 1) * level - 1), sy = min(y / h, (row + 1) * level - 1)
+                let start = image.coarse[..<index].count { $0.mode == 0.5 } * block
+                let part = image.detail[start + (sy - row * level) * level + sx - col * level]
+                color = mix(quantize(part.paper), quantize(part.ink), fine.coverage(part.glyph, min(x - sx * w, w - 1), min(y - sy * h, h - 1)))
+            } else {
+                let px = max(0, u / Float(cw) - 0.5), py = max(0, v / Float(ch) - 0.5), left = Int(px), top = Int(py)
+                func paper(_ x: Int, _ y: Int) -> F3 { image.coarse[min(y, frame.rows - 1) * frame.cols + min(x, frame.cols - 1)].paper }
+                let upper = mix(paper(left, top), paper(left + 1, top), px - Float(left)), lower = mix(paper(left, top + 1), paper(left + 1, top + 1), px - Float(left))
+                let base = frame.config.crisp ? cell.paper : mix(upper, lower, py - Float(top))
+                color = mix(quantize(base), quantize(cell.ink), image.atlas.coverage(cell.glyph, x - col * cw, y - row * ch))
             }
+            if frame.config.vignette > 0 {
+                let place = frame.config.crisp ? SIMD2(Float(col * cw) + Float(cw) * 0.5, Float(row * ch) + Float(ch) * 0.5) : SIMD2(u, v)
+                let q = place / SIMD2(Float(width), Float(height)) * 2 - 1
+                color *= 1 - frame.config.vignette * 0.225 * (q.x * q.x + q.y * q.y)
+            }
+            func byte(_ value: Float) -> UInt8 { UInt8(value > 0 ? (min(value, 1) * 255).rounded(.toNearestOrEven) : 0) }
+            return [byte(color.x), byte(color.y), byte(color.z), 255]
         }
+        return (0..<width * height).flatMap { pixel($0 % width, $0 / width) }
     }
 
     func testThePictureFollowsItsFormulaForEveryLook() {

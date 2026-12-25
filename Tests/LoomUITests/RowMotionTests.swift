@@ -47,12 +47,11 @@ final class RowMotionTests: XCTestCase {
     }
 
     private func targets(_ view: LoomView, root: CALayer, presented: Bool) -> [AnyHashable: LoomRowMotion.Target] {
-        var result: [AnyHashable: LoomRowMotion.Target] = [:]
-        for id in 0 ... 4 {
-            guard let element = view.element(id: "r\(id)") else { continue }
-            result[AnyHashable(id)] = LoomRowMotion.drawnTarget(of: element, view: view, root: root, presented: presented)
-        }
-        return result
+        rows(view).compactMapValues { LoomRowMotion.drawnTarget(of: $0, view: view, root: root, presented: presented) }
+    }
+
+    private func rows(_ view: LoomView) -> [AnyHashable: Element] {
+        Dictionary(uniqueKeysWithValues: (0 ... 4).compactMap { id in view.element(id: "r\(id)").map { (AnyHashable(id), $0) } })
     }
 
     func testThePolicyIsReadFromTheDocument() throws {
@@ -81,10 +80,10 @@ final class RowMotionTests: XCTestCase {
         let before = targets(view, root: root, presented: false)
         let motion = LoomRowMotion(policy: try policy())
         motion.scheduleRestore = { _, work in work() }
-        motion.begin(view: view, targets: { self.targets($0, root: $1, presented: true) })
+        motion.begin(view: view, rows: { self.rows(view) })
         view.runtime.set("rows", .list([0, 1, 2, 3].map { .int($0) }))
         view.updateNow()
-        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [0]), view: view, targets: { self.targets($0, root: $1, presented: false) })
+        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [0]), view: view, rows: { self.rows(view) })
 
         let after = targets(view, root: root, presented: false)
         for id in 1 ... 3 {
@@ -116,10 +115,10 @@ final class RowMotionTests: XCTestCase {
         let motion = LoomRowMotion(policy: try policy())
         motion.scheduleRestore = { _, work in work() }
         let sublayers = root.sublayers?.count ?? 0
-        motion.begin(view: view, removing: [2], targets: { self.targets($0, root: $1, presented: true) })
+        motion.begin(view: view, removing: [2], rows: { self.rows(view) })
         view.runtime.set("rows", .list([1, 3].map { .int($0) }))
         view.updateNow()
-        motion.end(LoomRowMotionPlan(slides: true, fadeOut: [2]), view: view, targets: { self.targets($0, root: $1, presented: false) })
+        motion.end(LoomRowMotionPlan(slides: true, fadeOut: [2]), view: view, rows: { self.rows(view) })
 
         let ghost = try XCTUnwrap(root.sublayers?.last)
         XCTAssertEqual(root.sublayers?.count, sublayers + 1)

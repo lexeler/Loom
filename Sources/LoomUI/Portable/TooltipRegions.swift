@@ -24,17 +24,17 @@ extension LoomHitPoseHost {
         guard nodes.contains(e.node), !e.style.hidden, e.style.opacity > 0 else { return }
         if e.kind.isTransparent {
             guard let rows = e.lazyRows else {
-                for c in e.children { collectTooltips(c, toRoot: toRoot, clip: clip, nodes: nodes, into: &found) }
+                for c in e.children where e.pinnedShift(of: c) == nil { collectTooltips(c, toRoot: toRoot, clip: clip, nodes: nodes, into: &found) }
                 return
             }
             let pin = e.pinnedRow
             if let span = e.realizedSpan {
                 for index in span {
-                    guard let row = rows[index], row !== pin?.row else { continue }
+                    guard let row = rows[index], pin == nil || e.pinnedShift(of: row) == nil else { continue }
                     collectTooltips(row, toRoot: toRoot, clip: clip, nodes: nodes, into: &found)
                 }
             }
-            if let pin { collectTooltips(pin.row, toRoot: CGAffineTransform(translationX: 0, y: pin.dy).concatenating(toRoot), clip: clip, nodes: nodes, into: &found) }
+            if let pin { for view in e.pinnedViews { collectTooltips(view, toRoot: CGAffineTransform(translationX: 0, y: pin.dy).concatenating(toRoot), clip: clip, nodes: nodes, into: &found) } }
             return
         }
         let shown = pose(e).map { $0.concatenating(toRoot) } ?? toRoot

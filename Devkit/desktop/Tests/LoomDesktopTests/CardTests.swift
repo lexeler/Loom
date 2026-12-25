@@ -187,6 +187,21 @@ final class CardTests: XCTestCase {
         }
     }
 
+    func testAPagedModalIncludesTheHeaderInTheTallestList() throws {
+        let frame = try openModal("""
+        title "Folders"
+        state page = 0
+        Pager(selection: $page) {
+            ScrollView { Rect().fillWidth().frame(height: 120) }
+            ScrollView { Rect().fillWidth().frame(height: 300) }
+        }
+        """)
+        XCTAssertEqual(frame.height, 346)
+        top?.change(0) { $0.set("page", .int(1)) }
+        draw()
+        XCTAssertEqual(Desktop.card?.frame, frame)
+    }
+
     func testAModalWithoutAListStartsBelowItsHeader() throws {
         let body = "VStack(spacing: 0) { Rect().frame(width: 100, height: 80).id(\"body\") }"
         for (meta, top, height) in [("title \"Name\"\n", 56, 136), ("meta closeButton = true\n", 56, 136), ("meta header = true\n", 56, 136), ("title \"Name\"\nmeta header = false\n", 0, 80),
@@ -886,6 +901,21 @@ final class CardTests: XCTestCase {
             try press("escape")
             XCTAssertNil(Desktop.card)
         }
+    }
+
+    func testTheKeysGoToTheOpenMenuOfAFieldInAPopover() throws {
+        _ = try openPopover()
+        let field = try place("own")
+        for (kind, button) in [(0, 0), (1, 1), (2, 1)] as [(UInt32, UInt32)] { mouse(kind, Float(field.midX), Float(field.midY), button, 1, 0) }
+        draw()
+        let document = try XCTUnwrap(top)
+        XCTAssertNotNil(document.openMenu)
+        XCTAssertEqual(Desktop.screen?.editing, true)
+        try press("down")
+        XCTAssertNotNil(document.openMenu?.selected)
+        try press("escape")
+        XCTAssertNil(document.openMenu)
+        XCTAssertNotNil(Desktop.card)
     }
 
     func testOnlyTheUpperModalDimsThePage() throws {

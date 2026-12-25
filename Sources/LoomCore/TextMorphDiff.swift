@@ -55,6 +55,13 @@ package enum TextMorphDiff {
     }
 
     package static func clusters(_ s: NSString, in range: NSRange, _ body: (String, NSRange) -> Void) {
+        clusters(s, in: range, plain: { body(String(Character($0)), NSRange(location: $1, length: 1)) }, other: body)
+    }
+
+    private static func isHint(_ u: unichar) -> Bool { u >= 0xF860 && u <= 0xF86B }
+
+    @inline(__always)
+    private static func clusters(_ s: NSString, in range: NSRange, plain: (Unicode.Scalar, Int) -> Void, other: (String, NSRange) -> Void) {
         let n = range.length
         guard n > 0 else { return }
         var units = [unichar](repeating: 0, count: n)
@@ -64,12 +71,13 @@ package enum TextMorphDiff {
         s.getCharacters(&before, range: NSRange(location: range.location - lead, length: lead))
         let open = before.last.map(isPlain) ?? true
         let close = NSMaxRange(range) == s.length || isPlain(s.character(at: NSMaxRange(range)))
+        let hasHints = before.contains(where: isHint) || units.contains(where: isHint)
         func hinted(_ k: Int) -> Bool {
+            guard hasHints else { return false }
             for back in 1...4 {
                 let index = k - back
                 guard index >= -lead else { break }
-                let unit = index >= 0 ? units[index] : before[lead + index]
-                if unit >= 0xF860, unit <= 0xF86B { return true }
+                if isHint(index >= 0 ? units[index] : before[lead + index]) { return true }
             }
             return false
         }
@@ -78,32 +86,44 @@ package enum TextMorphDiff {
             return !hinted(k)
         }
         var i = 0
+        var starts = boundary(0)
         while i < n {
-            if boundary(i), boundary(i + 1), let scalar = Unicode.Scalar(units[i]) {
-                body(String(Character(scalar)), NSRange(location: range.location + i, length: 1))
+            let ends = boundary(i + 1)
+            if starts, ends, let scalar = Unicode.Scalar(units[i]) {
+                plain(scalar, range.location + i)
                 i += 1
                 continue
             }
             #if canImport(Darwin)
             var j = i + 1
             while j < n, !boundary(j) { j += 1 }
-            withoutActuallyEscaping(body) { body in
+            withoutActuallyEscaping(other) { other in
                 s.enumerateSubstrings(in: NSRange(location: range.location + i, length: j - i), options: .byComposedCharacterSequences) { sub, r, _, _ in
-                    body(sub ?? "", r)
+                    other(sub ?? "", r)
                 }
             }
             i = j
             #else
             let j = min(n, max(i + 1, NSMaxRange(s.rangeOfComposedCharacterSequence(at: range.location + i)) - range.location))
             let r = NSRange(location: range.location + i, length: j - i)
-            body(s.substring(with: r), r)
+            other(s.substring(with: r), r)
             i = j
             #endif
+            starts = boundary(i)
         }
     }
 
+    private static let kinds: [Kind] = (0 ..< 0x530).map { Unicode.Scalar(UInt16($0)).map(scannedKind) ?? .mark }
+
     package static func kind(_ g: String) -> Kind {
-        guard let u = g.unicodeScalars.first else { return .space }
+        g.unicodeScalars.first.map(kind) ?? .space
+    }
+
+    static func kind(_ u: Unicode.Scalar) -> Kind {
+        u.value < 0x530 ? kinds[Int(u.value)] : scannedKind(u)
+    }
+
+    private static func scannedKind(_ u: Unicode.Scalar) -> Kind {
         if CharacterSet.whitespacesAndNewlines.contains(u) { return .space }
         if CharacterSet.alphanumerics.contains(u) { return .word }
         return .mark
@@ -285,6 +305,22 @@ package enum TextMorphDiff {
         return Window(a: NSRange(location: start, length: endA - start), b: NSRange(location: start, length: endB - start))
     }
 
+    private static func numbered(_ a: ArraySlice<String>, _ b: ArraySlice<String>) -> ([Int32], [Int32]) {
+        if a.count <= 8 {
+            func number(_ text: String) -> Int32 { a.firstIndex(of: text).map { Int32($0 - a.startIndex) } ?? -1 }
+            return (a.map(number), b.map(number))
+        }
+        var numbers: [String: Int32] = [:]
+        numbers.reserveCapacity(a.count)
+        let first = a.map { text in
+            let next = Int32(numbers.count)
+            if let known = numbers[text] { return known }
+            numbers[text] = next
+            return next
+        }
+        return (first, b.map { numbers[$0] ?? -1 })
+    }
+
     static func lcs(_ a: [String], _ b: [String], cells: Int) -> [(Int, Int)] {
         var head = 0
         while head < a.count, head < b.count, a[head] == b[head] { head += 1 }
@@ -293,16 +329,22 @@ package enum TextMorphDiff {
         var out: [(Int, Int)] = (0..<head).map { ($0, $0) }
         let n = a.count - head - tail, m = b.count - head - tail
         if n > 0, m > 0, n * m <= cells {
+            let (x, y) = numbered(a[head ..< head + n], b[head ..< head + m])
             let w = m + 1
             var t = [Int32](repeating: 0, count: (n + 1) * w)
             for i in stride(from: n - 1, through: 0, by: -1) {
+                let number = x[i]
+                var right: Int32 = 0, diagonal: Int32 = 0
                 for j in stride(from: m - 1, through: 0, by: -1) {
-                    t[i * w + j] = a[head + i] == b[head + j] ? t[(i + 1) * w + j + 1] + 1 : max(t[(i + 1) * w + j], t[i * w + j + 1])
+                    let below = t[(i + 1) * w + j]
+                    right = number == y[j] ? diagonal + 1 : max(below, right)
+                    diagonal = below
+                    t[i * w + j] = right
                 }
             }
             var i = 0, j = 0
             while i < n, j < m {
-                if a[head + i] == b[head + j] {
+                if x[i] == y[j] {
                     out.append((head + i, head + j))
                     i += 1
                     j += 1
@@ -323,7 +365,7 @@ package enum TextMorphDiff {
         let ta = tokens(ga), tb = tokens(gb)
         var head = 0
         while head < ta.count, head < tb.count, ta[head].text == tb[head].text {
-            for k in 0..<(ta[head].end - ta[head].first) {
+            for k in 0..<min(ta[head].end - ta[head].first, tb[head].end - tb[head].first) {
                 result[ga[ta[head].first + k].location] = gb[tb[head].first + k].location
             }
             head += 1
@@ -350,7 +392,7 @@ package enum TextMorphDiff {
                 for (mi, mj) in lcs(sa, sb, cells: tokenCells) {
                     let i = head + mi, j = head + mj
                     gap(pa..<i, pb..<j)
-                    for k in 0..<(ta[i].end - ta[i].first) {
+                    for k in 0..<min(ta[i].end - ta[i].first, tb[j].end - tb[j].first) {
                         result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
                     }
                     pa = i + 1
@@ -361,7 +403,7 @@ package enum TextMorphDiff {
         }
         for t in 0..<tail {
             let i = midEndA + t, j = midEndB + t
-            for k in 0..<(ta[i].end - ta[i].first) {
+            for k in 0..<min(ta[i].end - ta[i].first, tb[j].end - tb[j].first) {
                 result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
             }
         }
@@ -373,10 +415,11 @@ package enum TextMorphDiff {
         result.reserveCapacity(min(a.length, b.length))
         func pairUnchanged(_ range: NSRange, shift: Int) {
             guard range.length > 0 else { return }
-            clusters(a, in: range) { sub, r in
-                guard kind(sub) != .space else { return }
-                result[r.location] = r.location + shift
-            }
+            clusters(a, in: range, plain: { scalar, location in
+                if kind(scalar) != .space { result[location] = location + shift }
+            }, other: { sub, r in
+                if kind(sub) != .space { result[r.location] = r.location + shift }
+            })
         }
         pairUnchanged(NSRange(location: 0, length: w.a.location), shift: 0)
         pairs(in: a, b, rangeA: w.a, rangeB: w.b, into: &result)

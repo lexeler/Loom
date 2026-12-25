@@ -8,7 +8,7 @@ import XCTest
 
 final class ShareTests: XCTestCase {
     func testThePlatformSharesThroughWindows() {
-        XCTAssertTrue(WindowsPlatform(FakeOwner()).sharing is WindowsSharing)
+        XCTAssertTrue(WindowsPlatform(FakeOwner()).sharing is DesktopSharing)
     }
 
     func testItemsBecomeOneTitleTextLinkAndFiles() throws {

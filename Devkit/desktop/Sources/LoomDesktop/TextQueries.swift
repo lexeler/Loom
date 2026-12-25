@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -8,12 +9,19 @@ struct GlyphEdges: Equatable {
     var start: Int
     var backwards = false
     var glyphs = 1
+    var emoji = false
 
     mutating func join(_ other: GlyphEdges) {
         glyphs += other.glyphs
+        emoji = emoji || other.emoji
         guard other.right > other.left else { return }
         (left, right) = right > left ? (min(left, other.left), max(right, other.right)) : (other.left, other.right)
     }
+}
+
+struct LineDirection {
+    var starts = false
+    var contains = false
 }
 
 protocol TextLines {
@@ -28,7 +36,7 @@ protocol TextLines {
     var descent: Double { get }
     func start(_ line: Int) -> Int
     func end(_ line: Int) -> Int
-    func isRightToLeft(_ line: Int) -> Bool
+    func direction(_ line: Int) -> LineDirection
     func glyph(_ line: Int, _ byte: Int) -> GlyphEdges
 }
 
@@ -38,6 +46,7 @@ struct LaidText {
     let block: TextLines
     let spans: [Span]
     let base: Face
+    var drawnWidth: () -> Double = { 0 }
 
     var text: String { spans.map(\.text).joined() }
 
@@ -52,6 +61,8 @@ struct LaidText {
 }
 
 struct TextQueries {
+    static let emojiFont = "ColorEmoji"
+
     private struct Piece {
         let line: Int
         let bytes: Range<Int>
@@ -75,7 +86,14 @@ struct TextQueries {
     init(lay: @escaping (Value, Style, CGFloat, Int?) -> LaidText?) { self.lay = lay }
 
     init(_ type: Typesetter) {
-        self.init(lay: { type.laid($0, style: $1, maxWidth: $2, lineLimit: $3) })
+        self.init(lay: { type.shaped($0, style: $1, maxWidth: $2, lineLimit: $3) })
+    }
+
+    private static let unhosted = DispatchQueue(label: "loom.desktop.unhosted-text")
+    private static let unhostedType = try? makeUnhosted()
+
+    private static func makeUnhosted() throws -> Typesetter {
+        try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
     }
 
     static let install: Void = {
@@ -88,8 +106,21 @@ struct TextQueries {
         for (name, query) in queries {
             let known = LoomStandardLibrary.environmentQueries[name]
             LoomStandardLibrary.environmentQueries[name] = { args, environment in
-                guard let type = (environment as? Environment)?.type else { return known?(args, environment) ?? .null }
-                return query(TextQueries(type), args)
+                if let type = (environment as? Environment)?.type { return query(TextQueries(type), args) }
+                if let answer = known?(args, environment), answer != .null { return answer }
+                func answer(_ type: Typesetter) -> Value {
+                    let measures = ["text.measure", "text.size", "text.drawingSize"].contains(name)
+                    return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? query(TextQueries(type), args)
+                }
+                if loom_ink_begin() {
+                    defer { loom_ink_end() }
+                    return (try? makeUnhosted()).map(answer) ?? .null
+                }
+                return unhosted.sync {
+                    guard let type = unhostedType else { return .null }
+                    defer { type.sweep() }
+                    return answer(type)
+                }
             }
         }
     }()
@@ -101,17 +132,18 @@ struct TextQueries {
         guard let name = record["name"]?.asString else { return font }
         var fields = font.fields ?? [:]
         fields["name"] = nil
-        if ["mono", "menlo", "courier"].contains(where: name.lowercased().contains) { fields["monospaced"] = .bool(true) }
+        if ["mono", "menlo", "courier"].contains(where: name.lowercased().contains) { (fields["monospaced"], fields["design"]) = (.bool(true), nil) }
         return .record(fields)
     }
 
-    static func flat(_ source: Value) -> Value {
+    static func fonts(_ source: Value, base: Value) -> Value {
         guard case let .list(items) = source else { return source }
-        return .list(items.map { item in
-            guard case let .record(span) = item, var fields = item.fields else { return item }
-            for name in ["font", "name", "monospaced"] { fields[name] = nil }
-            fields.merge(plain(LoomTextMeasure.spanFontValue(span, base: .null)).fields ?? [:]) { $1 }
-            if let mono = fields.removeValue(forKey: "monospaced") { fields["mono"] = mono }
+        let base = base == .null ? .int(13) : base
+        return .list(items.prefix(LoomSpans.maxSpans).map { item in
+            var span = LoomRecord()
+            if case let .record(record) = item { span = record }
+            var fields = plain(LoomTextMeasure.spanFontValue(span, base: base)).fields ?? [:]
+            fields["text"] = .string(LoomSpans.plainText(.list([item])))
             return .record(fields)
         })
     }
@@ -123,15 +155,15 @@ struct TextQueries {
         if (source.asString ?? LoomSpans.plainText(source)).isEmpty { return .list([.double(0), .double(0)] + (name == "text.drawingSize" ? [] : [.int(0)])) }
         guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3)) else { return .null }
         let width = laid.block.widths.max() ?? 0, height = Double(laid.block.lines) * laid.block.height
-        if name == "text.drawingSize" { return .list([.double(width), .double(height)]) }
+        if name == "text.drawingSize" { return .list([.double(laid.drawnWidth()), .double(height)]) }
         return .list([.double(name == "text.measure" ? width.rounded(.up) : width), .double(height), .int(laid.block.lines)])
     }
 
-    private func laid(_ args: [Value], width: Value, lineLimit: Value? = nil, natural: Bool = false) -> LaidText? {
-        guard var style = LoomTextMeasure.rendererStyle(Self.plain(Self.argument(args, 1))) else { return nil }
+    func laid(_ args: [Value], width: Value, lineLimit: Value? = nil) -> LaidText? {
+        let font = Self.argument(args, 1)
+        guard var style = LoomTextMeasure.rendererStyle(Self.plain(font)) else { return nil }
         if lineLimit == nil { style.truncation = 0 }
-        style.naturalTextAlignment = natural
-        return lay(Self.flat(Self.argument(args, 0)), style, LoomTextMeasure.width(width), LoomTextMeasure.lineLimit(lineLimit))
+        return lay(Self.fonts(Self.argument(args, 0), base: font), style, LoomTextMeasure.width(width), LoomTextMeasure.lineLimit(lineLimit))
     }
 
     private func pieces(_ laid: LaidText) -> [Piece] {
@@ -200,7 +232,7 @@ struct TextQueries {
                     "text": .string(text), "index": .int(unit), "length": .int(token ? 0 : text.utf16.count), "line": .int(piece.line),
                     "x": .double(edges.left), "caret": .double(edges.backwards ? edges.right : edges.left), "caretEnd": .double(edges.backwards ? edges.left : edges.right),
                     "width": .double(edges.right - edges.left), "top": .double(Double(piece.line) * block.height), "baseline": .double(block.baselines[piece.line]),
-                    "truncation": .bool(token), "font": .string(face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
+                    "truncation": .bool(token), "font": .string(edges.emoji ? Self.emojiFont : face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
                     "lineAscent": .double(block.ascent), "lineDescent": .double(block.descent),
                 ]))
                 index += edges.glyphs
@@ -223,11 +255,13 @@ struct TextQueries {
 
     func frames(_ args: [Value]) -> Value {
         guard (args.first?.asList?.count ?? 0) <= LoomSpans.maxSpans else { return .null }
-        guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3), natural: true) else { return .list([]) }
+        guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3)) else { return .list([]) }
         guard laid.text.utf16.count <= Self.limit else { return .null }
-        let block = laid.block, height = (block.ascent + block.descent).rounded(.down)
+        let block = laid.block, height = (block.ascent + block.descent).rounded(.down), limit = LoomTextMeasure.lineLimit(Self.argument(args, 3))
         return .list((0..<block.lines).map { line in
-            .record(["y": .double(block.baselines[line]), "width": .double(block.widths[line].rounded(.up)), "height": .double(height), "rtl": .bool(block.isRightToLeft(line))])
+            let direction = block.direction(line)
+            let rtl = LoomTextDirection.isRightToLeftLine(line, lineLimit: limit, starts: direction.starts, contains: direction.contains)
+            return .record(["y": .double(block.baselines[line]), "width": .double(block.widths[line].rounded(.up)), "height": .double(height), "rtl": .bool(rtl)])
         })
     }
 

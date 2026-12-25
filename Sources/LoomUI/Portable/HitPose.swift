@@ -8,22 +8,15 @@ extension CGRect {
     }
 }
 
-extension Element {
-    var insetsLayer: Bool {
-        switch kind {
-        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
-        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
-        default: return false
-        }
-    }
-}
-
 protocol LoomHitPoseHost: AnyObject {
     static func localPose(_ e: Element) -> LoomTransform3D?
+    static func isPosed(_ e: Element) -> Bool
+    static func escapesFrame(_ e: Element) -> Bool
     func pluginPose(_ e: Element) -> LoomTransform3D?
 }
 
 extension LoomHitPoseHost {
+    static func isPosed(_ e: Element) -> Bool { e.hitFlags & hitPosed != 0 }
     static var hitPosed: UInt8 { 1 }
     static var hitEscapes: UInt8 { 2 }
     static var hitMovedChild: UInt8 { 4 }
@@ -90,7 +83,7 @@ extension LoomHitPoseHost {
     }
 
     static func pose(_ e: Element) -> CGAffineTransform? {
-        guard e.hitFlags & hitPosed != 0, let t = localPose(e) else { return nil }
+        guard isPosed(e), let t = localPose(e) else { return nil }
         return affine(t, about: poseCenter(e))
     }
 
@@ -156,7 +149,7 @@ extension LoomHitPoseHost {
         var child = e
         var p = e.parent
         while let x = p {
-            if let pin = x.pinnedRow, pin.row === child { r.origin.y += pin.dy }
+            if let shift = x.pinnedShift(of: child) { r.origin.y += shift }
             child = x
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
@@ -173,7 +166,7 @@ extension LoomHitPoseHost {
         var child = e
         var p = e.parent
         while let x = p {
-            if let pin = x.pinnedRow, pin.row === child { r.origin.y += pin.dy }
+            if let shift = x.pinnedShift(of: child) { r.origin.y += shift }
             child = x
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)

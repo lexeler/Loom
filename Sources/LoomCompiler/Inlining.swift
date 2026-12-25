@@ -59,6 +59,7 @@ extension Codegen {
     }
 
     func paramUses(_ name: String, in e: ExprAST, _ uses: inout ParamUses) {
+        work.add(1)
         switch e {
         case let .ident(n, _):
             if n == name { uses.whole += 1 }
@@ -87,7 +88,8 @@ extension Codegen {
     }
 
     func resolved(_ e: ExprAST, _ scope: Scope, depth: Int = 0, members: Bool = false) -> (ExprAST, Scope) {
-        guard depth < 16 else { return (e, scope) }
+        work.add(1)
+        guard depth < 16, !work.isSpent else { return (e, scope) }
         switch e {
         case let .ident(name, _):
             guard let (ast, s) = scope.lookupParam(name) else { return (e, scope) }
@@ -98,14 +100,18 @@ extension Codegen {
                   case let (.literal(.int(from)), _) = resolved(args[1], scope, depth: depth + 1, members: true),
                   case let (.literal(.int(to)), _) = resolved(args[2], scope, depth: depth + 1, members: true) else { return (e, scope) }
             let lower = min(max(0, from), items.count)
-            return (.list(Array(items[lower..<min(max(lower, to), items.count)])), s)
+            let rows = items[lower..<min(max(lower, to), items.count)]
+            work.add(rows.count)
+            return (.list(Array(rows)), s)
         case let .call(name, args, _):
             guard Self.closure(named: name, in: scope) == nil, enumConstructor(name, args, scope) == nil,
                   let (body, s) = inlined(modules?.symbol(name, module: scope.module) ?? name, args, scope, depth: depth + 1) else { return (e, scope) }
             return resolved(body, s, depth: depth + 1, members: members)
         case let .field(base, name, _) where members:
             let (b, s) = resolved(base, scope, depth: depth + 1, members: true)
-            guard case let .record(fields) = b, let v = fields.last(where: { $0.0 == name }) else { return (e, scope) }
+            guard case let .record(fields) = b else { return (e, scope) }
+            work.add(fields.count)
+            guard let v = fields.last(where: { $0.0 == name }) else { return (e, scope) }
             return resolved(v.1, s, depth: depth + 1, members: true)
         case let .index(base, .literal(.int(k))) where members:
             let (b, s) = resolved(base, scope, depth: depth + 1, members: true)
@@ -261,7 +267,8 @@ extension Codegen {
     }
 
     func nodeCount(_ e: ExprAST, _ scope: Scope?, depth: Int = 0) -> Int {
-        guard depth < 16 else { return 1 }
+        work.add(1)
+        guard depth < 16, !work.isSpent else { return 1 }
         switch e {
         case let .ident(name, _):
             if let scope, let (ast, s) = scope.lookupParam(name) { return nodeCount(ast, s, depth: depth + 1) }
@@ -302,7 +309,8 @@ extension Codegen {
     }
 
     func inlinedBody(_ symbol: String, _ args: [ExprAST], _ caller: Scope, depth: Int = 0) -> (ExprAST, Scope, Bool)? {
-        guard inlineEnabled, depth < 16, inlineDepth < Self.inlineDepthLimit, !inlining.contains(symbol),
+        work.add(1)
+        guard inlineEnabled, !work.isSpent, depth < 16, inlineDepth < Self.inlineDepthLimit, !inlining.contains(symbol),
               let f = inlineBodies[symbol], f.params.count == args.count else { return nil }
         let scope = Scope(parent: nil, module: f.module)
         scope.localCount = caller.localCount
@@ -323,6 +331,7 @@ extension Codegen {
                 }
                 guard uses.fields.isEmpty else { return nil }
             case let .record(fields):
+                work.add(fields.count * uses.fields.count)
                 for (name, n) in uses.fields {
                     guard let v = fields.last(where: { $0.0 == name }), n <= 1 || trivial(v.1, s) else { return nil }
                 }
@@ -346,8 +355,9 @@ extension Codegen {
     func recordLiteral(_ e: ExprAST, _ scope: Scope, depth: Int = 0) -> ([(String, ExprAST)], Scope)? {
         guard inlineEnabled else { return nil }
         let (r, s) = resolved(e, scope, depth: depth, members: unrolling > 0)
-        if case let .record(fields) = r { return (fields, s) }
-        return nil
+        guard case let .record(fields) = r else { return nil }
+        work.add(fields.count)
+        return (fields, s)
     }
 
     mutating func emitInlined(_ symbol: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr]) throws -> Bool {

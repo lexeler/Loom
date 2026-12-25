@@ -198,22 +198,104 @@ final class FrameClockTests: XCTestCase {
         XCTAssertEqual(runs, 1)
     }
 
-    func testWorkAfterAnimationsWaitsForTheLastTrack() {
-        let layer = StubLayer(), now = LoomHostClock.now
-        XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) {})
+    private func runLoop(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+    }
+
+    private func track(speed: Double = 1, startTime: Double?) -> LoomAnimationTimingTrack {
+        LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: speed, startTime: startTime, duration: 0.05)
+    }
+
+    func testWorkWaitsForAnimationsThatBeganLate() {
+        let layer = StubLayer()
+        var ran = false
+        layer.tracks = [track(startTime: nil)]
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
+        let begin = LoomHostClock.now + 0.2
+        layer.tracks = [track(startTime: begin)]
+        runLoop { ran }
+        XCTAssertTrue(ran)
+        XCTAssertGreaterThanOrEqual(LoomHostClock.now, begin + 0.05)
+    }
+
+    func testWorkWaitsOnceMoreForAnimationsThatHaveNotBegun() {
+        let layer = StubLayer()
+        for (speed, wait) in [(0, 0.05), (1, 0.1)] as [(Double, Double)] {
+            let start = LoomHostClock.now
+            var ran = false
+            layer.tracks = [track(speed: speed, startTime: nil)]
+            LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
+            XCTAssertFalse(ran)
+            runLoop { ran }
+            XCTAssertTrue(ran)
+            XCTAssertGreaterThanOrEqual(LoomHostClock.now, start + wait)
+        }
+    }
+
+    func testWorkDoesNotWaitForAnimationsThatAreOver() {
+        let layer = StubLayer(), start = LoomHostClock.now
+        var ran = false
+        layer.tracks = [LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: 1, startTime: start - 10, duration: 2)]
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
+        runLoop { ran }
+        XCTAssertLessThan(LoomHostClock.now, start + 2)
+    }
+
+    func testWorkAfterAnimationsRunsInTheNextFrameWhileFramesRun() {
+        let layer = StubLayer()
+        var ran = false
+        layer.tracks = [track(startTime: LoomHostClock.now)]
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }
-        var ran = false
-        layer.tracks = [LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: 1, startTime: now + 3600, duration: 1)]
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true })
-        LoomFrameCommit.runDueWork()
-        XCTAssertFalse(ran)
-        layer.tracks = [LoomAnimationTimingTrack(repeatCount: 0, repeatDuration: 0, autoreverses: false, speed: 1, startTime: now - 2, duration: 1)]
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true })
-        LoomFrameCommit.runDueWork()
+        runLoop {
+            XCTAssertFalse(ran, "the work ran outside a frame")
+            LoomFrameCommit.frame(bracket: true) {}
+            return ran
+        }
         XCTAssertTrue(ran)
-        layer.tracks = [LoomAnimationTimingTrack(repeatCount: .infinity, repeatDuration: 0, autoreverses: false, speed: 1, startTime: nil, duration: 1)]
-        XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["spin"]) {})
+    }
+
+    func testWorkForALayerThatIsGoneAsksForNoFrame() {
+        let host = StubHost(), clock = LoomFrameClock(view: host)
+        var layer: StubLayer? = StubLayer(), due = false
+        layer?.tracks = [track(startTime: LoomHostClock.now)]
+        layer.map { LoomFrameCommit.afterAnimations(on: $0, keys: ["fade"]) {} }
+        layer = nil
+        LoomFrameCommit.after(0.1, if: { due = true; return false }) {}
+        withExtendedLifetime(clock) { runLoop { due } }
+        XCTAssertTrue(due)
+        XCTAssertTrue(host.links.isEmpty)
+    }
+
+    func testWaitsNeedNoTimerWhileFramesRun() {
+        var ran: [String] = []
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        LoomFrameCommit.after(3600) { ran.append("later") }
+        LoomFrameCommit.after(0.05) { ran.append("due") }
+        LoomFrameCommit.after(0, if: { false }) { ran.append("outdated") }
+        Thread.sleep(forTimeInterval: 0.06)
+        LoomFrameCommit.frame(bracket: true) {}
+        XCTAssertEqual(ran, ["due"])
+    }
+
+    func testWaitsGoOnWhenFramesStop() {
+        let host = StubHost(), clock = LoomFrameClock(view: host)
+        var outdated = false, ran = false
+        func wait(if needed: @escaping () -> Bool, until done: () -> Bool) {
+            LoomFrameCommit.beginFrames()
+            LoomFrameCommit.after(0.3, if: needed) { ran = true }
+            LoomFrameCommit.endFrames()
+            withExtendedLifetime(clock) { runLoop(until: done) }
+        }
+        wait(if: { outdated = true; return false }) { outdated }
+        XCTAssertTrue(outdated)
+        XCTAssertTrue(host.links.isEmpty)
+        wait(if: { true }) { ran }
+        XCTAssertTrue(ran)
+        XCTAssertEqual(host.links.count, 1)
     }
 
     func testScreenFramesDeliverToEveryDueLink() {

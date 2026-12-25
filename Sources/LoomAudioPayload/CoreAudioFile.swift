@@ -1,6 +1,6 @@
 struct CoreAudioFile {
     private enum Content {
-        case samples(Range<Int>, isFloat: Bool, isLittle: Bool, width: Int, rate: Int, channels: Int)
+        case samples(PCMFile)
         case track(SoundTrack)
     }
 
@@ -34,7 +34,8 @@ struct CoreAudioFile {
             guard (isFloat ? [32, 64] : [8, 16, 24, 32]).contains(depth), packetFrames == 1, (1...2).contains(channels), packetBytes == channels * width else {
                 throw LoomAudioPayloadError.badFormat
             }
-            content = .samples(audio, isFloat: isFloat, isLittle: flags & 2 == 2, width: width, rate: rate, channels: channels)
+            let encoding: PCMFile.Encoding = isFloat ? .float(width: width, isLittle: flags & 2 == 2) : .signed(width: width, isLittle: flags & 2 == 2)
+            content = .samples(PCMFile(range: audio, encoding: encoding, rate: rate, channels: channels))
             return
         }
         guard let cookie = chunks[0x6b75_6b69], let table = chunks[0x7061_6b74] else { throw LoomAudioPayloadError.badFormat }
@@ -87,32 +88,8 @@ struct CoreAudioFile {
         switch content {
         case .track(let track):
             return try track.decode(bytes, limits: limits)
-        case .samples(let range, let isFloat, let isLittle, let width, let rate, let channels):
-            guard channels <= limits.maxChannels, rate >= limits.minSampleRate, rate <= limits.maxSampleRate, range.count.isMultiple(of: width * channels) else {
-                throw LoomAudioPayloadError.badFormat
-            }
-            let frames = range.count / width / channels
-            guard frames <= limits.maxFrames(sampleRate: rate), frames * channels <= (limits.maxPayloadBytes - LoomAudioPayload.headerSize) / 4 else {
-                throw LoomAudioPayloadError.limitExceeded
-            }
-            var samples: [Float] = []
-            samples.reserveCapacity(frames * channels)
-            for channel in 0..<channels {
-                for frame in 0..<frames {
-                    let start = range.lowerBound + (frame * channels + channel) * width
-                    var word: UInt64 = 0
-                    for index in 0..<width { word = word << 8 | UInt64(bytes[start + (isLittle ? width - 1 - index : index)]) }
-                    let value: Double
-                    if isFloat {
-                        value = width == 4 ? Double(Float(bitPattern: UInt32(word))) : Double(bitPattern: word)
-                    } else {
-                        value = Double(Int64(bitPattern: word << UInt64(64 - width * 8))) / 0x1p63
-                    }
-                    guard abs(value) <= Double(LoomAudioPayload.maxAmplitude) else { throw LoomAudioPayloadError.badSamples }
-                    samples.append(Float(value))
-                }
-            }
-            return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
+        case .samples(let pcm):
+            return try pcm.decode(bytes, limits: limits)
         }
     }
 }

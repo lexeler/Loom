@@ -19,7 +19,7 @@ Physics(gravity: [0, 1600]) {
         Text(c.id).padding(14).frame(width: 150, height: 86).background(.accent).cornerRadius(16)
             .offset(x: c.x, y: 20).body(.dynamic, restitution: 0.25, drag: true).id(c.id)
     }
-    Circle().frame(width: 44, height: 44).offset(x: 300, y: 300).body(.static)
+    Circle().fill(.secondary).frame(width: 44, height: 44).offset(x: 300, y: 300).body(.static)
 }.frame(height: 560).fillWidth()
 Button("Shake") { p2d.shake(900) }
 ```

@@ -47,6 +47,28 @@ final class StringsTests: XCTestCase {
         XCTAssertNil(environment.formatted("Missing_other", [.int(1)]))
     }
 
+    func testAKeyWithItsOwnSentenceIsNotReplacedByAPluralForm() throws {
+        let environment = try Environment(nil)
+        environment.strings = [
+            "Features": "%1$d %2$@ models", "Features_other": "%d unique models",
+            "Boosts": "Give boosts?", "Boosts_one": "%d boost", "Boosts_other": "%d boosts",
+            "Votes": "Votes: %d", "Votes_countable": "%d votes",
+        ]
+        let source = """
+        VStack {
+            Text(l10n("Features", 4, "primary"))
+            Text(l10n("Features_other", 4))
+            Text(l10n("Boosts", 1))
+            Text(l10nPlural("Boosts", 1))
+            Text(l10nPlural("Boosts", 2))
+            Text(l10n("Votes", 3))
+        }
+        """
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), environment: environment)
+        _ = runtime.flush()
+        XCTAssertEqual(runtime.root.children.map(\.style.text), ["4 primary models", "4 unique models", "Give boosts?", "1 boost", "2 boosts", "Votes: 3"])
+    }
+
     func testLocalizedStringsWithWindowsLineEndings() throws {
         let lines = [#""First" = "One\nTwo";"#, #""Last" = "東京";"#]
         let expected = ["First": "One\nTwo", "Last": "東京"]
@@ -74,6 +96,22 @@ final class StringsTests: XCTestCase {
         XCTAssertEqual(try Environment.parse("\r\n\r\n\"A\" = \"1\rx\";\r\n\n\"B\" = \" = \";\r\n\"A\" = \"2\\\\n\";"), ["A": "2\\n", "B": " = "])
         for text in ["\"A\" = \"1\";\r", "\"A\" = \"1\";\r\r\n", "\"A\" = \"1\"\r\n;", "\"A\"=\"1\";", "\"A\" = \"1\" ;", "\"", "\";", "\"A\" = \";"] {
             XCTAssertThrowsError(try Environment.parse("\"First\" = \"1\";\n" + text), text) { XCTAssertTrue("\($0)".hasPrefix("bad string line: \""), "\($0)") }
+        }
+    }
+
+    func testAFileInUTF16ReadsLikeOneInUTF8() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".strings")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let text = "/* Chats */\r\n\"Greeting\" = \"Привет 👋\";\r\n\"Files_other\" = \"%d files\";\r\n"
+        let little = Data([0xFF, 0xFE]) + (try XCTUnwrap(text.data(using: .utf16LittleEndian)))
+        let big = Data([0xFE, 0xFF]) + (try XCTUnwrap(text.data(using: .utf16BigEndian)))
+        for data in [Data(text.utf8), little, big] {
+            try data.write(to: file)
+            XCTAssertEqual(try Environment(file).strings, ["Greeting": "Привет 👋", "Files_other": "%d files"])
+        }
+        try Data([0xC3, 0x28]).write(to: file)
+        XCTAssertThrowsError(try Environment(file)) {
+            XCTAssertEqual("\($0)", "\(file.lastPathComponent) is neither UTF-8 nor UTF-16 text")
         }
     }
 

@@ -84,7 +84,7 @@ final class CardMotionTests: XCTestCase {
 
     private func count(_ name: String, _ screen: Screen?) -> Value? { screen?.runtime.value(of: name) }
 
-    private func pose(_ name: String, _ card: Card) -> CardMotion.Pose { card.window.painter.poses[name] ?? CardMotion.Pose() }
+    private func pose(_ name: String, _ card: Card) -> Pose { card.window.painter.poses[name] ?? Pose() }
 
     private func dimming(_ cards: [Card]) -> Double {
         1 - cards.reduce(1) { light, card in

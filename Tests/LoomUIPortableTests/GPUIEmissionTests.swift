@@ -64,6 +64,20 @@ final class GPUIEmissionTests: XCTestCase {
         XCTAssertEqual(move(layer(), to: space(x: 0.3))?.shift, CGPoint(x: 0.3, y: 0))
     }
 
+    func testASnappedLayerIsDrawnAgainWhenATransformStarts() {
+        let scaled = space { $0.surface = CGAffineTransform(scaleX: 0.9, y: 0.9) }, larger = space { $0.surface = CGAffineTransform(scaleX: 0.95, y: 0.95) }
+        XCTAssertNil(move(layer(isSnapped: true), to: scaled))
+        XCTAssertNil(move(layer(isSnapped: true, in: scaled), to: space()))
+        XCTAssertEqual(move(layer(isSnapped: true, in: scaled), to: larger), .init(extent: box))
+        XCTAssertEqual(move(layer(), to: scaled), .init(extent: box))
+        let new = CGAffineTransform(scaleX: 0.9, y: 0.9), still = layer(items: 0 ..< 3, isSnapped: true)
+        let records: [Record] = [.wrap(.transform(.identity)), .content, .wrap(.endTransform)], moving: [Record] = [.wrap(.transform(new)), .content, .wrap(.endTransform)]
+        XCTAssertNil(rewrap(records, pushes: true, still, in: space { $0.local = new }))
+        XCTAssertNotNil(rewrap(records, pushes: true, in: space { $0.local = new }))
+        XCTAssertNotNil(rewrap(records, pushes: true, still))
+        XCTAssertNotNil(rewrap(moving, pushes: true, still, in: space { $0.local = CGAffineTransform(scaleX: 0.8, y: 0.8) }))
+    }
+
     func testATurnedOrScaledLayerIsDrawnAgain() {
         for change: WritableKeyPath<CGAffineTransform, CGFloat> in [\.a, \.b, \.c, \.d] {
             XCTAssertNil(move(layer(), to: space { $0.local[keyPath: change] += 0.5 }))

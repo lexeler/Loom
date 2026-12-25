@@ -108,6 +108,33 @@ final class StripWheelTests: XCTestCase {
         XCTAssertEqual(page.scrollOffset.y, 20)
     }
 
+    func testAnElasticStripStretchesUnderTheFingersAndComesBack() throws {
+        let elastic = StripWheelTests.source.replacingOccurrences(of: "}.id(\"strip\")", with: "}.id(\"strip\").elastic(\"leading\")")
+        let view = LoomView(document: try LoomCompiler.compile(elastic), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        view.updateNow()
+        let strip = try XCTUnwrap(view.element(id: "strip")), last = strip.contentSize.width - strip.frame.width
+        view.scrollWheel(with: wheel(dx: -30, phase: 1), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 30)
+        view.scrollWheel(with: wheel(dx: 30, phase: 2), at: onStrip)
+        for _ in 0 ..< 4 { view.scrollWheel(with: wheel(dx: 100, phase: 2), at: onStrip) }
+        let stretched = strip.scrollOffset.x
+        XCTAssertLessThan(stretched, -5)
+        strip.invalidateLayout()
+        view.updateNow()
+        XCTAssertEqual(strip.scrollOffset.x, stretched)
+        view.scrollWheel(with: wheel(phase: 4), at: onStrip)
+        XCTAssertNotNil(view.stopStripFrames)
+        view.scroll(strip, byX: 0)
+        XCTAssertNil(view.stopStripFrames)
+        view.scroll(strip, byX: last)
+        view.scrollWheel(with: wheel(dx: -80, phase: 1), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, last)
+        view.scrollElasticity = .none
+        view.scroll(strip, byX: -last)
+        view.scrollWheel(with: wheel(dx: 80, phase: 1), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 0)
+    }
+
     func testAGestureThatTurnsHorizontalDropsTheBuffer() throws {
         let (view, _, strip) = try make()
         view.scrollWheel(with: wheel(phase: 1), at: onStrip)

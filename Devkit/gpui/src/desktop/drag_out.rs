@@ -1,8 +1,8 @@
 use super::{media, panes, window};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Corners, ExternalDragPayload, FileDragPaths, FileDropEvent, InteractiveElement,
-    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point, Render, RenderImage,
-    StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
+    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Point, Render,
+    RenderImage, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -12,6 +12,23 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(not(target_os = "linux"))]
+mod x11 {
+    use super::{PathBuf, Pixels, Point, Window};
+
+    pub fn begin(_: &Window, _: &[PathBuf]) -> bool {
+        false
+    }
+
+    pub fn moved() {}
+
+    pub fn released(_: &Window, _: Point<Pixels>, _: bool) {}
+
+    pub fn cancelled() {}
+}
+
 const THRESHOLD: f64 = 4.;
 const REPLAY: f32 = 8.;
 
@@ -20,6 +37,7 @@ enum Stage {
     Held,
     Armed,
     Gone,
+    Outside,
 }
 
 #[derive(Clone, Copy)]
@@ -92,11 +110,32 @@ fn armed() -> bool {
     PRESS.get().is_some_and(|press| press.stage == Stage::Armed && press.pane == panes::current())
 }
 
+fn is_outside() -> bool {
+    PRESS.get().is_some_and(|press| press.stage == Stage::Outside)
+}
+
 pub fn replaying() -> bool {
     REPLAYING.get()
 }
 
+pub fn takes_moves() -> bool {
+    replaying() || is_outside()
+}
+
+fn cancel() -> bool {
+    let cancels = is_outside();
+    if cancels {
+        x11::cancelled();
+    }
+    cancels
+}
+
+pub fn ends_with(key: &str) -> bool {
+    key == "escape" && cancel()
+}
+
 pub fn pressed(at: Point<Pixels>) {
+    cancel();
     forget();
     PRESS.set(Some(Press { pane: panes::current(), at, stage: Stage::Held }));
 }
@@ -147,12 +186,48 @@ fn replay(window: &mut Window, cx: &mut App) {
     let step = MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() };
     window.dispatch_event(PlatformInput::MouseMove(step), cx);
     REPLAYING.set(false);
-    forget();
+    drop(PICTURE.take());
     set_stage(Stage::Gone);
+    leave(position, window, cx);
     window.refresh();
 }
 
+fn leave(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let is_inside = Bounds::new(Point::default(), window.viewport_size()).contains(&position);
+    let is_carried = PRESS.get().is_some_and(|press| press.stage == Stage::Gone && press.pane == panes::current()) && cx.has_active_drag();
+    if !is_inside && is_carried && FILES.with_borrow(|files| x11::begin(window, files)) {
+        cx.stop_active_drag(window);
+        set_stage(Stage::Outside);
+    }
+}
+
+fn carry(event: &MouseMoveEvent, window: &mut Window, cx: &mut App) {
+    match (is_outside(), event.pressed_button) {
+        (true, Some(MouseButton::Left)) => x11::moved(),
+        (true, _) => {
+            cancel();
+            released();
+        }
+        (false, Some(MouseButton::Left)) => {
+            panes::enter(window);
+            leave(event.position, window, cx);
+        }
+        (false, _) => {}
+    }
+}
+
 pub fn listen(window: &mut Window, cx: &mut App) {
+    window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+        if phase.capture() && !replaying() {
+            carry(event, window, cx);
+        }
+    });
+    window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
+        if phase.capture() && event.button == MouseButton::Left && is_outside() {
+            let again = cx.stop_active_drag(window);
+            x11::released(window, event.position, again);
+        }
+    });
     window.on_mouse_event(|event: &FileDropEvent, phase, window, _| {
         if phase.bubble() && matches!(event, FileDropEvent::Ended) {
             panes::enter(window);
@@ -196,8 +271,8 @@ pub fn loom_host_drag_file(path: char_p::Ref<'_>) -> bool {
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use crate::desktop::{media::tests::exclusive, window::screen_view};
-    use gpui::{MouseUpEvent, TestAppContext, VisualTestContext, size};
+    use crate::desktop::{drops, media::tests::exclusive, window::screen_view};
+    use gpui::{ExternalPaths, TestAppContext, VisualTestContext, size};
 
     const HELD: Option<MouseButton> = Some(MouseButton::Left);
 
@@ -305,6 +380,46 @@ mod tests {
             released();
             assert!(PICTURE.with_borrow(Option::is_none));
             media::loom_image_close(id);
+        });
+    }
+
+    #[test]
+    fn a_drag_outside_keeps_the_pointer_and_escape_until_the_button_is_up() {
+        with_window(|cx| {
+            press(cx);
+            assert!(!ends_with("escape"));
+            set_stage(Stage::Outside);
+            cx.simulate_mouse_move(point(px(500.), px(100.)), HELD, Modifiers::default());
+            assert!(takes_moves());
+            assert!(ends_with("escape"));
+            assert!(!ends_with("a"));
+            cx.simulate_mouse_move(point(px(130.), px(100.)), None, Modifiers::default());
+            assert!(!takes_moves());
+            assert!(PRESS.get().is_none());
+        });
+    }
+
+    #[test]
+    fn a_release_after_a_drag_outside_leaves_the_drop_to_the_system() {
+        thread_local! {
+            static CHANGES: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn path(_: char_p::Raw) {}
+        extern "C" fn change(kind: u32, _: f32, _: f32) {
+            CHANGES.with_borrow_mut(|changes| changes.push(kind));
+        }
+        with_window(|cx| {
+            drops::loom_host_on_drop(path, change);
+            press(cx);
+            set_stage(Stage::Outside);
+            let position = point(px(130.), px(100.));
+            cx.simulate_event(FileDropEvent::Entered { position, paths: ExternalPaths(vec!["/tmp/a.png".into()].into()) });
+            assert!(drags(cx));
+            cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+            assert!(!drags(cx));
+            assert!(PRESS.get().is_none());
+            assert_eq!(CHANGES.take(), [0]);
+            drops::reset();
         });
     }
 

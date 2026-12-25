@@ -21,4 +21,6 @@ public struct LoomAnimatedUpdate {
     public let onlyMoves: Bool
     public let places: [(element: Element, frame: CGRect)]
     public let scrolls: [(element: Element, carried: CGPoint, slid: CGPoint)]
+    public let fades: [LoomListFade]
+    public let lifted: [Element]
 }

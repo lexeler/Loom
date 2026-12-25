@@ -1,20 +1,45 @@
 import Foundation
 
+public struct LoomListStamps {
+    private let lists: [(list: Element, stamp: UInt32)]
+    private let generation: Int
+
+    public init(_ runtime: LoomRuntime) {
+        lists = runtime.lazyForEaches.map { ($0, $0.styleStamp) }
+        generation = runtime.lazyListGeneration
+    }
+
+    public func differ(in runtime: LoomRuntime) -> Bool {
+        runtime.lazyListGeneration != generation || lists.contains { $0.list.styleStamp != $0.stamp }
+    }
+}
+
 public final class LoomLayoutSession {
     public let runtime: LoomRuntime
     public let engine: LayoutEngine
     public var keptElements: [Element] = []
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
+    public private(set) var lastUpdate: TimeInterval = 0
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
     private var asked: LoomCurve?
+    public private(set) var askedMotion: (duration: Double, curve: LoomCurve?) = (0, nil)
+    public var nextCurve: LoomCurve?
+    public var hostRules = LoomHostRules()
+    public var willMoveRows: (([Element]) -> Void)?
+    private var listMoves = LoomNotedListMoves()
+    public weak var freeScroll: Element?
+    public var followsLists = false
+    public var listsChanged = false
     private let visibleRowsOnly: Bool
-    private let margins: LoomRowMargins
+    private var margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
-    private var placedRows: [PlacedRow] = []
+    private var placedGroups: [PlacedRowGroup] = []
+    public private(set) var awaitsRows = false
+    private var laterRows = Set<ObjectIdentifier>()
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
@@ -28,6 +53,24 @@ public final class LoomLayoutSession {
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
+        engine.fractionalFrames = document.usesFractionalFrames
+    }
+
+    public func holdsRowContent(_ element: Element) -> Bool {
+        guard hostRules.rigidRows, element.style.animation <= 0 else { return false }
+        var isDeeper = false, isHeld = false
+        for ancestor in sequence(first: element, next: \.parent).dropFirst() {
+            if ancestor.isLazy { isHeld = isHeld || isDeeper }
+            if !ancestor.kind.isTransparent { isDeeper = true }
+        }
+        return isHeld
+    }
+
+    public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
+
+    public var lazyMargin: CGFloat? {
+        get { margins.list }
+        set { margins.list = newValue }
     }
 
     public func runAppearanceHandlers() -> Bool {
@@ -57,42 +100,112 @@ public final class LoomLayoutSession {
         layoutScale = engine.scale
     }
 
+    public func insetTopLists(by inset: CGFloat, atTop: (Element) -> Bool) -> (list: Element?, changed: Bool) {
+        var changed = Set<ObjectIdentifier>()
+        func fit(_ e: Element, _ top: CGFloat) -> Element? {
+            if e.style.hidden { return nil }
+            if e.isPager {
+                let pages = e.layoutChildren
+                guard !pages.isEmpty else { return nil }
+                let selected = pages[e.selectedPage]
+                let list = fit(selected, top)
+                for page in engine.pagesToShape(in: e) where page !== selected {
+                    _ = fit(page, list == nil ? 0 : top)
+                }
+                return list
+            }
+            if e.kind == .scroll {
+                guard atTop(e) else { return nil }
+                if !e.hasStyleContentInsets, e.contentInsetTop != top {
+                    e.contentInsetTop = top
+                    e.invalidateLayout()
+                    changed.insert(ObjectIdentifier(e))
+                }
+                return e
+            }
+            for child in e.children where e.hostsChosenAlternative(child) {
+                if let list = fit(child, top) { return list }
+            }
+            return nil
+        }
+        let list = fit(runtime.root, inset)
+        if !changed.isEmpty { placedGroups.removeAll { changed.contains(ObjectIdentifier($0.scroll)) } }
+        return (list, !changed.isEmpty)
+    }
+
     public func layout(in viewport: CGSize) -> Element {
         prepareLayout()
-        asked = nil
-        let result = update()
-        let visible = visibleRowsByScroll()
+        (asked, nextCurve) = (nextCurve, nil)
+        listMoves = LoomNotedListMoves()
+        let result = update(followsLists: followsLists)
+        askedMotion = (result.animation, result.animationCurve)
+        lastUpdate = LoomHostClock.now
+        let kept: Set<ObjectIdentifier> = freeScroll.map { [ObjectIdentifier($0)] } ?? []
+        freeScroll = nil
+        let visible = visibleRowsByScroll(except: kept)
         if result.needsLayout, asked != nil || structuralAnimation > 0 { (engine.leftPlaces, engine.rowsResized) = ([], false) }
-        let before = engine.leftPlaces == nil ? [] : placedRows
+        let before = engine.leftPlaces == nil ? [] : placedGroups
         engine.layout(runtime.root, in: viewport)
         let rowsChanged = engine.rowsResized || result.changesChildren
         let anchors = stableAnchors(among: visible, in: viewport).filter { restore($0, in: viewport, keepsNewOffset: true) }
         if visibleRowsOnly {
-            settleVisibleRows(in: viewport, holding: anchors)
+            settleVisibleRows(in: viewport, holding: anchors, except: kept)
+            for rows in runtime.lazyForEaches { rows.renderedRange = rows.isConcealed ? 0..<0 : RowWindow(rows, in: viewport)?.shownRows ?? 0..<0 }
             recordPlacedRows(in: viewport)
         }
         announce(result, rowsChanged: rowsChanged, since: before)
         return runtime.root
     }
 
-    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRow]) {
-        let places = engine.leftPlaces ?? [], offsets = engine.leftOffsets
+    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRowGroup]) {
+        var places = engine.leftPlaces ?? []
+        let offsets = engine.leftOffsets
         (engine.leftPlaces, engine.leftOffsets) = (nil, [])
-        guard asked != nil || !places.isEmpty else { return }
+        let fades = hostRules.fadesOffscreenMoves ? listMoves.fades(in: runtime) : []
+        let lifted = hostRules.moveBackdrop == nil ? [] : listMoves.rows(in: runtime)
+        listMoves = LoomNotedListMoves()
+        guard asked != nil || !places.isEmpty || !result.removed.isEmpty || !fades.isEmpty else { return }
         let grows = places.contains { $0.element.kind == .textField && $0.element.frame.height != $0.frame.height }
         let change = LoomUpdateChange(result, isForced: false, rowsChanged: rowsChanged, fieldsChanged: grows, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation)
         guard change.duration > 0 else { return }
-        onAnimatedUpdate?(LoomAnimatedUpdate(curve: LoomUpdateChange.curve(asked, duration: change.duration), onlyMoves: asked == nil, places: places, scrolls: scrolls(leaving: offsets, since: before)))
+        leaveOut(fades, of: &places)
+        onAnimatedUpdate?(LoomAnimatedUpdate(curve: LoomUpdateChange.curve(asked, duration: change.duration), onlyMoves: asked == nil, places: places,
+                                             scrolls: scrolls(leaving: offsets, since: before), fades: fades, lifted: lifted))
     }
 
-    private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [PlacedRow]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
+    private func leaveOut(_ fades: [LoomListFade], of places: inout [(element: Element, frame: CGRect)]) {
+        if !fades.isEmpty {
+            let faded = Set(fades.flatMap { $0.leaving.map(\.element) + $0.coming }.map(ObjectIdentifier.init))
+            places.removeAll { place in sequence(first: place.element, next: \.parent).contains { faded.contains(ObjectIdentifier($0)) } }
+        }
+        if hostRules.rigidRows { places.removeAll { holdsRowContent($0.element) } }
+    }
+
+    private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [PlacedRowGroup]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
         var known = Set<ObjectIdentifier>()
         return offsets.compactMap { scroll, old in
             let by = CGPoint(x: scroll.scrollOffset.x - old.x, y: scroll.scrollOffset.y - old.y)
             guard known.insert(ObjectIdentifier(scroll)).inserted, by != .zero else { return nil }
-            let tops = Dictionary(placedRows.lazy.filter { $0.scroll === scroll }.map { (ObjectIdentifier($0.row), $0.top) }, uniquingKeysWith: { $1 })
-            let shown = before.lazy.filter { $0.scroll === scroll && $0.top + $0.height > old.y + 0.5 && $0.top < old.y + scroll.frame.height }
-            let least = shown.compactMap { row in tops[ObjectIdentifier(row.row)].map { $0 - row.top } }.min { abs($0) < abs($1) }
+            var tops: [ObjectIdentifier: CGFloat] = [:]
+            for group in placedGroups where group.scroll === scroll {
+                let tr = group.translation
+                for entry in group.entries { tops[ObjectIdentifier(entry.row)] = entry.position + tr }
+            }
+            var least: CGFloat?
+            for group in before where group.scroll === scroll {
+                let tr = group.translation
+                for entry in group.entries {
+                    let top = entry.position + tr
+                    guard top + entry.height > old.y + 0.5, top < old.y + scroll.frame.height,
+                          let nowTop = tops[ObjectIdentifier(entry.row)] else { continue }
+                    let diff = nowTop - top
+                    if let cur = least {
+                        if abs(diff) < abs(cur) { least = diff }
+                    } else {
+                        least = diff
+                    }
+                }
+            }
             let held = least ?? (scroll.sticksToBottom ? 0 : by.y), slid = by.y - held
             return (scroll, CGPoint(x: by.x, y: held), CGPoint(x: 0, y: abs(slid) < 0.01 ? 0 : slid))
         }
@@ -122,8 +235,10 @@ public final class LoomLayoutSession {
     }
 
     @discardableResult
-    private func update() -> UpdateResult {
+    private func update(followsLists: Bool = false) -> UpdateResult {
+        let lists = followsLists ? LoomListStamps(runtime) : nil
         let result = flush()
+        if lists?.differ(in: runtime) == true { listsChanged = true }
         if visibleRowsOnly, realizeRevealedRows() { flush() }
         return result
     }
@@ -131,6 +246,10 @@ public final class LoomLayoutSession {
     @discardableResult
     private func flush() -> UpdateResult {
         let result = runtime.flush()
+        if hostRules.followsListMoves, !result.lazyRowMoves.isEmpty {
+            let shown = listMoves.note(result.lazyRowMoves)
+            if !shown.isEmpty { willMoveRows?(shown) }
+        }
         if result.animation > asked?.duration ?? 0 { asked = LoomUpdateChange.curve(result.animationCurve, duration: result.animation) }
         flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: nil, structuralDuration: structuralAnimation).duration)
         return result
@@ -146,35 +265,117 @@ public final class LoomLayoutSession {
         return changed
     }
 
-    private func settleVisibleRows(in viewport: CGSize, holding held: [RowAnchor]) {
+    public func buildMoreRows() {
+        for rows in runtime.lazyForEaches where rows.lazyState.openedAhead != nil && rows.realizedSpan != nil { rows.lazyState.openedAhead? += LoomRowMargins.step }
+    }
+
+    public func buildAllRows() {
+        for rows in runtime.lazyForEaches where rows.lazyState.openedAhead != nil && rows.realizedSpan != nil { rows.lazyState.openedAhead = .infinity }
+    }
+
+    public func awaitsRows(in scroll: Element, _ viewport: CGSize) -> Bool {
+        awaitsRows && runtime.lazyForEaches.contains { $0.lazyState.openedAhead != nil && RowWindow($0, in: viewport)?.scroll === scroll }
+    }
+
+    public func takeLaterRows() -> Set<ObjectIdentifier> {
+        defer { laterRows = [] }
+        return laterRows
+    }
+
+    private func opensWithItsWindow(_ rows: Element, in viewport: CGSize) -> Bool {
+        guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll, scroll.restsAtItsStart,
+              !runtime.hasLoadMore || scroll.sticksToBottom else { return false }
+        return !runtime.document.hasAppearanceHandlers || !runtime.document.handlesAppearance(under: rows.node)
+    }
+
+    private func settleVisibleRows(in viewport: CGSize, holding held: [RowAnchor], except kept: Set<ObjectIdentifier>) {
+        engine.settlesRows = true
+        defer { engine.settlesRows = false }
+        awaitsRows = false
         guard !runtime.lazyForEaches.isEmpty else { return }
+        if hostRules.buildsRowsAheadLater {
+            for rows in runtime.lazyForEaches where rows.realizedSpan == nil {
+                rows.lazyState.openedAhead = opensWithItsWindow(rows, in: viewport) ? 0 : nil
+            }
+        }
         let released = releaseDistantRows(in: viewport)
         var changed = released
         while realizeVisibleRows(in: viewport) || changed {
             changed = false
             rowGeneration &+= 1
             update()
-            let anchors = rowAnchors(in: viewport, holding: held)
+            let anchors = rowAnchors(in: viewport, holding: held, except: kept)
             engine.layout(runtime.root, in: viewport)
             for anchor in anchors { _ = restore(anchor, in: viewport, keepsNewOffset: false) }
         }
         if released { runtime.pruneGeometryTargets() }
         runtime.endInsertions()
-        for rows in runtime.lazyForEaches { rows.orderRealizedRows() }
+        for rows in runtime.lazyForEaches {
+            rows.orderRealizedRows()
+            guard rows.lazyState.openedAhead != nil, rows.realizedSpan != nil, !rows.isConcealed, !isHeld(rows) else { continue }
+            if missesRowsAhead(rows, in: viewport) { awaitsRows = true } else { rows.lazyState.openedAhead = nil }
+        }
+    }
+
+    private func missesRowsAhead(_ rows: Element, in viewport: CGSize) -> Bool {
+        let ahead = margins.ahead(of: rows, atLeast: hostRules.rowPadding)
+        guard let window = RowWindow(rows, in: viewport) else { return false }
+        if missingPlannedRow(rows, in: window) != nil { return true }
+        guard let opened = rows.lazyState.openedAhead, opened < ahead else { return false }
+        let offsets = rows.rowOffsets, limit = window.top + window.length * (1 + ahead)
+        let next = rows.firstUnrealizedLazyRow(from: window.firstBuiltRow(from: window.top - window.length * ahead), offsets: offsets, limit: limit, forward: true)
+        return next < offsets.count && offsets[next] <= limit
+    }
+
+    private func missingPlannedRow(_ rows: Element, in window: RowWindow, from start: Int = 0, ahead: CGFloat = .infinity) -> Int? {
+        guard let plan = rows.lazyState.plannedRows, plan.count == rows.rowCount, plan.rows.overlaps(window.shownRows) else { return nil }
+        let offsets = rows.rowOffsets, reach = window.length * ahead
+        return plan.rows.first { $0 >= start && !rows.isLazyRowRealized($0) && offsets[$0] >= window.top - reach && offsets[$0] <= window.top + window.length + reach }
+    }
+
+    private func planRows(_ rows: Element, in window: RowWindow, ahead margin: CGFloat) {
+        let shown = window.shownRows
+        if let plan = rows.lazyState.plannedRows, plan.rows.overlaps(shown) { return }
+        let first = window.firstBuiltRow(from: window.top - window.length * margin)
+        rows.lazyState.plannedRows = (first..<max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + margin))), rows.rowCount)
+    }
+
+    private func buildPlannedRows(_ rows: Element, in window: RowWindow, ahead: CGFloat) -> Bool {
+        var changed = false, next = 0
+        while let index = missingPlannedRow(rows, in: window, from: next, ahead: ahead), let row = runtime.realize(rows, row: index) {
+            changed = true
+            if rows.insertedSpan?.contains(index) != true { laterRows.insert(ObjectIdentifier(row)) }
+            next = index + 1
+        }
+        return changed
     }
 
     private func realizeVisibleRows(in viewport: CGSize) -> Bool {
         var changed = false
         for rows in runtime.lazyForEaches where rows.rowCount > 0 && !rows.isConcealed && !isHeld(rows) {
-            let window = RowWindow(rows, in: viewport), ahead = margins.ahead(of: rows)
+            let window = RowWindow(rows, in: viewport), margin = margins.ahead(of: rows, atLeast: hostRules.rowPadding)
+            let ahead = window.flatMap { window in rows.lazyState.openedAhead.map { min(margin, $0 + LoomRowMargins.edge / max(1, window.length)) } } ?? margin
             let offsets = window == nil ? [CGFloat](repeating: 0, count: rows.rowCount) : rows.rowOffsets
             let limit = window.map { $0.top + $0.length * (1 + ahead) } ?? 0
             let needsEstimate = window != nil && rows.estimatedRowHeight == 0 && rows.realizedSpan == nil
-            var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * ahead) } ?? 0
+            if let window, !needsEstimate, let opened = rows.lazyState.openedAhead {
+                if opened == 0 {
+                    planRows(rows, in: window, ahead: margin)
+                } else {
+                    let built = buildPlannedRows(rows, in: window, ahead: opened < margin ? ahead : .infinity)
+                    if opened >= margin { rows.lazyState.plannedRows = nil }
+                    if built {
+                        changed = true
+                        continue
+                    }
+                }
+            }
+            var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * (needsEstimate ? margin : ahead)) } ?? 0
             while true {
                 index = rows.firstUnrealizedLazyRow(from: index, offsets: offsets, limit: limit, forward: true)
-                guard index < offsets.count, offsets[index] <= limit, runtime.realize(rows, row: index) != nil else { break }
+                guard index < offsets.count, offsets[index] <= limit, let row = runtime.realize(rows, row: index) else { break }
                 changed = true
+                if let opened = rows.lazyState.openedAhead, opened > 0, rows.insertedSpan?.contains(index) != true { laterRows.insert(ObjectIdentifier(row)) }
                 if needsEstimate { break }
                 index += 1
             }
@@ -190,10 +391,14 @@ public final class LoomLayoutSession {
         var changed = false
         for rows in runtime.lazyForEaches where !rows.isConcealed && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), let span = rows.realizedSpan else { continue }
-            let keep = max(1.5, margins.ahead(of: rows) + 1)
-            let first = window.firstBuiltRow(from: window.top - window.length * keep)
-            let end = max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + keep)))
-            guard span.lowerBound < first || span.upperBound >= end else { continue }
+            let (keep, slack) = keptViewports(of: rows)
+            func bounds(_ viewports: CGFloat) -> (first: Int, end: Int) {
+                let first = firstKeptRow(in: window, from: window.top - window.length * viewports)
+                return (first, max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + viewports))))
+            }
+            let loose = bounds(keep + slack)
+            guard span.lowerBound < loose.first || span.upperBound >= loose.end else { continue }
+            let (first, end) = bounds(keep)
             let header = headers.headerIndex(of: rows)
             for row in rows.children {
                 guard let index = row.locals.last?.asInt, index < first || index >= end, index != header else { continue }
@@ -213,6 +418,18 @@ public final class LoomLayoutSession {
         return changed
     }
 
+    private func firstKeptRow(in window: RowWindow, from position: CGFloat) -> Int {
+        guard hostRules.rowKeep != nil else { return window.firstBuiltRow(from: position) }
+        let row = max(0, window.rows.rowOffsets.lowerBound(of: position) - 1)
+        return window.rows.isLazyGrid ? window.rows.gridRowStart(row) : row
+    }
+
+    private func keptViewports(of rows: Element) -> (keep: CGFloat, slack: CGFloat) {
+        let ahead = margins.ahead(of: rows, atLeast: hostRules.rowPadding)
+        guard let asked = hostRules.rowKeep else { return (max(1.5, ahead + 1), 0) }
+        return (max(ahead, max(0.25, rows.isLazyGrid ? min(asked, 1.5) : asked)), 0.5)
+    }
+
     private struct PlacedRow {
         let rows: Element
         let scroll: Element
@@ -223,6 +440,20 @@ public final class LoomLayoutSession {
         let isSticky: Bool
 
         var top: CGFloat { position + translation }
+    }
+
+    private struct PlacedRowEntry {
+        let row: Element
+        let position: CGFloat
+        let height: CGFloat
+        let isSticky: Bool
+    }
+
+    private struct PlacedRowGroup {
+        let rows: Element
+        let scroll: Element
+        let translation: CGFloat
+        var entries: [PlacedRowEntry]
     }
 
     private struct VisibleRows {
@@ -253,47 +484,77 @@ public final class LoomLayoutSession {
     private static let anchorCandidateLimit = 160
 
     private func recordPlacedRows(in viewport: CGSize) {
-        placedRows.removeAll { !isHeld($0.rows) }
+        if !placedGroups.isEmpty {
+            placedGroups.removeAll { !isHeld($0.rows) }
+        }
         for rows in runtime.lazyForEaches where !rows.isConcealed && !rows.isHorizontalOrNested && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll else { continue }
             let offsets = rows.rowOffsets, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
             let columns = rows.isLazy ? rows.gridGeometry?.columns : nil
             var sections = GridSectionCursor(columns == nil ? [] : rows.sectionRows ?? [])
-            for row in rows.children {
-                guard let index = row.locals.last?.asInt, offsets.indices.contains(index), heights.indices.contains(index) else { continue }
-                if let columns, sections.column(index, columns: columns) != 0 { continue }
-                placedRows.append(PlacedRow(rows: rows, scroll: scroll, row: row, position: window.position(of: index),
-                                            translation: window.translation, height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
+            var entries: [PlacedRowEntry] = []
+            let children = rows.children
+            entries.reserveCapacity(children.count / (columns ?? 1))
+            func record(_ row: Element, _ index: Int) {
+                guard offsets.indices.contains(index), heights.indices.contains(index) else { return }
+                entries.append(PlacedRowEntry(row: row, position: window.origin + offsets[index],
+                                              height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
+            }
+            if let span = rows.realizedSpan, span.count <= 2 * children.count,
+               let table = rows.lazyRows, table.indices.contains(span.lowerBound), table.indices.contains(span.upperBound) {
+                sections.forEachFirstColumn(in: span, columns: columns ?? 1) { index in
+                    if let row = table[index] { record(row, index) }
+                }
+            } else {
+                Element.withEach(children) { row in
+                    guard let index = row.locals.last?.asInt else { return }
+                    if let columns, sections.column(index, columns: columns) != 0 { return }
+                    record(row, index)
+                }
+            }
+            if !entries.isEmpty {
+                placedGroups.append(PlacedRowGroup(rows: rows, scroll: scroll, translation: window.translation, entries: entries))
             }
         }
     }
 
-    private func visibleRowsByScroll() -> [VisibleRows] {
-        guard !placedRows.isEmpty else { return [] }
+    private func visibleRowsByScroll(except kept: Set<ObjectIdentifier>) -> [VisibleRows] {
+        guard !placedGroups.isEmpty else { return [] }
         var visible: [VisibleRows] = []
         var known: [ObjectIdentifier: Int]?
-        for placed in placedRows where !placed.scroll.sticksToBottom {
-            let offset = placed.scroll.scrollOffset.y, top = placed.position + placed.translation
-            guard offset > 0.5 || placed.scroll.anchorsBottom, placed.height > 0.5,
-                  top + placed.height > offset + 0.5, top < offset + placed.scroll.frame.height,
-                  !placed.isSticky || top >= offset + placed.scroll.contentInsetTop, !isHeld(placed.rows) else { continue }
-            if visible.count == 1 && visible[0].scroll === placed.scroll {
-                visible[0].append(placed, top: top)
-            } else if visible.isEmpty {
-                visible.append(VisibleRows(scroll: placed.scroll, offset: offset, rows: [placed]))
-            } else {
-                if known == nil {
-                    var table: [ObjectIdentifier: Int] = [:]
-                    table.reserveCapacity(visible.count + 1)
-                    for i in visible.indices { table[ObjectIdentifier(visible[i].scroll)] = i }
-                    known = table
-                }
-                let id = ObjectIdentifier(placed.scroll)
-                if let index = known?[id] {
-                    visible[index].append(placed, top: top)
+        for group in placedGroups where !group.scroll.sticksToBottom && !isHeld(group.rows) && !kept.contains(ObjectIdentifier(group.scroll)) {
+            let scroll = group.scroll
+            let offset = scroll.scrollOffset.y
+            guard offset > 0.5 || scroll.anchorsBottom else { continue }
+            let scrollHeight = scroll.frame.height
+            let insetTop = scroll.contentInsetTop
+            let translation = group.translation
+            let rows = group.rows
+            for entry in group.entries {
+                let top = entry.position + translation
+                guard entry.height > 0.5,
+                      top + entry.height > offset + 0.5, top < offset + scrollHeight,
+                      !entry.isSticky || top >= offset + insetTop else { continue }
+                let placed = PlacedRow(rows: rows, scroll: scroll, row: entry.row, position: entry.position,
+                                       translation: translation, height: entry.height, isSticky: entry.isSticky)
+                if visible.count == 1 && visible[0].scroll === scroll {
+                    visible[0].append(placed, top: top)
+                } else if visible.isEmpty {
+                    visible.append(VisibleRows(scroll: scroll, offset: offset, rows: [placed]))
                 } else {
-                    known?[id] = visible.count
-                    visible.append(VisibleRows(scroll: placed.scroll, offset: offset, rows: [placed]))
+                    if known == nil {
+                        var table: [ObjectIdentifier: Int] = [:]
+                        table.reserveCapacity(visible.count + 1)
+                        for i in visible.indices { table[ObjectIdentifier(visible[i].scroll)] = i }
+                        known = table
+                    }
+                    let id = ObjectIdentifier(scroll)
+                    if let index = known?[id] {
+                        visible[index].append(placed, top: top)
+                    } else {
+                        known?[id] = visible.count
+                        visible.append(VisibleRows(scroll: scroll, offset: offset, rows: [placed]))
+                    }
                 }
             }
         }
@@ -348,7 +609,7 @@ public final class LoomLayoutSession {
         }
     }
 
-    private func rowAnchors(in viewport: CGSize, holding held: [RowAnchor]) -> [RowAnchor] {
+    private func rowAnchors(in viewport: CGSize, holding held: [RowAnchor], except kept: Set<ObjectIdentifier>) -> [RowAnchor] {
         var anchors: [RowAnchor] = []
         for anchor in held where !anchor.rows.isConcealed {
             guard let element = anchor.element, let index = anchor.rows.index(ofRealizedRow: element),
@@ -357,7 +618,7 @@ public final class LoomLayoutSession {
                                      position: anchor.position, offset: anchor.offset, mirroredWidth: anchor.mirroredWidth))
         }
         for rows in runtime.lazyForEaches where !rows.isConcealed {
-            guard let window = RowWindow(rows, in: viewport), let scroll = window.scroll, !scroll.sticksToBottom,
+            guard let window = RowWindow(rows, in: viewport), let scroll = window.scroll, !scroll.sticksToBottom, !kept.contains(ObjectIdentifier(scroll)),
                   window.horizontal || scroll.anchorsBottom || window.scrollOffset > 0.5 else { continue }
             let row = window.firstBuiltRow(from: window.top)
             let distance = window.top - window.start(of: row)
@@ -451,6 +712,11 @@ struct RowWindow {
         if distorted { top = 0 } else if let mirroredExtent { top = mirroredExtent - offset + origin + translation - length } else { top = offset - origin - translation }
     }
 
+    var shownRows: Range<Int> {
+        let first = firstBuiltRow(from: top)
+        return first..<max(first, rows.rowOffsets.lowerBound(of: top + length))
+    }
+
     var mirroredWidth: CGFloat { mirroredExtent == nil ? 0 : scroll?.frame.width ?? 0 }
 
     var scrollOffset: CGFloat { (horizontal ? scroll?.scrollOffset.x : scroll?.scrollOffset.y) ?? 0 }
@@ -500,29 +766,30 @@ private extension Element {
         return found
     }
 
-    private var restsAtItsStart: Bool {
+    var restsAtItsStart: Bool {
         guard revealed.id == nil else { return false }
         if kind == .hscroll, rightToLeft { return scrollOffset.x >= contentSize.width - frame.width }
         return anchorsBottom ? sticksToBottom : scrollOffset == .zero
     }
 
     func orderRealizedRows() {
-        let count = storedChildren.count
-        guard count > 1 else { return }
-        var previous = storedChildren[0].locals.last?.asInt ?? 0
-        var sorted = true
-        var i = 1
-        while i < count {
-            let current = storedChildren[i].locals.last?.asInt ?? 0
+        let children = storedChildren
+        guard children.count > 1 else { return }
+        let table = lazyRows
+        var previous = children[0].locals.last?.asInt ?? 0
+        for i in 1..<children.count {
+            if let table, previous >= 0, previous < table.count - 1, children[i] === table[previous + 1] {
+                previous += 1
+                continue
+            }
+            let current = children[i].locals.last?.asInt ?? 0
             if previous > current {
-                sorted = false
-                break
+                revise()
+                storedChildren = children.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
+                forgetLayoutChildren()
+                return
             }
             previous = current
-            i += 1
         }
-        guard !sorted else { return }
-        revise()
-        storedChildren = storedChildren.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
     }
 }

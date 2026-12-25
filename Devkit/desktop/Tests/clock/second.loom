@@ -1,0 +1,8 @@
+import time
+
+state ticks = 0 from time.tick(100)
+
+VStack {
+    Text("\(ticks)")
+}
+.onChange(of: ticks) { emit("second", ticks) }

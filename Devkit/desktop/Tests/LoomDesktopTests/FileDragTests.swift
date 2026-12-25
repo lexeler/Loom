@@ -1,3 +1,4 @@
+import CLoomHost
 import LoomCore
 import XCTest
 @testable import LoomDesktop
@@ -8,6 +9,7 @@ final class FileDragTests: XCTestCase {
     private var added: [String] = []
     private var retitle: (String) -> Void = { _ in }
     private var shown: [CGRect] = []
+    private var widths: [Int] = []
     private let system = (add: FileDrag.add, show: FileDrag.show)
 
     override func setUpWithError() throws {
@@ -24,6 +26,7 @@ final class FileDragTests: XCTestCase {
         VStack(alignment: .leading) {
             Rect().fill("red").frame(width: 200, height: 40).onDrag { emit("dragFiles", files) }.onTap { count += 1 }.preventsCapture(secret).id("row")
             Button("Count") { count += 1 }.id("count")
+            Image("").background("red").frame(width: 120, height: 40).padding(leading: 40).rotation(180).onDrag { emit("dragFiles", files) }.onTap { count += 1 }.id("turned")
         }
         """.write(to: page, atomically: true, encoding: .utf8)
         retitle = Desktop.retitle
@@ -32,7 +35,10 @@ final class FileDragTests: XCTestCase {
             added.append($0)
             return true
         }
-        FileDrag.show = { [unowned self] in shown.append($1) }
+        FileDrag.show = { [unowned self] picture, frame in
+            shown.append(frame)
+            widths.append(Int(loom_image_width(picture.id)))
+        }
         Desktop.screen = try Desktop.start(with: Screen(Options([page.path])))
         frame(400, 300, 1, 1)
     }
@@ -73,6 +79,21 @@ final class FileDragTests: XCTestCase {
         let row = try XCTUnwrap(screen.element(withId: "row"))
         XCTAssertEqual(shown.first, screen.window(row).bounds(CGRect(origin: .zero, size: row.frame.size)))
         XCTAssertEqual(shown.first?.size, CGSize(width: 200, height: 40))
+    }
+
+    func testAPaddedViewIsDraggedByItsPicture() throws {
+        let screen = try XCTUnwrap(Desktop.screen), whole = try XCTUnwrap(screen.element(withId: "turned")).layoutFrameInRoot
+        screen.runtime.set("files", .list([.string(file)]))
+        let (x, y) = try point("turned")
+        mouse(0, x, y, 0, 0, 0)
+        mouse(1, x, y, 0, 1, 0)
+        mouse(0, x + 12, y, 1, 0, 0)
+        let frame = try XCTUnwrap(shown.first)
+        XCTAssertEqual(frame.minX, whole.minX + 40, accuracy: 0.001)
+        XCTAssertEqual(frame.minY, whole.minY, accuracy: 0.001)
+        XCTAssertEqual(frame.width, 80, accuracy: 0.001)
+        XCTAssertEqual(frame.height, 40, accuracy: 0.001)
+        XCTAssertEqual(widths.first, 80)
     }
 
     func testAHostAndAProtectedViewShowNoPicture() throws {

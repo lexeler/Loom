@@ -76,6 +76,10 @@ public final class LoomImagePipeline: LoomImageSource {
     public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
         requests.load(LoomImageKey(name: name, size: size, scale: scale, options: options), update: update)
     }
+
+    public func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool {
+        requests.hasReadyImage(LoomImageKey(name: name, size: size, scale: scale, options: options))
+    }
 }
 
 public enum TransformImageResizeMode: Hashable {

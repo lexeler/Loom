@@ -1,8 +1,10 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, surface, text};
+#[cfg(target_os = "linux")]
+use super::webkit;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, Window, WindowOptions,
     Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
@@ -43,6 +45,7 @@ struct Pending {
     attention: bool,
     hide: bool,
     full_screen: Option<Option<bool>>,
+    moves: Option<u32>,
 }
 
 #[derive(Default)]
@@ -66,6 +69,7 @@ thread_local! {
     static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: Cell<Option<extern "C" fn(bool, bool)>> = const { Cell::new(None) };
+    static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
     static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
@@ -129,6 +133,10 @@ impl Kept {
     }
 }
 
+pub fn asks() -> bool {
+    PENDING.with_borrow(|asked| *asked != Pending::default())
+}
+
 pub fn swap(kept: &mut Kept) {
     use std::mem::swap;
     PENDING.with_borrow_mut(|v| swap(v, &mut kept.pending));
@@ -170,8 +178,11 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         PACED.set(None);
         #[cfg(feature = "capture")]
         DUE.set(None);
+        #[cfg(feature = "capture")]
+        stages::note(window, cx);
         access::begin(window, time);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
+        media::read_asked();
         stage::sweep(cx, window);
     }
     let scene = stage::end();
@@ -220,6 +231,7 @@ fn idles() -> bool {
 }
 
 fn advance(window: &mut Window, cx: &mut App) {
+    let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
         surface::unchanged();
@@ -380,10 +392,14 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(wanted) = pending.full_screen.filter(|_| turns) {
         place::turn(window, wanted);
     }
+    if let Some(clicks) = pending.moves.filter(|_| turns) {
+        if clicks == 2 { window.titlebar_double_click() } else { window.start_window_move() }
+    }
     if pending.activate {
-        window.activate_window();
         #[cfg(target_os = "linux")]
-        super::activation::raise(window);
+        super::activation::activate(window);
+        #[cfg(not(target_os = "linux"))]
+        window.activate_window();
     }
     if pending.attention {
         window.request_attention();
@@ -482,6 +498,9 @@ fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
     match stroke.key.as_str() {
         _ if cfg!(target_os = "macos") => (&stroke.key, stroke.modifiers),
         "y" if stroke.modifiers == control && field::active() => ("z", Modifiers::control_shift()),
+        "copy" if stroke.modifiers == Modifiers::none() => ("c", control),
+        "cut" if stroke.modifiers == Modifiers::none() => ("x", control),
+        "paste" if stroke.modifiers == Modifiers::none() => ("v", control),
         "insert" if stroke.modifiers == control => ("c", control),
         "insert" if stroke.modifiers == shift => ("v", control),
         "delete" if stroke.modifiers == shift && field::active() => ("x", control),
@@ -498,7 +517,15 @@ impl Render for Screen {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
+                if drag_out::ends_with(&event.keystroke.key) {
+                    return cx.stop_propagation();
+                }
                 GLIDE.with_borrow_mut(Glide::stop);
+                #[cfg(target_os = "linux")]
+                if webkit::takes(&event.keystroke, true, event.is_held, cx) {
+                    cx.stop_propagation();
+                    return settle(window, cx);
+                }
                 let (key, modifiers) = canonical(&event.keystroke);
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
@@ -520,6 +547,8 @@ impl Render for Screen {
                 if held_keys::release(&event.keystroke.key) {
                     settle(window, cx);
                 }
+                #[cfg(target_os = "linux")]
+                webkit::takes(&event.keystroke, false, false, cx);
             }))
             .child(
                 access::Described(field::track(div().size_full()).child(
@@ -595,6 +624,23 @@ fn glide(position: gpui::Point<Pixels>, window: &mut Window) {
     });
 }
 
+fn await_rest(position: gpui::Point<Pixels>, window: &mut Window) {
+    let generation = GLIDE_GENERATION.get();
+    window.on_next_frame(move |window, cx| {
+        panes::enter(window);
+        let momentum = MOMENTUM.get();
+        if GLIDE_GENERATION.get() != generation || !matches!(momentum, Momentum::Moves(_)) {
+            return;
+        }
+        if momentum.continues(now()) {
+            return await_rest(position, window);
+        }
+        MOMENTUM.take();
+        step(position.x.into(), position.y.into(), 0., 0.);
+        settle(window, cx);
+    });
+}
+
 fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
     STEP.get().map_or_else(
         || {
@@ -609,7 +655,7 @@ fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
-        if phase.bubble() && !cx.has_active_drag() && !drag_out::replaying() {
+        if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
@@ -667,20 +713,38 @@ fn listen(window: &mut Window) {
                 ScrollDelta::Lines(d) => super::scroll::ScrollUnit::Lines { dx: d.x, dy: d.y },
                 ScrollDelta::Pages(d) => {
                     let page = window.viewport_size();
-                    super::scroll::ScrollUnit::Pixels { dx: d.x * f32::from(page.width), dy: d.y * f32::from(page.height) }
+                    let line = super::scroll::DEFAULT_LINE_HEIGHT_PX;
+                    super::scroll::ScrollUnit::Lines { dx: d.x * f32::from(page.width) / line, dy: d.y * f32::from(page.height) / line }
                 }
             };
             let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
             let momentum = MOMENTUM.take();
-            if cfg!(target_os = "macos") && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
-                let (x, y) = (e.position.x.into(), e.position.y.into());
-                MOMENTUM.set(momentum.next(normalized.is_zero(), now(), || step(x, y, normalized.dx, normalized.dy)));
+            let (x, y) = (e.position.x.into(), e.position.y.into());
+            if cfg!(any(target_os = "macos", target_os = "windows")) && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
+                let next = momentum.next(normalized.is_zero(), now(), || step(x, y, normalized.dx, normalized.dy));
+                MOMENTUM.set(next);
+                if cfg!(target_os = "windows") && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
+                    await_rest(e.position, window);
+                }
                 return settle(window, cx);
+            }
+            if cfg!(target_os = "windows") && matches!(momentum, Momentum::Moves(_)) {
+                step(x, y, 0., 0.);
+            }
+            let started = normalized.precise && e.touch_phase == gpui::TouchPhase::Started;
+            if started {
+                GLIDE.with_borrow_mut(Glide::stop);
+                GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
+                if let Some(start) = SCROLL_START.get() {
+                    start();
+                }
             }
             if !normalized.is_zero() {
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
                 SCROLL_MODIFIERS.set(mask(e.modifiers));
-                input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
+                input(|h| (h.scroll)(x, y, normalized.dx, normalized.dy, normalized.precise));
+            }
+            if started || !normalized.is_zero() {
                 settle(window, cx);
             }
             let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
@@ -709,16 +773,23 @@ fn listen(window: &mut Window) {
     });
 }
 
-#[cfg(target_os = "linux")]
-pub fn load_fonts(cx: &mut App) {
-    let fonts: [&'static [u8]; 5] = [
+pub(super) fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
+    #[cfg(target_os = "linux")]
+    let fonts: &[&'static [u8]] = &[
         include_bytes!("../../fonts/IBMPlexSans-Regular.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Italic.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Medium.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBold.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];
-    if let Err(e) = cx.text_system().add_fonts(fonts.into_iter().map(Into::into).collect()) {
+    #[cfg(not(target_os = "linux"))]
+    let fonts: &[&'static [u8]] = &[];
+    fonts.iter().copied().map(Into::into).collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn load_fonts(cx: &mut App) {
+    if let Err(e) = cx.text_system().add_fonts(bundled_fonts()) {
         eprintln!("Loom fonts: {e}");
     }
 }
@@ -782,6 +853,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let bounds = cx.observe_window_bounds(window, |_, window, _| {
         panes::enter(window);
         place::report(window);
+        #[cfg(target_os = "windows")]
+        super::web::moved();
     });
     report_presence(window);
     Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
@@ -843,9 +916,14 @@ pub(super) fn ask_full_screen(wanted: Option<bool>) {
     loom_host_signal();
 }
 
+pub(super) fn ask_move(clicks: u32) {
+    PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
+}
+
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), cx);
+        let near = if cfg!(target_os = "windows") { panes::front_display(cx) } else { None };
+        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {
             let made = made.await;
@@ -859,12 +937,14 @@ pub(super) fn open_asked(cx: &mut App) {
     }
 }
 
-fn options(id: u32, title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
-    let (bounds, least) = place::opening(id, extent, cx);
+fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
+    let titlebar = Some(place::title_bar(id, title));
+    let (bounds, least, display_id) = place::opening(id, extent, near, cx);
     WindowOptions {
         window_bounds: Some(bounds),
+        display_id,
         window_min_size: least,
-        titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        titlebar,
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
         ..Default::default()
@@ -911,11 +991,14 @@ pub fn loom_host_run(
             super::idle::watch(cx);
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             super::gamepad::watch(cx);
-            let first = options(0, title, extent, cx);
+            let first = options(0, title, extent, None, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
                 let window = window.await?;
+                window.update(cx, |_, window, _| glass::prepare(window))?;
+                #[cfg(target_os = "linux")]
+                window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
                 #[cfg(target_os = "linux")]
                 cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
                 #[cfg(feature = "capture")]
@@ -926,12 +1009,19 @@ pub fn loom_host_run(
                     if signalled {
                         attend();
                     }
+                    let switched = signalled && super::screen_reader::changed();
                     cx.update(|cx| {
                         panes::close_asked(cx);
                         open_asked(cx);
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
                                 panes::enter(window);
+                                if switched {
+                                    if !super::screen_reader::is_running() {
+                                        access::withdraw(window, cx);
+                                    }
+                                    window.refresh();
+                                }
                                 if signalled {
                                     settle(window, cx);
                                 } else if surface::request_redraw() {
@@ -977,6 +1067,7 @@ pub fn loom_host_capture(
 ) -> bool {
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     CUT.set(None);
+    drag_out::released();
     let result = (|| -> gpui::Result<()> {
         let loaded = CAPTURE_FONTS.with(|fonts| fonts.get().is_some());
         let fonts = CAPTURE_FONTS.with(|fonts| fonts.get_or_init(gpui_platform::current_text_system).clone());
@@ -1283,6 +1374,11 @@ pub fn loom_host_scroll_modifiers() -> u32 {
 }
 
 #[ffi_export]
+pub fn loom_host_on_scroll_start(start: extern "C" fn()) {
+    SCROLL_START.set(Some(start));
+}
+
+#[ffi_export]
 pub fn loom_host_on_scroll_cancel(cancel: extern "C" fn()) {
     SCROLL_CANCEL.set(Some(cancel));
 }
@@ -1326,7 +1422,9 @@ pub fn loom_host_quit() {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod x11_tests;
+mod sway_tests;
+#[cfg(all(test, target_os = "linux"))]
+pub mod x11_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
@@ -1817,6 +1915,21 @@ mod tests {
         field::reset();
     }
 
+    #[test]
+    fn dedicated_clipboard_keys_use_the_existing_editing_commands() {
+        let keys = ["copy", "cut", "paste"];
+        let usual = if cfg!(target_os = "macos") {
+            vec![vec![], vec![], vec![]]
+        } else {
+            received(&["ctrl-c", "ctrl-x", "ctrl-v"])
+        };
+        assert_eq!(received(&keys), usual);
+        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        assert_eq!(received(&keys), usual);
+        assert!(received(&["alt-copy", "ctrl-cut", "shift-paste"]).iter().all(Vec::is_empty));
+        field::reset();
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_menu_key_and_shift_f10_reach_the_screen() {
@@ -1982,18 +2095,22 @@ mod tests {
         GLIDE.with_borrow_mut(Glide::stop);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn momentum_glides_until_the_screen_stops_it_or_fingers_return() {
         use gpui::TouchPhase::{Ended, Moved, Started};
         #[derive(Debug, PartialEq)]
         enum Got {
+            Start,
             Scroll(f32),
             Glide(f32),
         }
         thread_local! {
             static GOT: RefCell<Vec<Got>> = RefCell::default();
             static TAKES: Cell<bool> = const { Cell::new(false) };
+        }
+        extern "C" fn started() {
+            GOT.with_borrow_mut(|got| got.push(Got::Start));
         }
         extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool) {
             GOT.with_borrow_mut(|got| got.push(Got::Scroll(dy)));
@@ -2007,6 +2124,7 @@ mod tests {
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scrolled, key);
+        loom_host_on_scroll_start(started);
         loom_host_on_lift(lifted);
         loom_host_on_glide(glided);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -2030,28 +2148,107 @@ mod tests {
         };
         let flick = [(0., -9., Started), (0.01, -8., Moved), (0.02, 0., Ended)];
         let with = |events: &[(f64, f32, gpui::TouchPhase)]| [&flick[..], events].concat();
-        let fingers = || vec![Got::Scroll(-9.), Got::Scroll(-8.)];
+        let fingers = || vec![Got::Start, Got::Scroll(-9.), Got::Scroll(-8.)];
         let after = |events: Vec<Got>| fingers().into_iter().chain(events).collect::<Vec<_>>();
         assert_eq!(got(false, &with(&[(0.03, 0., Moved), (0.04, -7., Moved), (0.05, -6., Moved), (0.06, 0., Moved), (0.07, -5., Moved)])),
             after(vec![Got::Glide(-7.), Got::Glide(-6.), Got::Glide(0.)]));
         assert_eq!(got(false, &with(&[(0.03, -1., Moved), (0.04, -7., Moved)])), after(vec![Got::Glide(-1.)]));
         assert_eq!(got(true, &with(&[(0.03, -7., Moved), (0.2, -6., Moved), (0.4, -5., Moved)])), fingers());
-        assert_eq!(got(true, &with(&[(0.03, -7., Moved), (0.04, -4., Started), (0.05, -3., Moved)])), after(vec![Got::Scroll(-4.), Got::Scroll(-3.)]));
+        assert_eq!(got(true, &with(&[(0.03, -7., Moved), (0.04, 0., Started), (0.05, -3., Moved)])), after(vec![Got::Start, Got::Scroll(-3.)]));
         assert_eq!(got(false, &with(&[(0.5, -7., Moved)])), after(vec![Got::Scroll(-7.)]));
         TEST_TIME.set(None);
+        SCROLL_START.set(None);
         LIFT.set(None);
         STEP.set(None);
         forget();
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
-    fn a_cancelled_scroll_reports_neither_a_delta_nor_a_lift() {
-        use gpui::TouchPhase::{Cancelled, Ended, Moved};
+    fn momentum_that_falls_silent_or_is_touched_comes_to_rest() {
+        use gpui::TouchPhase::{Ended, Moved, Started};
+        thread_local! {
+            static GOT: RefCell<Vec<(bool, f32)>> = RefCell::default();
+        }
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+            GOT.with_borrow_mut(|got| got.push((false, dy)));
+        }
+        extern "C" fn glided(_: f32, _: f32, _: f32, dy: f32) -> bool {
+            GOT.with_borrow_mut(|got| got.push((true, dy)));
+            true
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scrolled, key);
+        loom_host_on_glide(glided);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        let mut got = |events: &[(f64, f32, gpui::TouchPhase)], frames: &[f64]| {
+            MOMENTUM.take();
+            cx.update_window(handle.into(), |_, window, cx| {
+                for (time, dy, touch_phase) in events {
+                    TEST_TIME.set(Some(*time));
+                    let event = ScrollEvent {
+                        position: gpui::point(px(50.), px(50.)),
+                        delta: ScrollDelta::Pixels(gpui::point(px(0.), px(*dy))),
+                        touch_phase: *touch_phase,
+                        ..Default::default()
+                    };
+                    window.dispatch_event(gpui::PlatformInput::Scroll(event), cx);
+                }
+                for time in frames {
+                    TEST_TIME.set(Some(*time));
+                    window.run_next_frame_callbacks(cx);
+                }
+            })
+            .unwrap();
+            GOT.take()
+        };
+        let flick = [(0., -9., Started), (0.01, 0., Ended), (0.02, -7., Moved), (0.03, -6., Moved)];
+        let glide = [(false, -9.), (true, -7.), (true, -6.)];
+        assert_eq!(got(&flick, &[0.04, 0.2]), glide);
+        assert_eq!(got(&flick, &[0.04, 0.2, 0.3, 0.31, 0.6]), [&glide[..], &[(true, 0.)]].concat());
+        assert_eq!(got(&[&flick[..], &[(0.04, -4., Started)]].concat(), &[0.05, 0.3, 0.6]), [&glide[..], &[(true, 0.), (false, -4.)]].concat());
+        TEST_TIME.set(None);
+        STEP.set(None);
+        forget();
+    }
+
+    #[test]
+    fn a_wheel_that_turns_pages_is_no_trackpad() {
+        thread_local! {
+            static GOT: RefCell<Vec<(f32, bool)>> = RefCell::default();
+        }
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, precise: bool) {
+            GOT.with_borrow_mut(|got| got.push((dy, precise)));
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scrolled, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            let event = ScrollEvent { position: gpui::point(px(50.), px(50.)), delta: ScrollDelta::Pages(gpui::point(0., -1.)), ..Default::default() };
+            window.dispatch_event(gpui::PlatformInput::Scroll(event), cx);
+            assert_eq!(GOT.take(), [(-f32::from(window.viewport_size().height), false)]);
+        })
+        .unwrap();
+        forget();
+    }
+
+    #[test]
+    fn scroll_starts_without_a_delta_and_cancellation_reports_neither_delta_nor_lift() {
+        use gpui::TouchPhase::{Cancelled, Ended, Moved, Started};
         thread_local! {
             static EVENTS: RefCell<Vec<gpui::TouchPhase>> = RefCell::default();
         }
         extern "C" fn moved(_: f32, _: f32, _: f32, _: f32, _: bool) {
             EVENTS.with_borrow_mut(|events| events.push(Moved));
+        }
+        extern "C" fn started() {
+            EVENTS.with_borrow_mut(|events| events.push(Started));
         }
         extern "C" fn cancelled() {
             EVENTS.with_borrow_mut(|events| events.push(Cancelled));
@@ -2062,13 +2259,14 @@ mod tests {
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, moved, key);
+        loom_host_on_scroll_start(started);
         loom_host_on_lift(lifted);
         loom_host_on_scroll_cancel(cancelled);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
-        for (dx, touch_phase) in [(60., Moved), (0., Cancelled), (30., Moved), (5., Cancelled), (-60., Moved), (0., Ended)] {
+        for (dx, touch_phase) in [(0., Started), (60., Moved), (0., Cancelled), (30., Started), (5., Cancelled), (-60., Moved), (0., Ended)] {
             let event = ScrollEvent {
                 position: gpui::point(px(50.), px(50.)),
                 delta: ScrollDelta::Pixels(gpui::point(px(dx), px(0.))),
@@ -2078,8 +2276,9 @@ mod tests {
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(event), cx)).unwrap();
         }
         LIFT.set(None);
+        SCROLL_START.set(None);
         SCROLL_CANCEL.set(None);
-        assert_eq!(EVENTS.take(), [Moved, Cancelled, Moved, Cancelled, Moved, Ended]);
+        assert_eq!(EVENTS.take(), [Started, Moved, Cancelled, Started, Moved, Cancelled, Moved, Ended]);
     }
 
     #[test]
@@ -2218,6 +2417,40 @@ mod tests {
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
         visual.update(settle);
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_reopens_on_the_screen_where_it_was_left() {
+        thread_local! { static SEEN: RefCell<Vec<(gpui::DisplayId, Bounds<Pixels>, Option<gpui::DisplayId>, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
+        gpui_platform::application().run(|cx| {
+            let screens = cx.displays();
+            let overlap = screens.iter().enumerate().any(|(at, screen)| screens[..at].iter().any(|other| other.bounds().intersects(&screen.bounds())));
+            cx.spawn(async move |cx| {
+                for screen in screens.into_iter().filter(|_| !overlap) {
+                    let left = Bounds::centered_at(screen.visible_bounds().center(), size(px(500.), px(400.)));
+                    let place = place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. };
+                    let window = cx.update(|cx| {
+                        place::loom_host_place_window(90, place);
+                        let options = options(90, String::new(), size(px(300.), px(200.)), None, cx);
+                        cx.open_window(WindowOptions { show: false, focus: false, ..options }, |_, cx| cx.new(|_| gpui::Empty))
+                    });
+                    if let Ok(window) = window.await {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let shown = window.display(cx).map(|shown| shown.id());
+                            SEEN.with_borrow_mut(|seen| seen.push((screen.id(), left, shown, window.bounds())));
+                        });
+                    }
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        for (screen, left, shown, bounds) in SEEN.take() {
+            let shift = [bounds.origin.x - left.origin.x, bounds.origin.y - left.origin.y, bounds.size.width - left.size.width, bounds.size.height - left.size.height];
+            assert_eq!(shown, Some(screen), "{bounds:?} instead of {left:?}");
+            assert!(shift.into_iter().all(|shift| shift.abs() <= px(1.)), "{bounds:?} instead of {left:?}");
+        }
     }
 
     #[test]

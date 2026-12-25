@@ -172,7 +172,7 @@ final class ShaderEffectTests: XCTestCase {
         XCTAssertNotNil(stage.nextFrame(at: 3))
         XCTAssertNotNil(stage.nextFrame(at: 3.5))
         XCTAssertNil(stage.nextFrame(at: 3.9))
-        XCTAssertEqual(try shot(square + effect), try shot(square))
+        XCTAssertEqual(try shot(square + effect.replacingOccurrences(of: "true", with: "false")), try shot(square))
     }
 
     func testAClockLivesAsLongAsItsEffect() throws {

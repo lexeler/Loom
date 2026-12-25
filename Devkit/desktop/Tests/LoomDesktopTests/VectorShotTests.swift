@@ -81,6 +81,29 @@ final class VectorShotTests: XCTestCase {
         }
     }
 
+    func testStrokeKeyframesRunAlongTheStrokesOfADrawing() throws {
+        for group in ["", "opacity='0.5'"] {
+            func line(_ attributes: String, _ modifiers: String, _ tracks: String? = nil, width: Int = 6) throws -> Data {
+                let path = "<path d='M10 25 H40' stroke='#ff0000' stroke-width='\(width)' fill='none' \(attributes)/>"
+                let frames = tracks.map { ".keyframes(\($0), duration: 1, curve: \"linear\").scrub(by: 0.5)" } ?? ""
+                return try render("Svg(\"\"\"<svg viewBox=\"0 0 50 50\"><g \(group)>\(path)\(path)</g></svg>\"\"\")\(modifiers)\(frames).frame(width: 100, height: 100)")
+            }
+            let trimmed = try line("", ".stroke(start: 0.25, end: 0.75)"), moved = try line("", ".dash([\"pattern\": [12, 8], \"phase\": 6])")
+            XCTAssertEqual(try line("", "", "strokeStart: [0, 0.5], strokeEnd: [0.5, 1]"), trimmed, group)
+            XCTAssertEqual(try line("", ".stroke(start: 0.25, end: 1)", "strokeEnd: [0.5, 1]"), trimmed, group)
+            XCTAssertEqual(try line("", ".dash([12, 8])", "lineDashPhase: [0, 12]"), moved, group)
+            XCTAssertEqual(try line("stroke-dasharray='6 4' stroke-dashoffset='1'", "", "lineDashPhase: [0, 12]"), moved, group)
+            XCTAssertEqual(try line("", "", "lineWidth: [2, 6]"), try line("", "", width: 2), group)
+            XCTAssertEqual(try line("", ".border(\"#0000ff\", 8)", "lineWidth: [2, 6]"), try line("", ".border(\"#0000ff\", 8)", width: 2), group)
+            XCTAssertEqual(try line("", "", "lineWidth: [0, 0]"), try line("", ".stroke(end: 0)"), group)
+        }
+        func rails(_ width: Int, _ modifiers: String = "") throws -> Data {
+            let lines = [20, 30].map { "<path d='M10 \($0) H40' stroke='#ff0000' stroke-width='\(width)' fill='none'/>" }.joined()
+            return try render("Svg(\"\"\"<svg viewBox=\"0 0 50 50\"><g opacity='0.5'>\(lines)</g></svg>\"\"\")\(modifiers).frame(width: 100, height: 100)")
+        }
+        XCTAssertEqual(try rails(2, ".keyframes(lineWidth: [28, 28], duration: 1).scrub(by: 0)"), try rails(14))
+    }
+
     func testDrawingsWithOtherDashesDoNotShareAPicture() throws {
         let path = "<path d='M10 25 H40' stroke='#ff0000' stroke-width='6'/>"
         let svg = "Svg(\"\"\"<svg viewBox=\"0 0 50 50\"><g opacity=\"0.5\">\(path)\(path)</g></svg>\"\"\")"

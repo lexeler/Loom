@@ -59,9 +59,9 @@ extension FieldLayout {
 
     private func runs(turned: Bool) -> LoomFieldTextRuns {
         if let known = block.speech, known.turned == turned, known.text.utf8.elementsEqual(edit.text.utf8) { return known.runs }
-        let starts = edit.text.isEmpty ? [0] : (0..<block.lines).map(block.start)
+        let starts = showsHint ? [0] : (0..<block.lines).map { max(0, block.start($0) - prefix) }
         let runs = LoomFieldTextRuns(edit.text, lineStarts: starts) { line, bytes in
-            turned && block.mirrored.indices.contains(line) && block.mirrored[line] && block.glyph(line, bytes.lowerBound).backwards
+            turned && block.mirrored.indices.contains(line) && block.mirrored[line] && block.glyph(line, prefix + bytes.lowerBound).backwards
         }
         block.speech = (edit.text, turned, runs)
         return runs
@@ -71,7 +71,7 @@ extension FieldLayout {
         guard block.baselines.indices.contains(run.line) else { return nil }
         let y = top + block.baselines[run.line] - block.ascent, height = block.ascent + block.descent, lead = lead(run.line)
         guard y < Double(area.maxY), y + height > Double(area.minY) else { return nil }
-        let end = min(run.bytes.upperBound, block.end(run.line)), start = min(run.bytes.lowerBound, end)
+        let end = min(prefix + run.bytes.upperBound, block.end(run.line)), start = min(prefix + run.bytes.lowerBound, end)
         let edge = edit.text.isEmpty ? Double(caret(0).minX) - lead : block.x(run.line, start)
         func span(_ bytes: Range<Int>) -> ClosedRange<Double> {
             let parts = bytes.isEmpty ? [] : block.extents(run.line, bytes)
@@ -79,7 +79,7 @@ extension FieldLayout {
         }
         let whole = span(start..<end)
         guard lead + whole.lowerBound <= Double(area.maxX), lead + whole.upperBound >= Double(area.minX) else { return nil }
-        var byte = run.bytes.lowerBound
+        var byte = start
         let characters = run.characters.map { size -> (x: Double, width: Double) in
             defer { byte += Int(size) }
             guard byte < end else { return ((whole.upperBound - whole.lowerBound) * placed.a, 0) }

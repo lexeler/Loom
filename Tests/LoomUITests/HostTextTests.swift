@@ -662,6 +662,30 @@ final class HostTextTests: XCTestCase {
         XCTAssertEqual(view.element(id: "t")?.frame.height, dark.size.height)
     }
 
+    func testATextDrawnBetweenItsRegistrationAndTheThemeSwitchShowsTheRegisteredLayout() throws {
+        for rebuilds in [false, true] {
+            let id = "chat/drawn-before-switch-\(rebuilds)"
+            LoomHostText.shared.register(id, try layout("Light host"))
+            let view = try view(id, text: "Span fallback")
+            let dark = try layout("Dark host wraps onto several lines", width: 70, theme: .dark)
+            LoomHostText.shared.register(id, dark)
+            push(view, id: id, text: "Span fallback", width: 299)
+            XCTAssertEqual(try drawnBox(view).string as String, "Span fallback")
+
+            var next = LoomTheme.dark
+            if rebuilds {
+                next.compactSegmentStyle = LoomCompactSegmentStyle(height: 30, fontSize: 13, minimumSlotWidth: 50, titleInset: 8, selectionInset: 2, springDuration: 0.25,
+                                                                   track: .token("bg"), selection: .token("fill"), inactiveText: .token("text"))
+            }
+            LoomHostText.shared.register(id, dark.withPaletteIdentity(next.identity))
+            push(view, id: id, text: "Span fallback", width: 298)
+            view.theme = next
+
+            XCTAssertTrue(try drawnBox(view).lines.first === dark.lines.first, "rebuilds: \(rebuilds)")
+            XCTAssertEqual(view.element(id: "t")?.frame.height, dark.size.height, "rebuilds: \(rebuilds)")
+        }
+    }
+
     func testHostBoxIdentitySurvivesDifferentWidthsAndBypassesTheSharedPool() throws {
         let id = "chat/shared-pool"
         let host = try layout("Host text")

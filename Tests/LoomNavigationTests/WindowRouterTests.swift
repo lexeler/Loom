@@ -53,6 +53,27 @@ final class WindowRouterTests: XCTestCase {
         XCTAssertEqual(press(13, [.command, .shift]), .invoked)
     }
 
+    func testAnObjectThatGoesAwayWithItsHandlerMayCallTheRouter() {
+        final class Leaving {
+            let router: LoomWindowRouter, other: AnyObject
+            init(_ router: LoomWindowRouter, _ other: AnyObject) { (self.router, self.other) = (router, other) }
+            deinit { router.removeAll(of: other) }
+            func keep() {}
+        }
+        func leaving() -> (LoomInputEvent?) -> KeyHandlerResult {
+            let object = Leaving(router, other)
+            return { _ in object.keep(); return .rejected }
+        }
+        router.setKey(53, with: owner, priority: .low, leaving())
+        router.setShortcut("close", with: owner, priority: .low, leaving())
+        router.setPointer(.moved, with: owner, priority: .low, leaving())
+        let responder = leaving(), copy = leaving()
+        router.setResponder(with: owner, priority: .low) { _ = responder(nil); return nil }
+        router.setCopy(with: owner) { _ = copy(nil) }
+        router.removeAll(of: owner)
+        XCTAssertNil(press(53))
+    }
+
     func testReturnAlsoMeansTheKeypad() {
         set("return", 36, .low, nil, .invoked)
         XCTAssertEqual(press(76), .invoked)
@@ -91,12 +112,28 @@ final class WindowRouterTests: XCTestCase {
         XCTAssertTrue(log.isEmpty)
     }
 
+    func testAShortcutWhoseOwnerGoesAwayDuringACommandLookupIsNotCalled() {
+        var gone: NSObject? = NSObject()
+        router.setShortcut("close", with: gone!, priority: .low) { [unowned self] _ in log.append("shortcut"); return .invoked }
+        router.commands = { _ in gone = nil; return ["close"] }
+        XCTAssertNil(press(1))
+        XCTAssertTrue(log.isEmpty)
+    }
+
     func testAnOwnerThatIsGoneTakesNothing() {
         var gone: NSObject? = NSObject()
         set("gone", 53, .supreme, nil, owner: gone, .invoked)
         gone = nil
         XCTAssertNil(press(53))
         XCTAssertTrue(log.isEmpty)
+    }
+
+    func testAKeyWhoseOwnerGoesAwayDuringAnEarlierHandlerIsNotCalled() {
+        var gone: NSObject? = NSObject()
+        router.setKey(53, with: owner, priority: .high) { [unowned self] _ in log.append("high"); gone = nil; return .rejected }
+        router.setKey(53, with: gone!, priority: .low) { [unowned self] _ in log.append("low"); return .invoked }
+        XCTAssertNil(press(53))
+        XCTAssertEqual(log, ["high"])
     }
 
     func testRespondersSkipTheirIgnoredKeysAndShortcuts() {
@@ -112,6 +149,13 @@ final class WindowRouterTests: XCTestCase {
         XCTAssertEqual(targets(nil).count, 1)
     }
 
+    func testAResponderWhoseOwnerIsGoneIsNotReturned() {
+        var gone: NSObject? = NSObject()
+        router.setResponder(with: gone!, priority: .low) { Target() }
+        gone = nil
+        XCTAssertTrue(router.responderTargets(for: nil).isEmpty)
+    }
+
     func testAPointerHandlerStopsPassesOnOrEndsTheEvent() {
         func pointer(_ kind: LoomEventKind = .moved) -> Bool { router.pointer(Event(kind), blocksSwipe: { false }) }
         router.setPointer(.moved, with: owner, priority: .low) { [unowned self] _ in log.append("low"); return .invoked }
@@ -122,6 +166,13 @@ final class WindowRouterTests: XCTestCase {
         XCTAssertFalse(pointer(.primaryDown))
         router.removePointer(.moved, of: other)
         XCTAssertTrue(pointer())
+    }
+
+    func testRegisteringAGestureHandlerAgainForTheSameOwnerReplacesTheFirst() {
+        router.setPointer(.moved, with: owner, priority: .gesture) { [unowned self] _ in log.append("first"); return .invoked }
+        router.setPointer(.moved, with: owner, priority: .gesture) { [unowned self] _ in log.append("second"); return .rejected }
+        XCTAssertFalse(router.pointer(Event(.moved), blocksSwipe: { false }))
+        XCTAssertEqual(log, ["second"])
     }
 
     func testASwipeFollowsTheWheelUntilItEndsAndANewOneAbortsIt() {

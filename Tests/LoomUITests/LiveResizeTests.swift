@@ -236,6 +236,81 @@ final class LiveResizeTests: XCTestCase {
         }
     }
 
+    private func liveSystem() -> TextSystem {
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = nil
+        system.setLiveResizing(true)
+        return system
+    }
+
+    private func paragraph(_ start: String) -> TextKey {
+        TextKey(text: start + " starts a paragraph with enough plain words to wrap over several lines at every width of this test", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+    }
+
+    func testLiveResizeKeepsEveryWidthOfAFrame() throws {
+        let system = liveSystem()
+        let key = paragraph("One")
+        let widths: [CGFloat] = [260, 210, 150, 90]
+        for width in widths { _ = system.box(for: key, width: width) }
+        XCTAssertEqual(system.cachedWidths(key), widths)
+        let layouts = system.layouts
+        for width in widths {
+            let box = try XCTUnwrap(system.box(for: key, width: width))
+            let expected = try XCTUnwrap(TextSystem(theme: .light).layout(key, width: width, generation: nil))
+            XCTAssertEqual(box.size, expected.size)
+            XCTAssertEqual(box.origins, expected.origins)
+            XCTAssertEqual(box.drawnGlyphs, expected.drawnGlyphs)
+            XCTAssertEqual(box.drawnPositions, expected.drawnPositions)
+        }
+        XCTAssertEqual(system.layouts, layouts)
+    }
+
+    func testLiveResizeDropsTheWidthUsedLongestAgo() {
+        let system = liveSystem()
+        let key = paragraph("One")
+        for width: CGFloat in [260, 210, 150, 90, 260, 240] { _ = system.box(for: key, width: width) }
+        XCTAssertEqual(system.cachedWidths(key), [150, 90, 260, 240])
+        for width in stride(from: CGFloat(239), to: 100, by: -1) { _ = system.box(for: key, width: width) }
+        XCTAssertEqual(system.cachedWidths(key).count, 4)
+    }
+
+    func testWidthsOfALiveResizeStayInsideTheCacheLimit() {
+        let system = liveSystem()
+        system.cacheLimit = 6
+        let keys = ["One", "Two", "Three"].map(paragraph)
+        for key in keys {
+            for width: CGFloat in [260, 210, 150, 90] { _ = system.box(for: key, width: width) }
+        }
+        XCTAssertEqual(keys.map { system.cachedWidths($0).count }, [0, 0, 4])
+    }
+
+    func testTextKeepsTwoWidthsAfterALiveResize() {
+        let system = liveSystem()
+        let key = paragraph("One")
+        for width: CGFloat in [260, 210, 150, 90] { _ = system.box(for: key, width: width) }
+        system.setLiveResizing(false)
+        _ = system.box(for: key, width: 240)
+        XCTAssertEqual(system.cachedWidths(key), [90, 240])
+    }
+
+    func testEndOfALiveResizeForgetsItsWidths() throws {
+        let key = paragraph("One")
+        let view = LoomView(document: try LoomCompiler.compile("Text(\"\(key.text)\").id(\"text\").font(size: 14).fillWidth()"), frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        view.textSystem.sharedBoxes = nil
+        view.updateNow()
+        let text = try XCTUnwrap(view.element(id: "text"))
+        let drawn = TextSystem.key(text: text.style.text, like: text)
+        view.viewWillStartLiveResize()
+        for width in stride(from: CGFloat(300), to: 200, by: -10) {
+            view.setFrameSize(NSSize(width: width, height: 200))
+            view.updateNow()
+        }
+        XCTAssertGreaterThan(view.textSystem.cachedWidths(drawn).filter { $0 < .greatestFiniteMagnitude }.count, 2)
+        view.viewDidEndLiveResize()
+        view.waitForTextWarming()
+        XCTAssertLessThanOrEqual(view.textSystem.cachedWidths(drawn).filter { $0 < .greatestFiniteMagnitude }.count, 2)
+    }
+
     private func shapingKeys() -> [TextKey] {
         let texts = [
             "", "Short", "  Spaces around  ", "Enough plain words to wrap over several lines of the bubble  ",

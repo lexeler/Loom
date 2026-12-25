@@ -47,12 +47,12 @@ final class PressScaleTests: XCTestCase {
 
     func testTheSpringMatchesTheAppKitPress() {
         let damped = 38.28317, ratio = 0.655913, decay = damped * ratio, wave = damped * (1 - ratio * ratio).squareRoot()
-        XCTAssertEqual(PressScales.duration, 0.3)
+        XCTAssertEqual(LoomPressFeedback.springDuration, 0.3)
         for time in [0, 0.02, 0.05, 0.1, 0.2] {
             let expected = exp(-decay * time) * (cos(wave * time) + decay / wave * sin(wave * time))
-            XCTAssertEqual(PressScales.spring.remaining(at: time), expected, accuracy: 0.001)
+            XCTAssertEqual(LoomPressFeedback.springCurve.remaining(at: time), expected, accuracy: 0.001)
         }
-        XCTAssertEqual(PressScales.spring.remaining(at: 0.3), 0, accuracy: 0.001)
+        XCTAssertEqual(LoomPressFeedback.springCurve.remaining(at: 0.3), 0, accuracy: 0.001)
     }
 
     func testAPressScalesAroundTheCenterAndReturns() throws {
@@ -62,14 +62,14 @@ final class PressScaleTests: XCTestCase {
         down(screen)
         XCTAssertEqual(try scale(screen, 0), 1)
         let halfway = try scale(screen, 0.05)
-        XCTAssertEqual(halfway, 0.5 + 0.5 * PressScales.spring.remaining(at: 0.05), accuracy: 1e-9)
+        XCTAssertEqual(halfway, 0.5 + 0.5 * LoomPressFeedback.springCurve.remaining(at: 0.05), accuracy: 1e-9)
         XCTAssertEqual(try scale(screen, 0.3), 0.5)
         XCTAssertEqual(drawn["face"], CGRect(x: 85, y: 40, width: 50, height: 20))
         XCTAssertEqual(try scale(screen, 5), 0.5)
         up(screen)
         XCTAssertEqual(events, ["tap"])
         XCTAssertEqual(try scale(screen, 5), 0.5)
-        XCTAssertEqual(try scale(screen, 5.05), 1 - 0.5 * PressScales.spring.remaining(at: 0.05), accuracy: 1e-9)
+        XCTAssertEqual(try scale(screen, 5.05), 1 - 0.5 * LoomPressFeedback.springCurve.remaining(at: 0.05), accuracy: 1e-9)
         paint(screen, 5.31)
         XCTAssertEqual(drawn["face"], rest)
     }
@@ -86,6 +86,18 @@ final class PressScaleTests: XCTestCase {
         down(screen)
         up(screen)
         XCTAssertEqual(try scale(screen, 0), 0.5)
+        XCTAssertEqual(try scale(screen, 0.4), 1)
+    }
+
+    func testAReleaseInTheMiddleOfAPressStartsAtThePressedScale() throws {
+        let screen = try open(button(".onTap { }"))
+        down(screen)
+        let halfway = try scale(screen, 0.05)
+        XCTAssertGreaterThan(halfway, 0.55)
+        XCTAssertLessThan(halfway, 0.95)
+        up(screen)
+        XCTAssertEqual(try scale(screen, 0.05), 0.5)
+        XCTAssertEqual(try scale(screen, 0.1), 1 - 0.5 * LoomPressFeedback.springCurve.remaining(at: 0.05), accuracy: 1e-9)
         XCTAssertEqual(try scale(screen, 0.4), 1)
     }
 

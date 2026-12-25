@@ -1,0 +1,26 @@
+state open = false
+state rows = [["id": 1, "text": "One"], ["id": 2, "text": "Two"], ["id": 3, "text": "Three"], ["id": 4, "text": "Four"]]
+state history = [["id": 11, "text": "Old"], ["id": 12, "text": "Older"], ["id": 13, "text": "Oldest"]]
+
+VStack(spacing: 8) {
+    ScrollView {
+        List(spacing: 8) {
+            for r in rows key r.id {
+                VStack(alignment: .leading) {
+                    Text(r.text)
+                    if r.id == 1 && open { Text("Details").transition(.slide) }
+                }.padding(8).background(.card)
+            }
+        }
+    }.frame(height: 300)
+    ScrollView(anchor: .bottom) {
+        List(spacing: 8) {
+            for h in history key h.id { Text(h.text).padding(8).background(.card) }
+        }
+    }.frame(height: 200)
+}.onAppear {
+    after(0.2) { withAnimation(0.25) { open = true } }
+    after(0.6) { history = [["id": 21, "text": "Loaded"], history[0], history[1], history[2]] }
+    after(1.0) { withAnimation(0.25) { rows = [["id": 9, "text": "New"], rows[0], rows[1], rows[2], rows[3]] } }
+    after(1.4) { withAnimation(0.25) { rows = [rows[0], rows[3], rows[1], rows[2], rows[4]] } }
+}

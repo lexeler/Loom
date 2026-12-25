@@ -22,6 +22,11 @@ struct P2Vertices {
         return P2Vertices(x: xf.p.x + r.x, y: xf.p.y + r.y)
     }
 
+    func shrunk(to size: Float, count: Int) -> P2Vertices {
+        let middle = (0..<count).reduce(V2.zero) { $0 + self[$1] } / Float(count) * (1 - size)
+        return P2Vertices(x: middle.x + size * x, y: middle.y + size * y)
+    }
+
     func encloses(_ p: V2, count: Int) -> Bool {
         count > 2 && (0..<count).allSatisfy { cross(self[($0 + 1) % count] - self[$0], p - self[$0]) >= 0 }
     }

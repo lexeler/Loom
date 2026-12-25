@@ -28,6 +28,7 @@ final class LoomSurface {
     var glassGroup: LoomHostedGlassGroupSlot?
     var material: LoomMaterial?
     var variableBlur: LoomVariableBlur?
+    var displacement: LoomBackdropDisplacement?
     var pointer: LoomPointerBinding?
     var morphology: LoomAlphaMorphology?
     var blend = ""
@@ -35,7 +36,7 @@ final class LoomSurface {
     var beginTime: CGFloat = 0
     var hostChanged = false
     var childHost: CALayer? { replicator ?? scene }
-    var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil && pointer == nil }
+    var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && displacement == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil && pointer == nil }
 }
 
 extension LoomLayer {
@@ -135,6 +136,7 @@ extension Renderer {
         applyGlass(l, e)
         applyMaterial(l, e)
         applyVariableBlur(l, e)
+        applyDisplacement(l, e)
         applyTiming(l, s)
         applyReplicator(l, e)
         applyScene(l, e)
@@ -176,7 +178,7 @@ extension Renderer {
         let v = e.style.replicate
         guard let copies = LoomReplicas(v, limit: limits.replicas) else {
             if let r = l.surface?.replicator {
-                r.removeFromSuperlayer()
+                r.retireFromSuperlayer()
                 l.surface?.replicator = nil
                 l.surface?.hostChanged = true
             }
@@ -228,7 +230,7 @@ extension Renderer {
         let spriteKit = effectBudget == nil && LoomParticles.usesSpriteKit(e)
         guard (v != .null || e.kind == .particles) && !spriteKit else {
             if let em = l.surface?.emitter {
-                em.removeFromSuperlayer()
+                em.retireFromSuperlayer()
                 l.surface?.emitter = nil
             }
             return
@@ -238,7 +240,7 @@ extension Renderer {
             ? (LoomSurfaceValues.field(v, "stationary")?.isTruthy == true ? .stationary : .moving)
             : nil
         if let old = surface.emitter, (old as? LoomMediaDustLayer)?.mode != dustMode {
-            old.removeFromSuperlayer()
+            old.retireFromSuperlayer()
             surface.emitter = nil
         }
         if let dustMode {
@@ -412,9 +414,9 @@ extension Renderer {
                 LoomSurfaceValues.applySampling("", to: l)
                 if let hosted = l.hosted?.layer { LoomSurfaceValues.applySampling("", to: hosted) }
             }
-            s.replicator?.removeFromSuperlayer()
-            s.scene?.removeFromSuperlayer()
-            s.emitter?.removeFromSuperlayer()
+            s.replicator?.retireFromSuperlayer()
+            s.scene?.retireFromSuperlayer()
+            s.emitter?.retireFromSuperlayer()
             if let g = s.glass { recycleGlass(g) }
             if let h = s.hostedGlass { recycleHostedGlass(h) }
             if let m = s.metalGlass { recycleMetalGlass(m, from: l) }
@@ -424,6 +426,7 @@ extension Renderer {
             if let m = s.material { recycleMaterial(m) }
             if s.morphology != nil { l.shouldRasterize = false }
             s.variableBlur?.layer.removeFromSuperlayer()
+            removeDisplacement(l)
             l.surface = nil
         }
         let center = CGPoint(x: 0.5, y: 0.5)

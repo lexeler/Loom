@@ -172,6 +172,26 @@ final class WallpaperTests: XCTestCase {
         XCTAssertNotEqual(two, try shot(rect("gradient(colors: [\"#ff0000\", \"#0000ff\"], type: \"wallpaper\", rotation: 90)")))
     }
 
+    func testATurnedTwoColorGradientIsMeasuredInTheUnitSpaceOfItsView() throws {
+        for (width, height) in [(60, 60), (90, 30), (30, 90)] {
+            for rotation in [45, 120] {
+                let rect = "Rect().gradient(colors: [\"#ff0000\", \"#0000ff\"], type: \"wallpaper\", rotation: \(rotation)).frame(width: \(width), height: \(height))"
+                let picture = try XCTUnwrap(TestPNG.decode(shot(rect))), scale = Double(picture.width) / 100
+                let (from, to) = LoomWallpaperLayout.points(size: CGSize(width: width, height: height), rotation: CGFloat(rotation))
+                let way = CGPoint(x: to.x - from.x, y: to.y - from.y)
+                let length: CGFloat = way.x * way.x + way.y * way.y
+                let places: [(x: CGFloat, y: CGFloat)] = [(0.1, 0.1), (0.9, 0.1), (0.5, 0.5), (0.1, 0.9), (0.9, 0.9), (0.3, 0.7)]
+                for (x, y) in places {
+                    let left: Double = 50 + Double(x - 0.5) * Double(width), top: Double = 50 + Double(y - 0.5) * Double(height)
+                    let column = Int(left * scale), row = Int(top * scale)
+                    let across: CGFloat = (x - from.x) * way.x, down: CGFloat = (y - from.y) * way.y
+                    let part = Double((across + down) / length), red: Double = 255 * min(1, max(0, part))
+                    XCTAssertEqual(Double(picture.rgb(column, row).r), red, accuracy: 8, "\(width)x\(height) turned \(rotation) at \(x), \(y)")
+                }
+            }
+        }
+    }
+
     func testASmallerCanvasPaintsOnlyItsOwnPixels() throws {
         func render(_ colors: String, width: Int, height: Int, canvas: String) throws -> Data {
             try PaintStage("""
@@ -224,7 +244,7 @@ final class WallpaperTests: XCTestCase {
         XCTAssertEqual(pattern([:], colors: 0).tiles(picture, in: frame), [CGRect(x: 0, y: -350, width: 600, height: 1200)])
     }
 
-    private func patterned(_ options: String, _ modifiers: String = "", colors: String = "[\"#6080a0\", \"#6080a0\"]") throws -> Data {
+    private func patterned(_ options: String, _ modifiers: String = "", colors: String = "[\"#6080a0\", \"#6080a0\"]", prepare: (Screen) throws -> Void = { _ in }) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -235,12 +255,13 @@ final class WallpaperTests: XCTestCase {
         try Data(source.utf8).write(to: folder.appendingPathComponent("wall.loom"))
         let picture = folder.appendingPathComponent("out.png")
         let options = try Options([folder.appendingPathComponent("wall.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "160x120", "--shot", picture.path])
-        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        let screen = try Screen(options)
+        try prepare(screen)
+        XCTAssertTrue(try Desktop.run(screen, options))
         return try Data(contentsOf: picture)
     }
 
     func testThePatternFollowsItsOptions() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let plain = try patterned(""), mixed = try patterned(", pattern: \"stars\"")
         XCTAssertNotEqual(plain, mixed)
         XCTAssertEqual(plain, try patterned(", pattern: \"stars\", intensity: 0"))
@@ -250,6 +271,28 @@ final class WallpaperTests: XCTestCase {
         }
         XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"", ".cornerRadius(30)"))
         XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"", ".opacity(0.5)"))
+        let turn = ".rotation3D(30, axis: \"y\")"
+        let flat = try patterned(", pattern: \"missing\"", turn)
+        XCTAssertNotEqual(flat, try patterned(", pattern: \"stars\"", turn))
+        XCTAssertNotEqual(flat, try patterned("", turn))
         XCTAssertNotEqual(try patterned(", pattern: \"stars\"", colors: "[]"), try patterned("", ".hidden(true)"))
+    }
+    func testAPatternOfTheHostIsPaintedLikeAPatternOfTheDocument() throws {
+        for options in ["", ", invert: true", ", patternSize: [300, 100]"] {
+            var asked: [CGSize] = []
+            let hosted = try patterned(", pattern: \"app:stars\"" + options) { screen in
+                let images = screen.images
+                guard case let .bitmap(id, scale)? = images.art("stars") else { return XCTFail("The picture isn't a bitmap") }
+                images.hostHandles = { $0 == "app:stars" }
+                images.host = { name, size in
+                    asked.append(size)
+                    return name == "app:stars" ? HostPicture(id: id, scale: scale) : nil
+                }
+            }
+            XCTAssertFalse(asked.isEmpty)
+            XCTAssertEqual(hosted, try patterned(", pattern: \"stars\"" + options), options)
+        }
+        let pending = try patterned(", pattern: \"app:stars\"") { $0.images.hostHandles = { $0 == "app:stars" } }
+        XCTAssertEqual(pending, try patterned(""))
     }
 }

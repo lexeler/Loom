@@ -125,7 +125,14 @@ final class CodeTypingTests: XCTestCase {
         XCTAssertEqual(imported("// top\nimport A\n\nimport B\nText(|)\nimport C"), "// top\nimport A\n\nimport B\nimport Kit\nText(|)\nimport C")
         XCTAssertEqual(imported("import A\r\nText(|)"), "import A\r\nimport Kit\r\nText(|)")
         XCTAssertEqual(imported("import A|"), "import A\nimport Kit\n|")
+        XCTAssertEqual(imported("import Kit|"), "import Kit\n|")
         XCTAssertEqual(imported("imp|ort A\nText()"), "imp|ort A\nimport Kit\nText()")
+        XCTAssertEqual(imported("import Kit // sizes\nText(|)"), "import Kit // sizes\nText(|)")
+        XCTAssertEqual(imported("import A\r\nimport\tKit // sizes|"), "import A\r\nimport\tKit // sizes\r\n|")
+        XCTAssertEqual(imported("/*\nimport Kit\n*/\nText(|)"), "import Kit\n/*\nimport Kit\n*/\nText(|)")
+        XCTAssertEqual(imported("let example = \"\"\"\nimport Kit\n\"\"\"\nText(|)"), "import Kit\nlet example = \"\"\"\nimport Kit\n\"\"\"\nText(|)")
+        XCTAssertEqual(imported("import A /* other\n library */\nText(|)"), "import Kit\nimport A /* other\n library */\nText(|)")
+        XCTAssertEqual(imported("import A\n|import Kit\nText()|"), "import A\nimport Kit\n|import Kit\nText()|")
     }
 
     func testTheCaretGoesToTheFirstPlaceToFillIn() {

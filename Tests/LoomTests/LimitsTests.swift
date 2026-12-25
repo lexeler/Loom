@@ -281,4 +281,78 @@ final class LimitsTests: XCTestCase {
         r.handle("add", [item])
         XCTAssertEqual(r.value(of: "rows"), .list([item]))
     }
+
+    func testListEditsKeepTheValueBudgetInAnyOrder() throws {
+        let r = try runtime("""
+        state rows = []
+        on add(row) { rows.append(row) }
+        on put(i, row) { rows[i] = row }
+        on tag(i, tag) { rows[i].tags.append(tag) }
+        on rename(i) { rows[i].name = "new" }
+        on cut(i) { rows.remove(at: i) }
+        on keep(n) { rows = slice(rows, 0, n) }
+        List { for r in rows key r.id { Text(r.name ?? "") } }
+        """, trust: .app)
+        let group = Value.list(Array(repeating: .int(0), count: 999))
+        let tags = [0, 1, 60, 200, 500].map { Value.list(Array(repeating: group, count: $0)) }
+        func row(_ id: Int, _ tags: Value) -> Value { .record(["id": .int(id), "tags": tags]) }
+        func tagged(_ row: Value, _ tag: Value) -> Value {
+            guard case var .record(fields) = row else { return row }
+            fields["tags"] = .list((fields["tags"]?.asList ?? []) + [tag])
+            return .record(fields)
+        }
+        var rows: [Value] = [], nodes: [Int] = [], refused = 0
+        var bits: UInt64 = 11
+        func random(_ count: Int) -> Int {
+            bits = bits &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((bits ^ bits >> 29) >> 33) % count
+        }
+        func write(_ value: Value, at i: Int) {
+            let size = LoomRuntimeLimits.itemNodes(value), old = i < rows.count ? nodes[i] : 0
+            guard size <= old || 1 + nodes.reduce(0, +) - old + size <= LoomRuntimeLimits.valueNodes else {
+                refused += 1
+                return
+            }
+            if i < rows.count { (rows[i], nodes[i]) = (value, size) } else { rows.append(value); nodes.append(size) }
+        }
+        for step in 0 ..< 160 {
+            let i = random(max(rows.count, 1))
+            switch random(rows.isEmpty ? 1 : 10) {
+            case 0 ... 3:
+                let made = row(step, tags[random(tags.count)])
+                r.handle("add", [made])
+                write(made, at: rows.count)
+            case 4:
+                let made = row(step, tags[random(tags.count)])
+                r.handle("put", [.int(i), made])
+                write(made, at: i)
+            case 5:
+                let tag = tags[random(3)]
+                r.handle("tag", [.int(i), tag])
+                write(tagged(rows[i], tag), at: i)
+            case 6:
+                r.handle("rename", [.int(i)])
+                guard case var .record(fields) = rows[i] else { break }
+                fields["name"] = .string("new")
+                rows[i] = .record(fields)
+                nodes[i] = LoomRuntimeLimits.itemNodes(rows[i])
+            case 7:
+                r.handle("cut", [.int(i)])
+                rows.remove(at: i)
+                nodes.remove(at: i)
+            case 8:
+                r.handle("keep", [.int(i)])
+                rows.removeSubrange(i...)
+                nodes.removeSubrange(i...)
+            default:
+                guard case let .record(fields) = rows[i], let id = fields["id"] else { break }
+                r.applyListOps("rows", [.remove(key: id)])
+                rows.remove(at: i)
+                nodes.remove(at: i)
+            }
+            if random(3) == 0 { _ = r.flush() }
+            XCTAssertTrue(r.value(of: "rows") == .list(rows), "step \(step)")
+        }
+        XCTAssertGreaterThan(refused, 5)
+    }
 }

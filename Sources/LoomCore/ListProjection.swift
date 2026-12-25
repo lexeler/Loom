@@ -45,7 +45,11 @@ struct ListProjection {
         }
         if operation == .sortBy {
             let keys = sortKeys
-            positions.sort { Self.precedes(Int($0), Int($1), keys: keys) }
+            if let order = LoomSortKeys.order(of: keys) {
+                positions = order.map { UInt32($0) }
+            } else {
+                positions.sort { Self.precedes(Int($0), Int($1), keys: keys) }
+            }
         }
     }
 

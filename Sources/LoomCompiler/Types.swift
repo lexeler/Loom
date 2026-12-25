@@ -1,6 +1,6 @@
 import LoomCore
 
-indirect enum LoomType: Equatable, CustomStringConvertible {
+indirect enum LoomType: Hashable, CustomStringConvertible {
     case named(String)
     case list(LoomType)
     case dictionary(LoomType, LoomType)
@@ -151,6 +151,7 @@ extension Codegen {
     }
 
     func validateType(_ type: LoomType, _ loc: Location?, generics: Set<String> = []) throws {
+        work.add(1)
         switch type {
         case let .named(name):
             guard LoomType.builtins.contains(name) || file.types[name] != nil || generics.contains(name) else { throw error("unknown type \(name)", loc) }
@@ -164,7 +165,7 @@ extension Codegen {
     }
 
     func validateDeclarations() throws {
-        for (name, entry) in (ownDeclarations?.types ?? file.types).sorted(by: { $0.key < $1.key }) {
+        for (name, entry) in (ownTypes ?? file.types).sorted(by: { $0.key < $1.key }) {
             let module = name.hasPrefix("@") ? Int(name.dropFirst().prefix { $0 != "." }) ?? 0 : 0
             try locating(in: module) {
                 if case let .record(fields) = entry.shape {
@@ -196,10 +197,14 @@ extension Codegen {
                 if let result = types.result { try validateType(result, function.loc, generics: types.generics) }
             }
         }
-        for (name, component) in ownDeclarations?.components ?? file.components {
-            try locating(in: modules?.origins[name] ?? 0) {
-                for type in component.paramTypes.values { try validateType(type, component.loc) }
-            }
+        for (name, component) in file.components { try validateParameters(component, name) }
+        guard ownTypes == nil else { return }
+        for (name, component) in preludeComponents where file.components[name] == nil { try validateParameters(component, name) }
+    }
+
+    private func validateParameters(_ component: ComponentAST, _ name: String) throws {
+        try locating(in: modules?.origins[name] ?? 0) {
+            for type in component.paramTypes.values { try validateType(type, component.loc) }
         }
     }
 
@@ -212,6 +217,7 @@ extension Codegen {
     }
 
     func requireType(_ expression: ExprAST, _ expected: LoomType, scope: Scope, loc: Location?, depth: Int = 0) throws {
+        try work.spend(1)
         guard depth < 128 else { throw error("typed expression is too deeply nested", loc) }
         if case let .ident(name, _) = expression, let original = loweredExpressions[name], !compatible(typeOf(expression, scope), with: expected) {
             return try requireType(original, expected, scope: scope, loc: loc, depth: depth + 1)
@@ -254,6 +260,7 @@ extension Codegen {
                 let baseType = typeOf(argument, scope, depth: depth + 1).unwrapped
                 let matches: Bool
                 if case let .record(fields)? = declaration(baseType) {
+                    work.add(fields.count)
                     matches = fields.values.allSatisfy { field in elements.contains { compatible(field, with: $0) } }
                 } else {
                     matches = elements.contains { compatible(baseType, with: .dictionary(key, $0)) } || [.null, .named("record"), .named("value"), .named("any")].contains(baseType)
@@ -270,6 +277,7 @@ extension Codegen {
         if let shape = declaration(expected) {
             switch (shape, expression) {
             case let (.record(fields), .record(values)):
+                work.add(fields.count)
                 var found = Set<String>()
                 for (name, expr) in values {
                     guard found.insert(name).inserted else { throw error("duplicate field \(name) on \(expected)", loc) }
@@ -287,6 +295,7 @@ extension Codegen {
             case let (.record(fields), .call(name, arguments, _)) where mergesRecords(name, scope):
                 var found = Set<String>()
                 var allLiterals = true
+                work.add(fields.count)
                 for argument in arguments {
                     if case let .record(values) = argument {
                         for (name, expr) in values {
@@ -336,7 +345,8 @@ extension Codegen {
     }
 
     func canonical(_ type: LoomType, module: Int = 0) -> LoomType {
-        guard let modules else { return type }
+        guard let modules, !work.isSpent else { return type }
+        work.add(1)
         switch type {
         case let .named(name): return .named(modules.typeSymbol(name, module: module))
         case let .list(a): return .list(canonical(a, module: module))
@@ -351,6 +361,7 @@ extension Codegen {
     }
 
     func compatible(_ actual: LoomType, with expected: LoomType) -> Bool {
+        guard work.count(expected) else { return true }
         if actual == expected || canonical(actual) == canonical(expected) || actual == .unknown || expected == .unknown || [.named("value"), .named("any")].contains(expected) { return true }
         switch (canonical(actual), canonical(expected)) {
         case (.named("int"), .named("double")), (.named("int"), .named("number")), (.named("double"), .named("number")): return true
@@ -362,6 +373,7 @@ extension Codegen {
     }
 
     private func passes(_ actual: LoomType, as expected: LoomType) -> Bool {
+        work.add(1)
         if compatible(actual, with: expected) { return true }
         switch (canonical(actual), canonical(expected)) {
         case let (.list(a), .list(b)), let (.optional(a), .optional(b)): return passes(a, as: b)
@@ -375,7 +387,11 @@ extension Codegen {
     }
 
     func typeOf(_ expression: ExprAST, _ scope: Scope, depth: Int = 0) -> LoomType {
-        guard depth < 64 else { return .unknown }
+        guard depth < 64, !work.isSpent else { return .unknown }
+        return work.counted(inferredType(expression, scope, depth: depth))
+    }
+
+    private func inferredType(_ expression: ExprAST, _ scope: Scope, depth: Int) -> LoomType {
         func infer(_ expression: ExprAST) -> LoomType { typeOf(expression, scope, depth: depth + 1) }
         switch expression {
         case let .ident(name, _), let .binding(name, _):
@@ -444,7 +460,10 @@ extension Codegen {
                 guard let base = arguments.first.map(infer) else { return .named("record") }
                 guard case let .record(fields)? = declaration(base) else { return base }
                 let keepsFields = arguments.dropFirst().allSatisfy { patch in
-                    if case let .record(values) = patch { return values.allSatisfy { fields[$0.0] != nil } }
+                    if case let .record(values) = patch {
+                        work.add(values.count)
+                        return values.allSatisfy { fields[$0.0] != nil }
+                    }
                     return canonical(infer(patch)) == canonical(base)
                 }
                 return keepsFields ? base : .unknown
@@ -474,7 +493,7 @@ extension Codegen {
             case "splitWhitespace": return .list(.named("string"))
             case "codepoints": return .list(.named("int"))
             case "fromCodepoints": return .optional(.named("string"))
-            case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize":
+            case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize", "keyLabel":
                 return .named("string")
             case "dateParts": return .optional(.named("record"))
             case "uses12HourClock": return .optional(.named("bool"))
@@ -504,6 +523,7 @@ extension Codegen {
     }
 
     private func commonType(_ a: LoomType, _ b: LoomType) -> LoomType? {
+        work.add(1)
         if a == b || canonical(a) == canonical(b) { return a }
         switch (a, b) {
         case (.unknown, _): return b
@@ -548,8 +568,9 @@ extension Codegen {
     }
 
     func substitute(_ type: LoomType, generics: Set<String>, bindings: [String: LoomType]) -> LoomType {
+        work.add(1)
         switch type {
-        case let .named(name) where generics.contains(name): return bindings[name] ?? .unknown
+        case let .named(name) where generics.contains(name): return work.counted(bindings[name])
         case let .list(member): return .list(substitute(member, generics: generics, bindings: bindings))
         case let .optional(member): return .optional(substitute(member, generics: generics, bindings: bindings))
         case let .dictionary(key, member): return .dictionary(substitute(key, generics: generics, bindings: bindings), substitute(member, generics: generics, bindings: bindings))

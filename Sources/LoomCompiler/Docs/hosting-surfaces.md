@@ -73,7 +73,7 @@ The property is weak: the host keeps the editor alive. The editor paints with `s
 - **Marked text.** `mark` replaces the marked range (or the selection) and selects inside it; an empty string cancels the composition. The view calls `unmark()` when it resigns first responder.
 - **Drags.** The view registers `draggedTypes` and asks `dragOperation` and `performDrop` before its document's drop targets; `nil` means the input does not take the drag.
 
-The TextKit 1 editor, an editable document view without a text view, has [its own page](hosting-editor.md).
+The stock editors, for the Mac and for Linux and Windows, have [their own page](hosting-editor.md).
 
 ## Glass
 
@@ -122,21 +122,22 @@ The shared container stacks members in document order, in Liquid Glass and in th
 
 ### Rendered-text find
 
-All find APIs run on the main thread. `LoomView.renderedTextSnapshot(maximumGlyphs:)` reads the existing renderer without performing layout. The immutable snapshot contains separate UTF-16 `segments`, a `generation`, and `omissions`; `isComplete` is false when content is not yet realized, work exceeds the glyph budget, or a rendering mode cannot be represented safely.
-Do not present an incomplete snapshot as a whole-document result.
+All find APIs run on the main thread. `LoomView.renderedTextSnapshot(maximumGlyphs:)` reads the renderer without layout. The immutable snapshot contains separate UTF-16 `segments`, a `generation`, and `omissions`; `isComplete` is false when content is not realized, work exceeds the glyph budget, or a rendering mode is not supported.
+An incomplete snapshot is not a whole-document result.
 
-`snapshot.matches(query)` performs literal, case-insensitive search independently in each segment. Hidden ancestors, transparent runs, concealed spoilers, inline replacements, clipped-away glyphs and truncation tokens are excluded. Glyph-cluster geometry preserves ligatures, composed characters and bidirectional runs.
-Scroll clipping affects `view.rects(for: match)` rather than the searchable text of an already-rendered row. Rectangles use the view's flipped coordinates and are clipped to its viewport. Custom host text, masks, rounded clipping, shader text and animated text modes can produce `unsupportedContent`; they are not approximated by searching the document's raw string.
+`snapshot.matches(query)` searches each segment, literal and case-insensitive. Hidden ancestors, transparent runs, concealed spoilers, inline replacements, clipped-away glyphs and truncation tokens are excluded. Glyph clusters keep ligatures, composed characters and bidirectional runs.
+Scroll clipping affects `view.rects(for: match)` rather than the searchable text of a rendered row. Rectangles use the view's flipped coordinates, clipped to its viewport. Custom host text, masks, rounded clipping, shader text and animated text modes can produce `unsupportedContent`; the raw string is not searched.
 
-`setFindHighlights(_:selected:color:selectedColor:)` and `clearFindHighlights()` manage an independent, viewport-limited overlay. They never alter ordinary selection or copy state. `reveal(match)` scrolls the actual match. Snapshot creation replaces the previous generation and clears its highlights.
-Rendering, scrolling, text replacement, recycling, theme changes and spoiler revelation invalidate snapshots; `isCurrent(snapshot)` and result operations reject stale IDs. `onRenderedTextInvalidated` coalesces notifications onto the next main-queue turn. Rebuild the snapshot and overlays there; never cache glyph rectangles across updates.
+`setFindHighlights(_:selected:color:selectedColor:)` and `clearFindHighlights()` manage an independent overlay, limited to the viewport on the Mac. They never alter selection or copy state. `reveal(match)` scrolls to the match. A new snapshot replaces the previous generation and clears its highlights.
+Rendering, scrolling, text replacement, recycling, theme changes and spoiler revelation invalidate snapshots; `isCurrent(snapshot)` and result operations reject stale IDs. `onRenderedTextInvalidated` coalesces notifications onto the next main-queue turn. Rebuild the snapshot and overlays there; never cache rectangles across updates.
+On Linux and Windows old marks stay on unchanged text until that call returns, and a pinned header is found at its place in the list. A custom `LoomViewSurface` needs `textMeasurer`, `placedText`, `revealsText` and `highlight`.
 
-For an app-trusted lazy vertical list, `makeTextSearch(in:query:projection:)` starts an opt-in `LoomLazyTextSearch`. Call `advance(maximumRows:)` on successive main-queue turns, or `cancel()`. Each batch stops after at most 64 rows and checks an 8 ms deadline between rows. Each row has a 2,048-element limit; a search has a 1,048,576-glyph and 16,384-result limit.
+For an app-trusted lazy vertical list, `makeTextSearch(in:query:projection:)` starts a `LoomLazyTextSearch`. Call `advance(maximumRows:)` on successive main-queue turns, or `cancel()`. Each batch stops after at most 64 rows and checks an 8 ms deadline between rows. Each row has a 2,048-element limit; a search has a 1,048,576-glyph and 16,384-result limit.
 A single row is not preempted during layout. `status` distinguishes `searching`, `complete`, `incomplete`, `invalidated` and `cancelled`; only `complete` is a whole-list result.
 
-The search projects one row at a time through the production runtime, layout and renderer, retaining only logical matches, not all rows or layouts. It does not activate sources, actions, native controls, live host libraries or row-resource bindings.
-`LoomTextFindProjection` explicitly supplies read-only localization, pure-function and image lookups when needed; these callbacks must be deterministic and side-effect-free, and return nil for unsupported requests. No live host callback is inherited automatically. Resource-bound rows, unsupported controls or effects and exhausted budgets yield `incomplete`.
-Nested horizontal tables and fixed-frame media slots are supported; hosted native text is not searched. Existing revealed spoiler state is copied only from a matching live text layer; recycled spoilers remain concealed.
+The search projects one row at a time through the production runtime, layout and renderer and retains only logical matches. It does not activate sources, actions, native controls, live host libraries or row-resource bindings.
+`LoomTextFindProjection` supplies read-only localization, pure-function and image lookups; they must be deterministic and side-effect-free, and return nil for unsupported requests. No live host callback is inherited. Resource-bound rows, unsupported controls or effects and exhausted budgets yield `incomplete`.
+Nested horizontal tables and fixed-frame media slots are supported; hosted native text is not searched. A revealed spoiler is copied only from a matching live text; recycled spoilers remain concealed.
 
 While a lazy search is alive, only the row containing ordinary selection is protected from recycling. Cancellation, invalidation and deallocation release that protection; no historical selected rows accumulate. Hidden host views, interaction-hidden content, inactive fit alternatives and lists inside pagers are rejected rather than projected.
 Logical matches survive viewport recycling, not relevant content, width, theme, row reordering or reveal-state changes. `search.reveal(match)` realizes and validates the selected row before returning a fresh rendered match. `search.renderedMatch(_:in:)` maps a logical result to a current snapshot without realizing it.
@@ -149,13 +150,14 @@ A host that culls content to what is on screen uses it instead of observing `NSC
 
 ### Elastic tab selection
 
-A host that installs `LoomTabGroup` can opt an individual document into elastic selection with `meta tabGroupElasticSelection = true`, alongside its existing `tabGroup` and `tabGroupState` metadata. It is off when omitted or false; it does not change other tab groups or segments.
+On macOS, Linux and Windows a host that installs `LoomTabGroup` can opt a document into elastic selection with `meta tabGroupElasticSelection = true`, beside `tabGroup` and `tabGroupState`. It is off by default and changes no other group.
 
-The named group stretches with the pointer only while its state has `reorder: false` and Reduce Motion is off. Press and release use the glass lift springs. Dragging follows both axes, including movement below the selection threshold and beyond the first or last tab.
-The lifted selection lens adds one-third of the container's translation in each axis, compensated for its scale; tab slots and selection targets do not move in layout coordinates.
+The group stretches with the pointer only while its state has `reorder: false` and Reduce Motion is off. Press and release use the glass lift springs. Dragging follows both axes, also below the selection threshold and beyond the first or last tab.
+The lifted lens adds one-third of the container's translation in each axis, compensated for its scale; tab slots and selection targets do not move in layout coordinates.
+Under a lens that Loom draws itself (Metal, GPUI) a group with `reorder: true` stretches too until a tab is picked up, the bar follows from 0.45 s after the press, and the lens leans past the end tabs instead.
 
-Release and animated cancellation spring back. Nonanimated cancellation, selection replacement, item or size changes, hiding, detachment and accessibility display changes reset immediately. Reordering-enabled groups keep their existing behavior, including quick selection drags.
-This option uses the group's existing layer and works with native or fallback selection lenses; it does not require `glass(interactive: true)`.
+Release and animated cancellation spring back. Nonanimated cancellation, selection replacement, item or size changes, hiding, detachment and accessibility display changes reset at once.
+It works with native or fallback lenses and does not require `glass(interactive: true)`.
 
 ### Gradient spaces
 

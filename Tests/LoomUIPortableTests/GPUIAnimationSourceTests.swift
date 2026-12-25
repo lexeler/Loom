@@ -8,8 +8,26 @@ final class GPUIAnimationSourceTests: XCTestCase {
     private typealias Tracks = GPUILayerTracks
     private typealias Source = GPUIAnimationSource
 
-    private func tracks(_ sources: [Source?], transform: LoomTransform3D? = nil) -> Tracks? {
-        Tracks(sources, transform: transform) { _, value in (value as? Double).map { SIMD4(repeating: $0) } }
+    private final class Animation {
+        let source: Source
+        private(set) var reads = 0
+
+        init(_ source: Source) { self.source = source }
+
+        func read() -> Source {
+            reads += 1
+            return source
+        }
+    }
+
+    private func tracks(_ sources: [Source?], transform: LoomTransform3D? = nil, looks: Looks? = nil) -> Tracks? {
+        tracks(sources.map { $0.map(Animation.init) }, after: nil, transform: transform, looks: looks)
+    }
+
+    private func tracks(_ animations: [Animation?], after last: Tracks?, transform: LoomTransform3D? = nil, looks: Looks? = nil) -> Tracks? {
+        Tracks(animations, after: last, transform: transform, looks: looks, source: { $0.read() }) { _, value in
+            (value as? Double).map { SIMD4(repeating: $0) }
+        }
     }
 
     private func basic(_ path: String? = "opacity", from: Any? = 0.0, to: Any? = 1.0, begin: Double = 1, duration: Double = 1,
@@ -98,10 +116,11 @@ final class GPUIAnimationSourceTests: XCTestCase {
 
     private struct Looks: GPUILookValues {
         var shadow = true
+        var opacity = 0.25
 
         func matrix(_ value: Any?) -> LoomTransform3D? { value.map { $0 as? LoomTransform3D } ?? .identity }
         func background(_ value: Any?) -> SIMD4<Double>? { value.map { $0 as? SIMD4<Double> } ?? SIMD4(1, 1, 1, 1) }
-        func shadowOpacity(_ value: Any?) -> Double? { value.map { $0 as? Double } ?? 0.25 }
+        func shadowOpacity(_ value: Any?) -> Double? { value.map { $0 as? Double } ?? opacity }
         func shadowBox(_ value: Any?) -> (rect: CGRect, corner: CGFloat)? { shadow ? value as? (rect: CGRect, corner: CGFloat) : nil }
         func picture(_ value: Any?) -> AnyObject? { value as? NSObject }
         func outline(_ value: Any?) -> GPUIOutline? { value as? GPUIOutline }
@@ -109,7 +128,7 @@ final class GPUIAnimationSourceTests: XCTestCase {
 
     private func look(_ path: String, _ from: Any?, _ to: Any?, at time: Double = 1.25, _ looks: Looks = .init()) -> (tracks: Tracks, look: GPUIAnimatedLook)? {
         var look = GPUIAnimatedLook()
-        guard let tracks = Tracks([basic(path, from: from, to: to)], transform: nil, looks: looks, value: { _, _ in nil }), tracks.apply(at: time, to: &look) else { return nil }
+        guard let tracks = tracks([basic(path, from: from, to: to)], looks: looks), tracks.apply(at: time, to: &look) else { return nil }
         return (tracks, look)
     }
 
@@ -133,19 +152,64 @@ final class GPUIAnimationSourceTests: XCTestCase {
         XCTAssertNil(look("path", GPUIOutline([]), GPUIOutline([.init(verb: .move)])))
         XCTAssertNil(tracks([basic("backgroundColor", from: SIMD4(0.0, 0, 0, 1))]))
         XCTAssertNil(tracks([basic("backgroundColor", additive: true)]))
-        XCTAssertNil(Tracks([basic("shadowOpacity"), basic("shadowOpacity")], transform: nil, looks: Looks(), value: { _, _ in nil }))
+        XCTAssertNil(tracks([basic("shadowOpacity"), basic("shadowOpacity")], looks: Looks()))
     }
 
     func testMatricesTurnWhenTheyCannotBeReadPlainly() throws {
         var quarter = GPUIAnimated(position: .zero, bounds: .zero, opacity: 1, cornerRadius: 0)
         quarter.rotation = .pi / 2
         quarter.scale = SIMD2(3, 3)
-        let turned = try XCTUnwrap(Tracks([basic("transform", from: nil, to: quarter.matrix)], transform: nil, looks: Looks(), value: { _, _ in nil }))
+        let turned = try XCTUnwrap(tracks([basic("transform", from: nil, to: quarter.matrix)], looks: Looks()))
         var shown = GPUIAnimated(position: .zero, bounds: .zero, opacity: 1, cornerRadius: 0)
         XCTAssertTrue(turned.apply(at: 1.5, to: &shown))
         XCTAssertEqual(shown.rotation, .pi / 4, accuracy: 1e-9)
         XCTAssertEqual(shown.scale.x, 2, accuracy: 1e-9)
         XCTAssertNil(tracks([basic("transform", from: nil, to: quarter.matrix)]))
+    }
+
+    private func shown(_ tracks: Tracks?, at time: Double) throws -> (look: GPUIAnimatedLook, opacity: Double, outline: [GPUIPathCommand]?) {
+        var look = GPUIAnimatedLook()
+        let tracks = try XCTUnwrap(tracks)
+        XCTAssertTrue(tracks.apply(at: time, to: &look))
+        return (look, try opacity(tracks, at: time), tracks.outline(look)?.commands)
+    }
+
+    func testAnimationsThatStayAreReadOnce() throws {
+        let outlines = [0.0, 8, 4].map { GPUIOutline([.init(verb: .move, first: CGPoint(x: $0, y: 1))]) }
+        let morph = Animation(Source(clock: .init(begin: 1, duration: 1), ease: nil, kind: .keys(.init(path: "path"), .init(values: outlines))))
+        let picture = Animation(basic("contents", from: NSObject(), to: NSObject()))
+        var last = tracks([morph, picture], after: nil, looks: Looks())
+        for level in 1 ... 4 {
+            let fade = Animation(basic(from: 0.0, to: Double(level)))
+            let next = level % 2 == 0 ? [fade, morph, picture] : [picture, fade, morph]
+            last = tracks(next, after: last, looks: Looks())
+            let fresh = tracks(next.map(\.source), looks: Looks())
+            for time in [1, 1.25, 1.75] {
+                let kept = try shown(last, at: time), expected = try shown(fresh, at: time)
+                XCTAssertEqual(kept.look, expected.look)
+                XCTAssertEqual(kept.opacity, expected.opacity)
+                XCTAssertEqual(kept.outline, expected.outline)
+            }
+            XCTAssertEqual(fade.reads, 1)
+        }
+        XCTAssertEqual([morph.reads, picture.reads], [1, 1])
+    }
+
+    func testAnimationsThatStartAtTheLayerAreReadAgain() throws {
+        let shadow = Animation(basic("shadowOpacity", from: nil, to: 0.75)), turn = Animation(basic("transform", from: LoomTransform3D.identity, to: LoomTransform3D.identity))
+        var last = tracks([shadow, turn], after: nil, looks: Looks())
+        XCTAssertEqual(try shown(last, at: 1.5).look.shadowOpacity, 0.5)
+        last = tracks([shadow, turn], after: last, looks: Looks(opacity: 0.05))
+        XCTAssertEqual(try XCTUnwrap(shown(last, at: 1.5).look.shadowOpacity), 0.4, accuracy: 1e-9)
+        XCTAssertEqual([shadow.reads, turn.reads], [2, 2])
+    }
+
+    func testAKeptLookStillExcludesASecondOne() {
+        let first = Animation(basic("shadowOpacity")), second = Animation(basic("shadowOpacity"))
+        let last = tracks([first], after: nil, looks: Looks())
+        XCTAssertNil(tracks([first, second], after: last, looks: Looks()))
+        XCTAssertNil(tracks([second, first], after: last, looks: Looks()))
+        XCTAssertNil(tracks([first, nil], after: last, looks: Looks()))
     }
 }
 #endif

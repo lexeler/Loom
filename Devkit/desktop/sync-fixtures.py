@@ -14,9 +14,10 @@ APPEARANCE = "packages/TelegramTheme/Sources/TelegramTheme/Appearance.swift"
 HOOKS = "packages/TelegramTheme/Sources/TelegramTheme/TelegramThemeHooks.swift"
 ICONS = "packages/TelegramTheme/Sources/TelegramTheme/Icons"
 INSTALL = "Telegram-Mac/packages-integration/hooks/LoomUIInstall.swift"
+IMAGES = "packages/InputDataUI/Sources/InputDataUI/TelegramLoomImages.swift"
 ROWS = "packages/ChatListUI/Sources/ChatListUI/ChatListLoomRowsImages.swift"
 PALETTES = "packages/ColorPalette/Sources/ColorPalette/Palettes"
-CONTEXT = "Telegram-Mac/packages-integration/hooks/LoomUIContextExtensions.swift"
+COLORS = {"packages/ColorPalette/Sources/ColorPalette/DocumentColors.swift": "var documentColors", "Telegram-Mac/packages-integration/hooks/LoomUIContextExtensions.swift": "static func telegramColors"}
 THEMES = {"Current": "day", "Day": "day", "Night": "nightAccent"}
 STRINGS = "Telegram-Mac/en.lproj/Localizable.strings"
 THEME = "tools/loom/theme/themes.json"
@@ -72,12 +73,22 @@ def recipes(source):
     return made
 
 
+def icon_tables(root):
+    install = (root / INSTALL).read_text(encoding="utf-8")
+    if "private let loomBaseDirectIcons" in install:
+        source = install[install.index("private let loomBaseDirectIcons"):install.index("private var bundledIconsTheme")]
+        return source, source[source.index("loomBaseUprightIcons"):source.index("private let loomBaseAssets")]
+    shared = (root / IMAGES).read_text(encoding="utf-8")
+    shared = shared[shared.index("static let directIcons"):]
+    app = install[install.index("private let loomAppImageSpecs"):]
+    app = app[:app.index("    let files:")]
+    return shared + app, shared[shared.index("static let uprightIcons"):shared.index("static let assets")]
+
+
 def mapping(root):
     themed = recipes((root / APPEARANCE).read_text(encoding="utf-8"))
     assets = dict(re.findall(r'case (\w+) = "([^"]+)"', (root / HOOKS).read_text(encoding="utf-8")))
-    source = (root / INSTALL).read_text(encoding="utf-8")
-    source = source[source.index("private let loomBaseDirectIcons"):source.index("private var bundledIconsTheme")]
-    upright = source[source.index("loomBaseUprightIcons"):source.index("private let loomBaseAssets")]
+    source, upright = icon_tables(root)
     icon_key = r'\("(icon\.[\w.]+)", (?:TelegramIconsTheme\.Key)?\.(\w+)(?=[,)])'
     inline_upright = re.findall(r'\bin\s*\[([^]]*)\]\s*\{\s*table\[name\]\s*=\s*\.uprightIcon\(key\)', source)
     upright_keys = set(re.findall(icon_key, "\n".join([upright, *inline_upright])))
@@ -106,7 +117,7 @@ def mapping(root):
     for name, key, turned in re.findall(r'\("(\w+)", \.(\w+), (true|false)\)', rows[rows.index("func namedImages(icons"):]):
         if key in themed:
             add("icon.chatList" + name, themed[key], turned == "true")
-    for color, body in re.findall(r"\((\.\w+(?:\([^\n]*?\))?), \[((?:\n            )?\(\"icon\..*?)\]\)", source, re.S):
+    for color, body in re.findall(r"\((\.\w+(?:\([^\n]*?\))?), \[((?:\n\s+)?\(\"icon\..*?)\]\)", source, re.S):
         for name, image in re.findall(r'\("(icon\.[\w.]+)", \.(\w+)\)', body):
             add(name, {"image": image, "tint": tint(color)}, False)
         for name, asset in re.findall(r'\("(icon\.[\w.]+)", "(\w+)"\)', body):
@@ -133,11 +144,23 @@ def peer_preview(text):
     return json.dumps(mock, ensure_ascii=False, indent=1) + "\n"
 
 
-def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
+def closure(root: pathlib.Path, screens: dict[str, str], replacing=()) -> dict[str, str]:
+    checked = set()
+
+    def keep(file):
+        while replacing and file not in checked:
+            checked.add(file)
+            entry = file.parent.resolve() / file.name
+            for folder in replacing:
+                if entry.is_relative_to(folder):
+                    raise ValueError(f"Cannot replace {folder}: it contains fixture source {entry}")
+            file = file.parent
+
     found: dict[str, str] = {}
     sources: dict[str, pathlib.Path] = {}
     queue = []
     for name, folder in screens.items():
+        keep(pathlib.Path(normpath(root / folder)))
         base = (root / folder).resolve()
         path = pathlib.PurePosixPath(f"{name}.loom")
         queue.append((base, path, path))
@@ -146,6 +169,8 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
         file = (folder / source).resolve()
         if not file.is_relative_to(folder) or file == folder:
             continue
+        keep(folder / source)
+        keep(file)
         name = path.as_posix()
         if path.is_absolute() or ".." in path.parts:
             raise ValueError(f"Импорт {name} выходит за каталог фикстур")
@@ -170,14 +195,17 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
         path = screen.with_suffix(".mock.json")
         mock = root / folder / path
         if mock.exists():
+            keep(pathlib.Path(normpath(mock)))
+            keep(mock.resolve())
             found[path.as_posix()] = mock.read_text(encoding="utf-8")
     return found
 
 
 def themes(root):
     base = json.loads((root / THEME).read_text(encoding="utf-8"))
-    source = (root / CONTEXT).read_text(encoding="utf-8")
-    source = source[source.index("static func telegramColors"):]
+    file, start = next((root / file, start) for file, start in COLORS.items() if (root / file).exists())
+    source = file.read_text(encoding="utf-8")
+    source = source[source.index(start):]
     source = source[:source.index("\n    }\n")]
     for name, file in THEMES.items():
         palette = json.loads((root / PALETTES / f"{file}.json").read_text(encoding="utf-8"))["colors"]
@@ -282,7 +310,13 @@ def main():
     root = pathlib.Path(sys.argv[1]).resolve()
     output = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else HERE
     custom = dict(item.split("=", 1) for item in sys.argv[3:])
-    screens = closure(root, custom or SCREENS)
+    assets = output / "assets"
+    folders = {name: assets / name for name in ("prelude", "theme", "icons", "media")}
+    replacing = {folder.resolve() for folder in folders.values() if not folder.is_symlink()}
+    try:
+        screens = closure(root, custom or SCREENS, replacing)
+    except ValueError as error:
+        sys.exit(str(error))
     peer = "peer.info.page.mock.json"
     if not custom and peer in screens:
         screens[peer] = peer_preview(screens[peer])
@@ -292,8 +326,7 @@ def main():
         target = fixtures / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    assets = output / "assets"
-    prelude = fresh(assets / "prelude")
+    prelude = fresh(folders["prelude"])
     resources = root / RESOURCES
     for file in [*resources.glob("*.loom"), *resources.glob("*.json"), *resources.glob("families/*.loom"), *resources.glob("modules/*.loom")]:
         if file.name.endswith(".test.loom"):
@@ -302,9 +335,9 @@ def main():
         target.parent.mkdir(exist_ok=True)
         shutil.copy(file, target)
     text = "\n".join([*screens.values(), *(f.read_text(encoding="utf-8") for f in prelude.rglob("*.loom")), *(f.read_text(encoding="utf-8") for f in fixtures.glob("*.json"))])
-    (fresh(assets / "theme") / "themes.json").write_text(json.dumps(themes(root), indent=1), encoding="utf-8")
+    (fresh(folders["theme"]) / "themes.json").write_text(json.dumps(themes(root), indent=1), encoding="utf-8")
 
-    icons = fresh(assets / "icons")
+    icons = fresh(folders["icons"])
     index = mapping(root)
     files = {entry["file"] for entry in index.values()} | {name + ".svg" for name in re.findall(r"theme:(\w+)", text)}
     files |= {name + ".svg" for name in re.findall(r"\b((?:Icon|Wallet)_\w+)", text)}
@@ -319,7 +352,7 @@ def main():
     kept = localized_lines(lines, text)
     (assets / "Localizable.strings").write_text("\n".join(kept) + "\n", encoding="utf-8")
 
-    media = fresh(assets / "media")
+    media = fresh(folders["media"])
     for file in set(MEDIA.values()):
         shutil.copy(HERE.parent / "media/fixtures" / file, media / file)
     landscape(media / "landscape.png")

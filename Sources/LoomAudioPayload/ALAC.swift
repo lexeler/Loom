@@ -1,7 +1,7 @@
 struct ALACDecoder {
     let channels: Int
     let rate: Int
-    private let frameLength: Int
+    let frameLength: Int
     private let depth: Int
     private let historyMultiplier: Int
     private let initialHistory: Int
@@ -9,6 +9,7 @@ struct ALACDecoder {
     private var planes: [[Int32]]
     private var residuals: [Int32]
     private var lowBits: [Int32]
+    private var samples: [Float]
 
     init(_ bytes: [UInt8], _ cookie: Range<Int>) throws {
         var bits = SoundBits(bytes, cookie)
@@ -29,6 +30,7 @@ struct ALACDecoder {
         planes = [[Int32]](repeating: [Int32](repeating: 0, count: frameLength), count: channels)
         residuals = [Int32](repeating: 0, count: frameLength)
         lowBits = [Int32](repeating: 0, count: frameLength * channels)
+        samples = [Float](repeating: 0, count: frameLength)
     }
 
     mutating func decode(_ bytes: [UInt8], _ packet: Range<Int>, into output: inout [[Float]]) throws {
@@ -59,12 +61,20 @@ struct ALACDecoder {
             case 7:
                 guard channel == channels, let frames else { throw LoomAudioPayloadError.badFormat }
                 let spare = Int32(32 - depth)
-                for index in output.indices { output[index] += planes[index][..<frames].lazy.map { Float($0 << spare) * 0x1p-31 } }
+                for index in output.indices {
+                    Self.convert(planes[index], frames, spare, into: &samples)
+                    output[index] += samples[..<frames]
+                }
                 return
             default:
                 throw LoomAudioPayloadError.badFormat
             }
         }
+    }
+
+    private static func convert(_ plane: [Int32], _ frames: Int, _ spare: Int32, into samples: inout [Float]) {
+        precondition(frames <= plane.count && frames <= samples.count)
+        for frame in 0..<frames { samples[frame] = Float(plane[frame] &<< spare) * 0x1p-31 }
     }
 
     private mutating func readElement(_ bits: inout SoundBits, _ channel: Int, _ count: Int) throws -> Int {
@@ -86,84 +96,83 @@ struct ALACDecoder {
         let predictors = (0..<count).map { _ in ALACPredictor(&bits) }
         if shift > 0 {
             guard bits.left >= frames * count * shift else { throw LoomAudioPayloadError.truncated }
-            for index in 0..<(frames * count) { lowBits[index] = Int32(bits.read(shift)) }
-        }
-        for (index, predictor) in predictors.enumerated() {
-            try readResiduals(&bits, frames, width, historyMultiplier * predictor.historyScale / 4)
-            predictor.restore(&residuals, into: &planes[channel + index], frames, width)
-        }
-        if count == 2, mixWeight != 0 { unmix(channel, frames, Int32(mixShift), mixWeight) }
-        if shift > 0 {
-            for index in 0..<count {
-                for frame in 0..<frames {
-                    planes[channel + index][frame] = planes[channel + index][frame] << Int32(shift) | lowBits[frame * count + index]
-                }
+            for index in 0..<(frames * count) {
+                lowBits[index] = Int32(truncatingIfNeeded: bits.peek(shift))
+                bits.skip(shift)
             }
         }
+        for (index, predictor) in predictors.enumerated() {
+            try readResiduals(&bits, frames, width, historyMultiplier * predictor.historyScale / 4, into: &residuals)
+            predictor.restore(&residuals, into: &planes[channel + index], frames, width)
+        }
+        if count == 2, mixWeight != 0 {
+            var right: [Int32] = []
+            swap(&right, &planes[channel + 1])
+            Self.unmix(&planes[channel], &right, frames, Int32(mixShift), mixWeight)
+            swap(&right, &planes[channel + 1])
+        }
+        if shift > 0 { for index in 0..<count { Self.extend(&planes[channel + index], frames, Int32(shift), lowBits, index, count) } }
         return frames
     }
 
-    private mutating func unmix(_ channel: Int, _ frames: Int, _ shift: Int32, _ weight: Int32) {
+    private static func unmix(_ left: inout [Int32], _ right: inout [Int32], _ frames: Int, _ shift: Int32, _ weight: Int32) {
+        precondition(frames <= left.count && frames <= right.count)
         for frame in 0..<frames {
-            let sum = planes[channel][frame], difference = planes[channel + 1][frame]
-            let left = sum &+ difference &- (weight &* difference) >> shift
-            planes[channel][frame] = left
-            planes[channel + 1][frame] = left &- difference
+            let difference = right[frame], sum = left[frame] &+ difference &- (weight &* difference) &>> shift
+            left[frame] = sum
+            right[frame] = sum &- difference
         }
     }
 
-    private mutating func readResiduals(_ bits: inout SoundBits, _ frames: Int, _ width: Int, _ multiplier: Int) throws {
-        var history = initialHistory, wasZero = 0, frame = 0
+    private static func extend(_ plane: inout [Int32], _ frames: Int, _ shift: Int32, _ lowBits: [Int32], _ start: Int, _ step: Int) {
+        for frame in 0..<frames { plane[frame] = plane[frame] &<< shift | lowBits[start &+ frame &* step] }
+    }
+
+    private func readResiduals(_ bits: inout SoundBits, _ frames: Int, _ width: Int, _ multiplier: Int, into residuals: inout [Int32]) throws {
+        let limit = riceLimit
+        var reader = bits, history = initialHistory, wasZero = 0, frame = 0
         while frame < frames {
-            guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
-            let order = min(Self.log2(history >> 9 + 3), riceLimit)
-            let value = Self.readRice(&bits, order, width)
-            let folded = value + wasZero
-            residuals[frame] = Int32(truncatingIfNeeded: folded & 1 == 0 ? folded >> 1 : -((folded + 1) >> 1))
-            frame += 1
-            history = value > 0xffff ? 0xffff : multiplier * folded + history - (multiplier * history) >> 9
+            guard reader.left >= 0 else { throw LoomAudioPayloadError.truncated }
+            let value = Self.readRice(&reader, min(Self.log2(history &>> 9 &+ 3), limit), width), folded = value &+ wasZero
+            residuals[frame] = Int32(truncatingIfNeeded: folded &>> 1 ^ (0 &- (folded & 1)))
+            frame &+= 1
+            history = value > 0xffff ? 0xffff : multiplier &* folded &+ history &- (multiplier &* history) &>> 9
             wasZero = 0
-            guard history << 2 < 512, frame < frames else { continue }
-            wasZero = 1
+            guard history < 128, frame < frames else { continue }
             let zeroOrder = history.leadingZeroBitCount - 32 - 24 + (history + 16) >> 6
-            let run = Self.readRun(&bits, zeroOrder, riceLimit)
+            let run = Self.readRun(&reader, zeroOrder, limit)
             guard run <= frames - frame else { throw LoomAudioPayloadError.badFormat }
             for index in frame..<(frame + run) { residuals[index] = 0 }
             frame += run
-            if run >= 0xffff { wasZero = 0 }
+            wasZero = run < 0xffff ? 1 : 0
             history = 0
         }
-        guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
+        guard reader.left >= 0 else { throw LoomAudioPayloadError.truncated }
+        bits = reader
     }
 
     private static func log2(_ value: Int) -> Int { Int.bitWidth - 1 - value.leadingZeroBitCount }
 
+    @inline(__always)
     private static func readRice(_ bits: inout SoundBits, _ order: Int, _ width: Int) -> Int {
-        let ones = min(9, (~bits.peek(9) & 0x1ff).leadingZeroBitCount - (Int.bitWidth - 9))
-        if ones == 9 {
-            bits.skip(9)
-            return bits.read(width)
-        }
-        bits.skip(ones + 1)
-        guard order != 1 else { return ones }
-        return ones * (1 << order - 1) + readTail(&bits, order)
+        readCode(&bits, order, 1 &<< order &- 1, width)
     }
 
+    @inline(__always)
     private static func readRun(_ bits: inout SoundBits, _ order: Int, _ limit: Int) -> Int {
-        let ones = min(9, (~bits.peek(9) & 0x1ff).leadingZeroBitCount - (Int.bitWidth - 9))
-        if ones == 9 {
-            bits.skip(9)
-            return bits.read(16)
-        }
-        bits.skip(ones + 1)
-        return ones * ((1 << order - 1) & (1 << limit - 1)) + readTail(&bits, order)
+        readCode(&bits, order, (1 << order - 1) & (1 << limit - 1), 16)
     }
 
-    private static func readTail(_ bits: inout SoundBits, _ order: Int) -> Int {
-        guard order > 0 else { return 0 }
-        let value = bits.peek(order)
-        bits.skip(value < 2 ? order - 1 : order)
-        return value < 2 ? 0 : value - 1
+    @inline(__always)
+    private static func readCode(_ bits: inout SoundBits, _ order: Int, _ scale: Int, _ width: Int) -> Int {
+        let window = bits.window, ones = (~window).leadingZeroBitCount
+        guard ones < 9 else {
+            bits.skip(9 &+ width)
+            return SoundBits.top(window &<< 9, width)
+        }
+        let tail = SoundBits.top(window &<< UInt64(truncatingIfNeeded: ones &+ 1), order)
+        bits.skip(ones &+ (tail < 2 ? max(order, 1) : order &+ 1))
+        return ones &* scale &+ max(tail &- 1, 0)
     }
 }
 
@@ -196,6 +205,7 @@ private struct ALACPredictor {
         for frame in 1..<max(1, min(count + 1, frames)) { output[frame] = ((residuals[frame] &+ output[frame - 1]) << spare) >> spare }
         guard count + 1 < frames else { return }
         var weights = weights
+        guard count > 8 || width > 25 else { return follow(residuals, into: &output, frames, spare, half) }
         for frame in (count + 1)..<frames {
             let base = output[frame - count - 1]
             var sum = half
@@ -211,6 +221,34 @@ private struct ALACPredictor {
                 if error &* sign <= 0 { break }
             }
         }
+    }
+
+    private func follow(_ residuals: [Int32], into output: inout [Int32], _ frames: Int, _ spare: Int32, _ half: Int32) {
+        let count = weights.count
+        var weights = SIMD8<Int32>(), places = SIMD8<Int32>(), recent = SIMD8<Int32>(), used = SIMD8<Int32>()
+        for index in 0..<count {
+            (weights[7 - index], places[7 - index]) = (self.weights[index], Int32(count - index))
+            (recent[7 - index], used[7 - index]) = (output[count - index], -1)
+        }
+        let shifts = SIMD8<Int32>(repeating: shift), rounding = SIMD8<Int32>(repeating: 1 << shift - 1)
+        for frame in (count + 1)..<frames {
+            let base = output[frame - count - 1], error = residuals[frame], offsets = (SIMD8(repeating: base) &- recent) & used
+            let value = ((error &+ base &+ (half &- (weights &* offsets).wrappedSum()) &>> shift) &<< spare) &>> spare
+            output[frame] = value
+            recent = SIMD8(lowHalf: SIMD4(recent[1], recent[2], recent[3], recent[4]), highHalf: SIMD4(recent[5], recent[6], recent[7], value))
+            guard error != 0 else { continue }
+            let sign = error &>> 31, flip = SIMD8(repeating: sign), below = offsets &>> 31, above = (0 &- offsets) &>> 31
+            let parts = (((offsets ^ below) &- below &+ (rounding & flip)) &>> shifts) &* places
+            let low = Self.sums(parts.lowHalf), high = Self.sums(parts.highHalf) &+ SIMD4(repeating: low[3])
+            let left = SIMD8(lowHalf: low, highHalf: high) &- parts &- SIMD8(repeating: (error ^ sign) &- sign)
+            weights = ((weights &- (((below &- above) ^ flip) &- flip) & (left &>> 31)) &<< 16) &>> 16
+        }
+    }
+
+    @inline(__always)
+    private static func sums(_ values: SIMD4<Int32>) -> SIMD4<Int32> {
+        let pairs = values &+ SIMD4(0, values[0], values[1], values[2])
+        return pairs &+ SIMD4(0, 0, pairs[0], pairs[1])
     }
 
     private static func sum(_ values: inout [Int32], _ frames: Int, _ width: Int) {

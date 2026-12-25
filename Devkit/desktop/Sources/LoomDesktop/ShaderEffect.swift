@@ -134,7 +134,7 @@ struct EffectShade {
         self.moves = effect.moves
         size = bounds.size
         animated = moves && !painter.reducesMotion
-        arguments = ShaderArguments(fields?["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        arguments = ShaderArguments(fields?["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? (program == nil ? 1e6 : ShaderArguments.unlimited) : Double(LoomShaderCode.maxUntrustedArgument))
         passes = ShaderEffect.passes(of: e.style.shader) ?? []
         if effect == .grayscale, passes.isEmpty, arguments.values[0].x <= 0 { return nil }
         area = c.t.area(bounds)
@@ -190,6 +190,7 @@ struct EffectShade {
 final class EffectClock {
     fileprivate weak var owner: Element?
     fileprivate let time = ShaderTime()
+    fileprivate var frames = 0
 
     var isNeeded: Bool { owner.map { ShaderEffect($0) != nil } ?? false }
 
@@ -197,11 +198,14 @@ final class EffectClock {
 }
 
 extension Painter {
+    func shownEffectFrames(_ e: Element) -> Int { effectClocks[ObjectIdentifier(e)].flatMap { $0.owner === e ? $0.frames : nil } ?? 0 }
+
     fileprivate func effectTime(_ e: Element, running: Bool, start: Double, end: Double) -> (seconds: Double, moving: Bool)? {
         let id = ObjectIdentifier(e), known = effectClocks[id].flatMap { $0.owner === e ? $0 : nil }
         guard running || known != nil else { return nil }
         let clock = known ?? EffectClock(e)
         effectClocks[id] = clock
+        clock.frames += 1
         let value: Value
         if case let .record(fields) = e.style.shader { value = fields["clock"] ?? .null } else { value = .null }
         let moving = clock.time.sample(value, running: running, in: self, start: start, end: end)

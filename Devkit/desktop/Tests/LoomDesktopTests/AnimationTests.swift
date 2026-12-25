@@ -370,20 +370,22 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try still.paint(3, ["on": .bool(true)]).wake)
     }
 
-    func testBorderSidesGrowWhileTheSameSidesAreShown() throws {
-        func sides(_ border: String) throws -> [Insets] {
+    func testABorderGrowsAndChangesSides() throws {
+        func sides(_ border: String) throws -> [CGRect]? {
             let stage = try box(border + #".animation(duration: 1, curve: "linear")"#)
             _ = try stage.paint(2)
             _ = try stage.paint(3, ["on": .bool(true)])
             let middle = try stage.paint(3.5), end = try stage.paint(4.1)
-            XCTAssertEqual(middle.wake != nil, middle.look.sides != end.look.sides)
+            XCTAssertEqual(middle.wake != nil, middle.look.sides != nil)
             XCTAssertNil(end.wake)
-            return [middle.look.sides, end.look.sides]
+            XCTAssertNil(end.look.sides)
+            return middle.look.sides
         }
-        XCTAssertEqual(try sides(##".border("#000000", top: on ? 60 : 4, leading: 2)"##),
-                       [Insets(top: 32, leading: 2, bottom: 0, trailing: 0), Insets(top: 60, leading: 2, bottom: 0, trailing: 0)])
-        let switched = Insets(top: 0, leading: 0, bottom: 8, trailing: 0)
-        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, bottom: on ? 8 : 0)"##), [switched, switched])
+        func strip(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 20 : 4, leading: 2)"##), [strip(0, 0, 40, 12), strip(0, 12, 2, 28)])
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, bottom: on ? 8 : 0)"##), [strip(0, 16, 40, 6)])
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, leading: on ? 0 : 2, bottom: on ? 4 : 0, trailing: on ? 2 : 0)"##), [strip(0, 18, 40, 4), strip(19, 2, 2, 36)])
+        XCTAssertNil(try sides(##".border("#000000", top: 4, bottom: on ? 8 : 0)"##))
     }
 
     func testAShadowMovesGrowsAndFades() throws {
@@ -794,6 +796,23 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(drawn, CGRect(x: 20, y: 20, width: 60, height: 20))
     }
 
+    func testATurnedPictureDoesNotJumpWhenItsPaddingStartsToChange() throws {
+        let stage = try Stage("""
+        state on = false
+        ZStack(alignment: .topLeading) { Image("face").frame(width: 100, height: 60).padding(leading: on ? 40 : 0).rotation(180).animation(duration: 1, curve: "linear") }.fillWidth().fillHeight()
+        """)
+        var drawn = CGRect.null
+        stage.painter.art = { _, canvas, rect in
+            drawn = canvas.place.bounds(rect)
+            return true
+        }
+        for (time, on, left) in [(0, false, 0), (1, true, 0), (1.5, true, 20), (2, true, 40)] as [(Double, Bool, CGFloat)] {
+            stage.draw(time, ["on": .bool(on)])
+            XCTAssertEqual(drawn.minX, left, accuracy: 0.001, "\(time)")
+            XCTAssertEqual(drawn.maxX, 100, accuracy: 0.001, "\(time)")
+        }
+    }
+
     func testAPillChangesItsCornersDuringTheWholeAnimation() throws {
         let stage = try box(".cornerRadius(on ? 8 : 999).animation(duration: 1, curve: \"linear\")")
         try stage.paint(0)
@@ -959,6 +978,7 @@ final class AnimationTests: XCTestCase {
             Path(on ? (more ? "M0 0 L10 20" : "M0 0 L10 10") : "M0 0 L10 5").border("#000000", 2).frame(width: 100, height: 100).id("fitted")
             Rect().fill("#ffffff").frame(width: 40, height: 40).border("#000000", top: on ? (more ? 30 : 20) : 4)
                 .shadow(color: "#000000", radius: on ? (more ? 20 : 12) : 4, x: on ? (more ? 16 : 8) : 0, y: 0, opacity: on ? (more ? 1 : 0.75) : 0.25).id("box")
+            Rect().frame(width: 40, height: 40).border("#000000", top: on ? 20 : 4, bottom: more ? 8 : 0).id("switched")
         }.fillWidth().fillHeight()
         """)
         func look(_ id: String) throws -> Shown { stage.painter.shown(try XCTUnwrap(stage.find(id))).look }
@@ -971,8 +991,10 @@ final class AnimationTests: XCTestCase {
         for (more, ends, line, fitted) in steps {
             let box = try stage.paint(1.5, ["more": .bool(more)]), shadow = try XCTUnwrap(box.look.shadow)
             XCTAssertNotNil(box.wake)
+            XCTAssertEqual(try look("switched").sides == nil, more)
             let stroke = try XCTUnwrap(look("line").pathStroke)
-            let values: [Double] = [Double(box.look.sides.top), Double(shadow.radius), Double(shadow.offset.width), Double(shadow.opacity), stroke.end]
+            let side = try XCTUnwrap(box.look.sides?.first)
+            let values: [Double] = [Double(side.height), Double(shadow.radius), Double(shadow.offset.width), Double(shadow.opacity), stroke.end]
             let starts: [Double] = [4, 4, 0, 0.25, 0.25]
             for index in starts.indices { XCTAssertEqual(values[index], part(starts[index], ends[index]), accuracy: 1e-5) }
             let outlines: [String: [Double]] = ["line": [0, 0, part(0, line), part(40, 0)], "fitted": (0..<4).map { part(fitted[$0], fitted[$0 + 4]) }]
@@ -984,7 +1006,8 @@ final class AnimationTests: XCTestCase {
         }
         let last = try stage.paint(2)
         XCTAssertNil(last.wake)
-        XCTAssertEqual([last.look.sides.top, last.look.shadow?.radius], [30, 20])
+        XCTAssertNil(last.look.sides)
+        XCTAssertEqual(last.look.shadow?.radius, 20)
         XCTAssertNil(try look("line").pathFrame)
         XCTAssertNil(try look("line").pathStroke)
     }
@@ -1020,7 +1043,7 @@ final class AnimationTests: XCTestCase {
             XCTAssertEqual(before.count, 2)
             let during = try [sizes { try stage.run("turn", start + 1) }] + [0.25, 0.5, 0.9].map { step in try sizes { try stage.paint(start + 1 + step) } }
             let width = try stage.paint(start + 1.95).look.frame.width
-            XCTAssertTrue(width > 40 && width < 160)
+            XCTAssertTrue(width > 28 && width < 148)
             let last = sizes { stage.draw(start + 3) }
             XCTAssertNotEqual(before["image"], last["image"])
             XCTAssertNotEqual(before["media"], last["media"])
@@ -1499,20 +1522,27 @@ final class AnimationTests: XCTestCase {
     func testAStructuralUpdateDoesNotAnimateBordersAndShadows() throws {
         let stage = try listStage(1, """
         state on = false
+        state more = false
         ZStack(alignment: .topLeading) { VStack(spacing: 0) {
             if on { Rect().frame(width: 40, height: 20) }
-            Rect().frame(width: 40, height: 20).border("#000000", top: on ? 8 : 4).shadow(color: "#000000", radius: on ? 12 : 4, x: 0, y: 0, opacity: on ? 0.75 : 0.25).id("box")
-            Path(on ? "M0 0 L40 0" : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: on ? 1 : 0.25).frame(width: 40, height: 40).id("line")
+            if more { Rect().frame(width: 40, height: 20) }
+            Rect().frame(width: 40, height: 20).border("#000000", top: more ? 12 : on ? 8 : 4).shadow(color: "#000000", radius: more ? 20 : on ? 12 : 4, x: 0, y: 0, opacity: more ? 1 : on ? 0.75 : 0.25).id("box")
+            Path(more ? "M0 0 L80 0" : on ? "M0 0 L40 0" : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: more ? 0.5 : on ? 1 : 0.25).frame(width: 40, height: 40).id("line")
         } }.fillWidth().fillHeight()
         """)
-        XCTAssertNotNil(stage.draw(1, ["on": .bool(true)]))
-        let look = try stage.paint(1.5).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
-        XCTAssertEqual(look.frame.minY, 20 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual([look.sides.top, look.shadow?.radius], [8, 12])
-        XCTAssertEqual(look.shadow?.opacity, 0.75)
-        XCTAssertEqual(line.frame.minY, 20 + 20 * eased(0.5), accuracy: 1e-6)
-        XCTAssertNil(line.pathFrame)
-        XCTAssertNil(line.pathStroke)
+        var from = 0.0
+        let updates: [(String, Double, Double, CGFloat, Float)] = [("on", 1, 20, 12, 0.75), ("more", 1.5, 40, 20, 1)]
+        for (name, time, to, radius, opacity) in updates {
+            XCTAssertNotNil(stage.draw(time, [name: .bool(true)]))
+            let look = try stage.paint(time + 0.25).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
+            XCTAssertEqual(Double(look.frame.minY), from + (to - from) * eased(0.25), accuracy: 1e-6)
+            XCTAssertNil(look.sides)
+            XCTAssertEqual(look.shadow?.radius, radius)
+            XCTAssertEqual(look.shadow?.opacity, opacity)
+            XCTAssertNil(line.pathFrame)
+            XCTAssertNil(line.pathStroke)
+            from = to * eased(0.5)
+        }
     }
 
     func testAReturningViewStartsInPlaceInAStructuralUpdate() throws {

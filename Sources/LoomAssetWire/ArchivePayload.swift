@@ -32,6 +32,11 @@ public enum LoomAssetArchivePayload {
     public static func encode(_ files: [String: Data]) throws -> Data {
         let total = try checkedSize(files)
         var payload = Data(capacity: total)
+        append(files, to: &payload)
+        return payload
+    }
+
+    static func append(_ files: [String: Data], to payload: inout Data) {
         LoomWireBytes.append(magic, to: &payload)
         LoomWireBytes.append(UInt32(files.count), to: &payload)
         for (name, file) in files.sorted(by: { $0.key < $1.key }) {
@@ -40,7 +45,6 @@ public enum LoomAssetArchivePayload {
             payload.append(contentsOf: name.utf8)
             payload.append(file)
         }
-        return payload
     }
 
     @discardableResult

@@ -1,4 +1,4 @@
-use loom_win32_shell::assistive::{AssistiveWatch, announce, screen_reader_flag};
+use loom_win32_shell::assistive::{AssistiveWatch, announce, screen_reader_is_running};
 use safer_ffi::prelude::*;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -24,7 +24,7 @@ pub fn notify_access_changed() {
 
 #[ffi_export]
 pub fn loom_assistive_screen_reader() -> bool {
-    screen_reader_flag() || super::access::is_active()
+    screen_reader_is_running() || super::access::is_active()
 }
 
 #[ffi_export]

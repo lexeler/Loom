@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-public final class TextViewFormattedDateData: NSObject {
+public final class TextViewFormattedDateData: LoomAttributeValue {
     public let fullDate: String
     public let menuPick: ((String) -> Void)?
 
@@ -12,7 +12,7 @@ public final class TextViewFormattedDateData: NSObject {
     }
 }
 
-public final class TextViewBlockQuoteData: NSObject {
+public final class TextViewBlockQuoteData: LoomAttributeValue {
     public let id: Int
     public let colors: LoomQuoteColors
     public let space: CGFloat

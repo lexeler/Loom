@@ -1,0 +1,11 @@
+meta background = "clear"
+meta structuralAnimation = 0
+
+state query = ""
+state placeholder = ""
+state color = "text"
+state size = 13
+
+ZStack(alignment: .topLeading) {
+  TextField("", text: $query).font(size: size).foreground(color).caretColor(color).fillWidth().frame(height: size + 4).accessibilityLabel(placeholder).id("query")
+}.fillWidth().fillHeight()

@@ -272,6 +272,20 @@ struct GlassProgramWriter {
     mutating func int(_ v: Int) { word(UInt32(truncatingIfNeeded: v)) }
     mutating func float(_ v: Float) { word(v.bitPattern) }
 
+    private mutating func floats(_ values: [Float]) {
+        int(values.count)
+        var at = bytes.count
+        bytes.append(contentsOf: repeatElement(0, count: values.count * 4))
+        for value in values {
+            let bits = value.bitPattern
+            bytes[at] = UInt8(truncatingIfNeeded: bits)
+            bytes[at + 1] = UInt8(truncatingIfNeeded: bits >> 8)
+            bytes[at + 2] = UInt8(truncatingIfNeeded: bits >> 16)
+            bytes[at + 3] = UInt8(truncatingIfNeeded: bits >> 24)
+            at += 4
+        }
+    }
+
     mutating func texture(_ t: GlassProgramTexture) {
         int(t.width)
         int(t.height)
@@ -315,8 +329,8 @@ struct GlassProgramWriter {
                     int(i)
                 }
             case .linearSampler: int(4)
-            case let .uniform(v): int(5); int(v.count); v.forEach { float($0) }
-            case let .storage(v): int(6); int(v.count); v.forEach { float($0) }
+            case let .uniform(v): int(5); floats(v)
+            case let .storage(v): int(6); floats(v)
             case .target: int(7)
             }
         }

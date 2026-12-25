@@ -49,9 +49,14 @@ public enum LoomLocaleFormatters {
 
     static func temperature(_ celsius: Double, locale: Locale, fahrenheit: Bool) -> String {
         let degrees = (fahrenheit ? celsius * 9 / 5 + 32 : celsius).rounded(.toNearestOrEven) + 0
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.maximumFractionDigits = 0
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter = cached(&temperatureFormatters, locale) {
+            let f = NumberFormatter()
+            f.locale = locale
+            f.maximumFractionDigits = 0
+            return f
+        }
         let number = formatter.string(from: NSNumber(value: degrees)) ?? String(format: "%.0f", degrees)
         return number + (fahrenheit ? "°F" : "°C")
     }
@@ -85,6 +90,7 @@ public enum LoomLocaleFormatters {
     private static var patterns: [ZoneLocaleKey: String] = [:]
     private static var clocks: [Locale: Bool] = [:]
     private static var percentFormatters: [PercentKey: NumberFormatter] = [:]
+    private static var temperatureFormatters: [Locale: NumberFormatter] = [:]
     private static var separators: [Locale: Separators] = [:]
     private static var calendars: [TimeZone: Calendar] = [:]
     #if os(Linux)
@@ -358,7 +364,9 @@ public enum LoomLocaleFormatters {
         return (found.decimal, found.grouping)
     }
 
-    static func parts(of date: Date, timeZone: TimeZone) -> Value {
+    static func parts(of date: Date, timeZone: TimeZone) -> LoomDate.Parts {
+        let offset = timeZone.secondsFromGMT(for: date)
+        if let parts = LoomDate.parts(date, offset: offset) { return parts }
         lock.lock()
         let calendar = cached(&calendars, timeZone) {
             var made = Calendar(identifier: .gregorian)
@@ -368,17 +376,8 @@ public enum LoomLocaleFormatters {
         lock.unlock()
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: date)
         let dayOfYear = calendar.ordinality(of: .day, in: .year, for: date) ?? 1
-        return .record([
-            "year": .int(c.year ?? 1970),
-            "month": .int(c.month ?? 1),
-            "day": .int(c.day ?? 1),
-            "hour": .int(c.hour ?? 0),
-            "minute": .int(c.minute ?? 0),
-            "second": .int(c.second ?? 0),
-            "weekday": .int(c.weekday ?? 1),
-            "dayOfYear": .int(dayOfYear),
-            "tzOffset": .int(timeZone.secondsFromGMT(for: date)),
-        ])
+        return LoomDate.Parts(year: c.year ?? 1970, month: c.month ?? 1, day: c.day ?? 1, dayOfYear: dayOfYear,
+                              hour: c.hour ?? 0, minute: c.minute ?? 0, second: c.second ?? 0, weekday: c.weekday ?? 1, offset: offset)
     }
 
     static let unitsDigitLimit = 80
@@ -436,6 +435,8 @@ public enum LoomLocaleFormatters {
 }
 
 extension VM {
+    private static let datePartsShape = LoomShape.builder(["year", "month", "day", "hour", "minute", "second", "weekday", "dayOfYear", "tzOffset"])
+
     static func formatBuiltin(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         let environmentLocale = env?.loomLocale ?? LoomEnvironmentDefaults.locale
         let environmentZone = env?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
@@ -444,7 +445,9 @@ extension VM {
         case .dateParts:
             guard let seconds = argument(0)?.asDouble, seconds.isFinite, seconds.magnitude <= 253_402_300_799,
                   let zone = LoomLocaleFormatters.timeZone(argument(1), fallback: environmentZone) else { return .null }
-            return LoomLocaleFormatters.parts(of: Date(timeIntervalSince1970: seconds), timeZone: zone)
+            let p = LoomLocaleFormatters.parts(of: Date(timeIntervalSince1970: seconds), timeZone: zone)
+            return datePartsShape.make(.int(p.year), .int(p.month), .int(p.day), .int(p.hour), .int(p.minute), .int(p.second),
+                                       .int(p.weekday), .int(p.dayOfYear), .int(p.offset))
         case .shortTime:
             guard let hour = argument(0)?.asInt, let minute = argument(1)?.asInt, (0...23).contains(hour), (0...59).contains(minute),
                   let locale = LoomLocaleFormatters.locale(argument(2), fallback: environmentLocale) else { return .null }

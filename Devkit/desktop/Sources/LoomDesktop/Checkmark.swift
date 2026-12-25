@@ -25,7 +25,7 @@ final class Checkmark {
     }
 
     func pose(at time: Double) -> (opacity: Double, scale: Double) {
-        LoomCheckboxMotionPlan.pose(from: from, isOn: isOn, elapsed: time - start, spring: PressScales.spring)
+        LoomCheckboxMotionPlan.pose(from: from, isOn: isOn, elapsed: time - start, spring: LoomPressFeedback.springCurve)
     }
 }
 

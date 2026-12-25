@@ -5,6 +5,17 @@ import LoomGeometry
 public typealias LoomColor = CGColor
 public typealias LoomPixelImage = CGImage
 public typealias LoomColorSpace = CGColorSpace
+
+public extension LoomColor {
+    static func attribute(_ value: Any?) -> LoomColor? {
+        guard let value, CFGetTypeID(value as CFTypeRef) == typeID else { return nil }
+        return (value as! LoomColor)
+    }
+}
+
+package extension LoomPixelImage {
+    static let packsBGRARows = true
+}
 #else
 public final class LoomColor: LoomAttributeValue {
     public let red: CGFloat
@@ -20,9 +31,15 @@ public final class LoomColor: LoomAttributeValue {
         super.init()
     }
 
+    public convenience init(gray: CGFloat, alpha: CGFloat) {
+        let level = CGFloat(LoomGenericRGB.sRGB(gray: Double(gray)))
+        self.init(red: level, green: level, blue: level, alpha: alpha)
+    }
+
     public static let black = LoomColor(red: 0, green: 0, blue: 0)
     public static let white = LoomColor(red: 1, green: 1, blue: 1)
     public static let clear = LoomColor(red: 0, green: 0, blue: 0, alpha: 0)
+    public static func attribute(_ value: Any?) -> LoomColor? { value as? LoomColor }
 
     public var numberOfComponents: Int { 4 }
     public var components: [CGFloat]? { [red, green, blue, alpha] }
@@ -47,18 +64,30 @@ public final class LoomColorSpace: Hashable {
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
-public final class LoomPixelImage {
+public final class LoomPixelImage: Equatable {
+    public static func == (a: LoomPixelImage, b: LoomPixelImage) -> Bool { a === b }
+
     public let width: Int
     public let height: Int
     public let bytesPerRow: Int
     public let pixels: [UInt8]
 
     public init?(width: Int, height: Int, bytesPerRow: Int, pixels: [UInt8]) {
-        guard width > 0, height > 0, bytesPerRow >= width * 4, pixels.count >= bytesPerRow * height else { return nil }
+        guard width > 0, height > 0, bytesPerRow / 4 >= width, pixels.count / bytesPerRow >= height else { return nil }
         self.width = width
         self.height = height
         self.bytesPerRow = bytesPerRow
         self.pixels = pixels
+    }
+
+    package static let packsBGRARows = false
+
+    package static func bgra(width: Int, height: Int, bytesPerRow: Int, pixels: [UInt8], space: LoomColorSpace) -> LoomPixelImage? {
+        LoomPixelImage(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+    }
+
+    package func bgraPixels(space: LoomColorSpace) -> (bytesPerRow: Int, pixels: [UInt8])? {
+        (bytesPerRow, pixels)
     }
 
     public func cropping(to rect: CGRect) -> LoomPixelImage? {

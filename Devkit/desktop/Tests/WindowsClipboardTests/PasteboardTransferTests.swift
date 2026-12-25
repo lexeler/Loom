@@ -39,8 +39,9 @@ final class PasteboardTransferTests: XCTestCase {
     func testFailedConcealmentCannotPublishUnmarkedText() {
         let owner = FakeOwner()
         let board = WindowsPasteboard(Clipboard(owner))
-        owner.contention = 5
+        owner.contention = .max
         board.declareTypes([.string, .concealed])
+        owner.contention = 0
         XCTAssertFalse(board.setString("private", forType: .string))
         XCTAssertNil(board.string(forType: .string))
         owner.fail = .concealed

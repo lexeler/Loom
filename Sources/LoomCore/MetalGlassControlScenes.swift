@@ -5,24 +5,24 @@ public enum MetalGlassControlScenes {
 
     public static func scene(_ name: String) -> MetalGlassScene? {
         switch name {
-        case "large_dark_key": return largeDarkKey()
-        case "large_dark_nonkey": return largeDarkNonkey()
-        case "large_light_key": return largeLightKey()
-        case "large_light_nonkey": return largeLightNonkey()
-        case "lens": return lens()
-        case "regular_dark_key": return regularDarkKey()
-        case "regular_dark_nonkey": return regularDarkNonkey()
-        case "regular_light_key": return regularLightKey()
-        case "regular_light_nonkey": return regularLightNonkey()
-        case "xl_dark_key": return xlDarkKey()
-        case "xl_dark_nonkey": return xlDarkNonkey()
-        case "xl_light_key": return xlLightKey()
-        case "xl_light_nonkey": return xlLightNonkey()
+        case "large_dark_key": return largeDarkKey
+        case "large_dark_nonkey": return largeDarkNonkey
+        case "large_light_key": return largeLightKey
+        case "large_light_nonkey": return largeLightNonkey
+        case "lens": return lens
+        case "regular_dark_key": return regularDarkKey
+        case "regular_dark_nonkey": return regularDarkNonkey
+        case "regular_light_key": return regularLightKey
+        case "regular_light_nonkey": return regularLightNonkey
+        case "xl_dark_key": return xlDarkKey
+        case "xl_dark_nonkey": return xlDarkNonkey
+        case "xl_light_key": return xlLightKey
+        case "xl_light_nonkey": return xlLightNonkey
         default: return nil
         }
     }
 
-    private static func largeDarkKey() -> MetalGlassScene {
+    private static let largeDarkKey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 9.799999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.125, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 0.5, "BleedDarkenBlend": 0, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 9.799999999999999, "BleedOpacity": 0, "BlurDistance0": -14, "BlurDistance1": -1, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0.8999999761581421, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0.5, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.308310866355896, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.125, "FaceColorMatrixMaxLuma": 0.6000000238418579, "FaceColorMatrixMaxLumaSDR": 0.6000000238418579, "FaceColorMatrixSaturation": 1.2999999523162842, "FaceColorMatrixWhite": 1.125, "FaceOpacity": 1, "InnerRefractionAmount": -14, "InnerRefractionHeight": 7, "KeyFillHighlightAmount": 0.4, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.25, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 1.3089969389957472, "KeyFillHighlightSpreadSDR": 1.3089969389957472, "MaxHeadroom": 9999, "OuterRefractionAmount": 16, "OuterRefractionHeight": 16, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0.6000000238418579, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0.05999999865889549, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.03999999910593033, "ShadowRadius": 4, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [0, 0, 0, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -45,9 +45,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_large_3seg_dark_key", canvas: [141.5, 28], scale: 2, backdropScale: 0.5, marginWidth: 16, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 141.5, 28], cornerRadius: 14, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func largeDarkNonkey() -> MetalGlassScene {
+    private static let largeDarkNonkey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 9.799999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.125, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 0.5, "BleedDarkenBlend": 0, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 9.799999999999999, "BleedOpacity": 0, "BlurDistance0": 0, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0.8999999761581421, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0.4000000059604645, "BlurOpacity1": 0.4000000059604645, "BlurOpacity2": 1, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.308310866355896, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.07999999821186066, "FaceColorMatrixMaxLuma": 0.6000000238418579, "FaceColorMatrixMaxLumaSDR": 0.6000000238418579, "FaceColorMatrixSaturation": 1.2999999523162842, "FaceColorMatrixWhite": 1.125, "FaceOpacity": 1, "InnerRefractionAmount": -14, "InnerRefractionHeight": 7, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.1875, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 2.0943951023931953, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 1, "SDRGradientDistance1": 1, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0, "ShadowRadius": 0, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [0, 0, 0, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -70,9 +70,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_large_3seg_dark_nonkey", canvas: [141.5, 28], scale: 2, backdropScale: 0.5, marginWidth: 0.5, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 141.5, 28], cornerRadius: 14, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func largeLightKey() -> MetalGlassScene {
+    private static let largeLightKey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 9.799999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.8999999761581421, "BleedColorMatrixSaturation": 1.2000000476837158, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 9.799999999999999, "BleedOpacity": 0, "BlurDistance0": -14, "BlurDistance1": -1, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0.8999999761581421, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0.5, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.0696101188659668, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.4000000059604645, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 0.9399999976158142, "FaceColorMatrixSaturation": 1.2000000476837158, "FaceColorMatrixWhite": 1.0299999713897705, "FaceOpacity": 1, "InnerRefractionAmount": -14, "InnerRefractionHeight": 7, "KeyFillHighlightAmount": 0.4, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.25, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 1.6755160819145565, "KeyFillHighlightSpreadSDR": 1.8500490071139892, "MaxHeadroom": 9999, "OuterRefractionAmount": 16, "OuterRefractionHeight": 16, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0.6000000238418579, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0.05999999865889549, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.03999999910593033, "ShadowRadius": 4, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [1, 1, 1, 0.20000000298023224], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -95,9 +95,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_large_3seg_light_key", canvas: [141.5, 28], scale: 2, backdropScale: 0.5, marginWidth: 16, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 141.5, 28], cornerRadius: 14, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func largeLightNonkey() -> MetalGlassScene {
+    private static let largeLightNonkey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 9.799999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.8999999761581421, "BleedColorMatrixSaturation": 1.2000000476837158, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 9.799999999999999, "BleedOpacity": 0, "BlurDistance0": 0, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0.8999999761581421, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0.4000000059604645, "BlurOpacity1": 0.4000000059604645, "BlurOpacity2": 1, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.4000000059604645, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 0.9399999976158142, "FaceColorMatrixSaturation": 1.2000000476837158, "FaceColorMatrixWhite": 0.9599999785423279, "FaceOpacity": 1, "InnerRefractionAmount": -14, "InnerRefractionHeight": 7, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.1875, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 2.0943951023931953, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 1, "SDRGradientDistance1": 1, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0, "ShadowRadius": 0, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [1, 1, 1, 0.20000000298023224], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -120,9 +120,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_large_3seg_light_nonkey", canvas: [141.5, 28], scale: 2, backdropScale: 0.5, marginWidth: 0.5, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 141.5, 28], cornerRadius: 14, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func lens() -> MetalGlassScene {
+    private static let lens: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 0, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 0, "BleedOpacity": 0, "BlurDistance0": -10, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 0, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0, "BlurOpacity3": 0, "BlurRadius": 0, "FaceColorMatrixBlack": 0, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 1, "FaceColorMatrixSaturation": 1, "FaceColorMatrixWhite": 1, "FaceOpacity": 1, "InnerRefractionAmount": -6.6, "InnerRefractionHeight": 4.4, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.3, "KeyFillHighlightEffectOffset": -1, "KeyFillHighlightHeight": 1, "KeyFillHighlightSpread": 1.5707963267948966, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 3, "RingShadowMask": 0, "RingShadowOffset": 8, "RingShadowOpacity": 0.10000000149011612, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 11, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.0010000000474974513, "ShadowRadius": 8, "ShadowVibrancyContribution": 0], colors: ["BleedColorMatrixFillColor": [0, 0, 0, 0], "FaceColorMatrixFillColor": [1, 1, 1, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 1]], shadowOffset: [0, 7])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -158,9 +158,9 @@ public enum MetalGlassControlScenes {
         f.edgeOpacityEnd = 0
         s.foreground = f
         return s
-    }
+    }()
 
-    private static func regularDarkKey() -> MetalGlassScene {
+    private static let regularDarkKey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 8.399999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.125, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 0.5, "BleedDarkenBlend": 0, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 8.399999999999999, "BleedOpacity": 0, "BlurDistance0": -12, "BlurDistance1": -1, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0.8999999761581421, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0.5, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.308310866355896, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.125, "FaceColorMatrixMaxLuma": 0.6000000238418579, "FaceColorMatrixMaxLumaSDR": 0.6000000238418579, "FaceColorMatrixSaturation": 1.2999999523162842, "FaceColorMatrixWhite": 1.125, "FaceOpacity": 1, "InnerRefractionAmount": -12, "InnerRefractionHeight": 6, "KeyFillHighlightAmount": 0.4, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.25, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 1.3089969389957472, "KeyFillHighlightSpreadSDR": 1.3089969389957472, "MaxHeadroom": 9999, "OuterRefractionAmount": 16, "OuterRefractionHeight": 16, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0.6000000238418579, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0.05999999865889549, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.03999999910593033, "ShadowRadius": 4, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [0, 0, 0, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -183,9 +183,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_regular_3seg_dark_key", canvas: [135.5, 24], scale: 2, backdropScale: 0.5, marginWidth: 16, smoothness: 4, elements: [MetalGlassElement(frame: [0, 0, 135.5, 24], cornerRadius: 12, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func regularDarkNonkey() -> MetalGlassScene {
+    private static let regularDarkNonkey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 8.399999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.125, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 0.5, "BleedDarkenBlend": 0, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 8.399999999999999, "BleedOpacity": 0, "BlurDistance0": 0, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0.8999999761581421, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0.4000000059604645, "BlurOpacity1": 0.4000000059604645, "BlurOpacity2": 1, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.308310866355896, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.07999999821186066, "FaceColorMatrixMaxLuma": 0.6000000238418579, "FaceColorMatrixMaxLumaSDR": 0.6000000238418579, "FaceColorMatrixSaturation": 1.2999999523162842, "FaceColorMatrixWhite": 1.125, "FaceOpacity": 1, "InnerRefractionAmount": -12, "InnerRefractionHeight": 6, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.1875, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 2.0943951023931953, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 1, "SDRGradientDistance1": 1, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0, "ShadowRadius": 0, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [0, 0, 0, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -208,9 +208,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_regular_3seg_dark_nonkey", canvas: [135.5, 24], scale: 2, backdropScale: 0.5, marginWidth: 0.5, smoothness: 4, elements: [MetalGlassElement(frame: [0, 0, 135.5, 24], cornerRadius: 12, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func regularLightKey() -> MetalGlassScene {
+    private static let regularLightKey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 8.399999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.8999999761581421, "BleedColorMatrixSaturation": 1.2000000476837158, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 8.399999999999999, "BleedOpacity": 0, "BlurDistance0": -12, "BlurDistance1": -1, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0.8999999761581421, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0.5, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.0696101188659668, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.4000000059604645, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 0.9399999976158142, "FaceColorMatrixSaturation": 1.2000000476837158, "FaceColorMatrixWhite": 1.0299999713897705, "FaceOpacity": 1, "InnerRefractionAmount": -12, "InnerRefractionHeight": 6, "KeyFillHighlightAmount": 0.4, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.25, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 1.6755160819145565, "KeyFillHighlightSpreadSDR": 1.8500490071139892, "MaxHeadroom": 9999, "OuterRefractionAmount": 16, "OuterRefractionHeight": 16, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0.6000000238418579, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0.05999999865889549, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.03999999910593033, "ShadowRadius": 4, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [1, 1, 1, 0.20000000298023224], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -233,9 +233,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_regular_3seg_light_key", canvas: [135.5, 24], scale: 2, backdropScale: 0.5, marginWidth: 16, smoothness: 4, elements: [MetalGlassElement(frame: [0, 0, 135.5, 24], cornerRadius: 12, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func regularLightNonkey() -> MetalGlassScene {
+    private static let regularLightNonkey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 8.399999999999999, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.8999999761581421, "BleedColorMatrixSaturation": 1.2000000476837158, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 8.399999999999999, "BleedOpacity": 0, "BlurDistance0": 0, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0.8999999761581421, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0.4000000059604645, "BlurOpacity1": 0.4000000059604645, "BlurOpacity2": 1, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.4000000059604645, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 0.9399999976158142, "FaceColorMatrixSaturation": 1.2000000476837158, "FaceColorMatrixWhite": 0.9599999785423279, "FaceOpacity": 1, "InnerRefractionAmount": -12, "InnerRefractionHeight": 6, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.1875, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 2.0943951023931953, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 1, "SDRGradientDistance1": 1, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0, "ShadowRadius": 0, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [1, 1, 1, 0.20000000298023224], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -258,9 +258,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_regular_3seg_light_nonkey", canvas: [135.5, 24], scale: 2, backdropScale: 0.5, marginWidth: 0.5, smoothness: 4, elements: [MetalGlassElement(frame: [0, 0, 135.5, 24], cornerRadius: 12, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func xlDarkKey() -> MetalGlassScene {
+    private static let xlDarkKey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 12.6, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.125, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 0.5, "BleedDarkenBlend": 0, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 12.6, "BleedOpacity": 0, "BlurDistance0": -18, "BlurDistance1": -1, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0.8999999761581421, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0.5, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.308310866355896, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.125, "FaceColorMatrixMaxLuma": 0.6000000238418579, "FaceColorMatrixMaxLumaSDR": 0.6000000238418579, "FaceColorMatrixSaturation": 1.2999999523162842, "FaceColorMatrixWhite": 1.125, "FaceOpacity": 1, "InnerRefractionAmount": -18, "InnerRefractionHeight": 9, "KeyFillHighlightAmount": 0.4, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.25, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 1.3089969389957472, "KeyFillHighlightSpreadSDR": 1.3089969389957472, "MaxHeadroom": 9999, "OuterRefractionAmount": 16, "OuterRefractionHeight": 16, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0.6000000238418579, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0.05999999865889549, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.03999999910593033, "ShadowRadius": 4, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [0, 0, 0, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -283,9 +283,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_xl_3seg_dark_key", canvas: [151.5, 36], scale: 2, backdropScale: 0.5, marginWidth: 16, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 151.5, 36], cornerRadius: 18, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func xlDarkNonkey() -> MetalGlassScene {
+    private static let xlDarkNonkey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 12.6, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.125, "BleedColorMatrixSaturation": 1, "BleedColorMatrixWhite": 0.5, "BleedDarkenBlend": 0, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 12.6, "BleedOpacity": 0, "BlurDistance0": 0, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0.8999999761581421, "BlurFillLightenOpacity": 0, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0.4000000059604645, "BlurOpacity1": 0.4000000059604645, "BlurOpacity2": 1, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.308310866355896, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.07999999821186066, "FaceColorMatrixMaxLuma": 0.6000000238418579, "FaceColorMatrixMaxLumaSDR": 0.6000000238418579, "FaceColorMatrixSaturation": 1.2999999523162842, "FaceColorMatrixWhite": 1.125, "FaceOpacity": 1, "InnerRefractionAmount": -18, "InnerRefractionHeight": 9, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.1875, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 2.0943951023931953, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 1, "SDRGradientDistance1": 1, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0, "ShadowRadius": 0, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [0, 0, 0, 0], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -308,9 +308,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_xl_3seg_dark_nonkey", canvas: [151.5, 36], scale: 2, backdropScale: 0.5, marginWidth: 0.5, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 151.5, 36], cornerRadius: 18, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func xlLightKey() -> MetalGlassScene {
+    private static let xlLightKey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 12.6, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.8999999761581421, "BleedColorMatrixSaturation": 1.2000000476837158, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 12.6, "BleedOpacity": 0, "BlurDistance0": -18, "BlurDistance1": -1, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0.8999999761581421, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0, "BlurOpacity1": 0, "BlurOpacity2": 0.5, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1.0696101188659668, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.4000000059604645, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 0.9399999976158142, "FaceColorMatrixSaturation": 1.2000000476837158, "FaceColorMatrixWhite": 1.0299999713897705, "FaceOpacity": 1, "InnerRefractionAmount": -18, "InnerRefractionHeight": 9, "KeyFillHighlightAmount": 0.4, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.25, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 1.6755160819145565, "KeyFillHighlightSpreadSDR": 1.8500490071139892, "MaxHeadroom": 9999, "OuterRefractionAmount": 16, "OuterRefractionHeight": 16, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0.6000000238418579, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0.05999999865889549, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 0, "SDRGradientDistance1": 0, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0.03999999910593033, "ShadowRadius": 4, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [1, 1, 1, 0.20000000298023224], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -333,9 +333,9 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_xl_3seg_light_key", canvas: [151.5, 36], scale: 2, backdropScale: 0.5, marginWidth: 16, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 151.5, 36], cornerRadius: 18, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 
-    private static func xlLightNonkey() -> MetalGlassScene {
+    private static let xlLightNonkey: MetalGlassScene = {
         let inputs = MetalGlassInputs(numbers: ["BleedAmount": 12.6, "BleedBlurRadius": 0, "BleedColorMatrixBlack": 0.8999999761581421, "BleedColorMatrixSaturation": 1.2000000476837158, "BleedColorMatrixWhite": 1, "BleedDarkenBlend": 1, "BleedDistance0": 1, "BleedDistance1": 0, "BleedHeight": 12.6, "BleedOpacity": 0, "BlurDistance0": 0, "BlurDistance1": 0, "BlurDistance2": 0, "BlurDistance3": 0, "BlurFillBlurRadius": 8, "BlurFillDarkenOpacity": 0, "BlurFillLightenOpacity": 0.8999999761581421, "BlurFillNormalOpacity": 0.5, "BlurOpacity0": 0.4000000059604645, "BlurOpacity1": 0.4000000059604645, "BlurOpacity2": 1, "BlurOpacity3": 1, "BlurRadius": 5, "Clamp": 1, "ClampPreserveHue": 0, "FaceColorMatrixBlack": 0.4000000059604645, "FaceColorMatrixMaxLuma": 1, "FaceColorMatrixMaxLumaSDR": 0.9399999976158142, "FaceColorMatrixSaturation": 1.2000000476837158, "FaceColorMatrixWhite": 0.9599999785423279, "FaceOpacity": 1, "InnerRefractionAmount": -18, "InnerRefractionHeight": 9, "KeyFillHighlightAmount": 0.5, "KeyFillHighlightAngle": 1.5707963267948966, "KeyFillHighlightColorBias": -0.1875, "KeyFillHighlightEffectOffset": -0.5, "KeyFillHighlightHeight": 0.5, "KeyFillHighlightSpread": 2.0943951023931953, "KeyFillHighlightSpreadSDR": 2.0943951023931953, "MaxHeadroom": 9999, "OuterRefractionAmount": 0, "OuterRefractionHeight": 0, "RefractionDistance0": -1, "RefractionDistance1": 0, "RefractionOpacity": 0, "RingShadowBlurRadius": 5, "RingShadowMask": 1, "RingShadowOffset": 8, "RingShadowOpacity": 0, "RingShadowStrokeWidth": 4, "SDRGradientDistance0": 1, "SDRGradientDistance1": 1, "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 1, "SDRShadowOpacity": 0, "ShadowAmount": 0, "ShadowBlurRadius": 0, "ShadowColorMatrixBlack": 0, "ShadowColorMatrixSaturation": 1, "ShadowColorMatrixWhite": 1, "ShadowDistanceOffset": 0, "ShadowHeight": 0, "ShadowOpacity": 0, "ShadowRadius": 0, "ShadowVibrancyContribution": 0], colors: ["FaceColorMatrixFillColor": [1, 1, 1, 0.20000000298023224], "ShadowColorMatrixFillColor": [0, 0, 0, 0.30000001192092896]], shadowOffset: [0, 8])
         var rim = MetalGlassRim()
         rim.keyAngle = 0
@@ -358,5 +358,5 @@ public enum MetalGlassControlScenes {
         rim.backdropAware = false
         let s = MetalGlassScene(name: "segmented_toolbar_xl_3seg_light_nonkey", canvas: [151.5, 36], scale: 2, backdropScale: 0.5, marginWidth: 0.5, smoothness: 10, elements: [MetalGlassElement(frame: [0, 0, 151.5, 36], cornerRadius: 18, continuous: true, gradientOvalization: 0)], inputs: inputs, rim: rim)
         return s
-    }
+    }()
 }

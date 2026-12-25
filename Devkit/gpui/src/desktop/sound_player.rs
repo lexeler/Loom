@@ -2,20 +2,24 @@ use super::audio::{self, RATE, lock};
 use loom_media::{SOUND_RATE, decode_sound};
 use safer_ffi::prelude::*;
 use std::{
+    collections::VecDeque,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
     thread,
 };
 
 const MAX_VOICES: usize = 32;
+const MAX_KEPT_BYTES: usize = SOUND_RATE as usize * 10 * size_of::<[f32; 2]>();
 const _: () = assert!(RATE == SOUND_RATE);
+
+type Samples = Arc<Vec<f32>>;
 
 struct Voice {
     id: u32,
     volume: f32,
-    samples: Option<Vec<f32>>,
+    samples: Option<Samples>,
     at: usize,
 }
 
@@ -26,6 +30,40 @@ struct Mixer {
 
 static LAST: AtomicU32 = AtomicU32::new(0);
 static MIXER: Mutex<Mixer> = Mutex::new(Mixer::new());
+static KEPT: Mutex<Kept> = Mutex::new(Kept(VecDeque::new()));
+
+struct Kept(VecDeque<(Vec<u8>, Samples)>);
+
+fn size((file, samples): &(Vec<u8>, Samples)) -> usize {
+    file.len() + size_of_val(&samples[..])
+}
+
+impl Kept {
+    fn find(&mut self, file: &[u8]) -> Option<Samples> {
+        let place = self.0.iter().position(|(kept, _)| kept == file)?;
+        self.0.make_contiguous()[place..].rotate_left(1);
+        self.0.back().map(|(_, samples)| Arc::clone(samples))
+    }
+
+    fn keep(&mut self, sound: (Vec<u8>, Samples)) {
+        if size(&sound) > MAX_KEPT_BYTES || self.find(&sound.0).is_some() {
+            return;
+        }
+        self.0.push_back(sound);
+        while self.0.iter().map(size).sum::<usize>() > MAX_KEPT_BYTES {
+            self.0.pop_front();
+        }
+    }
+}
+
+fn decoded(file: Vec<u8>, kept: &Mutex<Kept>) -> Option<Samples> {
+    let found = lock(kept).find(&file);
+    found.or_else(|| {
+        let samples = Arc::new(decode_sound(&file)?);
+        lock(kept).keep((file, Arc::clone(&samples)));
+        Some(samples)
+    })
+}
 
 impl Mixer {
     const fn new() -> Self {
@@ -40,7 +78,7 @@ impl Mixer {
         fits
     }
 
-    fn start(&mut self, id: u32, samples: Option<Vec<f32>>) -> bool {
+    fn start(&mut self, id: u32, samples: Option<Samples>) -> bool {
         let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == id) else { return false };
         voice.samples = samples;
         if voice.samples.is_none() {
@@ -108,24 +146,23 @@ pub fn loom_sound_audible() -> bool {
 }
 
 #[ffi_export]
-pub fn loom_sound_play(bytes: c_slice::Ref<'_, u8>, volume: f32) -> u32 {
+pub fn loom_sound_open(volume: f32) -> u32 {
     let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
-    if !lock(&MIXER).add(id, volume) {
-        return 0;
-    }
+    if lock(&MIXER).add(id, volume) { id } else { 0 }
+}
+
+#[ffi_export]
+pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>) {
     let bytes = bytes.to_vec();
     let started = thread::Builder::new().name("loom-sound".into()).spawn(move || {
-        let samples = decode_sound(&bytes);
-        drop(bytes);
+        let samples = decoded(bytes, &KEPT);
         if lock(&MIXER).start(id, samples) {
             run();
         }
     });
     if started.is_err() {
         lock(&MIXER).stop(id);
-        return 0;
     }
-    id
 }
 
 #[ffi_export]
@@ -146,7 +183,7 @@ mod tests {
         let mut mixer = Mixer::new();
         for (id, volume, samples) in sounds {
             assert!(mixer.add(*id, *volume));
-            mixer.start(*id, Some(samples.to_vec()));
+            mixer.start(*id, Some(samples.to_vec().into()));
         }
         mixer
     }
@@ -181,21 +218,21 @@ mod tests {
         let mut mixer = mixer(&[]);
         assert!(mixer.add(1, 1.) && mixer.add(2, 1.) && mixer.add(3, 1.));
         mixer.stop(1);
-        assert!(!mixer.start(1, Some(vec![1.; 2])));
+        assert!(!mixer.start(1, Some(vec![1.; 2].into())));
         assert!(!mixer.start(2, None));
         assert_eq!(mixer.voices.len(), 1);
-        assert!(mixer.start(3, Some(vec![1.; 2])));
+        assert!(mixer.start(3, Some(vec![1.; 2].into())));
     }
 
     #[test]
     fn one_player_serves_all_sounds() {
         let mut mixer = mixer(&[(1, 1., &[1.; 2])]);
         assert!(mixer.add(2, 1.) && mixer.add(3, 1.));
-        assert!(!mixer.start(2, Some(vec![1.; 2])));
+        assert!(!mixer.start(2, Some(vec![1.; 2].into())));
         assert!(!mixer.finish(true));
         assert!(!mixer.mix(&mut [0.; 2]));
         assert!(mixer.finish(true));
-        assert!(mixer.start(3, Some(vec![1.; 2])));
+        assert!(mixer.start(3, Some(vec![1.; 2].into())));
         assert!(mixer.finish(false));
         assert!(mixer.voices.is_empty());
     }
@@ -205,17 +242,48 @@ mod tests {
     fn sounds_reach_the_device_and_end() {
         assert!(loom_sound_audible());
         let files = ["tone.ogg", "tone.mp3", "tone.caf"].map(|name| std::fs::read(format!("../media/fixtures/{name}")).unwrap());
+        let play = |file: &[u8]| {
+            let id = loom_sound_open(0.2);
+            assert_ne!(id, 0);
+            loom_sound_start(id, file.into());
+            id
+        };
         for file in &files {
-            assert_ne!(loom_sound_play(file.as_slice().into(), 0.2), 0);
+            play(file);
         }
-        let stopped = loom_sound_play(files[0].as_slice().into(), 0.2);
-        loom_sound_stop(stopped);
-        assert_ne!(loom_sound_play(b"not a sound"[..].into(), 1.), 0);
+        loom_sound_stop(play(&files[0]));
+        play(b"not a sound");
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !lock(&MIXER).voices.is_empty() || lock(&MIXER).playing {
             assert!(std::time::Instant::now() < end);
             thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_sound_is_decoded_once_and_broken_data_is_not_kept() {
+        let kept = Mutex::new(Kept(VecDeque::new()));
+        let file = std::fs::read("../media/fixtures/tone.ogg").unwrap();
+        let first = decoded(file.clone(), &kept).unwrap();
+        assert_eq!(*first, decode_sound(&file).unwrap());
+        assert!(Arc::ptr_eq(&first, &decoded(file, &kept).unwrap()));
+        assert!(decoded(b"not a sound".to_vec(), &kept).is_none());
+        assert_eq!(lock(&kept).0.len(), 1);
+    }
+
+    #[test]
+    fn the_sound_that_rested_longest_makes_room() {
+        let mut kept = Kept(VecDeque::new());
+        let third = Arc::new(vec![0.; MAX_KEPT_BYTES / size_of::<f32>() / 3 - 1]);
+        for file in [1, 2, 3, 1, 4] {
+            kept.keep((vec![file], Arc::clone(&third)));
+        }
+        let files = |kept: &Kept| kept.0.iter().map(|(file, _)| file[0]).collect::<Vec<_>>();
+        assert_eq!(files(&kept), [3, 1, 4]);
+        assert!(kept.find(&[2]).is_none() && kept.find(&[3]).is_some());
+        assert_eq!(files(&kept), [1, 4, 3]);
+        kept.keep((vec![5], vec![0.; MAX_KEPT_BYTES / size_of::<f32>()].into()));
+        assert_eq!(files(&kept), [1, 4, 3]);
     }
 
     #[test]

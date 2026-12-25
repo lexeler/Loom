@@ -34,7 +34,10 @@ public struct ParticleBody {
     public var mask: UInt32 = .max
 
     private let rest: [SIMD3<Float>]
+    private let restNorm: Float
     private let weights: [Float]
+    private let hasPins: Bool
+    private let invRestMeasure: Float
     private let pressure: Float
     private let compressibility: Float
     private let minimumMeasure: Float
@@ -45,6 +48,9 @@ public struct ParticleBody {
     private var gradients: [SIMD3<Float>]
     private var density: [Float] = []
     private var neighbors: [SIMD2<Int>] = []
+    private var laneX: [SIMD4<Float>] = []
+    private var laneY: [SIMD4<Float>] = []
+    private var laneZ: [SIMD4<Float>] = []
     private var quietSteps = 0
     private var grab: (index: Int, target: SIMD3<Float>)?
 
@@ -150,19 +156,42 @@ public struct ParticleBody {
         }
         triangles = faces
         rest = vertices
+        var normSum: Float = 0
+        for p in vertices { normSum += simd_length_squared(p) }
+        restNorm = normSum
         positions = vertices.map { $0 + center }
         previous = positions
         weights = vertices.indices.map { pins.contains($0) ? 0 : 1 }
+        hasPins = !pins.isEmpty
         velocities = weights.map { velocity * $0 }
         gradients = Array(repeating: .zero, count: vertices.count)
         edges = pairs.map { ParticleEdge(a: $0.x, b: $0.y, length: simd_distance(vertices[$0.x], vertices[$0.y])) }
-        restMeasure = Self.measure(vertices, triangles: faces, is3D: is3D)
+        let m = Self.measure(vertices, triangles: faces, is3D: is3D)
+        restMeasure = m
+        invRestMeasure = m > 0 ? 1 / m : 0
+        if kind == .fluid || kind == .particles {
+            let blocks = (vertices.count + 3) >> 2
+            let nan4 = SIMD4<Float>(repeating: .nan)
+            laneX = Array(repeating: nan4, count: blocks)
+            laneY = Array(repeating: nan4, count: blocks)
+            laneZ = Array(repeating: nan4, count: blocks)
+            if kind == .fluid {
+                density = Array(repeating: 1, count: vertices.count)
+                neighbors.reserveCapacity(Self.maxEdges)
+            }
+        }
     }
 
-    public var center: SIMD3<Float> { positions.reduce(.zero, +) / Float(positions.count) }
+    public var center: SIMD3<Float> {
+        var sum = SIMD3<Float>.zero
+        for p in positions { sum += p }
+        return sum / Float(positions.count)
+    }
+
     public var bounds: (lower: SIMD3<Float>, upper: SIMD3<Float>) {
         var lower = positions[0], upper = lower
-        for p in positions {
+        for i in 1..<positions.count {
+            let p = positions[i]
             lower = simd_min(lower, p)
             upper = simd_max(upper, p)
         }
@@ -174,13 +203,21 @@ public struct ParticleBody {
     static func measure(_ points: [SIMD3<Float>], triangles: [SIMD3<Int>], is3D: Bool) -> Float {
         let origin = points[0]
         if is3D {
-            return triangles.reduce(Float(0)) { sum, face in
-                sum + simd_dot(points[face.x] - origin, simd_cross(points[face.y] - origin, points[face.z] - origin)) / 6
+            var sum: Float = 0
+            for face in triangles {
+                sum += simd_dot(points[face.x] - origin, simd_cross(points[face.y] - origin, points[face.z] - origin)) / 6
             }
+            return sum
         }
-        return points.indices.reduce(Float(0)) { sum, i in
-            sum + simd_cross(points[i] - origin, points[(i + 1) % points.count] - origin).z * 0.5
+        let n = points.count
+        var sum: Float = 0
+        var prev = points[0] - origin
+        for i in 1..<n {
+            let cur = points[i] - origin
+            sum += prev.x * cur.y - prev.y * cur.x
+            prev = cur
         }
+        return sum * 0.5
     }
 
     public func sample(_ index: Int, alpha: Float) -> SIMD3<Float> {
@@ -231,11 +268,28 @@ public struct ParticleBody {
         let h = Self.interval
         torn = 0
         let attenuation = 1 / (1 + damping * h)
-        for i in positions.indices { previous[i] = positions[i] }
-        for i in positions.indices where weights[i] > 0 {
-            let total = gravity * gravityScale + acceleration(positions[i], velocities[i])
-            velocities[i] = velocities[i] * attenuation + total * h
-            positions[i] += velocities[i] * h
+        let scaledGravity = gravity * gravityScale
+        let n = positions.count
+        if !hasPins {
+            for i in 0..<n {
+                let p = positions[i]
+                previous[i] = p
+                let total = scaledGravity + acceleration(p, velocities[i])
+                let v = velocities[i] * attenuation + total * h
+                velocities[i] = v
+                positions[i] = p + v * h
+            }
+        } else {
+            for i in 0..<n {
+                let p = positions[i]
+                previous[i] = p
+                if weights[i] > 0 {
+                    let total = scaledGravity + acceleration(p, velocities[i])
+                    let v = velocities[i] * attenuation + total * h
+                    velocities[i] = v
+                    positions[i] = p + v * h
+                }
+            }
         }
         var pressureLambda: Float = 0
         for iteration in 0..<3 {
@@ -249,46 +303,110 @@ public struct ParticleBody {
                 if !is3D { matchRing() }
                 solvePressure(&pressureLambda)
             }
-            for i in positions.indices where weights[i] > 0 {
-                positions[i] = project(positions[i], previous[i], radius)
+            if !hasPins {
+                for i in 0..<n {
+                    positions[i] = project(positions[i], previous[i], radius)
+                }
+            } else {
+                for i in 0..<n where weights[i] > 0 {
+                    positions[i] = project(positions[i], previous[i], radius)
+                }
             }
         }
-        if kind == .soft && (measure < restMeasure * 0.08 || tangled()) {
-            positions = previous
+        if kind == .soft && collapsedOrTangled() {
+            for i in 0..<n { positions[i] = previous[i] }
         }
         var speedSquared: Float = 0
-        for i in positions.indices where weights[i] > 0 {
-            let delta = positions[i] - previous[i]
-            velocities[i] = delta / h
-            speedSquared = max(speedSquared, simd_length_squared(delta))
+        if !hasPins {
+            for i in 0..<n {
+                let delta = positions[i] - previous[i]
+                velocities[i] = delta / h
+                speedSquared = max(speedSquared, simd_length_squared(delta))
+            }
+        } else {
+            for i in 0..<n where weights[i] > 0 {
+                let delta = positions[i] - previous[i]
+                velocities[i] = delta / h
+                speedSquared = max(speedSquared, simd_length_squared(delta))
+            }
         }
         let tolerance = max(radius * 0.0005, 0.000015)
         quietSteps = speedSquared < tolerance * tolerance && grab == nil ? quietSteps + 1 : 0
         if quietSteps >= 96 {
             sleeping = true
-            previous = positions
+            for i in 0..<n { previous[i] = positions[i] }
         }
     }
 
-    private func tangled() -> Bool {
+    private func collapsedOrTangled() -> Bool {
         let center = self.center
+        let minMeasure = restMeasure * 0.08
         if is3D {
+            var vol: Float = 0
             for face in triangles {
                 let u = positions[face.x] - center, v = positions[face.y] - center, w = positions[face.z] - center
-                if simd_dot(u, simd_cross(v, w)) < 0 { return true }
+                let d = simd_dot(u, simd_cross(v, w))
+                if d < 0 { return true }
+                vol += d
             }
+            return vol / 6 < minMeasure
         } else {
-            for i in positions.indices {
-                let u = positions[i] - center, v = positions[(i + 1) % positions.count] - center
-                if simd_cross(u, v).z < 0 { return true }
+            let n = positions.count
+            var area: Float = 0
+            let first = positions[0] - center
+            var u = first
+            for i in 1..<n {
+                let v = positions[i] - center
+                let c = u.x * v.y - u.y * v.x
+                if c < 0 { return true }
+                area += c
+                u = v
             }
+            let last = u.x * first.y - u.y * first.x
+            if last < 0 { return true }
+            return (area + last) * 0.5 < minMeasure
         }
-        return false
     }
 
     private mutating func solveEdges() {
-        let tearing = kind != .soft && tearRatio > 1 ? tearRatio : .infinity
-        torn += Self.solve(&edges, weights: weights, stiffness: stiffness, tearing: tearing, points: &positions)
+        let canTear = kind != .soft && tearRatio > 1
+        if !canTear {
+            if !hasPins {
+                let halfStiff = stiffness * 0.5
+                for i in edges.indices {
+                    let edge = edges[i]
+                    guard edge.intact else { continue }
+                    let ia = edge.a, ib = edge.b
+                    let a = positions[ia], b = positions[ib]
+                    let delta = b - a
+                    let distSq = simd_length_squared(delta)
+                    let distance = distSq.squareRoot()
+                    guard distance > 0.000001 else { continue }
+                    let correction = delta * ((distance - edge.length) * halfStiff / distance)
+                    positions[ia] = a + correction
+                    positions[ib] = b - correction
+                }
+            } else {
+                for i in edges.indices {
+                    let edge = edges[i]
+                    guard edge.intact else { continue }
+                    let ia = edge.a, ib = edge.b
+                    let weightA = weights[ia], weightB = weights[ib]
+                    let weight = weightA + weightB
+                    guard weight > 0 else { continue }
+                    let a = positions[ia], b = positions[ib]
+                    let delta = b - a
+                    let distSq = simd_length_squared(delta)
+                    let distance = distSq.squareRoot()
+                    guard distance > 0.000001 else { continue }
+                    let correction = delta * ((distance - edge.length) * stiffness / (distance * weight))
+                    positions[ia] = a + correction * weightA
+                    positions[ib] = b - correction * weightB
+                }
+            }
+            return
+        }
+        torn += Self.solve(&edges, weights: weights, stiffness: stiffness, tearing: tearRatio, points: &positions)
     }
 
     private static func solve(_ edges: inout [ParticleEdge], weights: [Float], stiffness: Float, tearing: Float, points: inout [SIMD3<Float>]) -> Int {
@@ -296,122 +414,269 @@ public struct ParticleBody {
         for i in edges.indices {
             let edge = edges[i]
             guard edge.intact else { continue }
-            let a = SIMD4(points[edge.a], 0), b = SIMD4(points[edge.b], 0)
-            let weightA = weights[edge.a], weightB = weights[edge.b]
-            let delta = b - a
-            let squares = delta * delta
-            let distance = (squares.x + squares.y + squares.z).squareRoot()
+            let ia = edge.a, ib = edge.b
+            let weightA = weights[ia], weightB = weights[ib]
             let weight = weightA + weightB
-            guard distance > 0.000001, weight > 0 else { continue }
+            guard weight > 0 else { continue }
+            let a = points[ia], b = points[ib]
+            let delta = b - a
+            let distSq = simd_length_squared(delta)
+            let distance = distSq.squareRoot()
+            guard distance > 0.000001 else { continue }
             if distance > edge.length * tearing {
                 edges[i].tear()
                 torn += 1
                 continue
             }
             let correction = delta * ((distance - edge.length) * stiffness / (distance * weight))
-            let movedA = a + correction * weightA, movedB = b - correction * weightB
-            points[edge.a] = SIMD3(movedA.x, movedA.y, movedA.z)
-            points[edge.b] = SIMD3(movedB.x, movedB.y, movedB.z)
+            points[ia] = a + correction * weightA
+            points[ib] = b - correction * weightB
         }
         return torn
     }
 
     private mutating func matchRing() {
         let center = self.center
-        var cosine: Float = 0, sine: Float = 0, norm: Float = 0
-        for i in positions.indices {
+        var cosine: Float = 0, sine: Float = 0
+        let n = positions.count
+        for i in 0..<n {
             let local = positions[i] - center
-            cosine += simd_dot(local, rest[i])
-            sine += simd_cross(rest[i], local).z
-            norm += simd_length_squared(rest[i])
+            let r = rest[i]
+            cosine += local.x * r.x + local.y * r.y
+            sine += r.x * local.y - r.y * local.x
         }
         let alignment = (cosine * cosine + sine * sine).squareRoot()
         guard alignment > 0.000001 else { return }
-        let scale = min(max(alignment / norm, 0.5), 1.5) / alignment
+        let scale = min(max(alignment / restNorm, 0.5), 1.5) / alignment
         cosine *= scale
         sine *= scale
-        for i in positions.indices {
+        let blend = stiffness * 0.18
+        for i in 0..<n {
             let point = rest[i]
             let target = center + SIMD3(cosine * point.x - sine * point.y, sine * point.x + cosine * point.y, 0)
-            positions[i] += (target - positions[i]) * (stiffness * 0.18)
+            positions[i] += (target - positions[i]) * blend
         }
     }
 
     private mutating func solvePressure(_ lambda: inout Float) {
         guard restMeasure > 0 else { return }
         let target = restMeasure * pressure
-        let current = measure
         let floor = restMeasure * minimumMeasure
-        let constraint = current - max(target, floor)
-        let normalizer = 1 / restMeasure
+        let normalizer = invRestMeasure
+        let n = positions.count
+        let current: Float
+        var denominator: Float = 0
+        let scale: Float
         if is3D {
             let origin = center
-            for i in gradients.indices { gradients[i] = .zero }
+            let factor = normalizer / 6
+            scale = factor
+            for i in 0..<n { gradients[i] = .zero }
+            var vol: Float = 0
             for f in triangles {
                 let a = positions[f.x] - origin, b = positions[f.y] - origin, c = positions[f.z] - origin
-                gradients[f.x] += simd_cross(b, c) * (normalizer / 6)
-                gradients[f.y] += simd_cross(c, a) * (normalizer / 6)
-                gradients[f.z] += simd_cross(a, b) * (normalizer / 6)
+                let bc = simd_cross(b, c)
+                vol += simd_dot(a, bc)
+                gradients[f.x] += bc
+                gradients[f.y] += simd_cross(c, a)
+                gradients[f.z] += simd_cross(a, b)
             }
+            current = vol / 6
+            var rawDenom: Float = 0
+            for i in 0..<n { rawDenom += simd_length_squared(gradients[i]) }
+            denominator = rawDenom * (factor * factor)
         } else {
-            for i in gradients.indices {
-                let delta = positions[(i + 1) % positions.count] - positions[(i + positions.count - 1) % positions.count]
-                gradients[i] = SIMD3(delta.y, -delta.x, 0) * (0.5 * normalizer)
+            current = measure
+            scale = 1
+            let halfNorm = 0.5 * normalizer
+            for i in 0..<n {
+                let nextIdx = i + 1 == n ? 0 : i + 1
+                let prevIdx = i == 0 ? n - 1 : i - 1
+                let delta = positions[nextIdx] - positions[prevIdx]
+                let g = SIMD3(delta.y, -delta.x, 0) * halfNorm
+                gradients[i] = g
+                denominator += g.x * g.x + g.y * g.y
             }
         }
-        var denominator: Float = 0
-        for i in gradients.indices { denominator += simd_length_squared(gradients[i]) }
         guard denominator > 0.000000001 else { return }
+        let constraint = current - max(target, floor)
         let compliance = SoftStep.gasCompliance(current: current, rest: restMeasure, floor: floor, compressibility: compressibility)
         let alpha = compliance * denominator
         let correction = (-constraint * normalizer - alpha * lambda) / (denominator + alpha)
         lambda += correction
-        for i in positions.indices { positions[i] += gradients[i] * correction }
+        let step = correction * scale
+        for i in 0..<n { positions[i] += gradients[i] * step }
+    }
+
+    private mutating func packLanes() {
+        let n = positions.count
+        let blocks = (n + 3) >> 2
+        if laneX.count != blocks {
+            let nan4 = SIMD4<Float>(repeating: .nan)
+            laneX = Array(repeating: nan4, count: blocks)
+            laneY = Array(repeating: nan4, count: blocks)
+            laneZ = Array(repeating: nan4, count: blocks)
+        }
+        var b = 0
+        var i = 0
+        while i + 3 < n {
+            let p0 = positions[i], p1 = positions[i + 1], p2 = positions[i + 2], p3 = positions[i + 3]
+            laneX[b] = SIMD4(p0.x, p1.x, p2.x, p3.x)
+            laneY[b] = SIMD4(p0.y, p1.y, p2.y, p3.y)
+            laneZ[b] = SIMD4(p0.z, p1.z, p2.z, p3.z)
+            i += 4
+            b += 1
+        }
+        if i < n {
+            var vx = SIMD4<Float>(repeating: .nan)
+            var vy = SIMD4<Float>(repeating: .nan)
+            var vz = SIMD4<Float>(repeating: .nan)
+            var lane = 0
+            while i < n {
+                let p = positions[i]
+                vx[lane] = p.x
+                vy[lane] = p.y
+                vz[lane] = p.z
+                i += 1
+                lane += 1
+            }
+            laneX[b] = vx
+            laneY[b] = vy
+            laneZ[b] = vz
+        }
     }
 
     private mutating func solveParticles() {
         if kind == .fluid { solveFluid(); return }
-        let diameter = radius * 2, reachSquared = diameter * diameter
-        for i in positions.indices {
-            var j = i
-            while let next = Self.near(positions[i], reachSquared, in: positions, after: j) {
-                j = next.index
-                let distance = next.squared.squareRoot()
-                let delta = positions[j] - positions[i]
-                let direction = distance > 0.000001 ? delta / distance : SIMD3<Float>(1, 0, 0)
-                let correction = direction * ((diameter - distance) * 0.42)
-                positions[i] -= correction
-                positions[j] += correction
+        let count = positions.count
+        guard count > 1 else { return }
+        packLanes()
+        let blocks = laneX.count
+        let diameter = radius * 2
+        let reachSquared = diameter * diameter
+        let reachSq4 = SIMD4<Float>(repeating: reachSquared)
+        for i in 0..<(count - 1) {
+            var pi = positions[i]
+            var px = SIMD4<Float>(repeating: pi.x)
+            var py = SIMD4<Float>(repeating: pi.y)
+            var pz = SIMD4<Float>(repeating: pi.z)
+            var j = i + 1
+            let alignedEnd = min((j + 3) & ~3, count)
+            while j < alignedEnd {
+                let pj = positions[j]
+                let delta = pj - pi
+                let sq = simd_length_squared(delta)
+                if sq < reachSquared {
+                    let distance = sq.squareRoot()
+                    let direction = distance > 0.000001 ? delta / distance : SIMD3<Float>(1, 0, 0)
+                    let correction = direction * ((diameter - distance) * 0.42)
+                    pi -= correction
+                    let nj = pj + correction
+                    positions[i] = pi
+                    positions[j] = nj
+                    laneX[i >> 2][i & 3] = pi.x
+                    laneY[i >> 2][i & 3] = pi.y
+                    laneZ[i >> 2][i & 3] = pi.z
+                    laneX[j >> 2][j & 3] = nj.x
+                    laneY[j >> 2][j & 3] = nj.y
+                    laneZ[j >> 2][j & 3] = nj.z
+                    px = SIMD4<Float>(repeating: pi.x)
+                    py = SIMD4<Float>(repeating: pi.y)
+                    pz = SIMD4<Float>(repeating: pi.z)
+                }
+                j += 1
+            }
+            var block = j >> 2
+            while block < blocks {
+                let dx = laneX[block] - px
+                let dy = laneY[block] - py
+                let dz = laneZ[block] - pz
+                let d2 = dx * dx + dy * dy + dz * dz
+                if any(d2 .< reachSq4) {
+                    let base = block << 2
+                    let end = min(base + 4, count)
+                    for jj in base..<end {
+                        let pj = positions[jj]
+                        let delta = pj - pi
+                        let sq = simd_length_squared(delta)
+                        if sq < reachSquared {
+                            let distance = sq.squareRoot()
+                            let direction = distance > 0.000001 ? delta / distance : SIMD3<Float>(1, 0, 0)
+                            let correction = direction * ((diameter - distance) * 0.42)
+                            pi -= correction
+                            let nj = pj + correction
+                            positions[i] = pi
+                            positions[jj] = nj
+                            laneX[i >> 2][i & 3] = pi.x
+                            laneY[i >> 2][i & 3] = pi.y
+                            laneZ[i >> 2][i & 3] = pi.z
+                            laneX[block][jj & 3] = nj.x
+                            laneY[block][jj & 3] = nj.y
+                            laneZ[block][jj & 3] = nj.z
+                            px = SIMD4<Float>(repeating: pi.x)
+                            py = SIMD4<Float>(repeating: pi.y)
+                            pz = SIMD4<Float>(repeating: pi.z)
+                        }
+                    }
+                }
+                block += 1
             }
         }
     }
 
-    private static func near(_ point: SIMD3<Float>, _ reachSquared: Float, in points: [SIMD3<Float>], after index: Int) -> (index: Int, squared: Float)? {
-        for i in (index + 1)..<points.count {
-            let squared = simd_distance_squared(points[i], point)
-            if squared < reachSquared { return (i, squared) }
-        }
-        return nil
-    }
-
     private mutating func solveFluid() {
+        let count = positions.count
         let diameter = radius * 2
         let reach = diameter * 1.7
         let reachSquared = reach * reach
-        if density.count != positions.count { density = Array(repeating: 1, count: positions.count) }
-        else { for i in density.indices { density[i] = 1 } }
+        if density.count != count { density = Array(repeating: 1, count: count) }
+        else { for i in 0..<count { density[i] = 1 } }
         neighbors.removeAll(keepingCapacity: true)
-        let count = positions.count
-        for i in 0..<count where neighbors.count < Self.maxEdges {
-            let position = positions[i]
-            for j in (i + 1)..<count {
-                let squared = simd_distance_squared(positions[j], position)
-                guard squared < reachSquared, neighbors.count < Self.maxEdges else { continue }
-                let weight = 1 - squared / reachSquared
-                let kernel = weight * weight * weight
-                density[i] += kernel
-                density[j] += kernel
-                neighbors.append(SIMD2(i, j))
+        packLanes()
+        let blocks = laneX.count
+        let reachSq4 = SIMD4<Float>(repeating: reachSquared)
+        for i in 0..<count {
+            if neighbors.count >= Self.maxEdges { break }
+            let pi = positions[i]
+            let px = SIMD4<Float>(repeating: pi.x)
+            let py = SIMD4<Float>(repeating: pi.y)
+            let pz = SIMD4<Float>(repeating: pi.z)
+            var j = i + 1
+            let alignedEnd = min((j + 3) & ~3, count)
+            while j < alignedEnd {
+                let squared = simd_distance_squared(positions[j], pi)
+                if squared < reachSquared {
+                    let weight = 1 - squared / reachSquared
+                    let kernel = weight * weight * weight
+                    density[i] += kernel
+                    density[j] += kernel
+                    neighbors.append(SIMD2(i, j))
+                    if neighbors.count >= Self.maxEdges { break }
+                }
+                j += 1
+            }
+            if neighbors.count >= Self.maxEdges { break }
+            var block = j >> 2
+            while block < blocks {
+                let dx = laneX[block] - px
+                let dy = laneY[block] - py
+                let dz = laneZ[block] - pz
+                let d2 = dx * dx + dy * dy + dz * dz
+                let mask = d2 .< reachSq4
+                if any(mask) {
+                    let base = block << 2
+                    for lane in 0..<4 where mask[lane] {
+                        let jj = base + lane
+                        let weight = 1 - d2[lane] / reachSquared
+                        let kernel = weight * weight * weight
+                        density[i] += kernel
+                        density[jj] += kernel
+                        neighbors.append(SIMD2(i, jj))
+                        if neighbors.count >= Self.maxEdges { break }
+                    }
+                    if neighbors.count >= Self.maxEdges { break }
+                }
+                block += 1
             }
         }
         for pair in neighbors {

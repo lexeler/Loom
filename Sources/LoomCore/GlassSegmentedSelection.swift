@@ -1,15 +1,15 @@
-public struct GlassSegmentedSelection {
+struct GlassSegmentedSelection {
     private var applied: Int?
     private var released: Int?
 
-    public init(_ selected: Int?) {
+    init(_ selected: Int?) {
         applied = selected
     }
 
-    public mutating func release(_ index: Int) { released = index }
-    public mutating func forgetRelease() { released = nil }
+    mutating func release(_ index: Int) { released = index }
+    mutating func forgetRelease() { released = nil }
 
-    public mutating func follow(_ selected: Int, isPressed: Bool) -> (index: Int, animated: Bool)? {
+    mutating func follow(_ selected: Int, isPressed: Bool) -> (index: Int, animated: Bool)? {
         guard !isPressed else { return nil }
         defer {
             released = nil

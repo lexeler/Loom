@@ -3,6 +3,7 @@ use safer_ffi::{prelude::*, slice};
 
 pub const HANDLE: u64 = u64::MAX;
 pub const MAX_SIDE: u32 = 2048;
+pub const MAX_PAGE_SIDE: u32 = 8192;
 const SHARED_MIN_BYTES: usize = 4096;
 
 fn hosted(items: &mut [Media], id: u32) -> Option<&mut Media> {
@@ -29,14 +30,39 @@ pub fn loom_image_push(id: u32, width: u32, height: u32, rgba: Option<slice::Ref
     if !sides.contains(&width) || !sides.contains(&height) || rgba.len() != width as usize * height as usize * 4 {
         return false;
     }
+    show(id, width, height, swap_red_blue(&rgba))
+}
+
+#[ffi_export]
+pub fn loom_image_push_rows(id: u32, width: u32, height: u32, stride: u32, bgra: Option<slice::Ref<'_, u8>>) -> bool {
+    let Some(bgra) = bgra else { return false };
+    let (sides, row, stride) = (1..=MAX_PAGE_SIDE, width as usize * 4, stride as usize);
+    if !sides.contains(&width) || !sides.contains(&height) || stride < row || bgra.len() / stride < height as usize {
+        return false;
+    }
+    let pixels = if stride == row {
+        bgra[..row * height as usize].to_vec()
+    } else {
+        bgra.chunks_exact(stride).take(height as usize).map(|line| &line[..row]).collect::<Vec<_>>().concat()
+    };
+    show(id, width, height, pixels)
+}
+
+#[cfg(target_os = "linux")]
+pub fn show_page(id: u32, (width, height): (u32, u32), bgra: Vec<u8>) -> bool {
+    show(id, width, height, bgra)
+}
+
+fn show(id: u32, width: u32, height: u32, bgra: Vec<u8>) -> bool {
     STORE.with_borrow_mut(|s| {
         let Some(media) = hosted(&mut s.items, id) else { return false };
         let Some(ticket) = s.last_ticket.checked_add(1) else { return false };
-        let Some(pixels) = Pixmap::from_bgra(width, height, swap_red_blue(&rgba)) else { return false };
+        let shares = media.tick == 0 && bgra.len() > SHARED_MIN_BYTES;
+        let Some(pixels) = Pixmap::from_bgra(width, height, bgra) else { return false };
         s.last_ticket = ticket;
         media.host_ticket = ticket;
         media.size = (width, height);
-        media.pixels = Some(if media.tick == 0 && rgba.len() > SHARED_MIN_BYTES { s.still_images.intern(pixels) } else { pixels });
+        media.replace_pixels(if shares { s.still_images.intern(pixels) } else { pixels });
         media.tick += 1;
         media.stamp = super::next_stamp();
         media.reduced = None;
@@ -302,6 +328,27 @@ mod tests {
             let media = &s.items[index as usize];
             assert!(!media.reducing && media.reduced.is_some());
         });
+        reset();
+    }
+
+    #[test]
+    fn rows_of_a_picture_keep_their_colors_without_the_padding() {
+        let _guard = exclusive();
+        reset();
+        let id = loom_image_create();
+        let push = |width, height, stride, bgra: &[u8]| loom_image_push_rows(id, width, height, stride, Some(bgra.into()));
+        let tight = [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 128];
+        assert!(push(2, 2, 8, &tight));
+        assert_eq!((shown(id).unwrap(), loom_image_width(id), loom_image_height(id)), (tight.to_vec(), 2, 2));
+        let padded = [1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, 7, 8, 9, 255, 10, 11, 12, 128, 0, 0, 0, 0];
+        assert!(push(1, 1, 4, &tight) && push(2, 2, 12, &padded));
+        assert_eq!(shown(id).unwrap(), tight);
+        assert!(push(3840, 2160, 3840 * 4, &vec![9; 3840 * 2160 * 4]));
+        assert_eq!((loom_image_width(id), loom_image_height(id)), (3840, 2160));
+        for (width, height, stride) in [(0, 1, 4), (1, 0, 4), (2, 2, 7), (2, 3, 8), (2, 1, 0), (MAX_PAGE_SIDE + 1, 1, u32::MAX)] {
+            assert!(!push(width, height, stride, &tight), "{width} {height} {stride}");
+        }
+        assert_eq!((loom_image_width(id), loom_image_height(id)), (3840, 2160));
         reset();
     }
 

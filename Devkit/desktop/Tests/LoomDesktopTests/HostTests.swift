@@ -1040,7 +1040,7 @@ final class HostTests: XCTestCase {
         window.up(field, button: 1, clicks: 1, modifiers: 0)
         let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
         XCTAssertNil(window.openMenu)
-        let all = CGPoint(x: row.midX, y: row.midY + 20)
+        let all = CGPoint(x: row.midX, y: row.midY)
         window.down(all, button: 0, clicks: 1, modifiers: 0)
         window.up(all, button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(child.openMenu)
@@ -1049,7 +1049,7 @@ final class HostTests: XCTestCase {
         window.down(field, button: 1, clicks: 1, modifiers: 0)
         window.up(field, button: 1, clicks: 1, modifiers: 0)
         XCTAssertNotNil(child.openMenu)
-        window.down(CGPoint(x: 100, y: 5), button: 0, clicks: 1, modifiers: 0)
+        window.down(CGPoint(x: 5, y: 5), button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(child.openMenu)
     }
 
@@ -1157,11 +1157,11 @@ final class HostTests: XCTestCase {
         screen.frame(size, scale: 1, time: 0)
         let scroll = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
         let top = try XCTUnwrap(Painter.scrollIndicator(scroll))
-        XCTAssertEqual(top.minY, 22)
+        XCTAssertEqual(top.minY, 20)
         XCTAssertEqual(top.height, 24)
         screen.scroll(point, dx: 0, dy: -400, precise: true)
         let bottom = try XCTUnwrap(Painter.scrollIndicator(scroll))
-        XCTAssertEqual(bottom.maxY, 88)
+        XCTAssertEqual(bottom.maxY, 90)
         screen.show(["showKnob": .bool(false)])
         screen.frame(size, scale: 1, time: 1)
         let hidden = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)

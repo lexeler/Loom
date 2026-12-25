@@ -475,3 +475,12 @@ public struct LoomSwipeLayout {
         return LoomSwipeButtonFrame(slot: slot, opacity: contentOpacity, scale: contentScale, background: background, radius: m.cornerRadius, icon: icon, title: title, titleOpacity: titleOpacity)
     }
 }
+
+public extension LoomSwipeMotion {
+    static func playsIcon(scale: Double, opacity: Double, playing: Bool) -> Bool { min(scale, opacity) >= 0.1 || playing && scale > 0.01 }
+
+    func playsIcon(_ index: Int, in layout: LoomSwipeLayout, playing: Bool) -> Bool {
+        let order = layout.direction > 0 ? index : layout.buttons.count - 1 - index
+        return Self.playsIcon(scale: scales[order].value, opacity: opacities[order].value, playing: playing)
+    }
+}

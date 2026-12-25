@@ -9,6 +9,7 @@ fn format(kind: u32) -> Option<u32> {
         3 => Some(raw::register_format("PNG")?.get()),
         4 => Some(raw::register_format("TelegramTextPboardType")?.get()),
         5 => Some(raw::register_format("ExcludeClipboardContentFromMonitorProcessing")?.get()),
+        6 => Some(formats::CF_DIB),
         _ => None,
     }
 }

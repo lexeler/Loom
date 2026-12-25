@@ -35,6 +35,10 @@ public final class LoomBitmap {
     private var key: Key? { slot?.key }
     private var consumed = false
 
+    static func purgePools() {
+        pool.removeAll()
+    }
+
     static func draw(width: Int, height: Int, space: CGColorSpace, shareStride: Bool = false, reuses: Bool = false, _ paint: (CGContext) -> Void) -> CGImage? {
         let canvas = LoomBitmapPlan.canvasWidth(width, height: height, sharingStride: shareStride)
         guard let bitmap = LoomBitmap(width: canvas, height: height, space: space, reuses: reuses) else { return nil }
@@ -191,7 +195,7 @@ public func displayIconImage(_ image: CGImage) -> CGImage {
     return context.makeImage() ?? image
 }
 
-private func convertedBitmap(_ image: CGImage, to space: CGColorSpace) -> CGContext? {
+func convertedBitmap(_ image: CGImage, to space: CGColorSpace) -> CGContext? {
     guard let bitmap = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.bytesPerRow, space: space, bitmapInfo: image.bitmapInfo.rawValue) else { return nil }
     bitmap.setBlendMode(.copy)
     bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))

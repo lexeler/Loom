@@ -23,6 +23,10 @@ public final class LoomSnapshotImages: LoomImageSource {
         return nil
     }
 
+    public func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool {
+        images[name] != nil || fallback?.hasReadyImage(name, size: size, scale: scale, options: options) == true
+    }
+
     static func captureScale(of size: CGSize, maximumPointSize: CGFloat?, requested: CGFloat?, window: CGFloat?) -> CGFloat? {
         guard size.width >= 1, size.height >= 1 else { return nil }
         let fit = maximumPointSize.map { min(1, $0 / max(size.width, size.height)) } ?? 1

@@ -115,6 +115,24 @@ final class HorizontalListTests: XCTestCase {
         for _ in 0..<20 { try check(50) }
     }
 
+    func testAStripScrollsBackToItsStartAwayFromTheTabItRevealed() throws {
+        for alignment in ["", ", justify: .center"] {
+            for tab in [12, 21, 39] {
+                let view = LoomView(document: try LoomCompiler.compile("""
+                state widths = [60, 180, 40, 100, 40, 120, 60, 40]
+                ScrollView(.horizontal, reveal: "tab \(tab)"\(alignment)) {
+                    List(.horizontal, spacing: 0) { for i in range(40) key i { Rect().frame(width: widths[i % 8], height: 20).id("tab \\(i)") } }.padding(8)
+                }.frame(width: 200, height: 40)
+                """), frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+                view.updateNow()
+                let strip = try XCTUnwrap(strip(view))
+                XCTAssertGreaterThan(strip.scrollOffset.x, 0)
+                for _ in 0..<80 { view.scroll(strip, byX: -50) }
+                XCTAssertEqual(strip.scrollOffset.x, 0, "\(tab)\(alignment)")
+            }
+        }
+    }
+
     func testAnimatedInsertSlidesColumns() throws {
         let (view, window) = try make(Self.items(20))
         defer { window.close() }

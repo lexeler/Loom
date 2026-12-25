@@ -84,7 +84,7 @@ extension Screen {
 
     func stretchEdge(_ p: CGPoint, by dy: Double) {
         let owner = glideOwner
-        if owner == nil, let child = child(p) { return child.stretchEdge(child.local(p), by: dy) }
+        if owner == nil, let child = wheelPath.screens.last ?? child(p) { return child.stretchEdge(child.local(p), by: dy) }
         guard owner == nil || owner?.kind == .scroll,
               let e = owner?.element ?? hit(p, { $0.kind == .scroll && $0.maxScrollOffset > 0 })?.element ?? hit(p, { $0.kind == .scroll && $0.style.elastic != .none })?.element,
               ElasticEdge.allows(e, atTop: dy > 0), dy > 0 ? e.scrollOffset.y <= 0 : e.scrollOffset.y >= e.maxScrollOffset else { return }

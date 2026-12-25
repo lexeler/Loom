@@ -16,6 +16,7 @@ struct Open {
     depth: usize,
     outer: Bounds<Pixels>,
     is_whole: bool,
+    is_cut: bool,
 }
 
 #[derive_ReprC]
@@ -25,6 +26,7 @@ pub struct LoomStretch {
     pub start: u32,
     pub end: u32,
     pub whole: bool,
+    pub cut: bool,
 }
 
 impl Replay {
@@ -51,14 +53,16 @@ impl Replay {
     }
 
     pub(super) fn cut(&mut self, whole: &Bounds<Pixels>, clip: &Bounds<Pixels>) {
-        if self.open.as_ref().is_some_and(|open| *clip == open.outer) && (!is_within(whole, clip) || whole == clip) {
-            self.lose();
+        if let Some(open) = &mut self.open {
+            open.is_cut |= *clip == open.outer && (!is_within(whole, clip) || whole == clip);
         }
     }
 
     pub(super) fn cull(&mut self, clip: Option<&Bounds<Pixels>>) {
-        if self.open.as_ref().is_some_and(|open| clip.is_none_or(|clip| *clip == open.outer)) {
-            self.lose();
+        match (&mut self.open, clip) {
+            (Some(open), Some(clip)) => open.is_cut |= *clip == open.outer,
+            (_, None) => self.lose(),
+            _ => {}
         }
     }
 }
@@ -69,21 +73,20 @@ fn is_within(inner: &Bounds<Pixels>, outer: &Bounds<Pixels>) -> bool {
 
 fn moves(item: &Item) -> bool {
     match &item.shape {
-        Shape::Quad(..) | Shape::Shadow(..) | Shape::Text(..) | Shape::Image(_) => true,
+        Shape::Quad(..) | Shape::Shadow(..) | Shape::Path(..) | Shape::Text(..) | Shape::Image(_) => true,
         Shape::Group(group, _) => matches!(group, Group::Keep { .. } | Group::Mask),
         _ => false,
     }
 }
 
 fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u16) -> u32) -> Option<Shape> {
+    let filled = |fill: &Fill| match *fill {
+        Fill::Gradient { angle, start, len } => Fill::Gradient { angle, start: stops(start, len), len },
+        solid => solid,
+    };
     Some(match shape {
-        Shape::Quad(bounds, radii, fill, border, color) => {
-            let fill = match *fill {
-                Fill::Gradient { angle, start, len } => Fill::Gradient { angle, start: stops(start, len), len },
-                solid => solid,
-            };
-            Shape::Quad(*bounds + by, *radii, fill, *border, *color)
-        }
+        Shape::Quad(bounds, radii, fill, border, color) => Shape::Quad(*bounds + by, *radii, filled(fill), *border, *color),
+        Shape::Path(outline, fill) if by == Point::default() => Shape::Path(outline.clone(), filled(fill)),
         Shape::Shadow(bounds, radii, shadow) => Shape::Shadow(*bounds + by, *radii, shadow.clone()),
         Shape::Text(id, line, x, baseline, scale, zooms, opacity, ink) => {
             Shape::Text(*id, *line, x + f32::from(by.x), baseline + f32::from(by.y), *scale, *zooms, *opacity, *ink)
@@ -106,6 +109,9 @@ impl Stage {
         if self.is_layered() || self.replay.open.is_some() || self.blend.is_some() || self.frame.items.len() + items.len() > super::MAX_ITEMS {
             return None;
         }
+        if items.iter().any(|item| matches!(&item.shape, Shape::Path(outline, _) if by != Point::default() || self.keeps_steps(&outline.area))) {
+            return None;
+        }
         let from = self.frame.items.len();
         for item in items {
             let mut shape = moved(&item.shape, by, |start, len| {
@@ -122,7 +128,7 @@ impl Stage {
             }
             self.frame.items.push(Item { clip, shape, curve: item.curve });
         }
-        Some(LoomStretch { start: from as u32, end: self.frame.items.len() as u32, whole: true })
+        Some(LoomStretch { start: from as u32, end: self.frame.items.len() as u32, whole: true, cut: false })
     }
 }
 
@@ -136,7 +142,7 @@ pub fn loom_record_begin() {
     stage(|s| {
         let outer = s.clips.last().copied().unwrap_or_default();
         let is_whole = !s.is_layered() && s.blend.is_none() && s.stops.is_empty() && !outer.is_empty();
-        s.replay.open = Some(Open { start: s.frame.items.len(), depth: s.clips.len(), outer, is_whole });
+        s.replay.open = Some(Open { start: s.frame.items.len(), depth: s.clips.len(), outer, is_whole, is_cut: false });
     });
 }
 
@@ -146,7 +152,7 @@ pub fn loom_record_end() -> LoomStretch {
         let Some(open) = s.replay.open.take() else { return LoomStretch::default() };
         let items = s.frame.items.get(open.start..).unwrap_or_default();
         let whole = open.is_whole && open.depth == s.clips.len() && s.clips.last() == Some(&open.outer) && !s.is_layered() && items.iter().all(moves);
-        LoomStretch { start: open.start as u32, end: s.frame.items.len() as u32, whole }
+        LoomStretch { start: open.start as u32, end: s.frame.items.len() as u32, whole, cut: open.is_cut }
     })
 }
 
@@ -175,8 +181,8 @@ pub fn loom_replay(number: u32, start: u32, end: u32, dx: f32, dy: f32) -> LoomS
 mod tests {
     use super::*;
     use crate::desktop::stage::{
-        LoomSpeck, Scene, begin, conic::{LoomConic, loom_conic}, end, layer::{loom_fade_begin, loom_fade_end}, loom_clip_pop, loom_clip_push, loom_gradient_stop, loom_group_begin, loom_group_end,
-        loom_group_next, loom_quad, loom_specks, rect, reset,
+        LoomSpeck, Scene, begin, conic::{LoomConic, loom_conic}, end, layer::{loom_fade_begin, loom_fade_end}, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_group_begin,
+        loom_group_end, loom_group_next, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_specks, rect, reset,
     };
 
     fn frame(record: impl FnOnce()) -> Scene {
@@ -247,6 +253,47 @@ mod tests {
     }
 
     #[test]
+    fn a_path_is_replayed_only_where_it_was() {
+        let icon = |y: f32| {
+            loom_path_begin();
+            loom_path_move(20., y);
+            loom_path_line(60., y + 10.);
+            loom_path_line(30., y + 40.);
+            loom_path_close();
+            loom_gradient(90.);
+            loom_gradient_stop(0., 0xff0000ff);
+            loom_gradient_stop(1., 0x0000ffff);
+            loom_path_fill(0, false);
+        };
+        reset();
+        let (mut row_at, mut number) = (LoomStretch::default(), 0);
+        let painted = frame(|| {
+            row_at = recorded(|| icon(50.));
+            number = loom_replay_number();
+        });
+        assert!(row_at.whole);
+        let replayed = frame(|| {
+            loom_gradient(0.);
+            loom_gradient_stop(0., 0x00ff00ff);
+            loom_gradient_stop(1., 0x00ff00ff);
+            loom_quad(0., 0., 5., 5., 0., 0., 0., 0., 0, 0., 0);
+            row_at = loom_replay(number, row_at.start, row_at.end, 0., 0.);
+            number = loom_replay_number();
+        });
+        assert!(row_at.whole);
+        let (Shape::Path(before, _), Shape::Path(after, Fill::Gradient { start, len, .. })) = (&painted.items()[1].shape, &replayed.items()[2].shape) else { panic!() };
+        assert!(before == after);
+        assert_eq!(before.area, after.area);
+        assert!(replayed.stops()[*start as usize..*start as usize + usize::from(*len)] == *painted.stops());
+        let scrolled = frame(|| {
+            loom_quad(0., 0., 5., 5., 0., 0., 0., 0., 0x00ff00ff, 0., 0);
+            assert!(!loom_replay(number, row_at.start, row_at.end, 0., -20.).whole);
+        });
+        assert_eq!((scrolled.items().len(), scrolled.stops().len()), (2, 0));
+        reset();
+    }
+
+    #[test]
     fn only_the_last_frame_is_replayed() {
         reset();
         let (mut row_at, mut number) = (LoomStretch::default(), 0);
@@ -261,15 +308,32 @@ mod tests {
     }
 
     #[test]
-    fn a_row_cut_by_the_window_is_not_whole() {
-        reset();
-        frame(|| assert!(!recorded(|| row(-10.)).whole));
-        frame(|| assert!(!recorded(|| row(300.)).whole));
+    fn a_row_cut_by_the_window_is_replayed_in_its_place() {
+        for y in [-10., 300.] {
+            reset();
+            let (mut row_at, mut number) = (LoomStretch::default(), 0);
+            let painted = frame(|| {
+                row_at = recorded(|| row(y));
+                number = loom_replay_number();
+            });
+            assert!(row_at.whole && row_at.cut);
+            let replayed = frame(|| assert!(loom_replay(number, row_at.start, row_at.end, 0., 0.).whole));
+            assert_eq!(places(&replayed), places(&painted));
+        }
         reset();
     }
 
     #[test]
-    fn a_row_with_a_shape_past_the_window_is_not_whole() {
+    fn a_row_in_a_full_frame_is_not_whole() {
+        reset();
+        frame(|| {
+            assert!(!recorded(|| (0..=crate::desktop::stage::MAX_ITEMS).for_each(|_| row(50.))).whole);
+        });
+        reset();
+    }
+
+    #[test]
+    fn a_row_with_a_shape_past_the_window_is_cut() {
         reset();
         let row = |shape: &dyn Fn()| {
             recorded(|| {
@@ -277,20 +341,20 @@ mod tests {
                 shape();
             })
         };
-        frame(|| assert!(row(&|| {}).whole));
-        frame(|| assert!(!row(&|| loom_quad(10., 205., 30., 12., 0., 0., 0., 0., 0xff0000ff, 0., 0)).whole));
-        frame(|| assert!(!row(&|| {
+        frame(|| assert!(!row(&|| {}).cut));
+        frame(|| assert!(row(&|| loom_quad(10., 205., 30., 12., 0., 0., 0., 0., 0xff0000ff, 0., 0)).cut));
+        frame(|| assert!(row(&|| {
             loom_gradient_stop(0., 0xff0000ff);
             loom_gradient_stop(1., 0x0000ffff);
             loom_conic(10., 205., 30., 12., LoomConic::default());
-        }).whole));
-        frame(|| assert!(!row(&|| assert!(!loom_group_begin(10., 205., 30., 12., true))).whole));
-        frame(|| assert!(!row(&|| loom_specks((&[LoomSpeck { x: 20., y: 220., w: 4., h: 4., color: 0xff0000ff }][..]).into())).whole));
+        }).cut));
+        frame(|| assert!(row(&|| assert!(!loom_group_begin(10., 205., 30., 12., true))).cut));
+        frame(|| assert!(row(&|| loom_specks((&[LoomSpeck { x: 20., y: 220., w: 4., h: 4., color: 0xff0000ff }][..]).into())).cut));
         reset();
     }
 
     #[test]
-    fn a_group_cut_by_the_window_is_not_whole() {
+    fn a_group_cut_by_the_window_is_cut() {
         let grouped = |y: f32| {
             recorded(|| {
                 assert!(loom_group_begin(10., y, 60., 40., true));
@@ -301,8 +365,8 @@ mod tests {
             })
         };
         reset();
-        frame(|| assert!(grouped(50.).whole));
-        frame(|| assert!(!grouped(170.).whole));
+        frame(|| assert!(!grouped(50.).cut));
+        frame(|| assert!(grouped(170.).cut));
         reset();
     }
 
@@ -347,7 +411,7 @@ mod tests {
                 loom_quad(100., 50., 20., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
                 loom_clip_pop();
             });
-            assert!(kept.whole);
+            assert!(kept.whole && !kept.cut);
         });
         reset();
     }

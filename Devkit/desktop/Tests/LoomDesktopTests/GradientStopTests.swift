@@ -119,6 +119,11 @@ final class GradientStopTests: XCTestCase {
         XCTAssertNotEqual(animated, try shot(base))
     }
 
+    func testStopsInAnyOrderAreSorted() throws {
+        XCTAssertEqual(try shot(##"gradient(colors: ["#ff0000", "#0000ff"], stops: [1, 0.2], start: [0, 1], end: [0, 0])"##),
+                       try shot(##"gradient(colors: ["#0000ff", "#ff0000"], stops: [0.2, 1], start: [0, 1], end: [0, 0])"##))
+    }
+
     func testKeyframesKeepTheColorOfAClearStop() throws {
         let base = ##"gradient(colors: ["#ffffff", "#ffffff"], angle: 90)"##
         for (from, to, middle) in [("#ffffff00", "#ffffff00", "#ffffff00"), ("#ffffff00", "#ff000000", "#ff808000"), ("#ffffff00", "#ff0000", "#ff808080")] {

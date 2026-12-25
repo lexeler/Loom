@@ -1,9 +1,7 @@
 #if LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
-#if os(Windows)
 import PlatformWindows
-#endif
 import XCTest
 @testable import WindowsClipboard
 
@@ -50,13 +48,19 @@ final class PlatformTests: XCTestCase {
         #if os(Windows)
         XCTAssertTrue(platform.userVerification is WindowsUserVerification)
         XCTAssertEqual(platform.biometricsAvailable, platform.userVerification.biometry.isAvailable)
+        XCTAssertTrue(platform.filePreviews is WindowsFilePreviews)
         #else
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
+        XCTAssertTrue(platform.filePreviews === base.filePreviews)
         #endif
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
         XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
         XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
+        let sound = PlatformAACEncoderConfiguration(outputSampleRate: 48_000, outputChannels: 2, bitRate: 128_000)
+        XCTAssertEqual(platform.makeAACEncoder(sound) == nil, base.makeAACEncoder(sound) == nil)
+        let video = PlatformH264EncoderConfiguration(width: 320, height: 240, frameRate: 30, keyFrameInterval: 30, bitRate: 500_000, timescale: 600)
+        XCTAssertEqual(platform.makeH264Encoder(video) == nil, base.makeH264Encoder(video) == nil)
     }
 
     func testIdleTimeComesFromTheReadings() {
@@ -102,6 +106,16 @@ final class PlatformTests: XCTestCase {
         XCTAssertNil(board.data(forType: .png))
     }
 
+    func testAPlainBitmapIsReadAsPNG() throws {
+        let owner = FakeOwner(), pixels = Data([255, 0, 0, 255, 0, 0, 0, 255])
+        owner.offers[.bitmap] = try Array(XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 2, height: 1, premultipliedRGBA: pixels)))
+        let board = WindowsPlatform(owner).pasteboard
+        XCTAssertEqual(board.availableType(from: [.string, .png]), .png)
+        XCTAssertEqual(board.data(forType: .png)?.prefix(8), Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        owner.offers[.bitmap] = [1, 2, 3]
+        XCTAssertNil(board.data(forType: .png))
+    }
+
     func testFileItemsAndMixedPayload() throws {
         let board = WindowsPlatform(FakeOwner()).pasteboard
         let paths = [#"C:\folder\a #1"#, #"D:\東京\b"#, #"C:\folder\a #1"#]
@@ -117,6 +131,56 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(board.filePaths, paths)
         XCTAssertTrue(board.copy("clear"))
         XCTAssertNil(board.filePaths)
+    }
+
+    func testCopyImagePublishesPNGAndPreservesItOnUpdate() throws {
+        let board = WindowsPlatform(FakeOwner()).pasteboard
+        XCTAssertTrue(board.setString("old", forType: .string))
+        let image = try XCTUnwrap(PlatformImage(width: 2, height: 1, pixels: PlatformPixels(premultipliedRGBA: Data([0, 0, 0, 0, 255, 0, 0, 255]))))
+        let expected = try XCTUnwrap(PlatformPNG.encode(width: 2, height: 1, premultipliedRGBA: [0, 0, 0, 0, 255, 0, 0, 255]))
+        XCTAssertTrue(board.copyImage(image))
+        XCTAssertEqual(board.data(forType: .png), expected)
+        XCTAssertNil(board.string(forType: .string))
+        let revision = board.changeCount
+        XCTAssertTrue(board.setString("caption", forType: .string))
+        XCTAssertEqual(board.changeCount, revision + 1)
+        XCTAssertEqual(board.data(forType: .png), expected)
+    }
+
+    func testWriteSupportsFilesImagesAndMixedPayload() throws {
+        let board = WindowsPlatform(FakeOwner()).pasteboard
+        let url = try XCTUnwrap(WindowsFormat.fileURL(#"C:\folder\a"#))
+        let image = try XCTUnwrap(PlatformImage(width: 1, height: 1, pixels: PlatformPixels(premultipliedRGBA: Data([1, 2, 3, 255]))))
+        XCTAssertTrue(board.write(fileURLs: [url], images: []))
+        XCTAssertNil(board.data(forType: .png))
+        XCTAssertEqual(board.filePaths, [#"C:\folder\a"#])
+        XCTAssertTrue(board.write(fileURLs: [], images: [image]))
+        XCTAssertNil(board.filePaths)
+        XCTAssertNotNil(board.data(forType: .png))
+        XCTAssertTrue(board.write(fileURLs: [url], images: [image]))
+        XCTAssertTrue(board.setString("caption", forType: .string))
+        XCTAssertEqual(board.filePaths, [#"C:\folder\a"#])
+        XCTAssertNotNil(board.data(forType: .png))
+        XCTAssertEqual(board.string(forType: .string), "caption")
+    }
+
+    func testWriteRejectsInvalidPayloadWithoutChangingBoard() throws {
+        let board = WindowsPlatform(FakeOwner()).pasteboard
+        let url = try XCTUnwrap(WindowsFormat.fileURL(#"C:\folder\a"#))
+        XCTAssertTrue(board.writeFileURLs([url]))
+        let before = board.filePaths
+        let image = PlatformImage(width: 1, height: 1, storage: UnreadableImage())
+        XCTAssertFalse(board.write(fileURLs: [], images: []))
+        XCTAssertFalse(board.write(fileURLs: [], images: [image, image]))
+        XCTAssertFalse(board.write(fileURLs: Array(repeating: url, count: 4097), images: []))
+        XCTAssertFalse(board.write(fileURLs: [try XCTUnwrap(URL(string: "https://example.org"))], images: []))
+        XCTAssertFalse(board.write(fileURLs: [], images: [image]))
+        XCTAssertFalse(board.write(fileURLs: [url], images: [image]))
+        XCTAssertEqual(board.filePaths, before)
+    }
+
+    private final class UnreadableImage: PlatformImageStorage {
+        func pixels() -> PlatformPixels? { nil }
     }
 }
 #endif

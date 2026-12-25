@@ -1,8 +1,9 @@
+use super::file_name::without_variables;
 use safer_ffi::prelude::*;
 use std::{
     cell::Cell,
     collections::HashMap,
-    panic,
+    env, panic,
     sync::{Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -105,7 +106,7 @@ fn show(id: u32, dialog: &impl shell_IFileDialog, request: &Request) -> HrResult
         dialog.SetOkButtonLabel(&request.button)?;
     }
     if !request.name.is_empty() {
-        dialog.SetFileName(&request.name.replace('%', "_"))?;
+        dialog.SetFileName(&without_variables(&request.name, |name| env::var_os(name).is_some()))?;
     }
     if !request.folder.is_empty()
         && let Ok(folder) = SHCreateItemFromParsingName::<IShellItem>(&request.folder, None::<&IBindCtx>)

@@ -300,8 +300,12 @@ package enum LoomNativeFollow {
             guard let only = group.animations, only.count == 1 else { return nil }
             return moveStep(only[0])
         }
-        guard let basic = animation as? CABasicAnimation, !basic.isAdditive, basic.fromValue != nil else { return nil }
+        guard let basic = animation as? CABasicAnimation, basic.fromValue != nil, !basic.isAdditive || slidesToRest(basic) else { return nil }
         return basic
+    }
+
+    private static func slidesToRest(_ animation: CABasicAnimation) -> Bool {
+        animation.keyPath == "position" && (animation.toValue as? NSValue)?.pointValue == .zero
     }
 
     package static func moveMirrors(position: CAAnimation?, bounds: CAAnimation?, source: CALayer, target: LoomFollowTarget, stamp: LoomFollowStamp, aboutCenter: Bool) -> LoomFollowedAnimations {
@@ -316,7 +320,12 @@ package enum LoomNativeFollow {
         var move = LoomFollowedMove()
         if let moved {
             guard let from = (moved.fromValue as? NSValue)?.pointValue else { return [:] }
-            move.add(position: from, to: (moved.toValue as? NSValue)?.pointValue ?? source.position)
+            let rest = source.position
+            if moved.isAdditive {
+                move.add(position: CGPoint(x: rest.x + from.x, y: rest.y + from.y), to: rest)
+            } else {
+                move.add(position: from, to: (moved.toValue as? NSValue)?.pointValue ?? rest)
+            }
         }
         if let sized, let from = (sized.fromValue as? NSValue)?.rectValue {
             move.add(bounds: from, to: (sized.toValue as? NSValue)?.rectValue ?? source.bounds, anchor: source.anchorPoint, aboutCenter: aboutCenter)

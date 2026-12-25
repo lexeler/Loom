@@ -66,75 +66,100 @@ public struct LoomTextEdit: Equatable, Sendable {
     public func bytes(before offset: Int) -> Int { text[..<index(offset)].utf8.count }
 
     public func offset(byte: Int) -> Int {
-        var units = 0, seen = 0
-        for scalar in text.unicodeScalars {
-            seen += UTF8.width(scalar)
-            if seen > byte { break }
-            units += UTF16.width(scalar)
-        }
-        return units
+        let at = text.utf8.index(text.startIndex, offsetBy: max(0, min(text.utf8.count, byte)))
+        return (at.samePosition(in: text.unicodeScalars) ?? text.unicodeScalars.index(before: text.unicodeScalars.index(after: at))).utf16Offset(in: text)
     }
 
-    public func characters(before offset: Int) -> Int {
-        let offset = snapped(offset)
-        var units = 0, count = 0
-        for character in text {
-            units += character.utf16.count
-            if units > offset { break }
-            count += 1
-        }
-        return count
+    private func start(holding offset: Int) -> String.Index {
+        let at = index(offset)
+        guard at < text.endIndex else { return at }
+        let held = text[..<text.unicodeScalars.index(after: at)]
+        return held.index(before: held.endIndex)
     }
+
+    public func characters(before offset: Int) -> Int { text[..<start(holding: offset)].count }
 
     public func offset(character: Int) -> Int { text.prefix(max(0, character)).utf16.count }
-    public func character(at offset: Int) -> Int { self.offset(character: characters(before: offset)) }
+    public func character(at offset: Int) -> Int { start(holding: offset).utf16Offset(in: text) }
 
     public func before(_ offset: Int) -> Int {
         let offset = snapped(offset), start = character(at: offset)
-        return start < offset ? start : self.offset(character: characters(before: offset) - 1)
+        return start < offset ? start : character(at: offset - 1)
     }
 
-    public func after(_ offset: Int) -> Int { self.offset(character: characters(before: offset) + 1) }
+    public func after(_ offset: Int) -> Int {
+        let start = index(character(at: offset))
+        return start < text.endIndex ? text.index(after: start).utf16Offset(in: text) : length
+    }
 
-    public func pasted(_ text: String) -> String { multiline ? text : LoomSingleLine.joined(text) ?? text }
+    public func pasted(_ text: String) -> String {
+        guard !multiline, let line = LoomSingleLine.joined(text), !line.isEmpty else { return text }
+        return line
+    }
 
     public static func isWord<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Bool {
         let c = characters[at]
         if c.isLetter || c.isNumber || c == "_" { return true }
         let next = characters.index(after: at)
-        guard "'\u{2019}.,;".contains(c), at > characters.startIndex, next < characters.endIndex else { return false }
-        let before = characters[characters.index(before: at)], after = characters[next]
-        return before.isNumber && after.isNumber || c != "," && c != ";" && before.isLetter && after.isLetter
+        guard joinsWords(c), at > characters.startIndex else { return false }
+        let before = characters[characters.index(before: at)]
+        if c == "'" || c == "\u{5F3}", isHebrew(before) { return true }
+        guard next < characters.endIndex else { return false }
+        let after = characters[next]
+        switch c {
+        case "\"", "\u{5F4}": return isHebrew(before) && isHebrew(after)
+        case ",", ";", "\u{66B}", "\u{66C}": return before.isNumber && after.isNumber
+        case "\u{AD}", "\u{B7}": return before.isLetter && after.isLetter
+        default: return before.isNumber && after.isNumber || before.isLetter && after.isLetter
+        }
+    }
+
+    static func joinsWords(_ c: Character) -> Bool {
+        switch c {
+        case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true
+        default: return false
+        }
+    }
+
+    private static func isHebrew(_ c: Character) -> Bool {
+        c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
     public func word(from offset: Int, forward: Bool) -> Int {
-        let characters = Array(text)
-        var at = forward ? self.characters(before: offset) : text[..<index(offset)].count
+        var at = index(character(at: offset))
+        if !forward, at < index(offset) { at = text.index(after: at) }
         func skip(_ letters: Bool) {
-            while forward ? at < characters.count : at > 0 {
-                guard Self.isWord(characters, forward ? at : at - 1) == letters else { return }
-                at += forward ? 1 : -1
+            while forward ? at < text.endIndex : at > text.startIndex {
+                let next = forward ? at : text.index(before: at)
+                guard Self.isWord(text, next) == letters else { return }
+                at = forward ? text.index(after: at) : next
             }
         }
         skip(false)
         skip(true)
-        return self.offset(character: at)
+        return at.utf16Offset(in: text)
     }
 
     public func word(at offset: Int) -> Range<Int> {
-        let characters = Array(text), empty = snapped(offset)..<snapped(offset)
-        func kind(_ at: Int) -> Int {
-            let c = characters[at]
-            return c.isNewline ? 0 : Self.isWord(characters, at) ? 1 : c.isWhitespace ? 2 : 3
+        func kind(_ at: String.Index) -> Int {
+            let c = text[at]
+            return c.isNewline ? 0 : Self.isWord(text, at) ? 1 : c.isWhitespace ? 2 : 3
         }
-        var start = self.characters(before: offset)
-        if start == characters.count || kind(start) == 0 { start -= 1 }
-        guard start >= 0, kind(start) != 0 else { return empty }
-        let found = kind(start)
-        var end = start + 1
-        while start > 0, kind(start - 1) == found { start -= 1 }
-        while end < characters.count, kind(end) == found { end += 1 }
-        return self.offset(character: start)..<self.offset(character: end)
+        var start = index(character(at: offset))
+        if start > text.startIndex, start == text.endIndex || kind(start) == 0 { start = text.index(before: start) }
+        let found = start < text.endIndex ? kind(start) : 0
+        guard found != 0 else {
+            let empty = snapped(offset)
+            return empty..<empty
+        }
+        var end = text.index(after: start)
+        while start > text.startIndex {
+            let before = text.index(before: start)
+            guard kind(before) == found else { break }
+            start = before
+        }
+        while end < text.endIndex, kind(end) == found { end = text.index(after: end) }
+        return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
 
     public mutating func place(_ offset: Int, extending: Bool = false) {
@@ -151,7 +176,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     public mutating func reset(_ value: String) {
-        guard !value.utf16.elementsEqual(text.utf16) else { return }
+        guard !Self.same(value, text) else { return }
         text = value
         marked = nil
         origin = nil
@@ -186,8 +211,10 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     func fitted(_ insert: String, _ range: Range<Int>) -> String {
-        guard limit > 0 else { return insert }
-        let head = text[..<index(range.lowerBound)], tail = text[index(range.upperBound)...]
+        guard limit > 0, !insert.isEmpty else { return insert }
+        let start = index(range.lowerBound), end = index(range.upperBound)
+        guard length - text.utf16.distance(from: start, to: end) + insert.utf16.count > limit else { return insert }
+        let head = text[..<start], tail = text[end...]
         let kept = (String(head) + tail).count
         let available = max(0, limit - kept)
         let joinAllowance = (head.isEmpty ? 0 : 2) + (tail.isEmpty ? 0 : 2)
@@ -197,7 +224,11 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private mutating func splice(_ range: Range<Int>, _ insert: String) {
-        text = String(text[..<index(range.lowerBound)]) + insert + text[index(range.upperBound)...]
+        text.replaceSubrange(index(range.lowerBound)..<index(range.upperBound), with: insert)
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool {
+        a.utf8.count == b.utf8.count && Array(a.utf8) == Array(b.utf8)
     }
 
     private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
@@ -205,7 +236,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     var committedText: String { origin?.text ?? text }
 
     private var pendingUndo: Snapshot? {
-        guard let groupStart, !groupStart.text.utf16.elementsEqual(committedText.utf16) else { return nil }
+        guard let groupStart, !Self.same(groupStart.text, committedText) else { return nil }
         return groupStart
     }
 
@@ -219,7 +250,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private mutating func record(_ old: Snapshot, as kind: EditKind = .other, over range: Range<Int> = 0..<0) {
-        guard groupStart == nil, !old.text.utf16.elementsEqual(text.utf16) else { return }
+        guard groupStart == nil, !Self.same(old.text, text) else { return }
         if run?.continues(kind, range) != true { recordCommit(old) }
         run = kind == .other ? nil : Run(kind: kind, end: caret)
     }
@@ -277,6 +308,25 @@ public struct LoomTextEdit: Equatable, Sendable {
         return true
     }
 
+    @discardableResult
+    public mutating func drop(_ text: String, at offset: Int, moving source: Range<Int>? = nil) -> Bool {
+        guard marked == nil else { return false }
+        var made = self, place = character(at: offset)
+        if groupStart == nil { made.beginUndoGroup() }
+        if let source = source.map(snapped) {
+            made.replace(source, with: "")
+            if place >= source.upperBound { place -= source.count }
+        }
+        let rest = made.length
+        made.replace(place..<place, with: made.pasted(text))
+        let added = made.length - rest
+        guard added > 0, source == nil || made.length == length else { return false }
+        made.select(place..<place + added)
+        if groupStart == nil { made.endUndoGroup() }
+        self = made
+        return true
+    }
+
     public mutating func mark(_ range: Range<Int>? = nil, with raw: String, selected: Range<Int>? = nil) {
         guard let insert = normalizedInput(raw) else { return }
         guard marked != nil || !insert.isEmpty else { return }
@@ -328,7 +378,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private var rejectedDraftOrigin: Snapshot? {
-        guard !allow.isEmpty, let draft = marked, let origin, !origin.text.utf16.elementsEqual(text.utf16),
+        guard !allow.isEmpty, let draft = marked, let origin, !Self.same(origin.text, text),
               !LoomTextFilter.allows(allow, self[draft]) else { return nil }
         return origin
     }

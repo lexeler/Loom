@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-final class Reorder {
+final class Reorder: RowDrag {
     private struct Slide {
         let from: CGPoint
         let start: Double
@@ -16,38 +16,23 @@ final class Reorder {
 
     static let holdDelay = 0.35
 
-    let loop: Element
-    let row: Element
-    let container: Element
-    var drag: ReorderDrag
     var cancelHold: (() -> Void)?
     private let session: LoomLayoutSession
     private let bodies: ElementBodies?
     private let pressedContent: Affine
     private var pointer: CGPoint?
-    private var order: [Int]?
-    private var slots: [CGRect] = []
     private var settling: Slide?
     private var gapSliding: Slide?
     private var slides: [ObjectIdentifier: Slide] = [:]
 
     init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, at p: CGPoint) {
-        guard let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index),
-              let back = Painter.content(container, bodies).inverse else { return nil }
-        (self.loop, self.row, self.container, self.session, self.bodies, pressedContent) = (loop, row, container, session, bodies, back)
-        drag = ReorderDrag(from: index, range: range, down: back.apply(p), row: Self.slot(row), horizontal: container.rowLineIsHorizontal, hold: loop.style.hold,
-                           grid: loop.isLazyGrid || container.kind == .grid && row.layoutChildren.count == 1, lazy: loop.isLazy)
+        guard let container = row.layoutChildren.first?.layoutParent, let back = Painter.content(container, bodies).inverse else { return nil }
+        (self.session, self.bodies, pressedContent) = (session, bodies, back)
+        super.init(loop, row, in: session.runtime, down: back.apply(p), slot: Self.slot(row))
     }
 
     var hasPlate: Bool { !drag.hold && !drag.horizontal }
     var slot: CGRect { Self.slot(row) }
-
-    var isCurrent: Bool {
-        guard row.parent === loop, loop.reorderIndex(of: row) == drag.hole, loop.displayOrder == order else { return false }
-        var top = loop
-        while let parent = top.parent { top = parent }
-        return top === session.runtime.root
-    }
 
     func reconcile(in screen: Screen) -> Bool {
         if session.runtime.hasPendingChanges { screen.relayout() }
@@ -72,14 +57,6 @@ final class Reorder {
 
     func startsLift(at p: CGPoint) -> Bool { drag.startsLift(at: pressedContent.apply(p)) }
 
-    func lift() -> Bool {
-        order = loop.displayOrder
-        guard isCurrent else { return false }
-        if !drag.lazy { slots = loop.rowSlots(in: container) }
-        drag.lift(at: slot.origin)
-        return true
-    }
-
     func position(at time: Double) -> CGPoint {
         let base = drag.phase == .dragging ? target : slot.origin, left = settling?.remaining(at: time) ?? .zero
         return CGPoint(x: base.x + left.x, y: base.y + left.y)
@@ -100,9 +77,7 @@ final class Reorder {
     }
 
     func moveHole(under p: CGPoint, in screen: Screen, at time: Double) {
-        guard let found = loop.reorderTarget(at: content(p), moving: row, from: drag.hole, slots: slots, in: container, grid: drag.grid) else { return }
-        let index = drag.destination(found) { session.runtime.realize(loop, row: $0)?.isMovableRow == true }
-        guard index != drag.hole else { return }
+        guard let index = hole(at: content(p)) else { return }
         var before: [ObjectIdentifier: (link: ElementLink, origin: CGPoint)] = [:]
         for other in loop.children where other !== row {
             let at = Self.slot(other).origin, shift = slide(of: other, at: time)
@@ -120,9 +95,7 @@ final class Reorder {
 
     private func shift(to index: Int, in screen: Screen) -> Bool {
         let offsets = scrolls.map { ($0, $0.scrollOffset, $0.sticksToBottom) }
-        guard session.runtime.moveRow(loop, from: drag.hole, to: index) else { return false }
-        drag.moveHole(to: index)
-        order = loop.displayOrder
+        guard moveHole(to: index) else { return false }
         screen.relayout()
         for (e, offset, sticks) in offsets {
             e.scrollOffset = offset
@@ -146,7 +119,7 @@ final class Reorder {
 
     func drop(at time: Double) -> Double {
         let at = position(at: time), slot = slot.origin
-        drag.land()
+        land()
         settling = slide(from: at, to: slot, at: time)
         return settling?.duration ?? 0
     }

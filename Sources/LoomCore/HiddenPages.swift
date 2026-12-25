@@ -7,6 +7,15 @@ extension Element {
         return shown < pages.count && pages[shown] === page
     }
 
+    public var isOnShownPage: Bool {
+        var node = self
+        while let parent = node.layoutParent {
+            if parent.isPager, !parent.showsPage(node) { return false }
+            node = parent
+        }
+        return true
+    }
+
     public var hiddenPage: Element? {
         var page: Element?
         var node = self

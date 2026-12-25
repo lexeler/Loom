@@ -40,15 +40,20 @@ impl Shield {
         self.lowering += 1;
         match (wanted, self.raised) {
             (true, false) => Some(Step::Raise),
-            (false, true) => Some(Step::Lower(self.lowering)),
-            _ => None,
+            (true, true) => None,
+            (false, _) => Some(Step::Lower(self.lowering)),
         }
     }
 
     fn lowers(&mut self, ticket: u64) -> bool {
-        let lowers = !self.wanted && self.raised && self.lowering == ticket;
+        let lowers = !self.wanted && self.lowering == ticket;
         self.raised &= !lowers;
         lowers
+    }
+
+    #[cfg(target_os = "windows")]
+    fn covers(self) -> bool {
+        self.wanted || self.raised
     }
 }
 
@@ -62,7 +67,7 @@ fn exclude(excluded: bool) -> bool {
         } else {
             KEPT.with_borrow(|kept| kept.contains(&super::processes::handle(&window))) || window.SetWindowDisplayAffinity(co::WDA::NONE).is_ok()
         };
-        if window.IsWindowVisible() {
+        if window.IsWindowVisible() || super::window_handle::is_open(super::processes::handle(&window)) {
             applied |= done;
             failed |= !done;
         }
@@ -70,6 +75,15 @@ fn exclude(excluded: bool) -> bool {
     })
     .ok();
     applied && !failed
+}
+
+#[cfg(target_os = "windows")]
+pub fn cover() {
+    let mut shield = SHIELD.get();
+    if shield.covers() {
+        shield.raised = exclude(true);
+        SHIELD.set(shield);
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -81,7 +95,7 @@ pub fn loom_shield_window(window: u64, affinity: u32) -> bool {
         1 => WDA::MONITOR,
         _ => WDA::EXCLUDEFROMCAPTURE,
     };
-    let shielded = affinity == WDA::NONE && SHIELD.get().raised;
+    let shielded = affinity == WDA::NONE && SHIELD.get().covers();
     let done = match super::processes::find(window) {
         Some(window) => window.GetWindowThreadProcessId().0 == GetCurrentThreadId() && (shielded || window.SetWindowDisplayAffinity(affinity).is_ok()),
         None => affinity == WDA::NONE,
@@ -141,6 +155,22 @@ mod tests {
     }
 
     #[test]
+    fn a_shield_that_some_windows_refused_is_lowered_for_the_others() {
+        let mut shield = Shield { wanted: true, raised: false, lowering: 0 };
+        let Some(Step::Lower(ticket)) = shield.want(false) else { panic!("no lowering") };
+        assert!(shield.lowers(ticket));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_that_stays_uncovered_brings_the_shield_back_to_be_raised() {
+        SHIELD.set(Shield { wanted: true, raised: true, lowering: 0 });
+        cover();
+        let mut shield = SHIELD.replace(DOWN);
+        assert_eq!(shield.want(true), Some(Step::Raise));
+    }
+
+    #[test]
     fn the_shield_stays_when_the_view_returns_in_time() {
         let mut shield = Shield { wanted: true, raised: true, lowering: 0 };
         let Some(Step::Lower(first)) = shield.want(false) else { panic!("no lowering") };
@@ -186,5 +216,33 @@ mod tests {
         window.run_main(Some(co::SW::HIDE)).unwrap();
         assert_eq!(*seen.borrow(), [(true, 0x11), (false, 0x11), (false, 0x11), (true, 0x11), (false, 0), (true, 1), (true, 0)]);
         assert!(loom_shield_window(0, 0));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_opened_under_the_shield_is_protected_too() {
+        use super::super::{processes, window, window_handle::loom_window_handle};
+        use gpui::WindowOptions;
+
+        thread_local! {
+            static SEEN: Cell<[Option<u32>; 2]> = const { Cell::new([None; 2]) };
+        }
+        gpui_platform::application().run(|cx| {
+            let open = |cx: &mut App| cx.open_window(WindowOptions { show: false, focus: false, ..Default::default() }, window::screen);
+            let first = open(cx);
+            cx.spawn(async move |cx| {
+                first.await.ok();
+                exclude(true);
+                SHIELD.set(Shield { wanted: true, raised: true, lowering: 0 });
+                if let Ok(second) = cx.update(open).await {
+                    second.update(cx, |_, window, cx| settle(window, cx, true)).ok();
+                }
+                SEEN.set([0, 1].map(|id| processes::find(loom_window_handle(id))?.GetWindowDisplayAffinity().ok().map(|affinity| affinity.raw())));
+                SHIELD.set(DOWN);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        assert_eq!(SEEN.get(), [Some(0x11); 2]);
     }
 }

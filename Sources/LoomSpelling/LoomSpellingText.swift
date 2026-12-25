@@ -24,6 +24,22 @@ public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
         }
     }
 
+    public init?(tag: String) {
+        let parts = tag.lowercased().split { $0 == "-" || $0 == "_" }
+        guard let language = parts.first else { return nil }
+        if parts.contains("latn") || parts.contains("latin") {
+            self = .latin
+        } else if parts.contains("cyrl") {
+            self = .cyrillic
+        } else if parts.contains("arab") {
+            self = .arabic
+        } else if parts.contains("mong") {
+            return nil
+        } else {
+            self.init(language: String(language))
+        }
+    }
+
     public init?(language: String) {
         switch language.lowercased() {
         case "el": self = .greek
@@ -55,6 +71,10 @@ public struct LoomSpellingWord: Equatable, Sendable {
     public let text: String
     public let script: LoomSpellingScript
     let parts: [LoomSpellingWord]
+
+    public static func typed(at caret: Int, in words: [LoomSpellingWord]) -> LoomSpellingWord? {
+        words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound }
+    }
 
     public static func words(in text: String) -> [LoomSpellingWord] {
         let letters = Array(text.utf16)
@@ -99,7 +119,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
                 if slashes > 1 { return true }
             case 0x2E:
                 guard at > part.startIndex, at + 1 < part.endIndex, SpellingLetters.isLetter(part[at - 1]), SpellingLetters.isLetter(part[at + 1]) else { continue }
-                let letters = SpellingLetters(turkic: false)
+                let letters = SpellingLetters.usual
                 let startsSentence = letters.isUpper(part[at + 1]) && !letters.isUpper(part[at - 1]) && at - part.startIndex > 1 && part.endIndex - at > 2
                 if !startsSentence { return true }
             default: continue
@@ -139,7 +159,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
 
     private static func script(of word: ArraySlice<UInt16>) -> LoomSpellingScript? {
         var result: LoomSpellingScript?, letters = 0, capitals = 0
-        let cases = SpellingLetters(turkic: false)
+        let cases = SpellingLetters.usual
         for letter in word where !isJoiner(letter) {
             letters += 1
             if cases.isUpper(letter) { capitals += 1 }

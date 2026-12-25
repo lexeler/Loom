@@ -97,6 +97,16 @@ final class KLoop {
         self.localCount = localCount
     }
 
+    func template() -> KLoop { KLoop(kernel: kernel.template(), homes: homes, localCount: localCount) }
+
+    func instance() -> KLoop { KLoop(kernel: kernel.instance(), homes: homes, localCount: localCount) }
+
+    var retainedBytes: Int { kernel.retainedBytes + 96 + homes.capacity * MemoryLayout<KHome>.stride }
+
+    func fits(_ locals: [Value]) -> Bool {
+        homes.allSatisfy { !$0.scalar || Int($0.local) >= locals.count || KCompiler.isScalar(locals[Int($0.local)]) }
+    }
+
     static func header(_ actions: [Action], _ h: Int) -> (cond: Int32, body: [ActionOp], index: Int32, step: Int32)? {
         guard h >= 0, h < actions.count, actions[h].ops.count == 1, case let .ifElse(cond, then, _) = actions[h].ops[0],
               case let .jump(step)? = then.last, step >= 0, Int(step) < actions.count, Int(step) != h else { return nil }
@@ -498,13 +508,13 @@ extension KCompiler {
             let entry = code
             code = []
             nest = 1
-            memo.append([:])
+            memo.push()
             cost = 0
             let k = try expression(cond, env)
             let (sc, reg) = try condition(k)
             let exit = code.count
             try emit(KI(op: sc ? .jmpF : .jmpFV, a: 0, b: reg))
-            memo[memo.count - 1] = [:]
+            memo.clear()
             later = localReads([.setLocal(index: index, expr: inc), .setLocal(index: index, expr: cond)][...])
             pendingSteps = 5
             var steps = 5 + (try actions(body, &env))
@@ -623,7 +633,7 @@ extension KCompiler {
                 let before = assigned
                 let costBefore = cost
                 cost = 0
-                memo[memo.count - 1] = [:]
+                memo.clear()
                 let stepsT = try actions(t, &env)
                 try flushSteps()
                 let costT = cost
@@ -633,7 +643,7 @@ extension KCompiler {
                 let join = code.count
                 try emit(KI(op: .jmp, a: 0))
                 code[skip].a = Int32(code.count)
-                memo[memo.count - 1] = [:]
+                memo.clear()
                 let stepsO = try actions(o, &env)
                 try flushSteps()
                 code[join].a = Int32(code.count)
@@ -643,7 +653,7 @@ extension KCompiler {
             default:
                 throw KFail()
             }
-            memo[memo.count - 1] = [:]
+            memo.clear()
         }
         return total
     }

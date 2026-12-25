@@ -1,18 +1,20 @@
-use super::{MAX_INFO, MAX_INPUT, process, read_bounded};
+use super::{MAX_INFO, MAX_INPUT, process, read_bounded, resample::resample};
 use std::io::{Read, Write};
 
 pub const SOUND_RATE: u32 = 48_000;
 const MAX_FRAMES: usize = SOUND_RATE as usize * 180;
-const FULL_LEVEL_MONO: &str = "volume='if(eq(nb_channels,1),sqrt(2),1)'";
+const MAX_WAVE: usize = MAX_FRAMES * 8 + 1024;
+const FULL_LEVEL_MONO: &str = "volume='if(eq(nb_channels,1),sqrt(2),1)',aresample";
 
 pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
-    if data.is_empty() || data.len() > MAX_INPUT {
-        return None;
-    }
     if data.starts_with(b"RIFF")
+        && data.len() <= MAX_WAVE
         && let Some(samples) = Wave::parse(data).and_then(|wave| wave.samples())
     {
         return Some(samples);
+    }
+    if data.is_empty() || data.len() > MAX_INPUT {
+        return None;
     }
     let (demuxer, decoders) = format(data)?;
     let mut input = tempfile::NamedTempFile::new().ok()?;
@@ -56,7 +58,7 @@ fn read_samples(mut output: impl Read, max_frames: usize) -> Option<Vec<f32>> {
     (!samples.is_empty()).then_some(samples)
 }
 
-fn finite(sample: f32) -> f32 {
+pub(crate) fn finite(sample: f32) -> f32 {
     if sample.is_finite() { sample } else { 0. }
 }
 
@@ -117,37 +119,34 @@ impl<'a> Wave<'a> {
             .then_some(Self { float, channels, rate, width, data })
     }
 
-    fn sample(&self, frame: usize, channel: usize) -> f32 {
-        let at = (frame * self.channels + channel) * self.width;
-        match self.data[at..at + self.width] {
-            [a] => (f32::from(a) - 128.) / 128.,
-            [a, b] => f32::from(i16::from_le_bytes([a, b])) / 32_768.,
-            [a, b, c] => i32::from_le_bytes([0, a, b, c]) as f32 / 2_147_483_648.,
-            [a, b, c, d] if self.float => finite(f32::from_le_bytes([a, b, c, d])),
-            [a, b, c, d] => i32::from_le_bytes([a, b, c, d]) as f32 / 2_147_483_648.,
-            _ => 0.,
+    fn samples(&self) -> Option<Vec<f32>> {
+        match self.width {
+            1 => self.sides(|&[a]| (f32::from(a) - 128.) / 128.),
+            2 => self.sides(|&bytes| f32::from(i16::from_le_bytes(bytes)) / 32_768.),
+            3 => self.sides(|&[a, b, c]| i32::from_le_bytes([0, a, b, c]) as f32 / 2_147_483_648.),
+            _ if self.float => self.sides(|&bytes| finite(f32::from_le_bytes(bytes))),
+            _ => self.sides(|&bytes| i32::from_le_bytes(bytes) as f32 / 2_147_483_648.),
         }
     }
 
-    fn samples(&self) -> Option<Vec<f32>> {
-        let frames = self.data.len() / (self.width * self.channels);
-        let count = (frames as u64 * u64::from(SOUND_RATE)).div_ceil(u64::from(self.rate)) as usize;
-        if frames == 0 || count > MAX_FRAMES {
+    fn sides<const WIDTH: usize>(&self, level: impl Fn(&[u8; WIDTH]) -> f32 + Sync) -> Option<Vec<f32>> {
+        let samples = self.data.as_chunks().0;
+        if self.channels == 1 {
+            self.stretch(samples, |sample| [level(sample); 2])
+        } else {
+            self.stretch(samples.as_chunks().0, |[left, right]| [level(left), level(right)])
+        }
+    }
+
+    fn stretch<Frame: Sync>(&self, frames: &[Frame], read: impl Fn(&Frame) -> [f32; 2] + Sync) -> Option<Vec<f32>> {
+        let count = (frames.len() as u64 * u64::from(SOUND_RATE)).div_ceil(u64::from(self.rate)) as usize;
+        if frames.is_empty() || count > MAX_FRAMES {
             return None;
         }
-        let step = f64::from(self.rate) / f64::from(SOUND_RATE);
-        let mut samples = Vec::with_capacity(count * 2);
-        for index in 0..count {
-            let place = index as f64 * step;
-            let from = (place as usize).min(frames - 1);
-            let (to, part) = ((from + 1).min(frames - 1), place.fract() as f32);
-            for side in 0..2 {
-                let channel = side.min(self.channels - 1);
-                let start = self.sample(from, channel);
-                samples.push(start + (self.sample(to, channel) - start) * part);
-            }
+        if self.rate == SOUND_RATE {
+            return Some(frames.iter().map(read).collect::<Vec<_>>().into_flattened());
         }
-        Some(samples)
+        Some(resample(self.rate, frames.len(), self.channels, count, |frame, side| read(&frames[frame])[side]))
     }
 }
 
@@ -209,10 +208,69 @@ mod tests {
     }
 
     #[test]
-    fn sides_stay_apart_and_other_rates_are_stretched() {
+    fn sides_stay_apart_and_other_rates_keep_their_length() {
         assert_eq!(read(1, 2, 48_000, 8, &[0, 192]), Some(vec![-1., 0.5]));
-        assert_eq!(read(1, 1, 24_000, 8, &[128, 192]), Some(vec![0., 0., 0.25, 0.25, 0.5, 0.5, 0.5, 0.5]));
-        assert_eq!(read(1, 1, 96_000, 8, &[128, 0, 192, 0]), Some(vec![0., 0., 0.5, 0.5]));
+        for (rate, frames, wanted) in [(11_025, 1, 5), (11_025, 147, 640), (11_025, 148, 645), (24_000, 2, 4), (44_100, 1, 2), (44_100, 441, 480), (44_100, 442, 482), (96_000, 1, 1), (96_000, 4, 2), (384_000, 9, 2)] {
+            let samples = read(1, 2, rate, 8, &[0, 192].repeat(frames)).unwrap();
+            assert_eq!(samples.len(), wanted * 2, "{rate} {frames}");
+            assert!(samples.as_chunks::<2>().0.iter().all(|pair| pair[0] < 0. && pair[1] > 0. && (pair[0] + pair[1] * 2.).abs() < 1e-6), "{rate} {samples:?}");
+        }
+    }
+
+    fn one_by_one(kind: u16, channels: usize, rate: u32, bits: u16, data: &[u8]) -> Vec<u32> {
+        let width = usize::from(bits / 8);
+        let level = |frame: usize, side: usize| {
+            let at = (frame * channels + side) * width;
+            match data[at..at + width] {
+                [a] => (f32::from(a) - 128.) / 128.,
+                [a, b] => f32::from(i16::from_le_bytes([a, b])) / 32_768.,
+                [a, b, c] => i32::from_le_bytes([0, a, b, c]) as f32 / 2_147_483_648.,
+                [a, b, c, d] if kind == 3 => finite(f32::from_le_bytes([a, b, c, d])),
+                [a, b, c, d] => i32::from_le_bytes([a, b, c, d]) as f32 / 2_147_483_648.,
+                _ => unreachable!(),
+            }
+        };
+        let frames = data.len() / (width * channels);
+        let count = (frames as u64 * u64::from(SOUND_RATE)).div_ceil(u64::from(rate)) as usize;
+        let samples = if rate == SOUND_RATE {
+            (0..count).flat_map(|frame| [0, channels - 1].map(|side| level(frame, side))).collect()
+        } else {
+            resample(rate, frames, 2, count, |frame, side| level(frame, side.min(channels - 1)))
+        };
+        samples.into_iter().map(f32::to_bits).collect()
+    }
+
+    #[test]
+    fn every_width_and_rate_reads_as_sample_by_sample() {
+        let mut seed = 1u32;
+        let mut noise = |_| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as u8
+        };
+        for (kind, bits) in [(1, 8), (1, 16), (1, 24), (1, 32), (3, 32)] {
+            for channels in [1, 2] {
+                for rate in [4_000, 11_025, 22_050, 44_100, 47_999, 48_000, 48_001, 96_000, 384_000] {
+                    for frames in [1, 2, 3, 700] {
+                        let block = channels * usize::from(bits / 8);
+                        let data: Vec<u8> = if kind == 3 {
+                            let levels = (0..frames * channels).map(|at| f32::from(noise(at)) / 128. - 1.);
+                            levels.flat_map(f32::to_le_bytes).collect()
+                        } else {
+                            (0..frames * block).map(&mut noise).collect()
+                        };
+                        let samples = read(kind, channels as u16, rate, bits, &data).unwrap();
+                        let samples: Vec<u32> = samples.into_iter().map(f32::to_bits).collect();
+                        assert_eq!(samples, one_by_one(kind, channels, rate, bits, &data), "{kind} {bits} {channels} {rate} {frames}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wave_that_ends_inside_a_frame_keeps_its_whole_frames() {
+        assert_eq!(read(1, 2, 48_000, 16, &[0, 64, 0, 192, 0, 64, 0]), Some(vec![0.5, -0.5]));
+        assert_eq!(read(1, 2, 48_000, 24, &[0; 5]), None);
     }
 
     #[test]
@@ -225,6 +283,16 @@ mod tests {
             assert!(read(kind, channels, rate, bits, &[0; 24]).is_none());
         }
         assert!(read(1, 1, 4_000, 8, &vec![0; 4_000 * 181]).is_none());
+    }
+
+    #[test]
+    fn the_longest_wave_is_read_to_its_end() {
+        let mut data = vec![0; MAX_FRAMES * 8];
+        data[MAX_FRAMES * 8 - 4..].copy_from_slice(&0.5f32.to_le_bytes());
+        let samples = decode_sound(&wave(3, 2, SOUND_RATE, 32, &data)).unwrap();
+        assert_eq!((samples.len(), samples.last()), (MAX_FRAMES * 2, Some(&0.5)));
+        data.extend([0; 8]);
+        assert!(decode_sound(&wave(3, 2, SOUND_RATE, 32, &data)).is_none());
     }
 
     #[test]

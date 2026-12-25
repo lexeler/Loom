@@ -14,6 +14,7 @@ final class WebViewTests: XCTestCase {
         "two": "<title>Two</title>two words",
         "frame": "<title>Frame</title><iframe src=one></iframe>",
         "box": "<title>Box</title><script>webkit.messageHandlers.app.postMessage({event: 'boxed'})</script>",
+        "fields": "<title>Fields</title><input id=first><input id=last>",
         "ask": "<title>Ask</title><script>webkit.messageHandlers.app.postMessage({event: String(confirm('Sure?')) + typeof prompt('Name')})</script>",
     ]
 
@@ -26,9 +27,36 @@ final class WebViewTests: XCTestCase {
         }
     }
 
+    private final class Pane: HostWebPane {
+        weak var page: HostWebPage?
+        var log: [String] = []
+        var frame = CGRect.zero
+        var isHidden = false
+        var alphaValue: CGFloat = 1
+        var bounds = CGRect.zero
+        var exposedBounds: CGRect { .zero }
+        var isConcealed: Bool { false }
+        var isFlipped: Bool { true }
+        var hostWindow: PlatformWindow? { nil }
+        var parentHost: PlatformHost? { nil }
+        var subhosts: [PlatformHost] { [] }
+        func pageTookFocus() { log.append("focus") }
+        func pageGaveFocus(back: Bool) { log.append(back ? "back" : "next"); page?.unfocus() }
+        func pageWasPressed(_ button: UInt32, at point: CGPoint) { log.append("press \(button) \(Int(point.x)),\(Int(point.y))") }
+        func isWithin(_ ancestor: PlatformHost) -> Bool { false }
+        func point(_ point: CGPoint, toHost target: PlatformHost?) -> CGPoint { point }
+        func point(_ point: CGPoint, fromHost source: PlatformHost?) -> CGPoint { point }
+        func rect(_ rect: CGRect, toHost target: PlatformHost?) -> CGRect { rect }
+        func rect(_ rect: CGRect, fromHost source: PlatformHost?) -> CGRect { rect }
+        func attachSlot(_ slot: PlatformHost, below sibling: PlatformHost?) {}
+        func removeFromSuperview() {}
+        func deliver(_ event: PlatformInputEvent) {}
+        func observeLayout(_ changed: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+    }
+
     private final class Browser {
         var view: PlatformWebView!
-        var log: [String] = [], messages: [PlatformWebMessage] = []
+        var log: [String] = [], messages: [PlatformWebMessage] = [], windows: [PlatformWindow?] = []
         var allows: (URL?) -> Bool = { _ in true }
 
         init(store: PlatformWebStore = .ephemeral, folder: URL = WebViewTests.folder, _ change: (PlatformWebViewSetup) -> Void = { _ in }) {
@@ -56,6 +84,7 @@ final class WebViewTests: XCTestCase {
             case let .message(message): messages.append(message)
             case let .newWindow(url): log.append("window \(url.lastPathComponent)")
             case let .confirm(text, reply): log.append("confirm \(text)"); reply(true)
+            case let .window(window): windows.append(window)
             default: break
             }
         }
@@ -185,6 +214,85 @@ final class WebViewTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(browser.ask("return innerWidth * devicePixelRatio") as? Double), 200, accuracy: 2)
         browser.view.close()
         XCTAssertNil(GetWindow(window, UINT(GW_CHILD)))
+    }
+
+    func testKeysGoToThePageUntilTabOrTheAppTakesThem() throws {
+        let pane = Pane()
+        HostWebViews.makePane = { pane }
+        defer { HostWebViews.makePane = { nil } }
+        let window = try XCTUnwrap(CreateWindowExW(DWORD(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW), Array("STATIC".utf16) + [0], nil, DWORD(WS_POPUP) | DWORD(WS_VISIBLE), -4000, -4000, 400, 300, nil, nil, nil, nil))
+        defer { DestroyWindow(window) }
+        let browser = Browser()
+        defer { browser.view.close() }
+        browser.load("fields")
+        browser.wait()
+        let page = try XCTUnwrap(HostWebViews.lastPage)
+        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 0, y: 0, width: 400, height: 300), clip: CGRect(x: 0, y: 0, width: 400, height: 300))
+        func active() -> String { browser.ask("return document.activeElement.id + '=' + document.activeElement.value") as? String ?? "" }
+        func until(_ done: () -> Bool, line: UInt = #line) {
+            let end = Date(timeIntervalSinceNow: 10)
+            while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            XCTAssertTrue(done(), "\(pane.log) \(active())", line: line)
+        }
+        func type(_ text: String) { for unit in text.utf16 { PostMessageW(GetFocus(), UINT(WM_CHAR), WPARAM(unit), 1) } }
+        func tab() {
+            PostMessageW(GetFocus(), UINT(WM_KEYDOWN), WPARAM(VK_TAB), 1)
+            PostMessageW(GetFocus(), UINT(WM_KEYUP), WPARAM(VK_TAB), LPARAM(bitPattern: 0xC000_0001))
+        }
+
+        page.focus(step: 1)
+        until { page.hasFocus }
+        until { active() == "first=" }
+        type("ab")
+        until { active() == "first=ab" }
+        tab()
+        until { active() == "last=" }
+        XCTAssertEqual(pane.log, ["focus"])
+        tab()
+        until { pane.log == ["focus", "next"] && !page.hasFocus }
+        XCTAssertEqual(GetFocus(), window)
+        page.focus(step: -1)
+        until { page.hasFocus && active() == "last=" }
+        page.unfocus()
+        until { !page.hasFocus }
+        XCTAssertEqual(GetFocus(), window)
+        page.focus()
+        until { page.hasFocus }
+        browser.view.close()
+        XCTAssertEqual(GetFocus(), window)
+    }
+
+    func testAPressAnywhereInThePageReachesItsPane() throws {
+        let pane = Pane()
+        pane.bounds = CGRect(x: 0, y: 0, width: 100, height: 50)
+        HostWebViews.makePane = { pane }
+        defer { HostWebViews.makePane = { nil } }
+        let window = try XCTUnwrap(CreateWindowExW(0, Array("STATIC".utf16) + [0], nil, DWORD(WS_OVERLAPPEDWINDOW), 0, 0, 400, 300, nil, nil, nil, nil))
+        defer { DestroyWindow(window) }
+        let browser = Browser()
+        browser.load("two")
+        browser.wait()
+        let page = try XCTUnwrap(HostWebViews.lastPage)
+        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+        let child = try XCTUnwrap(GetWindow(window, UINT(GW_CHILD)))
+        for (message, place) in [(WM_LBUTTONDOWN, 0x0014_001E), (WM_RBUTTONDOWN, 0x0000_0002), (WM_MBUTTONDOWN, 0), (WM_CREATE, 0)] {
+            SendMessageW(child, UINT(WM_PARENTNOTIFY), WPARAM(message), LPARAM(place))
+        }
+        XCTAssertEqual(pane.log, [])
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(pane.log, ["press 0 15,20", "press 1 1,10"])
+        browser.view.close()
+    }
+
+    func testThePageTellsWhenItsWindowChanges() throws {
+        let pane = Pane()
+        HostWebViews.makePane = { pane }
+        defer { HostWebViews.makePane = { nil } }
+        let browser = Browser()
+        defer { browser.view.close() }
+        let page = try XCTUnwrap(HostWebViews.lastPage)
+        page.windowChanged()
+        XCTAssertEqual(browser.windows.count, 1)
     }
 
     func testAnEngineThatCantStartFailsEveryLoad() throws {

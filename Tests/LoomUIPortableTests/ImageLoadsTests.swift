@@ -171,6 +171,28 @@ final class ImageLoadsTests: XCTestCase {
         XCTAssertEqual(bench.stops, [])
     }
 
+    func testAskingForAReadyImageStartsNoLoad() {
+        let bench = Bench()
+        func isReady(_ side: CGFloat = 20) -> Bool {
+            bench.loads.hasReadyImage(LoomImageKey(name: "photo:a", size: CGSize(width: side, height: side), scale: 2, options: LoomImageOptions()))
+        }
+        XCTAssertFalse(isReady())
+        bench.settle()
+        XCTAssertEqual(bench.starts, [])
+        let request = bench.load("photo:a")
+        bench.settle()
+        XCTAssertFalse(isReady(), "a load that runs is not ready")
+        bench.senders["photo:a"]?(image(1), false)
+        bench.settle()
+        XCTAssertTrue(isReady(), "a small preview is ready")
+        bench.senders["photo:a"]?(image(2), true)
+        bench.settle()
+        XCTAssertTrue(isReady())
+        XCTAssertFalse(isReady(30), "another size")
+        XCTAssertEqual(bench.starts, ["photo:a"])
+        withExtendedLifetime(request) {}
+    }
+
     func testStagesThatWaitForAWorkerAreReplacedByTheNewest() {
         let bench = Bench()
         bench.queue.isSuspended = true

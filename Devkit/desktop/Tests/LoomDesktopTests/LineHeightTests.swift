@@ -117,7 +117,7 @@ final class LineHeightTests: XCTestCase {
         }
         let layout = FieldLayout(try XCTUnwrap(field), type, field: nil, texts: FieldTexts())
         let target = layout.caret(2)
-        XCTAssertEqual(target.minY - layout.caret(0).minY, 16)
+        XCTAssertEqual(target.minY - layout.caret(0).minY, type.fieldLine(layout.block.layout.face).advance)
         XCTAssertEqual(try XCTUnwrap(layout.rects(2..<3).first).minY, target.minY)
         XCTAssertEqual(layout.spot(CGPoint(x: target.midX, y: target.midY)).offset, 2)
         let frames = type.links(try XCTUnwrap(links)).map(\.frame)

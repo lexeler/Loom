@@ -3,20 +3,8 @@ import Foundation
 import LoomCore
 
 enum KeyboardFocus {
-    struct Ring {
-        let frame: CGRect
-        let radius: Double
-    }
-
     static func stops(at e: Element) -> Bool {
-        let s = e.style
-        guard !s.disabled else { return false }
-        if Field.takes(e) || e.kind == .timePicker { return true }
-        switch e.kind {
-        case .colorPicker: return false
-        case .button, .toggle, .slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend, .pieChart: return Screen.interactive(e)
-        default: return s.onTap != nil || s.onLongPress != nil
-        }
+        !e.style.disabled && (Field.takes(e) || e.kind == .timePicker || e.isInteractive)
     }
 
     static func presses(_ e: Element) -> Bool {
@@ -29,20 +17,8 @@ extension Screen {
         LoomFocusTraversal.order(in: runtime, keeping: current, isInteractive: KeyboardFocus.stops).filter { $0 === current || KeyboardFocus.stops(at: $0) }
     }
 
-    var focusRing: KeyboardFocus.Ring? {
-        guard let e = focused else { return nil }
-        let frame = window(e).bounds(CGRect(origin: .zero, size: e.frame.size))
-        var ring = frame.insetBy(dx: -3, dy: -3), parent = e.parent
-        let radius = max(4, min(Double(e.style.cornerRadius) + 3, Double(ring.height) / 2))
-        while let x = parent {
-            if x.kind.isScroll {
-                let port = window(x).bounds(CGRect(origin: .zero, size: x.frame.size))
-                guard port.intersects(frame) else { return nil }
-                ring = ring.intersection(port.insetBy(dx: -3, dy: -3))
-            }
-            parent = x.parent
-        }
-        return KeyboardFocus.Ring(frame: ring, radius: radius)
+    var focusRing: (frame: CGRect, radius: CGFloat)? {
+        focused.flatMap { LoomFocusTraversal.ring(around: $0, in: runtime) { self.stableWindow($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) } }
     }
 
     func operate(_ name: String) -> Bool {
@@ -61,11 +37,7 @@ extension Screen {
             activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
         case let .adjust(direction):
             guard !e.style.disabled else { return true }
-            let style = e.style
-            let isStepSlider = e.kind == .stepSlider
-            let current = isStepSlider ? Double(shownStep(e)) : currentValue(style)
-            let increment = isStepSlider ? 1 : style.step.flatMap { $0 > 0 ? $0 : nil } ?? (style.maxValue - style.minValue) / 20
-            step(e, to: current + Double(direction) * increment)
+            step(e, by: direction)
         }
         return true
     }

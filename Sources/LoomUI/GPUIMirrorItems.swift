@@ -195,71 +195,79 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         set { records.changes = newValue }
     }
 
+    @inline(__always)
+    private func write(_ edit: (inout GPUIDisplayListWriter) -> Void) {
+        var taken = GPUIDisplayListWriter()
+        swap(&taken, &writer)
+        edit(&taken)
+        swap(&taken, &writer)
+    }
+
     func begin(sequence: UInt64, time: Double) {
         records.begin(after: self.sequence)
         self.sequence = sequence
         pixels.removeAll()
-        writer.begin(sequence: sequence, time: time)
+        write { $0.begin(sequence: sequence, time: time) }
     }
 
     func register(_ image: GPUIImageUpload) {
         changes = true
-        writer.register(image)
+        write { $0.register(image) }
         pixels.append((writer.count, image.bgra))
     }
 
     func register(path: GPUIResource, commands: [GPUIPathCommand]) {
         changes = true
-        writer.register(path: path, commands: commands)
+        write { $0.register(path: path, commands: commands) }
     }
 
     func register(glyph: GPUIGlyph) {
         changes = true
-        writer.register(glyph: glyph)
+        write { $0.register(glyph: glyph) }
         pixels.append((writer.count, Data(glyph.pixels) as NSData))
     }
 
     func register(text: GPUIText, as resource: GPUIResource) {
         changes = true
-        writer.register(text: text, as: resource)
+        write { $0.register(text: text, as: resource) }
     }
 
     func keep(_ range: Range<Int>) {
         switch records.keep(range) {
-        case let .starts(range, base)?: writer.keep(range, of: base)
-        case let .extends(count)?: writer.extendKeep(to: count)
+        case let .starts(range, base)?: write { $0.keep(range, of: base) }
+        case let .extends(count)?: write { $0.extendKeep(to: count) }
         case nil: break
         }
     }
 
     func draw(_ item: GPUIItem) {
         records.draw()
-        writer.draw(item)
+        write { $0.draw(item) }
     }
 
     func release(image: GPUIResource) {
         changes = true
-        writer.release(image: image)
+        write { $0.release(image: image) }
     }
 
     func release(path: GPUIResource) {
         changes = true
-        writer.release(path: path)
+        write { $0.release(path: path) }
     }
 
     func release(glyph: GPUIResource) {
         changes = true
-        writer.release(glyph: glyph)
+        write { $0.release(glyph: glyph) }
     }
 
     func release(text: GPUIResource) {
         changes = true
-        writer.release(text: text)
+        write { $0.release(text: text) }
     }
 
     func end() {
         records.end()
-        writer.end()
+        write { $0.end() }
     }
 
     func take() -> [NSData] {

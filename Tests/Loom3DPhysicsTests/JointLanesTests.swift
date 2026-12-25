@@ -73,7 +73,10 @@ final class JointLanesTests: XCTestCase {
 
     func testABodyIsInOneLaneAndItsJointsKeepTheirOrder() {
         let world = world(), count = 64
-        let bodies = (0..<count).map { body(world, $0 % 8 == 0 ? .static : .dynamic, V3(Float($0 % 8), Float($0 / 8), 0)) }
+        let bodies = (0..<count).map { k -> Int32 in
+            let column = k % 8, place = V3(Float(column), Float(k / 8), 0)
+            return body(world, column == 0 ? .static : .dynamic, place)
+        }
         var pairs: [Int32: (Int32, Int32)] = [:]
         for k in 0..<200 {
             let a = bodies[(k * 7 + k / 5) % count], b = bodies[(k * 11 + 3) % count]

@@ -6,6 +6,8 @@ import LoomSIMD
 import XCTest
 
 final class GameCore3DPortableTests: XCTestCase {
+    private static let longHero = "Mesh(.box).size([0.6, 1.8, 0.6]); Mesh(.box).size([0.6, 0.6, 0.6]).position([0, 0, 0.6])"
+
     private func numbers(_ value: [Double]) -> Value { .list(value.map(Value.double)) }
 
     func testCharacterStepsUpStopsAtTheWallAndJumps() throws {
@@ -44,6 +46,86 @@ final class GameCore3DPortableTests: XCTestCase {
         stage.run(4)
         XCTAssertEqual(try stage.body("hero").x, 1.9, accuracy: 0.3)
         XCTAssertEqual(try stage.body("hero").y, 1.9, accuracy: 0.12)
+    }
+
+    private func makeHero(_ hero: String, beside scenery: String = "") throws -> (SceneStage, ScenePhysics, Int32) {
+        let stage = try SceneStage("""
+        Scene3D(camera: .ortho) {
+            Mesh(.plane).size([40, 1, 40]).body3d(.static)
+            \(scenery)
+            Group { \(hero) }.position([0, 1, 0]).body3d(.character).id("hero")
+        }
+        """)
+        let physics = try XCTUnwrap(stage.physics), body = try stage.node("hero").body
+        stage.run(0.5)
+        return (stage, physics, body)
+    }
+
+    private func command(_ stage: SceneStage, _ name: String, _ arguments: [Value]) throws {
+        var gravity = F3(0, -9.81, 0)
+        XCTAssertNotNil(try XCTUnwrap(stage.physics).applyBodyCommand(name, [.string("hero")] + arguments, in: stage.scene, gravity: &gravity))
+    }
+
+    private func turn(_ stage: SceneStage, _ angle: Double, about axis: [Double] = [0, 1, 0]) throws {
+        try command(stage, "g3d.orient", [numbers(axis.map { $0 * sin(angle / 2) } + [cos(angle / 2)])])
+    }
+
+    func testATurnedCharacterStopsWhereItsCapsuleMeetsTheWall() throws {
+        for (angle, side) in [(0.0, 1.0), (.pi / 2, 1), (.pi, -1)] {
+            let (stage, physics, hero) = try makeHero(Self.longHero, beside: "Mesh(.box).size([12, 3, 12]).position([0, 1.5, \(side * 11)]).body3d(.static)")
+            try turn(stage, angle)
+            physics.walkCharacter(hero, F3(0, 0, Float(side) * 3))
+            stage.run(3)
+            let capsule = physics.world.position(hero) + simd_act(physics.world.rotation(hero), F3(0, 0, 0.3))
+            XCTAssertEqual(capsule.z, Float(side) * 4.4, accuracy: 0.03, "turned by \(angle)")
+        }
+    }
+
+    func testACharacterThatTurnsAtAWallStaysOnItsSide() throws {
+        let (stage, physics, hero) = try makeHero(Self.longHero, beside: "Mesh(.box).size([12, 3, 1]).position([0, 1.5, -5.5]).body3d(.static)")
+        physics.walkCharacter(hero, F3(0, 0, -3))
+        stage.run(3)
+        try turn(stage, .pi)
+        stage.run(3)
+        XCTAssertEqual(physics.world.position(hero).z - 0.3, -4.4, accuracy: 0.03)
+    }
+
+    func testACharacterThatOnlyTurnsStaysWhereItStands() throws {
+        for scenery in ["", "Mesh(.box).size([4, 0.25, 8]).position([2.65, 0.125, 0]).body3d(.static)"] {
+            let (stage, physics, hero) = try makeHero(Self.longHero, beside: scenery)
+            let start = physics.world.position(hero)
+            for step in 1...20 {
+                try turn(stage, Double(step) * .pi / 40)
+                stage.step()
+            }
+            stage.run(0.5)
+            XCTAssertEqual(simd_distance(physics.world.position(hero), start), 0, accuracy: scenery.isEmpty ? 0.001 : 0.25)
+            XCTAssertEqual(physics.world.position(hero).y, start.y, accuracy: 0.03)
+        }
+    }
+
+    func testALeaningCharacterStaysOnTheGround() throws {
+        for angle in [0.3, 0.8, .pi / 2] {
+            let (stage, physics, hero) = try makeHero("Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 0.9, 0])")
+            let start = physics.world.position(hero)
+            try turn(stage, angle, about: [1, 0, 0])
+            stage.run(1)
+            XCTAssertEqual(simd_distance(physics.world.position(hero), start), 0, accuracy: 0.001, "leaning by \(angle)")
+        }
+    }
+
+    func testAPlacedAndTurnedCharacterStaysOnItsSideOfAThinWall() throws {
+        let body = "Mesh(.box).size([0.6, 1.8, 0.6]); Mesh(.box).size([0.6, 0.6, 0.6]).position([0, 0, 1.4])"
+        for placesFirst in [true, false] {
+            let (stage, physics, hero) = try makeHero(body, beside: "Mesh(.box).size([12, 3, 0.1]).position([0, 1.5, -5]).body3d(.static)")
+            try turn(stage, .pi)
+            stage.run(0.5)
+            if !placesFirst { try turn(stage, 0) }
+            try command(stage, "g3d.place", [.double(0), .double(1), .double(-4.5)])
+            if placesFirst { try turn(stage, 0) }
+            stage.run(0.5)
+            XCTAssertEqual(physics.world.position(hero).z, -4.5, accuracy: 0.01)
+        }
     }
 
     func testVehicleDrivesOnItsWheelsAndBrakes() throws {

@@ -58,7 +58,7 @@ An app-trusted element can set `unclippedFrame: true` (`accessibilityUnclippedFr
 `accessibilityAdjustable(increment: { actions }, decrement: { actions })` makes any view adjustable with VoiceOver, as the built-in `Slider` is: VoiceOver's increment (VO-Up) runs the first block and decrement (VO-Down) the second, then the view updates and VoiceOver announces its new value. Give the value with `accessibility(…, value:)` so there is something to announce.
 
     state size = 0.5
-    Rect().frame(width: 30, height: 240)
+    Rect().fill(.accent).frame(width: 30, height: 240)
         .onDrag { size = max(0, min(1, 1 - (y + dy) / 240)) }
         .accessibility("Brush size", value: "\(round(size * 100))%")
         .accessibilityAdjustable(increment: { size = min(1, size + 0.1) }, decrement: { size = max(0, size - 0.1) })

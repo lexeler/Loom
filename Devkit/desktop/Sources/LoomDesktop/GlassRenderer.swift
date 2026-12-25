@@ -33,7 +33,7 @@ final class GlassRenderer {
     static let groupLimit = 4096.0
 
     var send: ([UInt8]) -> Bool = { loom_glass_paint($0, $0.count) }
-    var keyWindow: () -> Bool = { GlassHost.capturing || loom_host_active() }
+    var keyWindow: () -> Bool = { GlassHost.capturing || RenderWindows.current.isActive }
     private(set) var builds = 0
     private(set) var paints = 0
     private(set) var contentCaptures = 0
@@ -108,7 +108,7 @@ final class GlassRenderer {
     }
 
     func captureContent(_ member: GlassMember, zoom: Double, opacity: Double) -> (() -> Void)? {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         let id = GlassCacheID(element: ObjectIdentifier(member.element), part: 0)
         guard cache[id]?.bytes?.isEmpty == false, GlassSceneLayout.usable(member.rect) else { return nil }
         let scale = GlassHost.scale * zoom

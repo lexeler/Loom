@@ -11,23 +11,14 @@ extension LoomImagePipeline {
 }
 
 extension LoomImageTransform {
-    public static func undoOrientation(rawValue: UInt32, of image: CGImage) -> CGImage? {
-        let t = inverseOrientationTransform(rawValue: rawValue, width: Double(image.width), height: Double(image.height))
-        let transform = CGAffineTransform(
-            a: CGFloat(t.a), b: CGFloat(t.b),
-            c: CGFloat(t.c), d: CGFloat(t.d),
-            tx: CGFloat(t.tx), ty: CGFloat(t.ty)
-        )
-        let source = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let bounds = source.applying(transform)
+    static func redrawn(_ image: CGImage, width: Int, height: Int, transform: CGAffineTransform) -> CGImage? {
         let space = LoomRasterSpace.canonical(image.colorSpace)
         let floating = image.colorSpace?.model == .rgb && image.bitmapInfo.contains(.floatComponents)
-        guard let context = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
+        guard let context = CGContext(data: nil, width: width, height: height,
                                       bitsPerComponent: floating ? image.bitsPerComponent : 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: floating ? image.bitmapInfo.rawValue : LoomBitmap.bgra) else { return nil }
-        context.translateBy(x: -bounds.minX, y: -bounds.minY)
         context.concatenate(transform)
-        context.draw(image, in: source)
+        context.draw(image, in: CGRect(origin: .zero, size: image.pixelSize))
         return context.makeImage()
     }
 
@@ -127,46 +118,4 @@ extension LoomImageTransform {
                        space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil,
                        shouldInterpolate: true, intent: .defaultIntent)
     }
-}
-
-public func addAvatarBubblePath(context: CGContext, rect: CGRect) {
-    if let path = LoomEffects.vectorPath(LoomAvatarBubble.path) {
-        let sx = rect.width / 60.0
-        let sy = rect.height / 60.0
-        var transform = CGAffineTransform(a: sx, b: 0.0, c: 0.0, d: -sy, tx: rect.minX, ty: rect.minY + rect.height)
-        if let transformedPath = path.copy(using: &transform) {
-            context.addPath(transformedPath)
-        }
-    }
-}
-
-public func renderEmptyPhoto(_ dimensions: NSSize, type: EmptyAvatartType, bubble: Bool, scale: CGFloat = System.backingScale) -> CGImage? {
-    let scale = max(1, scale)
-    let context = CGContext.bitmap(size: dimensions, scale: scale, clear: true)
-    let size = context.size
-    let bounds = CGRect(origin: .zero, size: size)
-    switch type {
-    case let .peer(colors, _, _, radius), let .icon(colors, _, _, radius):
-        if bubble {
-            context.withFlippedContext(vertical: true) { addAvatarBubblePath(context: $0, rect: bounds) }
-        } else {
-            context.addPath(LoomImageOptions(radius: radius ?? size.height / 2).cornerPath(in: bounds))
-        }
-        context.clip()
-        let stops = [colors.top, colors.bottom] as CFArray
-        if let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: stops, locations: [1, 0.2]) {
-            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
-        }
-    }
-    switch type {
-    case let .peer(_, letters, font, _):
-        let line = LoomCoreTextBackend.line(letters.prefix(2).joined(), font: font, ink: .white)
-        let ink = line.inkBounds
-        context.textPosition = CGPoint(x: floorToScreenPixels(scale, bounds.midX - ink.midX), y: floorToScreenPixels(scale, bounds.midY - ink.midY))
-        line.draw(in: context)
-    case let .icon(_, image, box, _):
-        let origin = CGPoint(x: floorToScreenPixels(scale, (dimensions.width - box.width) / 2), y: floorToScreenPixels(scale, (dimensions.height - box.height) / 2))
-        context.draw(image, in: CGRect(origin: origin, size: box))
-    }
-    return context.displayImage(content: true)
 }

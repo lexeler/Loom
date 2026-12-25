@@ -102,8 +102,8 @@ enum KOp: UInt8 {
     case binV, binVS, callV, hostV, applyV, concat, mkList, mkRecord
     case jmp, jmpF, jmpFV, jmpT, jmpTV
     case listLoad, listCount, rangeInit, loopTest, loopNext, rangeItem
-    case listReserve, listAppend, listAppendItem, listFinish, sinc, minmax, sumV, sortList
-    case sumSlotFieldS, sumSlotFieldV, sortSlotFieldV, filterSlotFieldDistanceS, scanFieldV, scanFieldS
+    case listReserve, listAppend, listAppendItem, listFinish, sinc, minmax, sumV, extendV, sortList
+    case sumSlotFieldS, sumSlotFieldV, sortSlotFieldV, filterSlotFieldDistanceS, scanFieldV, scanFieldS, scanRowsV, scanRowsS
     case slotIndexV, slotElemFieldV, slotElemFieldS, stIndex, stField, astep, lhead, listIndexV, listIndexS
     case elemColS, cltF, cleF, cgtF, cgeF
     case mulAddL, mulAddR, mulSubL, mulSubR, subMulL, subMulR, addMulL, addMulR, mulMulL, mulMulR, smov2, smovJ
@@ -202,6 +202,7 @@ struct KTextMemo {
     }
 
     static func same(_ cached: String, _ ascii: Bool, _ text: String) -> Bool {
+        if #available(macOS 26, *), cached.utf8.span.isIdentical(to: text.utf8.span) { return true }
         guard cached.utf8.count == text.utf8.count else { return false }
         return ascii ? cached == text : LoomText.identical(cached, text)
     }
@@ -224,6 +225,9 @@ struct KFrame {
     var membership = ListMembership.first
     var args: ContiguousArray<Value>
     var memos = ContiguousArray<KTextMemo>()
+    var lastLower: (input: String, output: Value)? = nil
+    var lastIndexOf: (text: String, part: String, index: Int)? = nil
+    var lastSubstr: (text: String, pos: Int, byte: Int)? = nil
     var slots: [Value]
     var target: [Value]
     var locals: ValueBuffer
@@ -310,6 +314,7 @@ final class Kernel {
     let memoIndices: [Int32]
     let shapes: [LoomShape]
     let operands: [Int32]
+    let conditions: [KCondition]
     let callees: [Expr]
     let sInit: ContiguousArray<KS>
     let values: Int
@@ -324,12 +329,12 @@ final class Kernel {
     private(set) var slowSteps = 0
     private var spare: KRegs?
 
-    init?(code: [KI], consts: [Value], names: [String], caches: Int, shapes: [LoomShape], operands: [Int32], callees: [Expr], sInit: [KS], values: Int, lists: Int, result: Int32, baseCost: Int, usesEnvironment: Bool, columns: Int = 0, memos: Int = 0, memoIndices: [Int32] = []) {
+    init?(code: [KI], consts: [Value], names: [String], caches: Int, shapes: [LoomShape], operands: [Int32], conditions: [KCondition] = [], callees: [Expr], sInit: [KS], values: Int, lists: Int, result: Int32, baseCost: Int, usesEnvironment: Bool, columns: Int = 0, memos: Int = 0, memoIndices: [Int32] = []) {
         let fused = Kernel.fuse(code)
         guard caches >= 0, columns >= 0, memos >= 0, values >= 0, lists >= 0,
               memoIndices.count <= memos,
               memoIndices.allSatisfy({ $0 == -1 || ($0 >= 0 && Int($0) < sInit.count) }),
-              Kernel.valid(fused, consts: consts.count, names: names.count, caches: caches, shapes: shapes, operands: operands,
+              Kernel.valid(fused, consts: consts.count, names: names.count, caches: caches, shapes: shapes, operands: operands, conditions: conditions,
                            s: sInit.count, v: values, l: lists, columns: columns, memos: memos),
               result < 0 ? Int(-1 - result) < sInit.count : Int(result) < values else { return nil }
         self.code = fused
@@ -341,6 +346,7 @@ final class Kernel {
         self.caches = caches
         self.shapes = shapes
         self.operands = operands
+        self.conditions = conditions
         self.callees = callees
         self.sInit = ContiguousArray(sInit)
         self.values = values
@@ -361,6 +367,7 @@ final class Kernel {
         caches = kernel.caches
         shapes = kernel.shapes
         operands = kernel.operands
+        conditions = kernel.conditions
         callees = kernel.callees
         sInit = kernel.sInit
         values = kernel.values
@@ -380,13 +387,14 @@ final class Kernel {
         var bytes = 160 + 7 * 32 + code.capacity * MemoryLayout<KI>.stride + consts.capacity * MemoryLayout<Value>.stride
         bytes += operands.capacity * MemoryLayout<Int32>.stride + sInit.capacity * MemoryLayout<KS>.stride
         bytes += memoIndices.capacity * MemoryLayout<Int32>.stride
+        for condition in conditions { bytes += MemoryLayout<KCondition>.stride + condition.terms.capacity * MemoryLayout<KCondition.Term>.stride }
         bytes += callees.capacity * MemoryLayout<Expr>.stride + shapes.capacity * MemoryLayout<LoomShape>.stride
         bytes += names.capacity * MemoryLayout<String>.stride
         for name in names where name.utf8.count > 15 { bytes += 32 + name.utf8.count }
         return bytes
     }
 
-    static func valid(_ code: [KI], consts: Int, names: Int, caches: Int, shapes: [LoomShape], operands: [Int32], s: Int, v: Int, l: Int, columns: Int, memos: Int = 0) -> Bool {
+    static func valid(_ code: [KI], consts: Int, names: Int, caches: Int, shapes: [LoomShape], operands: [Int32], conditions: [KCondition] = [], s: Int, v: Int, l: Int, columns: Int, memos: Int = 0) -> Bool {
         func S(_ x: Int32) -> Bool { x >= 0 && Int(x) < s }
         func V(_ x: Int32) -> Bool { x >= 0 && Int(x) < v }
         func L(_ x: Int32) -> Bool { x >= 0 && Int(x) < l }
@@ -461,12 +469,16 @@ final class Kernel {
             case .sortList: ok = V(i.d) && L(i.a) && L(i.b) && i.a != i.b
             case .minmax: ok = V(i.d) && O(i.a) && V(i.b) && O(i.e)
             case .sumV: ok = V(i.d) && O(i.a)
+            case .extendV: ok = V(i.d) && O(i.a) && S(i.b)
             case .sumSlotFieldS: ok = S(i.d) && i.a >= 0 && K(i.c) && N(i.e)
             case .sumSlotFieldV, .sortSlotFieldV: ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e)
             case .filterSlotFieldDistanceS:
                 ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e) && OL(i.b, 2) && operands[Int(i.b)] < 0 && operands[Int(i.b) + 1] < 0
             case .scanFieldV, .scanFieldS:
-                ok = L(i.a) && O(i.b) && N(i.e) && (KFieldScan(i.c).map { K($0.cache) && ($0.op == .find || $0.op == .filter ? i.op == .scanFieldV && V(i.d) : i.op == .scanFieldS && S(i.d)) } ?? false)
+                ok = L(i.a) && O(i.b) && (KFieldScan(i.c).map { ($0.test.readsItem || K($0.cache) && N(i.e)) && ($0.returnsValue ? i.op == .scanFieldV && V(i.d) : i.op == .scanFieldS && S(i.d)) } ?? false)
+            case .scanRowsV, .scanRowsS:
+                ok = L(i.a) && i.b >= 0 && Int(i.b) < conditions.count && conditions[Int(i.b)].returnsValue == (i.op == .scanRowsV) &&
+                    (i.op == .scanRowsV ? V(i.d) : S(i.d)) && conditions[Int(i.b)].isValid(register: V, cache: K, name: N)
             case .slotIndexV: ok = V(i.d) && O(i.b)
             case .slotElemFieldV: ok = V(i.d) && O(i.b) && K(i.c) && N(i.e)
             case .slotElemFieldS: ok = S(i.d) && O(i.b) && K(i.c) && N(i.e)
@@ -498,8 +510,7 @@ final class Kernel {
         case (.smov, .jmp): return KI(op: .smovJ, d: x.d, a: y.a, b: x.a)
         default: break
         }
-        let arithmetic: Set<KOp> = [.sadd, .ssub, .smul]
-        guard arithmetic.contains(x.op), arithmetic.contains(y.op), y.a == x.d || y.b == x.d else { return nil }
+        guard y.a == x.d || y.b == x.d else { return nil }
         let left = y.a == x.d
         let other = left ? y.b : y.a
         var op: KOp?
@@ -1164,6 +1175,14 @@ final class Kernel {
                     let reg = m < memoIndices.count ? memoIndices[m] : -1
                     let slot = reg >= 0 ? s[Int(reg)].int : nil
                     v[d] = f.memos[m].call(fn, value, slot: slot)
+                } else if fn == .lower, case let .string(text) = value {
+                    if let cached = f.lastLower, LoomText.identical(cached.input, text) {
+                        v[d] = cached.output
+                    } else {
+                        let out = LoomText.changeCase(fn, value)
+                        f.lastLower = (text, out)
+                        v[d] = out
+                    }
                 } else {
                     v[d] = LoomText.changeCase(fn, value)
                 }
@@ -1174,8 +1193,41 @@ final class Kernel {
                 let needle = KArr.operand(f.operands[start + 1], s, v)
                 st += VM.size(collection) + VM.size(needle)
                 guard st <= VM.stepLimit else { return false }
-                v[d] = f.membership.lookup(collection, needle, site: start) ?? VM.contains(collection, needle)
+                if case let .string(text) = collection, case let .string(part) = needle {
+                    v[d] = .bool(LoomText.contains(text, part))
+                } else {
+                    v[d] = f.membership.lookup(collection, needle, site: start) ?? VM.contains(collection, needle)
+                }
                 break
+            }
+            if fn == .substring, n == 2 || n == 3 {
+                let first = KArr.operand(f.operands[start], s, v)
+                let fromVal = KArr.operand(f.operands[start + 1], s, v)
+                let toArg: Value = n == 3 ? KArr.operand(f.operands[start + 2], s, v) : .null
+                st += VM.size(first) + VM.size(fromVal) + (n == 3 ? VM.size(toArg) : 0)
+                guard st <= VM.stepLimit else { return false }
+                v[d] = .string(LoomText.substring(first.text, from: Swift.max(0, fromVal.asInt ?? 0), to: n == 3 ? toArg.asInt : nil, hint: &f.lastSubstr))
+                break
+            }
+            if fn == .indexOf, n == 2 {
+                let collection = KArr.operand(f.operands[start], s, v)
+                let needle = KArr.operand(f.operands[start + 1], s, v)
+                if case let .string(text) = collection, case let .string(part) = needle {
+                    st += (text.utf8.count >> 5) + (part.utf8.count >> 5)
+                    guard st <= VM.stepLimit else { return false }
+                    if text.utf8.count <= VM.stringLimit && part.utf8.count <= VM.stringLimit {
+                        if let cached = f.lastIndexOf, LoomText.identical(cached.text, text), LoomText.identical(cached.part, part) {
+                            v[d] = .int(cached.index)
+                        } else {
+                            let idx = VM.characterIndex(of: part, in: text, from: 0)
+                            f.lastIndexOf = (text, part, idx)
+                            v[d] = .int(idx)
+                        }
+                    } else {
+                        v[d] = .null
+                    }
+                    break
+                }
             }
             f.args.removeAll(keepingCapacity: true)
             var j = start
@@ -1291,8 +1343,22 @@ final class Kernel {
         case .scanFieldV, .scanFieldS:
             guard let scan = KFieldScan(i.c) else { return false }
             let key = KArr.operand(i.b, s, v)
-            guard let found = scan.run(l[Int(i.a)], key, &cache[Int(scan.cache)], f.names, i.e, &st) else { return false }
+            let found: Value?
+            if scan.test.readsItem {
+                found = scan.runItems(l[Int(i.a)], key, &st)
+            } else {
+                found = scan.run(l[Int(i.a)], key, &cache[Int(scan.cache)], f.names, i.e, &st)
+            }
+            guard let found else { return false }
             if i.op == .scanFieldV {
+                v[d] = found
+            } else {
+                guard let x = KS(found) else { return false }
+                s[d] = x
+            }
+        case .scanRowsV, .scanRowsS:
+            guard let found = conditions[Int(i.b)].run(l[Int(i.a)], v, &cache, f.names, &f.membership, site: operands.count + Int(i.b) * KCondition.termLimit, &st) else { return false }
+            if i.op == .scanRowsV {
                 v[d] = found
             } else {
                 guard let x = KS(found) else { return false }
@@ -1347,6 +1413,13 @@ final class Kernel {
                 v[d] = r
                 v[Int(i.b)] = KArr.operand(i.e, s, v)
             }
+        case .extendV:
+            let added = KArr.operand(i.a, s, v)
+            var nodes = s[Int(i.b)].int ?? 0
+            f.args.removeAll(keepingCapacity: true)
+            VM.extend(&v[d], by: added, &nodes, &st)
+            s[Int(i.b)] = .int(nodes)
+            if st > VM.stepLimit { return false }
         case .sumV:
             let x = KArr.operand(i.a, s, v)
             v[d] = VM.binary(.add, v[d], x)
@@ -1443,36 +1516,161 @@ final class Kernel {
 }
 
 struct KFieldScan {
+    enum Test: UInt8 {
+        case equal, unequal, itemEqual, itemUnequal, truthy, falsy, value
+
+        var readsItem: Bool { self == .itemEqual || self == .itemUnequal }
+
+        var comparesKey: Bool { self == .equal || self == .unequal || readsItem }
+
+        var rowCost: Int {
+            switch self {
+            case .equal, .unequal: return 5
+            case .itemEqual, .itemUnequal, .falsy: return 4
+            case .truthy, .value: return 3
+            }
+        }
+    }
+
     static let operations: Set<EachOp> = [.find, .findIndex, .any, .all, .count, .filter]
 
     let op: EachOp
-    let negated: Bool
+    let test: Test
     let readsKeyField: Bool
     let cache: Int32
 
-    init(op: EachOp, negated: Bool, readsKeyField: Bool, cache: Int32) {
+    init(op: EachOp, test: Test, readsKeyField: Bool = false, cache: Int32) {
         self.op = op
-        self.negated = negated
+        self.test = test
         self.readsKeyField = readsKeyField
         self.cache = cache
     }
 
     init?(_ packed: Int32) {
-        guard packed >= 0, let op = EachOp(rawValue: UInt8(packed & 15)), KFieldScan.operations.contains(op) else { return nil }
-        self.init(op: op, negated: packed & 16 != 0, readsKeyField: packed & 32 != 0, cache: packed >> 6)
+        guard packed >= 0, let op = EachOp(rawValue: UInt8(packed & 15)), let test = Test(rawValue: UInt8(packed >> 4 & 7)) else { return nil }
+        let readsKeyField = packed & 128 != 0
+        guard test == .value ? op == .map : KFieldScan.operations.contains(op), test.comparesKey || !readsKeyField else { return nil }
+        self.init(op: op, test: test, readsKeyField: readsKeyField, cache: packed >> 8)
     }
 
-    var packed: Int32 { cache << 6 | (readsKeyField ? 32 : 0) | (negated ? 16 : 0) | Int32(op.rawValue) }
+    var packed: Int32 { cache << 8 | (readsKeyField ? 128 : 0) | Int32(test.rawValue) << 4 | Int32(op.rawValue) }
 
-    var rowCost: Int { readsKeyField ? 6 : 5 }
+    var rowCost: Int { test.rowCost + (readsKeyField ? 1 : 0) }
+
+    var returnsValue: Bool { op == .find || op == .filter || op == .map }
 
     @inline(never)
     func run(_ rows: [Value], _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
+        switch test {
+        case .equal, .unequal:
+            switch key {
+            case let .int(number): return scanNumbers(rows, number, key, &cache, names, name, &steps)
+            case let .string(text): return scanTexts(rows, text, key, &cache, names, name, &steps)
+            default: return scanOthers(rows, key, &cache, names, name, &steps)
+            }
+        case .truthy, .falsy:
+            return scanTruths(rows, &cache, names, name, &steps)
+        case .value:
+            return values(rows, &cache, names, name, &steps)
+        case .itemEqual, .itemUnequal:
+            return nil
+        }
+    }
+
+    @inline(never)
+    func runItems(_ rows: [Value], _ key: Value, _ steps: inout Int) -> Value? {
+        let negated = test == .itemUnequal
+        return scan(rows, &steps) { at, steps in KFieldScan.same(rows[at], key, &steps) != negated }
+    }
+
+    @inline(__always)
+    private func scan(_ rows: [Value], _ steps: inout Int, _ matches: (Int, inout Int) -> Bool) -> Value? {
+        KFieldScan.scan(op, rowCost, rows, &steps, matches)
+    }
+
+    @inline(never)
+    private func scanNumbers(_ rows: [Value], _ number: Int, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
+        scanFields(rows, &cache, &steps, missing: false, negated: test == .unequal) { values, index, steps in
+            if case let .int(field) = values[index] { return field == number }
+            switch values[index] {
+            case let .double(field): return Int(exactly: field) == number
+            case .null, .bool: return false
+            case let .string(field):
+                steps += field.utf8.count >> 5
+                return false
+            default: return nil
+            }
+        } others: { at, cache, steps in
+            KFieldScan.equal(rows, at, key, &cache, names, name, &steps)
+        }
+    }
+
+    @inline(never)
+    private func scanTexts(_ rows: [Value], _ text: String, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
+        let cost = text.utf8.count >> 5
+        return scanFields(rows, &cache, &steps, missing: KFieldScan.equalsNull(key), negated: test == .unequal) { values, index, steps in
+            switch values[index] {
+            case let .string(field):
+                steps += (field.utf8.count >> 5) + cost
+                return field == text
+            case .null, .bool, .int, .double:
+                steps += cost
+                return false
+            default: return nil
+            }
+        } others: { at, cache, steps in
+            KFieldScan.equal(rows, at, key, &cache, names, name, &steps)
+        }
+    }
+
+    @inline(never)
+    private func scanOthers(_ rows: [Value], _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
+        scanFields(rows, &cache, &steps, missing: KFieldScan.equalsNull(key), negated: test == .unequal) { values, index, steps in
+            KFieldScan.equality(values[index], key, &steps)
+        } others: { at, cache, steps in
+            KFieldScan.equal(rows, at, key, &cache, names, name, &steps)
+        }
+    }
+
+    @inline(never)
+    private func scanTruths(_ rows: [Value], _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
+        let negated = test == .falsy
+        return scanFields(rows, &cache, &steps, missing: false, negated: negated) { values, index, steps in
+            KFieldScan.truth(values[index], charged: !negated, &steps)
+        } others: { at, cache, steps in
+            KFieldScan.isTrue(rows, at, charged: !negated, &cache, names, name, &steps)
+        }
+    }
+
+    @inline(__always)
+    private func scanFields(_ rows: [Value], _ cache: inout UInt64, _ steps: inout Int, missing: Bool?, negated: Bool,
+                            _ known: ([Value], Int, inout Int) -> Bool?, others: (Int, inout UInt64, inout Int) -> Bool) -> Value? {
+        var otherCache: UInt64 = 0
+        return scan(rows, &steps) { at, steps in
+            var matched: Bool?
+            if case let .record(record) = rows[at] {
+                var recognized = UInt32(truncatingIfNeeded: cache >> 32) == record.shape.id
+                if !recognized {
+                    swap(&cache, &otherCache)
+                    recognized = UInt32(truncatingIfNeeded: cache >> 32) == record.shape.id
+                }
+                if recognized {
+                    let index = Int(UInt32(truncatingIfNeeded: cache))
+                    matched = index < record.values.count ? known(record.values, index, &steps) : missing
+                }
+            }
+            if let matched { return matched != negated }
+            return others(at, &cache, &steps) != negated
+        }
+    }
+
+    @inline(__always)
+    static func scan(_ op: EachOp, _ rowCost: Int, _ rows: [Value], _ steps: inout Int, _ matches: (Int, inout Int) -> Bool) -> Value? {
         var hits = 0
         var kept: [Value] = []
         var at = 0
         while at < rows.count {
-            if KFieldScan.equal(rows[at], key, &cache, names, name, &steps) != negated {
+            if matches(at, &steps) {
                 switch op {
                 case .find: return rows[at]
                 case .findIndex: return .int(at)
@@ -1498,20 +1696,101 @@ struct KFieldScan {
     }
 
     @inline(__always)
-    private static func equal(_ row: Value, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Bool {
-        if case let .record(record) = row, UInt32(truncatingIfNeeded: cache >> 32) == record.shape.id {
-            let i = Int(UInt32(truncatingIfNeeded: cache))
-            if i < record.values.count {
-                switch (record.values[i], key) {
-                case let (.int(x), .int(y)): return x == y
-                case let (.string(x), .string(y)):
-                    steps += (x.utf8.count >> 5) + (y.utf8.count >> 5)
-                    return x == y
-                default: break
-                }
+    private func values(_ rows: [Value], _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
+        let rowCost = rowCost
+        guard steps + rows.count * rowCost <= VM.stepLimit else { return nil }
+        var made: [Value] = []
+        made.reserveCapacity(rows.count)
+        var at = 0
+        while at < rows.count {
+            let field = KMath.field(rows[at], &cache, names, name)
+            steps += VM.cost(field) + rowCost
+            if steps > VM.stepLimit { return nil }
+            made.append(field)
+            at += 1
+        }
+        return .list(made)
+    }
+
+    @inline(never)
+    private static func isTrue(_ rows: [Value], _ at: Int, charged: Bool, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Bool {
+        let field = KMath.field(rows[at], &cache, names, name)
+        if charged { steps += VM.cost(field) }
+        return field.isTruthy
+    }
+
+    @inline(__always)
+    static func truth(_ value: Value, charged: Bool, _ steps: inout Int) -> Bool? {
+        switch value {
+        case .null: return false
+        case let .bool(flag): return flag
+        case let .int(number): return number != 0
+        case let .double(number): return number != 0
+        case let .string(text):
+            if charged { steps += text.utf8.count >> 5 }
+            return !text.isEmpty
+        case let .list(items):
+            if charged { steps += items.count }
+            return !items.isEmpty
+        default: return nil
+        }
+    }
+
+    @inline(__always)
+    static func equality(_ value: Value, _ key: Value, _ steps: inout Int) -> Bool? {
+        switch value {
+        case let .int(x):
+            if case let .int(y) = key { return x == y }
+            if case let .double(y) = key { return Int(exactly: y) == x }
+            if case .null = key { return false }
+        case let .double(x):
+            if case let .double(y) = key { return x == y }
+            if case let .int(y) = key { return Int(exactly: x) == y }
+            if case .null = key { return false }
+        case let .string(x):
+            if case let .string(y) = key {
+                steps += (x.utf8.count >> 5) + (y.utf8.count >> 5)
+                return x == y
+            }
+            if KCompiler.isScalar(key) {
+                steps += x.utf8.count >> 5
+                return false
+            }
+        case let .bool(x):
+            if case let .bool(y) = key { return x == y }
+            if case .null = key { return false }
+        case .null: return equalsNull(key)
+        default:
+            if KCompiler.isScalar(key) {
+                steps += VM.size(value)
+                return false
             }
         }
-        let field = KMath.field(row, &cache, names, name)
+        return nil
+    }
+
+    @inline(__always)
+    static func equalsNull(_ key: Value) -> Bool? {
+        if case .null = key { return true }
+        return VM.size(key) == 0 ? false : nil
+    }
+
+    @inline(__always)
+    private static func same(_ item: Value, _ key: Value, _ steps: inout Int) -> Bool {
+        switch (item, key) {
+        case let (.int(x), .int(y)): return x == y
+        case let (.string(x), .string(y)):
+            steps += (x.utf8.count >> 5) + (y.utf8.count >> 5)
+            return x == y
+        default:
+            steps += VM.binaryCost(.eq, item, key)
+            return VM.equal(item, key)
+        }
+    }
+
+    @inline(never)
+    private static func equal(_ rows: [Value], _ at: Int, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Bool {
+        let field = KMath.field(rows[at], &cache, names, name)
         steps += VM.binaryCost(.eq, field, key)
         return VM.equal(field, key)
     }

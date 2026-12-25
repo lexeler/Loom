@@ -42,6 +42,8 @@ public extension LoomView {
     static var scrollInverted: () -> Bool = { System.isScrollInverted }
     static var isScrollInverted: Bool { scrollInverted() }
 
+    func layer(of element: Element) -> CALayer? { element.appKitLayer }
+
     var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
 
     internal static func fieldKeyName(_ selector: Selector, event: LoomInputEvent?) -> String? {
@@ -97,17 +99,5 @@ public extension LoomHost {
     func shake(beep: Bool = true) {
         hostLayer?.shakeSideways()
         if beep { LoomModalMorph.beep() }
-    }
-}
-
-public extension CGPoint {
-    var toScreenPixel: CGPoint {
-        CGPoint(x: floorToScreenPixels(x), y: floorToScreenPixels(y))
-    }
-}
-
-public extension CGRect {
-    var toScreenPixel: CGRect {
-        CGRect(x: floorToScreenPixels(origin.x), y: floorToScreenPixels(origin.y), width: floorToScreenPixels(width), height: floorToScreenPixels(height))
     }
 }

@@ -1,6 +1,9 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+#if LOOM_PORTABLE
+import LoomUI
+#endif
 import XCTest
 
 final class SwipeTests: XCTestCase {
@@ -71,6 +74,112 @@ final class SwipeTests: XCTestCase {
     }
 
     private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
+
+    func testARowOpensOnlyWithAGestureThatStartsStraight() throws {
+        let screen = try list(), point = CGPoint(x: 150, y: 25)
+        screen.painter.swipes.needsHorizontalStart = true
+        func wheel(_ dx: Double, _ dy: Double) {
+            now += 0.02
+            screen.scroll(point, dx: dx, dy: dy, precise: true)
+        }
+        wheel(-12, 1)
+        for _ in 0..<8 { wheel(-20, 0) }
+        pass(screen, 0)
+        XCTAssertEqual(edge(screen), 299)
+        XCTAssertFalse(screen.lift())
+        for _ in 0..<8 { wheel(-20, 0) }
+        pass(screen, 0)
+        XCTAssertLessThan(edge(screen), 299)
+        wheel(-10, 30)
+        XCTAssertTrue(screen.painter.swipes.tracksReveal)
+        XCTAssertTrue(screen.lift())
+        pass(screen, 2)
+        screen.painter.swipes.close()
+        pass(screen, 2)
+        wheel(0, 0)
+        now += 1
+        swipe(screen, by: -160)
+        XCTAssertLessThan(edge(screen), 299)
+    }
+
+    func testAHostTurnsTheDirectionOfSwipes() throws {
+        let screen = try list()
+        screen.painter.swipes.isInverted = { false }
+        swipe(screen, by: 160, lift: false)
+        XCTAssertLessThan(edge(screen), 299)
+        XCTAssertEqual(left(screen), 0)
+        XCTAssertEqual(screen.painter.swipes.open?.direction, -1)
+        let samples = try open("""
+        Rect().frame(width: 300, height: 50).id("row0").onSwipeDrag(leading: true, trailing: true) { emit("drag", phase, translation) }
+        """)
+        samples.painter.swipes.isInverted = { false }
+        swipe(samples, by: 100)
+        XCTAssertEqual(events.last, "drag ended -100")
+    }
+
+    func testTheHostHearsTheWheelOfASwipedRowOnly() throws {
+        let screen = try list()
+        var heard: [Double] = []
+        screen.claimedWheel = { point, wheel in
+            XCTAssertEqual(point, CGPoint(x: 150, y: 25))
+            heard.append(wheel.dx)
+        }
+        screen.scroll(CGPoint(x: 150, y: 25), dx: 0, dy: -10, precise: true)
+        now += 1
+        XCTAssertEqual(heard, [])
+        swipe(screen, by: -160)
+        XCTAssertEqual(heard, Array(repeating: -16, count: 10))
+    }
+
+    #if LOOM_PORTABLE
+    func testAHostSeesClosesAndForbidsAnOpenRow() throws {
+        let screen = try list()
+        XCTAssertFalse(screen.holdsSwipedRow)
+        swipe(screen, by: -160)
+        XCTAssertTrue(screen.holdsSwipedRow && left(screen) == 0 && edge(screen) < 299)
+        screen.closeSwipedRow()
+        pass(screen, 2)
+        XCTAssertFalse(screen.holdsSwipedRow)
+        XCTAssertEqual(edge(screen), 299)
+        var asked: [CGFloat] = []
+        screen.allowsSwipe = { asked.append($0); return $0 > 0 }
+        swipe(screen, by: -160, lift: false)
+        XCTAssertFalse(screen.holdsSwipedRow)
+        swipe(screen, by: 160)
+        XCTAssertTrue(screen.holdsSwipedRow)
+        XCTAssertEqual(Set(asked), [-1, 1])
+    }
+
+    func testAHostHearsWhichRowIsOpenAndDrawsItsOwnIcons() throws {
+        let screen = try list()
+        var shown: [String?] = [], playing: [String] = [], sides: [CGFloat] = []
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        screen.onSwipedRowChange = { shown.append($0) }
+        screen.makeSwipeIcon = { action, color, side, _ in
+            guard action == "pin" else { return nil }
+            sides.append(side)
+            XCTAssertEqual(color.components?.count, 4)
+            return LoomRevealIcon(layer: layer, size: CGSize(width: 20, height: 20), verticalOffset: 0) { playing.append("\(action) \($0)") }
+        }
+        swipe(screen, by: -100, lift: false)
+        XCTAssertEqual(screen.swipedRow.map { [$0.isOpen, $0.isTracked] }, [true, true])
+        XCTAssertEqual(screen.swipedRow?.id, "row0")
+        XCTAssertTrue(screen.lift())
+        pass(screen, 1)
+        XCTAssertEqual(screen.swipedRow.map { [$0.isOpen, $0.isTracked] }, [true, false])
+        XCTAssertEqual(shown, ["row0"])
+        XCTAssertEqual(playing, ["pin true"])
+        XCTAssertGreaterThan(try XCTUnwrap(sides.first), 0)
+        let icons = try XCTUnwrap(screen.painter.swipes.open).icons
+        XCTAssertEqual(icons.map { $0 == nil }, [false, true])
+        XCTAssertNotNil(screen.painter.swipes.picture(named: try XCTUnwrap(icons[0]).name))
+        screen.closeSwipedRow()
+        pass(screen, 2)
+        XCTAssertNil(screen.swipedRow)
+        XCTAssertEqual(shown, ["row0", nil])
+        XCTAssertEqual(playing, ["pin true", "pin false"])
+    }
+    #endif
 
     func testTheWheelFindsTheScrollViewUncoveredWhenASwipeClosesImmediately() throws {
         let screen = try open("""
@@ -384,6 +493,59 @@ final class SwipeTests: XCTestCase {
         }
     }
 
+    func testANewTouchReleasesThePreviousAxisLockBeforeTheFirstDelta() throws {
+        let screen = try open("""
+        ScrollView {
+            Rect().frame(width: 300, height: 600).onSwipe { emit("page", direction) }
+        }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.scroll(p, dx: 0, dy: -30, precise: true)
+        XCTAssertEqual(screen.scrollRouter.lockedAxis, .vertical)
+
+        now += 0.01
+        screen.cancelScroll()
+        screen.scroll(p, dx: -120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page 1"])
+    }
+
+    func testANewTouchDiscardsTheUnfinishedSwipeBeforeStartingAnother() throws {
+        let screen = try open("""
+        Rect().frame(width: 300, height: 200).onSwipe { emit("page", direction) }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.scroll(p, dx: -120, dy: 0, precise: true)
+        XCTAssertTrue(events.isEmpty)
+
+        now += 0.01
+        screen.cancelScroll()
+        screen.scroll(p, dx: 120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page -1"])
+    }
+
+    func testMomentumAfterLiftDoesNotSwipeButTheNextTouchDoes() throws {
+        let screen = try open("""
+        Rect().frame(width: 300, height: 200).onSwipe { emit("page", direction) }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.cancelScroll()
+        screen.scroll(p, dx: -120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page 1"])
+
+        now += 0.01
+        XCTAssertFalse(screen.glide(p, dx: -120, dy: 0))
+        XCTAssertEqual(events, ["page 1"])
+
+        now += 0.01
+        screen.cancelScroll()
+        screen.scroll(p, dx: 120, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        XCTAssertEqual(events, ["page 1", "page -1"])
+    }
+
     func testACancelledSwipeLetsTheNextGestureScrollImmediately() throws {
         let screen = try open("""
         ScrollView { Rect().frame(width: 300, height: 600).onSwipe { emit("page", direction) } }
@@ -442,6 +604,24 @@ final class SwipeTests: XCTestCase {
         window.scroll(p, dx: 30, dy: 0, precise: true)
         XCTAssertTrue(window.lift())
         XCTAssertEqual(events, ["drag began 0", "drag changed 60", "drag cancelled 60", "drag began 0", "drag changed 30", "drag ended 30"])
+    }
+
+    func testAnOptionPressedInAScreenThatWentAwayDoesNotRun() throws {
+        for gone in [false, true] {
+            let child = try list()
+            let window = try open("state gone = false\nMedia(\"screen:child\").frame(width: 300, height: 200).hidden(gone)")
+            window.embedded = { $0 == "screen:child" ? child : nil }
+            pass(window, 0)
+            swipe(window, by: -100)
+            pass(window, 3)
+            window.down(CGPoint(x: 270, y: 25), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(child.painter.swipes.open?.pressed)
+            window.show(["gone": .bool(gone)])
+            pass(window, 0.1)
+            XCTAssertEqual(child.painter.swipes.open?.pressed == nil, gone)
+            window.up(CGPoint(x: 270, y: 25), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events, gone ? [] : ["swipe 0 archive"])
+        }
     }
 
     func testOnSwipeDragReportsItsPhases() throws {

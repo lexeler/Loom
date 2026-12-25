@@ -6,6 +6,9 @@ import PlatformWindows
 
 public protocol HostWebPane: PlatformHost {
     var page: HostWebPage? { get set }
+    func pageTookFocus()
+    func pageGaveFocus(back: Bool)
+    func pageWasPressed(_ button: UInt32, at point: CGPoint)
 }
 
 public final class HostWebViews: WindowsWebHost {
@@ -69,7 +72,7 @@ private final class HostWebHandle: WindowsWebPage {
 
 public final class HostWebPage {
     private enum Event: UInt32 {
-        case committed, completed, download, address, title, history, message, window, dialog, permission, resource, answer, closed, crashed
+        case committed, completed, download, address, title, history, message, window, dialog, permission, resource, answer, closed, crashed, focused, left, pressed
     }
 
     private struct Place: Equatable {
@@ -87,6 +90,9 @@ public final class HostWebPage {
     private var shown: Place?
     private var isPlacing = false
     private var hasEnded = false
+    private(set) var hasFocus = false
+    private var focusStep: Int32?
+    private var isMovingFocus = false
 
     fileprivate init(_ id: UInt32, _ client: WindowsWebPageClient, pane: HostWebPane?) {
         (self.id, self.client, self.pane) = (id, client, pane)
@@ -95,7 +101,31 @@ public final class HostWebPage {
 
     public func show(in window: UInt32, area: CGRect, clip: CGRect) { move(to: Place(window: window, area: area, clip: clip)) }
     public func hide() { move(to: nil) }
+
+    public func focus(step: Int32 = 0) { moveFocus(step) }
+    public func unfocus() { moveFocus(nil) }
+
+    private func moveFocus(_ step: Int32?) {
+        focusStep = step
+        guard !isMovingFocus else { return }
+        isMovingFocus = true
+        WindowsPlatform.onMain { [weak self] in
+            guard let self else { return }
+            isMovingFocus = false
+            guard HostWebViews.pages[id] === self, (focusStep != nil) != hasFocus else { return }
+            if let focusStep { loom_web_focus(id, focusStep) } else { loom_web_unfocus(id) }
+        }
+    }
+
     public func sizeChanged() { client?.receive(.resized) }
+    public func windowChanged() { client?.receive(.window(pane?.hostWindow)) }
+
+    private func press(_ button: UInt32, at point: CGPoint) {
+        guard let pane, let shown, shown.area.width > 0 else { return }
+        let scale = pane.bounds.width / shown.area.width
+        let place = CGPoint(x: (shown.clip.minX - shown.area.minX + point.x) * scale, y: (shown.clip.minY - shown.area.minY + point.y) * scale)
+        WindowsPlatform.onMain { [weak self] in self?.pane?.pageWasPressed(button, at: place) }
+    }
 
     private func move(to next: Place?) {
         guard place != next else { return }
@@ -114,7 +144,10 @@ public final class HostWebPage {
         settle(in: window, area: place.area, clip: place.clip)
     }
 
-    func settle(in window: UInt64, area: CGRect, clip: CGRect) { loom_web_place(id, window, LoomWebArea(area), LoomWebArea(clip)) }
+    func settle(in window: UInt64, area: CGRect, clip: CGRect) {
+        shown = Place(window: shown?.window ?? 0, area: area, clip: clip)
+        loom_web_place(id, window, LoomWebArea(area), LoomWebArea(clip))
+    }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {
         let kinds: [WindowsWebNavigation.Kind] = [.reload, .history, .newDocument]
@@ -140,6 +173,11 @@ public final class HostWebPage {
         case .crashed:
             if value != 0 { hasEnded = true }
             client?.receive(.crashed)
+        case .focused:
+            hasFocus = value != 0
+            if hasFocus { pane?.pageTookFocus() }
+        case .left: pane?.pageGaveFocus(back: value != 0)
+        case .pressed: press(UInt32(value), at: CGPoint(x: Int(Int32(truncatingIfNeeded: number >> 32)), y: Int(Int32(truncatingIfNeeded: number))))
         case .dialog:
             let kinds: [WindowsWebDialog] = [.alert, .confirm, .prompt, .leave]
             guard let client, kinds.indices.contains(Int(value)) else { return loom_web_answer(id, number, 0) }

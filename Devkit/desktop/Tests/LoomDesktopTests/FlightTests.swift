@@ -3,7 +3,7 @@ import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import Loom2D
 #endif
 
@@ -576,7 +576,7 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(list.painter.particleOverlays.isEmpty)
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testThePointerAsksForAFrameOnlyWhenItChangesTheTargetInTheAir() throws {
         let target = Self.target.replacingOccurrences(of: ".fill(\"#0000ff\")", with: ".fill(\"#0000ff\").hoverColor(\"#00ff00\")")
         let runs = try [true, false].map { flies in
@@ -938,6 +938,17 @@ final class FlightTests: XCTestCase {
         scene.frame(0.61)
         XCTAssertEqual(scene.window.flights?.crops, [])
         XCTAssertTrue(scene.isAtRest)
+    }
+
+    func testAPaddedImageInTheTargetShowsThePartBehindItsPicture() throws {
+        let scene = try open(Self.list("ZStack { Image(\"peer:a\").frame(width: 50, height: 40).padding(leading: 10, top: 20) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"))
+        scene["list"].images.host = { _, _ in nil }
+        XCTAssertTrue(scene["input"].launchFlight("send"))
+        scene["list"].runtime.set("rows", rows(1...2))
+        scene.frame(0.1)
+        let crops = try XCTUnwrap(scene.window.flights?.crops)
+        XCTAssertEqual(crops.count, 1)
+        for (part, expected) in zip([crops[0].minX, crops[0].minY, crops[0].width, crops[0].height], [0.2, 0.5, 0.8, 0.5]) { XCTAssertEqual(part, expected, accuracy: 1e-9) }
     }
 
     func testAWaitingImageIsLookedAtAFewTimesASecond() throws {

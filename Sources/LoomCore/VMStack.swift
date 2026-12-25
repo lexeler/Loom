@@ -132,6 +132,7 @@ struct VMValues {
     private var last: Value? = nil
     var probe: LoomEvaluationProbe? = nil
     var membership = ListMembership.inactive
+    var lastIndexOfLower: (text: String, needle: String, index: Int)? = nil
 
     init() {
         storage = []
@@ -189,6 +190,11 @@ struct VMValues {
         }
     }
 
+    mutating func extend(_ i: Int, by added: Value, _ nodes: inout Int, _ steps: inout Int) {
+        guard storage.indices.contains(i) else { return }
+        VM.extend(&storage[i], by: added, &nodes, &steps)
+    }
+
     mutating func appendNulls(_ n: Int) {
         guard n > 0 else { return }
         flush()
@@ -228,6 +234,7 @@ struct VMValues {
 
     mutating func trim(to bottom: Int) {
         removeLast(count - Swift.max(0, bottom))
+        if bottom == 0 { lastIndexOfLower = nil }
         if storage.isEmpty && storage.capacity > Self.retainedCapacity {
             storage = []
             storage.reserveCapacity(64)

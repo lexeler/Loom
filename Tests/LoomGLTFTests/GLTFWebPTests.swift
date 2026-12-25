@@ -22,6 +22,15 @@ final class GLTFWebPTests: XCTestCase {
         Sample(name: "gradientAlpha", width: 2, height: 27, checksum: 0xB070713C, webp: "UklGRpIAAABXRUJQVlA4WAoAAAAQAAAAAQAAGgAAQUxQSCcAAAANYBoAQBos2V16BckSXAORQ2yL1vfTLoiIBL98o7ZuL58Ize4Ub5EAVlA4IEQAAADSAQCdASoCABsAE9hCI5wCdMoR3AG9UAD+2O7/5+Z/un+B+dPAgQLv+/8Ei/VP+bNr/Uejvuv/Nm1/qbz1QOcedGAAAA=="),
         Sample(name: "plainAlpha", width: 1, height: 1, checksum: 0x2144DF1C, webp: "UklGRkwAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAkAAAAcAEAnQEqAQABAAkArCWgAnQBQAAA/uLgtcXNkDDw7ubr0rAA"),
         Sample(name: "allBlockModes", width: 33, height: 31, checksum: 0xABA5F3FD, webp: "UklGRjIBAABXRUJQVlA4ICYBAABQCACdASohAB8APpE+mUkloyIhKqgAsBIJbACnTUE/D+O0QDxgYIB+wHvAfgBlgBCXnbqoQ/fuJ+zxfVLaIaVdufquHPxgSibe9gAA/v72XY6L42qVl1Y/zX6kT4Ff6EnHgMjoMMgyTtgZP6jT+8mMkWZORWODf3/+o6KNzfzzpHVB1W6jnarR4a5agUspngGZ6z2N7z8ymEzbfVbfeQEp4DH+qv0zvP175sL7wb/69EOb8fuDf9yX5/26N2kgObfOtf7OKg9cYsmVgV7S/xz3TtMHx8NXOI9sT50SDHvH67plLhpqE1xtTYEkj2FX7Ge+s48Pxxd6YNa7z1GzCniDvcrV2vByewTBAW3dfNiAIq1FsujmIoIMr6uA44D+GTUuFMeAAAA="),
+        Sample(name: "1x3", width: 1, height: 3, checksum: 0x8327DEF2, webp: "UklGRjoAAABXRUJQVlA4IC4AAACQAQCdASoBAAMAAMASJaACdLoAA5gA/v4Hg/+AuncOzn/3ZP/7jP/7ZP/cIAAA"),
+        Sample(name: "3x2a", width: 3, height: 2, checksum: 0x381C6C37, webp: "UklGRlYAAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAALH/TLH/TAFZQOCAoAAAAkAEAnQEqAwACAAKAQiWgAnS6AAOYAP71oP/+fmf7p/nfr13XGOzAAA=="),
+        Sample(name: "7x6", width: 7, height: 6, checksum: 0x1DED9389, webp: "UklGRlYAAABXRUJQVlA4IEoAAAAwAgCdASoHAAYAAgA0JbACdLoAAwk8emmbgAD+/IiXcWi8Xb9O0GJ81sa+KhZHxBz9Kv/0b5IB/5PkvoGP9nb8dtX8mYfUc8AAAA=="),
+        Sample(name: "8x9a", width: 8, height: 9, checksum: 0x89AF0508, webp: "UklGRm4AAABXRUJQVlA4WAoAAAAQAAAABwAACAAAQUxQSBgAAAABMAgAiUImqYQSSiihZDLIAhERt8Yi/gFWUDggMAAAANABAJ0BKggACQAAwBIljAJ0AR/85SoAAP5mzVWNSnwUcfHW2pyh2KUcN0ZULgAAAA=="),
+        Sample(name: "9x5", width: 9, height: 5, checksum: 0x835CF636, webp: "UklGRjQAAABXRUJQVlA4ICgAAABwAQCdASoJAAUAAoBCJaACdAFAAAD+9IxBw1GLDdt3/cH6g/iCeAAA"),
+        Sample(name: "15x4a", width: 15, height: 4, checksum: 0x9D77F36C, webp: "UklGRoIAAABXRUJQVlA4WAoAAAAQAAAADgAAAwAAQUxQSBgAAAABiQpE9D9AJEBitOL/uSQXRExANjRwfAFWUDggRAAAAPABAJ0BKg8ABAACADQljAJ0AR7mdMj2AAD++JXndqM/8Be3r/t9YIRZNd/2M2/D71Z2j7kionbvTs616BB2YZzxAAAA"),
+        Sample(name: "17x3a", width: 17, height: 3, checksum: 0xB538F1B3, webp: "UklGRowAAABXRUJQVlA4WAoAAAAQAAAAEAAAAgAAQUxQSA8AAAABIMi2EZrjIQ9VhYjIe84AVlA4IFYAAACwAwCdASoRAAMAPjEUiEKiISEYBAAgAwSzgF2XgADo1uGVaapnAAD+/x2b0OT9wGJdqaGK0v30W/qpPordYrBs18kpvqXLkNI/8ErquoxxzkVX9gAAAA=="),
+        Sample(name: "23x18", width: 23, height: 18, checksum: 0xFD4EAAA7, webp: "UklGRrAAAABXRUJQVlA4IKQAAAAwBQCdASoXABIAPrVOokwnJCMiKAqo4BaJZwDHMdwAeBUrpGcBVnEbLmXmOwYHQAvPHAD+8XrcxcjeKnI+EuRLbkzuLndeaCF6C0PbmyYHSp/Ufhkt/A4Q2Q8vDtF2G7RDtrH6LXGwwnEBLDivwtaCzYwa/kEc2Tm0byX99Xe4oPZ6wgHPWgZK1Jl0GpYPWicmFz+aV4W5bd6qTCDozfFLEXgAAA=="),
+        Sample(name: "34x20a", width: 34, height: 20, checksum: 0xFD99E250, webp: "UklGRoQBAABXRUJQVlA4WAoAAAAQAAAAIQAAEwAAQUxQSCoAAAABn2CmbZuvVzz+fEciInL5IOhKAETS/uArRPQ/DUICgv/PRSkiJoCgEwJWUDggNAEAAPAGAJ0BKiIAFAA+kUCaSSWjoqEqqACwEglnAL7HaYOgwz3Dj5cBpn8Isa8+PnNiJaJqzMiO1OD2r+AmmcOMnkAA/umcBFjIw41UKgRxfiZ9BQb8eKphAZ9ltSW24RA03UzQ+PevI8q0M+BvD28KyzpqIIR5qRGDBqquv+zkgIqxylsApAIGCI0upQfNQcXs8YiZMd/jzH/ulnnTsrM2jgLsNZPH4S1KdvJN0VWZRWLyJAs0gVDr8JYWLcGbIw+ZOBE3H1DI8g/edoyYk6yjhAFPWygJXnPLPfH0UPOdEqogKbpk6F5BG2LjOsdPcPDvUznsrJ2tWaPG79uL1laXVyrZlyY02YyQZI8reBfzIYRO7L+qKWsVDtQWTyxGmMj9Ic0/bmbk3MFMMKyuN8mnAoAAAAAA"),
         Sample(name: "palette", width: 19, height: 41, checksum: 0xAF8EC961, webp: "UklGRkgAAABXRUJQVlA4TDsAAAAvEgAKABcgEG1q/kZ3OZdAINHIZX+iBQQCiT9LNLMsMP/Bjw4Ms5G0EiuxPiM5rHf/iP5PQF5U3XkABQA="),
         Sample(name: "largePalette", width: 27, height: 19, checksum: 0x37B83BE9, webp: "UklGRowAAABXRUJQVlA4TH8AAAAvGoAEEJ9hGIAazl4hxXCvBMa4FMgCTHB6oxrUqFLJwEDaNp7mrgoqbv+t3IKQIIVUPYJD8rWhXW1o9/K5uHeUIZQhlOHPUWAbAGCZGLVt2///2C2i//FBTLlUddN2/TBO87Ju+3Fe9/N+/yVAhAlFMyzHC6IkK6qmG6ZlO64HAA=="),
         Sample(name: "predictor", width: 9, height: 36, checksum: 0xB6724945, webp: "UklGRkQAAABXRUJQVlA4TDgAAAAvCMAIELkyRPQ/dhHR/wCRIAgnzf7/YTYbSNsm2+7/lgUCSTT7bkyQbYt7j30P8g0hfAa/9Ab3AA=="),
@@ -49,6 +58,23 @@ final class GLTFWebPTests: XCTestCase {
             XCTAssertNil(GLTFWebP.rgba(webp, maxSourcePixels: sample.width * sample.height - 1), sample.name)
             XCTAssertNil(GLTFWebP.rgba(webp, maxSourcePixels: sample.width * sample.height - 1, maxDimension: 1), sample.name)
             for length in webp.indices { XCTAssertNil(GLTFWebP.rgba(Array(webp.prefix(length)), maxSourcePixels: 4096), "\(sample.name) \(length)") }
+        }
+    }
+
+    func testAFrameThatEndsEarlyIsRejected() throws {
+        for sample in samples {
+            let webp = try bytes(sample)
+            guard let tag = (12..<(webp.count - 8)).first(where: { webp[$0..<($0 + 4)].elementsEqual("VP8 ".utf8) }) else { continue }
+            let body = tag + 8, count = GLTFWebP.number(webp, tag + 4, 4), pixels = GLTFWebP.rgba(webp, maxSourcePixels: 4096)?.pixels
+            for length in 0..<count {
+                var cut = Array(webp.prefix(body + length))
+                for (place, size) in [(4, cut.count - 8), (tag + 4, length)] {
+                    for index in 0..<4 { cut[place + index] = UInt8(truncatingIfNeeded: size >> (index * 8)) }
+                }
+                let image = GLTFWebP.rgba(cut, maxSourcePixels: 4096)
+                if length < count - 14 { XCTAssertNil(image, "\(sample.name) \(length)") }
+                if let image { XCTAssertEqual(image.pixels, pixels, "\(sample.name) \(length)") }
+            }
         }
     }
 

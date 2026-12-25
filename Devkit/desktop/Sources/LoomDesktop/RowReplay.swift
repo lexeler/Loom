@@ -17,27 +17,37 @@ final class RowRecording {
         let fade: Double
         let scale: Double
         let palette: Int
+        let icons: Int
         let foreground: ColorRef?
         let reducesMotion: Bool
     }
 
     static let longest = 120
+    static let longestRest = 8
     let element: Element
     var turn = 0
     var fits = true
+    var isKnown = true
     var reach: CGRect?
     var animated: [Element] = []
     var changes: [ShownContent] = []
 
     var setting: Setting?
     var origin = CGPoint.zero
+    var last: CGPoint?
+    var visible = Area.nowhere
+    var isCut = false
     var number: UInt32 = 0
     var record = LoomStretch()
     var age = 0
     var pictures: [Picture] = []
+    var notes: [Images.Note] = []
     var blocks: [TextBlock] = []
     var wait = 1
     var resumes = 0
+    var isUsed = false
+    var rest = 0
+    var rests = 0
 
     init(_ element: Element) { self.element = element }
 }
@@ -46,9 +56,8 @@ extension Painter {
     func startRows() {
         if rowsShown < rows.count { rows = rows.filter { $0.value.turn == turn - 1 } }
         rowsShown = 0
-        opened.removeAll(keepingCapacity: true)
         lively.removeAll(keepingCapacity: true)
-        for var element in [hoverColored, hoverContent, selection?.element] {
+        for var element in [hoverColored, hoverContent, selection?.element] + layers.values.map(\.element) {
             while let e = element {
                 lively.insert(ObjectIdentifier(e))
                 element = e.parent
@@ -56,25 +65,27 @@ extension Painter {
         }
     }
 
-    func isRow(_ e: Element) -> Bool {
-        guard e.hasChildren else { return false }
-        var parent = e.parent
-        while let x = parent, x.kind.isTransparent {
-            if x.kind == .forEach { return true }
-            parent = x.parent
-        }
-        return !opened.isEmpty && parent.map { opened.contains(ObjectIdentifier($0)) } ?? false
-    }
-
-    func row(_ e: Element) -> RowRecording {
-        let id = ObjectIdentifier(e)
-        if let known = rows[id], known.element === e, !e.isRevised {
+    func row(_ e: Element) -> RowRecording? {
+        let id = ObjectIdentifier(e), isChanging = animations.isChanging
+        guard !isChanging || rows[id] != nil, !animations.displaces(e) else { return nil }
+        let known = rows[id].flatMap { $0.element === e && $0.isKnown ? $0 : nil }
+        if let known, !e.isRevised || turn < known.rests {
             show(known)
             return known
         }
+        guard !isChanging else { return nil }
         let made = RowRecording(e)
-        made.reach = .null
-        survey(e, made, at: .zero)
+        if let known, !known.isUsed {
+            made.rest = known.rest
+            if known.rests == 0 {
+                made.rest = min(RowRecording.longestRest, max(1, known.rest * 2))
+                (made.rests, made.fits) = (turn + made.rest, false)
+            }
+        }
+        if made.rests == 0 {
+            made.reach = .null
+            survey(e, made, at: .zero)
+        }
         rows[id] = made
         show(made)
         return made
@@ -90,7 +101,7 @@ extension Painter {
         guard c.clips.isEmpty, c.blend == nil, c.frame == nil, c.mixing == nil, lively.isEmpty || !lively.contains(ObjectIdentifier(e)) else { return nil }
         let ancestry = ancestry(of: e)
         guard !ancestry.isHovered else { return nil }
-        return RowRecording.Setting(place: Affine(a: c.t.a, d: c.t.d), alpha: c.alpha, fade: c.fade, scale: c.scale, palette: type.generation, foreground: ancestry.foreground, reducesMotion: reducesMotion)
+        return RowRecording.Setting(place: Affine(a: c.t.a, d: c.t.d), alpha: c.alpha, fade: c.fade, scale: c.scale, palette: type.generation, icons: images.generation, foreground: ancestry.foreground, reducesMotion: reducesMotion)
     }
 
     private func ancestry(of e: Element) -> (isHovered: Bool, foreground: ColorRef?) {
@@ -102,19 +113,21 @@ extension Painter {
         return (isHovered, foreground)
     }
 
-    func stands(_ row: RowRecording) -> Bool { row.animated.allSatisfy(stands) }
+    func stands(_ row: RowRecording) -> Bool { row.animated.allSatisfy { stands($0) && !transitions.changes($0) } }
 
     func isAway(_ row: RowRecording, on c: Canvas, _ visible: Area) -> Bool {
         guard let reach = row.reach else { return false }
         let area = c.t.area(reach.offsetBy(dx: row.element.frame.minX, dy: row.element.frame.minY))
         guard !area.touches(visible, within: 60) else { return false }
+        row.isUsed = true
         let isFar = !area.touches(visible, within: 400)
-        return row.animated.allSatisfy { stands($0) || isFar && cycles($0) }
+        return row.animated.allSatisfy { !transitions.changes($0) && (stands($0) || isFar && cycles($0)) }
     }
 
-    func replay(_ row: RowRecording, _ setting: RowRecording.Setting, on c: Canvas) -> Bool {
-        guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number() else { return false }
-        let origin = c.t.apply(row.element.frame.origin), dx = (origin.x - row.origin.x) * c.scale, dy = (origin.y - row.origin.y) * c.scale
+    func replay(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area) -> Bool {
+        guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number(), row.notes.allSatisfy(\.isHeld) else { return false }
+        let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
+        guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
@@ -130,37 +143,50 @@ extension Painter {
         row.record = record
         row.number = loom_replay_number()
         row.origin = origin
+        row.visible = visible
         row.age += 1
+        row.isUsed = true
+        row.wait = 1
         replayed += 1
+        row.notes.forEach(images.keep)
         row.blocks.forEach(type.keep)
         row.changes.forEach { $0.keep(turn: turn) }
         return true
     }
 
-    func record(_ row: RowRecording, _ setting: RowRecording.Setting, on c: Canvas, _ paint: () -> Void) {
-        let before = spoils
+    func postpone(_ row: RowRecording) {
+        (row.setting, row.pictures, row.notes, row.blocks) = (nil, [], [], [])
+        row.resumes = turn + row.wait
+        row.wait = min(32, row.wait * 2)
+    }
+
+    func record(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area, _ paint: () -> Void) {
+        let before = (spoils, culls)
         (row.setting, row.age, row.pictures) = (nil, 0, [])
         recording = row
+        images.recorded = []
         type.recorded = []
         loom_record_begin()
         paint()
         row.record = loom_record_end()
         recording = nil
+        row.notes = images.recorded ?? []
+        images.recorded = nil
         row.blocks = type.recorded ?? []
         type.recorded = nil
-        guard row.record.whole, spoils == before else {
-            (row.pictures, row.blocks) = ([], [])
-            row.wait = min(32, row.wait * 2)
-            row.resumes = turn + row.wait
-            return
+        guard row.record.whole, spoils == before.0 else {
+            return postpone(row)
         }
-        row.wait = 1
         row.setting = setting
-        row.origin = c.t.apply(row.element.frame.origin)
+        row.origin = origin
+        row.visible = visible
+        row.isCut = row.record.cut || culls != before.1 || !c.t.area(row.element.frame).isInside(visible)
         row.number = loom_replay_number()
     }
 
     func spoil() { if recording != nil { spoils &+= 1 } }
+
+    func cull() { if recording != nil { culls &+= 1 } }
 
     func recordPicture(_ id: UInt32, hosted: (name: String, size: CGSize)? = nil, isHeld: Bool = false) {
         guard let recording else { return }
@@ -182,12 +208,16 @@ extension Painter {
             if look.cuts { row.fits = false }
             return
         }
+        if let pose = transitions.pose(e), pose.opacity <= 0.001 {
+            (row.fits, row.isKnown, row.reach) = (false, false, nil)
+            return
+        }
         let children = e.children
-        if row.fits { row.fits = look.repeats && look.children == nil && Self.repeats(e.kind) && e.renderObject === look && (children.isEmpty || showsPlainly(e)) }
+        if row.fits { row.fits = look.repeats && look.children == nil && Self.repeats(e.kind) && e.renderObject === look && (children.isEmpty || showsAll(e)) }
         if let changes = look.changes { row.changes.append(changes) }
-        if !animations.leaves(e) { row.animated.append(e) }
+        if !animations.leaves(e) || transitions.changes(e) { row.animated.append(e) }
         if let reach = row.reach {
-            let isBound = look.isPlain && look.children == nil && !e.rightToLeft && !e.kind.isScroll && e.kind != .hscroll && Self.staysNear(look.shadow?.plan) && e.style.replicate == .null
+            let isBound = look.isPlain && look.children == nil && !e.rightToLeft && !e.kind.isScroll && e.kind != .hscroll && Self.staysNear(look.shadow?.plan) && e.style.replicate == .null && !animations.matches(e)
             row.reach = isBound ? e.kind.isTransparent ? reach : reach.union(CGRect(origin: origin, size: e.frame.size)) : nil
         }
         guard row.fits || row.reach != nil else { return }

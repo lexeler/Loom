@@ -1,4 +1,7 @@
-use super::{super::field, loom_host_paste, loom_host_run};
+use super::{
+    super::{drag_out, field},
+    loom_host_paste, loom_host_run,
+};
 use std::{
     env,
     sync::atomic::{AtomicBool, Ordering},
@@ -37,10 +40,21 @@ x11rb::atom_manager! {
     }
 }
 
-struct Desktop {
+pub struct Desktop {
     connection: RustConnection,
     root: Window,
     atoms: Atoms,
+}
+
+pub struct Opened<'a> {
+    desktop: &'a Desktop,
+    pub window: Window,
+}
+
+impl Drop for Opened<'_> {
+    fn drop(&mut self) {
+        self.desktop.ask(self.window, self.desktop.atoms.WM_DELETE_WINDOW);
+    }
 }
 
 impl Desktop {
@@ -64,13 +78,13 @@ impl Desktop {
         None
     }
 
-    fn window(&self, title: &str) -> Window {
+    pub fn window(&self, title: &str) -> Opened<'_> {
         let end = Instant::now() + PATIENCE;
         while Instant::now() < end {
             for window in self.connection.query_tree(self.root).unwrap().reply().unwrap().children {
                 let name = self.connection.get_property(false, window, self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING, 0, 64).unwrap().reply();
                 if name.is_ok_and(|name| name.value == title.as_bytes()) {
-                    return window;
+                    return Opened { desktop: self, window };
                 }
             }
             thread::sleep(Duration::from_millis(20));
@@ -120,18 +134,20 @@ impl Desktop {
 }
 
 extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
-extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+    if kind == 1 {
+        drag_out::loom_host_drag_file(c"/tmp/a b.png".into());
+    }
+}
 extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 
-fn run<T: Send>(title: &str, check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
+pub fn run<T: Send>(title: &str, check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
     let desktop = Desktop::connect();
     thread::scope(|scope| {
         let checked = scope.spawn(|| {
-            let window = desktop.window(title);
-            let result = check(&desktop, window);
-            desktop.ask(window, desktop.atoms.WM_DELETE_WINDOW);
-            result
+            let opened = desktop.window(title);
+            check(&desktop, opened.window)
         });
         assert!(loom_host_run(std::ffi::CString::new(title).unwrap().as_c_str().into(), 480., 320., frame, mouse, scroll, key));
         checked.join().unwrap()

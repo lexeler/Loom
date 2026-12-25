@@ -2,6 +2,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomTools
+import LoomUI
 import XCTest
 
 final class PortableDeveloperCommandsTests: XCTestCase {
@@ -22,6 +23,26 @@ final class PortableDeveloperCommandsTests: XCTestCase {
     private func parseJSON(_ text: String) throws -> [String: Any] {
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
         return try XCTUnwrap(object as? [String: Any])
+    }
+
+    func testQuotedPrefixesAreFoundAsBySearchingTheText() {
+        let names = ["a\"", "ab\"", "K\"", "a.b\"", "lib.", "a;", "é\"", "\"", "", "ba"]
+        let pieces = ["\"", "\"", "a", "b", "K", "\u{212A}", ".", "lib", ";", "\u{37E}", "`", "é", "e\u{301}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{600}", "Ж", "👩‍👧", "\r\n", "\n", "\0"]
+        let search = LoomPortableFind.QuotedPrefixes(names)
+        var state: UInt64 = 1747
+        func next(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        var found = 0
+        for round in 0..<20_000 {
+            let kinds = round.isMultiple(of: 2) ? pieces.filter { $0.utf8.allSatisfy { $0 < 128 } } : pieces
+            let source = (0..<next(12)).map { _ in kinds[next(kinds.count)] }.joined()
+            let expected = names.map { source.contains("\"" + $0) }
+            XCTAssertEqual(search.found(in: source), expected, source.debugDescription)
+            found += expected.filter { $0 }.count
+        }
+        XCTAssertGreaterThan(found, 5_000)
     }
 
     func testHelpListsGraphDiffFindAndAST() {
@@ -162,6 +183,27 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         XCTAssertTrue(nonTree.stderr.contains("Expected an element tree"), nonTree.stderr)
     }
 
+    func testStringSearchKeepsRankLengthAndKeyOrder() {
+        let table = ["CHAT": "root", "chat.b": "second", "chat.a": "first",
+                     "zchat": "inside", "a": "Chat", "b": "CHAT", "x": "none"]
+        let keys = ["CHAT", "chat.a", "chat.b", "zchat", "a", "b"]
+        let values = ["root", "first", "second", "inside", "Chat", "CHAT"]
+        for limit in [Int.min, -1, 0, 1, 2, 3, 4, 5, 6, 7, Int.max] {
+            let hits = LoomPortableFind.matchingStrings("cHaT", in: table, limit: limit)
+            XCTAssertEqual(hits.map(\.key), Array(keys.prefix(max(0, limit))))
+            XCTAssertEqual(hits.map(\.value), Array(values.prefix(max(0, limit))))
+        }
+        XCTAssertTrue(LoomPortableFind.matchingStrings(" ... ", in: table).isEmpty)
+    }
+
+    func testStringSearchKeepsUnicodeAndSplitWordMatches() {
+        let table = ["É.chat": "first", "x.chat.e\u{301}": "second", "a": "é chat", "é": "Chat", "chat": "missing"]
+        let hits = LoomPortableFind.matchingStrings("e\u{301}.CHAT", in: table, limit: 4)
+        XCTAssertEqual(hits.map(\.key), ["É.chat", "x.chat.e\u{301}", "a", "é"])
+        XCTAssertEqual(hits.map(\.value), ["first", "second", "é chat", "Chat"])
+        XCTAssertEqual(LoomPortableFind.matchingStrings("É.Chat", in: table, limit: 2).map(\.key), ["É.chat", "x.chat.e\u{301}"])
+    }
+
     func testFindLocatesLocalizedScreensHostAndLibraryReferences() throws {
         let repo = try makeDirectory("loomc-find")
         let pkg = "packages/Sample/Sources/Sample"
@@ -207,6 +249,26 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         let noRepo = LoomPortableCommandLine.run(["loomc", "find", "Shared heading"], host: host, currentDirectory: repo)
         XCTAssertEqual(noRepo.exitCode, 1)
         XCTAssertTrue(noRepo.stderr.contains("requires visible text and a repository"), noRepo.stderr)
+    }
+
+    func testFindListsTheScreensOfPluralTexts() throws {
+        let repo = try makeDirectory("loomc-find")
+        let folder = "packages/Sample/Sources/Sample/Loom"
+        _ = try write("\(folder)/plural.loom", "Text(l10nPlural(\"Chat.Members\", 3))\n", in: repo)
+        _ = try write("\(folder)/spaced.loom", "Text(\"\\(l10nPlural( \"Chat.Members\", 3)) online\")\n", in: repo)
+        _ = try write("\(folder)/full.loom", "Text(l10nPlural(\"Chat.Members_other\", 3))\n", in: repo)
+        _ = try write("\(folder)/title.loom", "Text(l10n(\"Chat.Members\"))\n", in: repo)
+        _ = try write("\(folder)/longer.loom", "Text(l10nPlural(\"Chat.MembersOnline\", 3))\n", in: repo)
+        _ = try write("en.lproj/Localizable.strings", "\"Chat.Members_one\" = \"%d member\";\n\"Chat.Members_other\" = \"%d members\";\n", in: repo)
+        let host = LoomHostProfile.engine.with(tooling: LoomHostTooling(stringsPath: "en.lproj/Localizable.strings", hostSourceDirectories: []))
+
+        let found = LoomPortableCommandLine.run(["loomc", "find", "member", "--repo", repo.path, "--json"], host: host, currentDirectory: repo)
+        XCTAssertEqual(found.exitCode, 0, found.stdout + found.stderr)
+        let matches = try XCTUnwrap(parseJSON(found.stdout)["matches"] as? [[String: Any]])
+        let screens = Dictionary(uniqueKeysWithValues: matches.map { match in
+            (match["key"] as? String ?? "", (match["screens"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        })
+        XCTAssertEqual(screens, ["Chat.Members_one": ["plural", "spaced"], "Chat.Members_other": ["full", "plural", "spaced"]])
     }
 
     func testASTEditsCompilesWritesOutputAndRejectsInvalidOperations() throws {
@@ -273,5 +335,13 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         )
         XCTAssertEqual(inPlace.exitCode, 0, inPlace.stdout + inPlace.stderr)
         XCTAssertTrue(try String(contentsOf: screen, encoding: .utf8).contains(".padding(6)"))
+    }
+
+    func testALongDiffOfWindowsSourcesIsCutAtTheLineLimit() {
+        let old = (1 ... 200).map { "Text(\"\($0)\")\r\n" }.joined()
+        let new = old.replacingOccurrences(of: "Text", with: "Label")
+        let diff = LoomPortableAST.shortDiff(from: old, to: new, name: "screen")
+        XCTAssertTrue(diff.hasSuffix("more diff lines"), String(diff.suffix(80)))
+        XCTAssertEqual(LoomTextMerge.lines(diff).count, LoomPortableAST.maxDiffLines + 1)
     }
 }

@@ -41,6 +41,31 @@ public struct LoomAnimationTiming: Hashable {
         return min(4, max(0.1, log(1000) / decay))
     }
 
+    public static func settlingDuration(mass: Double, stiffness: Double, damping: Double) -> Double {
+        let natural = sqrt(stiffness / mass), ratio = damping / (2 * sqrt(stiffness * mass)), rest = 0.001
+        guard ratio > 0 else { return Double(Float.greatestFiniteMagnitude) }
+        if ratio < 1 { return log((1 + ratio / sqrt(1 - ratio * ratio)) / rest) / (ratio * natural) }
+        let steps = settledCriticalPhase / (natural * settlingStep)
+        return steps.rounded(.up) * settlingStep
+    }
+
+    private static let settlingStep = 0.1
+    private static let settledCriticalPhase = 9.233413476451
+
+    public var playingDuration: Double {
+        guard case let .spring(mass, stiffness, damping, 0) = kind, duration > 0 else { return duration }
+        return Self.settlingDuration(mass: mass, stiffness: stiffness, damping: damping)
+    }
+
+    package var isPlayable: Bool {
+        guard hasFiniteParameters, duration.isFinite, delay.isFinite, delay >= 0, (delay + duration).isFinite else { return false }
+        switch kind {
+        case .timing: return true
+        case let .bezier(a, b, c, d): return (0...1).contains(a) && b.isFinite && (0...1).contains(c) && d.isFinite
+        case let .spring(m, k, d, t): return m.isFinite && k.isFinite && d.isFinite && t.isFinite && m > 0 && k > 0 && d >= 0 && t >= 0
+        }
+    }
+
     public func progress(at elapsed: Double) -> Double {
         let t = elapsed - delay
         guard t > 0 else { return 0 }

@@ -11,11 +11,13 @@ extension Screen: DocumentEventHost {
     }
 
     func scrollLive(_ step: ScrollStep, on e: Element, precise: Bool) {
-        guard step.axis == .vertical, e.kind == .scroll, runtime.hasHandler(Self.liveScrollHandler) else { return apply(step, to: e) }
+        userScrolled()
+        guard step.axis == .vertical, e.kind == .scroll, followsLiveScroll else { return apply(step, to: e) }
         var step = step
-        if documentLiveScroll !== e {
+        if documentLiveScroll !== e || liveScrollIsGesture != precise {
             let start = e.scrollOffset.y
             endLiveScroll()
+            liveScrollIsGesture = precise
             reportLiveScroll(e, started: true)
             let offset = step.newOffset + Double(e.scrollOffset.y - start)
             step = ScrollStep(targetID: step.targetID, axis: step.axis, newOffset: min(max(0, offset), Double(max(0, e.maxScrollOffset))), consumed: step.consumed)

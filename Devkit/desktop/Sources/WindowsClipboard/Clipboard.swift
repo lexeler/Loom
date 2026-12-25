@@ -1,7 +1,7 @@
 import Foundation
 
 enum Format: UInt32 {
-    case text, url, files, png, telegramText, concealed
+    case text, url, files, png, telegramText, concealed, bitmap
 
     var limit: Int {
         switch self {
@@ -9,6 +9,7 @@ enum Format: UInt32 {
         case .url: return 128 << 10
         case .png: return 16 << 20
         case .concealed: return 16
+        case .bitmap: return 64 << 20
         }
     }
 }
@@ -24,6 +25,7 @@ protocol ClipboardOwner: AnyObject {
 }
 
 final class Clipboard {
+    private static let patience = 0.1
     private let lock = NSLock()
     private let owner: ClipboardOwner
     private var published = Set<Format>()
@@ -39,14 +41,15 @@ final class Clipboard {
     private func access<T>(writing: Bool = false, _ body: () -> T?) -> (value: T, revision: Int)? {
         lock.lock()
         defer { lock.unlock() }
-        for attempt in 0..<5 {
-            guard !cancelled() else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.patience
+        while !cancelled() {
             if owner.open(writing: writing) {
                 let value = cancelled() ? nil : body()
                 guard let revision = owner.close(), let value else { return nil }
                 return (value, Int(revision))
             }
-            if attempt < 4 { Thread.sleep(forTimeInterval: 0.002) }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            Thread.sleep(forTimeInterval: 0.005)
         }
         return nil
     }
@@ -57,6 +60,8 @@ final class Clipboard {
               let bytes = owner.read(format, count: count), bytes.count == count else { return nil }
         return bytes
     }
+
+    func holds(_ format: Format) -> Bool { (1...format.limit).contains(owner.size(format)) }
 
     func snapshot<T>(_ body: ((Format) -> [UInt8]?) -> T?) -> T? {
         access {

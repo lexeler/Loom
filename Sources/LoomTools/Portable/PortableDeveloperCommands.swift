@@ -25,41 +25,42 @@ public enum LoomPortableDiff {
 }
 
 public enum LoomPortableFind {
-    fileprivate struct References {
-        var ids: Set<Substring> = []
-        var modules: Set<Substring> = []
+    struct QuotedPrefixes {
+        private static let quote = UInt8(ascii: "\"")
+        private static let lookalikes: Set<Unicode.Scalar> = ["\u{212A}", "\u{37E}", "\u{1FEF}"]
+        private let texts: [String]
+        private let tails: [[UInt8]]
+        private let indices: [[Int]]
 
-        init() {}
-
-        init?<Screens: Sequence>(_ screens: Screens) where Screens.Element == ScreenMatch {
-            for screen in screens {
-                guard LoomScreenResolver.isValidScreenId(screen.id) else { return nil }
-                ids.insert(screen.id[...])
-                for name in screen.imports {
-                    guard LoomScreenResolver.isValidScreenId(name), !name.contains(".") else { return nil }
-                    modules.insert(name[...])
-                }
+        init(_ texts: [String]) {
+            self.texts = texts
+            tails = texts.map { Array($0.utf8) }
+            var indices = [[Int]](repeating: [], count: 256)
+            for (index, tail) in tails.enumerated() {
+                if let first = tail.first { indices[Int(first)].append(index) }
             }
+            self.indices = indices
         }
 
-        func matches(in source: String, canImplementLibrary: Bool) -> References? {
-            let bytes = source.utf8
-            guard bytes.allSatisfy({ $0 < 128 }) else { return nil }
-            var found = References()
-            var quote = bytes.firstIndex(of: UInt8(ascii: "\""))
-            while let opening = quote {
-                let start = bytes.index(after: opening)
-                quote = bytes[start...].firstIndex(of: UInt8(ascii: "\""))
-                let end = quote ?? bytes.endIndex
-                if quote != nil, start != end, ids.contains(source[start..<end]) {
-                    found.ids.insert(source[start..<end])
-                }
-                if canImplementLibrary, let dot = bytes[start..<end].firstIndex(of: UInt8(ascii: ".")),
-                   modules.contains(source[start..<dot]) {
-                    found.modules.insert(source[start..<dot])
+        func found(in source: String) -> [Bool] {
+            let bytes = Array(source.utf8)
+            var hits = [Bool](repeating: false, count: tails.count)
+            var high: UInt8 = 0
+            for (offset, byte) in bytes.enumerated() {
+                high |= byte
+                guard byte == Self.quote, offset + 1 < bytes.count else { continue }
+                let start = offset + 1
+                for index in indices[Int(bytes[start])] where !hits[index] {
+                    let tail = tails[index], end = start + tail.count
+                    if end <= bytes.count, bytes[end - 1] == tail[tail.count - 1], bytes[start..<end].elementsEqual(tail) { hits[index] = true }
                 }
             }
-            return found
+            if high < 128, tails.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0 < 128 } }) { return hits }
+            let needsSearch = source.unicodeScalars.contains(where: Self.lookalikes.contains)
+            return texts.indices.map { index in
+                guard hits[index] || needsSearch || tails[index].isEmpty || tails[index].contains(where: { $0 >= 128 }) else { return false }
+                return source.contains("\"" + texts[index])
+            }
         }
     }
 
@@ -76,13 +77,6 @@ public enum LoomPortableFind {
             self.hosts = hosts
             self.libraries = libraries
             self.imports = imports
-        }
-
-        fileprivate mutating func recordReferences(in source: String, matches: References?, canImplementLibrary: Bool, relativePath: @autoclosure () -> String) {
-            if matches?.ids.contains(id[...]) ?? source.contains("\"\(id)\"") { hosts.append(relativePath()) }
-            if canImplementLibrary, imports.contains(where: { matches?.modules.contains($0[...]) ?? source.contains("\"\($0).") }) {
-                libraries.append(relativePath())
-            }
         }
 
         public var formattedLines: [String] {
@@ -118,14 +112,19 @@ public enum LoomPortableFind {
         let compact = query.lowercased()
         let words = compact.split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }
+        var higherRankedCount = 0
         var hits = table.compactMap { entry -> (rank: Int, length: Int, key: String, value: String)? in
             let key = entry.key.lowercased()
             var value: String?
             for word in words where !key.contains(word) {
-                if value == nil { value = entry.value.lowercased() }
+                if value == nil {
+                    if higherRankedCount >= limit, !key.hasPrefix(compact) { return nil }
+                    value = entry.value.lowercased()
+                }
                 guard value?.contains(word) == true else { return nil }
             }
             let rank = key.hasPrefix(compact) ? 0 : (value == nil ? 1 : 2)
+            if rank < 2 { higherRankedCount += 1 }
             return (rank, entry.key.count, entry.key, entry.value)
         }
         hits.sort { ($0.rank, $0.length, $0.key) < ($1.rank, $1.length, $1.key) }
@@ -133,45 +132,62 @@ public enum LoomPortableFind {
     }
 
     private static func relativePath(_ url: URL, to root: URL) -> String {
-        let standardizedRoot = root.standardizedFileURL.path
-        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let standardizedRoot = root.standardizedFile.path
+        let resolvedRoot = root.resolvedFile.path
         let prefixes = [standardizedRoot, resolvedRoot].map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-        let candidate = url.standardizedFileURL.path
+        let candidate = url.standardizedFile.path
         for prefix in prefixes where candidate.hasPrefix(prefix) {
             return String(candidate.dropFirst(prefix.count))
         }
-        let resolvedCandidate = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let resolvedCandidate = url.resolvedFile.path
         for prefix in prefixes where resolvedCandidate.hasPrefix(prefix) {
             return String(resolvedCandidate.dropFirst(prefix.count))
         }
         return candidate
     }
 
+    private static func callsPlural(_ base: String, in source: String) -> Bool {
+        source.range(of: "\\bl10nPlural\\s*\\(\\s*\"" + NSRegularExpression.escapedPattern(for: base) + "\"", options: .regularExpression) != nil
+    }
+
     public static func find(_ query: String, at root: URL, strings: [String: String], hostSources: [String]) throws -> [Match] {
         let found = matchingStrings(query, in: strings, limit: 15)
         if found.isEmpty { return [] }
-        let keys = Set(found.map(\.key))
+        let keys = Array(Set(found.map(\.key)))
+        let plurals = keys.compactMap { key in
+            ["_other", "_one"].first(where: key.hasSuffix).map { (key: key, base: String(key.dropLast($0.count))) }
+        }
+        let quotedKeys = QuotedPrefixes((keys + plurals.map(\.base)).map { $0 + "\"" })
         var matchedScreens: [(keys: Set<String>, screen: ScreenMatch)] = []
         var screenIndicesByPackage: [URL: [Int]] = [:]
         let screens = LoomPortableCheck.repositoryScreens(root: root)
         for (id, file) in screens.sorted(by: { $0.key < $1.key }) {
             guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let matching = keys.filter { source.contains("\"\($0)\"") }
+            let hits = quotedKeys.found(in: source)
+            var matching = Set(zip(keys, hits).filter(\.1).map(\.0))
+            for (plural, isQuoted) in zip(plurals, hits.dropFirst(keys.count)) where isQuoted && callsPlural(plural.base, in: source) {
+                matching.insert(plural.key)
+            }
             if matching.isEmpty { continue }
             let index = try LoomSourceIndex.scan(source)
             let pkg = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             screenIndicesByPackage[pkg, default: []].append(matchedScreens.count)
             matchedScreens.append((keys: matching, screen: ScreenMatch(id: id, file: relativePath(file, to: root), imports: index.imports)))
         }
-        func scan<Indices: Collection>(_ files: [URL], for indices: Indices) where Indices.Element == Int {
-            let hasImports = indices.contains { !matchedScreens[$0].screen.imports.isEmpty }
-            let requested = indices.count >= 4 ? References(indices.lazy.map { matchedScreens[$0].screen }) : nil
+        func scan(_ files: [URL], for indices: [Int]) {
+            let screens = indices.map { matchedScreens[$0].screen }
+            let ids = QuotedPrefixes(screens.map { $0.id + "\"" })
+            let modules = Array(Set(screens.flatMap(\.imports))), libraries = QuotedPrefixes(modules.map { $0 + "." })
             for file in files {
                 guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                let canImplement = hasImports && (file.lastPathComponent.hasSuffix("LoomLibrary.swift") || source.contains(".implement"))
-                let matches = requested?.matches(in: source, canImplementLibrary: canImplement)
-                for i in indices {
-                    matchedScreens[i].screen.recordReferences(in: source, matches: matches, canImplementLibrary: canImplement, relativePath: relativePath(file, to: root))
+                let canImplement = !modules.isEmpty && (file.lastPathComponent.hasSuffix("LoomLibrary.swift") || source.contains(".implement"))
+                let implemented = canImplement ? Set(zip(modules, libraries.found(in: source)).filter(\.1).map(\.0)) : []
+                for (index, isHost) in zip(indices, ids.found(in: source)) {
+                    let isLibrary = !implemented.isDisjoint(with: matchedScreens[index].screen.imports)
+                    guard isHost || isLibrary else { continue }
+                    let path = relativePath(file, to: root)
+                    if isHost { matchedScreens[index].screen.hosts.append(path) }
+                    if isLibrary { matchedScreens[index].screen.libraries.append(path) }
                 }
             }
         }
@@ -180,7 +196,7 @@ public enum LoomPortableFind {
         }
         if !matchedScreens.isEmpty {
             let appFiles = hostSources.flatMap { path in LoomPortableCheck.walk(root.appendingPathComponent(path)) { $0.pathExtension == "swift" } }
-            scan(appFiles, for: matchedScreens.indices)
+            scan(appFiles, for: Array(matchedScreens.indices))
         }
         var matches: [String: [ScreenMatch]] = [:]
         for (keys, screen) in matchedScreens {
@@ -199,7 +215,7 @@ public enum LoomPortableAST {
         guard let diff = LoomTextMerge.unifiedDiff(from: old, to: new, name: name + ".loom") else {
             return "the change is too large to diff"
         }
-        let lines = diff.components(separatedBy: "\n")
+        let lines = LoomTextMerge.lines(diff)
         guard lines.count > maxDiffLines else { return diff }
         return lines.prefix(maxDiffLines).joined(separator: "\n") + "\n… \(lines.count - maxDiffLines) more diff lines"
     }
@@ -267,15 +283,15 @@ public enum LoomPortableAST {
         }
         let diff = shortDiff(from: base, to: source, name: file.deletingPathExtension().lastPathComponent)
         if let output {
-            let target = output.standardizedFileURL
-            let original = file.standardizedFileURL
+            let target = output.standardizedFile
+            let original = file.standardizedFile
             guard target.pathExtension == "loom", !FileManager.default.fileExists(atPath: target.path) || target == original else {
                 throw LoomToolError("Choose a new .loom file or the original screen")
             }
             guard try String(contentsOf: file, encoding: .utf8) == base else {
                 throw LoomToolError("The screen changed")
             }
-            try source.write(to: target, atomically: true, encoding: .utf8)
+            try source.write(to: target, atomically: target.deletingLastPathComponent().allowsAtomicWrites, encoding: .utf8)
         }
         return (diff: diff, source: source)
     }

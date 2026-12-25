@@ -48,6 +48,10 @@ public enum LoomCompilation {
 
     private static let warningKey = "LoomCompilation.warningCapture"
 
+    @_spi(LoomTools) public static var requestsPerformanceChecks: Bool {
+        Thread.current.threadDictionary[warningKey] != nil
+    }
+
     @_spi(LoomTools) public static func capturingWarnings<T>(_ body: () throws -> T) rethrows -> (T, [Failure]) {
         let dictionary = Thread.current.threadDictionary
         let previous = dictionary[warningKey]

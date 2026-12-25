@@ -1,10 +1,6 @@
 import Foundation
 import LoomCore
 
-#if LOOM_PORTABLE
-public enum LoomUserPrelude {}
-#endif
-
 extension LoomUserPrelude {
     public struct Screen {
         public let id: String

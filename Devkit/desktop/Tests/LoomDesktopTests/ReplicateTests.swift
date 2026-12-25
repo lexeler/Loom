@@ -59,6 +59,16 @@ final class ReplicateTests: XCTestCase {
         XCTAssertNil(moving.frame(2.4))
     }
 
+    func testDelayedCopiesSlideTheirBorderToAnotherSide() throws {
+        let box = "Rect().frame(width: 40, height: 40).border(\"#ff0000\", top: on ? 0 : 8, bottom: on ? 8 : 0).animation(duration: 1, curve: \"linear\")"
+        let moving = try PaintStage("state on = false\non turn() { on = !on }\n" + placed(".replicate(count: 2, x: 70, delay: 0.5)", of: box))
+        moving.painter.follow(moving.session)
+        XCTAssertNil(moving.frame(0))
+        XCTAssertTrue(moving.session.runtime.handle("turn", []))
+        func bar(_ x: Int, _ y: Int) -> String { "Rect().fill(\"#ff0000\").frame(width: 40, height: 8).offset(x: \(x), y: \(y))" }
+        XCTAssertEqual(try moving.shot(1, 1.75), try PaintStage(placed("", of: bar(0, 8) + "\n" + bar(70, -8))).shot())
+    }
+
     func testReducedMotionKeepsCopiesStill() throws {
         let stage = try PaintStage(placed(".replicate(count: 3, y: 24, delay: 0.25)", of: dot + sliding))
         stage.painter.reducesMotion = true
