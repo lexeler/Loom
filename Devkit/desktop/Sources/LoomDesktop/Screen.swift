@@ -370,6 +370,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         title = options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title)
         initialSize = options.size ?? Self.size(scenario, document, isFixture: options.isFixture)
         size = initialSize
+        if fixture != nil { publishedSize = size }
         painter.nativeControls = prelude.nativeControls
         painter.isFixture = options.isFixture
         fixtureSteps = options.isFixture ? try scenario.steps() : []

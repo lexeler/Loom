@@ -348,6 +348,84 @@ final class DocumentTests: XCTestCase {
         XCTAssertEqual(try runFixtures(["--strings", folder.appendingPathComponent("en.strings").path]), "1 passed, 0 failed")
     }
 
+    func testActionsOfTheHostAreRecordedAndNotRun() throws {
+        try write("prelude.loom", "")
+        try write("TelegramLibraries.json", """
+        [{"name":"ui","summary":"Dialogs","functions":[
+            {"name":"menu","parameters":["event","items","hover","options"],"optional":2,"kind":"action","access":"user","summary":"Menu"},
+            {"name":"confirm","parameters":["event","title","text"],"optional":0,"kind":"action","access":"user","summary":"Question"},
+            {"name":"focus","parameters":["id"],"optional":0,"kind":"action","access":"user","summary":"Focus"},
+            {"name":"pass","parameters":[],"optional":0,"kind":"action","access":"user","summary":"Pass"}
+        ]}]
+        """)
+        try write("chat.loom", """
+        import ui
+        state text = ""
+        state menus = 0
+        state focuses = 0
+        state closed = false
+        state chosen = ""
+        on menu() { ui.menu("picked", [["id": "copy", "title": "Copy"]], "", ["open": "menuOpened"]) }
+        on menuOpened() { menus += 1 }
+        on ask() { ui.confirm("confirmed", "Delete", "Delete this chat?") }
+        on search() { ui.focus("field") }
+        on key(name) { if name == "escape" { closed = true } else { ui.pass() } }
+        VStack {
+            TextField("Search", text: $text).onFocus { if focused { focuses += 1 } }.id("field")
+            Text("One").onTap { chosen = "one" }.focusable().id("one")
+            Text("Two").onTap { chosen = "two" }.focusable().id("two")
+        }
+        """)
+        try write("chat.test.loom", """
+        test "a menu opens when the test says so" {
+            handle("menu")
+            expectCall("ui.menu")
+            expect(menus == 0)
+            handle("menuOpened")
+            expect(menus == 1)
+        }
+        test "a question does not take the keys" {
+            handle("ask")
+            expectCall("ui.confirm", args: ["confirmed", "Delete", "Delete this chat?"])
+            key("escape")
+            expect(closed)
+        }
+        test "a call for focus is recorded, a focus step moves it" {
+            handle("search")
+            expectCall("ui.focus", args: ["field"])
+            expect(focuses == 0)
+            focus("field")
+            expect(focuses == 1)
+        }
+        test "a key the screen passes on still works" {
+            focus("one")
+            key("tab")
+            expectCall("ui.pass")
+            key("return")
+            expect(chosen == "two")
+        }
+        """)
+        XCTAssertEqual(try runFixtures(), "4 passed, 0 failed")
+    }
+
+    func testSizeSlotsKeepTheirValuesUntilTheSizeChanges() throws {
+        try write("card.loom", """
+        meta widthState = "width"
+        meta heightState = "height"
+        state width = 600
+        state height = 640
+        VStack { Rect().frame(width: width / 2, height: 10).id("bar") }
+        """)
+        try write("card.mock.json", #"{"width":360,"height":500}"#)
+        try write("card.test.loom", """
+        test "opens with the document's own values" {
+            expect(width == 600 && height == 640)
+            expect(element("bar").frame.width == 300)
+        }
+        """)
+        XCTAssertEqual(try runFixtures(), "1 passed, 0 failed")
+    }
+
     func testFailureLocationsAndContinuationAfterCompilationFails() throws {
         try write("bad.loom", "VStack {")
         try write("bad.test.loom", #"test "compile" { expect(true) }"#)

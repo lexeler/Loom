@@ -60,7 +60,7 @@ enum DesktopDocumentTests {
                 let texts = try strings(options.strings ?? file.strings)
                 file.strings = nil
                 let prelude = try Prelude.cached(file.prelude)
-                let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
+                let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.withoutDialogs)
                 let document = try LoomTestReport.compileFixture(url) {
                     try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
                 }
