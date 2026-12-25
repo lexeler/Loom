@@ -1144,7 +1144,17 @@ final class Renderer {
             return f.nativeBackground ? .solid : .bare
         }
         guard !e.style.transition.isEmpty, e.renderObject == nil || e.renderObject is FlatLayer else { return .none }
-        return Flattener.textCellKind(e, theme: _theme)
+        let kind = Flattener.textCellKind(e, theme: _theme)
+        return animation > 0 && changesBackground(e, to: kind) ? .none : kind
+    }
+
+    private func changesBackground(_ e: Element, to kind: Flattener.TextCellKind) -> Bool {
+        guard let f = e.renderObject as? FlatLayer, f.bareTextCell, f.superlayer != nil else { return false }
+        switch kind {
+        case .none: return false
+        case .bare: return f.nativeBackground
+        case .solid: return !f.nativeBackground || f.appliedBackground != _theme.colorOrNil(e.style.background)
+        }
     }
 
     private func reclaims(_ l: CALayer) -> Bool {
@@ -2482,8 +2492,12 @@ final class Renderer {
             let created = layer == nil
             if layer == nil || !LoomLayerRedirects.isClass(layer!, layerClass(e)) {
                 var painted: LoomPaintedCell?
+                var paintedBackground: CGColor?
                 if let old = layer {
-                    if animation > 0, old is FlatLayer, old.superlayer === host, Flattener.entersAsBareText(e) { painted = LoomPaintedCell(old) }
+                    if animation > 0, let flat = old as? FlatLayer, old.superlayer === host, Flattener.entersAsBareText(e) {
+                        painted = LoomPaintedCell(old)
+                        paintedBackground = flat.appliedBackground
+                    }
                     recycle(old)
                     liveLayers -= 1
                     if old is FlatLayer {
@@ -2508,6 +2522,7 @@ final class Renderer {
                 if let painted {
                     attach(l, e, to: host)
                     painted.place(l, radius: e.style.cornerRadius)
+                    if let paintedBackground { l.backgroundColor = paintedBackground }
                 }
             }
             let l = layer!

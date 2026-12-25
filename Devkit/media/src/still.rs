@@ -186,7 +186,7 @@ fn widen<const N: usize>(packed: &[[u8; N]; SIDE], wide: &mut [Word; SIDE]) {
     }
 }
 
-fn widen_in_place<const N: usize>(pixels: &mut [Word]) {
+pub(super) fn widen_in_place<const N: usize>(pixels: &mut [Word]) {
     let whole = pixels.len() / SIDE * SIDE;
     for index in (whole..pixels.len()).rev() {
         pixels[index] = word(&pixels.as_flattened().as_chunks::<N>().0[index]);

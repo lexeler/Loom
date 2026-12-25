@@ -69,6 +69,28 @@ final class StripWheelRouteTests: XCTestCase {
         XCTAssertNil(strip.passingWheelDistance(3))
     }
 
+    func testAPlainWheelMovesAStripTowardsItsEndInBothDirections() throws {
+        for rightToLeft in [false, true] {
+            let strip = try page("ScrollView(.horizontal) { for i in range(12) key i { Rect().frame(width: 90, height: 40) } }", rightToLeft: rightToLeft)
+            let end = strip.contentSize.width - strip.frame.width
+            func turn(_ dy: CGFloat, _ dx: CGFloat = 0, precise: Bool = false) -> CGFloat {
+                let event = InputEventStub(dx: dx, dy: dy)
+                event.hasPreciseScrollingDeltas = precise
+                let distance = LoomLayerScrolling.wheelDistance(event, strip: strip)
+                strip.scrollOffset.x = strip.stripOffset(movedBy: distance)
+                return strip.leadingScrollOffset(strip.scrollOffset.x)
+            }
+            XCTAssertEqual(turn(2), 0, "up at the start")
+            XCTAssertEqual(turn(-2), 24, "down at the start")
+            XCTAssertEqual(turn(-1000), end, "down to the end")
+            XCTAssertEqual(turn(-2), end, "down at the end")
+            XCTAssertEqual(turn(2), end - 24, "up at the end")
+            let sideways: CGFloat = rightToLeft ? -5 : 5
+            XCTAssertEqual(turn(0, sideways, precise: true), end - 29, "a trackpad sideways")
+            XCTAssertEqual(turn(sideways, precise: true), end - 34, "a trackpad up and down")
+        }
+    }
+
     func testAGestureStaysWithTheStripThatItsFirstMovingEventChose() throws {
         let strip = try strip()
         XCTAssertTrue(send(InputEventStub(phase: .began), to: strip) === strip)

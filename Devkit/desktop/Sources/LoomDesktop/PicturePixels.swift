@@ -24,6 +24,16 @@ final class PicturePixels: LoomPictureBackend {
               let image = LoomBitmap.image(pixels, width: columns, height: rows, bytesPerRow: columns * 4, space: LoomRasterSpace.sRGB) else { return nil }
         return LoomImage(image).image(scale: 1, tint: picture.tint)
     }
+
+    func image(of symbol: LoomSymbolPicture) -> LoomImage? {
+        guard Images.isSymbol(symbol.name), symbol.name.utf8.count <= 128,
+              let made = SystemSymbol(.init(name: symbol.name, points: Double(symbol.size), weight: Palette.weight(symbol.weight), scale: Double(min(symbol.scale, 8)))) else { return nil }
+        defer { loom_image_symbol_close(made.id) }
+        let width = Int(loom_image_width(made.id)), height = Int(loom_image_height(made.id))
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard loom_image_copy(made.id, &pixels, pixels.count) else { return nil }
+        return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels).map { LoomImage($0, size: made.size) }
+    }
 }
 
 extension PicturePixels: LoomTextPictureBackend {

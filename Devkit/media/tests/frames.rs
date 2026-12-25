@@ -640,6 +640,25 @@ fn a_cut_animated_webp_shows_what_is_left() {
 }
 
 #[test]
+fn an_animated_webp_opens_before_its_later_frames_are_read() {
+    let mut data = include_bytes!("../fixtures/sample-animated.webp").to_vec();
+    let whole = loom_media_open_bytes(data.as_slice().into());
+    let third = data.windows(4).enumerate().filter(|(_, name)| name == b"VP8L").nth(2).unwrap().0;
+    data[third + 8] = 0;
+    let damaged = loom_media_open_bytes(data.as_slice().into());
+    assert_eq!(loom_media_frame_count(damaged), 4);
+    assert_eq!(loom_media_duration(damaged), loom_media_duration(whole));
+    for (index, shown) in [(0, 0), (3, 1), (1, 1), (2, 1), (0, 0)] {
+        let [at, expected] = [index, shown].map(|index| loom_media_frame_start(whole, index));
+        assert_eq!(loom_media_frame_start(damaged, index), at);
+        assert!(frame(damaged, at) == frame(whole, expected), "frame {index}");
+    }
+    for id in [whole, damaged] {
+        loom_media_close(id);
+    }
+}
+
+#[test]
 fn a_gif_with_an_unknown_extension_opens() {
     let data = include_bytes!("../fixtures/sample.gif");
     let table = 13 + if data[10] & 128 != 0 { 6 << (data[10] & 7) } else { 0 };

@@ -63,8 +63,10 @@ extension Painter {
 
     func paintFound(_ e: Element, _ c: Canvas) {
         guard !found.isEmpty, let marks = found[ObjectIdentifier(e)], let first = marks.first, first.element === e, first.text == e.textRuns else { return }
-        for mark in marks {
-            for rect in mark.rects { c.fill(rect, mark.ink) }
+        c.cut(to: type.selectable(e).cut) { c in
+            for mark in marks {
+                for rect in mark.rects { c.fill(rect, mark.ink) }
+            }
         }
     }
 }
