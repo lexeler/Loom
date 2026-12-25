@@ -178,6 +178,8 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open func layout() {}
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
+    open func mouseDragged(with event: LoomInputEvent) { nextResponder?.mouseDragged(with: event) }
+    open func mouseUp(with event: LoomInputEvent) { nextResponder?.mouseUp(with: event) }
     open func magnify(with event: LoomInputEvent) {
         guard let next = nextResponder else { return }
         (event as? LoomTrackedEvent)?.reached(next)

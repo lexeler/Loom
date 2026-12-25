@@ -661,6 +661,10 @@ final class DesktopStage {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
+        if let document = view as? LoomView {
+            let visible = inner.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            for layer in document.contextPaintLayers(visible: visible) { collect(layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        }
         if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.paintedSubviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
         for layer in view.paintedOverlays { collect(layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }

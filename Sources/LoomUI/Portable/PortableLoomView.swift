@@ -330,6 +330,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
+    public var onHostAppearanceChange: (() -> Void)?
+    public var hostAccessibilityHitTest: ((CGPoint, () -> Any?) -> Any?)?
+    public var wantsLayer = true
+    private(set) var contextPaint: LoomContextPaintTiles?
     public var onUnconsumedScrollWheel: ((LoomInputEvent) -> Bool)?
     public var onHostMagnify: ((LoomInputEvent) -> Bool)?
     public weak var documentTextInput: LoomDocumentTextInput?
@@ -386,7 +390,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
                 models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted,
-                startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
+                startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) {
         self.context = context
         self.trust = trust
         self.images = images
@@ -403,15 +407,17 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         rebuildSlots()
         surface.report(to: self)
         measuredImageScale = imageScale
+        if usesContextInk, trust == .app { contextPaint = LoomContextPaintTiles() }
         if startsSources { runtime.activateSources() }
         if rendersInitially { updateNow() }
     }
 
     public convenience init(document: Document, theme: LoomTheme = .light, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
                             models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted,
-                            startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
+                            startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) {
         self.init(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: initialState, frame: frame, images: images, models: models,
-                  media: media, layers: layers, trust: trust, startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
+                  media: media, layers: layers, trust: trust, startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry,
+                  usesContextInk: usesContextInk)
     }
 
     required public convenience init(frame: CGRect) {
@@ -468,6 +474,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
         LoomHostMotion.requestFrame()
         if committed { updateNow() }
+        if previous.isDark != theme.isDark { onHostAppearanceChange?() }
     }
 
     private func syncThemeSources(themeChanged: Bool = false) {
@@ -486,6 +493,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             surface.releasePointerLock()
             runtime.suspendSources()
         }
+    }
+
+    public override func mouseDragged(with event: LoomInputEvent) {
+        if onHostPrimaryPointer?(event, convert(event.locationInWindow, from: nil)) != true { super.mouseDragged(with: event) }
+    }
+
+    public override func mouseUp(with event: LoomInputEvent) {
+        if onHostPrimaryPointer?(event, convert(event.locationInWindow, from: nil)) != true { super.mouseUp(with: event) }
     }
 
     public override func scrollWheel(with event: LoomInputEvent) {

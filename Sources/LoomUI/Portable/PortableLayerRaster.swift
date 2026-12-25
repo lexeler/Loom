@@ -49,6 +49,16 @@ struct LoomLayerCanvas {
         return (Int(box.minX) - left ..< Int(box.maxX) - left, Int(box.minY) - top ..< Int(box.maxY) - top)
     }
 
+    var isClear: Bool { pixels.allSatisfy { $0 == .zero } }
+
+    mutating func replace(_ device: CGRect, with other: LoomLayerCanvas) {
+        let area = covered(device.intersection(other.frame))
+        for row in area.rows {
+            let from = (row + top - other.top) * other.width + area.columns.lowerBound + left - other.left
+            pixels.replaceSubrange(row * width + area.columns.lowerBound ..< row * width + area.columns.upperBound, with: other.pixels[from ..< from + area.columns.count])
+        }
+    }
+
     func color(_ index: Int) -> Pixel {
         let pixel = pixels[index]
         return Pixel(Float(pixel.x), Float(pixel.y), Float(pixel.z), Float(pixel.w)) / 255
@@ -101,21 +111,21 @@ enum LoomLayerRaster {
         return (0, 0, 0, 0)
     }
 
-    private static func premultiplied(_ color: LoomColor?) -> Pixel {
+    static func premultiplied(_ color: LoomColor?) -> Pixel {
         guard let color else { return .zero }
         let parts = channels(color), alpha = Float(parts.alpha)
         return Pixel(Float(parts.blue) * alpha, Float(parts.green) * alpha, Float(parts.red) * alpha, alpha)
     }
 
-    private static func apply(_ transform: LoomTransform, _ point: CGPoint) -> CGPoint {
+    static func apply(_ transform: LoomTransform, _ point: CGPoint) -> CGPoint {
         CGPoint(x: transform.a * point.x + transform.c * point.y + transform.tx, y: transform.b * point.x + transform.d * point.y + transform.ty)
     }
 
-    private static func box(_ rect: CGRect, _ transform: LoomTransform) -> CGRect {
+    static func box(_ rect: CGRect, _ transform: LoomTransform) -> CGRect {
         rect.isNull ? .null : LoomRect(rect).applying(transform).cgRect
     }
 
-    private static func pixelsPerUnit(_ transform: LoomTransform) -> CGFloat {
+    static func pixelsPerUnit(_ transform: LoomTransform) -> CGFloat {
         abs(transform.a * transform.d - transform.b * transform.c).squareRoot()
     }
 
@@ -306,7 +316,7 @@ enum LoomLayerRaster {
         }
     }
 
-    private static func draw(_ picture: LoomPixelImage, in frame: CGRect, into canvas: inout LoomLayerCanvas, _ transform: LoomTransform, nearest: Bool, tint: LoomColor?, clip: Round?) {
+    static func draw(_ picture: LoomPixelImage, in frame: CGRect, into canvas: inout LoomLayerCanvas, _ transform: LoomTransform, nearest: Bool, tint: LoomColor?, clip: Round?) {
         guard frame.width > 0, frame.height > 0, let grid = LoomPixelGrid(picture) else { return }
         let across = CGFloat(grid.width) / frame.width, down = CGFloat(grid.height) / frame.height
         let inside = Round(frame, radius: 0, transform), ink = tint.map { premultiplied($0) }
@@ -409,7 +419,7 @@ enum LoomLayerRaster {
 
     private static func span(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
 
-    private static func polylines(_ path: LoomShapePath, unit: CGFloat) -> [Line] {
+    static func polylines(_ path: LoomShapePath, unit: CGFloat) -> [Line] {
         var lines: [Line] = [], current = Line(points: [])
         func finish() {
             if current.points.count > 1 { lines.append(current) }
@@ -476,7 +486,7 @@ enum LoomLayerRaster {
         }
     }
 
-    private static func outline(_ lines: [Line], _ look: LoomShapeLayer.Look, unit: CGFloat) -> [[CGPoint]] {
+    static func outline(_ lines: [Line], _ look: LoomShapeLayer.Look, unit: CGFloat) -> [[CGPoint]] {
         let half = look.lineWidth / 2
         var result: [[CGPoint]] = []
         func plus(_ a: CGPoint, _ b: CGPoint, _ k: CGFloat = 1) -> CGPoint { CGPoint(x: a.x + b.x * k, y: a.y + b.y * k) }
@@ -531,7 +541,7 @@ enum LoomLayerRaster {
         return result
     }
 
-    private static func oriented(_ polygon: [CGPoint]) -> [CGPoint] {
+    static func oriented(_ polygon: [CGPoint]) -> [CGPoint] {
         var area: CGFloat = 0
         for (a, b) in zip(polygon, polygon.dropFirst() + polygon.prefix(1)) { area += a.x * b.y - b.x * a.y }
         return area < 0 ? polygon.reversed() : polygon
@@ -545,7 +555,7 @@ enum LoomLayerRaster {
         let way: Int
     }
 
-    private static func paint(_ canvas: inout LoomLayerCanvas, _ polygons: [[CGPoint]], evenOdd: Bool, _ color: Pixel) {
+    static func paint(_ canvas: inout LoomLayerCanvas, _ polygons: [[CGPoint]], evenOdd: Bool, _ color: Pixel) {
         guard color.w > 0 else { return }
         var edges: [Edge] = []
         for polygon in polygons {

@@ -79,7 +79,10 @@ struct HostedText {
 
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ c: Canvas, _ inner: CGRect) {
-        let origin = HostedText.origin(of: text.size, e, in: inner), base = palette.ink(e.effectiveForeground, "text")
+        draw(text, at: HostedText.origin(of: text.size, e, in: inner), ink: palette.ink(e.effectiveForeground, "text"), c)
+    }
+
+    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas) {
         for fill in text.fills { c.fill(fill.rect.offsetBy(dx: origin.x, dy: origin.y), fill.ink) }
         for piece in text.pieces {
             var span = piece.span
