@@ -72,6 +72,18 @@ final class MockupImageAdmissionTests: XCTestCase {
         return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
+    func testOnlyAnImageOfTheFallbackCanBeReady() throws {
+        let fallback = LoomSnapshotImages()
+        let image = try XCTUnwrap(NSBitmapImageRep(data: png(width: 8))?.cgImage)
+        fallback.set(image, for: "photo:1")
+        fallback.set(image, for: "mockup:sample.png")
+        let images = LoomMockupImages(folder: LoomMockupFolder(directory: FileManager.default.temporaryDirectory), fallback: fallback)
+        let ready = ["photo:1", "photo:2", "mockup:sample.png"].map {
+            images.hasReadyImage($0, size: CGSize(width: 8, height: 8), scale: 2, options: LoomImageOptions())
+        }
+        XCTAssertEqual(ready, [true, false, false])
+    }
+
     func testImageUsesTheInjectedDecoderAndPropagatesCancellation() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

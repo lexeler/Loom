@@ -1,4 +1,5 @@
 import XCTest
+import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
@@ -34,6 +35,48 @@ final class TextBackendTests: XCTestCase {
                 XCTAssertEqual(box.lineRanges.reduce(0) { $0 + $1.length }, sample.text.utf16.count, note)
             }
         }
+    }
+
+    func testTheIndentOfTheFirstLineIsOnTheRightInARightToLeftInterface() throws {
+        let fonts = TextSystem(theme: .light)
+        func origins(_ modifiers: String, _ words: String = "one two three four five six", rightToLeft: Bool) throws -> [(left: CGFloat, right: CGFloat)] {
+            let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { Text(\"\(words)\").font(size: 13).firstLineIndent(39)\(modifiers).frame(width: 108) }"), measurer: fonts)
+            session.engine.rightToLeft = rightToLeft
+            let box = fonts.box(try XCTUnwrap(session.layout(in: CGSize(width: 300, height: 100)).children.first), maxWidth: 108)
+            return zip(box.lines, box.origins).map { line, origin in (origin.x, box.size.width - origin.x - line.metrics.inkWidth) }
+        }
+        for words in ["one two three four five six", "one"] {
+            for modifiers in ["", ".lineLimit(1)", ".textAlign(.center)", ".textAlign(.trailing)"] {
+                let left = try origins(modifiers, words, rightToLeft: false), right = try origins(modifiers, words, rightToLeft: true)
+                XCTAssertEqual(left.count, right.count)
+                for (a, b) in zip(left, right) {
+                    XCTAssertEqual(a.left, b.right, accuracy: 0.01, "\(words) \(modifiers)")
+                    XCTAssertEqual(a.right, b.left, accuracy: 0.01, "\(words) \(modifiers)")
+                }
+            }
+            XCTAssertEqual(try XCTUnwrap(origins("", words, rightToLeft: true).first).right, 39, accuracy: 0.01)
+            for modifiers in [".textAlign(.natural)", ".layoutDirection(.leftToRight)"] {
+                XCTAssertEqual(try origins(modifiers, words, rightToLeft: true).map(\.left), try origins(modifiers, words, rightToLeft: false).map(\.left))
+            }
+        }
+    }
+
+    func testATurnedInterfacePlacesKnownLinesAgain() throws {
+        let fonts = TextSystem(theme: .light)
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { Text(\"one two three four five six\").font(size: 13).firstLineIndent(39).frame(width: 108) }"), measurer: fonts)
+        let text = try XCTUnwrap(session.layout(in: CGSize(width: 300, height: 100)).children.first)
+        func starts(rightToLeft: Bool) -> [CGFloat] {
+            session.engine.rightToLeft = rightToLeft
+            session.runtime.root.invalidateSubtreeLayout()
+            _ = session.layout(in: CGSize(width: 300, height: 100))
+            return fonts.box(text, maxWidth: 108).origins.map(\.x)
+        }
+        let left = starts(rightToLeft: false), box = fonts.box(text, maxWidth: 108)
+        XCTAssertEqual(left.first, 39)
+        for (start, line) in zip(starts(rightToLeft: true).enumerated(), box.lines) {
+            XCTAssertEqual(start.element, box.size.width - line.metrics.inkWidth - (start.offset == 0 ? 39 : 0), accuracy: 0.01)
+        }
+        XCTAssertEqual(starts(rightToLeft: false), left)
     }
 
     func testEqualLabelsHaveEqualHashes() {
@@ -116,5 +159,71 @@ final class TextBackendTests: XCTestCase {
         XCTAssertEqual(shape.lines.count, 2)
         XCTAssertTrue(shape.truncated)
         XCTAssertLessThanOrEqual(shape.size.width, 80)
+    }
+
+    func testShortToLongWrapHandoffKeepsPrefixLinesAcrossThousandUnitBoundary() throws {
+        func span(_ text: String, index: Int) -> Value {
+            switch index % 5 {
+            case 1: return .record(["text": .string(text), "weight": .string("semibold")])
+            case 2: return .record(["text": .string(text), "italic": .bool(true)])
+            case 3: return .record(["text": .string(text), "link": .string("https://example.com")])
+            case 4: return .record(["text": .string(text), "background": .string("accent@0.15")])
+            default: return .record(["text": .string(text)])
+            }
+        }
+        func box(_ system: TextSystem, _ spans: [Value]) throws -> TextBox {
+            var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false, ink: .token("text"), spans: .list(spans))
+            key.markdown = "rich"
+            return try XCTUnwrap(system.box(for: key, width: 220))
+        }
+        let system = TextSystem(theme: .light)
+        let chunk = "Alpha beta gamma delta epsilon zeta eta theta "
+        var spans = (0..<20).map { span(chunk, index: $0) }
+        var last = try box(system, spans)
+        XCTAssertLessThanOrEqual(last.string.length, 1_024)
+        XCTAssertGreaterThan(last.lines.count, 5)
+        spans.append(contentsOf: (20..<25).map { span(chunk, index: $0) })
+        let crossed = try box(system, spans)
+        let fresh = try box(TextSystem(theme: .light), spans)
+        XCTAssertGreaterThan(crossed.string.length, 1_024)
+        XCTAssertEqual(crossed.lineRanges, fresh.lineRanges)
+        XCTAssertEqual(crossed.origins, fresh.origins)
+        XCTAssertEqual(crossed.size, fresh.size)
+        let kept = zip(crossed.lines, last.lines).prefix { $0 === $1 }.count
+        XCTAssertGreaterThan(kept, 0)
+        last = crossed
+        spans.append(span(chunk, index: 25))
+        let next = try box(system, spans)
+        XCTAssertGreaterThan(zip(next.lines, last.lines).prefix { $0 === $1 }.count, kept)
+    }
+
+    func testPlainUTF16CountMatchesPlainTextAndRichLabelTracksInksAndStrike() {
+        let items: [Value] = (0..<600).map { i in
+            .record(["text": .string(i % 3 == 0 ? "🎉👍🏽 word\(i) " : "plain\(i) ")])
+        }
+        for value in [Value.null, .list([]), .list([items[0]]), .list(Array(items.prefix(12))), .list(items), .spans(LoomParsedSpans(plain: "hello 🌍"))] {
+            XCTAssertEqual(LoomSpans.plainUTF16Count(value), LoomSpans.plainText(value).utf16.count)
+        }
+        let theme = LoomTheme.light
+        let font = theme.font(FontSpec(size: 14))
+        let style = LoomCoreTextBackend.Style(font: font)
+        let spanList = Value.list([
+            .record(["text": .string("plain ")]),
+            .record(["text": .string("bold "), "weight": .string("semibold")]),
+            .record(["text": .string("italic "), "italic": .bool(true)]),
+            .record(["text": .string("code "), "code": .bool(true)]),
+            .record(["text": .string("link "), "link": .string("https://example.com")]),
+            .record(["text": .string("strike "), "strike": .bool(true)]),
+            .record(["text": .string("bg "), "background": .string("accent@0.15")]),
+            .record(["text": .string("link2 "), "link": .string("https://example.com")]),
+            .record(["text": .string("bg2 "), "background": .string("accent@0.15")])
+        ])
+        let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false, ink: .token("text"), spans: spanList)
+        let built = LoomCoreTextBackend.richLabel(TextSystem.spanText(spanList, markdown: "", boldInk: nil), key, style, font, theme: theme, scale: 2)
+        var collected = Set<Int>()
+        built.label.collectInks(&collected, limit: built.inks.count)
+        XCTAssertEqual(built.usedInks, collected.sorted())
+        XCTAssertEqual(built.hasStrike, built.label.hasStrike)
+        XCTAssertTrue(built.hasStrike)
     }
 }

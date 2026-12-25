@@ -154,6 +154,20 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertTrue(view.automationSelect(try XCTUnwrap(view.element(id: "plain")), index: 0))
     }
 
+    func testPickingTheTitleThatIsShownIsNoChange() throws {
+        for (value, index, picks) in [(1, 1, ".."), (5, 2, ".."), (-3, 0, ".."), (-1, 0, "0.0.")] {
+            let view = LoomView(document: try LoomCompiler.compile("""
+            state picks = ""
+            Segments(titles: ["All", "Missed", "Out"], selected: \(value)).onChange { picks = picks + "\\(newValue)" }.onTap { picks = picks + "." }.id("tabs")
+            """), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+            view.updateNow()
+            let segments = try XCTUnwrap(view.element(id: "tabs"))
+            XCTAssertTrue(view.segmentActions(for: segments)[index].handler())
+            XCTAssertTrue(view.automationSelect(segments, index: index))
+            XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(value)")
+        }
+    }
+
     func testANegativeSelectionShowsNoPillAndEverySegmentCanBePicked() throws {
         let source = """
         state tab = -1

@@ -1,41 +1,7 @@
 import Foundation
 import LoomCore
 
-struct VerticalSlider {
-    let content: CGRect
-    let top: CGFloat
-    let length: CGFloat
-
-    init(size: CGSize, padding: Insets) {
-        content = CGRect(x: padding.leading, y: padding.top, width: max(0, size.width - padding.horizontal), height: max(0, size.height - padding.vertical))
-        top = content.minY + content.width / 2
-        length = max(0, content.height - content.width)
-    }
-
-    init?(_ e: Element) {
-        guard e.kind == .slider, e.style.vertical else { return nil }
-        self.init(size: e.frame.size, padding: e.style.padding)
-    }
-
-    func knob(at fraction: CGFloat, scale: CGFloat) -> CGRect {
-        let side = content.width, device = max(1, scale)
-        return CGRect(x: LoomLinearGeometry.floor(content.midX - side / 2, scale), y: ((top - side / 2 + (1 - fraction) * length) * device).rounded() / device, width: side, height: side)
-    }
-
-    func nudged(_ fraction: Double, by points: CGFloat) -> Double? {
-        length > 0 && points != 0 ? max(0, min(1, fraction + Double(points / length))) : nil
-    }
-
-    func clicked(at y: CGFloat, step: Double?, span: Double) -> Double? {
-        guard length > 0 else { return nil }
-        var fromTop = Double((y - top) / length)
-        if let step, step > 0, span > 0 {
-            let unit = step / span
-            fromTop = (fromTop / unit).rounded() * unit
-        }
-        return max(0, min(1, 1 - fromTop))
-    }
-}
+typealias VerticalSlider = LoomVerticalSlider
 
 enum SliderBar {
     struct Upright {

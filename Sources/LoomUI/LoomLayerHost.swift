@@ -60,6 +60,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
             self.runtime.perform(action: action, on: element, arguments: [event])
         }
         runtime.delegate = self
+        renderer.loadShaders(of: document) { [weak self] in self?.rebuild() }
         if startsSources { runtime.activateSources() }
         if rendersInitially { update(force: true) }
     }

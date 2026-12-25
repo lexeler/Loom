@@ -61,11 +61,11 @@ extension LoomView {
 
     func renders(_ element: Element, in host: LoomPresentationHost) -> Bool {
         guard let route = presentation(of: element), route.element === element, route.host === host else { return false }
-        return LoomLazyAnchor.isAttached(element, in: runtime) && !element.isInactiveAlternative && !sequence(first: element, next: \.parent).contains { $0.style.hidden }
+        return element.isShown(in: runtime.root)
     }
 
     func place(of element: Element) -> CGRect {
-        presentation(of: element)?.element.map { hosted.posedFrame(of: element, in: $0) } ?? hosted.posedFrame(of: element)
+        presentation(of: element)?.element.map { hosted.posedLayerFrame(of: element, in: $0) } ?? hosted.posedLayerFrame(of: element)
     }
 
     func hostedPath(of element: Element) -> [Element] {

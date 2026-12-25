@@ -9,7 +9,16 @@ struct GLTFETC1STables {
 struct GLTFETC1S: GLTFBlockRows {
     private static let sharedHeader = 20
     private static let imageEntry = 20
-    private static let steps: [[Int]] = [[-8, -2, 2, 8], [-17, -5, 5, 17], [-29, -9, 9, 29], [-42, -13, 13, 42], [-60, -18, 18, 60], [-80, -24, 24, 80], [-106, -33, 33, 106], [-183, -47, 47, 183]]
+    private static let flatSteps: SIMD32<Int32> = SIMD32(
+        -8, -2, 2, 8,
+        -17, -5, 5, 17,
+        -29, -9, 9, 29,
+        -42, -13, 13, 42,
+        -60, -18, 18, 60,
+        -80, -24, 24, 80,
+        -106, -33, 33, 106,
+        -183, -47, 47, 183
+    )
 
     private let palettes: [UInt32]
     private let masks: [UInt32]
@@ -110,27 +119,57 @@ struct GLTFETC1S: GLTFBlockRows {
         return reader.isOverrun ? nil : GLTFWebPCode(lengths[...], isPartial: true)
     }
 
+    @inline(__always)
+    private static func clampByte(_ value: Int) -> UInt32 {
+        UInt32(truncatingIfNeeded: min(255, max(0, value)))
+    }
+
     private static func palettes(_ bytes: [UInt8], _ range: Range<Int>, count: Int) -> [UInt32]? {
         var reader = GLTFWebPBits(bytes, range)
         guard count > 0, let low = table(&reader), let middle = table(&reader), let high = table(&reader), let strength = table(&reader) else { return nil }
         let isGray = reader.bits(1) == 1
         var palettes = [UInt32](repeating: 0, count: count * 4)
-        var step = 0, last = [16, 16, 16]
-        for index in 0..<count {
-            step = (step + strength.read(&reader)) & 7
-            for channel in 0..<(isGray ? 1 : 3) {
-                let code = last[channel] < 10 ? low : last[channel] < 22 ? middle : high
-                last[channel] = (last[channel] + code.read(&reader)) & 31
+        var step = 0
+        var r = 16, g = 16, b = 16
+        var out = 0
+        if isGray {
+            for _ in 0..<count {
+                step = (step &+ strength.read(&reader)) & 7
+                let code = r < 10 ? low : r < 22 ? middle : high
+                r = (r &+ code.read(&reader)) & 31
+                guard !reader.isOverrun else { return nil }
+                let gray = (r &<< 3) | (r &>> 2)
+                let sBase = step &<< 2
+                let g0 = clampByte(gray &+ Int(flatSteps[sBase]))
+                let g1 = clampByte(gray &+ Int(flatSteps[sBase &+ 1]))
+                let g2 = clampByte(gray &+ Int(flatSteps[sBase &+ 2]))
+                let g3 = clampByte(gray &+ Int(flatSteps[sBase &+ 3]))
+                palettes[out] = 0xFF00_0000 | g0 | (g0 &<< 8) | (g0 &<< 16)
+                palettes[out &+ 1] = 0xFF00_0000 | g1 | (g1 &<< 8) | (g1 &<< 16)
+                palettes[out &+ 2] = 0xFF00_0000 | g2 | (g2 &<< 8) | (g2 &<< 16)
+                palettes[out &+ 3] = 0xFF00_0000 | g3 | (g3 &<< 8) | (g3 &<< 16)
+                out &+= 4
             }
-            if isGray { (last[1], last[2]) = (last[0], last[0]) }
-            guard !reader.isOverrun else { return nil }
-            for (shade, change) in steps[step].enumerated() {
-                var color: UInt32 = 0xFF00_0000
-                for channel in 0..<3 {
-                    let whole = last[channel] << 3 | last[channel] >> 2
-                    color |= UInt32(min(255, max(0, whole + change))) << UInt32(channel * 8)
-                }
-                palettes[index * 4 + shade] = color
+        } else {
+            for _ in 0..<count {
+                step = (step &+ strength.read(&reader)) & 7
+                r = (r &+ (r < 10 ? low : r < 22 ? middle : high).read(&reader)) & 31
+                g = (g &+ (g < 10 ? low : g < 22 ? middle : high).read(&reader)) & 31
+                b = (b &+ (b < 10 ? low : b < 22 ? middle : high).read(&reader)) & 31
+                guard !reader.isOverrun else { return nil }
+                let rv = (r &<< 3) | (r &>> 2)
+                let gv = (g &<< 3) | (g &>> 2)
+                let bv = (b &<< 3) | (b &>> 2)
+                let sBase = step &<< 2
+                let d0 = Int(flatSteps[sBase])
+                let d1 = Int(flatSteps[sBase &+ 1])
+                let d2 = Int(flatSteps[sBase &+ 2])
+                let d3 = Int(flatSteps[sBase &+ 3])
+                palettes[out] = 0xFF00_0000 | clampByte(rv &+ d0) | (clampByte(gv &+ d0) &<< 8) | (clampByte(bv &+ d0) &<< 16)
+                palettes[out &+ 1] = 0xFF00_0000 | clampByte(rv &+ d1) | (clampByte(gv &+ d1) &<< 8) | (clampByte(bv &+ d1) &<< 16)
+                palettes[out &+ 2] = 0xFF00_0000 | clampByte(rv &+ d2) | (clampByte(gv &+ d2) &<< 8) | (clampByte(bv &+ d2) &<< 16)
+                palettes[out &+ 3] = 0xFF00_0000 | clampByte(rv &+ d3) | (clampByte(gv &+ d3) &<< 8) | (clampByte(bv &+ d3) &<< 16)
+                out &+= 4
             }
         }
         return palettes
@@ -141,14 +180,28 @@ struct GLTFETC1S: GLTFBlockRows {
         guard count > 0, reader.bits(2) == 0 else { return nil }
         var masks = [UInt32](repeating: 0, count: count)
         if reader.bits(1) == 1 {
-            for index in 0..<count { for row in 0..<4 { masks[index] |= UInt32(reader.bits(8)) << UInt32(row * 8) } }
+            for index in 0..<count {
+                let r0 = UInt32(reader.bits(8))
+                let r1 = UInt32(reader.bits(8)) &<< 8
+                let r2 = UInt32(reader.bits(8)) &<< 16
+                let r3 = UInt32(reader.bits(8)) &<< 24
+                masks[index] = r0 | r1 | r2 | r3
+            }
         } else {
             guard let change = table(&reader) else { return nil }
-            for row in 0..<4 { masks[0] |= UInt32(reader.bits(8)) << UInt32(row * 8) }
+            let f0 = UInt32(reader.bits(8))
+            let f1 = UInt32(reader.bits(8)) &<< 8
+            let f2 = UInt32(reader.bits(8)) &<< 16
+            let f3 = UInt32(reader.bits(8)) &<< 24
+            var prev = f0 | f1 | f2 | f3
+            masks[0] = prev
             for index in 1..<count {
-                var mask: UInt32 = 0
-                for row in 0..<4 { mask |= UInt32(truncatingIfNeeded: change.read(&reader) & 255) << UInt32(row * 8) }
-                masks[index] = mask ^ masks[index - 1]
+                let c0 = UInt32(truncatingIfNeeded: change.read(&reader) & 255)
+                let c1 = UInt32(truncatingIfNeeded: change.read(&reader) & 255) &<< 8
+                let c2 = UInt32(truncatingIfNeeded: change.read(&reader) & 255) &<< 16
+                let c3 = UInt32(truncatingIfNeeded: change.read(&reader) & 255) &<< 24
+                prev ^= c0 | c1 | c2 | c3
+                masks[index] = prev
                 guard !reader.isOverrun else { return nil }
             }
         }

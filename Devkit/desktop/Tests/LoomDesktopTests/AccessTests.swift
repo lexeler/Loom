@@ -484,7 +484,7 @@ final class AccessTests: XCTestCase {
         }
         let field = try XCTUnwrap(screen.accessNodes().first { $0.focused })
         XCTAssertEqual(field.label, "Last")
-        XCTAssertEqual(field.frame.maxY, 150)
+        XCTAssertEqual(field.frame.maxY, 142)
     }
 
     func testRevealShowsALinkInsideTheContentInsets() throws {

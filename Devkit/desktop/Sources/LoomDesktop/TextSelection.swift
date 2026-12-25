@@ -58,6 +58,7 @@ protocol ScreenTextHost: AnyObject {
 protocol SelectableText {
     var text: String { get }
     var area: CGRect { get }
+    var cut: CGRect? { get }
     func covers(_ p: CGPoint) -> Bool
     func offset(_ p: CGPoint, under: Bool) -> Int
     func selectionRects(_ range: Range<Int>) -> [CGRect]
@@ -78,7 +79,7 @@ extension String {
 }
 
 extension Typesetter {
-    func selectable(_ e: Element) -> SelectableText { hosted(e).map { HostedText.Placed(hosted: $0, origin: $0.origin(in: e)) } ?? placed(e) }
+    func selectable(_ e: Element) -> SelectableText { hosted(e).map { HostedText.Placed(hosted: $0, origin: $0.origin(in: e), view: e.frame.size) } ?? placed(e) }
 
     struct Placed: SelectableText {
         let content: Content
@@ -86,6 +87,7 @@ extension Typesetter {
         let align: Align
         let width: Double
         let origin: CGPoint
+        var view: CGSize?
 
         var text: String { content.spans.map(\.text).joined() }
         var area: CGRect { CGRect(x: origin.x, y: origin.y, width: width, height: block.size.height) }
@@ -142,6 +144,6 @@ extension Typesetter {
         let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
         let block = block(e, text, width: width)
         return Placed(content: text.content, block: block, align: s.textAlign, width: Double(width),
-                      origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())))
+                      origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())), view: s.counter.isEmpty ? e.frame.size : nil)
     }
 }

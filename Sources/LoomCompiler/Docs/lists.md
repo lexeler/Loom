@@ -205,7 +205,7 @@ There is no warning for an effect that a row shows only at times (in an `if`, or
 
 ### sticky
 
-`.sticky(cond)` on a row's top element in a `List`'s `for` makes that row a section header that sticks to the top of the scroll view; the next header pushes it off. `.sticky()` is `.sticky(true)`; `.sticky("fixed")` pins without the push.
+`.sticky(cond)` on a row's top element in a `List`'s `for` makes that row a section header that sticks to the top of the scroll view; the next header pushes it off. The rest of its row scrolls away as usual. `.sticky()` is `.sticky(true)`; `.sticky("fixed")` pins without the push.
 The condition is evaluated for every item, also rows not created, so keep it to the item's own fields. Clicks hit the pinned header; a test reads its pinned position in `element(id).frame.y`.
 
 Comparing with the previous row (the headers follow a filter by themselves):

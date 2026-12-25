@@ -7,13 +7,19 @@ enum Desktop {
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?
-    static var ahead = 0.0
+    static var ahead: Double {
+        get { RenderWindows.ahead }
+        set { RenderWindows.ahead = newValue }
+    }
     private static let gameFrame = 1.0 / 60
     private static var shownAt = 0.0
     private static var nextFrame: Double?
     private static var playsUntil: Double?
     static var draw: ((Double) -> Void)?
-    static var drawsFrames = false
+    static var drawsFrames: Bool {
+        get { RenderWindows.drawsFrames }
+        set { RenderWindows.drawsFrames = newValue }
+    }
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
     static var problem: Error?
@@ -72,8 +78,11 @@ enum Desktop {
             main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
             defer { keepPlace(in: options.place) }
             return running {
-                loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
-                              { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
+                #if os(Windows)
+                defer { loom_host_hold_main_queue(true) }
+                #endif
+                return loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
+                                     { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
             }
         }
     }
@@ -98,7 +107,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     screen.frame(size, scale: Double(scale), time: now)
     _ = PointerLock.active
     if Desktop.screen === screen { Desktop.followPopoverAnchors(in: size, at: now) }
-    Desktop.stopLeftTimers()
+    LeftTimers.stop()
 }
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {

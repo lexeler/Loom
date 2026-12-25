@@ -147,6 +147,25 @@ final class TextEditorLayoutsTests: XCTestCase {
         return compared
     }
 
+    func testBothLayoutsFindTheSameWordsInTextsWithoutSpaces() {
+        let texts = ["𠮷野家", "我们周末去公园散步", "我們週末去公園散步", "她说「明天见」，然后走了。", "漢字を読む", "漢字를 읽다", "พรุ่งนี้เราไปทะเล", "ถ้า iPhone手机壳", "שלום 你好 עולם", "第3章\n今天.明天\n\ndon't今天", "ｶﾀｶﾅで書く", "ថ្ងៃនេះអាកាសធាតុល្អ", "ມື້ນີ້ອາກາດດີ"]
+        for text in texts + [texts.joined(separator: "\n")] {
+            let string = NSAttributedString(string: text, attributes: [.font: Editor.font]), kit = TextKitLayout(nil), typeset = TextEditorTypesetterLayout(width: 200)
+            kit.storage.setAttributedString(string)
+            typeset.setText(string)
+            for forward in [true, false] {
+                var at = forward ? 0 : string.length
+                while forward ? at < string.length : at > 0 {
+                    let next = kit.nextWord(from: at, forward: forward), letter = forward ? next - 1 : next
+                    XCTAssertEqual(typeset.nextWord(from: at, forward: forward), next, "\(text) \(at)")
+                    XCTAssertEqual(typeset.word(at: letter), kit.word(at: letter), "\(text) \(letter)")
+                    guard forward ? next > at : next < at else { return XCTFail("\(text) \(at)") }
+                    at = next
+                }
+            }
+        }
+    }
+
     func testBothLayoutsGiveTheSameEditing() {
         XCTAssertGreaterThan(compare(Self.latin, seed: 1, alignment: false), 900)
         XCTAssertGreaterThan(compare(Self.latin, seed: 40, alignment: true), 900)

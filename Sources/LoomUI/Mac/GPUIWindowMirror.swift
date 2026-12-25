@@ -15,39 +15,40 @@ final class LoomGPUIPlainLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomGPUINativeMask {
+private struct LoomGPUINativeMaskLayer: GPUINativeMaskBackend {
     private let layer = LoomGPUIPlainLayer()
-    private var shown: [CGRect]?
+
+    var frame: CGRect { layer.frame }
+    var holes: [CALayer] { layer.sublayers ?? [] }
+    var owner: CALayer? { layer.superlayer }
+
+    func resize(bounds: CGRect, position: CGPoint) {
+        layer.bounds = bounds
+        layer.position = position
+    }
+
+    func addHole() -> CALayer {
+        let hole = LoomGPUIPlainLayer()
+        hole.backgroundColor = CGColor(gray: 0, alpha: 1)
+        layer.addSublayer(hole)
+        return hole
+    }
+
+    func removeHole(_ hole: CALayer) { hole.removeFromSuperlayer() }
+    func place(_ hole: CALayer, at frame: CGRect) { hole.frame = frame }
+    func isAttached(to root: CALayer) -> Bool { root.mask === layer }
+    func attach(to root: CALayer) { root.mask = layer }
+    func detach(from root: CALayer) { root.mask = nil }
+}
+
+final class LoomGPUINativeMask {
+    private var mask = GPUINativeMask(LoomGPUINativeMaskLayer())
 
     func apply(_ natives: [CGRect], to root: CALayer, in edit: LoomGPUILayerEdit) {
-        if layer.frame != root.bounds {
-            edit.open()
-            layer.bounds = root.bounds
-            layer.position = CGPoint(x: root.bounds.midX, y: root.bounds.midY)
-        }
-        if shown != natives {
-            edit.open()
-            shown = natives
-            var holes = layer.sublayers ?? []
-            while holes.count > natives.count { holes.removeLast().removeFromSuperlayer() }
-            while holes.count < natives.count {
-                let hole = LoomGPUIPlainLayer()
-                hole.backgroundColor = CGColor(gray: 0, alpha: 1)
-                layer.addSublayer(hole)
-                holes.append(hole)
-            }
-            for (hole, frame) in zip(holes, natives) { hole.frame = frame }
-        }
-        if root.mask !== layer {
-            edit.open()
-            root.mask = layer
-        }
+        mask.apply(natives, to: root, bounds: root.bounds, edit: edit.open)
     }
 
-    func remove() {
-        guard let superlayer = layer.superlayer, superlayer.mask === layer else { return }
-        superlayer.mask = nil
-    }
+    func remove() { mask.remove() }
 }
 
 final class GPUIWindowMirror: GPUIWindowBackend {

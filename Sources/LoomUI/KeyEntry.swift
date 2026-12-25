@@ -34,12 +34,7 @@ extension LoomView {
     }
 
     func keyFieldSubmitted(_ e: Element, _ text: String) {
-        if !e.style.secretField.isEmpty {
-            performSecretSubmit(e, text)
-            return
-        }
-        guard let a = e.style.onTap else { return }
-        runtime.perform(action: a, on: e, arguments: [.string(text)])
+        LoomNativeControlChange.submit(text, of: e, in: runtime, field: secretFields[e.style.secretField])
     }
 
     func moveFocus(from entry: LoomLayer, forward: Bool) {

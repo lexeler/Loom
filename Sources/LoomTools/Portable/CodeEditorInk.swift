@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -99,4 +98,3 @@ struct CodeEditorInk: Equatable {
         return hex(byte(red) << 16 | byte(green) << 8 | byte(blue), alpha: alpha)
     }
 }
-#endif

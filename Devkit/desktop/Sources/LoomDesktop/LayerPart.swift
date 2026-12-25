@@ -12,6 +12,7 @@ struct LayerPart {
     var radii = Radii()
     var opacity = 1.0
     var turn = 0.0
+    var blend: Blend?
 
     func draw(on canvas: Canvas, at origin: CGPoint, time: Double) {
         var c = canvas
@@ -21,6 +22,12 @@ struct LayerPart {
             let x = Double(shape.midX), y = Double(shape.midY)
             c.t = Affine.translation(-x, -y).then(.rotation(turn * .pi / 180)).then(.translation(x, y)).then(c.t)
         }
+        if let blend, c.mixed(nil, blend, { paint(on: $0, time: time); return true }) { return }
+        paint(on: c, time: time)
+    }
+
+    private func paint(on canvas: Canvas, time: Double) {
+        var c = canvas
         c.fill(shape, radii, fill)
         if let leaving { _ = c.image(leaving, shape, picture: pictureFrame, radii, time: time, tint: nil) }
         guard let picture else { return }

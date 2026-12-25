@@ -7,6 +7,8 @@ enum RunLoopAlarm {
 import CLoomHost
 #if os(Linux)
 import CoreFoundation
+#elseif os(Windows)
+import WinSDK
 #endif
 import Foundation
 
@@ -24,8 +26,26 @@ enum RunLoopAlarm {
         #endif
     }
 
+    #if os(Windows)
+    private static func takeQuit() -> Int32? {
+        var message = MSG()
+        return PeekMessageW(&message, nil, UINT(WM_QUIT), UINT(WM_QUIT), UINT(PM_REMOVE)) ? Int32(truncatingIfNeeded: message.wParam) : nil
+    }
+    #endif
+
     static func attend(_ work: () -> Void) {
+        #if os(Windows)
+        loom_host_hold_main_queue(true)
+        var quit = takeQuit()
+        defer {
+            if let quit { PostQuitMessage(quit) }
+            loom_host_hold_main_queue(false)
+        }
         work()
+        quit = takeQuit() ?? quit
+        #else
+        work()
+        #endif
         source?.cancel()
         (source, due) = (nil, nil)
         schedule(next)

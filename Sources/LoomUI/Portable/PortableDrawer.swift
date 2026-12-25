@@ -33,11 +33,6 @@ extension LoomDrawer {
     func play(_ transition: LoomDrawerTransition, completion: (() -> Void)?) {
         guard let panel = content.layer, let scrim = view.layer else { return }
         let curves = motion.plan.curves(entering: transition.entering)
-        func moved(_ x: CGFloat) -> LoomRunValue {
-            var transform = LoomTransform3D()
-            transform.m41 = x
-            return .transform(transform)
-        }
         func dim(_ alpha: CGFloat) -> LoomColor { .loomSRGB(red: 0, green: 0, blue: 0, alpha: alpha) }
         let shift = transition.entering ? transition.slide.start : panel.placedTransform.tx
         let shade = transition.entering ? dim(transition.scrim.start) : scrim.shownBackground ?? dim(transition.scrim.start)
@@ -47,14 +42,9 @@ extension LoomDrawer {
             completion?()
             return
         }
-        func run(_ layer: SimpleLayer, _ key: String, _ target: LoomRunTarget, _ values: [LoomRunValue], _ curve: LoomDrawerCurvePlan, completion: (() -> Void)? = nil) {
-            var run = LoomLayerRun(key: key, target: target, values: values, begin: LoomHostMotion.now(), duration: transition.duration)
-            run.sample = LoomRunCurves.progress(.timed(curve.timing, duration: transition.duration, delay: 0))
-            run.completion = completion
-            LoomLayerRuns.of(layer).add(run)
-        }
-        run(scrim, LoomDrawer.scrimKey, .background, [.color(shade), .color(dim(transition.scrim.target))], curves.scrim)
-        run(panel, LoomDrawer.slideKey, .transform, [moved(shift), moved(transition.slide.target)], curves.slide, completion: completion)
+        func timed(_ curve: LoomDrawerCurvePlan) -> LoomCurve { .timed(curve.timing, duration: transition.duration, delay: 0) }
+        scrim.apply(timed(curves.scrim), keyPath: "backgroundColor", from: shade, to: dim(transition.scrim.target), key: LoomDrawer.scrimKey)
+        panel.apply(timed(curves.slide), keyPath: "transform.translation.x", from: shift, to: transition.slide.target, key: LoomDrawer.slideKey) { _ in completion?() }
     }
 }
 #endif

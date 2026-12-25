@@ -9,6 +9,7 @@ final class PostponedImagesTests: XCTestCase {
         let distance: CGFloat
         let showsPicture: Bool
         let shrinks: Bool
+        var isReady = false
         var postponed: (key: Int, resized: Bool)?
 
         init(_ name: String, away distance: CGFloat, shown: Bool = true, shrinks: Bool = false) {
@@ -259,5 +260,124 @@ final class PostponedImagesTests: XCTestCase {
         XCTAssertFalse(isVisible(20, 290), "the scroll views do not meet")
         clips[1] = nil
         XCTAssertTrue(isVisible(20, 290), "a scroll view that is not drawn hides nothing")
+    }
+
+    func testPicturesThatOnlyPassByWaitUntilTheyStayOrTheListStops() {
+        var stays: Set = ["stays"]
+        func load(moves: Bool = true) -> Double? {
+            images.load(margin: 200, clock: { now }, passes: moves ? { !stays.contains($0.name) } : nil, isNear: { $0.distance <= $1 }, load: { loaded.append($0.name) })
+        }
+        for name in ["first", "second", "third", "stays"] { postpone(Picture(name, away: 0, shown: false), resized: false) }
+        postpone(Picture("resizes", away: 0), resized: false)
+        XCTAssertEqual(load(), 0.1)
+        XCTAssertEqual(loaded, ["stays", "resizes"])
+        stays.insert("second")
+        XCTAssertNil(load())
+        XCTAssertEqual(loaded, ["stays", "resizes"], "the timer looks again")
+        XCTAssertNil(wake())
+        XCTAssertEqual(load(), 0.1)
+        XCTAssertEqual(loaded, ["stays", "resizes", "second"])
+        XCTAssertFalse(images.isEmpty)
+        XCTAssertNil(load(moves: false))
+        XCTAssertEqual(loaded, ["stays", "resizes", "second", "first", "third"])
+        XCTAssertTrue(images.isEmpty)
+    }
+
+    func testAMovingListAsksForSixteenPicturesAtATime() {
+        var stay = false
+        func load(moves: Bool = true) -> Double? {
+            images.load(margin: 200, clock: { now }, passes: moves ? { _ in !stay } : nil, isNear: { $0.distance <= $1 }, load: { loaded.append($0.name) })
+        }
+        for i in 0..<60 { postpone(Picture("\(i)", away: i % 2 == 0 ? 0 : 500, shown: false), resized: false) }
+        XCTAssertEqual(load(), 0.1)
+        XCTAssertEqual(loaded, [])
+        stay = true
+        XCTAssertNil(wake())
+        XCTAssertEqual(load(), 0.01)
+        XCTAssertEqual(Set(loaded), Set((0..<16).map(String.init)))
+        XCTAssertNil(load())
+        XCTAssertEqual(Set(loaded), Set((0..<32).map(String.init)))
+        XCTAssertNil(load(moves: false))
+        XCTAssertEqual(Set(loaded), Set((0..<60).map(String.init)))
+        XCTAssertEqual(loaded.count, 60)
+        XCTAssertTrue(images.isEmpty)
+    }
+
+    func testAReadyPictureNeitherWaitsNorTakesAPlaceOfTheSixteen() {
+        var passes = true
+        func load() -> Double? {
+            images.load(margin: 200, clock: { now }, passes: { _ in passes }, isNear: { $0.distance <= $1 }, load: { loaded.append($0.name) })
+        }
+        let pictures = (0..<60).map { Picture("\($0)", away: $0 % 4 == 1 ? 500 : 0, shown: false) }
+        for picture in pictures.suffix(30) { picture.isReady = true }
+        for picture in pictures { postpone(picture, resized: false) }
+        XCTAssertEqual(load(), 0.1)
+        XCTAssertEqual(Set(loaded), Set((30..<60).map(String.init)))
+        loaded = []
+        passes = false
+        for picture in pictures.suffix(30) { postpone(picture, resized: false) }
+        XCTAssertNil(wake())
+        XCTAssertEqual(load(), 0.01)
+        XCTAssertEqual(Set(loaded), Set(((0..<16).map { $0 } + (30..<60)).map(String.init)))
+        for picture in pictures.prefix(30) { picture.isReady = true }
+        XCTAssertNil(load())
+        XCTAssertEqual(Set(loaded), Set((0..<60).map(String.init)))
+        XCTAssertEqual(loaded.count, 60)
+        XCTAssertTrue(images.isEmpty)
+    }
+
+    func testATouchAsksForSixteenPicturesAndTheNextLookForTheRest() {
+        func load(moves: Bool = false) -> Double? {
+            images.load(margin: 200, clock: { now }, passes: moves ? { _ in true } : nil, touched: true, isNear: { _, _ in true }, load: { loaded.append($0.name) })
+        }
+        for i in 0..<60 { postpone(Picture("\(i)", away: 0, shown: false), resized: false) }
+        XCTAssertEqual(load(moves: true), 0.1)
+        XCTAssertNil(load())
+        XCTAssertEqual(loaded, (0..<16).map(String.init))
+        XCTAssertNil(load(moves: true))
+        XCTAssertEqual(loaded.count, 16, "the list moves on before the next look")
+        XCTAssertNil(wake())
+        XCTAssertNil(load())
+        XCTAssertEqual(loaded, (0..<60).map(String.init))
+        XCTAssertTrue(images.isEmpty)
+    }
+
+    func testAPictureThatLeftWhileItPassedIsForgotten() {
+        let picture = Picture("tile", away: 0, shown: false)
+        postpone(picture, resized: false)
+        XCTAssertEqual(images.load(margin: 200, clock: { now }, passes: { _ in true }, isNear: { _, _ in true }, load: { loaded.append($0.name) }), 0.1)
+        picture.postponed = nil
+        XCTAssertNil(wake())
+        XCTAssertNil(images.load(margin: 200, clock: { now }, passes: { _ in true }, isNear: { _, _ in true }, load: { loaded.append($0.name) }))
+        XCTAssertTrue(images.isEmpty)
+        XCTAssertEqual(loaded, [])
+    }
+
+    func testTheTimeInTheWindowFollowsTheGlide() {
+        for velocity in [12_000.0, -12_000] {
+            let plan = LoomGlidePlan(at: 50, from: 10_000, velocity: velocity, maxY: 20_000, clipHeight: 400, bounceTop: false, bounceBottom: false, scale: 2)
+            let course = LoomScrollCourse.glide(plan)
+            let sign: CGFloat = velocity > 0 ? 1 : -1
+            for travel in stride(from: CGFloat(500), to: abs(plan.rest - 10_000) - 500, by: 700) {
+                let top = 10_000 + sign * travel, bottom = top + 100
+                let enters = plan.time(reaching: sign > 0 ? top - 400 : top + 100), leaves = plan.time(reaching: sign > 0 ? top + 100 : top - 400)
+                XCTAssertEqual(plan.offset(at: enters), sign > 0 ? top - 400 : top + 100, accuracy: 2)
+                XCTAssertEqual(plan.offset(at: leaves), sign > 0 ? top + 100 : top - 400, accuracy: 2)
+                XCTAssertEqual(course.stay(from: top, to: bottom, in: 400, at: 50), leaves - enters, accuracy: 1e-9)
+                XCTAssertEqual(course.stay(from: top, to: bottom, in: 400, at: leaves + 0.01), 0)
+            }
+            XCTAssertEqual(course.stay(from: plan.rest, to: plan.rest + 100, in: 400, at: 50), .infinity)
+            XCTAssertEqual(course.stay(from: plan.rest + sign * 2000, to: plan.rest + sign * 2000 + 100, in: 400, at: 50), .infinity)
+        }
+    }
+
+    func testTheTimeInTheWindowFollowsTheFingers() {
+        let down = LoomScrollCourse.drag(from: 1000, velocity: 5000), up = LoomScrollCourse.drag(from: 1000, velocity: -5000)
+        XCTAssertEqual(down.stay(from: 1200, to: 1300, in: 400, at: 7), 0.06, accuracy: 1e-9)
+        XCTAssertEqual(down.stay(from: 2000, to: 2100, in: 400, at: 7), 0.1, accuracy: 1e-9)
+        XCTAssertEqual(down.stay(from: 100, to: 200, in: 400, at: 7), 0)
+        XCTAssertEqual(up.stay(from: 1200, to: 1300, in: 400, at: 7), 0.04, accuracy: 1e-9)
+        XCTAssertEqual(up.stay(from: 100, to: 200, in: 400, at: 7), 0.1, accuracy: 1e-9)
+        XCTAssertEqual(LoomScrollCourse.drag(from: 1000, velocity: 0).stay(from: 1200, to: 1300, in: 400, at: 7), .infinity)
     }
 }

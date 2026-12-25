@@ -52,6 +52,17 @@ final class GLTFDDSTests: XCTestCase {
         XCTAssertEqual(Array(decoded.pixels.prefix(16)), [255, 0, 0, 255, 0, 0, 255, 255, 170, 0, 85, 255, 85, 0, 170, 255])
     }
 
+    func testTwoChannelNormalMapsGetTheirHeight() throws {
+        func half(_ value: UInt8) -> [UInt8] { [value, value, 0, 0, 0, 0, 0, 0] }
+        var writer = model(file(half(204) + half(128), code: "ATI2"))
+        writer.materials = [["normalTexture": ["index": 0]]]
+        let payload = try GLTFImporter.payload(from: writer.glb())
+        XCTAssertEqual(payload.materials[0].normalTexture, 0)
+        XCTAssertEqual(Array(payload.textures[0].pixels.prefix(4)), [204, 128, 229, 255])
+        writer.materials = [["pbrMetallicRoughness": ["baseColorTexture": ["index": 0]]]]
+        XCTAssertEqual(Array(try GLTFImporter.payload(from: writer.glb()).textures[0].pixels.prefix(4)), [204, 128, 0, 255])
+    }
+
     private let red: [UInt8] = [0, 248, 0, 0, 0, 0, 0, 0]
     private let blue: [UInt8] = [31, 0, 0, 0, 0, 0, 0, 0]
     private let green: [UInt8] = [224, 7, 0, 0, 0, 0, 0, 0]
@@ -72,8 +83,9 @@ final class GLTFDDSTests: XCTestCase {
         let payload = try GLTFImporter.payload(from: writer.gltf())
         XCTAssertEqual(payload.textures.first?.pixels, Data([0, 255, 0, 255]))
         let material = try XCTUnwrap(payload.materials.first)
-        XCTAssertEqual(material.metalness, 1, accuracy: 0.0001)
-        XCTAssertEqual(material.roughness, 0, accuracy: 0.0001)
+        XCTAssertEqual([material.metalness, material.roughness], [1, 1])
+        XCTAssertEqual(material.finishTexture, 1)
+        XCTAssertEqual(payload.textures.last?.pixels.prefix(4), Data([255, 0, 255, 255]))
     }
 
     func testBC1PunchThroughAndFourColorBC2() throws {

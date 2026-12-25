@@ -242,6 +242,7 @@ dependencies = [
  "flate2",
  "gif",
  "image",
+ "image-webp",
  "moxcms",
  "png",
  "safer-ffi",

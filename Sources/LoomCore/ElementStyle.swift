@@ -65,6 +65,7 @@ public struct ElementStyle {
     public var matchedGeometry: String { element.storedStyle.matchedGeometry }
     public var onDrag: Int32? { element.storedStyle.onDrag }
     public var firstLineIndent: CGFloat { element.storedStyle.firstLineIndent }
+    public var indentsFromRight: Bool { firstLineIndent > 0 && element.rightToLeft && !naturalTextAlignment }
     public var kerning: CGFloat { element.storedStyle.kerning }
     public var glyphRange: Value { element.storedStyle.glyphRange }
     public var truncation: UInt8 { element.storedStyle.truncation }
@@ -186,6 +187,10 @@ public struct ElementStyle {
     public var blend: String { element.storedStyle.blend }
     public var sampling: String { element.storedStyle.sampling }
     public var backdrop: Value { element.storedStyle.backdrop }
+    public var displacesBackdrop: Bool {
+        guard case let .record(fields) = backdrop else { return false }
+        return fields["material"]?.text == "displacement"
+    }
     public var stroke: Value { element.storedStyle.stroke }
     public var dash: Value { element.storedStyle.dash }
     public var lineCap: String { element.storedStyle.lineCap }

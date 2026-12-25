@@ -1,0 +1,14 @@
+state rows = [["id": 1, "name": "A message in the first row"], ["id": 2, "name": "A message in the second row"]]
+state loading = false
+ScrollView {
+    List {
+        for r in rows key r.id {
+            VStack {
+                Text(r.name)
+            }.frame(width: 260, height: 48)
+        }
+    }
+}.onAppear {
+    after(0.205) { loading = true }
+    after(0.222) { loading = false }
+}

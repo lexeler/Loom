@@ -47,7 +47,7 @@ final class Scenes {
             let changed = driver.draw(width: width, height: height, sprite: { [self] name in
                 let host = images.host?(name, size)
                 if let next = host?.next { screen.painter.pace(next) }
-                guard let id = host?.id ?? images.picture(name) else { return nil }
+                guard let id = host?.id ?? images.bitmap(name) else { return nil }
                 let w = Int(loom_image_width(id)), h = Int(loom_image_height(id))
                 guard SceneSprite3D.accepts(width: w, height: h), w * h <= remaining else { return nil }
                 let count = w * h * 4
@@ -137,17 +137,19 @@ final class Scenes {
 
     private var models: LoomModelAssetSource? {
         #if os(macOS)
-        screen.options?.models
+        screen.models
         #else
-        screen.hostingView?.models ?? screen.options?.models
+        screen.hostingView?.models ?? screen.models
         #endif
     }
 
     private func driver() -> SceneDriver3D {
-        SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: models, handlers: handlers,
-                      animationEventParameters: animationEventParameters) { [weak screen] name, args in
+        let driver = SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: models, handlers: handlers,
+                                   animationEventParameters: animationEventParameters) { [weak screen] name, args in
             _ = screen?.runtime.handle(name, args)
         }
+        driver.modelsArrived = { loom_host_redraw() }
+        return driver
     }
 
     func sync() {

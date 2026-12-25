@@ -135,6 +135,14 @@ final class PressFeedbackTests: XCTestCase {
         }
     }
 
+    func testOnlyAPressThatScalesTheHostLastsUntilTheActionRan() throws {
+        let scaled = try view(".pressScale(0.9)")
+        XCTAssertTrue(LoomPressFeedback.releasesAfterActivation(scaled, allowed: true, scalesHost: true))
+        XCTAssertFalse(LoomPressFeedback.releasesAfterActivation(scaled, allowed: true, scalesHost: false))
+        XCTAssertFalse(LoomPressFeedback.releasesAfterActivation(scaled, allowed: false, scalesHost: true))
+        XCTAssertFalse(LoomPressFeedback.releasesAfterActivation(try view(), allowed: true, scalesHost: true))
+    }
+
     func testAViewDimsOnlyWithoutOtherFeedback() throws {
         let plain = try view()
         XCTAssertEqual(answer(to: plain), "dim")

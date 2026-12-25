@@ -143,6 +143,11 @@ final class TurnedTests: XCTestCase {
         XCTAssertNotEqual(try shot(bare.replacingOccurrences(of: "BLUR", with: blur + ".rotation3D(30, axis: \"y\")")), try shot(bare.replacingOccurrences(of: "BLUR", with: "")))
     }
 
+    func testTheMapOfADisplacedBackdropIsNeverSeen() throws {
+        let views = "ZStack { Rect().fill(\"#ff0000\").frame(width: 160, height: 120) ZStack { Rect().fill(\"#00ff00\").frame(width: 80, height: 60) }.backdrop(material: \"displacement\", displacement: 20) }"
+        XCTAssertEqual(try color(views, 80, 60), [255, 0, 0])
+    }
+
     func testAGlassPanelInAViewWithDepthShowsTheWindow() throws {
         func panel(_ window: String) throws -> [Int] {
             try color("ZStack { Rect().fill(\"\(window)\").frame(width: 160, height: 120) ZStack { ZStack { }.frame(width: 80, height: 60).glass() }.transform(matrix: [1, 0, 0, 0.004, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }", 80, 60)

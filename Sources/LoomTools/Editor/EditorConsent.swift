@@ -1,25 +1,17 @@
 import Foundation
 import LoomCore
 
-public struct LoomEditorConsent {
-    public var check: (LoomConsentSubject, Document, String) -> LoomEditorConsentState
-    public var review: (LoomConsentSubject, Document, String, @escaping () -> Void) -> Void
-
-    public init(check: @escaping (LoomConsentSubject, Document, String) -> LoomEditorConsentState,
-                review: @escaping (LoomConsentSubject, Document, String, @escaping () -> Void) -> Void) {
-        self.check = check
-        self.review = review
-    }
-}
-
 extension LoomEditorView {
-    public static var consent: LoomEditorConsent?
+    public static var consent: LoomEditorConsent? {
+        get { LoomEditorConsent.installed }
+        set { LoomEditorConsent.installed = newValue }
+    }
 
     public static func recheckConsent() {
         for editor in liveEditors.allObjects {
             editor.recheckConsent()
         }
-        recheckPreviewPanes()
+        LoomPreviewPane.recheckConsent()
     }
 
     public var configuration: LoomEditorConfiguration { config }

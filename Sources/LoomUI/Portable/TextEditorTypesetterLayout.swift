@@ -329,7 +329,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     func word(at index: Int) -> NSRange {
         guard !entries.isEmpty else { return NSRange(location: 0, length: 0) }
         let paragraph = self.paragraph(at: index), start = starts[paragraph]
-        let word = edit(start, entries[paragraph].length).word(at: index - start)
+        let word = edit(start, entries[paragraph].length).dictionaryWord(at: index - start)
         return NSRange(location: start + word.lowerBound, length: word.count)
     }
 
@@ -339,7 +339,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         while entries.indices.contains(paragraph) {
             let before = forward || paragraph == 0 ? 0 : 1
             let start = starts[paragraph] - before, end = starts[paragraph + 1]
-            let found = start + edit(start, end - start).word(from: index - start, forward: forward)
+            let found = start + edit(start, end - start).dictionaryWord(from: index - start, forward: forward)
             if forward ? found < end : found > start { return found }
             index = forward ? end : starts[paragraph]
             paragraph += forward ? 1 : -1

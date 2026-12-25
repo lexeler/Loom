@@ -2,39 +2,31 @@ import Foundation
 import LoomCore
 
 final class ScrollBar {
-    static let reach: CGFloat = 12
-
     struct Track {
-        private static let margin: CGFloat = 2
-        private static let shortest: CGFloat = 24
-
         let element: Element
         let top: CGFloat
         let length: CGFloat
-        let knobHeight: CGFloat
+        private let scroller: LoomScroller
 
         init?(_ e: Element) {
-            guard ScrollBar.scrolls(e), e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
-            let insets = e.shownScrollerInsets
+            guard ScrollBar.scrolls(e), e.style.scrollIndicators else { return nil }
+            let insets = e.shownScrollerInsets, margin: CGFloat = e.kind == .tokenField ? 2 : 0
             element = e
             top = max(0, insets.top)
             length = e.frame.height - top - max(0, insets.bottom)
-            guard length > Self.margin * 2 else { return nil }
-            knobHeight = min(length - Self.margin * 2, max(Self.shortest, length * e.frame.height / e.contentSize.height))
+            scroller = LoomScroller(start: top + margin, track: length - margin * 2, visible: e.frame.height, content: e.contentSize.height)
+            guard length > margin * 2, scroller.isNeeded else { return nil }
         }
-
-        private var travel: CGFloat { length - Self.margin * 2 - knobHeight }
 
         var knob: CGRect {
-            let progress = min(1, max(0, element.scrollOffset.y / element.maxScrollOffset))
-            return CGRect(x: element.frame.width - 8, y: top + Self.margin + travel * progress, width: 6, height: knobHeight)
+            let height = scroller.length(at: element.scrollOffset.y), width = element.kind == .tokenField ? 6 : LoomScroller.width
+            return CGRect(x: element.frame.width - LoomScroller.inset - width, y: scroller.position(at: element.scrollOffset.y, length: height), width: width, height: height)
         }
 
-        func contains(_ p: CGPoint) -> Bool { p.x >= element.frame.width - ScrollBar.reach && p.y >= top && p.y < top + length }
+        func contains(_ p: CGPoint) -> Bool { p.x >= element.frame.width - LoomScroller.reach && p.y >= top && p.y < top + length }
 
         func offset(at y: CGFloat, grab: CGFloat) -> CGFloat {
-            guard travel > 0 else { return element.scrollOffset.y }
-            return min(1, max(0, (y - top - Self.margin - knobHeight * grab) / travel)) * element.maxScrollOffset
+            scroller.offset(dragging: y, grab: grab, length: scroller.length(at: element.scrollOffset.y))
         }
     }
 
@@ -92,16 +84,13 @@ final class ScrollBar {
         let e = track.element, knob = track.knob
         isPressed = true
         pointer = p
-        if at.y >= knob.minY, at.y <= knob.maxY {
-            (held, grab) = (e, (at.y - knob.minY) / knob.height)
-            return (e, e.scrollOffset.y)
+        switch LoomScrollerPress(at: at.y, knob: knob.minY, length: knob.height, jumps: jumps, page: e.pageDistance) {
+        case let .holds(fraction, moves):
+            (held, grab) = (e, fraction)
+            return (e, moves ? track.offset(at: at.y, grab: fraction) : e.scrollOffset.y)
+        case let .pages(distance):
+            return (e, min(e.maxScrollOffset, max(0, e.scrollOffset.y + distance)))
         }
-        if jumps {
-            (held, grab) = (e, 0.5)
-            return (e, track.offset(at: at.y, grab: grab))
-        }
-        let page = max(1, e.frame.height - e.contentInsetTop - e.contentInsetBottom - 24)
-        return (e, min(e.maxScrollOffset, max(0, e.scrollOffset.y + (at.y < knob.minY ? -page : page))))
     }
 
     func offset(at y: CGFloat) -> CGFloat? {

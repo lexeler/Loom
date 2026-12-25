@@ -64,13 +64,11 @@ extension LoomView {
     }
 
     func performSecretEdit(_ e: Element, _ value: Value) {
-        guard let action = e.style.onChange else { return }
-        runtime.perform(action: action, on: e, arguments: [LoomSecretEdit.report(value)])
+        LoomNativeControlChange.editSecret(value, of: e, in: runtime)
     }
 
     func performSecretSubmit(_ e: Element, _ text: String) {
-        secretFields[e.style.secretField]?.onSubmit?(text)
-        if let action = e.style.onTap { runtime.perform(action: action, on: e) }
+        LoomNativeControlChange.submitSecret(text, of: e, in: runtime, field: secretFields[e.style.secretField])
     }
 
     fileprivate func focusSecret(_ target: LoomFocusTarget?, in host: LoomHost?) -> Bool {

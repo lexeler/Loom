@@ -2,11 +2,6 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-struct ToggleDrag {
-    let element: Element
-    var motion: LoomToggleDrag
-}
-
 extension Screen {
     private static func unit(_ e: Element) -> CGFloat { LoomToggleDrag.unit(e.layerFrame.size) }
 
@@ -17,14 +12,14 @@ extension Screen {
     func liftToggle(_ e: Element, _ p: CGPoint) -> Bool {
         let found = e.kind == .toggle ? e : hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element
         guard let toggle = found, !toggle.style.disabled, painter.below(e, toggle), let local = window(toggle).inverse?.apply(p) else { return false }
-        painter.toggleDrag = ToggleDrag(element: toggle, motion: LoomToggleDrag(at: local, shown: isOn(toggle), value: currentValue(toggle.style) != 0))
+        painter.toggleDrag = LoomToggleDrag.Session(element: toggle, at: local, shown: isOn(toggle), value: currentValue(toggle.style) != 0)
         if painter.glass.enabled, !reducesMotion { Self.lift(lens(toggle), true, Self.unit(toggle)) }
         return true
     }
 
     func dragToggle(_ p: CGPoint) {
         guard let e = painter.toggleDrag?.element, let local = window(e).inverse?.apply(p) else { return }
-        if painter.toggleDrag?.motion.move(to: local, unit: Self.unit(e)) == true { loom_host_redraw() }
+        if painter.toggleDrag?.move(to: local, unit: Self.unit(e)) == true { loom_host_redraw() }
     }
 
     @discardableResult
@@ -38,7 +33,10 @@ extension Screen {
     func cancelToggle() -> Bool {
         var cancelled = false
         for child in nested.values where child.cancelToggle() { cancelled = true }
-        guard let held = painter.toggleDrag?.element else { return cancelled }
+        guard let held = painter.toggleDrag?.element else {
+            painter.toggleDrag = nil
+            return cancelled
+        }
         painter.toggleDrag = nil
         painter.lenses[ObjectIdentifier(held)] = nil
         painter.look(held).slide = nil
@@ -54,10 +52,14 @@ extension Screen {
         guard let drag, drag.motion.isDragged else { return false }
         let pressed = painter.pressed
         painter.pressed = nil
-        guard let e = pressed, !e.style.tapOnPress, !isBusy(e), !drag.element.style.disabled, LoomLazyAnchor.isAttached(e, in: runtime), painter.below(e, drag.element),
-              drag.motion.turns(to: drag.motion.side, from: currentValue(drag.element.style) != 0),
+        guard let e = pressed,
+              let toggle = drag.element,
+              case let .turn(side) = drag.release(in: e, value: currentValue(toggle.style) != 0,
+                                                  isBusy: isBusy(e) || isBusy(toggle),
+                                                  isAttached: { LoomLazyAnchor.isAttached($0, in: runtime) },
+                                                  isBelow: painter.below(e, toggle)),
               let local = window(e).inverse?.apply(p) else { return true }
-        activate(e, local, p, modifiers, flipping: drag.element, to: drag.motion.side)
+        activate(e, local, p, modifiers, flipping: toggle.style.disabled ? nil : toggle, to: side)
         return true
     }
 

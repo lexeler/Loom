@@ -66,6 +66,7 @@ public final class SceneDriver3D {
     private var needsUpdate = true
     private var commandsPending = false
     public internal(set) var needsDraw = true
+    public var modelsArrived: (() -> Void)?
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
@@ -78,6 +79,13 @@ public final class SceneDriver3D {
         if let models {
             scene.allowsPhysics = trust == .app
             scene.modelResolver = { ModelLibrary.asset(named: $0, from: models, trust: $1) }
+        } else {
+            let requests = ModelRequests3D { [weak self] in
+                guard let self, let container, scene.refreshPendingModels() else { return }
+                sync(container, primary: primary)
+                modelsArrived?()
+            }
+            scene.modelResolver = { requests.asset(named: $0, trust: $1) }
         }
     }
 

@@ -43,7 +43,7 @@ private extension LoomSegmentsTransition {
 }
 
 final class TabGroup {
-    static var holdHand: (Bool) -> Void = { $0 ? loom_cursor_hold(UInt32(LOOM_CURSOR_CLOSED_HAND)) : loom_cursor_release() }
+    static var holdHand: (Bool) -> Void = { RenderWindows.current.hold(cursor: $0 ? UInt32(LOOM_CURSOR_CLOSED_HAND) : nil) }
 
     #if os(Linux) || os(Windows)
     static var lensEnabled: () -> Bool = { LoomTabGroup.lensEnabled() }

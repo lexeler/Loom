@@ -167,7 +167,7 @@ extension Screen {
             made = menu
             guard let panel, self.openMenu?.panel === panel else { return }
             self.openMenu = menu
-            Desktop.window(of: self.top).perform { loom_host_redraw() }
+            RenderWindows.holding(self.top).perform { loom_host_redraw() }
         }
         return made ?? waiting
     }

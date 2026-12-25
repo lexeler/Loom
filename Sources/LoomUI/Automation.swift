@@ -92,7 +92,8 @@ extension LoomView {
 extension LoomView {
     @_spi(LoomTools) public func automationSelect(_ element: Element, index: Int) -> Bool {
         guard AutomationActionPolicy.canSelect(isSegments: element.kind == .segments, disabled: element.style.disabled, busy: isBusy(element)) else { return false }
-        pickSegment(element, index, changed: Double(index) != element.style.value.rounded(.towardZero))
+        let count = LoomSegmentOption.read(element.style.steps).count
+        pickSegment(element, index, changed: index != LoomSegmentSelection.index(of: element.style.value, count: count, overlapping: element.style.overlapping))
         return true
     }
 
@@ -118,7 +119,7 @@ extension LoomView {
         var child = element
         var parent = element.parent
         while let x = parent {
-            if let pin = x.pinnedRow, pin.row === child { shifts.append(pin.dy) }
+            if let shift = x.pinnedShift(of: child) { shifts.append(shift) }
             child = x
             parent = x.parent
         }

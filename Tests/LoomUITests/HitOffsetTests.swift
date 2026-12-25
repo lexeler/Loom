@@ -31,6 +31,7 @@ final class HitOffsetTests: XCTestCase {
         "9. Scale and rotation map hits like they draw; a view scaled to zero takes no hits",
         "10. Layout is unaffected: an offset view keeps its layout frame and its siblings do not move",
         "11. A drag's grab point is in the drawn view's own coordinates",
+        "12. A Spacer has no layer of its own and follows the same rules: taps, hover, drags and frames are where its offset and scale put it",
     ]
 
     private var windows: [NSWindow] = []
@@ -439,6 +440,150 @@ final class HitOffsetTests: XCTestCase {
         view.mouseUp(with: try event(.leftMouseUp, view, CGPoint(x: 130, y: 90)))
         XCTAssertEqual(int(view, "gx"), 10, Self.behaviors[10])
         XCTAssertEqual(int(view, "gy"), 20, Self.behaviors[10])
+    }
+
+    func testASpacerTakesThePointerWhereItsOffsetPutsIt() throws {
+        let view = try makeView("""
+        state taps = 0
+        state menus = 0
+        state over = 0
+        state gx = -1
+        state gy = -1
+        ZStack(alignment: .topLeading) {
+            Spacer().frame(width: 60, height: 30).offset(x: 150, y: 200).onTap { taps += 1 }.onMenu { menus += 1 }.onHover { over = hovering ? 1 : 0 }.id("moved")
+            Spacer().frame(width: 40, height: 40).offset(x: 20, y: 300).onDrag { gx = x; gy = y }.id("dragged")
+            Spacer().frame(width: 40, height: 40).margin(leading: 220, top: 100).scale(2).onTap {}.id("scaled")
+        }.fillWidth().fillHeight()
+        """)
+        let moved = try XCTUnwrap(view.element(id: "moved")), scaled = try XCTUnwrap(view.element(id: "scaled"))
+        XCTAssertTrue(tapped(view, at: CGPoint(x: 160, y: 210)) === moved, Self.behaviors[11])
+        XCTAssertNil(tapped(view, at: CGPoint(x: 10, y: 10)), Self.behaviors[11])
+        XCTAssertTrue(tapped(view, at: CGPoint(x: 205, y: 85)) === scaled, Self.behaviors[11])
+        XCTAssertEqual(view.drawnFrameInRoot(moved), CGRect(x: 150, y: 200, width: 60, height: 30), Self.behaviors[11])
+        XCTAssertEqual(view.rect(of: moved), CGRect(x: 150, y: 200, width: 60, height: 30), Self.behaviors[11])
+        XCTAssertEqual(view.drawnFrameInRoot(scaled), CGRect(x: 200, y: 80, width: 80, height: 80), Self.behaviors[11])
+        try click(view, CGPoint(x: 10, y: 10))
+        XCTAssertEqual(int(view, "taps"), 0, Self.behaviors[11])
+        try click(view, CGPoint(x: 205, y: 225))
+        XCTAssertEqual(int(view, "taps"), 1, Self.behaviors[11])
+        view.mouseMoved(with: try event(.mouseMoved, view, CGPoint(x: 170, y: 215)))
+        XCTAssertEqual(int(view, "over"), 1, Self.behaviors[11])
+        view.mouseMoved(with: try event(.mouseMoved, view, CGPoint(x: 10, y: 10)))
+        XCTAssertEqual(int(view, "over"), 0, Self.behaviors[11])
+        view.rightMouseDown(with: try event(.rightMouseDown, view, CGPoint(x: 10, y: 10)))
+        XCTAssertEqual(int(view, "menus"), 0, Self.behaviors[11])
+        view.rightMouseDown(with: try event(.rightMouseDown, view, CGPoint(x: 180, y: 215)))
+        XCTAssertEqual(int(view, "menus"), 1, Self.behaviors[11])
+        view.mouseDown(with: try event(.leftMouseDown, view, CGPoint(x: 30, y: 320)))
+        view.mouseDragged(with: try event(.leftMouseDragged, view, CGPoint(x: 50, y: 340)))
+        view.mouseUp(with: try event(.leftMouseUp, view, CGPoint(x: 50, y: 340)))
+        XCTAssertEqual([int(view, "gx"), int(view, "gy")], [10, 20], Self.behaviors[11])
+    }
+
+    func testAMovedSpacerInsideMovedAndScaledParents() throws {
+        let view = try makeView("""
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Spacer().frame(width: 20, height: 20).onTap {}.id("still")
+                Spacer().frame(width: 20, height: 20).offset(x: 60, y: 10).onTap {}.id("moved")
+            }.frame(width: 50, height: 50).offset(x: 40, y: 100)
+            ZStack(alignment: .topLeading) {
+                Spacer().frame(width: 20, height: 20).offset(x: 10, y: 20).onTap {}.id("doubled")
+            }.frame(width: 50, height: 50).margin(leading: 100, top: 250).scale(2)
+        }.fillWidth().fillHeight()
+        """)
+        for (id, frame) in [("still", CGRect(x: 40, y: 100, width: 20, height: 20)), ("moved", CGRect(x: 100, y: 110, width: 20, height: 20)),
+                            ("doubled", CGRect(x: 95, y: 265, width: 40, height: 40))] {
+            let spacer = try XCTUnwrap(view.element(id: id))
+            XCTAssertEqual(view.drawnFrameInRoot(spacer), frame, id)
+            for p in [CGPoint(x: frame.minX + 1, y: frame.minY + 1), CGPoint(x: frame.maxX - 1, y: frame.maxY - 1)] {
+                XCTAssertTrue(tapped(view, at: p) === spacer, "\(id) at \(p)")
+            }
+        }
+        XCTAssertNil(tapped(view, at: CGPoint(x: 80, y: 230)), Self.behaviors[11])
+    }
+
+    func testASpacerFollowsAChangingOffsetAndAScroll() throws {
+        let view = try makeView("""
+        state shift = 100
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(100) {
+                    ZStack(alignment: .topLeading) {
+                        Spacer().frame(width: 30, height: 20).offset(x: shift, y: 10).onTap {}.id("spot\\(i)")
+                    }.frame(height: 40).fillWidth()
+                }
+            }
+        }.id("scroll")
+        """)
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        for (shift, scrolled) in [(100, 0), (200, 0), (200, 2000), (0, 2000), (150, 2000)] {
+            view.runtime.set("shift", .int(shift))
+            view.scroll(scroll, by: CGFloat(scrolled) - scroll.scrollOffset.y)
+            view.updateNow()
+            CATransaction.flush()
+            let row = scrolled / 40 + 2, spot = try XCTUnwrap(view.element(id: "spot\(row)"))
+            for x in [0, 100, 150, 200] {
+                XCTAssertEqual(tapped(view, at: CGPoint(x: x + 5, y: 95)) === spot, x == shift, "shift \(shift), scrolled \(scrolled), x \(x)")
+            }
+        }
+    }
+
+    func testADragOfASpacerGoesOnWhenItsOffsetChanges() throws {
+        for area in ["Rect()", "Spacer()"] {
+            let view = try makeView("""
+            state lift = 40
+            state starts = 0
+            state ends = 0
+            state mx = 0
+            state my = 0
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 200, height: 200).background("#eeeeee")
+                \(area).frame(width: 44, height: 44).offset(x: 78, y: 78 + lift).onDrag {
+                    if began { starts += 1; lift = 0 }
+                    mx = dx
+                    my = dy
+                    if ended { ends += 1 }
+                }
+            }.fillWidth().fillHeight()
+            """)
+            func drag(from p: CGPoint) throws {
+                view.mouseDown(with: try event(.leftMouseDown, view, p))
+                for step in [10, 20] as [CGFloat] {
+                    view.mouseDragged(with: try event(.leftMouseDragged, view, CGPoint(x: p.x + step, y: p.y + step / 2)))
+                    view.updateNow()
+                }
+                view.mouseUp(with: try event(.leftMouseUp, view, CGPoint(x: p.x + 20, y: p.y + 10)))
+            }
+            try drag(from: CGPoint(x: 10, y: 10))
+            XCTAssertEqual(["starts", "ends", "mx", "my"].map { int(view, $0) }, [0, 0, 0, 0], area)
+            try drag(from: CGPoint(x: 100, y: 140))
+            XCTAssertEqual(["starts", "ends", "mx", "my", "lift"].map { int(view, $0) }, [1, 1, 20, 10, 0], area)
+            try drag(from: CGPoint(x: 100, y: 100))
+            XCTAssertEqual(["starts", "ends"].map { int(view, $0) }, [2, 2], area)
+        }
+    }
+
+    func testASpacerPushedOutOfItsParentByATextTakesClicksThere() throws {
+        let view = try makeView("""
+        state label = "a"
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                Text(label).id("label")
+                Spacer().frame(width: 20, height: 20).offset(x: 60).onTap {}.id("spot")
+                Spacer()
+            }.frame(width: 100, height: 20)
+        }.fillWidth().fillHeight()
+        """)
+        let spot = try XCTUnwrap(view.element(id: "spot")), motions = view.renderer.motionRenders
+        XCTAssertLessThan(spot.frame.maxX + 60, 100)
+        view.runtime.set("label", .string("aaaaaa"))
+        view.updateNow()
+        CATransaction.flush()
+        XCTAssertEqual(view.renderer.motionRenders, motions + 1)
+        XCTAssertLessThan(spot.frame.maxX, 100)
+        XCTAssertGreaterThan(spot.frame.maxX + 60, 104)
+        XCTAssertTrue(tapped(view, at: CGPoint(x: spot.frame.maxX + 58, y: spot.frame.midY)) === spot, Self.behaviors[11])
     }
 
     func testHoverAndPressColoursFillABoxWithUnequalCorners() throws {

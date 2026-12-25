@@ -11,10 +11,18 @@ fn head(kind: u32, count: usize) -> Word {
     ((count as u32) << 2 | kind).to_le_bytes()
 }
 
-fn mark(left: &[Word], right: &[Word]) -> u64 {
+fn mark(left: &[Word; 16], right: &[Word; 16]) -> u64 {
     let mut marks = 0u32;
-    for (bit, (&left, &right)) in left.iter().zip(right).enumerate() {
-        marks |= u32::from(u32::from_ne_bytes(left) == u32::from_ne_bytes(right)) << bit;
+    for i in 0..16 {
+        marks |= u32::from(u32::from_ne_bytes(left[i]) == u32::from_ne_bytes(right[i])) << i;
+    }
+    marks.into()
+}
+
+fn mark_zero(left: &[Word; 16]) -> u64 {
+    let mut marks = 0u32;
+    for (i, &word) in left.iter().enumerate() {
+        marks |= u32::from(u32::from_ne_bytes(word) == 0) << i;
     }
     marks.into()
 }
@@ -23,23 +31,52 @@ fn block_marks(left: &[Word; 64], right: &[Word; 64]) -> u64 {
     if left == right {
         return u64::MAX;
     }
-    let parts = left.as_chunks::<16>().0.iter().zip(right.as_chunks::<16>().0);
-    parts.rev().fold(0, |marks, (left, right)| marks << 16 | mark(left, right))
+    let left = left.as_chunks::<16>().0;
+    let right = right.as_chunks::<16>().0;
+    (mark(&left[3], &right[3]) << 48)
+        | (mark(&left[2], &right[2]) << 32)
+        | (mark(&left[1], &right[1]) << 16)
+        | mark(&left[0], &right[0])
+}
+
+fn block_zero_marks(left: &[Word; 64]) -> u64 {
+    if left == &CLEAR {
+        return u64::MAX;
+    }
+    let left = left.as_chunks::<16>().0;
+    (mark_zero(&left[3]) << 48)
+        | (mark_zero(&left[2]) << 32)
+        | (mark_zero(&left[1]) << 16)
+        | mark_zero(&left[0])
 }
 
 fn equal_into(left: &[Word], right: Option<&[Word]>, marks: &mut Vec<u64>) {
     marks.clear();
     let len = left.len() / 64 + 2;
     marks.resize(len, 0);
-    let ends = right.map_or(left.len(), |right| right.len().min(left.len()));
-    let (blocks, rest) = left[..ends].as_chunks();
-    for (at, (marks, block)) in marks.iter_mut().zip(blocks).enumerate() {
-        let other = right.and_then(|right| right[at * 64..].first_chunk());
-        *marks = block_marks(block, other.unwrap_or(&CLEAR));
-    }
-    for at in ends - rest.len()..ends {
-        let same = left[at] == right.map_or([0; 4], |right| right[at]);
-        marks[at / 64] |= u64::from(same) << (at % 64);
+    if let Some(right) = right {
+        let ends = right.len().min(left.len());
+        let (blocks, rest) = left[..ends].as_chunks::<64>();
+        let (other_blocks, _) = right[..ends].as_chunks::<64>();
+        for ((slot, block), other) in marks.iter_mut().zip(blocks).zip(other_blocks) {
+            *slot = block_marks(block, other);
+        }
+        let base = ends - rest.len();
+        for at in base..ends {
+            let same = u32::from_ne_bytes(left[at]) == u32::from_ne_bytes(right[at]);
+            marks[at / 64] |= u64::from(same) << (at % 64);
+        }
+    } else {
+        let ends = left.len();
+        let (blocks, rest) = left.as_chunks::<64>();
+        for (slot, block) in marks.iter_mut().zip(blocks) {
+            *slot = block_zero_marks(block);
+        }
+        let base = ends - rest.len();
+        for at in base..ends {
+            let same = u32::from_ne_bytes(left[at]) == 0;
+            marks[at / 64] |= u64::from(same) << (at % 64);
+        }
     }
 }
 
@@ -99,13 +136,14 @@ fn pack<const BAND: bool>(
     frame: &[Word],
     filled: &[u64],
     kept: &mut Vec<u64>,
+    packed: &mut Vec<Word>,
     before: Option<&[Word]>,
     limit: usize,
     [prefix, mut suffix]: [usize; 2],
 ) -> Option<(Box<[Word]>, bool)> {
     equal_into(frame, before, kept);
     let runs = Runs { kept, filled };
-    let mut packed = Vec::new();
+    packed.clear();
     let mut has_keep = false;
     let mut copied = 0;
     if BAND && prefix != 0 && runs.kept[0].trailing_ones() < 2 {
@@ -145,16 +183,19 @@ fn pack<const BAND: bool>(
         if before.is_some() {
             return None;
         }
-        packed.clear();
-        has_keep = false;
-        copied = 0;
+        let mut out = Vec::with_capacity(frame.len() + usize::from(!frame.is_empty()));
+        if !frame.is_empty() {
+            out.push(head(COPY, frame.len()));
+            out.extend_from_slice(frame);
+        }
+        return Some((out.into_boxed_slice(), false));
     }
     let tail = &frame[copied..];
     if !tail.is_empty() {
         packed.push(head(COPY, tail.len()));
         packed.extend_from_slice(tail);
     }
-    Some((packed.into_boxed_slice(), has_keep))
+    Some((packed.as_slice().into(), has_keep))
 }
 
 fn unpack(mut packed: &[Word], mut out: &mut [Word]) {
@@ -184,10 +225,17 @@ pub(super) struct Alone {
 impl Alone {
     pub(super) fn new(frame: &[u8]) -> Option<Self> {
         let frame = frame.as_chunks().0;
-        let (mut filled, mut kept) = (Vec::new(), Vec::new());
+        let (mut filled, mut kept, mut scratch) = (Vec::new(), Vec::new(), Vec::new());
         repeats_into(frame, &mut filled);
-        let (words, needs_clear) =
-            pack::<false>(frame, &filled, &mut kept, None, frame.len(), [0; 2])?;
+        let (words, needs_clear) = pack::<false>(
+            frame,
+            &filled,
+            &mut kept,
+            &mut scratch,
+            None,
+            frame.len(),
+            [0; 2],
+        )?;
         Some(Self { needs_clear, words })
     }
 
@@ -219,6 +267,7 @@ pub(super) struct Frames {
     last: Vec<u8>,
     filled: Vec<u64>,
     kept: Vec<u64>,
+    scratch: Vec<Word>,
     spare: usize,
 }
 
@@ -230,6 +279,7 @@ impl Frames {
             last: Vec::new(),
             filled: Vec::new(),
             kept: Vec::new(),
+            scratch: Vec::new(),
             spare: 0,
         }
     }
@@ -252,6 +302,22 @@ impl Frames {
 
     pub(super) fn push_premultiplied(&mut self, frame: Vec<u8>) -> Option<Vec<u8>> {
         self.push_frame(frame, |_| {})
+    }
+
+    pub(super) fn push_premultiplied_slice(&mut self, frame: &[u8], keep_last: bool) -> Option<()> {
+        if self.full() || frame.len() != self.size.bytes {
+            return None;
+        }
+        let index = u16::try_from(self.len()).ok()?;
+        let words = frame.as_chunks().0;
+        let packed = self.pack_next(words, index)?;
+        let whole = packed.words.len() > words.len();
+        self.packed.push(packed);
+        if keep_last && !whole {
+            self.last.clear();
+            self.last.extend_from_slice(frame);
+        }
+        Some(())
     }
 
     pub(super) fn can_push_band(&self, count: usize) -> bool {
@@ -279,6 +345,7 @@ impl Frames {
             words,
             &self.filled,
             &mut self.kept,
+            &mut self.scratch,
             Some(before),
             self.spare,
             padding,
@@ -295,17 +362,7 @@ impl Frames {
         true
     }
 
-    fn push_frame(
-        &mut self,
-        mut frame: Vec<u8>,
-        prepare: impl FnOnce(&mut [u8]),
-    ) -> Option<Vec<u8>> {
-        if self.full() || frame.len() != self.size.bytes {
-            return None;
-        }
-        let index = u16::try_from(self.len()).ok()?;
-        prepare(&mut frame);
-        let words = frame.as_chunks().0;
+    fn pack_next(&mut self, words: &[Word], index: u16) -> Option<Packed> {
         repeats_into(words, &mut self.filled);
         let change = self.packed.last().and_then(|last| {
             let whole = last.words.len() > words.len();
@@ -318,6 +375,7 @@ impl Frames {
                 words,
                 &self.filled,
                 &mut self.kept,
+                &mut self.scratch,
                 Some(before),
                 self.spare,
                 [0; 2],
@@ -328,25 +386,40 @@ impl Frames {
                 words,
             })
         });
-        let packed = if let Some(change) = change {
+        if let Some(change) = change {
             self.spare -= change.words.len();
-            change
+            Some(change)
         } else {
             let (words, needs_clear) = pack::<false>(
                 words,
                 &self.filled,
                 &mut self.kept,
+                &mut self.scratch,
                 None,
                 words.len(),
                 [0; 2],
             )?;
             self.spare = words.len();
-            Packed {
+            Some(Packed {
                 key: index,
                 needs_clear,
                 words,
-            }
-        };
+            })
+        }
+    }
+
+    fn push_frame(
+        &mut self,
+        mut frame: Vec<u8>,
+        prepare: impl FnOnce(&mut [u8]),
+    ) -> Option<Vec<u8>> {
+        if self.full() || frame.len() != self.size.bytes {
+            return None;
+        }
+        let index = u16::try_from(self.len()).ok()?;
+        prepare(&mut frame);
+        let words = frame.as_chunks().0;
+        let packed = self.pack_next(words, index)?;
         let whole = packed.words.len() > words.len();
         self.packed.push(packed);
         if whole {
@@ -359,6 +432,7 @@ impl Frames {
         self.last = Vec::new();
         self.filled = Vec::new();
         self.kept = Vec::new();
+        self.scratch = Vec::new();
         self
     }
 

@@ -49,7 +49,7 @@ Start with `loomc docs start` ([start.md](Sources/LoomCompiler/Docs/start.md)), 
 | Engine | [architecture](docs/architecture.md), [performance](docs/performance.md), [list stability](docs/list-stability.md), [grids](docs/grids.md), [async](docs/async.md), [charts](docs/charts.md), [shaders](docs/shaders.md), [overrides](docs/overrides.md) |
 | Safety | [security model](docs/security.md), [unsafe code and memory safety](docs/unsafe.md) |
 | Physics, 3D, games, audio | [physics](docs/physics.md), [Loom2D](docs/loom2d.md), [Loom3D](docs/loom3d.md), [Loom3D physics](docs/loom3d-physics.md), [game core](docs/game-core.md), [3D models](docs/3d-models.md), [audio](docs/audio.md) |
-| Tools | [loomc CLI](docs/tools/cli.md), [editor](docs/tools/editor.md), [Demo gallery](docs/tools/demo.md) |
+| Tools | [loomc CLI](docs/tools/cli.md), [other editors](docs/tools/lsp.md), [editor](docs/tools/editor.md), [Demo gallery](docs/tools/demo.md) |
 
 Writing plugins and widgets against the engine: [Devkit](Devkit/README.md).
 

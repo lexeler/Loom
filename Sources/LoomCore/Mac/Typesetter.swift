@@ -598,7 +598,10 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
         let start = textStart
         for run in runs {
             guard let glyph = run.glyph(startingAt: index, from: start), glyph > 0 else { continue }
-            return run.kerns(glyph - 1) ? nil : run.extent(of: glyph..<glyph + 1)?.minX
+            guard !run.kerns(glyph - 1) else { return nil }
+            var origin = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: glyph, length: 1), &origin)
+            return origin.x
         }
         return nil
     }
@@ -790,9 +793,11 @@ extension CTRun: LoomGlyphRun, LoomClusteredRun {
         let index = index - start, count = glyphCount, units = CTRunGetStringRange(self), offset = index - units.location
         guard offset > 0, offset < units.length, CTRunGetStatus(self).isEmpty, !isToken else { return nil }
         if offset < count {
-            var around: [CFIndex] = [0, 0]
-            CTRunGetStringIndices(self, CFRange(location: offset - 1, length: 2), &around)
-            if around[0] < index, around[1] == index { return offset }
+            var prev: CFIndex = 0
+            var cur: CFIndex = 0
+            CTRunGetStringIndices(self, CFRange(location: offset - 1, length: 1), &prev)
+            CTRunGetStringIndices(self, CFRange(location: offset, length: 1), &cur)
+            if prev < index, cur == index { return offset }
         }
         return stringIndices(from: 0).firstIndex(of: index)
     }

@@ -23,7 +23,9 @@ final class TextBox {
     let size: CGSize
     var links: [(range: NSRange, target: String)] = []
     var actions: [LoomHostTextAction] = []
-    var backgrounds: [LoomSpanBackground<LoomColor>] = []
+    var backgrounds: [LoomSpanBackground<LoomColor>] = [] {
+        didSet { Self.inkLock.withLock { cachedBackgroundFigures = nil } }
+    }
     var string: NSString = ""
     var lineHeight: CGFloat = 0
     var spoilers: [NSRange] = []
@@ -82,14 +84,21 @@ final class TextBox {
         usedInks.map { theme.color(inks[$0].ref, default: inks[$0].fallback) } + backgroundInks.map { theme.colorOrNil($0) }
     }
 
-    func noteColors(_ text: LoomCoreTextBackend.Label, _ theme: LoomTheme) {
+    func noteColors(_ text: LoomCoreTextBackend.Label, _ theme: LoomTheme, knownInks: [Int]? = nil) {
         guard !inks.isEmpty || !backgroundInks.isEmpty else { return }
-        var used = Set<Int>()
         if !inks.isEmpty {
-            text.collectInks(&used, limit: inks.count)
-            if truncated { used.formUnion(inks.indices) }
+            if truncated {
+                usedInks = Array(inks.indices)
+            } else if let knownInks {
+                usedInks = knownInks
+            } else {
+                var used = Set<Int>()
+                text.collectInks(&used, limit: inks.count)
+                usedInks = used.sorted()
+            }
+        } else {
+            usedInks = []
         }
-        usedInks = used.sorted()
         drawnColors = colors(theme)
         truncationInk = key.font.style.flatMap(theme.nativeRichTruncationInk)
     }
@@ -145,14 +154,24 @@ final class TextBox {
             box.backgroundInks.append(ink)
         }
         #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
-        box.highlightBase = self
+        box.highlightBase = self.highlightBase ?? self
         #endif
         box.string = string
         box.lineHeight = lineHeight
         box.wrapped = wrapped
         box.truncated = truncated
+        box.sharesLines = true
         box.truncationSource = truncationSource
         box.truncationInk = key.font.style.flatMap(theme.nativeRichTruncationInk)
+        let top = origins.first?.y ?? 0, below = size.height - (origins.last?.y ?? 0), room = LoomTextOutset.standard.height
+        let inherited = Self.inkLock.withLock {
+            (outset: cachedOutset, glyphInk: cachedGlyphInk ?? (backgrounds.isEmpty && images.isEmpty && spoilers.isEmpty && quotes.isEmpty ? cachedInk : nil), lineInk: lineInk)
+        }
+        if !box.backgrounds.contains(where: { $0.shape != .plain || $0.ascent + 1 > top + room || $0.descent + 1 > below + room }) {
+            box.cachedOutset = inherited.outset
+        }
+        box.cachedGlyphInk = inherited.glyphInk
+        box.lineInk = inherited.lineInk
         box.recolor(theme)
         return box.inkColors?.contains { $0.alpha == 0 } == true ? nil : box
     }
@@ -164,6 +183,7 @@ final class TextBox {
     }
     var wrapped = false
     var truncated = false
+    var sharesLines = false
     var truncationSource: LoomShapedLine?
     var rasterized = false
     #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
@@ -184,7 +204,9 @@ final class TextBox {
     var hostGlyphInk: CGRect?
     static let inkLock = NSLock()
     var cachedInk: CGRect?
+    var cachedGlyphInk: CGRect?
     var cachedOutset: CGSize?
+    private var cachedBackgroundFigures: (inkVersion: Int, figures: [(figure: LoomBackgroundFigure, color: LoomColor)])?
     private var lineInk: [(top: CGFloat, bottom: CGFloat)]?
     private var servingLimit = CGFloat.nan
     private var widestSame: CGFloat
@@ -395,7 +417,22 @@ final class TextBox {
     }
 
     func backgroundFigures(within visible: ClosedRange<CGFloat>? = nil) -> [(figure: LoomBackgroundFigure, color: LoomColor)] {
-        LoomSpanBackground.figures(backgrounds, lines: zip(lines, origins).map { ($0.characterRange, $1) }, lineHeight: lineHeight, within: visible, metrics: { lines[$0].metrics }) { line, range, isHighlight in
+        guard !backgrounds.isEmpty else { return [] }
+        if visible == nil {
+            if let cached = Self.inkLock.withLock({ cachedBackgroundFigures }), cached.inkVersion == inkVersion {
+                return cached.figures
+            }
+            let version = inkVersion
+            let computed = LoomSpanBackground.figures(backgrounds, lines: zip(lines, origins).map { ($0.characterRange, $1) }, lineHeight: lineHeight, within: nil, metrics: { lines[$0].metrics }) { line, range, isHighlight in
+                let spans = isHighlight ? highlightSpans(range, in: lines[line]) : visualSpans(range, in: lines[line])
+                return (spans[0].lowerBound, spans[spans.count - 1].upperBound, 0)
+            }
+            Self.inkLock.withLock {
+                if version == inkVersion { cachedBackgroundFigures = (version, computed) }
+            }
+            return computed
+        }
+        return LoomSpanBackground.figures(backgrounds, lines: zip(lines, origins).map { ($0.characterRange, $1) }, lineHeight: lineHeight, within: visible, metrics: { lines[$0].metrics }) { line, range, isHighlight in
             let spans = isHighlight ? highlightSpans(range, in: lines[line]) : visualSpans(range, in: lines[line])
             return (spans[0].lowerBound, spans[spans.count - 1].upperBound, 0)
         }

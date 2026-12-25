@@ -3276,6 +3276,7 @@ dependencies = [
  "ffmpeg-sidecar",
  "flate2",
  "image",
+ "image-webp",
  "moxcms",
  "png",
  "safer-ffi",

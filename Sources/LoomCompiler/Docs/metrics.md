@@ -45,7 +45,7 @@ when the titles don't fit, the wheel and drags scroll the strip and a selection 
 `position: p` moves the pill to a fractional index (0.5 is halfway between the first two slots, interpolating their frames) for a `Pager`'s `.onPage { pos = position }`: at once while `p` differs from `selected`, with the spring when it lands on it; a change of `selected` itself still springs, and a stale `position` never overrides it.
 VoiceOver: a radio group whose value is the selected title, with an action per title.
 `compact` is 30 pt high, regular 40; the width defaults to 68 per title + 6, or the titles (each + 32, plus 6) when wider, up to the space it gets; disabled draws at 0.45. `.padding` insets the drawn capsule and its clicks from the element's frame. `overlapping: true` uses intrinsic slots: each slot is its label width plus 24 pt and overlaps the next by 8 pt;
-its parent handles overflow. `selected: -1` hides the selection. Pass `["id": key, "title": label]` records to keep individual VoiceOver radio buttons stable as the options change.
+its parent handles overflow. `selected: -1` hides the selection; another value outside the titles selects the nearest one, or none when `overlapping: true`. A `glassSize:` control always shows a title: the first for -1, the nearest for another value outside the titles. Pass `["id": key, "title": label]` records to keep individual VoiceOver radio buttons stable as the options change.
 
 ### CodeField metrics
 
@@ -64,7 +64,7 @@ Return submits a full code, or focuses and shakes the first empty cell. Another 
 
 ### Horizontal scroll views
 
-`ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller, and without a bounce unless it says `.elastic(…)` (Elastic edges below). When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list.
+`ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller, and without a bounce unless it says `.elastic(…)` (Elastic edges below). When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list. A mouse wheel turned down goes towards the end, also from right to left.
 `reveal:` centres a clipped or hidden child by ID on first layout or a change of ID, content width (not from cells measured in a scroll) or direction. If it ends in the left half, the offset stays 0. Narrowing scrolls just enough to keep a fully visible child in view.
 `justify: .center` always centres on reveal (clamped `midX - width / 2`). Later ID or content width changes use a spring (mass 3, stiffness 1000, damping 500, 0.35 s). During it, `matchedGeometry` moves in viewport space. Direction and resize corrections are immediate.
 `ScrollView(.horizontal, wheel: "horizontal")` sets the `stripWheel` property. It takes trackpad gestures that start more horizontal than vertical and wheel events with a horizontal delta.
