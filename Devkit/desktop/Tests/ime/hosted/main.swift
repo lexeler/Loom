@@ -68,5 +68,17 @@ if let range = environment["HOSTED_SELECTION"]?.split(separator: ",").compactMap
 } else {
     first.editor.select(NSRange(location: first.editor.string.utf16.count, length: 0))
 }
+Thread {
+    while let command = readLine() {
+        DispatchQueue.main.async {
+            switch command {
+            case "replace": first.editor.setAttributedText(initialText("draft"))
+            case "focus": window.makeFirstResponder(second.view)
+            default: return
+            }
+            report(["editor": "first", "event": command])
+        }
+    }
+}.start()
 report(["editor": "first", "event": "ready"])
 exit(try program.run(window, title: "Hosted editor") ? 0 : 1)
