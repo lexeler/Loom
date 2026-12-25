@@ -11,7 +11,7 @@ extension LoomModalMorphContext {
 
 public extension LoomModalMorph {
     static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? { nil }
-    static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, .all) }
+    static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, host.hostView?.maskedCorners ?? .all) }
 }
 
 public struct LoomMarkdownLink: Hashable {

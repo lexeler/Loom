@@ -923,11 +923,11 @@ final class DesktopStageTests: XCTestCase {
             let image = try XCTUnwrap(stage.screen.picture(of: root, scale: 1))
             return [(1, 1), (78, 1), (1, 78), (78, 78), (40, 40)].map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
         }
-        let paper: [UInt8] = [255, 255, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
-        XCTAssertEqual(try colors(), [paper, paper, blue, blue, blue])
+        let clear: [UInt8] = [0, 0, 0, 0], blue: [UInt8] = [255, 0, 0, 255]
+        XCTAssertEqual(try colors(), [clear, clear, blue, blue, blue])
         view.maskedCorners = .all
         settle()
-        XCTAssertEqual(try colors(), [paper, paper, paper, paper, blue])
+        XCTAssertEqual(try colors(), [clear, clear, clear, clear, blue])
         view.maskedCorners = []
         settle()
         XCTAssertEqual(try colors(), [blue, blue, blue, blue, blue])
