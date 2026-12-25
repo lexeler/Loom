@@ -184,6 +184,7 @@ pub(super) struct Layers {
     glyphs: Glyphs,
     sprites: sprite::Sprites,
     panels: panel::Panels,
+    open_panels: usize,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     depth: Option<[f32; 3]>,
     passes: Vec<f32>,
@@ -214,6 +215,10 @@ impl Layers {
 
     pub(super) fn is_open(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    pub(super) fn is_in_panel(&self) -> bool {
+        self.open_panels > 0
     }
 
     pub(super) fn mix(&mut self, item: usize) {
@@ -247,6 +252,7 @@ impl Layers {
 
     pub(super) fn begin(&mut self) {
         self.open.clear();
+        self.open_panels = 0;
         self.lenses.begin();
         self.fill_pixels = 0;
         self.flat_pixels = 0;

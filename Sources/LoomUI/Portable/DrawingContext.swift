@@ -7,6 +7,7 @@ public enum LoomPathFillRule { case winding, evenOdd }
 
 public protocol LoomDrawingContext: AnyObject {
     var boundingBoxOfClipPath: CGRect { get }
+    var interpolationQuality: LoomPictureDrawing.Quality { get set }
     func saveGState()
     func restoreGState()
     func translateBy(x: CGFloat, y: CGFloat)
@@ -23,6 +24,9 @@ public protocol LoomDrawingContext: AnyObject {
     func setShouldSmoothFonts(_ smooths: Bool)
     func makeImage() -> LoomPixelImage?
     func setFillColor(_ color: LoomColor)
+    func setBlendMode(_ mode: LoomPictureDrawing.Blend)
     func fill(_ rect: CGRect)
+    func clear(_ rect: CGRect)
+    func draw(_ image: LoomPixelImage, in rect: CGRect)
 }
 #endif
