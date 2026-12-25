@@ -325,6 +325,29 @@ final class DocumentTests: XCTestCase {
         XCTAssertTrue(try runFixtures().hasPrefix("1 passed, 1 failed"))
     }
 
+    func testAnEmbeddedDocumentHasTheTextsAndOpeningAnotherScreenIsOnlyRecorded() throws {
+        try write("part.loom", #"export component Part() { Text(l10n("Part")).id("part") }"#)
+        try write("details.loom", #"Text(l10n("Details")).id("details")"#)
+        try write("list.loom", """
+        import "./part.loom"
+        VStack {
+            Part()
+            Button(l10n("Open")) { emit("open", "details", ["n": 1]) }.id("open")
+        }
+        """)
+        try write("list.test.loom", """
+        test "opens the details" {
+            expect(element("part").text == "First" && element("open").text == "Show")
+            tap("open")
+            expectEvent("open", args: ["details", ["n": 1]])
+            expect(!element("details").exists)
+            expect(element("part").text == "First")
+        }
+        """)
+        try write("en.strings", #""Part" = "First";"# + "\n" + #""Open" = "Show";"# + "\n" + #""Details" = "More";"#)
+        XCTAssertEqual(try runFixtures(["--strings", folder.appendingPathComponent("en.strings").path]), "1 passed, 0 failed")
+    }
+
     func testFailureLocationsAndContinuationAfterCompilationFails() throws {
         try write("bad.loom", "VStack {")
         try write("bad.test.loom", #"test "compile" { expect(true) }"#)
