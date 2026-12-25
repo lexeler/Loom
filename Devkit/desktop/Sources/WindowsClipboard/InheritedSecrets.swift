@@ -1,4 +1,4 @@
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
 
