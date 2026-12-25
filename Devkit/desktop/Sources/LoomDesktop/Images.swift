@@ -289,8 +289,9 @@ final class Images {
     func takesInk(_ name: String) -> Bool {
         guard !hostHandles(name) else { return false }
         if iconSet != nil, themePicture(name) == nil, packed(name) != nil { return true }
-        guard named != nil, !isWatched(name), icon(name) == nil else { return false }
-        return themePicture(name) == nil && namedArt(name) != nil
+        guard named != nil, !isWatched(name) else { return false }
+        if let known = namedArts[name] { return known != nil && themePicture(name) == nil }
+        return icon(name) == nil && themePicture(name) == nil && namedArt(name) != nil
     }
 
     private func namedArt(_ name: String) -> Art? {
@@ -298,7 +299,7 @@ final class Images {
         if let known = namedArts[name] { return known?.art }
         namedArts[name] = .some(nil)
         asking(name, true)
-        guard let source = named(name), !hasSystemSymbol(name), namedArts[name] != nil else { return nil }
+        guard !hasSystemSymbol(name), let source = named(name), namedArts[name] != nil else { return nil }
         switch source {
         case let .vector(vector): namedArts[name] = (.vector(vector, Icon(file: name)), nil)
         case let .bitmap(source):

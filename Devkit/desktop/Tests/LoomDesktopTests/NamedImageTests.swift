@@ -96,6 +96,9 @@ final class NamedImageTests: XCTestCase {
         let images = try images(show("Spacer()"))
         for name in ["theme:Icon_Quote", "../Icon_Quote", "a/b", "~x", ".hidden", "two words"] { XCTAssertNil(images.art(name), name) }
         XCTAssertEqual(asked, [])
+        XCTAssertNil(images.art("star.fill"))
+        XCTAssertFalse(images.takesInk("star.fill"))
+        XCTAssertEqual(asked, [], "the app is never asked for a system symbol")
         XCTAssertNil(images.art("Icon_Unknown"))
         XCTAssertFalse(images.takesInk("Icon_Unknown"))
         XCTAssertFalse(images.holds("Icon_Unknown"))
