@@ -126,7 +126,7 @@ final class BitmapContextTests: XCTestCase {
     }
 
     private func picture(_ rows: [[SIMD4<UInt8>]]) throws -> LoomPixelImage {
-        try XCTUnwrap(LoomPixelImage(width: rows[0].count, height: rows.count, bytesPerRow: rows[0].count * 4, pixels: rows.joined().flatMap { [$0.x, $0.y, $0.z, $0.w] }))
+        try XCTUnwrap(LoomPixelGrid(width: rows[0].count, height: rows.count, bytesPerRow: rows[0].count * 4, pixels: rows.joined().flatMap { [$0.x, $0.y, $0.z, $0.w] }).image)
     }
 
     private func colors(_ context: LoomDrawingContext) throws -> [[SIMD4<UInt8>]] {
