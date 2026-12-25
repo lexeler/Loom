@@ -155,10 +155,11 @@ enum LoomLayerRaster {
         if layer.shownBackground != nil || layer.shownBorderWidth > 0 || layer is LoomGradientLayer { result = bounds }
         if let look = (layer as? LoomShapeLayer)?.look {
             let grown = reach(width: look.stroke == nil ? 0 : look.lineWidth, join: look.join, miterLimit: look.miterLimit)
-            result = result.union(look.path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown))
+            let scrolled = layer.playedScroll ?? .zero
+            result = result.union(look.path.boundingBoxOfPath.insetBy(dx: -grown, dy: -grown).offsetBy(dx: scrolled.x, dy: scrolled.y))
         }
         if let frame = layer.pictureFrame { result = result.union(frame) }
-        if let host = (layer as? LoomLayerHostRootLayer)?.host { result = result.union(CGRect(origin: .zero, size: host.view.frame.size)) }
+        if let host = (layer as? LoomLayerHostRootLayer)?.host { result = result.union(CGRect(origin: layer.playedScroll ?? .zero, size: host.view.frame.size)) }
         for child in layer.sublayers ?? [] { result = result.union(box(extent(child, depth: depth + 1), placement(child))) }
         if layer.masksToBounds { result = result.intersection(bounds) }
         if let fade = layer.runs?.pose.transition { result = result.union(fade.frame) }
@@ -253,11 +254,11 @@ enum LoomLayerRaster {
         if let gradient = layer as? LoomGradientLayer {
             draw(gradient.look, round: round, into: &canvas, transform)
         } else if let shape = layer as? LoomShapeLayer {
-            if let look = shape.look { draw(look, into: &canvas, transform) }
+            if let look = shape.look { draw(look, into: &canvas, layer.playedScroll.map { LoomTransform(translationX: $0.x, y: $0.y).concatenating(transform) } ?? transform) }
         } else if let host = (layer as? LoomLayerHostRootLayer)?.host {
             let scale = max(1, pixelsPerUnit(transform))
             if let image = canvas.isForCapture ? host.view.capture(scale: scale) : host.view.snapshotImage(scale: scale) {
-                draw(image, in: CGRect(origin: .zero, size: host.view.frame.size), into: &canvas, transform, nearest: false, tint: nil, clip: nil)
+                draw(image, in: CGRect(origin: layer.playedScroll ?? .zero, size: host.view.frame.size), into: &canvas, transform, nearest: false, tint: nil, clip: nil)
             }
         } else if let picture = layer.picture, let frame = layer.pictureFrame {
             let filter = layer.filter(for: picture, across: frame.width * hypot(transform.a, transform.b))
@@ -642,7 +643,8 @@ enum LoomLayerRaster {
 }
 
 public extension SimpleLayer {
-    var needsFlattening: Bool { runs?.pose.transition != nil || (mask != nil && stencil == nil && maskCorners == nil) }
+    var needsFlattening: Bool { runs?.pose.transition != nil || (mask != nil && stencil == nil && maskCorners == nil && !isOpenSlot) }
+    private var isOpenSlot: Bool { slotFade.map { $0.shownFade == nil } == true }
 
     var paintedBorder: (image: LoomPixelImage, frame: CGRect)? {
         let width = shownBorderWidth
@@ -658,9 +660,10 @@ public extension SimpleLayer {
     func flattened(scale: CGFloat, visible: CGRect) -> (image: LoomPixelImage, frame: CGRect)? {
         let area = LoomLayerRaster.area(self, scale: scale, visible: visible)
         guard !area.isNull else { return nil }
-        if let flat, flat.scale == scale, flat.area == area { return flat.content }
+        let place = runFrame
+        if let flat, flat.scale == scale, flat.area == area, flat.place == place { return flat.content }
         let content = LoomLayerRaster.flattened(self, area: area, scale: scale)
-        flat = LoomLayerRaster.holdsDocument(self) ? nil : LoomFlatLayer(scale: scale, area: area, content: content)
+        flat = LoomLayerRaster.holdsDocument(self) ? nil : LoomFlatLayer(scale: scale, area: area, place: place, content: content)
         return content
     }
 }
@@ -677,6 +680,7 @@ struct LoomBorderLook: Equatable {
 struct LoomFlatLayer {
     let scale: CGFloat
     let area: CGRect
+    let place: CGRect
     let content: (image: LoomPixelImage, frame: CGRect)?
 }
 #endif

@@ -3,13 +3,12 @@ import LoomCore
 import LoomCoreAnimation
 
 extension ModalMotion {
-    func morphFrames(count: Int, contentSize: CGSize, contentAnchor: CGPoint, hasControl: Bool,
+    func morphFrames(at fractions: [Double], contentSize: CGSize, contentAnchor: CGPoint, hasControl: Bool,
                      controlCornerRadius: CGFloat, cornerRadius: CGFloat, backgroundAlpha: CGFloat?, borderWidth: CGFloat,
                      sampleCoverage: (Double, CGRect) -> CGFloat?) -> [Value] {
         var samples: [Value] = []
-        samples.reserveCapacity(count)
-        for index in 0 ..< count {
-            let fraction = Double(index) / Double(count - 1)
+        samples.reserveCapacity(fractions.count)
+        for fraction in fractions {
             let (rect, sizeFraction) = sample(at: fraction)
             let coverage = sampleCoverage(fraction, rect).map { Value.double($0) } ?? .null
             samples.append(.list([.double(rect.width), .double(rect.height), .double(sizeFraction), coverage]))

@@ -43,17 +43,6 @@ enum Flattener {
         return s.corners == .null ? .solid : .none
     }
 
-    static func isBareText(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> Bool {
-        guard isSimpleTextContainer(e, margin: margin) else { return false }
-        return !(e.style.background.map(paints) ?? false)
-    }
-
-    static func isSolidText(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> Bool {
-        let s = e.style
-        guard s.corners == .null, let bg = s.background, isSimpleTextContainer(e, margin: margin) else { return false }
-        return paints(bg)
-    }
-
     private static func isSimpleTextContainer(_ e: Element, margin: CGSize) -> Bool {
         guard e.kind == .zstack || e.kind == .hstack || e.kind == .vstack, !e.children.isEmpty, entersAsBareText(e) else { return false }
         let s = e.style

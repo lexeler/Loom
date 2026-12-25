@@ -78,6 +78,46 @@ final class AnimationTests: XCTestCase {
         }
     }
 
+    func testKeyframesSleepWhileTheyHoldAValue() throws {
+        let shine = try box(#".keyframes(x: [0, 40, 40], times: [0, 0.35, 1], duration: 2, curve: "linear", repeat: true)"#)
+        for (time, wake) in [(0, 1.0 / 60), (0.5, 1.0 / 60), (0.75, 1.25), (1.9, 0.1), (1.99, 1.0 / 60), (2, 1.0 / 60), (3, 1)] {
+            XCTAssertEqual(try XCTUnwrap(shine.draw(time)), wake, accuracy: 1e-9, "\(time)")
+        }
+        let still = try box(".keyframes(shadowOpacity: [0, 0, 0], duration: 0.7, delay: 0.1).shadow(radius: 3)")
+        XCTAssertEqual(try XCTUnwrap(still.draw(0)), 0.8, accuracy: 1e-9)
+        XCTAssertNil(still.draw(0.8))
+    }
+
+    func testASleepingAnimationShowsEveryChange() throws {
+        let animations: [(modifiers: String, frames: ClosedRange<Int>)] = [
+            (#".keyframes(x: [0, 40, 40], times: [0, 0.35, 1], duration: 2, repeat: true, curves: ["easeOut", "linear"])"#, 80...100),
+            (#".keyframes(x: [0, 0, 40, 40, 0], opacity: [1, 0.2, 0.2, 0.2, 1], times: [0, 0.2, 0.4, 0.8, 1], duration: 1.5, repeat: true)"#, 120...160),
+            (#".keyframes(width: [40, 40], duration: 0.8, repeat: true)"#, 5...7),
+            (#".keyframes(y: [0, 0, 20], times: [0, 0.5, 1], duration: 1, delay: 0.5)"#, 30...36),
+            (#".keyframes(x: [0, 30, 30], duration: 1, repeat: true, autoreverse: true)"#, 240...240),
+            (#".offset(x: on ? 30 : 0).animation("linear", duration: 1).keyframes(opacity: [1, 1], duration: 2, repeat: true)"#, 60...66),
+            (#".gradient(type: "conic", colors: ["red", "blue"]).keyframes(startAngle: [0, 360], opacity: [1, 1], duration: 1, repeat: true)"#, 240...240),
+            (#".keyframes(background: ["red", "blue"], opacity: [1, 1], duration: 1, repeat: true)"#, 240...240),
+            (#".keyframes(maskRect: [[0, 0, 40, 40], [0, 0, 0, 0]], opacity: [1, 1], duration: 1, repeat: true)"#, 240...240),
+            (#".keyframes(opacity: [1, 1], events: [["at": 0.5, "name": "half"]], duration: 1, repeat: true)"#, 240...240)
+        ]
+        for (modifiers, frames) in animations {
+            let steady = try box(modifiers), sleeping = try box(modifiers)
+            var due = 0.0, shown: Shown?, drawn = 0
+            for step in 0..<240 {
+                let time = Double(step) / 60, changes: [String: Value] = step == 60 ? ["on": .bool(true)] : [:]
+                let look = try steady.paint(time, changes).look
+                if time > due - 1e-6 || !changes.isEmpty {
+                    let frame = try sleeping.paint(time, changes)
+                    (shown, due) = (frame.look, time + (frame.wake ?? .infinity))
+                    drawn += 1
+                }
+                XCTAssertEqual(try "\(XCTUnwrap(shown))", "\(look)", "\(modifiers) at \(time)")
+            }
+            XCTAssertTrue(frames.contains(drawn), "\(modifiers) took \(drawn) frames")
+        }
+    }
+
     func testVisibleKeyframesWakeFromZeroOpacityAndAMovingLeafWakesOutside() throws {
         let visible = try box(".keyframes(opacity: [0, 1], duration: 1)")
         XCTAssertNotNil(visible.draw(0))

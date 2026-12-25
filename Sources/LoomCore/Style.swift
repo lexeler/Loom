@@ -210,7 +210,7 @@ public enum ColorRef: Hashable {
         let k = Swift.max(0, Swift.min(4, factor))
         if k == 1 { return c }
         switch c {
-        case let .rgba(v): return .rgba(scaledBrightness(v, k))
+        case let .rgba(v): return .rgba(packed(scaledBrightness(components(v), k)))
         case .token: return .shade(c, k)
         case let .shade(base, existing): return shaded(base, existing * k)
         case let .alpha(base, o): return shaded(base, k).map { withOpacity($0, o) }
@@ -247,64 +247,35 @@ public enum ColorRef: Hashable {
         }
         if t == 0 { return a }
         if t == 1 { return b }
-        if case let .rgba(x) = a, case let .rgba(y) = b { return .rgba(mixedRGBA(x, y, t)) }
+        if case let .rgba(x) = a, case let .rgba(y) = b { return .rgba(packed(mixedComponents(components(x), components(y), t))) }
         guard !a.isMix, !b.isMix else { return nil }
         return .mix(a, b, t)
     }
 
-    public static func mixedComponents(_ a: [Double], _ b: [Double], _ t: Double) -> [Double] {
-        let alpha = a[3] + (b[3] - a[3]) * t
-        guard alpha > 0 else { return [0, 0, 0, 0] }
-        func channel(_ i: Int) -> Double {
-            let from: Double = a[i] * a[3]
-            let to: Double = b[i] * b[3]
-            return (from + (to - from) * t) / alpha
-        }
-        return [channel(0), channel(1), channel(2), alpha]
+    public static func mixedComponents(_ a: SIMD4<Double>, _ b: SIMD4<Double>, _ t: Double) -> SIMD4<Double> {
+        let alpha = a.w + (b.w - a.w) * t
+        guard alpha > 0 else { return .zero }
+        let from = a * a.w
+        var mixed = (from + (b * b.w - from) * t) / alpha
+        mixed.w = alpha
+        return mixed
     }
 
-    static func components(_ v: UInt32) -> [Double] {
-        [Double(v >> 24), Double((v >> 16) & 0xff), Double((v >> 8) & 0xff), Double(v & 0xff)].map { $0 / 255 }
-    }
-
-    static func packed(_ c: [Double]) -> UInt32 {
-        c.reduce(UInt32(0)) { $0 << 8 | UInt32((Swift.max(0, Swift.min(1, $1)) * 255).rounded()) }
-    }
-
-    @inline(__always)
-    private static func packByte(_ v: Double) -> UInt32 {
-        UInt32((Swift.max(0, Swift.min(1, v)) * 255).rounded())
-    }
-
-    static func mixedRGBA(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
-        let a3 = Double(a & 0xff) / 255
-        let b3 = Double(b & 0xff) / 255
-        let alpha = a3 + (b3 - a3) * t
-        guard alpha > 0 else { return 0 }
-        let a0 = Double(a >> 24) / 255, b0 = Double(b >> 24) / 255
-        let a1 = Double((a >> 16) & 0xff) / 255, b1 = Double((b >> 16) & 0xff) / 255
-        let a2 = Double((a >> 8) & 0xff) / 255, b2 = Double((b >> 8) & 0xff) / 255
-        let r = (a0 * a3 + (b0 * b3 - a0 * a3) * t) / alpha
-        let g = (a1 * a3 + (b1 * b3 - a1 * a3) * t) / alpha
-        let bl = (a2 * a3 + (b2 * b3 - a2 * a3) * t) / alpha
-        return (packByte(r) << 24) | (packByte(g) << 16) | (packByte(bl) << 8) | packByte(alpha)
-    }
-
-    public static func scaledBrightness(_ c: [Double], _ k: Double) -> [Double] {
-        let value = Swift.max(c[0], c[1], c[2])
+    public static func scaledBrightness(_ c: SIMD4<Double>, _ k: Double) -> SIMD4<Double> {
+        let value = Swift.max(c.x, c.y, c.z)
         guard value > 0 else { return c }
-        let ratio = Swift.min(1, value * k) / value
-        return [c[0] * ratio, c[1] * ratio, c[2] * ratio, c[3]]
+        var scaled = c * (Swift.min(1, value * k) / value)
+        scaled.w = c.w
+        return scaled
     }
 
-    static func scaledBrightness(_ v: UInt32, _ k: Double) -> UInt32 {
-        let r = Double(v >> 24) / 255
-        let g = Double((v >> 16) & 0xff) / 255
-        let b = Double((v >> 8) & 0xff) / 255
-        let value = Swift.max(r, g, b)
-        guard value > 0 else { return v }
-        let ratio = Swift.min(1, value * k) / value
-        return (packByte(r * ratio) << 24) | (packByte(g * ratio) << 16) | (packByte(b * ratio) << 8) | (v & 0xff)
+    static func components(_ v: UInt32) -> SIMD4<Double> {
+        SIMD4(Double(v >> 24), Double(v >> 16 & 0xff), Double(v >> 8 & 0xff), Double(v & 0xff)) / 255
+    }
+
+    static func packed(_ c: SIMD4<Double>) -> UInt32 {
+        func byte(_ v: Double) -> UInt32 { UInt32((Swift.max(0, Swift.min(1, v)) * 255).rounded()) }
+        return byte(c.x) << 24 | byte(c.y) << 16 | byte(c.z) << 8 | byte(c.w)
     }
 
     private init?(base: Substring, _ marks: Marks) {

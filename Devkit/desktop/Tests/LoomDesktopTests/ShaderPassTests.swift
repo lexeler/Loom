@@ -342,7 +342,7 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertEqual(ShaderTextures.request(CGSize(width: 100, height: 50), 2), CGSize(width: 100, height: 50))
         for size in [CGSize(width: 600, height: 600), CGSize(width: 4000, height: 10), CGSize(width: 513, height: 512)] {
             let asked = ShaderTextures.request(size, 2)
-            XCTAssertTrue(ShaderInput.accepts(Int((asked.width * 2).rounded(.up)), Int((asked.height * 2).rounded(.up))), "\(asked)")
+            XCTAssertTrue(LoomShaderTextureSpec.valid(Int((asked.width * 2).rounded(.up)), Int((asked.height * 2).rounded(.up))), "\(asked)")
             XCTAssertEqual(Double(asked.width / asked.height), Double(size.width / size.height), accuracy: 0.01)
         }
     }

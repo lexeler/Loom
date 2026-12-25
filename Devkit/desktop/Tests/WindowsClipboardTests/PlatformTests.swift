@@ -16,6 +16,10 @@ final class PlatformTests: XCTestCase {
         first.stop()
         second.stop()
     }
+
+    func testTheSystemProxyComesFromWindows() {
+        XCTAssertTrue(WindowsPlatform(FakeOwner()).systemProxy as? WindowsSystemProxy === WindowsSystemProxy.system)
+    }
     #endif
 
     func testRegistryAndNamedBoards() {

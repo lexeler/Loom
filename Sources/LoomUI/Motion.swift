@@ -645,31 +645,24 @@ extension Renderer {
     }
 
     func collectMatched(_ removed: [Element], retiring: Bool, exitsRetire: Bool = false) {
-        var found: [String: (CGRect, CGFloat, LoomLayer?)] = [:]
-        swap(&found, &matched)
-        found.removeAll(keepingCapacity: true)
+        matched.clear()
         func visit(_ e: Element, _ retiring: Bool) {
             if !e.style.matchedGeometry.isEmpty, let l = e.renderObject as? LoomLayer, l.superlayer != nil {
                 let p = l.presentation() ?? l
                 let frame = (p.superlayer ?? l.superlayer!).convert(p.frame, to: root)
-                found[e.style.matchedGeometry] = (frame, l.shapedCorners ? e.style.cornerRadius : p.cornerRadius, retiring ? l : nil)
+                matched.addLeft(e, (frame: frame, corner: l.shapedCorners ? e.style.cornerRadius : p.cornerRadius, old: retiring ? l : nil))
             }
             for child in e.children { visit(child, retiring) }
         }
         for root in removed {
             visit(root, retiring || exitsRetire && (Renderer.hasExit(root) || root.style.ownFade != nil))
         }
-        swap(&found, &matched)
     }
 
     func moveMatched(_ e: Element, _ l: LoomLayer, host: CALayer) -> Bool {
         let id = e.style.matchedGeometry
-        guard !id.isEmpty, !matched.isEmpty else { return false }
-        var all: [String: (CGRect, CGFloat, LoomLayer?)] = [:]
-        swap(&all, &matched)
-        let taken = all.removeValue(forKey: id)
-        swap(&all, &matched)
-        guard let (from, corner, old) = taken else { return false }
+        guard !id.isEmpty, !matched.isEmpty, let taken = matched.take(id) else { return false }
+        let (from, corner, old) = taken
         if let old = old {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -678,7 +671,7 @@ extension Renderer {
             CATransaction.commit()
         }
         let start = host.convert(from, from: root)
-        let curve = e.style.animationCurve ?? (animation > 0 && e.style.animation == 0 ? LoomCurve(kind: .timing("default"), duration: animation, delay: 0) : LoomCurve.standard)
+        let curve = LoomCurve.matched(styleCurve: e.style.animationCurve, styleDuration: e.style.animation, limit: limits.duration, updateCurve: flushCurve, updateDuration: animation)
         let position = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: start.minX + start.width * l.anchorPoint.x, y: start.minY + start.height * l.anchorPoint.y)))
         let size = curve.animation(keyPath: "bounds.size", from: NSValue(size: start.size))
         if blendingGlassGroupCount > 0 {

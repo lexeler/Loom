@@ -477,10 +477,6 @@ public enum LoomTextMeasure {
 
     public static let spanLimit = 512
 
-    public static func spanFont(_ span: LoomRecord, base: Value) -> FontKey {
-        spanFontKey(span, base: base)
-    }
-
     static func spanRecord(_ item: Value) -> LoomRecord {
         guard case let .record(record) = item else { return LoomRecord() }
         return record

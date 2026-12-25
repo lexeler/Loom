@@ -116,8 +116,8 @@ public enum LoomExit {
 }
 
 private extension Substring {
-    func cut(at separator: Character) -> (head: Substring, tail: Substring?) {
-        guard let index = firstIndex(of: separator) else { return (self, nil) }
-        return (self[..<index], self[self.index(after: index)...])
+    func cut(at separator: Unicode.Scalar) -> (head: Substring, tail: Substring?) {
+        guard let index = utf8.firstIndex(of: UInt8(ascii: separator)) else { return (self, nil) }
+        return (self[..<index], self[utf8.index(after: index)...])
     }
 }

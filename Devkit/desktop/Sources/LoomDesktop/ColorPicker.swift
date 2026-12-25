@@ -19,6 +19,10 @@ final class ColorPicker {
 
     func drag(to p: CGPoint, in size: CGSize) -> String? { state.drag(to: p, in: size) }
 
+    func release() -> String? { state.release() }
+
+    func cancel() { state.cancel() }
+
     func paint(_ c: Canvas, _ bounds: CGRect, clip: Radii?) {
         if let clip { return c.clipping(bounds, clip) { paint($0, bounds, clip: nil) } }
         let layout = LoomColorPickerGeometry(size: bounds.size), hue = Double(color.hue), saturation = Double(color.saturation), brightness = Double(color.brightness)

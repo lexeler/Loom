@@ -19,12 +19,6 @@ public enum LoomInterfaceDirection {
 }
 
 public extension LoomView {
-    struct LoomScrollPosition: Equatable {
-        public var key: Value
-        public var offset: CGFloat
-        public init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
-    }
-
     var userInterfaceLayoutDirection: LoomInterfaceDirection {
         get { explicitLayoutDirection ?? (LoomView.interfaceRightToLeft ? .rightToLeft : .leftToRight) }
         set {
@@ -52,7 +46,7 @@ public extension LoomView {
     func scroll(_ element: Element, byX dx: CGFloat) {
         guard element.moveStrip(by: dx) else { return }
         needsLayout = true
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: window)
     }
 
     func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
@@ -67,65 +61,6 @@ public extension LoomView {
             return top + rows.rowOffsets[index]
         }
         return nil
-    }
-
-    func scrollPosition() -> LoomScrollPosition? { firstScroll().flatMap { scrollPosition(of: $0) } }
-
-    func scrollPosition(id: String) -> LoomScrollPosition? {
-        element(id: id).flatMap { $0.kind == .scroll ? scrollPosition(of: $0) : nil }
-    }
-
-    func scrollPosition(of scroll: Element) -> LoomScrollPosition? {
-        for rows in runtime.lazyForEaches {
-            guard let (owner, top) = rows.verticalListPlace, owner === scroll,
-                  let (key, offset) = LoomRowSearch.firstShown(in: rows, from: scroll.scrollOffset.y - top, height: scroll.frame.height, key: { runtime.rowKey(of: $0) }) else { continue }
-            return LoomScrollPosition(key: key, offset: top + offset - scroll.scrollOffset.y)
-        }
-        return nil
-    }
-
-    func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool = true) {
-        guard let scroll = firstScroll() else { return }
-        setScrollPosition(position, in: scroll, updateImmediately: updateImmediately)
-    }
-
-    func setScrollPosition(_ position: LoomScrollPosition?, in scroll: Element, updateImmediately: Bool = true) {
-        scrolling.held.removeAll { $0.scroll == nil || $0.scroll === scroll }
-        guard let position else { return }
-        scrolling.held.append(.init(scroll: scroll, row: LoomHeldRow(key: position.key, offset: position.offset)))
-        if updateImmediately, committed { updateNow() }
-    }
-
-    func anchorNextUpdate(_ position: LoomScrollPosition, in scroll: Element) {
-        scrolling.held.removeAll { $0.scroll == nil || $0.scroll === scroll }
-        scrolling.held.append(.init(scroll: scroll, row: LoomHeldRow(key: position.key, offset: position.offset), once: true))
-    }
-
-    @discardableResult
-    func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) -> Bool {
-        guard let scroll = element(id: id), scroll.kind == .scroll else { return false }
-        setScrollPosition(position, in: scroll, updateImmediately: updateImmediately)
-        return true
-    }
-
-    internal func rebaseHeldRows() {
-        for index in scrolling.held.indices {
-            guard let scroll = scrolling.held[index].scroll, let offset = scrolling.held[index].row.settledOffset(in: scroll, of: runtime) else { continue }
-            scrolling.held[index].row.offset = offset
-        }
-    }
-
-    internal func placeHeldRows() -> Bool {
-        var moved = false
-        for index in scrolling.held.indices {
-            guard let scroll = scrolling.held[index].scroll, let place = scrolling.held[index].row.place(in: scroll, of: runtime) else { continue }
-            scrolling.held[index].row.index = place.index
-            guard let target = place.target else { continue }
-            scroll.scrollOffset.y = target
-            scroll.sticksToBottom = target >= scroll.maxScrollOffset - 0.5
-            moved = true
-        }
-        return moved
     }
 
     func hostedGlassFrame(id: String) -> CGRect? {
@@ -193,7 +128,7 @@ struct LoomBackingTarget {
         guard let element, let view, let surface, !hidden || surface === view.surface,
               view.backingHides.change(element, on: surface, hidden: hidden) else { return }
         surface.conceal(element, hidden)
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: view.window)
     }
 }
 

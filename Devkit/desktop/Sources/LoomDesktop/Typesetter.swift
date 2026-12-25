@@ -1074,7 +1074,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             return SegmentsLayout.measure(element, self, maxWidth: maxWidth)
         case .tokenField:
             let width = maxWidth.isFinite ? maxWidth : 200
-            return CGSize(width: width, height: min(tokens(element, width: width).height, TokenList.tallest))
+            return CGSize(width: width, height: min(tokens(element, width: width).height, LoomTokenFlow.maximumHeight))
         case .textField where s.lineLimit > 1 || Field.wrapsPlaceholder(element):
             let width = maxWidth.isFinite ? maxWidth : 200, inner = width + s.padding.horizontal - Field.inset(element, self) - Field.edge(element, self)
             let field = Field.block(element, self, width: inner)

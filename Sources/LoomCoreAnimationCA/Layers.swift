@@ -926,13 +926,14 @@ public extension CALayer {
     }
 
     package func shakeSideways() {
-        shake(0.04, from: CGPoint(x: position.x - 3, y: position.y), to: CGPoint(x: position.x + 3, y: position.y))
+        let distance = CGFloat(LoomShakeMotion.distance)
+        shake(LoomShakeMotion.step, from: CGPoint(x: position.x - distance, y: position.y), to: CGPoint(x: position.x + distance, y: position.y))
     }
 
     package func shake(_ duration: Double, from: CGPoint, to: CGPoint) {
         let motion = CABasicAnimation(keyPath: "position")
         motion.duration = duration
-        motion.repeatCount = 4
+        motion.repeatCount = Float(LoomShakeMotion.repeats)
         motion.autoreverses = true
         motion.fromValue = NSValue(point: from)
         motion.toValue = NSValue(point: to)

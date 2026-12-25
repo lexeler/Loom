@@ -43,22 +43,42 @@ final class RadialRing {
         spin = RadialSpin(model.frames(from: time))
     }
 
-    var flowPath: RadialProgressFlowPath {
-        RadialProgressFlowCache.path(diameter: model.diameter, center: model.ringCenter, radius: model.ringRadius)
-    }
-
     func moves(at time: Double) -> Bool { time < model.horizon || spin.map { time < $0.begin + $0.duration } == true }
 
     func angle(at time: Double) -> Double { spin?.angle(at: time) ?? 0 }
 }
 
+final class InfiniteRing {
+    private(set) var motion = InfiniteProgressMotion()
+
+    static func of(_ e: Element) -> InfiniteRing {
+        let ring = e.renderObject as? InfiniteRing ?? InfiniteRing()
+        e.renderObject = ring
+        return ring
+    }
+
+    func update(_ e: Element, at time: Double) {
+        let s = e.style
+        if motion.apply(InfiniteProgressMotion.Style(progress: s.progress, lineWidth: s.lineWidth, inset: s.inset)) != .none { _ = motion.sweep(at: time, moving: true) }
+    }
+}
+
 extension Painter {
+    func infinite(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area) {
+        let s = e.style, ring = InfiniteRing.of(e), now = animations.clock(e, at: time)
+        ring.update(e, at: animations.clock(e, at: time + animations.lag))
+        let circle = InfiniteProgressRing(size: bounds.size, style: ring.motion.style), arc = ring.motion.arc(at: now), top = Double(arc.turn) - .pi / 2
+        let ink = palette.ink(s.foreground ?? s.tint, "accent")
+        guard circle.radius > 0, circle.lineWidth > 0, ink.a * c.alpha > 0 else { return }
+        c.arc(circle.center, Double(circle.radius), top + Double(arc.start) * 2 * .pi, top + Double(arc.end) * 2 * .pi, width: Double(circle.lineWidth), ink)
+        if ring.motion.moves(at: now), !animations.stands(e), !c.t.area(bounds).shared(visible).isEmpty, !RenderWindows.current.isOccluded { again(1.0 / 60) }
+    }
+
     func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let s = e.style, d = bounds.width, half = Double(d) / 2, ring = RadialRing.of(e)
         ring.update(e, scale: scale, at: time, reducesMotion: reducesMotion)
         let frame = ring.model.frame(at: time), body = frame.body, arc = frame.ring
         let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
-        let inner = RadialProgressGlyphGeometry.ringInnerRadius(diameter: d, lineWidth: lineWidth, twist: s.twist)
         let disc = CGRect(x: 0, y: 0, width: d, height: d)
 
         func placed(_ c: Canvas, _ alpha: CGFloat, _ scale: CGFloat) -> Canvas {
@@ -97,30 +117,15 @@ extension Painter {
         }
         func glyphs(_ c: Canvas, stencil: Ink?) {
             let ink = stencil ?? ink
-            func show(_ content: RadialFrame.Content, _ alpha: CGFloat, _ scale: CGFloat) {
-                guard alpha > 0.001 else { return }
-                let c = placed(c, alpha, scale)
-                switch content {
-                case let .morph(value, stem):
-                    let g = RadialProgressGlyphGeometry.morph(diameter: d, ringInnerRadius: inner, value: value)
-                    if stem, g.stem.length > 0.01 { stroke([g.stem.from, g.stem.to], g.lineWidth, ink, c) }
-                    for line in [g.first, g.second] { stroke([line.from, line.to], g.lineWidth, ink, c) }
-                case let .glyph(glyph):
-                    switch RadialGlyphDrawing(glyph, diameter: d, ringInnerRadius: inner, hasCancelIcon: !s.cancelIcon.isEmpty) {
-                    case .none: break
-                    case let .strokes(lines, width): for line in lines { stroke(line, width, ink, c) }
-                    case let .play(origin, scale): play(origin, scale, ink, c)
-                    case let .icon(name): icon(name, stencil, c)
-                    case .cancelIcon: icon(s.cancelIcon, stencil, c)
-                    }
+            for mark in body.marks(diameter: d, lineWidth: lineWidth, twist: s.twist, scale: ring.model.scale, hasCancelIcon: !s.cancelIcon.isEmpty, minStemLength: 0.01) {
+                let c = placed(c, mark.alpha, mark.scale)
+                switch mark.drawing {
+                case .none: break
+                case let .strokes(lines, width): for line in lines { stroke(line, width, ink, c) }
+                case let .play(origin, scale): play(origin, scale, ink, c)
+                case let .icon(name): icon(name, stencil, c)
+                case .cancelIcon: icon(s.cancelIcon, stencil, c)
                 }
-            }
-
-            if let old = body.old { show(old, body.oldAlpha, body.oldScale) }
-            show(body.content, body.old == nil ? 1 : body.alpha, body.old == nil ? 1 : body.scale)
-            if let flow = body.flow {
-                let path = ring.flowPath, back = path.travel(flow)
-                stroke(path.segment(from: back, to: back + path.stemLength), path.arrowLineWidth + (lineWidth - path.arrowLineWidth) * flow, ink, c)
             }
             if arc.alpha > 0, arc.progress > 0 {
                 let radius = Double(ring.model.ringRadius), center = ring.model.ringCenter, turn = ring.angle(at: time) - .pi / 2, end = Double(arc.progress) * 2 * .pi

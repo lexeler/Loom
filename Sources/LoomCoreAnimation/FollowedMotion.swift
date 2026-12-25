@@ -10,6 +10,10 @@ package enum LoomFollowAxis: String {
     package func value(of point: CGPoint) -> CGFloat { self == .x ? point.x : point.y }
 }
 
+package enum LoomFollowRule {
+    package static func follows(repeats: Float, stays: Bool, own: Bool) -> Bool { own || (repeats <= 1 && !stays) }
+}
+
 package struct LoomFollowGeometry: Equatable {
     package let scaleX: CGFloat
     package let scaleY: CGFloat

@@ -4,16 +4,14 @@ import LoomCore
 extension TextQuote {
     var fill: CGColor {
         let fill = code ? (tertiary ?? color) : color
-        return fill.copy(alpha: fill.alpha * (code ? 0.25 : 0.1)) ?? fill
+        return fill.copy(alpha: fill.alpha * TextQuoteMetrics.backgroundAlpha(code: code)) ?? fill
     }
 
-    var headerFill: CGColor { color.copy(alpha: color.alpha * 0.2) ?? color }
+    var headerFill: CGColor { color.copy(alpha: color.alpha * TextQuoteMetrics.headerFillAlpha) ?? color }
 
-    var headerOrigin: CGPoint {
-        CGPoint(x: frame.minX + TextSystem.quoteHeaderInset, y: frame.minY + TextQuoteMetrics.headerBaseline(ascent: headerAscent, height: headerHeight))
-    }
+    var headerOrigin: CGPoint { TextQuoteMetrics.headerOrigin(in: frame, ascent: headerAscent, height: headerHeight) }
 
-    var bar: CGRect { CGRect(x: frame.minX, y: frame.minY, width: TextSystem.quoteBar, height: frame.height) }
+    var bar: CGRect { TextQuoteMetrics.barFrame(in: frame, width: TextSystem.quoteBar) }
 
     func drawBar(in ctx: CGContext) {
         ctx.saveGState()
@@ -65,11 +63,11 @@ extension TextBox {
 
 public extension LoomHostTextLayout {
     static func drawQuoteBar(_ ctx: CGContext, frame: CGRect, radius: CGFloat, lineWidth: CGFloat, tint: CGColor, secondary: CGColor?, tertiary: CGColor?) {
-        let bar = CGRect(x: frame.minX, y: frame.minY, width: lineWidth, height: frame.height)
-        ctx.move(to: CGPoint(x: bar.minX, y: bar.minY + radius))
-        ctx.addArc(tangent1End: CGPoint(x: bar.minX, y: bar.minY), tangent2End: CGPoint(x: bar.minX + radius, y: bar.minY), radius: radius)
-        ctx.addLine(to: CGPoint(x: bar.minX + radius, y: bar.maxY))
-        ctx.addArc(tangent1End: CGPoint(x: bar.minX, y: bar.maxY), tangent2End: CGPoint(x: bar.minX, y: bar.maxY - radius), radius: radius)
+        let bar = TextQuoteMetrics.barFrame(in: frame, width: lineWidth), clamped = TextQuoteStripes.radius(bar, maxRadius: radius)
+        ctx.move(to: CGPoint(x: bar.minX, y: bar.minY + clamped))
+        ctx.addArc(tangent1End: CGPoint(x: bar.minX, y: bar.minY), tangent2End: CGPoint(x: bar.minX + clamped, y: bar.minY), radius: clamped)
+        ctx.addLine(to: CGPoint(x: bar.minX + clamped, y: bar.maxY))
+        ctx.addArc(tangent1End: CGPoint(x: bar.minX, y: bar.maxY), tangent2End: CGPoint(x: bar.minX, y: bar.maxY - clamped), radius: clamped)
         ctx.closePath()
         ctx.clip()
         guard let secondary else {
@@ -78,28 +76,21 @@ public extension LoomHostTextLayout {
             return
         }
         let stripes = TextQuoteStripes(secondaryAlpha: secondary.alpha, hasTertiary: tertiary != nil), monochrome = stripes.isMonochrome
-        if monochrome {
-            ctx.setFillColor(tint.copy(alpha: tint.alpha * 0.2) ?? tint)
-            ctx.fill(bar)
-            ctx.setFillColor(tint)
-        } else {
-            ctx.setFillColor(tint)
-            ctx.fill(bar)
-            ctx.setFillColor(secondary)
-        }
+        ctx.setFillColor(monochrome ? (tint.copy(alpha: tint.alpha * TextQuoteStripes.monochromeBaseAlpha) ?? tint) : tint)
+        ctx.fill(bar)
+        ctx.setFillColor(monochrome ? tint : secondary)
         func dashes(isTertiary: Bool) {
             for top in stripes.tops(in: bar, isTertiary: isTertiary) {
-                ctx.move(to: CGPoint(x: bar.minX, y: top + TextQuoteStripes.slant))
-                ctx.addLine(to: CGPoint(x: bar.maxX, y: top))
-                ctx.addLine(to: CGPoint(x: bar.maxX, y: top + stripes.height))
-                ctx.addLine(to: CGPoint(x: bar.minX, y: top + stripes.height + TextQuoteStripes.slant))
+                let points = stripes.parallelogram(top, in: bar)
+                ctx.move(to: points[0])
+                for point in points.dropFirst() { ctx.addLine(to: point) }
                 ctx.closePath()
                 ctx.fillPath()
             }
         }
         dashes(isTertiary: false)
         if let tertiary {
-            ctx.setFillColor(monochrome ? (tint.copy(alpha: 0.4) ?? tint) : tertiary)
+            ctx.setFillColor(monochrome ? (tint.copy(alpha: TextQuoteStripes.monochromeTertiaryAlpha) ?? tint) : tertiary)
             dashes(isTertiary: true)
         }
     }

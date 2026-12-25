@@ -3,7 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import LoomNavigation
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class NativePlaybackTests: XCTestCase {
@@ -22,6 +22,55 @@ final class NativePlaybackTests: XCTestCase {
 
     private func view(_ source: String, _ factory: @escaping LoomNativeControlFactory) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), frame: window.root.bounds, media: factory, trust: .app)
+    }
+
+    func testAHiddenViewRestsItsMediaUntilItIsShownAgain() throws {
+        let player = Player()
+        let view = try view("Media(\"one\").frame(width: 40, height: 30)") { _, _ in player }
+        let holder = LoomHostView(frame: window.root.bounds)
+        holder.addSubview(view)
+        window.root.addSubview(holder)
+        view.updateNow()
+        XCTAssertEqual(player.changes, [true])
+        holder.isHidden = true
+        XCTAssertEqual(player.changes, [true, false])
+        holder.isHidden = false
+        XCTAssertEqual(player.changes, [true, false, true])
+        view.isHidden = true
+        XCTAssertEqual(player.changes, [true, false, true, false])
+    }
+
+    private func wait(seconds: Double) {
+        let done = expectation(description: "time passes")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { done.fulfill() }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testMediaWaitsForAFastScrollToEndAndForADwellDuringASlowOne() throws {
+        for distance in [CGFloat(5000), 0.5] {
+            var players: [Player] = []
+            let view = try view("""
+            VStack {
+                Media("one").frame(width: 40, height: 30)
+                Media("two").frame(width: 40, height: 30)
+            }
+            """) { _, _ in
+                players.append(Player())
+                return players.last
+            }
+            window.root.addSubview(view)
+            view.updateNow()
+            view.pacesHostedStartsWhileScrolling = true
+            view.setPlaybackActive(false)
+            let now = LoomHostMotion.now()
+            view.hostedPace.note(.zero, at: now)
+            view.hostedPace.note(CGPoint(x: 0, y: distance), at: now + 0.01)
+            view.setPlaybackActive(true)
+            XCTAssertEqual(players.map(\.changes), [[true, false], [true, false]], "\(distance)")
+            wait(seconds: 0.6)
+            XCTAssertEqual(players.map(\.changes), [[true, false, true], [true, false, true]], "\(distance)")
+            view.removeFromSuperview()
+        }
     }
 
     func testPlaybackFollowsTheWindowAndThePauseRootWithoutRestartingOnLayout() throws {

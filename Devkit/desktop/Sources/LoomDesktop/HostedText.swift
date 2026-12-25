@@ -44,12 +44,7 @@ struct HostedText {
     }
 
     func action(at p: CGPoint) -> (index: Int, frame: CGRect)? {
-        for areas in [true, false] {
-            for (index, action) in actions.enumerated() where action.isArea == areas {
-                if let frame = action.frames.first(where: { $0.contains(p) }) { return (index, frame) }
-            }
-        }
-        return nil
+        LoomTextActionRules.firstHit(in: actions, isArea: \.isArea) { _, action in action.frames.first { $0.contains(p) } }
     }
 
     let generation: UInt64

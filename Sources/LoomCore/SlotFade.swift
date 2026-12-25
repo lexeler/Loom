@@ -1,6 +1,14 @@
 import Foundation
 
 public struct LoomSlotFade: Equatable {
+    public enum Step: Equatable {
+        case stay
+        case place
+        case move(from: [Double], LoomCurve)
+    }
+
+    public static let strengths: [Double] = [0, 1, 1, 0]
+
     public let start: Double
     public let end: Double
     public let curve: LoomCurve?
@@ -18,6 +26,14 @@ public struct LoomSlotFade: Equatable {
     }
 
     public var locations: [Double] { [0, Double(Float(start)), Double(Float(end)), 1] }
+
+    public static func hides(_ locations: [Double]) -> Bool { locations.count == strengths.count && (locations[1] > 0 || locations[2] < 1) }
+
+    public func step(from placed: [Double]?, shown: @autoclosure () -> [Double]?) -> Step {
+        guard locations != placed else { return .stay }
+        guard let curve, let from = shown() ?? placed else { return .place }
+        return .move(from: from, curve)
+    }
 }
 
 public struct LoomSlotSurfacePlan: Equatable {

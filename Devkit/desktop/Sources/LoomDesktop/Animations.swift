@@ -541,6 +541,7 @@ private final class DesktopKeyframes {
     let path: PathTrack?
     let source: LoomKeyframes
     let onlyOpacityAndRectMask: Bool
+    private let onlyNumbers: Bool
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
     let fill: KeyframeFill?
@@ -612,10 +613,22 @@ private final class DesktopKeyframes {
             }
         }
         tracks = channels
+        onlyNumbers = !k.sampled && k.timeline == nil && k.colors.isEmpty && k.lists.isEmpty && k.params.isEmpty && k.events.isEmpty &&
+            k.values.keys.allSatisfy { channels[$0] != nil }
         letters = LetterTrack(k, for: element, isSampled: isSampled, y: channels["y"])
     }
 
     func isPlayed(at now: Double) -> Bool { clock.progress(at: now) == nil && retiming?.isRunning != true }
+
+    func rest(at now: Double) -> Double? {
+        guard onlyNumbers, let progress = clock.progress(at: now) else { return nil }
+        var end = 1.0
+        for track in tracks.values {
+            guard let rest = track.rest(from: progress) else { return nil }
+            end = min(end, rest)
+        }
+        return clock.wait(for: end, at: now)
+    }
 
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double, host: Double, ends: Bool) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }, own = scrub ?? clock.progress(at: now)
@@ -836,7 +849,7 @@ final class Animations {
     private var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
     private var slides: [ObjectIdentifier: Slide] = [:]
     private let matching: Set<Int32>
-    private var matched = MatchedViews()
+    private var matched = LoomMatchedViews<(frame: CGRect, radii: Radii)>()
     private var carriers: Set<ObjectIdentifier> = []
     var scrolled = Scrolled()
     private(set) var lag = 0.0
@@ -917,9 +930,7 @@ final class Animations {
 
     func matches(_ e: Element) -> Bool { !matching.isEmpty && lag == 0 && matching.contains(e.node) && !e.style.matchedGeometry.isEmpty }
 
-    func note(_ e: Element, _ frame: CGRect, _ radii: Radii) {
-        matched.note(e, frame, radii)
-    }
+    func note(_ e: Element, _ frame: CGRect, _ radii: Radii) { matched.note(e, (frame: frame, radii: radii)) }
 
     func arrive(_ e: Element, in place: Affine, _ model: @autoclosure () -> Shown) -> Bool {
         guard lag == 0, matching.contains(e.node), motion(of: e) == nil, left[ObjectIdentifier(e)] == nil,
@@ -1073,6 +1084,11 @@ final class Animations {
         return motion.frames?.onlyOpacityAndRectMask == true
     }
 
+    func pause(of e: Element) -> Double? {
+        guard timed.isEmpty, lag == 0, let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return nil }
+        return motion.frames?.rest(at: time)
+    }
+
     func settle(_ e: Element, _ rest: Rest) {
         let id = ObjectIdentifier(e)
         guard let motion = found(e) else { return }
@@ -1096,12 +1112,9 @@ final class Animations {
     }
 
     func curves(_ s: ElementStyle) -> (move: LoomCurve?, dress: LoomCurve?) {
-        guard !still, !tracking else { return (nil, nil) }
-        if s.animation > 0 {
-            let curve = s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
-            return (curve, curve)
-        }
-        return (update?.curve, update?.onlyMoves == false ? update?.curve : nil)
+        guard !still, !tracking, s.animation > 0 || update != nil else { return (nil, nil) }
+        let curve = LoomCurve.matched(styleCurve: s.animation > 0 ? s.animationCurve : nil, styleDuration: s.animation, updateCurve: update?.curve, updateDuration: update?.curve.duration ?? 0)
+        return (curve, s.animation > 0 || update?.onlyMoves == false ? curve : nil)
     }
 
     func shown(_ e: Element, _ known: Known, _ rest: Rest, palette: Palette, reduced: Bool, _ model: () -> Shown) -> (look: Moving, running: Bool) {

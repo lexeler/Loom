@@ -5,18 +5,6 @@ public enum LoomPieChartSimulation {
     public static let hoverStep: Double = 0.016 * 8 * 60 / hoverRate
     public static let maxFrames = 512
 
-    public struct SliceRange: Equatable {
-        public let id: String
-        public let start: Double
-        public let end: Double
-
-        public init(id: String, start: Double, end: Double) {
-            self.id = id
-            self.start = start
-            self.end = end
-        }
-    }
-
     public static func easeInOut(_ x: Double) -> Double {
         let x1 = 0.42, y1 = 0.0, x2 = 0.58, y2 = 1.0
         func a(_ a1: Double, _ a2: Double) -> Double { 1 - 3 * a2 + 3 * a1 }
@@ -61,24 +49,5 @@ public enum LoomPieChartSimulation {
             count += 1
         }
         return (outSel, outRad, count)
-    }
-
-    public static func hitSliceId(point: CGPoint, size: CGSize, strokeWidth: Double, slices: [SliceRange]) -> String? {
-        let centerX = Double(size.width) / 2
-        let centerY = Double(size.height) / 2
-        let side = min(Double(size.width), Double(size.height))
-        let radius = side / 2 - strokeWidth - 8
-        let innerRadius = side / 2.5 / 2
-        let dx = centerX - Double(point.x)
-        let dy = centerY - Double(point.y)
-        let distance = hypot(dx, dy)
-        if distance > radius || distance < innerRadius { return nil }
-        let angle = atan2(dy, dx) + .pi
-        for slice in slices {
-            if angle >= slice.start && angle <= slice.end || angle + .pi * 2 >= slice.start && angle + .pi * 2 <= slice.end {
-                return slice.id
-            }
-        }
-        return nil
     }
 }

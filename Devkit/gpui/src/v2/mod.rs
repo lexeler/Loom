@@ -269,10 +269,28 @@ impl Surface {
         self.renderer.observer = previous;
         self.pending = if encoded.load(Ordering::Acquire) {
             self.shown = Some(shown);
+            if !self.marks_damage {
+                self.scene.clear();
+                self.painted = false;
+            }
             Damage::None
         } else {
             Damage::Full
         };
+    }
+
+    fn idle(&mut self, still: bool) {
+        if self.pending != Damage::None {
+            return;
+        }
+        if still {
+            self.cache.release_idle();
+            self.scene.clear();
+            self.painted = false;
+        } else {
+            self.cache.skip_paint();
+            self.cache.skip_paint();
+        }
     }
 
     fn mark_damage(&mut self) {
@@ -386,6 +404,14 @@ fn parts<'a>(frame: &'a Frame<'a>) -> Vec<&'a [u8]> {
 #[ffi_export]
 pub fn loom_gpui_v2_stage(id: u64, frame: Frame<'_>) -> bool {
     with_surface(id, |surface| surface.stage(&parts(&frame)))
+}
+
+#[ffi_export]
+pub fn loom_gpui_v2_idle(id: u64, still: bool) -> bool {
+    with_surface(id, |surface| {
+        surface.idle(still);
+        Ok(())
+    })
 }
 
 #[ffi_export]

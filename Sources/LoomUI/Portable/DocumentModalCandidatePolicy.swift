@@ -11,10 +11,6 @@ public enum LoomDocumentModalCandidatePolicy {
         !hasSourceView && regionPlanEnabled
     }
 
-    public static func shouldMorph(hasSource: Bool, hasSnapshot: Bool, hasRegion: Bool) -> Bool {
-        hasSource || hasSnapshot || hasRegion
-    }
-
     public static func shouldRestoreLiveContainer(morphStarted: Bool) -> Bool {
         !morphStarted
     }

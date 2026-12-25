@@ -18,12 +18,14 @@ final class GPUIMirrorChanges {
     func retime(_ layer: CALayer) {
         lock.lock()
         retimed += 1
+        log.touch(ObjectIdentifier(layer), .motion)
         lock.unlock()
-        touch(layer, .motion)
     }
 
     func touch(_ layer: CALayer, _ parts: GPUILayerParts) {
-        change { $0.touch(ObjectIdentifier(layer), parts) }
+        lock.lock()
+        log.touch(ObjectIdentifier(layer), parts)
+        lock.unlock()
     }
 
     func add(_ reader: AnyObject) {
@@ -622,12 +624,20 @@ private extension GPUIAnimationSource.Kind {
 extension GPUILayerTracks {
     convenience init?(_ layer: CALayer, model: GPUILayerGeometry, after last: GPUILayerTracks? = nil) {
         guard let keys = layer.animationKeys() else { return nil }
-        self.init(keys.map { layer.animation(forKey: $0) }, after: last, transform: model.trackTransform, looks: GPUILayerLooks(layer: layer),
+        self.init(layer, animations: keys.map { layer.animation(forKey: $0) }, model: model, after: last)
+    }
+
+    convenience init?(_ layer: CALayer, animations: [CAAnimation?], model: GPUILayerGeometry, after last: GPUILayerTracks? = nil) {
+        self.init(animations, after: last, transform: model.trackTransform, looks: GPUILayerLooks(layer: layer),
                   source: { GPUIAnimationSource($0) }) { $0.value($1) }
     }
 
     static func isPending(_ layer: CALayer) -> Bool {
         layer.animationKeys()?.contains { layer.animation(forKey: $0)?.beginTime == 0 } ?? false
+    }
+
+    static func isPending(_ animations: [CAAnimation?]) -> Bool {
+        animations.contains { $0?.beginTime == 0 }
     }
 }
 

@@ -1,53 +1,7 @@
 import AppKit
 import LoomCore
 
-public final class LoomCoreTextLayout: LoomTextLayout {
-    public let host: LoomHostTextLayout
-    public let lineGeometry: [LoomTextLine]
-    public let truncated: Bool
-
-    public let selectionText: NSAttributedString?
-    public let paragraph: TextSystem.AttributedParagraphShape?
-
-    init(host: LoomHostTextLayout, truncated: Bool, selectionText: NSAttributedString?, paragraph: TextSystem.AttributedParagraphShape? = nil) {
-        self.selectionText = selectionText
-        self.paragraph = paragraph
-        self.host = host
-        self.truncated = truncated
-        lineGeometry = zip(host.lines, host.origins).map { line, origin in
-            let range = CTLineGetStringRange(line)
-            return LoomTextLine(range: NSRange(location: range.location, length: range.length), origin: origin,
-                                width: TextSystem.attributedLineWidth(line),
-                                rightToLeft: TextSystem.attributedLineContainsRightToLeftRuns(line), glyphCount: CTLineGetGlyphCount(line))
-        }
-    }
-
-    public var size: CGSize { host.size }
-    public var lineHeight: CGFloat { host.lineHeight }
-
-    private func lineIndex(atY y: CGFloat) -> Int? {
-        guard !lineGeometry.isEmpty else { return nil }
-        for index in 0 ..< lineGeometry.count - 1 where y < (lineGeometry[index].origin.y + lineGeometry[index + 1].origin.y) / 2 {
-            return index
-        }
-        return lineGeometry.count - 1
-    }
-
-    public func characterIndex(at point: CGPoint) -> Int? {
-        guard let index = lineIndex(atY: point.y) else { return nil }
-        let origin = lineGeometry[index].origin
-        let found = CTLineGetStringIndexForPosition(host.lines[index], CGPoint(x: point.x - origin.x, y: 0))
-        return found == kCFNotFound ? nil : found
-    }
-
-    public func offset(ofCharacter index: Int) -> CGPoint? {
-        guard index >= 0, index <= host.string.length else { return nil }
-        let inside = lineGeometry.firstIndex { NSLocationInRange(index, $0.range) }
-        guard let line = inside ?? lineGeometry.lastIndex(where: { NSMaxRange($0.range) == index }) else { return nil }
-        let origin = lineGeometry[line].origin
-        return CGPoint(x: origin.x + CTLineGetOffsetForStringIndex(host.lines[line], index, nil), y: origin.y)
-    }
-
+extension LoomCoreTextLayout {
     public func draw(in context: CGContext, at origin: CGPoint) {
         for (line, lineOrigin) in zip(host.lines, host.origins) {
             context.textPosition = CGPoint(x: origin.x + lineOrigin.x, y: origin.y + lineOrigin.y)
@@ -57,16 +11,7 @@ public final class LoomCoreTextLayout: LoomTextLayout {
 }
 
 public final class LoomCoreTextBackend: LoomTextBackend {
-    public static let shared = LoomCoreTextBackend()
-
-    struct Shaped {
-        let lines: [CTLine]
-        let origins: [CGPoint]
-        let size: CGSize
-        let lineHeight: CGFloat
-        let truncated: Bool
-        var paragraph: TextSystem.AttributedParagraphShape? = nil
-    }
+    static let hostLayoutVouchedKeys: Set<String> = [kCTRunDelegateAttributeName as String]
 
     private struct LayoutKey: Hashable {
         let request: LoomTextRequest
@@ -127,10 +72,6 @@ public final class LoomCoreTextBackend: LoomTextBackend {
         previousWidths.removeAll()
         layoutCost = 0
         lock.unlock()
-    }
-
-    public func layout(_ request: LoomTextRequest, palette: LoomTextPalette) -> LoomTextLayout? {
-        coreLayout(request, theme: palette as? LoomTheme ?? .light)
     }
 
     public func lineHeight(_ font: FontSpec, palette: LoomTextPalette) -> CGFloat {
@@ -252,22 +193,6 @@ public final class LoomCoreTextBackend: LoomTextBackend {
                                   paragraph: shaped.paragraph)
     }
 
-    static func truncation(_ key: UInt8) -> CTLineTruncationType {
-        key == 1 ? .middle : key == 2 ? .start : .end
-    }
-
-    static func truncated(_ line: LoomShapedLine, width: CGFloat, _ key: UInt8, token: LoomShapedLine) -> LoomShapedLine? {
-        LoomTypesetter.truncated(line, width: width, truncation: truncation(key), token: token)
-    }
-
-    static func truncation(_ truncation: LoomTextTruncation) -> CTLineTruncationType {
-        switch truncation {
-        case .end: return .end
-        case .middle: return .middle
-        case .start: return .start
-        }
-    }
-
     static func shape(_ text: NSAttributedString, maxWidth: CGFloat, alignment: LoomTextAlignment, lineLimit: Int?, truncation: CTLineTruncationType, mode: LoomTextLineMode = .standard,
                       alignsToSystemBaseline: Bool = true, wrapsBeforeTruncating: Bool = false, embedded: [NSRange] = [], pixelScale: CGFloat? = nil) -> Shaped? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
@@ -351,20 +276,6 @@ extension TextSystem {
         return metrics.height + metrics.spacing
     }
 
-    static func attributedLineWidth(_ line: CTLine) -> CGFloat {
-        LoomTypesetter.lineWidth(line)
-    }
-
-    static func truncate(_ original: CTLine, maxWidth: CGFloat, truncation: CTLineTruncationType,
-                                 token: () -> CTLine) -> (line: CTLine, truncated: Bool, source: CTLine?) {
-        let result = LoomTypesetter.truncate(original, maxWidth: maxWidth, truncation: truncation, token: token)
-        return (result.line, result.truncated, result.truncated ? original : nil)
-    }
-
-    static func attributedLineContainsRightToLeftRuns(_ line: CTLine) -> Bool {
-        (CTLineGetGlyphRuns(line) as! [CTRun]).contains { CTRunGetStatus($0).contains(.rightToLeft) }
-    }
-
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end, mode: LoomTextLineMode = .standard, vouchedKeys: Set<String> = []) -> LoomHostTextLayout? {
         guard let shaped = LoomCoreTextBackend.shape(text, maxWidth: maxWidth, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode) else { return nil }
         return LoomHostTextLayout(lines: shaped.lines, origins: shaped.origins, size: shaped.size, lineHeight: shaped.lineHeight,
@@ -411,230 +322,163 @@ extension PickerEmojiRaster {
     }
 }
 
+extension LoomCoreTextBackend.Label {
+    public init(_ text: String, font: LoomFont, color: CGColor? = nil, alignment: NSTextAlignment? = nil, lineBreak: NSLineBreakMode? = nil, kern: CGFloat? = nil) {
+        var fields: [NSAttributedString.Key: Any] = [.font: font]
+        if let color { fields[.foregroundColor] = color.native }
+        if let alignment {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = alignment
+            if let lineBreak { paragraph.lineBreakMode = lineBreak }
+            fields[.paragraphStyle] = paragraph
+        }
+        if let kern { fields[.kern] = kern }
+        self.init(storage: NSAttributedString(string: text, attributes: fields))
+    }
+
+    public init(input: NSAttributedString) {
+        self.init(storage: NSAttributedString(attributedString: input))
+    }
+
+    init?(spans: Value, theme: LoomTheme) {
+        let rich = LoomSpans.parse(spans)
+        let source = rich.string as NSString
+        let result = NSMutableAttributedString()
+        for run in rich.runs where run.location >= 0 && run.length > 0 && run.range.upperBound <= source.length {
+            let font = LoomFont.systemFont(ofSize: CGFloat(run.size ?? 13), weight: LoomTheme.weight(run.weight ?? "regular"))
+            let ink = theme.color(run.color, default: "text")
+            result.append(Self(source.substring(with: run.range), font: font, color: ink).storage)
+        }
+        guard result.length > 0 else { return nil }
+        self.init(storage: result)
+    }
+
+    public var typesetter: CTTypesetter { CTTypesetterCreateWithAttributedString(storage) }
+
+    private static let newlines = CFCharacterSetCreateWithBitmapRepresentation(nil, CFCharacterSetCreateBitmapRepresentation(nil, CFCharacterSetGetPredefined(.newline)))!
+
+    private var characters: NSString { CFAttributedStringGetString(storage)! as NSString }
+
+    func paragraphStart(at index: Int) -> Int { characters.paragraphRange(for: NSRange(location: index, length: 0)).location }
+
+    func startsWithLetter(at index: Int) -> Bool {
+        guard index < length else { return false }
+        let text = characters
+        let first = text.character(at: index)
+        if first < 0x80 { return (65...90).contains(first) || (97...122).contains(first) }
+        return text.substring(with: text.rangeOfComposedCharacterSequence(at: index)).first?.isLetter == true
+    }
+
+    var containsNewline: Bool {
+        guard length > 0 else { return false }
+        let text = CFAttributedStringGetString(storage)!
+        return CFStringFindCharacterFromSet(text, Self.newlines, CFRange(location: 0, length: length), [], nil)
+    }
+
+    var isSingleParagraph: Bool { !contains(Self.paragraphChanges) }
+    var keepsDirection: Bool { !contains(Self.directionChanges) }
+
+    private func contains(_ set: CharacterSet) -> Bool {
+        CFStringFindCharacterFromSet(CFAttributedStringGetString(storage)!, set as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
+    }
+
+    var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
+
+    func tailBreaker(at start: Int, paragraphStart: (Int) -> Int) -> LoomTypesetter.Breaker? {
+        let text = CFAttributedStringGetString(storage)!
+        func latin(_ i: Int) -> Bool {
+            let code = CFStringGetCharacterAtIndex(text, i)
+            return (65...90).contains(code) || (97...122).contains(code)
+        }
+        guard start > 128 else { return nil }
+        var boundary = start - LoomTypesetter.Breaker.tailLead
+        let paragraph = paragraphStart(boundary)
+        if latin(paragraph) {
+            while boundary > paragraph && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
+                boundary -= 1
+            }
+        } else {
+            boundary = paragraph
+        }
+        return boundary > 0 ? LoomTypesetter.Breaker(tailOf: storage, from: boundary) : nil
+    }
+
+    func matches(_ previous: Self, from start: Int, to end: Int) -> Bool {
+        guard start < end, end < length, end < previous.length else { return false }
+        let range = CFRange(location: start, length: end - start)
+        let before = CFStringCreateWithSubstring(nil, CFAttributedStringGetString(previous.storage), range)
+        guard CFStringCompareWithOptions(CFAttributedStringGetString(storage), before, range, []) == .compareEqualTo else { return false }
+        var index = start
+        while index < end {
+            var a = CFRange(), b = CFRange()
+            let lhs = CFAttributedStringGetAttributes(storage, index, &a)
+            let rhs = CFAttributedStringGetAttributes(previous.storage, index, &b)
+            guard CFEqual(lhs, rhs) else { return false }
+            index = min(a.location + a.length, b.location + b.length)
+        }
+        return true
+    }
+
+    public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: CTLineTruncationType = .end) -> LoomHostTextLayout? {
+        TextSystem.shapeAttributedText(storage, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation)
+    }
+
+    public func replacingForeground(withAttribute key: String) -> Self {
+        guard storage.length > 0, let color = storage.attribute(.init(key), at: 0, effectiveRange: nil) else { return self }
+        let result = NSMutableAttributedString(attributedString: storage)
+        result.recolor(color, NSRange(location: 0, length: result.length))
+        return Self(input: result)
+    }
+
+    public func replacingForeground(_ color: CGColor) -> Self {
+        let result = NSMutableAttributedString(attributedString: storage)
+        result.recolor(color.native, NSRange(location: 0, length: result.length))
+        return Self(input: result)
+    }
+
+    public func singleLine(maxWidth: CGFloat) -> LoomHostTextLayout? {
+        TextSystem.prepareSingleLine(storage, maxWidth: maxWidth)
+    }
+
+    func shapeLayout(lineLimit: Int, truncation: CTLineTruncationType, width: CGFloat, alignment: LoomTextAlignment) -> LoomCoreTextBackend.Shaped? {
+        LoomCoreTextBackend.shape(storage, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, alignsToSystemBaseline: false)
+    }
+
+    public var size: CGSize { storage.size() }
+    public var line: CTLine { CTLineCreateWithAttributedString(storage) }
+    public var fontAndColorRuns: [(font: LoomFont, color: CGColor)]? {
+        var runs: [(font: LoomFont, color: CGColor)] = []
+        var plain = true
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, _, stop in
+            guard attributes.keys.allSatisfy({ $0 == .font || $0 == .foregroundColor }),
+                  let font = LoomFont.attribute(attributes[.font]), let color = attributes[.foregroundColor] as? NSColor else {
+                plain = false
+                stop.pointee = true
+                return
+            }
+            runs.append((font, color.cgColor))
+        }
+        return plain ? runs : nil
+    }
+
+    public func foreground(at index: Int) -> CGColor? {
+        index >= 0 && index < storage.length ? (storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor)?.cgColor : nil
+    }
+    public func draw(at point: CGPoint) { storage.draw(at: point) }
+    public func draw(in rect: CGRect) { storage.draw(in: rect) }
+}
+
+extension LoomCoreTextBackend.LabelLayout {
+    public func drawFirstLine(in context: CGContext, at origin: CGPoint, filter: LoomHostTextContentFilter? = nil) {
+        guard let (line, frame) = firstLine else { return }
+        TextBox.configureGlyphDrawing(in: context, smooth: context.smoothsFontsAtItsScale)
+        context.textPosition = CGPoint(x: origin.x + penOffset(line, width: size.width), y: origin.y + frame.minY)
+        if let filter { filter.draw(line, in: context) }
+        else { CTLineDraw(line, context) }
+    }
+}
+
 extension LoomCoreTextBackend {
-    public struct Label: Hashable {
-        let storage: NSAttributedString
-
-        public init(_ text: String, font: LoomFont, color: CGColor? = nil, alignment: NSTextAlignment? = nil, lineBreak: NSLineBreakMode? = nil, kern: CGFloat? = nil) {
-            var fields: [NSAttributedString.Key: Any] = [.font: font]
-            if let color { fields[.foregroundColor] = color.native }
-            if let alignment {
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.alignment = alignment
-                if let lineBreak { paragraph.lineBreakMode = lineBreak }
-                fields[.paragraphStyle] = paragraph
-            }
-            if let kern { fields[.kern] = kern }
-            storage = NSAttributedString(string: text, attributes: fields)
-        }
-
-        public init(input: NSAttributedString) {
-            storage = NSAttributedString(attributedString: input)
-        }
-
-        public static let empty = Label(storage: NSAttributedString())
-
-        init?(spans: Value, theme: LoomTheme) {
-            let rich = LoomSpans.parse(spans)
-            let source = rich.string as NSString
-            let result = NSMutableAttributedString()
-            for run in rich.runs where run.location >= 0 && run.length > 0 && run.range.upperBound <= source.length {
-                let font = LoomFont.systemFont(ofSize: CGFloat(run.size ?? 13), weight: LoomTheme.weight(run.weight ?? "regular"))
-                let ink = theme.color(run.color, default: "text")
-                result.append(Label(source.substring(with: run.range), font: font, color: ink).storage)
-            }
-            guard result.length > 0 else { return nil }
-            storage = result
-        }
-
-        public var string: String { storage.string }
-        public var length: Int { storage.length }
-        public var typesetter: CTTypesetter { CTTypesetterCreateWithAttributedString(storage) }
-
-        private static let newlines = CFCharacterSetCreateWithBitmapRepresentation(nil, CFCharacterSetCreateBitmapRepresentation(nil, CFCharacterSetGetPredefined(.newline)))!
-        private static let directionChanges = CharacterSet(charactersIn: "\u{0B}\u{0C}\u{0D}\u{85}\u{2028}\u{2029}\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
-        private static let paragraphChanges = directionChanges.union(.newlines)
-
-        private var characters: NSString { CFAttributedStringGetString(storage)! as NSString }
-
-        func paragraphStart(at index: Int) -> Int { characters.paragraphRange(for: NSRange(location: index, length: 0)).location }
-
-        func startsWithLetter(at index: Int) -> Bool {
-            guard index < length else { return false }
-            let text = characters
-            let first = text.character(at: index)
-            if first < 0x80 { return (65...90).contains(first) || (97...122).contains(first) }
-            return text.substring(with: text.rangeOfComposedCharacterSequence(at: index)).first?.isLetter == true
-        }
-
-        var containsNewline: Bool {
-            guard length > 0 else { return false }
-            let text = CFAttributedStringGetString(storage)!
-            return CFStringFindCharacterFromSet(text, Self.newlines, CFRange(location: 0, length: length), [], nil)
-        }
-
-        var isSingleParagraph: Bool { !contains(Self.paragraphChanges) }
-        var keepsDirection: Bool { !contains(Self.directionChanges) }
-
-        private func contains(_ set: CharacterSet) -> Bool {
-            CFStringFindCharacterFromSet(CFAttributedStringGetString(storage)!, set as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
-        }
-
-        var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
-
-        func tailBreaker(at start: Int, paragraphStart: (Int) -> Int) -> LoomTypesetter.Breaker? {
-            let text = CFAttributedStringGetString(storage)!
-            func latin(_ i: Int) -> Bool {
-                let code = CFStringGetCharacterAtIndex(text, i)
-                return (65...90).contains(code) || (97...122).contains(code)
-            }
-            guard start > 128 else { return nil }
-            var boundary = start - LoomTypesetter.Breaker.tailLead
-            let paragraph = paragraphStart(boundary)
-            if latin(paragraph) {
-                while boundary > paragraph && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
-                    boundary -= 1
-                }
-            } else {
-                boundary = paragraph
-            }
-            return boundary > 0 ? LoomTypesetter.Breaker(tailOf: storage, from: boundary) : nil
-        }
-
-        func matches(_ previous: Self, from start: Int, to end: Int) -> Bool {
-            guard start < end, end < length, end < previous.length else { return false }
-            let range = CFRange(location: start, length: end - start)
-            let before = CFStringCreateWithSubstring(nil, CFAttributedStringGetString(previous.storage), range)
-            guard CFStringCompareWithOptions(CFAttributedStringGetString(storage), before, range, []) == .compareEqualTo else { return false }
-            var index = start
-            while index < end {
-                var a = CFRange(), b = CFRange()
-                let lhs = CFAttributedStringGetAttributes(storage, index, &a)
-                let rhs = CFAttributedStringGetAttributes(previous.storage, index, &b)
-                guard CFEqual(lhs, rhs) else { return false }
-                index = min(a.location + a.length, b.location + b.length)
-            }
-            return true
-        }
-
-        public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: CTLineTruncationType = .end) -> LoomHostTextLayout? {
-            TextSystem.shapeAttributedText(storage, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation)
-        }
-
-        public func replacingForeground(withAttribute key: String) -> Self {
-            guard storage.length > 0, let color = storage.attribute(.init(key), at: 0, effectiveRange: nil) else { return self }
-            let result = NSMutableAttributedString(attributedString: storage)
-            result.recolor(color, NSRange(location: 0, length: result.length))
-            return Self(input: result)
-        }
-
-        public static func spans(_ spans: Value, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme) -> Self? {
-            let rich = LoomSpans.parse(spans)
-            guard !rich.string.isEmpty, let shaped = LoomSpanShaper.attributed(rich, font: font, color: color, theme: theme, resolvesInk: true) else { return nil }
-            return Self(storage: shaped.text)
-        }
-
-        public func replacingForeground(_ color: CGColor) -> Self {
-            let result = NSMutableAttributedString(attributedString: storage)
-            result.recolor(color.native, NSRange(location: 0, length: result.length))
-            return Self(input: result)
-        }
-
-        public func singleLine(maxWidth: CGFloat) -> LoomHostTextLayout? {
-            TextSystem.prepareSingleLine(storage, maxWidth: maxWidth)
-        }
-
-        public func hostLayout(
-            lines: [CTLine], origins: [CGPoint], size: CGSize, lineHeight: CGFloat, paletteIdentity: Int,
-            fills: [(rect: CGRect, color: CGColor)] = [], spoilers: [(range: NSRange, rect: CGRect)] = [],
-            spoilerColor: CGColor? = nil, emojis: [(range: NSRange, id: String, rect: CGRect)] = [],
-            lineFills: [[(rect: CGRect, color: CGColor)]] = [], onSpoilerReveal: (() -> Void)? = nil
-        ) -> LoomHostTextLayout? {
-            LoomHostTextLayout(lines: lines, origins: origins, size: size, lineHeight: lineHeight, string: storage,
-                               paletteIdentity: paletteIdentity, supported: lines.count == origins.count,
-                               fills: fills, vouchedKeys: [kCTRunDelegateAttributeName as String], spoilers: spoilers,
-                               spoilerColor: spoilerColor, emojis: emojis, lineFills: lineFills, onSpoilerReveal: onSpoilerReveal)
-        }
-
-        public var size: CGSize { storage.size() }
-        public var line: CTLine { CTLineCreateWithAttributedString(storage) }
-        public var firstFont: LoomFont? { storage.length == 0 ? nil : LoomFont.attribute(storage.attribute(.font, at: 0, effectiveRange: nil)) }
-        public var firstColor: CGColor? { foreground(at: 0) }
-        public var fontAndColorRuns: [(font: LoomFont, color: CGColor)]? {
-            var runs: [(font: LoomFont, color: CGColor)] = []
-            var plain = true
-            storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, _, stop in
-                guard attributes.keys.allSatisfy({ $0 == .font || $0 == .foregroundColor }),
-                      let font = LoomFont.attribute(attributes[.font]), let color = attributes[.foregroundColor] as? NSColor else {
-                    plain = false
-                    stop.pointee = true
-                    return
-                }
-                runs.append((font, color.cgColor))
-            }
-            return plain ? runs : nil
-        }
-
-        public func foreground(at index: Int) -> CGColor? {
-            index >= 0 && index < storage.length ? (storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor)?.cgColor : nil
-        }
-        public var bridged: NSAttributedString { storage }
-        public func draw(at point: CGPoint) { storage.draw(at: point) }
-        public func draw(in rect: CGRect) { storage.draw(in: rect) }
-    }
-
-    public final class LabelLayout {
-        public let label: Label
-        public let lineLimit: Int
-        public let truncation: CTLineTruncationType
-        public let width: CGFloat
-        public let alignment: LoomTextAlignment
-        public let lines: [CTLine]
-        public let origins: [CGPoint]
-        public let size: CGSize
-        public let lineHeight: CGFloat
-
-        public init(_ label: Label, lineLimit: Int = 1, truncation: CTLineTruncationType = .end, width: CGFloat = .greatestFiniteMagnitude, alignment: LoomTextAlignment = .leading) {
-            self.label = label
-            self.lineLimit = lineLimit
-            self.truncation = truncation
-            self.width = width
-            self.alignment = alignment
-            let shaped = LoomCoreTextBackend.shape(label.storage, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, alignsToSystemBaseline: false)
-            lines = shaped?.lines ?? []
-            origins = shaped?.origins ?? []
-            size = shaped?.size ?? .zero
-            lineHeight = shaped?.lineHeight ?? 0
-        }
-
-        public static func reusing(_ previous: LabelLayout?, _ label: Label, lineLimit: Int = 1, truncation: CTLineTruncationType = .end, width: CGFloat = .greatestFiniteMagnitude, alignment: LoomTextAlignment = .leading) -> LabelLayout {
-            if let previous, previous.lineLimit == lineLimit, previous.truncation == truncation, previous.width == width, previous.alignment == alignment, previous.label == label {
-                return previous
-            }
-            return LabelLayout(label, lineLimit: lineLimit, truncation: truncation, width: width, alignment: alignment)
-        }
-
-        public var numberOfLines: Int { lines.count }
-
-        public var firstLine: (line: CTLine, frame: CGRect)? {
-            guard let line = lines.first, let origin = origins.first else { return nil }
-            return (line, CGRect(x: 0, y: origin.y, width: ceil(TextSystem.attributedLineWidth(line)), height: lineHeight))
-        }
-
-        public var firstLineWidth: CGFloat { firstLine?.frame.width ?? 0 }
-
-        public func drawFirstLine(in context: CGContext, at origin: CGPoint, filter: LoomHostTextContentFilter? = nil) {
-            guard let (line, frame) = firstLine else { return }
-            TextBox.configureGlyphDrawing(in: context, smooth: context.smoothsFontsAtItsScale)
-            context.textPosition = CGPoint(x: origin.x + penOffset(line, width: size.width), y: origin.y + frame.minY)
-            if let filter { filter.draw(line, in: context) }
-            else { CTLineDraw(line, context) }
-        }
-
-        public func penOffset(_ line: CTLine, width: CGFloat) -> CGFloat {
-            CGFloat(CTLineGetPenOffsetForFlush(line, alignment == .center ? 0.5 : 0, Double(width)))
-        }
-    }
 
     public static func line(_ text: String, font: LoomFont? = nil, ink: CGColor? = nil, kern: CGFloat? = nil, fromContext: Bool = false) -> CTLine {
         var fields: [NSAttributedString.Key: Any] = [:]
@@ -693,8 +537,6 @@ struct LoomDrawnLine {
 }
 
 extension LoomCoreTextBackend.Label {
-    public typealias Spacer = LoomTextSpacer
-
     public struct Span {
         public var text: String
         public var font: LoomFont?
@@ -719,13 +561,6 @@ extension LoomCoreTextBackend.Label {
             self.underline = underline
             self.text = text
             self.font = font
-        }
-
-        public func replacingText(_ text: String, font: LoomFont? = nil) -> Self {
-            var result = self
-            result.text = text
-            if let font { result.font = font }
-            return result
         }
     }
 
@@ -782,17 +617,7 @@ extension LoomCoreTextBackend.Label {
             if span.strikethrough { fields[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             result.append(NSAttributedString(string: span.text, attributes: fields))
         }
-        storage = result
-    }
-
-    public static func markdown(_ text: String, font: LoomFont, boldFont: LoomFont, color: CGColor, linkColor: CGColor) -> Self {
-        let parsed = LoomMarkdown.parse(text)
-        let result = NSMutableAttributedString(string: parsed.string, attributes: [.font: font, .foregroundColor: color.native])
-        for range in parsed.bold where NSMaxRange(range) <= result.length { result.addAttribute(.font, value: boldFont, range: range) }
-        for link in parsed.links where NSMaxRange(link.range) <= result.length {
-            result.addAttributes([.link: link.target, .foregroundColor: linkColor.native], range: link.range)
-        }
-        return Self(input: result)
+        self.init(storage: result)
     }
 
     public func fitting(width: CGFloat) -> (label: Self, truncated: Bool) {
@@ -927,10 +752,6 @@ extension LoomCoreTextBackend {
 }
 
 extension LoomCoreTextBackend.Label {
-    init(storage: NSAttributedString) {
-        self.storage = storage
-    }
-
     func collectInks(_ used: inout Set<Int>, limit: Int) {
         let key = LoomCoreTextBackend.inkKey.rawValue as CFString
         var run = CFRange(location: 0, length: 0)
@@ -939,27 +760,16 @@ extension LoomCoreTextBackend.Label {
             if let index = (value as? NSNumber)?.intValue, index < limit { used.insert(index) }
         }
     }
-
 }
 
 extension LoomCoreTextBackend.Label: LoomParagraphText {
     var paragraphText: Self { self }
-
-    public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
-        TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
-    }
 
     func hidingGlyphs(in ranges: [NSRange]) -> Self {
         guard !ranges.isEmpty else { return self }
         let text = NSMutableAttributedString(attributedString: storage)
         for range in ranges { text.recolor(NSColor.clear, range) }
         return Self(storage: text)
-    }
-
-    func removingStrikethrough() -> Self {
-        let result = NSMutableAttributedString(attributedString: storage)
-        result.removeAttribute(.strikethroughStyle, range: NSRange(location: 0, length: result.length))
-        return Self(storage: result)
     }
 
     var decorationFlags: (strikethrough: Bool, underline: Bool) {
@@ -983,10 +793,6 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
         LoomTypesetter.Breaker(typesetter, length: length, offset: offset)
     }
 
-    public func ellipsis(font: LoomFont, color: CGColor) -> CTLine {
-        LoomCoreTextBackend.ellipsis(font: font, color: color)
-    }
-
     public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> CGColor? {
         (storage.attribute(.foregroundColor, at: location, effectiveRange: &effectiveRange) as? NSColor)?.cgColor
     }
@@ -996,12 +802,6 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
             body(range, LoomDecorationRun(font: LoomFont.attribute(attributes[.font]), color: (attributes[.foregroundColor] as? NSColor)?.cgColor,
                                           strikethrough: attributes[.strikethroughStyle] != nil, underline: attributes[.underlineStyle] != nil))
         }
-    }
-}
-
-extension LoomCoreTextBackend {
-    static func ellipsis(font: LoomFont, color: CGColor) -> CTLine {
-        line("…", font: font, ink: color)
     }
 }
 
@@ -1023,11 +823,7 @@ extension NSMutableAttributedString {
 }
 
 extension LoomCoreTextBackend {
-    static let inkKey = NSAttributedString.Key("LoomInk")
     static let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
-    static let underlineKey = NSAttributedString.Key("LoomUnderline")
-    static let legacyStrikeKey = NSAttributedString.Key("LoomLegacyStrike")
-    static let truncationTokenKey = CTLine.tokenKey
 
     static func foreground(_ attributes: NSDictionary) -> Any? {
         attributes[NSAttributedString.Key.foregroundColor.rawValue as NSString] ?? attributes[kCTForegroundColorAttributeName as NSString]

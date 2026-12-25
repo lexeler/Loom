@@ -108,6 +108,7 @@ struct TextQueries {
             LoomStandardLibrary.environmentQueries[name] = { args, environment in
                 if let type = (environment as? Environment)?.type { return query(TextQueries(type), args) }
                 if let answer = known?(args, environment), answer != .null { return answer }
+                let args = named(args, by: environment as? LoomTextFontProvider)
                 func answer(_ type: Typesetter) -> Value {
                     let measures = ["text.measure", "text.size", "text.drawingSize"].contains(name)
                     return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? query(TextQueries(type), args)
@@ -124,6 +125,22 @@ struct TextQueries {
             }
         }
     }()
+
+    private static func named(_ args: [Value], by fonts: LoomTextFontProvider?) -> [Value] {
+        #if canImport(CoreText)
+        return args
+        #else
+        let key = LoomTextMeasure.fontKey(argument(args, 1))
+        guard !key.style.isEmpty, case var .record(font) = argument(args, 1),
+              let named = fonts?.loomTextFont(style: key.style, weight: key.explicitWeight ? key.weight : nil, size: key.explicitSize ? key.size : nil) else { return args }
+        (font["style"], font["size"], font["weight"]) = (nil, .double(Double(named.pointSize)), .string(named.face.weight.name))
+        if named.face.isMonospaced { font["monospaced"] = .bool(true) }
+        if named.face.hasFixedDigits { font["digits"] = .bool(true) }
+        var args = args
+        args[1] = .record(font)
+        return args
+        #endif
+    }
 
     private static func argument(_ args: [Value], _ i: Int) -> Value { args.indices.contains(i) ? args[i] : .null }
 

@@ -45,8 +45,13 @@ public extension LoomView {
     }
 
     internal func admits(_ mounted: LoomMountedLayer, _ starts: inout LoomHostedStarts, in visible: CGRect) -> Bool {
-        if mounted.isPlayable || starts.dwell == 0 { return true }
-        return starts.admits(since: &mounted.visibleSince, leaves: LoomHostedStarts.leaves(mounted.view.frame, visible: visible, velocity: hostedPace.velocity))
+        if mounted.isPlayable { return true }
+        return admits(mounted.view.frame, since: &mounted.visibleSince, &starts, in: visible)
+    }
+
+    internal func admits(_ frame: CGRect, since: inout Double, _ starts: inout LoomHostedStarts, in visible: CGRect) -> Bool {
+        if starts.dwell == 0 { return true }
+        return starts.admits(since: &since, leaves: LoomHostedStarts.leaves(frame, visible: visible, velocity: hostedPace.velocity))
     }
 
     internal func retryHostedStarts() {

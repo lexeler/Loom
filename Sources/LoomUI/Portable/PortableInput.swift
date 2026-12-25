@@ -41,7 +41,7 @@ public final class LoomPortableInput: LoomInputHost {
     private func accessibilityChanged() { NotificationCenter.default.post(name: Self.accessibilityDidChange, object: nil) }
 
     private func observe(_ name: Notification.Name, of object: AnyObject? = nil, _ action: @escaping () -> Void) -> LoomEventMonitor {
-        let token = NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { _ in action() }, monitor = Monitor()
+        let token = NotificationCenter.default.observe(name, of: object, action), monitor = Monitor()
         monitor.restore = { NotificationCenter.default.removeObserver(token) }
         return monitor
     }

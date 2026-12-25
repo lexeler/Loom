@@ -2,6 +2,11 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+enum RaisedPlane: Hashable {
+    case view
+    case scroll(ObjectIdentifier)
+}
+
 struct RaisedLayer {
     struct Presented {
         let element: Element
@@ -12,6 +17,7 @@ struct RaisedLayer {
     }
 
     let screen: Screen
+    var plane = RaisedPlane.view
     var presented: Presented?
 }
 
@@ -19,7 +25,7 @@ extension Screen {
     func paint(_ layer: RaisedLayer, in rect: CGRect, _ radii: Radii, on canvas: Canvas, betweenFrames isBetween: Bool) {
         let child = layer.screen
         guard let presented = layer.presented else {
-            if isBetween { child.betweenFrames { child.painter.paintRaised(in: rect, radii, on: canvas) } } else { child.painter.paintRaised(in: rect, radii, on: canvas) }
+            if isBetween { child.betweenFrames { child.painter.paintRaised(layer.plane, in: rect, radii, on: canvas) } } else { child.painter.paintRaised(layer.plane, in: rect, radii, on: canvas) }
             return
         }
         func paint() { if child.painter.paint(presented, in: rect, radii, on: canvas) { isShielded = true } }

@@ -2,57 +2,6 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-struct ShaderInput: Equatable {
-    enum Source: Hashable {
-        case asset(String)
-        case noise(UInt32, Int, Int)
-        case values([Float], Int, Int)
-
-        var isMade: Bool {
-            if case .asset = self { return false }
-            return true
-        }
-    }
-
-    static let mostSide = 2048
-    static let mostPixels = 1_048_576
-    private static let wraps = ["clamp", "repeat", "mirror", "zero"]
-
-    let source: Source?
-    let wrap: UInt32
-    let linear: Bool
-
-    private init?(_ value: Value) {
-        guard case let .record(fields) = value, let wrap = Self.wraps.firstIndex(of: fields["wrap"]?.asString ?? "clamp") else { return nil }
-        let filter = fields["filter"]?.asString ?? "linear"
-        guard ["linear", "nearest", "trilinear"].contains(filter) else { return nil }
-        func side(_ name: String) -> Int { fields[name]?.asDouble.flatMap(Int.init(exactly:)) ?? 0 }
-        let width = side("width"), height = side("height"), fits = ShaderInput.accepts(width, height)
-        self.wrap = UInt32(wrap)
-        linear = filter != "nearest" && fields["values"] == nil
-        if let list = fields["values"]?.asList {
-            let numbers = list.compactMap(\.asFiniteFloat)
-            guard fits, list.count <= 65_536, numbers.count == list.count, list.count == width * height else { return nil }
-            source = .values(numbers, width, height)
-        } else if let seed = fields["noise"] {
-            guard fits, let seed = seed.asDouble.flatMap(UInt32.init(exactly:)) else { return nil }
-            source = .noise(seed, width, height)
-        } else {
-            source = fields["asset"]?.asString.map(Source.asset)
-        }
-    }
-
-    static func accepts(_ width: Int, _ height: Int) -> Bool {
-        (1...mostSide).contains(width) && (1...mostSide).contains(height) && width * height <= mostPixels
-    }
-
-    static func list(_ value: Value) -> [ShaderInput] {
-        guard let items = value.asList, items.count <= 2 else { return [] }
-        let inputs = items.compactMap(ShaderInput.init)
-        return inputs.count == items.count ? inputs : []
-    }
-}
-
 struct BoundInput: Equatable {
     let texture: UInt32
     let wrap: UInt32
@@ -67,13 +16,13 @@ final class ShaderTextures {
 
     private struct Parsed {
         let value: Value
-        let inputs: [(input: ShaderInput, number: Int)]
+        let inputs: [(input: LoomShaderTextureSpec, number: Int)]
         var last: [Key?]
         var turn: Int
     }
 
     private var parsed: [ObjectIdentifier: Parsed] = [:]
-    private var numbers: [ShaderInput.Source: Int] = [:]
+    private var numbers: [LoomShaderTextureSpec.Source: Int] = [:]
     private var count = 0
     private var held: [Key: (texture: UInt32, turn: Int)] = [:]
     private var refused: [Key: (turn: Int, closed: Int)] = [:]
@@ -91,30 +40,33 @@ final class ShaderTextures {
         if let found = parsed[id], found.value == value {
             known = found
         } else {
-            let inputs = ShaderInput.list(value).map { ($0, number(of: $0.source)) }
+            let inputs = (LoomShaderTextureSpec.list(value) ?? []).map { ($0, number(of: $0.source)) }
             known = Parsed(value: value, inputs: inputs, last: Array(repeating: nil, count: inputs.count), turn: painter.turn)
         }
         known.turn = painter.turn
         let bound = known.inputs.enumerated().map { slot, made in
-            BoundInput(texture: texture(made.input, made.number, size, magnitude, painter, last: &known.last[slot]), wrap: made.input.wrap, linear: made.input.linear)
+            BoundInput(texture: texture(made.input, made.number, size, magnitude, painter, last: &known.last[slot]), wrap: made.input.wrap.rawIndex, linear: made.input.linear)
         }
         parsed[id] = known
         return bound
     }
 
-    private func number(of source: ShaderInput.Source?) -> Int {
-        guard let source, source.isMade else { return 0 }
+    private func number(of source: LoomShaderTextureSpec.Source) -> Int {
+        switch source {
+        case .noise, .values: break
+        case .asset, .element, .glyphs: return 0
+        }
         if let known = numbers[source] { return known }
         count += 1
         numbers[source] = count
         return count
     }
 
-    private func texture(_ input: ShaderInput, _ number: Int, _ size: CGSize, _ magnitude: Double, _ painter: Painter, last: inout Key?) -> UInt32 {
+    private func texture(_ input: LoomShaderTextureSpec, _ number: Int, _ size: CGSize, _ magnitude: Double, _ painter: Painter, last: inout Key?) -> UInt32 {
         switch input.source {
-        case nil: return 0
+        case .element, .glyphs: return 0
         case let .values(numbers, width, height): return keep(.made(number), painter.turn) { load(numbers, width, height) }
-        case let .noise(seed, width, height): return keep(.made(number), painter.turn) { load(Self.noise(seed, width * height), width, height) }
+        case let .noise(seed, width, height): return keep(.made(number), painter.turn) { load(LoomShaderTextureSpec.noiseFloats(seed: seed, count: width * height), width, height) }
         case let .asset(name):
             let wanted = Self.request(size, magnitude), host = painter.images.host?(name, wanted)
             if let next = host?.next { painter.pace(next) }
@@ -132,7 +84,7 @@ final class ShaderTextures {
                 let width = Int(loom_image_width(image)), height = Int(loom_image_height(image))
                 isRead = width > 0 && height > 0
                 guard isRead else { return nil }
-                guard ShaderInput.accepts(width, height) else { return 0 }
+                guard LoomShaderTextureSpec.valid(width, height) else { return 0 }
                 var bgra = [UInt8](repeating: 0, count: width * height * 4)
                 isRead = loom_image_copy(image, &bgra, bgra.count)
                 return isRead ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0) : nil
@@ -152,7 +104,7 @@ final class ShaderTextures {
 
     static func request(_ size: CGSize, _ magnitude: Double) -> CGSize {
         let width = max(1, (Double(size.width) * magnitude).rounded(.up)), height = max(1, (Double(size.height) * magnitude).rounded(.up))
-        let fit = min(1, Double(ShaderInput.mostPixels - 4096) / (width * height)).squareRoot(), side = min(1, Double(ShaderInput.mostSide) / max(width, height))
+        let fit = min(1, Double(LoomShaderTextureSpec.pixelLimit - 4096) / (width * height)).squareRoot(), side = min(1, Double(LoomShaderTextureSpec.sideLimit) / max(width, height))
         return CGSize(width: Double(size.width) * min(fit, side), height: Double(size.height) * min(fit, side))
     }
 
@@ -185,14 +137,6 @@ final class ShaderTextures {
         }
         Self.closed += old.count
         return !old.isEmpty
-    }
-
-    private static func noise(_ seed: UInt32, _ count: Int) -> [Float] {
-        var state = seed
-        return (0..<count).map { _ in
-            state = state &* 1664525 &+ 1013904223
-            return Float(state >> 24) / 255
-        }
     }
 
     func finish(turn: Int) -> Bool {

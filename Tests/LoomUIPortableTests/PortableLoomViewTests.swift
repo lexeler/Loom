@@ -171,6 +171,24 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.hasPendingUpdate)
     }
 
+    func testScrollInsetsReachANewRootScroll() throws {
+        for anchor in ["", ".anchor(.bottom)"] {
+            let document = try LoomCompiler.compile("""
+            state loading = true
+            if loading { ScrollView { Rect().frame(height: 10) } } else { ScrollView { Rect().frame(height: 300).id("row") }\(anchor).id("list") }
+            """)
+            let context = LoomUIContext(theme: .light, localize: { $0 })
+            let view = LoomView(document: document, context: context, frame: window.root.bounds, trust: .app)
+            view.setScrollInsets(top: 50, bottom: 10)
+            view.runtime.set("loading", .bool(false))
+            view.updateNow()
+            let shown = try XCTUnwrap(view.element(id: "row").map(view.rect))
+            XCTAssertEqual(shown.minY, anchor.isEmpty ? 50 : 200 - 10 - 300, anchor)
+            view.update(context: context)
+            XCTAssertEqual(view.element(id: "row").map(view.rect), shown, anchor)
+        }
+    }
+
     func testElementsAreFoundWhereTheyAreDrawn() throws {
         let button = try XCTUnwrap(view.element(id: "button")), field = try XCTUnwrap(view.element(id: "field"))
         XCTAssertEqual(view.absoluteFrame(field), CGRect(x: 0, y: 20, width: 100, height: 20))
@@ -288,6 +306,35 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(view.textInputResponder(id: "field"))
     }
 
+    func testHostedMediaIsUpdatedOnlyWhenItsElementChanges() throws {
+        let document = try LoomCompiler.compile("""
+        state label = "a"
+        state name = "first"
+        state x = 0
+        VStack {
+            Text(label)
+            Media(name).frame(width: 40, height: 40).offset(x: x)
+        }
+        """)
+        var updates: [String] = []
+        let context = LoomUIContext(theme: .light, localize: { $0 }), slot = LoomViewSlot(LoomHostView(frame: .zero))
+        slot.onUpdate = { updates.append($0.style.image) }
+        let view = LoomView(document: document, context: context, frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
+        view.updateNow()
+        view.runtime.set("label", .string("b"))
+        view.updateNow()
+        view.updateNow()
+        XCTAssertEqual(updates, ["first"])
+        view.runtime.set("x", .double(12))
+        view.updateNow()
+        XCTAssertEqual(updates, ["first", "first"])
+        view.runtime.set("name", .string("second"))
+        view.updateNow()
+        XCTAssertEqual(updates, ["first", "first", "second"])
+        view.update(context: context)
+        XCTAssertEqual(updates, ["first", "first", "second", "second"], "a new context reaches every control")
+    }
+
     func testMetricsKeepTheLastUpdateAndCountHostedLayers() throws {
         var reported: LoomMetrics?
         view.onUpdate = { reported = $0 }
@@ -366,6 +413,11 @@ final class PortableLoomViewTests: XCTestCase {
         view.hostAccessibilityParent = nil
         view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { false }, rows: { [] })
         XCTAssertNil(view.accessibilityParent())
+        view.usesAppKitAccessibility = true
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.usesAppKitAccessibility = false
+        view.trust = .untrusted
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
     }
 
     func testAnEqualAccessibilityValueAsksForNoFrame() {
@@ -525,7 +577,7 @@ final class PortableLoomViewTests: XCTestCase {
         var first: [Bool] = [], second: [Bool] = []
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { first.append($0) }
         advanceScroll(by: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, 200, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, 370, accuracy: 0.01)
         XCTAssertEqual(view.animatedScrollOffset(of: scroll), scroll.scrollOffset.y)
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { second.append($0) }
         XCTAssertTrue(first.isEmpty && second.isEmpty)
@@ -545,7 +597,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 900, animated: true, duration: 2) { results.append($0) }
         let flight = try XCTUnwrap(view.scrollFlight(of: scroll))
         XCTAssertEqual(flight.remaining, 0.5)
-        XCTAssertEqual(flight.from, 250, accuracy: 0.01)
+        XCTAssertEqual(flight.from, 470, accuracy: 0.01)
         XCTAssertEqual(view.visualScrollOffset(of: scroll).y, flight.from)
         view.scrollByUser(scroll, by: 0)
         XCTAssertNil(view.scrollFlight(of: scroll))
@@ -565,7 +617,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 100, animated: true) { results.append($0) }
         XCTAssertEqual(results, [false, false, false])
         advanceScroll(by: 1)
-        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        XCTAssertEqual(scroll.scrollOffset.y, 160)
     }
 
     func testJoinedScrollFailsIfTheTargetIsNoLongerReachable() throws {
@@ -588,7 +640,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
         XCTAssertEqual(results, [false])
         advanceScroll(by: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, 250, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, 370, accuracy: 0.01)
         view.scroll(scroll, toOffset: 400, animated: false) { results.append($0) }
         XCTAssertEqual(results, [false, false, true])
         XCTAssertEqual(scroll.scrollOffset.y, 400)
@@ -603,24 +655,25 @@ final class PortableLoomViewTests: XCTestCase {
         """)
         view.publish("rows", .list((0 ..< 30).map { .int($0) }))
         view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll()), goal = scroll.maxScrollOffset
+        let scroll = try XCTUnwrap(view.firstScroll()), goal = scroll.maxScrollOffset, viewport = scroll.frame.height
         var results: [Bool] = [], heard: [CGFloat] = []
         view.scroll(scroll, toOffset: goal, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
         XCTAssertEqual(view.restingScrollOffset(of: scroll), goal)
         view.addScrollObserver { [weak view] in heard.append(view?.restingScrollOffset(of: $0) ?? -1) }
         advanceScroll(by: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, goal / 2, accuracy: 0.01)
-        view.setScrollPosition(.init(key: .int(14), offset: 1400 - goal / 2), updateImmediately: false)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 2, accuracy: 0.01)
+        view.setScrollPosition(.init(key: .int(29), offset: 2900 - goal + viewport / 2), updateImmediately: false)
         view.publish("rows", .list(([40] + (0 ..< 30)).map { .int($0) }))
         view.updateNow()
         view.setScrollPosition(nil)
         XCTAssertEqual(view.restingScrollOffset(of: scroll), goal + 100)
-        XCTAssertEqual(scroll.scrollOffset.y, goal / 2 + 100, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 2 + 100, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(view.scrollFlight(of: scroll)).remaining, 0.5, accuracy: 0.001)
         advanceScroll(by: 0.25)
-        XCTAssertEqual(scroll.scrollOffset.y, goal * 0.75 + 100, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 4 + 100, accuracy: 0.01)
         view.publish("rows", .list(([40] + (0 ..< 30) + [41]).map { .int($0) }))
         view.updateNow()
-        XCTAssertEqual(scroll.scrollOffset.y, goal * 0.75 + 100, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 4 + 100, accuracy: 0.01)
         XCTAssertEqual(view.restingScrollOffset(of: scroll), goal + 200)
         XCTAssertEqual(try XCTUnwrap(view.scrollFlight(of: scroll)).remaining, 0.25, accuracy: 0.001)
         XCTAssertEqual(results, [])
@@ -735,6 +788,33 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "height"), .int(40))
     }
 
+    func testAResizedViewIsLaidOutOnceWhateverItsHostDoesThen() throws {
+        let document = try LoomCompiler.compile("""
+        state height = 20
+        VStack(alignment: .leading, spacing: 0) { Rect().frame(height: height).fillWidth().id("bar") }
+        """)
+        let hosts: [(height: CGFloat, resized: ((LoomView) -> Void)?)] = [
+            (20, nil),
+            (30, { $0.runtime.set("height", .int(30)) }),
+            (40, { view in
+                view.runtime.set("height", .int(40))
+                view.updateNow()
+            }),
+        ]
+        for (height, resized) in hosts {
+            let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+            view.onFrameSizeChange = resized.map { resized in { [unowned view] _, _ in resized(view) } }
+            let bar = try XCTUnwrap(view.element(id: "bar")), passes = view.renderPasses
+            view.frame.size.width = 140
+            XCTAssertEqual(view.renderPasses, passes + 1, "\(height)")
+            XCTAssertEqual(bar.frame.size, CGSize(width: 140, height: height))
+            view.keepsLayoutOnResize = true
+            view.onFrameSizeChange = nil
+            view.frame.size.width = 180
+            XCTAssertEqual(view.renderPasses, passes + 1)
+        }
+    }
+
     func testTheFocusedInputIsTheOneTheViewAnswersWith() throws {
         var changes = 0
         window.onFocusChange = { _ in changes += 1 }
@@ -844,6 +924,35 @@ final class PortableLoomViewTests: XCTestCase {
         send?(.string("!"))
         view.updateNow()
         XCTAssertEqual(view.element(id: "title")?.style.text, "Changed!")
+    }
+
+    func testAContextWithNewFunctionsGivesThemToTheRunningDocument() throws {
+        var subscriptions = 0
+        func libraries(_ implements: Bool) -> LoomLibraries {
+            let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Test probe.", functions: [
+                LoomFunction("feed", kind: .source, access: .app, summary: "Counts subscriptions.")
+            ])])
+            guard implements else { return libraries }
+            libraries.implementSource("probe.feed") { _, _, push in
+                subscriptions += 1
+                push(.string("fed"))
+                return {}
+            }
+            return libraries
+        }
+        let source = "import probe\nstate text = \"hungry\" from probe.feed()\nText(text).id(\"title\")"
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.libraries = libraries(false)
+        view.update(context: context, document: try LoomCompiler.compile(source, libraries: context.libraries, trust: .app))
+        let original = surface
+        XCTAssertEqual(view.element(id: "title")?.style.text, "hungry")
+        for _ in 0..<2 {
+            context.libraries = libraries(true)
+            view.update(context: context)
+            XCTAssertEqual(view.element(id: "title")?.style.text, "fed")
+            XCTAssertEqual(subscriptions, 1)
+        }
+        XCTAssertTrue(surface === original)
     }
 
     func testLanguageRefreshUpdatesFormattingLocaleAndTimeZone() throws {

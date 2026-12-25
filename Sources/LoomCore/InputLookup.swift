@@ -3,6 +3,23 @@ public enum LoomInputLookup {
 
     public static func isInput(_ e: Element) -> Bool { e.kind == .textField || e.kind.isFieldInput }
 
+    public static func element(id: String, in root: Element) -> Element? {
+        if root.style.id == id { return root }
+        for child in root.children where root.hostsChosenAlternative(child) {
+            if let found = element(id: id, in: child) { return found }
+        }
+        return nil
+    }
+
+    public static func secretField(named name: String, in root: Element) -> Element? {
+        guard !name.isEmpty, !root.style.hidden else { return nil }
+        if isInput(root), root.style.secretField == name { return root }
+        for child in root.children where root.hostsChosenAlternative(child) {
+            if let found = secretField(named: name, in: child) { return found }
+        }
+        return nil
+    }
+
     public static func input(at e: Element) -> Element? {
         if isInput(e) { return e }
         var found: Element?

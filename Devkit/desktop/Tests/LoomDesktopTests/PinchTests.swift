@@ -232,4 +232,94 @@ final class PinchTests: XCTestCase {
         window.pinch(CGPoint(x: 30, y: 60), by: 0.25, .changed)
         XCTAssertEqual(events, ["child 0 30 10", "child 0.25 30 10"])
     }
+
+    func testATurnReachesTheDeepestViewThatTurnsAndKeepsIt() throws {
+        let screen = try open("""
+        ZStack {
+            Rect().frame(width: 200, height: 200).onRotate { emit("outer", degrees) }
+            Rect().frame(width: 100, height: 100).onRotate { emit("inner", degrees, ended, x, y, cancelled) }
+        }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        screen.twist(CGPoint(x: 100, y: 100), by: 0, .began)
+        screen.twist(CGPoint(x: 10, y: 10), by: -7.5, .changed)
+        screen.twist(CGPoint(x: 100, y: 110), by: 2, .ended)
+        screen.twist(CGPoint(x: 100, y: 110), by: 2, .changed)
+        XCTAssertEqual(events, ["inner 0 false 50 50 false", "inner -7.5 false -40 -40 false", "inner 2 true 50 60 false"])
+    }
+
+    func testAZoomAndATurnTogetherEachReachTheirOwnView() throws {
+        let screen = try open("""
+        ZStack {
+            Rect().frame(width: 200, height: 200).onRotate { emit("turn", degrees, ended, cancelled) }
+            Rect().frame(width: 100, height: 100).onMagnify { emit("zoom", magnification, ended, cancelled) }
+        }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        let p = CGPoint(x: 100, y: 100)
+        for (zoom, turn, phase) in [(0, 0, Screen.Pinch.began), (0.5, 4, .changed), (0, 0, .cancelled)] {
+            screen.pinch(p, by: zoom, phase)
+            screen.twist(p, by: Double(turn), phase)
+        }
+        XCTAssertEqual(events, ["zoom 0 false false", "turn 0 false false", "zoom 0.5 false false", "turn 4 false false",
+                                "zoom 0 true true", "turn 0 true true"])
+    }
+
+    func testADisabledViewGetsNoTurnAndAControlAboveTakesIt() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 100).onRotate { emit("off") }.disabled(true)
+            ZStack { Rect().frame(width: 200, height: 100).onRotate { emit("turn") }.yieldsToControls(); Rect().frame(width: 40, height: 40).onTap { } }
+        }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        for y in [50.0, 150] {
+            screen.twist(CGPoint(x: 100, y: y), by: 1, .began)
+            screen.twist(CGPoint(x: 100, y: y), by: 0, .ended)
+        }
+        XCTAssertEqual(events, [])
+        screen.twist(CGPoint(x: 10, y: 150), by: 0, .began)
+        XCTAssertEqual(events, ["turn"])
+    }
+
+    func testARightToLeftViewReportsTheLogicalPositionOfATurn() throws {
+        let screen = try open("Rect().frame(width: 200, height: 200).onRotate { emit(\"turn\", degrees, x, y) }", rightToLeft: true)
+        screen.frame(size, scale: 1, time: 0)
+        screen.twist(CGPoint(x: 20, y: 90), by: 3, .began)
+        XCTAssertEqual(events, ["turn 3 180 90"])
+    }
+
+    func testAnEmbeddedScreenTakesTheTurnAndItsReplacementCancelsIt() throws {
+        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
+        var child = try open("Rect().fillWidth().fillHeight().onRotate { emit(\"old\", degrees, x, y, cancelled) }")
+        window.embedded = { _ in child }
+        window.frame(size, scale: 1, time: 0)
+        window.twist(CGPoint(x: 30, y: 60), by: 0, .began)
+        window.frame(size, scale: 1, time: 1)
+        window.twist(CGPoint(x: 40, y: 80), by: 6, .changed)
+        child = try open("Rect()")
+        window.frame(size, scale: 1, time: 2)
+        window.twist(CGPoint(x: 50, y: 90), by: 6, .changed)
+        XCTAssertEqual(events, ["old 0 30 10 false", "old 6 40 30 false", "old 0 40 30 true"])
+    }
+
+    func testATurnFollowsTheDraggedViewAndReplacingTheScreenCancelsIt() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 100).onDrag { }.onRotate { emit("top", ended, cancelled) }
+            Rect().frame(width: 200, height: 100).onRotate { emit("bottom") }
+        }
+        """)
+        let previous = Desktop.screen
+        defer { Desktop.screen = previous }
+        Desktop.screen = screen
+        screen.frame(size, scale: 1, time: 0)
+        let away = CGPoint(x: 20, y: 150)
+        screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.move(away, held: true)
+        screen.twist(away, by: 0, .began)
+        Desktop.screen = try open("Rect()")
+        screen.twist(away, by: 1, .changed)
+        XCTAssertEqual(events, ["top false false", "top true true"])
+    }
 }

@@ -314,7 +314,7 @@ final class HostMenu {
         if let covered {
             let row = items.firstIndex(where: \.checked) ?? 0
             level.reveal(row)
-            level.selected = level.entries[row].enabled ? row : nil
+            level.selected = level.entries[row].selectable && level.entries[row].enabled ? row : nil
             x = max(Self.margin, min(Double(size.width) - width - Self.margin, Double(rightToLeft ? covered.maxX : covered.minX) - (rightToLeft ? width : 0)))
             y = max(Self.margin, min(Double(size.height) - height - Self.margin, Double(covered.midY - level.frame(of: row).midY + level.frame.minY)))
         } else if let anchor, let placement {
@@ -670,7 +670,7 @@ final class HostMenu {
         for (index, old) in levels.enumerated() {
             var parentRow: Int?
             if index > 0 {
-                guard let parent = levels[index - 1].selected ?? old.parentRow, levels[index - 1].rows.indices.contains(parent) else { break }
+                guard let parent = old.parentRow, levels[index - 1].rows.indices.contains(parent) else { break }
                 let id = levels[index - 1].rows[parent].item.id
                 guard let row = items.firstIndex(where: { $0.id == id && !$0.children.isEmpty }) else { break }
                 parentRow = row
@@ -680,7 +680,7 @@ final class HostMenu {
             let x = max(CGFloat(Self.margin), min(size.width - level.frame.width - CGFloat(Self.margin), rightToLeft ? old.frame.maxX - level.frame.width : old.frame.minX))
             level.frame.origin = CGPoint(x: x, y: max(CGFloat(Self.margin), min(size.height - level.frame.height - CGFloat(Self.margin), old.frame.minY)))
             level.scroll = min(old.scroll, level.overflow)
-            level.selected = old.selected.flatMap { row in items.firstIndex { $0.id == old.rows[row].item.id && $0.entry.enabled } }
+            level.selected = old.selected.flatMap { row in old.rows.indices.contains(row) ? items.firstIndex { $0.id == old.rows[row].item.id && $0.entry.selectable && $0.entry.enabled } : nil }
             level.loadedMoreCount = old.rows.count == level.rows.count ? old.loadedMoreCount : nil
             updated.append(level)
         }

@@ -316,6 +316,46 @@ final class TextQueriesTests: XCTestCase {
         }
     }
 
+    #if !canImport(CoreText)
+    private final class Fonts: LoomEnvironment, LoomTextFontProvider {
+        func localized(_ key: String) -> String { key }
+        func loomTextFont(style: String, weight: String?, size: CGFloat?) -> LoomFont? {
+            style == "label" ? LoomFont.systemFont(ofSize: size ?? 21, weight: weight.map { LoomFontWeight(named: $0) } ?? .bold) : nil
+        }
+    }
+
+    func testATextWithoutAScreenHasTheFontThatItsEnvironmentGivesToAStyle() throws {
+        prepareDesktopText()
+        let source = """
+        import text
+        state answers = []
+        on measure(words, font) {
+            answers = [text.measure(words, font, 90), text.size(words, font, 90), text.drawingSize(words, font), text.containerSize(words, font, 90),
+                text.clusters(words, font, 90), text.frames(words, font, 90), text.lines(words, font, 90)]
+        }
+        Rect()
+        """
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), libraries: .standard, trust: .app), fonts = Fonts()
+        func answers(_ font: Value) -> [Value] {
+            runtime.handle("measure", ["Several words that need more than one line", font])
+            return runtime.value(of: "answers")?.asList ?? []
+        }
+        let plain = answers(["style": "label"]), unknown = answers(["style": "other", "weight": "medium"])
+        runtime.environment = fonts
+        XCTAssertNotEqual(answers(["style": "label"]), plain)
+        XCTAssertEqual(answers(["style": "other", "weight": "medium"]), unknown)
+        for (styled, exact): (Value, Value) in [
+            (["style": "label"], ["size": 21, "weight": "bold"]), (["style": "label", "weight": "medium"], ["size": 21, "weight": "medium"]),
+            (["style": "label", "size": 17], ["size": 17, "weight": "bold"]),
+            (["style": "label", "truncation": "middle", "kern": 2], ["size": 21, "weight": "bold", "truncation": "middle", "kern": 2]),
+        ] {
+            XCTAssertEqual(answers(styled), answers(exact))
+            XCTAssertEqual(answers(styled).count, 7)
+            XCTAssertFalse(answers(styled).contains(.null))
+        }
+    }
+    #endif
+
     func testTheDrawingSizeIncludesTrailingSpaces() throws {
         prepareDesktopText()
         let document = try LoomCompiler.compile("""

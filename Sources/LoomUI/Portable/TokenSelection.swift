@@ -11,12 +11,7 @@ public struct LoomInputToken: Equatable {
     }
 
     static func list(_ value: Value) -> [LoomInputToken] {
-        (value.asList ?? []).enumerated().map { index, item in
-            if case let .record(r) = item {
-                return LoomInputToken(id: Int64(r["id"]?.asInt ?? index), title: r["title"]?.text ?? r["name"]?.text ?? "")
-            }
-            return LoomInputToken(id: Int64(index), title: item.text)
-        }
+        LoomTokenFlow.read(value).map { LoomInputToken(id: Int64($0.id), title: $0.title) }
     }
 }
 

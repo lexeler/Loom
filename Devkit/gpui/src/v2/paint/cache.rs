@@ -181,7 +181,8 @@ pub(in crate::v2) struct Cache {
     pub(in crate::v2) rasters: usize,
     pub(in crate::v2) blurs: usize,
     pub(in crate::v2) targets: usize,
-    tiles: Map<Vec<u8>, (Rc<Texture>, FrameUse)>,
+    tiles: Map<Vec<u8>, (Rc<Texture>, usize, FrameUse)>,
+    tile_bytes: usize,
     // Built paths by their commands, style, transform and clip. Entries own
     // their commands, so the address in a key cannot be reused while cached.
     #[cfg(has_paths)]
@@ -210,6 +211,7 @@ const SETTLED_USES: u32 = 3;
 const STILL_FRAMES: u64 = 30;
 pub(super) const SPARE_SCENE_LIMIT: usize = 4;
 const TILE_LIMIT: usize = 256;
+const TILE_BYTE_LIMIT: usize = 8 * 1024 * 1024;
 #[cfg(has_paths)]
 const PATH_LIMIT: usize = 1024;
 const OUTLINE_LIMIT: usize = 1024;
@@ -331,6 +333,7 @@ impl Cache {
         self.retained_texts.clear();
         if reset {
             self.tiles.clear();
+            self.tile_bytes = 0;
             self.fresh.clear();
             for (_, layer) in std::mem::take(&mut self.layers) {
                 self.recycle(layer);
@@ -341,7 +344,7 @@ impl Cache {
         for layer in self.layers.values_mut() {
             layer.usage.begin();
         }
-        for (_, usage) in self.tiles.values_mut() {
+        for (_, _, usage) in self.tiles.values_mut() {
             usage.begin();
         }
         self.frame += 1;
@@ -445,18 +448,28 @@ impl Cache {
                 self.return_target(layer.size, Some(texture), true);
             }
         }
-        self.tiles.retain(|_, (_, usage)| usage.used);
-        if self.tiles.len() > TILE_LIMIT {
-            let mut excess = self.tiles.len() - TILE_LIMIT;
-            self.tiles.retain(|_, _| {
-                if excess > 0 {
-                    excess -= 1;
+        let mut tile_bytes = self.tile_bytes;
+        self.tiles.retain(|_, (_, bytes, usage)| {
+            if usage.used {
+                true
+            } else {
+                tile_bytes = tile_bytes.saturating_sub(*bytes);
+                false
+            }
+        });
+        if self.tiles.len() > TILE_LIMIT || tile_bytes > TILE_BYTE_LIMIT {
+            let mut excess = self.tiles.len().saturating_sub(TILE_LIMIT);
+            self.tiles.retain(|_, (_, bytes, _)| {
+                if excess > 0 || tile_bytes > TILE_BYTE_LIMIT {
+                    excess = excess.saturating_sub(1);
+                    tile_bytes = tile_bytes.saturating_sub(*bytes);
                     false
                 } else {
                     true
                 }
             });
         }
+        self.tile_bytes = tile_bytes;
         #[cfg(has_paths)]
         {
             self.strokes.retain(|_, (_, _, used)| std::mem::take(used));
@@ -516,6 +529,35 @@ impl Cache {
                 self.make_room(0, u64::MAX);
             }
         }
+    }
+
+    pub(in crate::v2) fn release_idle(&mut self) {
+        self.pool.clear();
+        self.pool_bytes = 0;
+        self.layers.clear();
+        self.layer_bytes = 0;
+        self.layer_seen.clear();
+        self.large_sizes.clear();
+        self.sized.clear();
+        self.transient.clear();
+        self.recycled.clear();
+        if self.recycled.capacity() > RECYCLED_CAPACITY_LIMIT {
+            self.recycled.shrink_to(RECYCLED_CAPACITY_LIMIT);
+        }
+        self.spare_scenes.clear();
+        self.tiles.clear();
+        self.tile_bytes = 0;
+        self.fresh.clear();
+        self.outlines.clear();
+        self.retained_texts.clear();
+        #[cfg(has_paths)]
+        {
+            self.paths.clear();
+            self.strokes.clear();
+            self.last_shape = None;
+            self.trimmed = None;
+        }
+        self.skipped_paints = POOL_IDLE_FRAMES;
     }
 
     fn trim_pool(&mut self, max_idle: u64) {
@@ -1063,7 +1105,7 @@ impl Cache {
         }
         key.extend_from_slice(&item.p[32..]);
         let pixels = w as usize * h as usize;
-        if let Some((tex, usage)) = self.tiles.get_mut(key.as_slice()) {
+        if let Some((tex, _, usage)) = self.tiles.get_mut(key.as_slice()) {
             usage.draw(bounds, isolated, &mut self.gradient_damage);
             return Ok(Some(tex.tile));
         }
@@ -1096,7 +1138,11 @@ impl Cache {
         let data = crate::effects::gradient(item.op, item.p, w, h).context("gradient failed")?;
         let tex = Texture::bgra(renderer, w, h, w as usize * 4, &data)?;
         let tile = tex.tile;
-        self.tiles.insert(key.clone(), (tex, FrameUse::new(stable)));
+        let bytes = texture_bytes((w, h));
+        if let Some((_, old_bytes, _)) = self.tiles.insert(key.clone(), (tex, bytes, FrameUse::new(stable))) {
+            self.tile_bytes = self.tile_bytes.saturating_sub(old_bytes);
+        }
+        self.tile_bytes += bytes;
         Ok(Some(tile))
     }
 }

@@ -79,6 +79,34 @@ final class HostedDecorationTests: XCTestCase {
         }
     }
 
+    func testAFoldedQuoteHasRoundCornersAndItsLettersFade() throws {
+        let box = CGRect(origin: .zero, size: try layout().size)
+        func image(fades: Bool) throws -> LoomPixelImage? {
+            try view(layout(LoomHostTextDecoration(bounds: box) { [pale] context, _, letters in
+                context.saveGState()
+                context.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
+                context.clip()
+                context.setFillColor(pale)
+                context.fill(box)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+                letters()
+                if fades {
+                    context.setBlendMode(.destinationIn)
+                    context.setFillColor(LoomColor(red: 0, green: 0, blue: 0, alpha: 0.5))
+                    context.fill(box)
+                }
+                context.endTransparencyLayer()
+                context.restoreGState()
+            })).snapshotImage(scale: 2)
+        }
+        for (fades, darkest) in [(false, 0), (true, 102)] {
+            let image = try image(fades: fades), greens = try pixels(image, box.insetBy(dx: 0, dy: 1), scale: 2).filter { $0[3] == 255 }.map { Int($0[1]) }
+            XCTAssertTrue(try pixels(image, CGRect(x: 0, y: 0, width: 1, height: 1), scale: 2).allSatisfy { $0[3] == 0 })
+            XCTAssertTrue(try pixels(image, CGRect(x: 8, y: 0, width: 4, height: 1), scale: 2).allSatisfy { $0 == [204, 204, 255, 255] })
+            XCTAssertEqual(try XCTUnwrap(greens.min()), darkest, accuracy: 3)
+        }
+    }
+
     func testADecoratedTextHasThePixelsOfAPlainOne() throws {
         let dot = CGRect(x: 4, y: -4, width: 4, height: 4), plain = try layout(fills: [(dot, green)])
         let decorated = try layout(LoomHostTextDecoration(bounds: dot) { [green] context, _, letters in

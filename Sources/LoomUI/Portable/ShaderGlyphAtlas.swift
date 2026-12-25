@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomGeometry
 
 @_spi(LoomDesktop) public struct LoomGlyphOutline<Path> {

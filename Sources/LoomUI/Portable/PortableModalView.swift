@@ -185,7 +185,7 @@ extension LoomModalView {
     }
 
     func observeClosing(of window: LoomViewWindow, _ action: @escaping () -> Void) -> () -> Void {
-        let observer = NotificationCenter.default.addObserver(forName: LoomPresentedWindow.willCloseNotification, object: window, queue: nil) { _ in action() }
+        let observer = NotificationCenter.default.observe(LoomPresentedWindow.willCloseNotification, of: window, action)
         return { NotificationCenter.default.removeObserver(observer) }
     }
 

@@ -5,6 +5,7 @@ import LoomCore
 import LoomSpelling
 import LoomUI
 #if LOOM_PLATFORM_SERVICES
+import HostInput
 import PlatformServices
 #if os(Linux)
 import LinuxPortal
@@ -61,12 +62,13 @@ extension Desktop {
         Screen.dragBoard = dragBoard(named: "Apple CFPasteboard drag")
         #if os(Linux)
         HostWebViews.makePane = { WebPane() }
+        CameraRecording.makeLayer = { CameraLayer() }
         LinuxPlatform.speak = { Desktop.announce($0) }
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #elseif os(Windows)
         HostWebViews.makePane = { WebPane() }
-        WindowsPlatform.makeCameraLayer = { CameraLayer() }
+        CameraRecording.makeLayer = { CameraLayer() }
         if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program, earlier: identity.earlierID) } else { WindowsPlatform.install() }
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }

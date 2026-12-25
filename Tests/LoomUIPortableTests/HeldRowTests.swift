@@ -64,6 +64,86 @@ final class HeldRowTests: XCTestCase {
         return (page, scroll)
     }
 
+    private func listView(localize: @escaping (String) -> String = { $0 }) throws -> LoomView {
+        let document = try LoomCompiler.compile("""
+        state first = 0
+        ScrollView { List(spacing: 0) { for r in range(first, 40) key l10n("row") + str(r) { Rect().frame(width: 100, height: 20) } } }.frame(height: 100).id("list")
+        """)
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: localize), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        view.updateNow()
+        return view
+    }
+
+    func testADeferredHoldDoesNotShowTheInsertBeforeItsRowIsInPlace() throws {
+        for named in [false, true] {
+            let view = try listView()
+            let scroll = try XCTUnwrap(view.firstScroll())
+            let position = try XCTUnwrap(view.scrollPosition(of: scroll))
+            var offsets: [CGFloat] = []
+            view.onUpdate = { _ in offsets.append(scroll.scrollOffset.y) }
+            view.runtime.set("first", .int(-3))
+            if named {
+                XCTAssertTrue(view.setScrollPosition(position, inScrollWithID: "list", updateImmediately: false))
+            } else {
+                view.setScrollPosition(position, updateImmediately: false)
+            }
+            XCTAssertTrue(offsets.isEmpty)
+            view.updateNow()
+            XCTAssertEqual(offsets, [60])
+            XCTAssertEqual(view.scrollPosition(of: scroll), position)
+        }
+    }
+
+    func testReleasingTheMainHoldLeavesAnExplicitHoldOnTheSameList() throws {
+        let view = try listView()
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let position = try XCTUnwrap(view.scrollPosition())
+        view.setScrollPosition(position, in: scroll, updateImmediately: false)
+        view.setScrollPosition(position, updateImmediately: false)
+        view.setScrollPosition(nil)
+        view.runtime.set("first", .int(-3))
+        view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 60)
+    }
+
+    func testEvaluatingTheKeyCanReleaseTheHold() throws {
+        for main in [true, false] {
+            var release: (() -> Void)?
+            let view = try listView { release?(); return $0 }
+            let scroll = try XCTUnwrap(view.firstScroll())
+            let position = try XCTUnwrap(view.scrollPosition())
+            for settling in [false, true] {
+                if main { view.setScrollPosition(position, updateImmediately: false) }
+                else { view.setScrollPosition(position, in: scroll, updateImmediately: false) }
+                if settling { _ = view.placeHeldRows() }
+                scroll.scrollOffset.y = 20
+                release = { [weak view] in view?.releaseHeldPositionForNavigation(scroll) }
+                if settling { view.rebaseHeldRows() } else { XCTAssertFalse(view.placeHeldRows()) }
+                release = nil
+                XCTAssertEqual(scroll.scrollOffset.y, 20)
+                XCTAssertTrue(view.heldRows.isEmpty)
+            }
+        }
+    }
+
+    func testTheFirstScrollFollowsTheNewDocumentAndItsVisibleAlternative() throws {
+        let view = try listView()
+        let old = try XCTUnwrap(view.firstScroll())
+        let document = try LoomCompiler.compile("""
+        ViewThatFits {
+            HStack { ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id("wide") }.frame(minWidth: 200)
+            ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id("narrow")
+        }
+        """)
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: document)
+        view.updateNow()
+        XCTAssertFalse(view.firstScroll() === old)
+        XCTAssertEqual(view.firstScroll()?.style.id, "narrow")
+        view.frame.size.width = 300
+        view.updateNow()
+        XCTAssertEqual(view.firstScroll()?.style.id, "wide")
+    }
+
     func testTheHeldRowStaysWhereItIsShownWhileRowsAboveItChange() throws {
         let (page, scroll) = try column()
         scroll.scrollOffset.y = 210
@@ -127,6 +207,9 @@ final class HeldRowTests: XCTestCase {
         XCTAssertNil(held.settledOffset(in: scroll, of: page.runtime))
         page.layout()
         XCTAssertNotNil(held.settledOffset(in: scroll, of: page.runtime))
+        page.runtime.set("rows", .list([]))
+        _ = page.runtime.flush()
+        XCTAssertNil(held.settledOffset(in: scroll, of: page.runtime))
     }
 
     func testARowThatIsGoneOrNotLaidOutMovesNothing() throws {

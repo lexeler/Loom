@@ -24,6 +24,24 @@ final class PortableThemeTests: XCTestCase {
         assertColor(LoomTheme.light.colorOrNil(.fixed(.rgba(0xff000080), 0.5)), [1, 0, 0, 0.5])
     }
 
+    func testTheThemesOfDayAndNightHaveTheDefaultColours() {
+        for (theme, dark) in [(LoomTheme.light, false), (.dark, true)] {
+            XCTAssertEqual(theme.isDark, dark)
+            let colors = LoomThemeDefaults.colors(dark: dark)
+            XCTAssertEqual(Set(theme.colors.keys), Set(colors.keys))
+            for (name, value) in colors where LoomThemeDefaults.systemNames[name] == nil { assertColor(theme.colors[name], hex(value >> 8, Double(value & 0xff) / 255)) }
+        }
+    }
+
+    func testShadesAndMixesOfTokensUseTheSharedColourMath() {
+        for (text, rgb, alpha) in [
+            ("red.darker", 0xd93229, 1), ("accent+clear~0.5", 0x2481cc, 0.5), ("black+white@0.5~0.5", 0x555555, 0.75),
+            ("mix(red,blue,0.25)", 0xcd486f, 1), ("mixhsb(red,blue,0.5)", 0xda45ff, 1),
+        ] as [(String, UInt32, Double)] {
+            assertColor(LoomTheme.light.colorOrNil(ColorRef(string: text)), hex(rgb, alpha), accuracy: 0.01)
+        }
+    }
+
     func testColorFilterAppliesToLiterals() {
         var theme = LoomTheme.light
         theme.colorFilter = LoomColorFilter(saturation: 0)
@@ -59,12 +77,15 @@ final class PortableThemeTests: XCTestCase {
         XCTAssertLessThan(headline.descender, 0)
     }
 
-    func testWeightNamesMatchTheirOrder() {
-        let names = ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
-        let weights = names.map { LoomFontWeight(named: $0) }
-        XCTAssertEqual(weights, weights.sorted())
-        XCTAssertEqual(Set(weights).count, names.count)
-        XCTAssertEqual(LoomFontWeight(named: "unknown"), .regular)
+    func testBoldItalicTextIsAsBoldAsBoldText() {
+        let boldItalic = LoomFont.boldItalic(13)
+        XCTAssertTrue(boldItalic.isItalic)
+        #if canImport(AppKit)
+        XCTAssertEqual(boldItalic, LoomFontFamily.current.font(13, weight: .medium, italic: true))
+        #else
+        XCTAssertEqual(boldItalic, LoomFontFamily.current.font(13, weight: .semibold, italic: true))
+        XCTAssertEqual(boldItalic.isBold, LoomFont.bold(13).isBold)
+        #endif
     }
 
     func testHostFontsServeTheAppDesignAndBumpTheRevision() {

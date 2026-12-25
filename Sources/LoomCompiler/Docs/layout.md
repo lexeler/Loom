@@ -212,7 +212,8 @@ After a flick the render server moves the rows, while a view placed from the off
         Text("Title").offset(y: max(8, 90 - y)).scrollPath(offset: y, at: [-1000, 82], y: [1090, 8])
     }
 
-- It moves nothing by itself: keep the offset, scale and opacity, and give `offset:` the value they are computed from.
+- Give `offset:` the scroll value the view's own offset, scale and opacity are computed from, and keep computing them: the path then only joins the fling.
+- Or give a fixed `offset:`, usually 0, and place the view for that offset alone: the engine holds it at the pose of the scroll offset at all times, and the document computes nothing while scrolling.
 - `at` rises; every other list has as many items. Between two stops the way is straight, outside them the view rests, so start below zero for the stretch at the top.
 - `x` and `y` are where the top left corner is drawn, after the scale.
 

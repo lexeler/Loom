@@ -54,24 +54,11 @@ struct Ink: Hashable {
         self.init(c.red, c.green, c.blue, a)
     }
 
-    private init(_ c: [Double]) { self.init(c[0], c[1], c[2], c[3]) }
-    private var components: [Double] { [r, g, b, a] }
+    private init(_ c: SIMD4<Double>) { self.init(c.x, c.y, c.z, c.w) }
+    private var components: SIMD4<Double> { SIMD4(r, g, b, a) }
 
-    func shaded(_ k: Double) -> Ink {
-        let value = max(r, g, b)
-        guard value > 0 else { return self }
-        let ratio = min(1, value * k) / value
-        return Ink(r * ratio, g * ratio, b * ratio, a)
-    }
-
-    func mixedPremultiplied(_ o: Ink, _ t: Double) -> Ink {
-        let alpha = a + (o.a - a) * t
-        guard alpha > 0 else { return .clear }
-        let nr = (r * a + (o.r * o.a - r * a) * t) / alpha
-        let ng = (g * a + (o.g * o.a - g * a) * t) / alpha
-        let nb = (b * a + (o.b * o.a - b * a) * t) / alpha
-        return Ink(nr, ng, nb, alpha)
-    }
+    func shaded(_ k: Double) -> Ink { Ink(ColorRef.scaledBrightness(components, k)) }
+    func mixedPremultiplied(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.mixedComponents(components, o.components, t)) }
     func blended(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedComponents(components, o.components, t)) }
     func blendedHSB(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedHSBComponents(components, o.components, t)) }
 }
@@ -129,14 +116,9 @@ struct Palette {
     let isDark: Bool
     var wallpaper: () -> (mode: LoomWallpaperMode?, phase: Int) = { (nil, 0) }
 
-    private static let base: [String: (UInt32, UInt32)] = [
-        "text": (0x000000, 0xffffff), "secondary": (0x8e8e93, 0x8e8e93), "muted": (0x6e6e73, 0x98989d), "accent": (0x2481cc, 0x3e88f7), "accentText": (0xffffff, 0xffffff),
-        "background": (0xefeff3, 0x1c1c1e), "groupedBackground": (0xefeff3, 0x1c1c1e), "surface": (0xf4f4f5, 0x2c2c2e), "card": (0xffffff, 0x242426), "separator": (0xe3e3e8, 0x3a3a3c),
-        "red": (0xff3b30, 0xff453a), "green": (0x34c759, 0x30d158), "orange": (0xff9500, 0xff9f0a), "blue": (0x007aff, 0x0a84ff), "yellow": (0xffcc00, 0xffd60a),
-        "purple": (0xaf52de, 0xbf5af2), "pink": (0xff2d55, 0xff375f), "gray": (0x8e8e93, 0x8e8e93), "teal": (0x30b0c7, 0x40c8e0), "indigo": (0x5856d6, 0x5e5ce6),
-        "white": (0xffffff, 0xffffff), "black": (0x000000, 0x000000), "track": (0xe5e5ea, 0x3a3a3c), "highlight": (0xf0f0f3, 0x323236), "grayIcon": (0x9e9ea3, 0x7d7d82),
-        "systemBlue": (0x007aff, 0x0a84ff), "systemTeal": (0x30b0c7, 0x40c8e0), "systemOrange": (0xff9500, 0xff9f0a), "systemYellow": (0xffcc00, 0xffd60a),
-        "storyUnreadStart": (0x34c76f, 0x34c76f), "storyUnreadEnd": (0x3da1fd, 0x3da1fd), "storyRead": (0xd8d8e1, 0x55555a),
+    private static let telegram: [String: (day: UInt32, night: UInt32)] = [
+        "highlight": (0xf0f0f3ff, 0x323236ff), "grayIcon": (0x9e9ea3ff, 0x7d7d82ff),
+        "storyUnreadStart": (0x34c76fff, 0x34c76fff), "storyUnreadEnd": (0x3da1fdff, 0x3da1fdff), "storyRead": (0xd8d8e1ff, 0x55555aff),
     ]
 
     private static let derived: [(String, String)] = [
@@ -156,12 +138,15 @@ struct Palette {
         if entry == nil, let file { throw Failure("no theme \(name) in \(file.path); available: \(entries.keys.sorted().joined(separator: ", "))") }
         let dark = entry?.isDark ?? (name == "Night" || name == "dark")
         isDark = dark
-        colors = Self.base.mapValues { Ink(rgb: dark ? $0.1 : $0.0) }
+        colors = LoomThemeDefaults.colors(dark: dark).merging(Self.telegram.mapValues { dark ? $0.night : $0.day }) { $1 }.mapValues(Ink.init(rgba:))
+        if !dark {
+            let background = Ink(rgb: 0xefeff3)
+            colors["background"] = background
+            colors["groupedBackground"] = background
+        }
         #if os(macOS)
         colors.merge(SystemColors.inks(dark: dark)) { $1 }
         #endif
-        colors["clear"] = .clear
-        colors["overlay"] = Ink(rgb: 0, dark ? 0.6 : 0.4)
         for (key, text) in entry?.colors ?? [:] {
             guard text.hasPrefix("#"), let value = UInt32(text.dropFirst(), radix: 16) else { throw Failure("bad color \(text) for \(key)") }
             colors[key] = text.count > 7 ? Ink(rgba: value) : Ink(rgb: value)
@@ -215,24 +200,7 @@ struct Palette {
     static let rounded = system
     #endif
 
-    static func weight(_ name: String) -> Double {
-        switch name {
-        case "ultraLight": return 100
-        case "thin": return 200
-        case "light": return 300
-        case "medium": return 500
-        case "semibold": return 600
-        case "bold": return 700
-        case "heavy": return 800
-        case "black": return 900
-        default: return 400
-        }
-    }
-
-    static func weight(_ weight: LoomFontWeight) -> Double {
-        let names = ["thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
-        return Self.weight(names.last { LoomFontWeight(named: $0) <= weight } ?? "ultraLight")
-    }
+    static func weight(_ name: String) -> Double { LoomFontWeight(named: name).number }
 
     func face(_ spec: FontSpec) -> Face {
         let style = LoomThemeFonts.style(for: spec, in: fonts)

@@ -162,7 +162,7 @@ enum LoomVectorRender {
         let current: CGColor
 
         func clip(_ index: Int32, node: Int) {
-            guard var m = c.clipTransform(index, of: node, pathBounds: { p.paths[$0]?.boundingBoxOfPath }) else { ctx.clip(to: .zero); return }
+            guard var m = c.clipTransform(index, of: node) else { ctx.clip(to: .zero); return }
             guard let path = p.clipPaths[Int(index)]?.copy(using: &m), !path.isEmpty else { ctx.clip(to: .zero); return }
             ctx.addPath(path)
             ctx.clip(using: p.clipEvenOdd[Int(index)] ? .evenOdd : .winding)
@@ -213,7 +213,7 @@ enum LoomVectorRender {
                 gradient(Int(g), box: box)
                 ctx.restoreGState()
             }
-            if !n.stroke.isNone, n.strokeWidth > 0 {
+            if n.isStroked {
                 ctx.setLineWidth(CGFloat(n.strokeWidth))
                 ctx.setLineCap([CGLineCap.butt, .round, .square][Int(n.cap)])
                 ctx.setLineJoin([CGLineJoin.miter, .round, .bevel][Int(n.join)])
@@ -249,11 +249,8 @@ enum LoomVectorRender {
             guard let cg = p.gradients[index] else { return }
             ctx.saveGState()
             defer { ctx.restoreGState() }
-            if !g.userSpace {
-                guard box.width > 0, box.height > 0 else { return }
-                ctx.concatenate(CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY))
-            }
-            ctx.concatenate(c.transform(g.transform))
+            guard let placed = c.gradientTransform(g, box: { box }) else { return }
+            ctx.concatenate(placed)
             let k = g.coords.map { CGFloat($0) }
             let extend: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             if g.spread == 0 {
@@ -383,7 +380,7 @@ struct VectorLayerBuilder {
                 gradient(Int(g), user: box, t: t, extent: outline, mask: mask, alpha: a, into: target)
             }
         }
-        if !n.stroke.isNone, n.strokeWidth > 0 {
+        if n.isStroked {
             guard let style = VectorStrokeStyle(n, in: c, transform: t, dash: LoomSurfaceValues.dashPattern(dash), dashPhase: LoomSurfaceValues.number(dash, "phase", default: 0)) else { failed = true; return }
             let a = alpha * CGFloat(n.strokeOpacity)
             let made = LoomVectorLayerTools.makeStroke(

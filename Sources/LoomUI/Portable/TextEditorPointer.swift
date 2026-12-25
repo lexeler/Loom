@@ -22,9 +22,10 @@ extension LoomTextEditor {
                 return true
             }
             guard let origin = dragOrigin else { return true }
+            let outside = !isVisible(point)
             scrollEnclosingView(toward: event)
             autoscrollWithinBounds(toward: point)
-            keepAutoscrolling(event, outside: !isVisible(point))
+            keepAutoscrolling(event, outside: outside)
             extendSelection(from: origin, to: point)
             return true
         case .primaryUp:

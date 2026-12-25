@@ -55,7 +55,7 @@ public struct LoomStackedLines {
     public let truncated: Bool
 
     public init?(_ text: LoomClusterText, maxWidth: CGFloat, alignment: LoomTextAlignment = .leading, lineLimit: Int? = nil,
-                 truncation: LoomTextTruncation = .end, mode: LoomTextLineMode = .standard) {
+                 truncation: LoomTextTruncation = .end, mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false) {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0, let font = text.firstFont else { return nil }
         let breaker = text.breaker()
         let height = floor(font.ascender - font.descender)
@@ -68,6 +68,25 @@ public struct LoomStackedLines {
             let style = text.style(at: index, effectiveRange: &range)
             return text.mark("…", font: mode == .standard ? font : style?.font ?? font, color: style?.color ?? .black)
         }
+        func styledEllipsis(at index: Int) -> LoomClusterLine {
+            var range = NSRange()
+            guard let style = text.style(at: index, effectiveRange: &range) else {
+                return text.mark("…", font: font, color: .black)
+            }
+            return text.mark("…", style: style)
+        }
+        func fitted(_ rest: LoomClusterLine, _ mark: LoomClusterLine) -> LoomClusterLine {
+            guard rest.metrics.width > maxWidth else { return rest }
+            var limit = maxWidth
+            var result = rest.cut(to: maxWidth, truncation: truncation, mark: mark)
+            for _ in 0 ..< 4 {
+                let overflow = result.metrics.width - maxWidth
+                guard overflow > 0, limit - overflow > 1 else { break }
+                limit -= overflow
+                result = rest.cut(to: limit, truncation: truncation, mark: mark)
+            }
+            return result
+        }
         while start < text.length {
             if mode == .singleLine {
                 let line = breaker.rest(at: 0)
@@ -75,13 +94,31 @@ public struct LoomStackedLines {
                 lines.append(truncated ? line.cut(to: maxWidth, truncation: truncation, mark: ellipsis(at: 0)) : line)
                 break
             }
-            let count = max(1, breaker.suggestedCount(at: start, width: maxWidth))
-            if lines.count + 1 == lineLimit {
+            if mode == .compact {
+                let count = breaker.suggestedCount(at: start, width: maxWidth)
+                guard count > 0 else { break }
+                if lines.count + 1 == lineLimit, start + count < text.length {
+                    lines.append(fitted(breaker.rest(at: start), styledEllipsis(at: start + count - 1)))
+                    truncated = true
+                    break
+                }
+                lines.append(breaker.line(at: start, count: count))
+                start += count
+                continue
+            }
+            let suggested = breaker.suggestedCount(at: start, width: maxWidth)
+            let count = LoomTypesetter.lineBreakLength(suggested, in: text.string as NSString, at: start)
+            if !wrapsBeforeTruncating, lines.count + 1 == lineLimit {
                 let last = breaker.lastLine(at: start, count: count, width: maxWidth, truncation: truncation) {
                     ellipsis(at: min(text.length - 1, breaker.clusterEnd(at: start, width: maxWidth)))
                 }
                 lines.append(last.line)
                 truncated = last.line !== last.source
+                break
+            }
+            if wrapsBeforeTruncating, lines.count + 1 == lineLimit, start + count < text.length {
+                lines.append(fitted(breaker.rest(at: start), styledEllipsis(at: start + count - 1)))
+                truncated = true
                 break
             }
             lines.append(breaker.line(at: start, count: count))
@@ -98,7 +135,9 @@ public struct LoomStackedLines {
         lineHeight = height
         size = CGSize(width: width, height: CGFloat(lines.count) * (height + spacing))
         origins = lines.enumerated().map { index, line in
-            CGPoint(x: line.pen(flush: alignment.flush(startsRightToLeft: line.startsRightToLeft), width: width), y: CGFloat(index) * (height + spacing) + height - spacing * 2)
+            let flush = alignment.flush(startsRightToLeft: line.startsRightToLeft, containsRightToLeft: line.containsRightToLeft,
+                                        mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, index: index, lineLimit: lineLimit)
+            return CGPoint(x: line.pen(flush: flush, width: width), y: CGFloat(index) * (height + spacing) + height - spacing * 2)
         }
     }
 }

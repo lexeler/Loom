@@ -1,0 +1,114 @@
+import Foundation
+import LoomCore
+import LoomNavigation
+
+final class LoomModalStage {
+    let window: LoomPlatformWindow
+    let parentView: LoomPlatformView?
+    var presents: ((LoomPlatformWindow) -> Bool)?
+    private(set) weak var held: LoomPlatformView?
+    private let source: (() -> LoomPlatformView?)?
+    private let region: (() -> LoomDocumentModal.Region?)?
+
+    init(window: LoomPlatformWindow, parentView: LoomPlatformView?, source: (() -> LoomPlatformView?)?, region: (() -> LoomDocumentModal.Region?)?) {
+        self.window = window
+        self.parentView = parentView
+        self.source = source
+        self.region = region
+    }
+
+    var hasSource: Bool { source != nil }
+    var hasRegion: Bool { region != nil }
+    var root: LoomHost? { parentView ?? window.contentView }
+    var bounds: CGRect? { root?.bounds }
+
+    func morphCandidate() -> LoomPlatformView? {
+        source?().flatMap { offersMorph($0, $0.bounds, isHeld: $0 === held) ? $0 : nil }
+    }
+
+    func morphRegionCandidate() -> LoomDocumentModal.Region? {
+        region?().flatMap { offersMorph($0.view, $0.rect) ? $0 : nil }
+    }
+
+    private func offersMorph(_ view: LoomPlatformView, _ rect: CGRect, isHeld: Bool = false) -> Bool {
+        ModalMorphSource.accepts(inWindow: view.window === window, held: isHeld, hidden: view.isHiddenOrHasHiddenAncestor, bounds: rect)
+    }
+
+    func hold(_ view: LoomPlatformView) -> () -> Void {
+        held = view
+        return LoomDocumentModal.host.hold(view)
+    }
+
+    func letGo() { held = nil }
+
+    func insertionAnchor(in root: LoomHost, isOverlay: Bool) -> LoomHost? {
+        modalInsertionAnchor(
+            isOverlay: isOverlay, subviews: { root.appKitView?.subviews ?? [] },
+            isOverlayRoot: LoomDocumentModal.isOverlayRoot, isExternalOverlayRoot: { LoomDocumentModal.host.overlayRoot($0) },
+            floatsAbove: LoomDocumentModal.host.floatsAbove
+        )
+    }
+}
+
+extension LoomDocumentModal {
+    static func hideSource<Source: ModalHeldSource>(_ view: Source) -> () -> Void {
+        let hold = ModalSourceHold<Source>()
+        hold.hold(view)
+        return hold.release
+    }
+}
+
+extension LoomDocumentModalView {
+    public var containerElement: Element? { loomView.element(id: LoomDocumentModalViewPlan.containerElementID) }
+
+    public var containerFrame: CGRect {
+        LoomDocumentModalViewPlan.resolvedFrame(elementFrame: containerElement.map { loomView.layoutFrame(of: $0) })
+    }
+
+    public var pageFrame: CGRect { frame(of: LoomDocumentModalViewPlan.pageElementID, missing: clipFrame) }
+    public var clipFrame: CGRect { frame(of: LoomDocumentModalViewPlan.contentElementID, missing: containerHost.bounds) }
+
+    private func frame(of id: String, missing: CGRect) -> CGRect {
+        LoomDocumentModal.relativeFrame(loomView.element(id: id).map { loomView.layoutFrame(of: $0) }, container: containerFrame, missing: missing)
+    }
+
+    func syncContainer() {
+        switch containerBinding.update(containerElement, isMorphing: isMorphing) {
+        case .unchanged:
+            break
+        case let .attach(element):
+            if LoomDocumentModalViewPlan.shouldAttachContainer(isAttached: containerHost.superview != nil) { loomView.addSubview(containerHost) }
+            loomView.setPresentationHosts([(element, containerHost)])
+        case .detach:
+            loomView.setPresentationHosts([])
+            containerHost.removeFromSuperview()
+        }
+    }
+}
+
+struct ModalLiveControl {
+    let layer: LoomPlatformLayer
+    let host: LoomPlatformView
+}
+
+extension ModalMorphOrigin.Control where Image == LoomPixelImage, Corners == LoomPlatformCorners, Live == ModalLiveControl {
+    init(view: LoomPlatformView, isHeld: Bool, in target: LoomPlatformView, shape: @escaping (LoomPlatformView) -> (radius: CGFloat, corners: LoomPlatformCorners)) {
+        let source = view as? LoomMorphLiveLandingSource
+        self.init(isHeld: isHeld, landsLive: source != nil, live: {
+            guard let layer = source?.morphLandingLayer, let host = view.superview else { return nil }
+            return ModalLiveControl(layer: layer, host: host)
+        }, shape: {
+            let rect = target.convert(view.bounds, from: view)
+            let outline = shape(view)
+            return .init(rect: rect, radius: outline.radius, corners: outline.corners)
+        })
+    }
+
+    init(region: LoomDocumentModal.Region, isHeld: Bool, in target: LoomPlatformView) {
+        self.init(isHeld: isHeld, landsLive: region.landingLayer != nil, live: {
+            region.landingLayer?().map { ModalLiveControl(layer: $0, host: region.view) }
+        }, shape: {
+            .init(rect: target.convert(region.rect, from: region.view), radius: region.cornerRadius, corners: LoomModalMorph.allCorners)
+        })
+    }
+}

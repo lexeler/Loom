@@ -16,7 +16,7 @@ struct InstanceTexture {
     let linear: Bool
 
     static func accepts(width: Int, height: Int) -> Bool {
-        (1...2048).contains(width) && (1...2048).contains(height) && width * height <= 1_048_576
+        LoomShaderTextureSpec.valid(width, height)
     }
 
     init?(width: Int, height: Int, bgra: [UInt8], columns: Int = 1, rows: Int = 1, linear: Bool = true) {

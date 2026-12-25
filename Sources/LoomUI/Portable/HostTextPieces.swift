@@ -5,14 +5,6 @@ import LoomCore
 import CoreText
 #endif
 
-extension LoomFontWeight {
-    var name: String {
-        let names: [(LoomFontWeight, String)] = [(.black, "black"), (.heavy, "heavy"), (.bold, "bold"), (.semibold, "semibold"), (.medium, "medium"), (.regular, "regular"),
-                                                 (.light, "light"), (.thin, "thin")]
-        return names.first { self >= $0.0 }?.1 ?? "ultraLight"
-    }
-}
-
 #if canImport(CoreText)
 public struct LoomHostTextStyle {
     public let font: LoomFont

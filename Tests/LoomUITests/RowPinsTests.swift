@@ -524,6 +524,26 @@ final class RowPinsTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 3, edge: .leading)"))
     }
 
+    func testRowsArrivingWithoutMovementDoNotStartRowPinScroll() throws {
+        let (list, pins, scroll) = try pair("""
+        state log = []
+        on rowPinScroll(moving) { log = log + [moving] }
+        ZStack(alignment: .topLeading) { Rect().frame(height: 20).fillWidth().rowPin(from: 0, until: nil) }.fillWidth().fillHeight()
+        """)
+        list.applyScroll(scroll)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
+        list.publish("rows", .list((0 ..< 60).map { .int($0) }))
+        list.updateNow()
+        list.applyScroll(scroll)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
+        self.scroll(list, scroll, to: 10)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
+        let rested = expectation(description: "rest")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
+        wait(for: [rested], timeout: 2)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
+    }
+
     func testOnlyGlassInsideAPinLeavesItsGroup() throws {
         let document = try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {

@@ -19,7 +19,7 @@ use winsafe::co;
 #[cfg(target_os = "linux")]
 mod x11;
 
-const MAIN: u32 = 0;
+pub const MAIN: u32 = 0;
 const PATIENCE: Duration = Duration::from_secs(3);
 
 enum Way {
@@ -163,8 +163,8 @@ pub fn closed(pane: u32) {
     }
 }
 
-pub fn comes_back() -> bool {
-    ASKED.set(is_hidden());
+pub fn comes_back(of_main: bool) -> bool {
+    ASKED.set(of_main && is_hidden());
     ASKED.get()
 }
 

@@ -9,16 +9,6 @@ public enum LoomLiveResizeEvent {
     case ended
 }
 
-public struct LoomHostedAccessibilityList {
-    public let isEnabled: () -> Bool
-    public let rows: () -> [Any]
-    public let supplementaryViews: () -> [LoomHostView]
-
-    public init(isEnabled: @escaping () -> Bool = { true }, rows: @escaping () -> [Any], supplementaryViews: @escaping () -> [LoomHostView] = { [] }) {
-        (self.isEnabled, self.rows, self.supplementaryViews) = (isEnabled, rows, supplementaryViews)
-    }
-}
-
 public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
@@ -82,7 +72,7 @@ public extension LoomView {
     }
 
     func hostedAccessibilityChildren(of parts: [Any]) -> [Any]? {
-        let list = trust == .app && !usesAppKitAccessibility ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil
+        let list = activeHostedAccessibilityList
         func defaults() -> [Any] { list.map { $0.rows() + $0.supplementaryViews() } ?? parts }
         if let hostAccessibilityChildren { return hostAccessibilityChildren(defaults) ?? [] }
         return list == nil ? nil : defaults()
@@ -115,12 +105,13 @@ public extension LoomHostView {
 
 extension LoomView: LoomFrameHost {
     public var frameScreenRate: Int? { window?.frameScreen?.frameRate }
-    public func showsFrames(ignoringOcclusion: Bool) -> Bool { window?.isVisible == true && !isHiddenOrHasHiddenAncestor }
+    public func showsFrames(ignoringOcclusion: Bool) -> Bool { windowIsVisible(ignoringOcclusion: ignoringOcclusion) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty }
     public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? { window?.frameScreen?.makeDisplayLink(step) }
 
     public func observeFrameWindow(_ window: LoomHostWindow, _ changed: @escaping () -> Void) -> () -> Void {
         let observations = LoomHostObservations()
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification, LoomViewWindow.didChangeFrameScreenNotification] { observations.watch(name, of: window, changed) }
+        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification, LoomViewWindow.didChangeFrameScreenNotification,
+                     LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification] { observations.watch(name, of: window, changed) }
         let stop = LoomPlatformScreens.observe(changed)
         return {
             observations.stopAll()
@@ -154,6 +145,11 @@ extension LoomView {
         runtime.root.forEachDescendant(inset)
     }
 
+    func windowIsVisible(ignoringOcclusion: Bool) -> Bool {
+        guard let window else { return false }
+        return window.isVisible && !window.isMiniaturized && (ignoringOcclusion || window.isOccluded != true)
+    }
+
     func isInactiveForPause(_ element: Element) -> Bool {
         guard pausesWhenInactive, let window, !window.isKeyWindow else { return false }
         guard let id = inactivePauseRootId else { return true }
@@ -161,8 +157,10 @@ extension LoomView {
     }
 
     func followsKeyWindow() {
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] {
-            guard pausesWhenInactive, let window else { windowObservations.stop(name); continue }
+        let key = [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification]
+        let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
+        for name in key + visibility {
+            guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
             windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
         }
     }
@@ -192,8 +190,9 @@ public extension LoomHostView {
 public extension LoomView {
     @discardableResult
     func pressScale(_ element: Element, on: Bool) -> Bool {
-        guard LoomPressFeedback.scaling(of: element, pressed: on, allowed: Self.allowsPressScaling) != .none else { return false }
-        surface.press(element, on)
+        let scaling = LoomPressFeedback.scaling(of: element, pressed: on, allowed: Self.allowsPressScaling)
+        guard scaling != .none else { return false }
+        if scaling == .animated { surface.press(element, on) }
         return true
     }
 
@@ -201,7 +200,23 @@ public extension LoomView {
     func pointerState(of id: String) -> LoomPointerState? { element(id: id).flatMap(surface.pointerState) }
     func pointerPosesChanged() { callPointerObservers() }
 
-    @discardableResult func dragFiles(_ paths: [String]) -> Bool { surface.dragFiles(paths) }
+    @discardableResult func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)? = nil) -> Bool { surface.dragFiles(paths, picture: picture) }
+}
+
+@_spi(LoomDesktop) extension LoomView {
+    public func pressOutsideGlass(_ element: Element, at point: CGPoint) {
+        releaseOutsideGlass(animated: false)
+        guard case .outside = LoomGlassTouchPlan.answer(to: element), let externalGlassPress else { return }
+        outsideGlassTouch = LoomOutsideGlassTouch(on: element, at: point, press: externalGlassPress)
+    }
+
+    public func dragOutsideGlass(to point: CGPoint) { outsideGlassTouch?.drag(to: point) }
+
+    public func releaseOutsideGlass(animated: Bool = true) {
+        let touch = outsideGlassTouch
+        outsideGlassTouch = nil
+        touch?.end(animated: animated)
+    }
 }
 
 public extension LoomHostedArtwork {

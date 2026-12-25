@@ -324,6 +324,11 @@ extension LoomTextEditor {
         return ranges
     }
 
+    func rightToLeftRanges(in lines: [NSRange]) -> [NSRange] {
+        guard string.unicodeScalars.contains(where: LoomBidiLine.isRightToLeft) else { return [] }
+        return lines.flatMap { $0.length == 0 ? [] : bidiLine(at: $0.location, upstream: false)?.rightToLeftRuns ?? [] }
+    }
+
     public func accessibilityRange(at point: CGPoint) -> NSRange {
         guard length > 0 else { return NSRange(location: 0, length: 0) }
         return characters.rangeOfComposedCharacterSequence(at: min(index(at: point), length - 1))

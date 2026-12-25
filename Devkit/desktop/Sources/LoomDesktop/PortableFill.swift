@@ -215,7 +215,7 @@ final class PortableFills {
         return made
     }
 
-    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: InstanceAsset?, image: InstanceImage?, atlas: GlyphAtlas? = nil, passes: [LoomShaderPass] = [],
+    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: LoomShaderTextureSpec?, image: InstanceImage?, atlas: GlyphAtlas? = nil, passes: [LoomShaderPass] = [],
                  for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (picture: (bgra: [UInt8], width: Int)?, waits: Bool) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
               magnitude.isFinite, magnitude > 0, targets.count == positions.count else { return (nil, false) }

@@ -100,12 +100,12 @@ public enum ReorderMove: CaseIterable {
 
     var offset: Int { self == .back ? -1 : 1 }
 
-    func title(horizontal: Bool) -> (key: String, fallback: String) {
+    func title(horizontal: Bool) -> LoomAppText {
         switch (self, horizontal) {
-        case (.back, true): ("VoiceOver.Common.MoveEarlier", "Move Earlier")
-        case (.back, false): ("VoiceOver.Common.MoveUp", "Move Up")
-        case (.forward, true): ("VoiceOver.Common.MoveLater", "Move Later")
-        case (.forward, false): ("VoiceOver.Common.MoveDown", "Move Down")
+        case (.back, true): LoomAppText("VoiceOver.Common.MoveEarlier", "Move Earlier")
+        case (.back, false): LoomAppText("VoiceOver.Common.MoveUp", "Move Up")
+        case (.forward, true): LoomAppText("VoiceOver.Common.MoveLater", "Move Later")
+        case (.forward, false): LoomAppText("VoiceOver.Common.MoveDown", "Move Down")
         }
     }
 
@@ -115,11 +115,7 @@ public enum ReorderMove: CaseIterable {
     }
 
     public static func actions(from index: Int, in range: ClosedRange<Int>, horizontal: Bool, localize: (String) -> String?) -> [Action] {
-        available(from: index, in: range).map { move in
-            let title = move.title(horizontal: horizontal)
-            let name = localize(title.key) ?? title.key
-            return Action(name: name == title.key ? title.fallback : name, offset: move.offset)
-        }
+        available(from: index, in: range).map { Action(name: $0.title(horizontal: horizontal).text(localize), offset: $0.offset) }
     }
 
     static func available(from index: Int, in range: ClosedRange<Int>) -> [ReorderMove] {
