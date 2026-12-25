@@ -9,6 +9,8 @@ public protocol LoomDocumentTextInput: AnyObject {
     var markedRange: NSRange { get }
     var accessibility: LoomEditorAccessibility { get }
     func setAccessibilityLabel(_ label: String?)
+    func accessibilitySelect(_ range: NSRange)
+    func accessibilityRect(for range: NSRange) -> CGRect
     func insert(_ text: String, replacing range: NSRange)
     func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
     func unmark()

@@ -229,6 +229,7 @@
     "VoiceBlobPainter.swift",
     "Wallpaper.swift",
     "PageSections.swift",
-    "TextCut.swift"
+    "TextCut.swift",
+    "EditorAccess.swift"
   ]
 }

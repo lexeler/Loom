@@ -4088,7 +4088,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func perform(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         guard node.panel === openPanel else { return }
-        if node.owner != nil { return performHosted(node, action, value: value) }
+        if node.owner != nil { return performHosted(node, action, value: value, text: text) }
         if node.panel != nil {
             if node.enabled || action == .reveal { node.act?(action, value) }
             return loom_host_redraw()

@@ -234,9 +234,9 @@ public class LoomTextEditor: NSObject {
     }
 
     public var accessibility: LoomEditorAccessibility {
-        let range = selection
-        return LoomEditorAccessibility(label: label, placeholder: nil, value: string, selection: range,
-                                       selectedText: characters.substring(with: range), lines: accessibilityLines())
+        let range = selection, lines = accessibilityLines()
+        return LoomEditorAccessibility(label: label, placeholder: nil, value: string, selection: range, selectedText: characters.substring(with: range), lines: lines,
+                                       caret: head, caretIsUpstream: caretIsUpstream, rightToLeft: rightToLeftRanges(in: lines))
     }
 
     public func setAccessibilityLabel(_ label: String?) {
