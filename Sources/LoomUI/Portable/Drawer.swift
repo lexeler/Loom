@@ -1,20 +1,19 @@
 import Foundation
 import LoomCore
-import LoomCoreAnimation
-import LoomCoreAnimationCA
 import LoomLayoutPlans
 import LoomNavigation
 
 public enum LoomEasing {
-    public static var easeOutCirc: LoomStageTiming { LoomDrawerCurvePlan.easeOutCirc.timing.function }
-    public static var easeInCirc: LoomStageTiming { LoomDrawerCurvePlan.easeInCirc.timing.function }
+    public static var easeOutCirc: LoomStageTiming { LoomDrawerCurvePlan.easeOutCirc.stageTiming }
+    public static var easeInCirc: LoomStageTiming { LoomDrawerCurvePlan.easeInCirc.stageTiming }
 }
 
 public struct LoomDrawerMotion: Equatable {
     let plan: LoomDrawerMotionPlan
 
     public var duration: TimeInterval { plan.duration }
-    public var enter: LoomStageTiming { plan.enter.timing.function }
+    public var enter: LoomStageTiming { plan.enter.stageTiming }
+    public var exit: LoomStageTiming { plan.exit.stageTiming }
 
     public static func named(_ curve: String?, milliseconds: Double? = nil) -> LoomDrawerMotion {
         LoomDrawerMotion(plan: .named(curve, milliseconds: milliseconds))
@@ -22,11 +21,12 @@ public struct LoomDrawerMotion: Equatable {
 }
 
 extension LoomView {
-    static let liveDrawers = NSHashTable<LoomDrawer>.weakObjects()
+    static var liveDrawers = LoomWeakSet<LoomDrawer>()
 }
 
 private final class LoomDrawerSlot: LoomHostFramedControl {
     let view: LoomPlatformView
+    var mountHost: LoomHost { view }
 
     init(_ view: LoomPlatformView) {
         self.view = view
@@ -49,7 +49,7 @@ public final class LoomDrawer: LoomDrawerHost {
     public var scrimOpacity: CGFloat = 0.32
     public var rightToLeft: Bool = LoomView.interfaceRightToLeft
     public var onDismiss: (() -> Void)?
-    public static var reducesMotion: () -> Bool = { LoomMotionPreferences.reduceMotion }
+    public static var reducesMotion: () -> Bool = { LoomView.input.reducesMotion }
     public var isClosing: Bool { state.isClosing }
     var state = LoomDrawerState()
     private var keyMonitor: LoomEventMonitor?
@@ -72,7 +72,7 @@ public final class LoomDrawer: LoomDrawerHost {
             guard case .attachment(nil) = change else { return }
             self?.watchKeys(false)
         }
-        LoomView.liveDrawers.add(self)
+        LoomView.liveDrawers.insert(self)
         render()
     }
 
@@ -81,7 +81,7 @@ public final class LoomDrawer: LoomDrawerHost {
     }
 
     public static func hosting(_ view: LoomPlatformView) -> LoomDrawer? {
-        LoomView.liveDrawers.allObjects.first { $0.view === view }
+        LoomView.liveDrawers.live.first { $0.view === view }
     }
 
     public var bounds: CGRect { view.bounds }
@@ -103,7 +103,7 @@ public final class LoomDrawer: LoomDrawerHost {
     }
 
     public func present(in parent: LoomPlatformView) {
-        LoomView.liveDrawers.allObjects.filter { $0 !== self && $0.view.superview === parent }.forEach { $0.removeImmediately() }
+        LoomView.liveDrawers.live.filter { $0 !== self && $0.view.superview === parent }.forEach { $0.removeImmediately() }
         source.presented = self
         open {
             view.frame = parent.bounds
@@ -115,12 +115,12 @@ public final class LoomDrawer: LoomDrawerHost {
 
     public func replaceContent(_ next: LoomView) {
         guard next !== content else { return }
-        let transform = content.layer?.transform
+        let previous = content
         content = next
         next.frame = panelFrame
         state.replaceContent()
         render()
-        if let transform { next.layer?.transform = transform }
+        Self.passPose(of: previous, to: next)
     }
 
     public func dismiss() { close() }
@@ -162,22 +162,4 @@ public final class LoomDrawer: LoomDrawerHost {
 
     static let slideKey = "loom.drawer.slide"
     static let scrimKey = "loom.drawer.scrim"
-
-    func play(_ transition: LoomDrawerTransition, completion: (() -> Void)?) {
-        content.wantsLayer = true
-        LoomLayerTransaction.begin(animated: false)
-        if let completion { LoomLayerTransaction.onCompletion(completion) }
-        func change(_ layer: LoomPluginLayer?, _ keyPath: String, key: String, _ track: LoomDrawerTransition.Track, curve: LoomDrawerCurvePlan, value: (CGFloat) -> Any) {
-            guard let layer else { return }
-            let presented = transition.entering ? nil : layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
-            let end = value(track.target)
-            layer.setValue(end, forKeyPath: keyPath)
-            guard transition.duration > 0 else { return }
-            layer.add(LoomCurve.timed(curve.timing, duration: transition.duration, delay: 0).animation(keyPath: keyPath, from: presented ?? value(track.start), to: end), forKey: key)
-        }
-        let plan = motion.plan
-        change(content.layer, "transform.translation.x", key: LoomDrawer.slideKey, transition.slide, curve: transition.entering ? plan.enter : plan.exit) { $0 }
-        change(view.layer, "backgroundColor", key: LoomDrawer.scrimKey, transition.scrim, curve: transition.entering ? plan.scrimEnter : plan.scrimExit) { CGColor(gray: 0, alpha: $0) }
-        LoomLayerTransaction.commit()
-    }
 }
