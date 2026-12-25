@@ -2,13 +2,7 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
-public enum LoomTabGroup {
-    public static var lensEnabled: () -> Bool = { !LoomView.input.reducesTransparency }
-    public static var reduceMotion: () -> Bool = { LoomView.input.reducesMotion }
-    public static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    public static var eventTime: () -> TimeInterval = { LoomView.input.eventTime }
-    static let settleDuration: TimeInterval = 0.22
-    static let selectionDuration: TimeInterval = 0.4
+extension LoomTabGroup {
     static let restingBlurRadius: CGFloat = 16
     private static var installed = false
 
@@ -31,7 +25,6 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     let stateName: String
     private weak var elasticElement: Element?
     private weak var elasticLayer: LoomLayer?
-    private var barLiftEnd: TimeInterval = 0
     private(set) weak var group: Element?
     private weak var itemsContainer: Element?
     private(set) var items: [Element] = []
@@ -99,9 +92,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     private var reduceMotion: Bool { LoomTabGroup.reduceMotion() }
 
-    private var reorderTransition: LoomSegmentsTransition {
-        reduceMotion ? .immediate : .easeOut(LoomTabGroup.settleDuration)
-    }
+    private var reorderTransition: LoomSegmentsTransition { .settlingTabs(reduceMotion: reduceMotion) }
 
     var selectionFrame: CGRect { lens?.currentFrame ?? pill.frame }
 
@@ -309,7 +300,6 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     func beginSelection(at point: CGPoint, timestamp: TimeInterval) {
         _ = updateLensMode()
-        state.stretchesUntilReorder = lens?.metal != nil
         let layout = self.layout
         guard !settings.hidden, let index = state.item(at: point, in: layout, shownCenter: displayedCenter) else { return }
         finishGesture()
@@ -333,23 +323,21 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         if gesture != nil, state.stretches, !reduceMotion, let group, let layer = group.renderObject as? LoomLayer {
             elasticElement = group
             elasticLayer = layer
-            updateElasticSelection(at: point, stretch: .zero, spring: lens?.metal == nil ? .liftOn : .barLiftOn)
-            barLiftEnd = timestamp + LoomGlassTouchPlan.barLiftDuration
+            updateElasticSelection(at: point, spring: LoomSpring(state.barLift))
             glow(at: point, tracking: true)
         }
     }
 
-    private func updateElasticSelection(at point: CGPoint, stretch: CGPoint, spring: LoomSpring? = nil) {
-        guard let element = elasticElement, let layer = elasticLayer, layer.owner === element, element.renderObject === layer else { return }
-        let press = lens?.metal == nil ? LoomGlassTouch.transform(size: size, tracking: true, stretch: stretch)
-            : LoomGlassTouch.transform(LoomGlassTouchPlan.barStretch(size: size, start: CGPoint(x: point.x - stretch.x, y: point.y - stretch.y), point: point))
+    private func updateElasticSelection(at point: CGPoint, spring: LoomSpring?) {
+        guard let element = elasticElement, let layer = elasticLayer, layer.owner === element, element.renderObject === layer, let stretch = state.barStretch(to: point) else { return }
+        let press = LoomGlassTouch.transform(stretch)
         LoomGlassTouch.apply(layer, press, spring: spring)
         view?.renderer.markMetalGlassDirty()
         view?.followGlassPress(element, press: press, spring: spring)
     }
 
     private func glow(at point: CGPoint = .zero, tracking: Bool) {
-        guard lens?.metal != nil, let layer = elasticLayer else { return }
+        guard state.hasGlassLens, let layer = elasticLayer else { return }
         view?.renderer.metalPress(layer, local: layer.convert(point, from: host), tracking: tracking,
                                   glow: tracking ? LoomGlassTouchPlan.barGlow(height: Double(size.height)) : nil)
     }
@@ -362,7 +350,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             return
         }
         glow(tracking: false)
-        let spring: LoomSpring? = animated && layer.pressTransform != nil ? (lens?.metal == nil ? .liftOff : .barLiftOff) : nil
+        let spring = animated && layer.pressTransform != nil ? LoomSpring(state.barDrop) : nil
         LoomGlassTouch.apply(layer, nil, spring: spring)
         view?.renderer.markMetalGlassDirty()
         view?.followGlassPress(element, press: nil, spring: spring)
@@ -373,13 +361,11 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     }
 
     func updateSelection(at touch: CGPoint, timestamp: TimeInterval, updatesFrames: Bool = true) {
-        guard let start = gesture?.start else { return }
-        let point = lens?.metal != nil && state.stretches ? CGPoint(x: start.x + (touch.x - start.x).rounded(), y: touch.y) : touch
-        if let stretch = state.stretch(at: point) {
+        guard gesture != nil else { return }
+        let point = state.followed(touch)
+        if state.stretches {
             if reduceMotion { resetElasticSelection() } else {
-                if lens?.metal == nil { updateElasticSelection(at: point, stretch: stretch) } else if timestamp >= barLiftEnd {
-                    updateElasticSelection(at: point, stretch: stretch, spring: .barLiftOn)
-                }
+                if state.barFollows(at: timestamp) { updateElasticSelection(at: point, spring: state.barPull.map { LoomSpring($0) }) }
                 glow(at: point, tracking: true)
             }
         }
@@ -515,9 +501,9 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         let reduceMotion = self.reduceMotion
         let animated = animated && !reduceMotion && !modeChanged
         for (index, e) in items.enumerated() {
-            set(e, offset: nil, scale: state.itemScale(index, nativeLens: lens != nil, reduceMotion: reduceMotion), transition: animated ? .spring(LoomTabGroup.selectionDuration) : .immediate)
+            set(e, offset: nil, scale: state.itemScale(index, nativeLens: lens != nil, reduceMotion: reduceMotion), transition: .selectingTab(animated: animated))
         }
-        updateLens(transition: animated ? .spring(LoomTabGroup.selectionDuration) : .immediate)
+        updateLens(transition: .selectingTab(animated: animated))
         if emitsPreview { emitPreview(animated: animated) }
     }
 
@@ -530,10 +516,9 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         guard group != nil else { return }
         pill.isHidden = items.isEmpty
         let press = elasticLayer?.pressTransform.map { LoomGlassStretch(scaleX: $0.m11, scaleY: $0.m22, tx: $0.m41, ty: $0.m42) }
-        let look = state.pill(in: layout, nativeLens: lens != nil, reachesEdges: lens?.metal != nil, reduceMotion: reduceMotion, origin: hostOrigin(), press: press) { index in
+        let look = state.pill(in: layout, nativeLens: lens != nil, reduceMotion: reduceMotion, origin: hostOrigin(), press: press) { index in
             (restFrame(items[index]), poses[ObjectIdentifier(items[index])].offset)
         }
-        let frame = look.isLifted ? fitted(look.frame) : look.frame
         if let lens {
             let sources: [LoomLensSource] = state.reorderGesture != nil || pickupItem != nil ? [] : items.compactMap { e in
                 guard let l = layer(e), l.animation(forKey: "loom.tabGroup.transform") == nil else { return nil }
@@ -543,17 +528,17 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             lens.layoutHost(host.bounds)
             inkIcons(lens)
             lens.metal?.restShown = look.lens > 0
-            lens.update(lensFrame: frame, progress: look.isLifted ? 1 : 0, backingScale: scale, animation: lensAnimation(transition), restingBlurRadius: LoomTabGroup.restingBlurRadius, restingTint: tint, sources: sources)
+            lens.update(lensFrame: look.frame, progress: look.isLifted ? 1 : 0, backingScale: scale, animation: lensAnimation(transition), restingBlurRadius: LoomTabGroup.restingBlurRadius, restingTint: tint, sources: sources)
             fade(lens.root, to: Float(look.lens), transition: transition)
             pill.opacity = Float(look.pill)
             liftedPlate.opacity = Float(look.plate)
             return
         }
         LoomLayerTransaction.begin(animated: false)
-        pill.cornerRadius = frame.height / 2
-        move(pill, to: frame, transition: transition)
-        liftedPlate.cornerRadius = frame.height / 2
-        move(liftedPlate, to: frame, transition: transition)
+        pill.cornerRadius = look.frame.height / 2
+        move(pill, to: look.frame, transition: transition)
+        liftedPlate.cornerRadius = look.frame.height / 2
+        move(liftedPlate, to: look.frame, transition: transition)
         LoomLayerTransaction.commit()
         fade(pill, to: Float(look.pill), transition: transition)
         fade(liftedPlate, to: Float(look.plate), transition: transition)
@@ -622,6 +607,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             lens.layoutHost(host.bounds)
             raiseLens()
         }
+        state.hasGlassLens = lens?.isMetal == true
         LoomLayerTransaction.commit()
         for e in items { set(e, offset: nil, scale: 1, transition: .immediate) }
         return true
@@ -629,10 +615,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     private func pickupFrame(for e: Element) -> CGRect? {
         guard let l = layer(e) else { return nil }
-        return fitted(LoomTabGroupLayout.lifted(l.convert(l.bounds, to: host), nativeLens: lens != nil))
+        return LoomTabGroupLayout.lifted(l.convert(l.bounds, to: host), nativeLens: lens?.isMetal == false)
     }
-
-    private func fitted(_ frame: CGRect) -> CGRect { lens?.metal == nil ? frame : frame.insetBy(dx: 2, dy: 0) }
 
     private func startPickup(for e: Element) {
         guard !reduceMotion else { return }

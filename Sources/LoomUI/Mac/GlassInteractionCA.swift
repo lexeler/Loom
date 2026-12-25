@@ -158,14 +158,12 @@ extension Renderer {
 }
 
 extension LoomSpring {
-    private init(_ parameters: LoomGlassPressSpringParameters) {
+    init(_ parameters: LoomGlassPressSpringParameters) {
         self.init(mass: parameters.mass, stiffness: parameters.stiffness, damping: parameters.damping)
     }
 
     static let liftOn = LoomSpring(LoomGlassPressSpringParameters.liftOn)
     static let liftOff = LoomSpring(LoomGlassPressSpringParameters.liftOff)
-    static let barLiftOn = LoomSpring(LoomGlassPressSpringParameters.barLiftOn)
-    static let barLiftOff = LoomSpring(LoomGlassPressSpringParameters.barLiftOff)
 
     static let pressScale: LoomSpring = {
         let spring = LoomView.pressSpring(keyPath: "transform", on: true)
@@ -205,14 +203,7 @@ final class LoomGlassTouch {
         return transform(s)
     }
 
-    static func transform(_ s: LoomGlassStretch) -> CATransform3D {
-        var m = CATransform3DIdentity
-        m.m11 = CGFloat(s.scaleX)
-        m.m22 = CGFloat(s.scaleY)
-        m.m41 = CGFloat(s.tx)
-        m.m42 = CGFloat(s.ty)
-        return m
-    }
+    static func transform(_ s: LoomGlassStretch) -> CATransform3D { CATransform3D(s.transform) }
 
     static func apply(_ l: LoomLayer, _ press: CATransform3D?, spring: LoomSpring?) {
         l.pressTransform = press
