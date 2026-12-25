@@ -136,6 +136,8 @@ public struct LoomHostProfileFile: Codable {
         try encoder.encode(file).write(to: directory.appendingPathComponent(fileName), options: options)
     }
 
+    package static func resolve(_ path: String, in root: URL) throws -> URL { try resolve(path, in: root, root.resolvedFile.pathComponents) }
+
     private static func resolve(_ path: String, in root: URL, _ rootComponents: [String]) throws -> URL {
         let isDrivePath = path.count >= 2 && path[path.index(after: path.startIndex)] == ":"
         guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("\\"), !isDrivePath else {

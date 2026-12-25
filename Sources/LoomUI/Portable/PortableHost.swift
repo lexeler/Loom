@@ -52,7 +52,7 @@ public extension LoomScreenReport {
 }
 
 extension LoomViewWindow {
-    var isCoveredBySheetOrMenu: Bool { false }
+    var hasOwnSheetOrMenu: Bool { system?.hasSheetOrMenu(self) == true }
 }
 
 public enum LoomSwipeInput {
@@ -66,8 +66,17 @@ enum LoomHostCommit {
 }
 
 extension LoomView {
-    func exposeSubviewsToAccessibility() {}
-    func orderPageAccessibility(of screen: LoomScreenHost) {}
+    func exposeSubviewsToAccessibility() {
+        hostAccessibilityChildren = { [weak self] _ in self?.subviews }
+    }
+
+    func orderPageAccessibility(of screen: LoomScreenHost) {
+        hostAccessibilityChildren = { [weak screen, weak self] _ in
+            guard let screen, let content = self else { return nil }
+            let bar = screen.navigationBarSurface
+            return content.subviews.filter { $0 === bar } + content.subviews.filter { $0 !== bar }
+        }
+    }
 }
 
 public extension LoomNativeControl {

@@ -233,16 +233,16 @@ extension Painter {
     }
 
     func chartPreview(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let state = ChartState.of(e), glass = state.options.style.isGlass
-        let area = ChartState.preview(bounds.size), radii = Radii(Double(ChartPreviewLayout.cornerRadius(style: state.options.style)))
+        let preview = ChartPreview.of(e), options = preview.state.options, glass = options.style.isGlass
+        let area = ChartPreview.area(bounds.size), radii = Radii(Double(ChartPreviewLayout.cornerRadius(style: options.style)))
         guard bounds.width > 1, bounds.height > 1 else { return }
-        state.scale = max(1, scale)
-        let chrome = ChartPreviewLayout.selectionChrome(in: area, range: state.range, style: state.options.style)
+        preview.scale = max(1, scale)
+        let chrome = ChartPreviewLayout.selectionChrome(in: area, range: preview.state.range, style: options.style)
         c.clipping(area, radii) { c in
-            if let miniature = state.miniature(area.size) {
+            if let miniature = preview.miniature(area.size) {
                 var inner = c
                 inner.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
-                for shape in miniature.shapes { self.paint(shape, miniature.plane, state.outlines, inner) }
+                for shape in miniature.shapes { self.paint(shape, miniature.plane, preview.outlines, inner) }
             }
             let shade = self.palette.ink(nil, "track").opaque(glass ? Double(ChartPreviewChrome.glassTintAlpha) : 0.4)
             for frame in [chrome.leftTintFrame, chrome.rightTintFrame] { c.fill(frame.offsetBy(dx: area.minX, dy: area.minY), radii, shade) }

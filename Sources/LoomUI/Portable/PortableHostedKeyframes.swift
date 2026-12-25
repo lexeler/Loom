@@ -27,53 +27,35 @@ public enum LoomHostedKeyframes {
         for (index, channel) in plan.channels.enumerated() {
             let host: SimpleLayer = channel.track == "strokeEnd" ? (mask ?? layer) : layer
             let values = values(channel.samples, color: color)
-            var run = LoomLayerRun(key: plan.name(of: channel, key: key), target: target(channel.keyPath), values: values, begin: begin, duration: plan.frames.duration)
-            run.sample = LoomRunCurves.samples(plan.frames, count: values.count, track: channel.track, timeline: timeline)
+            var run = LoomLayerRun(channel.keyPath, values: values, begin: begin, duration: plan.frames.duration,
+                                   sample: LoomRunCurves.samples(plan.frames, count: values.count, track: channel.track, timeline: timeline))
             run.additive = channel.additive
             run.fillsBefore = plan.fill == .backwards || plan.fill == .both
             run.fillsAfter = plan.fill == .forwards || plan.fill == .both
             run.removes = !plan.keeps
-            if index == plan.channels.count - 1 { run.completion = completion }
-            LoomLayerRuns.of(host).add(run)
+            if index == plan.channels.count - 1, let completion { run.completion = { _ in completion() } }
+            LoomLayerRuns.of(host).add(run, forKey: plan.name(of: channel, key: key))
         }
         guard let mask else { return true }
         layer.mask = mask
         guard let lifetime = plan.strokeMaskLifetime else { return true }
-        var expiry = LoomLayerRun(key: strokeMaskName, target: .expiry, values: [], begin: now, duration: lifetime)
-        expiry.completion = { [weak layer, weak mask] in
+        var expiry = LoomLayerRun(LoomRunProperty.expiry, values: [], begin: now, duration: lifetime)
+        expiry.completion = { [weak layer, weak mask] _ in
             guard let layer, let mask, layer.mask === mask else { return }
             layer.mask = nil
         }
-        LoomLayerRuns.of(layer).add(expiry)
+        LoomLayerRuns.of(layer).add(expiry, forKey: LoomRunProperty.expiry)
         return true
-    }
-
-    private static func target(_ keyPath: String) -> LoomRunTarget {
-        switch keyPath {
-        case "position": return .position
-        case "bounds": return .size
-        case "bounds.size.width": return .width
-        case "bounds.size.height": return .height
-        case "transform": return .transform
-        case "opacity": return .opacity
-        case "cornerRadius": return .cornerRadius
-        case "backgroundColor": return .background
-        case "fillColor": return .fill
-        case "strokeEnd": return .strokeEnd
-        case "endPoint": return .endPoint
-        case "locations": return .locations
-        default: return .expiry
-        }
     }
 
     private static func values(_ samples: LoomHostedKeyframePlan.Samples, color: ((Double) -> LoomColor)?) -> [LoomRunValue] {
         switch samples {
         case let .numbers(numbers): return numbers.map { .number(CGFloat($0)) }
-        case let .points(points): return points.map { .point($0) }
-        case let .sizes(sizes): return sizes.map { .size($0) }
-        case let .transforms(transforms): return transforms.map { .transform($0) }
-        case let .colors(progress): return color.map { make in progress.map { .color(make($0)) } } ?? []
-        case let .stops(stops): return stops.map { .stops($0) }
+        case let .points(points): return points.map { .plain(.point($0)) }
+        case let .sizes(sizes): return sizes.map { .plain(.size($0)) }
+        case let .transforms(transforms): return transforms.map { .plain(.transform($0)) }
+        case let .colors(progress): return color.map { make in progress.map { .plain(.color(make($0))) } } ?? []
+        case let .stops(stops): return stops.map { .plain(.numbers($0)) }
         }
     }
 
@@ -107,20 +89,17 @@ public extension LoomHostedKeyframes {
         mask.path = path
         if layer.mask !== mask { layer.mask = mask }
         guard let from, from != path, duration > 0, let curve, curve.duration > 0 else { return }
-        var run = LoomLayerRun(key: "path", target: .path, values: [.path(from), .path(path)], begin: LoomHostMotion.now() + curve.delay, duration: curve.duration)
-        run.sample = LoomRunCurves.progress(curve)
-        run.fillsBefore = true
-        LoomLayerRuns.of(mask).add(run)
+        LoomLayerRuns.of(mask).add(LoomLayerRun(curve, "path", from: .path(from), to: .path(path), at: LoomHostMotion.now()), forKey: "path")
     }
 
     static func transition(_ spec: LoomRecord, on layer: SimpleLayer, key: String) {
         guard let fade = LoomHostedFade(spec) else { return }
         let timing = fade.timing ?? .named("linear")
         let frames = LoomKeyframes(values: [:], duration: fade.duration, timing: timing)
-        var run = LoomLayerRun(key: key, target: .transition, values: [.number(0), .number(1)], begin: LoomHostMotion.now(), duration: fade.duration)
-        run.sample = LoomRunCurves.samples(frames, count: 2, track: "fade", timeline: nil)
-        run.snapshot = LoomLayerRaster.snapshot(layer)
-        LoomLayerRuns.of(layer).add(run)
+        let still = LoomLayerRaster.snapshot(layer)
+        let parts = [0, 1].map { LoomRunValue.fade(LoomLayerFade(image: still?.image, frame: still?.frame ?? .null, part: $0)) }
+        LoomLayerRuns.of(layer).add(LoomLayerRun(LoomRunProperty.transition, values: parts, begin: LoomHostMotion.now(), duration: fade.duration,
+                                                 sample: LoomRunCurves.samples(frames, count: 2, track: "fade", timeline: nil)), forKey: key)
     }
 
     static func sequence(_ spec: LoomRecord, frames: [LoomPixelImage], on layer: SimpleLayer, key: String) {
@@ -128,12 +107,12 @@ public extension LoomHostedKeyframes {
         guard let pictures = LoomHostedPictures(spec, count: frames.count) else { layer.contents = nil; return }
         layer.contents = frames[pictures.shown]
         guard let playback = pictures.playback else { return }
-        var run = LoomLayerRun(key: key, target: .contents, values: frames.map { .image($0) }, begin: playback.since ?? LoomHostMotion.now(), duration: playback.duration)
+        var run = LoomLayerRun("contents", values: frames.map { .image($0) }, begin: playback.since ?? LoomHostMotion.now(), duration: playback.duration)
         run.discrete = true
         run.repeats = playback.repeats
         run.removes = !playback.repeats
         run.offset = playback.offset ?? 0
-        LoomLayerRuns.of(layer).add(run)
+        LoomLayerRuns.of(layer).add(run, forKey: key)
     }
 }
 #endif

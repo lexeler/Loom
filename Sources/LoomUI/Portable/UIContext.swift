@@ -49,6 +49,18 @@ public struct LoomUIContext {
     }
 }
 
+public extension LoomUIContext {
+    var makeNativeControl: LoomNativeControlFactory? {
+        get { platform.makeNativeControl }
+        set { platform.makeNativeControl = newValue }
+    }
+
+    init(theme: LoomTheme, localize: @escaping (String) -> String, nativeControls: Set<NodeKind> = [], makeNativeControl: LoomNativeControlFactory?, measureNativeControl: LoomNativeControlMeasure? = nil) {
+        self.init(theme: theme, localize: localize, nativeControls: nativeControls, measureNativeControl: measureNativeControl)
+        self.makeNativeControl = makeNativeControl
+    }
+}
+
 protocol LoomContextTextSystem: AnyObject {
     var theme: LoomTheme { get set }
     func spanSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?

@@ -18,7 +18,26 @@ public enum LoomTextMerge {
     }
 
     public static func lines(_ text: String) -> [String] {
-        text.components(separatedBy: "\n")
+        text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
+    }
+
+    private static func ended(_ text: String) -> (lines: [String], ends: [String]) {
+        var lines = lines(text)
+        var ends: [String] = []
+        for index in lines.indices.dropLast() {
+            if lines[index].unicodeScalars.last == "\r" {
+                lines[index].unicodeScalars.removeLast()
+                ends.append("\r\n")
+            } else {
+                ends.append("\n")
+            }
+        }
+        return (lines, ends)
+    }
+
+    private struct Line {
+        let id: Int
+        let end: String?
     }
 
     final class Table {
@@ -267,15 +286,32 @@ public enum LoomTextMerge {
         if ours.utf8.elementsEqual(base.utf8) { return .merged(theirs) }
         if theirs.utf8.elementsEqual(base.utf8) { return .merged(ours) }
         let table = Table()
-        let o = table.encode(lines(base))
-        let a = table.encode(lines(ours))
-        let b = table.encode(lines(theirs))
+        let mine = ended(ours)
+        let new = ended(theirs)
+        let ends = mine.ends.isEmpty ? new.ends : mine.ends
+        let usualEnd = ends.filter { $0 == "\r\n" }.count * 2 > ends.count ? "\r\n" : "\n"
+        let o = table.encode(ended(base).lines)
+        let a = table.encode(mine.lines)
+        let b = table.encode(new.lines)
         guard let changesA = changes(o, a), let changesB = changes(o, b) else { return .tooDifferent }
         let tagged = (changesA.map { (side: 0, change: $0) } + changesB.map { (side: 1, change: $0) }).sorted { lhs, rhs in
             if lhs.change.oldStart != rhs.change.oldStart { return lhs.change.oldStart < rhs.change.oldStart }
             return lhs.change.oldEnd < rhs.change.oldEnd
         }
-        var out: [Int] = []
+        var keptEnds = [String?](repeating: nil, count: o.count)
+        var keptOld = 0
+        var keptNew = 0
+        for change in changesA + [Change(oldStart: o.count, oldEnd: o.count, newStart: a.count, newEnd: a.count)] {
+            for (old, kept) in zip(keptOld ..< change.oldStart, keptNew...) where kept < mine.ends.count {
+                keptEnds[old] = mine.ends[kept]
+            }
+            keptOld = change.oldEnd
+            keptNew = change.newEnd
+        }
+        let baseLines = zip(o, keptEnds).map { Line(id: $0, end: $1) }
+        let mineLines = a.indices.map { Line(id: a[$0], end: $0 < mine.ends.count ? mine.ends[$0] : nil) }
+        let newLines = b.map { Line(id: $0, end: nil) }
+        var out: [Line] = []
         var position = 0
         var conflicts = 0
         var index = 0
@@ -290,27 +326,32 @@ public enum LoomTextMerge {
                 region.append(tagged[index])
                 index += 1
             }
-            out.append(contentsOf: o[position ..< lo])
+            out.append(contentsOf: baseLines[position ..< lo])
             position = hi
             let fromA = region.filter { $0.side == 0 }.map { $0.change }
             let fromB = region.filter { $0.side == 1 }.map { $0.change }
-            let versionA = render(fromA, base: o, side: a, lo: lo, hi: hi)
-            let versionB = render(fromB, base: o, side: b, lo: lo, hi: hi)
-            if fromB.isEmpty {
+            let versionA = render(fromA, base: baseLines, side: mineLines, lo: lo, hi: hi)
+            let versionB = render(fromB, base: baseLines, side: newLines, lo: lo, hi: hi)
+            if fromB.isEmpty || versionA.elementsEqual(versionB, by: { $0.id == $1.id }) {
                 out.append(contentsOf: versionA)
-            } else if fromA.isEmpty || versionA == versionB {
+            } else if fromA.isEmpty {
                 out.append(contentsOf: versionB)
             } else {
                 conflicts += 1
             }
         }
-        out.append(contentsOf: o[position...])
+        out.append(contentsOf: baseLines[position...])
         guard conflicts == 0 else { return .conflict(conflicts) }
-        return .merged(table.decode(out).joined(separator: "\n"))
+        var text = ""
+        for (index, line) in out.enumerated() {
+            if index > 0 { text += out[index - 1].end ?? usualEnd }
+            text += table.strings[line.id]
+        }
+        return .merged(text)
     }
 
-    private static func render(_ changes: [Change], base: [Int], side: [Int], lo: Int, hi: Int) -> [Int] {
-        var out: [Int] = []
+    private static func render(_ changes: [Change], base: [Line], side: [Line], lo: Int, hi: Int) -> [Line] {
+        var out: [Line] = []
         var position = lo
         for change in changes {
             out.append(contentsOf: base[position ..< change.oldStart])

@@ -446,7 +446,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var chartScrubTracking: (element: Element, dragged: Bool)?
     private var chartLegendPressed: ChartLegendPress?
     private weak var hoveredNativeChart: Element?
-    private var firedOnPress = false
     private(set) weak var hovered: Element?
     private weak var hoveredSegments: SegmentsLayer?
     private let hoverHandler = LoomHoverHandler()
@@ -467,16 +466,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private final class WindowPointerPress {
         weak var window: NSWindow?
-        let checksWindowHit: Bool
+        var press: LoomPointerPress
         private let windowOrigin: CGPoint?
-        private var travel: LoomPressTravel
         private var windowMoved = false
         private var moveObserver: NSObjectProtocol?
 
-        init(window: NSWindow?, start: CGPoint, checksWindowHit: Bool) {
+        init(window: NSWindow?, press: LoomPointerPress) {
             self.window = window
-            travel = LoomPressTravel(from: start)
-            self.checksWindowHit = checksWindowHit
+            self.press = press
             windowOrigin = window?.frame.origin
             if let window {
                 moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
@@ -491,17 +488,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
 
         var hasDragged: Bool {
-            travel.isDrag || windowMoved || window?.frame.origin != windowOrigin
-        }
-
-        func trackDrag(to point: CGPoint, threshold: CGFloat) {
-            travel.move(to: point, threshold: threshold)
+            press.isDrag || windowMoved || window?.frame.origin != windowOrigin
         }
     }
 
     private var windowPointerPress: WindowPointerPress?
     private var longPress: DispatchWorkItem?
-    private var firedLongPress = false
     public internal(set) weak var activeElement: Element?
     public private(set) var activationEvent: NSEvent?
     public static var buttonPointer = false
@@ -1010,7 +1002,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func nativeChanged(_ e: Element, _ value: Value) {
-        if e.kind == .searchField || e.kind == .keyEntry {
+        if LoomNativeControlChange.flushes(e) {
             flushingNow { applyNative(e, value) }
         } else {
             applyNative(e, value)
@@ -1018,50 +1010,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func applyNative(_ e: Element, _ value: Value) {
-        if !e.style.secretField.isEmpty {
-            performSecretEdit(e, value)
-            return
-        }
-        if e.kind == .tokenField, case let .record(fields) = value, let removed = fields["removed"] {
-            if let a = e.style.onRemove { runtime.perform(action: a, on: e, arguments: [removed]) }
-            return
-        }
-        if e.kind == .codeField, case let .record(fields) = value, let code = fields["code"] {
-            if e.style.binding != nil {
-                runtime.writeBinding(e, code, newValue: value)
-            } else if let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [value])
-            }
-            return
-        }
-        if e.kind == .textField, case let .record(fields) = value, let text = fields["text"] {
-            if e.style.binding != nil {
-                runtime.writeBinding(e, text, newValue: value)
-            } else if let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [value])
-            }
-            return
-        }
-        if e.style.binding != nil {
-            runtime.writeBinding(e, value)
-            return
-        }
-        if let a = e.style.onChange {
-            runtime.perform(action: a, on: e, arguments: [value])
-            return
-        }
-        if e.kind == .toggle || e.kind == .segments, let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: e.kind == .toggle ? tapPointArguments(e, nil) : [value])
-            return
-        }
-        var p = e.parent
-        while let x = p {
-            if let a = x.style.onTap {
-                runtime.perform(action: a, on: x, arguments: tapPointArguments(x, nil))
-                return
-            }
-            p = x.parent
-        }
+        LoomNativeControlChange.apply(value, to: e, in: runtime) { tapPointArguments($0, nil) }
     }
 
     @discardableResult
@@ -2773,13 +2722,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
-                if !e.style.secretField.isEmpty {
-                    self.performSecretSubmit(e, text)
-                    return
-                }
-                guard let a = e.style.onTap else { return }
-                self.onFieldSubmit?(e)
-                self.runtime.perform(action: a, on: e, arguments: [.string(text)])
+                LoomNativeControlChange.submit(text, of: e, in: self.runtime, field: self.secretFields[e.style.secretField]) { self.onFieldSubmit?(e) }
             }
             attachSecretField(e, n)
         }
@@ -3433,7 +3376,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         if let e = pressed {
             pressed = nil
-            firedOnPress = false
             setPressed(e, false)
         }
         return true
@@ -3590,15 +3532,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
         longPress?.cancel()
-        firedLongPress = false
-        guard e.style.onLongPress != nil, !e.style.disabled else { longPress = nil; return }
+        guard let delay = LoomPointerPress.holdDelay(of: e, otherwise: LoomView.longPressDelay) else { longPress = nil; return }
         pressPoint = p
         pointer = p
         let windowPress = windowPointerPress
         let item = DispatchWorkItem { [weak self, weak e, weak windowPress] in
-            guard let self, let e, self.pressed === e, let action = e.style.onLongPress, !e.style.disabled, !self.isBusy(e),
-                  let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
-            if windowPress.checksWindowHit {
+            guard let self, let e, self.pressed === e, let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
+            if windowPress.press.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress.window) else { return }
                 let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
@@ -3606,15 +3546,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             } else {
                 guard LoomPressTravel.isStill(self.pointer, from: self.pressPoint) else { return }
             }
-            self.firedLongPress = true
+            guard let action = windowPress.press.hold(e, isBusy: self.isBusy(e)) else { return }
             self.armDragAfterLongPress(e)
             self.runtime.perform(action: action, on: e)
         }
         longPress = item
-        LoomView.scheduleLongPressWork(e.style.longPressDelay ?? LoomView.longPressDelay, item)
+        LoomView.scheduleLongPressWork(delay, item)
     }
 
-    public static var longPressDelay: Double = 0.35
+    public static var longPressDelay = LoomPointerPress.holdDelay
     static var scheduleLongPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
@@ -3625,7 +3565,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        firedOnPress = false
         setPressed(e, false)
     }
     private var glassPress: LoomGlassTouch?
@@ -3793,7 +3732,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             setPressed(stale, false)
         }
         dropToggle()
-        firedOnPress = false
         if pointerLockState == nil, runtime.lookHandlers {
             pointerLockMouseDown(event, at: p)
             if pointerLockState != nil { return }
@@ -3923,14 +3861,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         pressed = e
-        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: checksWindowPointer(e))
+        windowPointerPress = WindowPointerPress(window: window, press: LoomPointerPress(on: e, from: event.locationInWindow, checksWindowHit: checksWindowPointer(e)))
         setPressed(e, true)
         beginRipple(e, at: p)
         beginGlassPress(e, p)
         liftToggle(at: p)
         scheduleLongPress(e, at: p, windowPoint: event.locationInWindow)
         if e.style.tapOnPress {
-            firedOnPress = true
             LoomOpeningPress.dispatch(event, from: self) {
                 activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
             }
@@ -3974,7 +3911,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if LoomOpeningPress.consume(event, from: self) { return }
-        windowPointerPress?.trackDrag(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
+        windowPointerPress?.press.move(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
         if gestures.press != nil { gestures.pressedPoint = convert(event.locationInWindow, from: nil) }
         if selectionMouseDragged(event) {
             if textSelection.hasSelection {
@@ -4024,11 +3961,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if dragToggle(to: p) { return }
         if gestureMouseDragged(p, time: event.timestamp) {
             dropToggle()
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            if let e = pressed { pressed = nil; setPressed(e, false) }
             return
         }
         if reorderMouseDragged(p) {
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            if let e = pressed { pressed = nil; setPressed(e, false) }
             return
         }
         glassPress?.update(p, tracking: true, animated: false)
@@ -4190,21 +4127,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        let releasesAfterActivation = Self.allowsPressScaling && scalesHostLayerOnPress && e.style.pressScale != 1
+        let releasesAfterActivation = LoomPressFeedback.releasesAfterActivation(e, allowed: Self.allowsPressScaling, scalesHost: scalesHostLayerOnPress)
         if !releasesAfterActivation { setPressed(e, false) }
         defer { if releasesAfterActivation { setPressed(e, false) } }
-        if dragged {
-            firedOnPress = false
-            firedLongPress = false
-            return
-        }
-        if firedLongPress {
-            firedLongPress = false
-            return
-        }
-        let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
-        firedOnPress = false
-        guard activatesOnRelease else { return }
+        guard !dragged, windowPress?.press.isHeld != true else { return }
+        guard usesTableRowPointerActivation ? !e.style.tapOnPress : windowPress?.press.activatesOnPress != true else { return }
         let disabledButton = e.kind == .button && e.style.disabled
         if let toggleMotion, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
             if case let .turn(side) = toggleMotion.release(toggle: t, in: e, shown: l.isOn, value: t.style.value != 0,
@@ -4218,7 +4145,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard !disabledButton, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
-        if let windowPress, windowPress.checksWindowHit {
+        if let windowPress, windowPress.press.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
             point = windowPointerHit(e, in: windowPress.window, at: event.locationInWindow)?.local
         } else {
@@ -6360,7 +6287,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if let stale = pressed, !LoomView.primaryButtonDown() {
             pressed = nil
-            firedOnPress = false
             setPressed(stale, false)
         }
         guard !isRepeatedPointerMove(event) else { return }

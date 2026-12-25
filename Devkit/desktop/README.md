@@ -193,6 +193,8 @@ A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazy
 
 `overlay.passesThroughNonInteractive = true` leaves clicks, hover, wheel, menus, pinches and dropped files to the screen below, except over the overlay's own controls. It is off by default. A wheel that the overlay doesn't use goes to the screen below even over a control. With `paintsBackground = false` the overlay does not cover the list with its background.
 
+Dragged files follow the Mac: the frame of a drop target with `.aboveNatives()` comes before the views hosted under it, then the front view whose document has drop targets. A hosted view without any lets files through to the document around it. With PlatformServices, `pasteboard` in `onDrop` names a board that holds the files while they are over the window and inside `onDrop`. On Linux and Windows it is emptied right after `onDrop`, so read it there.
+
 ## Parts of a text
 
 `Text(value).glyphRange(from, to)` draws only the letters of a UTF-16 range. Measuring, wrapping, alignment and hit testing use the whole text, and the letters keep their ligatures, kerning and joined forms because the text is not shaped again. A cluster belongs to the range that contains its first unit, and the ellipsis of a shortened text has the index `-1`.
@@ -323,6 +325,8 @@ A view with `.matchedGeometry("id")` moves out of the view with the same id that
 `.blend(...)` mixes a view with what is drawn below it. A box with a color or a linear gradient of up to 16 stops is mixed directly. A box with another gradient, and a view with text, a picture, a path, a shader or children is mixed as one picture. A turned or blurred view is turned and blurred first. On Linux and Windows this includes nested blends. Children mix with what has already been drawn inside the view, then the whole result mixes with what is behind the view.
 
 `plusL`, `plusD` and names ending in `BlendMode` use display colors. The other color blends use linear light. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
+
+A layer of a hosted view with a `compositingFilter` of `plusL`, `plusD` or a name ending in `BlendMode` mixes in the same way, with its sublayers as one picture. A layer inside a layer that is drawn as one picture, under a mask or a cross-fade, is drawn plain.
 
 Radial and conic gradients are mixed as the view's picture. If a view contains glass or a backdrop, only its fill is mixed. A renderer without effects mixes boxes, views and wallpaper patterns on the CPU, up to 4,194,304 pixels for each.
 
@@ -477,11 +481,24 @@ python3 Tests/ime/check.py caret out/linux/trace.log out/linux/caret.png 1.5 car
 
 The first line needs no window or input method. The Linux run starts its own headless sway with fcitx5 and mozc, so install `sway grim fcitx5 fcitx5-mozc fonts-noto-cjk`. The Windows run needs the Japanese language with MS-IME and an unlocked desktop at the given DPI. It sends real keys and clicks, so leave the desktop alone until it ends. Both write a trace, screenshots and the peak memory. `caret` fails when the rectangle given to the system is more than one logical pixel from the painted caret.
 
+Hosted editors are another path: `Tests/ime/hosted.py` types with real input methods into two `LoomTypesetEditor`s in a window of `LoomHostProgram` (`Tests/ime/hosted/main.swift`). It runs IBus and Fcitx 5 on a private Xvfb and Fcitx 5 in a headless sway, with Pinyin, Mozc and Hangul, builds what it needs, names every missing package, prints one line per case and exits with status 1 when a case fails. With Fcitx 5 on X11 the text is composed in the field only with the option Use On The Spot Style of its XIM addon, which is off by default; the script turns it on. A line that begins with `KNOWN` is a case that GPUI fails: its X11 window drops the copy of a composition that IBus sends at a reset only when no new composition has begun, so with Mozc and Hangul the old composed text comes back after the program moves the focus or sets the text. It also deletes the composed text when the window loses the keyboard, which the Mac keeps; Mozc and Hangul under IBus commit it first and are not affected. Such a line does not change the exit status. IBus is not run under sway: the window takes text through `zwp_text_input_v3`, which IBus reaches only through a desktop such as GNOME.
+
+```sh
+sudo apt-get install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+    mesa-vulkan-drivers fonts-noto-cjk dbus libglib2.0-bin xvfb xdotool x11-utils imagemagick sway grim \
+    ibus ibus-libpinyin ibus-mozc ibus-hangul fcitx5 fcitx5-chinese-addons fcitx5-mozc fcitx5-hangul
+python3 Tests/ime/hosted.py
+```
+
+`--desktop`, `--im`, `--engine` and `--case` choose a part of it, and `--out` keeps the logs and screenshots.
+
 ## Screen readers
 
 While assistive technology is connected, every frame describes the screen to it: roles, labels, values and actions, by the rules in [accessibility](../../Sources/LoomCompiler/Docs/accessibility.md). Without it the tree is not built. The text of a secure field is never described, except for the digits of a `CodeField`, which are read cell by cell like in LoomUI.
 
 The text of a `TextField`, `SearchField` and `TokenField` can be read by characters, words and lines. The field that has the focus also gives its caret, its selection and the places of its visible lines, and a screen reader can set the caret and the selection. A secure or secret field gives none of this. A view that is `busy` is announced with `Loading` after 0.25 s and with `Done` at the end, as in LoomUI.
+
+A `LoomView` in a host is read by what its host says, as on the Mac: `hostedAccessibilityList` gives rows in place of the document, `hostAccessibilityChildren` chooses what is read inside, and a view whose `hostAccessibilityIsElement` is true speaks the label, value and help it was given. Rows are objects of the program. With PlatformServices they are `PlatformAccessibilityNode`, another program sets `LoomView.readHostAccessibility`. Give the same object for the same row each time: the reader keeps its place by the object, and an action runs only while that object is still in the tree. A view is told apart the same way, a new one never takes the place of one that is gone. A row or view whose role is `sensitive` follows the rule below with everything inside it, one whose role is `none` is never read, and of a secure row or view only the label and the help are read, never its value or what is inside.
 
 A text with `accessibility(role: "sensitive")` and the text of `secretText` are in the tree only while the system says that a screen reader runs: `ScreenReaderEnabled` of `org.a11y.Status` on Linux, the screen reader flag of the system on Windows and VoiceOver on macOS. Another program that reads the tree doesn't get them, and they leave the tree when the screen reader stops, also in a window that is out of sight. NVDA and JAWS set the flag on Windows, but Narrator doesn't, so it doesn't read these texts.
 

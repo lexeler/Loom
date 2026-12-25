@@ -557,6 +557,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let spoilers = Spoilers()
     var textFieldInset: CGFloat = 8
     var measureChild: ((Element, CGSize) -> CGSize?)?
+    var measureNative: ((Element, CGFloat) -> CGSize?)?
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in
         let region: TextBlock.Region = mark.spoiler && mark.shown == 0 ? .spoiler : .link
         return block.rects(mark.start, mark.end, for: region, origin: origin)
@@ -1016,6 +1017,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
+        if let size = measureNative?(element, maxWidth) { return size }
         let s = element.style
         switch element.kind {
         case .segments:

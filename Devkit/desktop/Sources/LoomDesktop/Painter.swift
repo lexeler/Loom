@@ -101,7 +101,7 @@ final class Painter {
     var wallpaperPictures: [WallpaperMotion.PictureKey: WallpaperMotion.Picture] = [:]
     let portableFills: PortableFills
     var hovered: Element?
-    var focusRing: (() -> KeyboardFocus.Ring?)?
+    var focusRing: (() -> (frame: CGRect, radius: CGFloat)?)?
     var overlays: ((Canvas) -> Double?)?
     var flights: Flights?
     var flightsPaint: ((Canvas) -> Void)?
@@ -129,6 +129,7 @@ final class Painter {
     private var liftedCanvas: Canvas?
     var holdsRaised = false
     var holdsContent = false
+    var blendsStandAlone = false
     private var held: [Held] = []
     private var lifted: [Held] = []
     private var front: (root: Element, canvas: Canvas)?
@@ -244,7 +245,7 @@ final class Painter {
     private let loweredPaths: [Bool]
     private let pinsHeaders: Bool
     private let blendPaths: [Bool]
-    private var usesBlend: Bool { !blendPaths.isEmpty }
+    private var usesBlend: Bool { !blendPaths.isEmpty && !blendsStandAlone }
     private var isCutting: Bool?
     private let usesMask: Bool
     private let repeats: Bool
@@ -1712,7 +1713,12 @@ final class Painter {
         }
     }
 
+    func isHosted(_ e: Element) -> Bool {
+        (nativeControls.contains(e.kind) || e.kind == .searchField || e.kind == .tokenField) && e.kind != .media && hostsContent?(e) == true
+    }
+
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ shown: Moving?, blurred: Bool) {
+        if isHosted(e) { return }
         let s = e.style
         let inner = Self.inner(CGRect(origin: .zero, size: bounds.size), padding)
         switch e.kind {
@@ -2371,7 +2377,7 @@ final class Painter {
     func indicator(_ e: Element) -> Double {
         if bar.shown === e { return 1 }
         guard let scrolled, scrolled.element === e else { return 0 }
-        return max(0, min(1, (1.2 - (time - scrolled.at)) / 0.3))
+        return LoomScroller.strength(after: time - scrolled.at)
     }
 
     private func scroller(_ e: Element, _ c: Canvas) {
@@ -2379,10 +2385,11 @@ final class Painter {
         guard strength > 0, var knob = Self.scrollIndicator(e) else { return }
         let ink = palette.ink(.token("text"), "text").faded(0.35 * strength)
         if bar.shown === e {
-            knob = CGRect(x: knob.minX - 2, y: knob.minY, width: knob.width + 2, height: knob.height)
+            let wider = e.kind == .tokenField ? 2 : LoomScroller.hoverWidth - LoomScroller.width
+            knob = CGRect(x: knob.minX - wider, y: knob.minY, width: knob.width + wider, height: knob.height)
         } else if let scrolled {
             let age = time - scrolled.at
-            again(age < 0.9 ? 0.9 - age : 1.0 / 60)
+            again(age < LoomScroller.hold ? LoomScroller.hold - age : 1.0 / 60)
         }
         c.fill(knob, Radii(Double(knob.width) / 2), ink)
     }

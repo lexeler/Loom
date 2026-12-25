@@ -215,6 +215,10 @@ public final class LoomMockupImages: LoomImageSource {
         name.hasPrefix(Self.prefix) || fallback?.handles(name) == true
     }
 
+    public func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool {
+        !name.hasPrefix(Self.prefix) && fallback?.hasReadyImage(name, size: size, scale: scale, options: options) == true
+    }
+
     public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         guard name.hasPrefix(Self.prefix) else { return fallback?.loadImage(name, size: size, scale: scale, update: update) }
         guard let url = url(name) else { update(nil, false); return nil }

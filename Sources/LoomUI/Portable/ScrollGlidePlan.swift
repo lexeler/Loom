@@ -207,6 +207,14 @@ struct LoomGlidePlan {
         return CGFloat(position)
     }
 
+    func time(reaching offset: CGFloat) -> TimeInterval {
+        let direction: CGFloat = rest >= anchor ? 1 : -1
+        let distance = Double((offset - anchor) * direction)
+        guard distance > 0 else { return anchorTime }
+        guard (rest - offset) * direction > 0, distance < momentum.freeFlightDisplacement else { return .infinity }
+        return anchorTime + momentum.freeFlightDuration - pow((momentum.freeFlightDisplacement - distance) / momentum.momentumConstant, 0.25)
+    }
+
     func samples(from start: TimeInterval, until limit: TimeInterval? = nil) -> (times: [TimeInterval], offsets: [CGFloat]) {
         let done = max(min(finish, limit ?? finish), start)
         let half = frames.period / 2
@@ -232,6 +240,41 @@ struct LoomGlidePlan {
         times.append(done)
         offsets.append(done >= finish ? rest : offset(at: frames.frame(frames.nearestIndex(to: done))))
         return (times, offsets)
+    }
+}
+
+enum LoomScrollCourse {
+    case drag(from: CGFloat, velocity: CGFloat)
+    case glide(LoomGlidePlan)
+
+    func speed(at now: TimeInterval) -> CGFloat {
+        switch self {
+        case let .drag(_, velocity): return abs(velocity)
+        case let .glide(plan): return plan.speed(at: now)
+        }
+    }
+
+    func stay(from top: CGFloat, to bottom: CGFloat, in clipHeight: CGFloat, at now: TimeInterval) -> TimeInterval {
+        let above = top - clipHeight
+        let enters = max(now, time(reaching: isForward ? above : bottom, at: now)), leaves = max(now, time(reaching: isForward ? bottom : above, at: now))
+        return leaves.isFinite ? leaves - enters : .infinity
+    }
+
+    private var isForward: Bool {
+        switch self {
+        case let .drag(_, velocity): return velocity >= 0
+        case let .glide(plan): return plan.rest >= plan.anchor
+        }
+    }
+
+    private func time(reaching offset: CGFloat, at now: TimeInterval) -> TimeInterval {
+        switch self {
+        case let .drag(from, velocity):
+            let distance = isForward ? offset - from : from - offset
+            return distance <= 0 ? now : velocity == 0 ? .infinity : now + Double(distance / abs(velocity))
+        case let .glide(plan):
+            return plan.time(reaching: offset)
+        }
     }
 }
 

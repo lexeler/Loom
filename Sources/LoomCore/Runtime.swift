@@ -1602,6 +1602,7 @@ public final class LoomRuntime {
         let saved = beginMarks()
         update(root, changed: SlotSet(), localsChanged: false)
         parkedLazyRows.removeAll()
+        for slot in changedSlots.slots where selectorSeen[slot] != nil { selectorSeen[slot] = selectorKey(slots[slot]) }
         markEpoch = saved
         if !boundaries.isEmpty { handOffBoundaries() }
         refreshing = false
@@ -2577,6 +2578,7 @@ public final class LoomRuntime {
     private var selectors: [Int: [Value: [ObjectIdentifier: SelectorView]]] = [:]
     private var selectorCount = 0
     private var selectorSeen: [Int: Value] = [:]
+    private var selectorsMatchedBeforeFlush: [Int: [Value]] = [:]
     private var selectorMembershipSlots = SlotSet()
     private var pending = UpdateResult()
     public var willChange: ((Element) -> Void)?
@@ -6321,6 +6323,9 @@ public final class LoomRuntime {
         selectors[slot, default: [:]][key, default: [:]][ObjectIdentifier(e)] = SelectorView(element: e, position: selectorCount)
         if membership { selectorMembershipSlots.insert(slot) }
         if selectorSeen[slot] == nil { selectorSeen[slot] = selectorKey(slots[slot]) }
+        if changedSlots.contains(slot), membership || selectorKey(slots[slot]) == key {
+            selectorsMatchedBeforeFlush[slot, default: []].append(key)
+        }
     }
 
     private func removeSelector(_ e: Element, from bucket: inout [ObjectIdentifier: SelectorView]?) {
@@ -6380,6 +6385,7 @@ public final class LoomRuntime {
     private func runSelectors(_ changed: SlotSet) {
         for slot in changed.slots {
             guard let index = selectors[slot] else { continue }
+            let matchedBefore = selectorsMatchedBeforeFlush.isEmpty ? [] : selectorsMatchedBeforeFlush.removeValue(forKey: slot) ?? []
             let old = selectorSeen[slot] ?? .null
             let new = selectorKey(slots[slot])
             selectorSeen[slot] = new
@@ -6405,9 +6411,12 @@ public final class LoomRuntime {
                 } else {
                     for bucket in index.values { collect(bucket) }
                 }
+                for key in Set(matchedBefore) { collect(index[key]) }
                 hit = matched.values.sorted { $0.position < $1.position }.map(\.element)
             } else {
-                for key in old == new ? [new] : [old, new] {
+                var keys = old == new ? [new] : [old, new]
+                for key in matchedBefore where !keys.contains(key) { keys.append(key) }
+                for key in keys {
                     if let bucket = index[key] { hit += bucket.values.sorted { $0.position < $1.position }.map(\.element) }
                 }
             }

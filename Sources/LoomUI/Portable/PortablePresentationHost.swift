@@ -65,7 +65,7 @@ extension LoomView {
     }
 
     func place(of element: Element) -> CGRect {
-        presentation(of: element)?.element.map { hosted.posedFrame(of: element, in: $0) } ?? hosted.posedFrame(of: element)
+        presentation(of: element)?.element.map { hosted.posedLayerFrame(of: element, in: $0) } ?? hosted.posedLayerFrame(of: element)
     }
 
     func hostedPath(of element: Element) -> [Element] {

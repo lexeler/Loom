@@ -28,9 +28,13 @@ final class ChartPreviewTests: XCTestCase {
         return screen
     }
 
-    private func state(_ screen: Screen, _ kind: NodeKind) throws -> ChartState {
-        ChartState.of(try XCTUnwrap(screen.runtime.root.children.first { $0.kind == kind }))
+    private func element(_ screen: Screen, _ kind: NodeKind) throws -> Element {
+        try XCTUnwrap(screen.runtime.root.children.first { $0.kind == kind })
     }
+
+    private func chart(_ screen: Screen) throws -> ChartState { ChartState.of(try element(screen, .chart)) }
+
+    private func preview(_ screen: Screen) throws -> ChartPreview { ChartPreview.of(try element(screen, .chartPreview)) }
 
     private func columns(_ shapes: [ChartShape]) throws -> Int {
         switch try XCTUnwrap(shapes.first).path {
@@ -42,8 +46,8 @@ final class ChartPreviewTests: XCTestCase {
     func testChartsDrawOneColumnForEachPixelOfTheWindow() throws {
         for (scale, most) in [(1.0, 300), (2.0, 600), (3.0, 900)] {
             let screen = try open("stackedBars", count: 1_000, scale: scale)
-            let chart = try columns(state(screen, .chart).plot(CGSize(width: 332, height: 250)).shapes(hovered: nil))
-            let preview = try columns(XCTUnwrap(state(screen, .chartPreview).miniature(small)).shapes)
+            let chart = try columns(chart(screen).plot(CGSize(width: 332, height: 250)).shapes(hovered: nil))
+            let preview = try columns(XCTUnwrap(preview(screen).miniature(small)).shapes)
             for count in [chart, preview] {
                 XCTAssertLessThanOrEqual(count, most + 1, "scale \(scale)")
                 XCTAssertGreaterThan(count, most / 3, "scale \(scale)")
@@ -53,15 +57,15 @@ final class ChartPreviewTests: XCTestCase {
 
     func testAWindowMovedToASharperDisplayRedrawsItsCharts() throws {
         let screen = try open("stackedBars", count: 1_000, scale: 1)
-        let preview = try state(screen, .chartPreview), before = try columns(XCTUnwrap(preview.miniature(small)).shapes)
+        let preview = try preview(screen), before = try columns(XCTUnwrap(preview.miniature(small)).shapes)
         screen.frame(size, scale: 2, time: 1)
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).plane.scale, 2)
         XCTAssertGreaterThan(try columns(XCTUnwrap(preview.miniature(small)).shapes), before)
-        XCTAssertEqual(try state(screen, .chart).plot(CGSize(width: 332, height: 250)).plane.scale, 2)
+        XCTAssertEqual(try chart(screen).plot(CGSize(width: 332, height: 250)).plane.scale, 2)
     }
 
     func testAHiddenSeriesLeavesTheMiniature() throws {
-        let screen = try open("line", count: 10, scale: 1), preview = try state(screen, .chartPreview)
+        let screen = try open("line", count: 10, scale: 1), preview = try preview(screen)
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).shapes.map(\.seriesIndex), [0, 1])
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).plane.left, 1...20)
         _ = screen.runtime.handle("hide", [])
@@ -71,10 +75,10 @@ final class ChartPreviewTests: XCTestCase {
     }
 
     func testTheMiniatureOfAPieShowsTheDaysAroundItAndThenAllAgain() throws {
-        let screen = try open("percent", count: 30, scale: 1), preview = try state(screen, .chartPreview)
+        let screen = try open("percent", count: 30, scale: 1), preview = try preview(screen)
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).plane.type, .percent)
-        preview.show(ChartPieZoom(around: 10, in: preview.data))
-        let days = try XCTUnwrap(preview.zoom).data.count, zoomed = try XCTUnwrap(preview.miniature(small))
+        preview.show(ChartPieZoom(around: 10, in: preview.state.data))
+        let days = try XCTUnwrap(preview.state.pieData).count, zoomed = try XCTUnwrap(preview.miniature(small))
         XCTAssertEqual(zoomed.plane.type, .stackedBars)
         XCTAssertEqual(zoomed.plane.data.count, days)
         XCTAssertLessThan(days, 30)
@@ -84,7 +88,7 @@ final class ChartPreviewTests: XCTestCase {
     }
 
     func testAPreviewWithoutDataOrRoomDrawsNothing() throws {
-        let screen = try open("line", count: 10, scale: 1), preview = try state(screen, .chartPreview)
+        let screen = try open("line", count: 10, scale: 1), preview = try preview(screen)
         XCTAssertNil(preview.miniature(CGSize(width: 1, height: 46)))
         XCTAssertNotNil(preview.miniature(small))
         _ = screen.runtime.handle("clear", [])

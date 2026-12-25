@@ -21,6 +21,7 @@ private final class ThumbSource: LoomImageSource {
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool { true }
     func contentIdentity(_ name: String) -> String { "same" }
     func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage? { PickedImagesTests.image() }
+    func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool { name == "peer:1" }
 }
 
 final class PickedImagesTests: XCTestCase {
@@ -86,6 +87,15 @@ final class PickedImagesTests: XCTestCase {
         XCTAssertFalse(store.drawsRowThumbInWindowSpace(name))
         XCTAssertEqual(store.contentIdentity(name), name)
         XCTAssertNil(store.thumbnailImage(name, size: CGSize(width: 10, height: 10), scale: 2))
+    }
+
+    func testAPickedImageIsReadyAndTheRestAsksTheFallback() {
+        let store = LoomPickedImages(fallback: ThumbSource())
+        func isReady(_ name: String) -> Bool { store.hasReadyImage(name, size: CGSize(width: 10, height: 10), scale: 2, options: LoomImageOptions()) }
+        XCTAssertTrue(isReady(store.add(Self.image())))
+        XCTAssertFalse(isReady("picked:missing"))
+        XCTAssertTrue(isReady("peer:1"))
+        XCTAssertFalse(isReady("peer:2"))
     }
 
     func testPickedImagesAreFreedWithTheScreen() throws {

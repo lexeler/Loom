@@ -364,6 +364,47 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(view.accessibilityParent())
     }
 
+    func testAnEqualAccessibilityValueAsksForNoFrame() {
+        view.setAccessibilityValue("half")
+        view.setAccessibilityLabel("Upload")
+        let needs = LoomHostMotion.onNeedsFrame
+        defer { LoomHostMotion.onNeedsFrame = needs }
+        var asked = 0
+        LoomHostMotion.onNeedsFrame = { asked += 1 }
+        view.setAccessibilityValue("half")
+        view.setAccessibilityLabel("Upload")
+        XCTAssertEqual(asked, 0)
+        view.setAccessibilityValue(nil)
+        XCTAssertGreaterThan(asked, 0)
+    }
+
+    func testAHostChoosesWhatIsReadInsideADocument() {
+        let inner = LoomHostView(frame: .zero), button = LoomHostView(frame: .zero)
+        view.addSubview(inner)
+        func read() -> [String]? { view.hostedAccessibilityChildren(of: ["document"])?.map { $0 as? String ?? ($0 as? LoomHostView === inner ? "inner" : $0 as? LoomHostView === button ? "button" : "?") } }
+        XCTAssertNil(read())
+        view.hostAccessibilityChildren = { defaults in (defaults() ?? []) + ["link"] }
+        XCTAssertEqual(read(), ["document", "link"])
+        var isEnabled = true
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { isEnabled }, rows: { ["row"] }, supplementaryViews: { [button] })
+        XCTAssertEqual(read(), ["row", "button", "link"])
+        view.hostAccessibilityChildren = nil
+        XCTAssertEqual(read(), ["row", "button"])
+        view.usesAppKitAccessibility = true
+        XCTAssertNil(read())
+        view.usesAppKitAccessibility = false
+        isEnabled = false
+        XCTAssertNil(read())
+        view.hostAccessibilityChildren = { _ in nil }
+        XCTAssertEqual(read(), [])
+        view.hostAccessibilityChildren = nil
+        view.exposeSubviewsToAccessibility()
+        XCTAssertEqual(read(), ["inner"])
+        view.hideFromAccessibility()
+        XCTAssertEqual(read(), [])
+        XCTAssertFalse(view.isAccessibilityElement())
+    }
+
     func testAHostAnswersAnAccessibilityHitInsteadOfItsDocument() {
         window.origin = CGPoint(x: 1000, y: 500)
         let point = CGPoint(x: 1015, y: 515), body = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), other = LoomHostView(frame: .zero)

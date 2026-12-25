@@ -303,21 +303,21 @@ public struct LoomPortableCommandLine {
         }
     }
 
-    private struct ParsedArguments {
+    package struct ParsedArguments {
         let wantsJSON: Bool
-        let positionals: [String]
-        let values: [String: String]
+        package let positionals: [String]
+        package let values: [String: String]
         let libraries: [String]
     }
 
-    private struct ResolvedEnvironment {
-        let profile: LoomHostProfile
-        let libraries: [LoomLibrary]
-        let trust: LoomTrust
-        let root: URL?
+    package struct ResolvedEnvironment {
+        package let profile: LoomHostProfile
+        package let libraries: [LoomLibrary]
+        package let trust: LoomTrust
+        package let root: URL?
     }
 
-    private static func parseSubcommand(
+    package static func parseSubcommand(
         _ subcommand: String,
         arguments: [String],
         allowed: Set<String>,
@@ -349,7 +349,7 @@ public struct LoomPortableCommandLine {
         return ParsedArguments(wantsJSON: wantsJSON, positionals: positionals, values: values, libraries: libraries)
     }
 
-    private static func resolveEnvironment(
+    package static func resolveEnvironment(
         _ parsed: ParsedArguments,
         host: LoomHostProfile,
         currentDirectory: URL

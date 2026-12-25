@@ -30,7 +30,19 @@ public final class LoomMenuShadowLayer: SimpleLayer {
     private func picture(_ size: CGSize, cornerRadius: CGFloat, scale: CGFloat) -> LoomPixelImage? {
         guard size.width > 0, size.height > 0 else { return nil }
         let width = LoomBitmapPlan.side(size.width + Self.inset * 2, scale: scale), height = LoomBitmapPlan.side(size.height + Self.inset * 2, scale: scale)
-        let half = CGSize(width: size.width * scale / 2, height: size.height * scale / 2), corner = cornerRadius * scale
+        let kernel = LoomImageBlur.kernelSize(radius: Double(radius * scale)), corner = cornerRadius * scale
+        let even = Int((Self.inset + abs(drop)) * scale + corner) + 3 * (kernel ?? 0) / 2 + 3, spare = (across: max(0, width - 2 * even - 1), down: max(0, height - 2 * even - 1))
+        let tile = tile(CGSize(width: size.width * scale - CGFloat(spare.across), height: size.height * scale - CGFloat(spare.down)), width: width - spare.across, height: height - spare.down, corner: corner, scale: scale, kernel: kernel)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            let row = min(y, max(even, y - spare.down)) * (width - spare.across)
+            for x in 0..<width { pixels[(y * width + x) * 4 + 3] = tile[(row + min(x, max(even, x - spare.across))) * 4 + 3] }
+        }
+        return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+    }
+
+    private func tile(_ size: CGSize, width: Int, height: Int, corner: CGFloat, scale: CGFloat, kernel: Int?) -> [UInt8] {
+        let half = CGSize(width: size.width / 2, height: size.height / 2)
         let middle = CGPoint(x: Self.inset * scale + half.width, y: Self.inset * scale + half.height)
         func coverage(_ x: Int, _ y: CGFloat) -> CGFloat {
             let across = abs(CGFloat(x) + 0.5 - middle.x) - half.width + corner, down = abs(y + 0.5 - middle.y) - half.height + corner
@@ -40,7 +52,7 @@ public final class LoomMenuShadowLayer: SimpleLayer {
         for y in 0..<height {
             for x in 0..<width { pixels[(y * width + x) * 4 + 3] = UInt8((coverage(x, CGFloat(y) - drop * scale) * 255).rounded()) }
         }
-        if let kernel = LoomImageBlur.kernelSize(radius: Double(radius * scale)) {
+        if let kernel {
             LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: width * 4, kernel: kernel)
         }
         for y in 0..<height {
@@ -49,7 +61,7 @@ public final class LoomMenuShadowLayer: SimpleLayer {
                 pixels[at] = UInt8((CGFloat(pixels[at]) * CGFloat(strength) * (1 - coverage(x, CGFloat(y)))).rounded())
             }
         }
-        return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        return pixels
     }
 }
 #endif

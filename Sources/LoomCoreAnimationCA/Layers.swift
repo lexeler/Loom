@@ -905,8 +905,8 @@ public extension CALayer {
         add(animation, forKey: animation.keyPath)
     }
 
-    func apply(_ curve: LoomCurve, keyPath: String, from: Any, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        let animation = curve.animation(keyPath: keyPath, from: from, to: to, additive: additive)
+    func apply(_ curve: LoomCurve, keyPath: String, from: Any? = nil, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        let animation = curve.animation(keyPath: keyPath, from: from ?? (presentation() ?? self).value(forKeyPath: keyPath), to: to, additive: additive)
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = removeOnCompletion
         animation.delegate = completion.map(LoomAnimationCompletion.init)

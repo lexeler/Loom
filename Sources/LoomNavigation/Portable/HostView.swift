@@ -5,19 +5,25 @@ import LoomCoreAnimation
 import LoomGeometry
 
 package protocol LoomHostMotionPlayer: AnyObject {
+    var isWaiting: Bool { get }
     func advance(to time: TimeInterval) -> Bool
+}
+
+package extension LoomHostMotionPlayer {
+    var isWaiting: Bool { false }
 }
 
 public enum LoomHostMotion {
     package static let timeline = LoomAnimationTimeline()
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
-    public static var isRunning: Bool { timeline.hasAnimations || !players.isEmpty }
+    public static var later: (TimeInterval, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
+    public static var isRunning: Bool { timeline.hasAnimations || players.contains { !$0.isWaiting } }
     private static var players: [LoomHostMotionPlayer] = []
 
     package static func play(_ player: LoomHostMotionPlayer) {
         if !players.contains(where: { $0 === player }) { players.append(player) }
-        requestFrame()
+        if !player.isWaiting { requestFrame() }
     }
 
     package static func stop(_ player: LoomHostMotionPlayer) { players.removeAll { $0 === player } }
@@ -494,6 +500,12 @@ public protocol LoomWindowSystem: AnyObject {
     func setCaptureExclusion(_ rect: CGRect?, of window: LoomViewWindow) -> Bool
     func isFullScreen(_ window: LoomViewWindow) -> Bool?
     func titleChanged(of window: LoomViewWindow)
+    func hasSheetOrMenu(_ window: LoomViewWindow) -> Bool
+    func perform(in window: LoomViewWindow, _ work: () -> Void)
+}
+
+public extension LoomWindowSystem {
+    func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

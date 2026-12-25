@@ -49,6 +49,14 @@ public extension LoomHostView {
 }
 
 @_spi(LoomDesktop) extension LoomView {
+    public func raises(_ element: Element) -> Bool {
+        switch LoomRaisedSpace(of: element, raisesInLists: aboveNativesInScrolls && liftsContentOverMedia && mediaFollowsScroll) {
+        case .root?: return true
+        case .scroll?: return aboveNativesInScrolls
+        case nil: return false
+        }
+    }
+
     public var accessibilityRow: Element? {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
         return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
@@ -61,7 +69,8 @@ public extension LoomHostView {
 }
 
 public extension LoomView {
-    private var focusedInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    internal var focusedOwnInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    internal var focusedInput: Element? { focusedOwnInput ?? focusedControl }
     private var inputs: [Element] { elements(where: LoomInputLookup.isInput, limit: .max) }
 
     var focusedFieldId: String? { focusedInput.flatMap(LoomFocusTraversal.fieldId) }
@@ -93,9 +102,9 @@ public extension LoomView {
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {
-            guard focusedInput !== element else { return }
+            guard focusedOwnInput !== element else { return }
             window.makeFirstResponder(focusTarget(of: element))
-        } else if focusedInput != nil {
+        } else if focusedOwnInput != nil {
             window.makeFirstResponder(nil)
         }
     }
@@ -153,7 +162,7 @@ public extension LoomView {
 
     func startSources() { runtime.activateSources() }
 
-    func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
+    func absoluteFrame(_ element: Element) -> CGRect { hosted.posedFrame(of: element) }
 
     func renderedFrame(_ element: Element) -> CGRect {
         RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
@@ -180,7 +189,11 @@ public extension LoomView {
         return (id, entry.generation, entry.layout)
     }
 
-    func hideFromAccessibility() { isAccessibilityHidden = true }
+    func hideFromAccessibility() {
+        isAccessibilityHidden = true
+        hostAccessibilityIsElement = { false }
+        hostAccessibilityChildren = { _ in [] }
+    }
     var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
@@ -250,7 +263,7 @@ public extension LoomView {
         switch event.eventKind {
         case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
-        case .scroll: return shouldScroll?(event) == false || onHostScrollWheel?(event) == true
+        case .scroll: return onHostScrollWheel?(event) == true || shouldScroll?(event) == false
         default: return false
         }
     }
@@ -274,11 +287,11 @@ public extension LoomView {
     func focusField(id: String) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(focusTarget(of: input))
+        return window.makeFirstResponder(inputTarget(of: input))
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {
-        LoomInputLookup.first(in: runtime.root) { focusTarget(of: $0) }
+        LoomInputLookup.first(in: runtime.root) { inputTarget(of: $0) }
     }
 
     internal func focusTarget(of element: Element) -> LoomViewInput {

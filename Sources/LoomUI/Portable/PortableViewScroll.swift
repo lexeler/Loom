@@ -179,7 +179,7 @@ public extension LoomView {
         return onUnconsumedScrollWheel(event)
     }
 
-    private func holdsWheel(_ event: LoomInputEvent) -> Bool {
+    @_spi(LoomDesktop) func holdsWheel(_ event: LoomInputEvent) -> Bool {
         let bounces = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty && scrollElasticity != .none
         let isHorizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         return hosted.hit(convert(event.locationInWindow, from: nil)) { element in
