@@ -266,6 +266,15 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+A program with no window and no display, such as the locked down helper of a Loom app, makes a `LoomHostPictures` instead. It installs the software painter and the fonts, runs the document one frame at a size and a scale you give and returns the picture of its first `LoomView` as premultiplied BGRA. Pointer, wheel, keys by name and typed text go in with the same methods as in a window. It opens no window, touches no file and uses no graphics card once it is made; make it before a program gives up its files, because the fonts are read then.
+
+```swift
+let pictures = try LoomHostPictures(size: CGSize(width: 360, height: 520), title: "App")
+pictures.window.root.addSubview(view)           // a LoomView made after the line above
+pictures.pointer(.down, at: CGPoint(x: 10, y: 10))
+let image = pictures.picture(scale: 2)          // 720 x 1040 pixels
+```
+
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
 
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.

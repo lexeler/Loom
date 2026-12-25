@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import CLoomHost
 import Foundation
+import LoomCore
 import LoomNavigation
 import LoomUI
 
@@ -75,5 +76,73 @@ public final class LoomHostProgram {
         if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
         return try Desktop.run(stage.screen, options)
     }
+}
+
+/// Pictures of a LoomView drawn by the software painter, for a program that has no window: no display, no file and no GPU is touched.
+/// The program makes one of these, adds its LoomViews to `window.root`, asks for `picture(scale:)` whenever it wants to show a frame, and
+/// passes the input it received to `pointer`, `wheel`, `key` and `type`. A process has one at a time.
+public final class LoomHostPictures {
+    public enum Pointer: UInt32 {
+        case move = 0, down, up, leave = 3
+    }
+
+    public struct Modifiers: OptionSet {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let shift = Modifiers(rawValue: 1), control = Modifiers(rawValue: 2), option = Modifiers(rawValue: 4), command = Modifiers(rawValue: 8)
+    }
+
+    public let window: LoomViewWindow
+    private let stage: DesktopStage
+    private let borrowsFonts: Bool
+    private var scale: CGFloat = 1
+
+    /// Installs the software surface for every LoomView made after this, so make the views after it.
+    public init(size: CGSize, title: String) throws {
+        borrowsFonts = loom_ink_begin()
+        DesktopStage.install()
+        window = LoomViewWindow(size: size)
+        stage = try DesktopStage(window, title: title)
+        stage.show()
+        Desktop.drawsFrames = true
+    }
+
+    deinit {
+        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        LoomView.makeSurface = nil
+        LoomHostMotion.onNeedsFrame = nil
+        if borrowsFonts { loom_ink_end() }
+    }
+
+    /// The window's content changes size here; the next picture has this size.
+    public func resize(to size: CGSize) { window.root.frame.size = size }
+
+    /// Runs the document one frame and returns the picture of the first LoomView in the window, `size * scale` pixels, premultiplied BGRA.
+    public func picture(scale: CGFloat) -> LoomPixelImage? {
+        self.scale = scale
+        let size = window.root.frame.size
+        frame(Float(size.width), Float(size.height), Float(scale), LoomHostClock.now)
+        return window.root.subviews.lazy.compactMap { $0 as? LoomView }.first?.snapshotImage(scale: scale)
+    }
+
+    public func pointer(_ kind: Pointer, at point: CGPoint, button: Int = 0, clicks: Int = 1, modifiers: Modifiers = []) {
+        mouse(kind.rawValue, Float(point.x), Float(point.y), UInt32(max(0, min(2, button))), UInt32(max(1, min(3, clicks))), modifiers.rawValue)
+    }
+
+    public func wheel(at point: CGPoint, dx: Double, dy: Double, precise: Bool = false) {
+        scroll(Float(point.x), Float(point.y), Float(dx), Float(dy), precise)
+    }
+
+    /// A key by its name ("enter", "escape", "left", "a", ...); false for a name the host does not know.
+    @discardableResult
+    public func key(_ name: String, modifiers: Modifiers = []) -> Bool {
+        guard let index = Screen.keys.firstIndex(of: name) else { return false }
+        LoomDesktop.key(0, UInt32(index), modifiers.rawValue)
+        return true
+    }
+
+    public func type(_ text: String) { Desktop.screen?.paste(text) }
+
+    public func keyUp(_ name: String) { LoomDesktop.keyUp(name) }
 }
 #endif
