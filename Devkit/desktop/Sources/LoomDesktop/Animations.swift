@@ -143,8 +143,6 @@ private extension CGPoint {
 final class Pace {
     let curve: LoomCurve
     let start: Double
-    /// What plays: a spring goes on until it has settled (`playingDuration`), as it does on the Mac, not only for the
-    /// time that its response suggests, so that it does not jump over its last part.
     private let played: LoomCurve
     private var latest: (time: Double, progress: Double)?
 
@@ -559,7 +557,6 @@ private final class DesktopKeyframes {
     let letters: LetterTrack?
     private var retiming: KeyframeRetiming?
 
-    /// `frames` as the document wrote them (kept to see a change); what plays is cut to the limits of its trust.
     init(_ frames: LoomKeyframes, limits: LoomMotionLimits, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         let k = limits.limited(frames)
         rectMask = RectMaskTrack(k)
@@ -732,7 +729,6 @@ private final class DesktopKeyframes {
 }
 
 final class Animations {
-    /// What the trust of the document lets it animate (Screen sets it before every frame).
     var limits = LoomMotionLimits.trusted
 
     struct Scrolled {

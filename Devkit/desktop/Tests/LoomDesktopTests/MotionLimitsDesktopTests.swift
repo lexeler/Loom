@@ -3,7 +3,6 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-/// The limits of motion are the ones of the Mac (10 s and 100 repeats for an untrusted document), through `LoomMotionLimits`.
 final class MotionLimitsDesktopTests: XCTestCase {
     private final class Stage {
         let painter: Painter
