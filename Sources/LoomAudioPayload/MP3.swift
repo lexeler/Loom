@@ -43,12 +43,19 @@ struct MP3Granule {
     var code = 0
     var kind = 0
     var isMixed = false
-    var books = [0, 0, 0]
-    var softer = [0, 0, 0]
-    var ends = [0, 0]
+    var book0 = 0
+    var book1 = 0
+    var book2 = 0
+    var softer0 = 0
+    var softer1 = 0
+    var softer2 = 0
+    var end0 = 0
+    var end1 = 0
     var isRaised = false
     var step = 2
     var quads = 0
+
+    init() {}
 
     init(_ bits: inout SoundBits, _ header: MP3Header, _ offsets: [Int]) {
         length = bits.read(12)
@@ -58,19 +65,36 @@ struct MP3Granule {
         if bits.flag() {
             kind = bits.read(2)
             isMixed = bits.flag()
-            books = [bits.read(5), bits.read(5), 0]
-            softer = [bits.read(3), bits.read(3), bits.read(3)]
+            book0 = bits.read(5)
+            book1 = bits.read(5)
+            book2 = 0
+            softer0 = bits.read(3)
+            softer1 = bits.read(3)
+            softer2 = bits.read(3)
             let small = kind == 2 ? 36 : header.version == 0 ? 36 : 54
-            ends = [header.place == 8 ? small * 2 : small, 576]
+            end0 = header.place == 8 ? small * 2 : small
+            end1 = 576
         } else {
-            books = [bits.read(5), bits.read(5), bits.read(5)]
+            book0 = bits.read(5)
+            book1 = bits.read(5)
+            book2 = bits.read(5)
             let first = bits.read(4) + 1, second = first + bits.read(3) + 1
-            ends = [offsets[min(first, 22)], offsets[min(second, 22)]]
+            end0 = offsets[min(first, 22)]
+            end1 = offsets[min(second, 22)]
         }
         if header.version == 0 { isRaised = bits.flag() }
         step = bits.flag() ? 4 : 2
         quads = bits.read(1)
     }
+
+    @inline(__always)
+    func book(_ index: Int) -> Int { index == 0 ? book0 : index == 1 ? book1 : book2 }
+
+    @inline(__always)
+    func softer(_ index: Int) -> Int { index == 0 ? softer0 : index == 1 ? softer1 : softer2 }
+
+    @inline(__always)
+    func end(_ index: Int) -> Int { index == 0 ? end0 : end1 }
 
     var isShort: Bool { kind == 2 }
     var shape: Int { !isShort ? 0 : isMixed ? 2 : 1 }
@@ -92,6 +116,18 @@ struct MP3Decoder {
         return turns
     }()
 
+    private static let mpeg1Weights: [(Float, Float)] = (0..<16).map { position in
+        let angle = Double(position) * Double.pi / 12
+        return (Float(sin(angle) / (sin(angle) + cos(angle))), Float(cos(angle) / (sin(angle) + cos(angle))))
+    }
+    private static let mpeg2WeightsNarrow: [(Float, Float)] = (0..<64).map { position in
+        let weight = Float(pow(2, -Double((position + 1) / 2) / 4))
+        return position.isMultiple(of: 2) ? (1, weight) : (weight, 1)
+    }
+    private static let mpeg2WeightsWide: [(Float, Float)] = (0..<64).map { position in
+        let weight = Float(pow(2, -Double((position + 1) / 2) / 2))
+        return position.isMultiple(of: 2) ? (1, weight) : (weight, 1)
+    }
     private static let balance = Float(0.5).squareRoot()
 
     private struct Channel {
@@ -109,7 +145,7 @@ struct MP3Decoder {
             for line in 0..<576 { spectrum[line] = 0 }
             for band in layout where band.start < used {
                 var gain = granule.gain - 210 - granule.step * factors[band.factor]
-                if band.window >= 0 { gain -= 8 * granule.softer[band.window] } else if isRaised { gain -= granule.step * MP3Factors.raised[band.factor] }
+                if band.window >= 0 { gain -= 8 * granule.softer(band.window) } else if isRaised { gain -= granule.step * MP3Factors.raised[band.factor] }
                 let scale = MP3Decoder.gains[gain + 400]
                 for line in band.start..<min(band.start + band.width, used) {
                     let value = values[line]
@@ -168,6 +204,7 @@ struct MP3Decoder {
     private let layouts: [[MP3Bands.Band]]
     private var channels: [Channel]
     private var store: [UInt8] = []
+    private var storeStart = 0
     private var next = 0
 
     init(_ header: MP3Header, channels count: Int) {
@@ -175,37 +212,64 @@ struct MP3Decoder {
         offsets = MP3Bands.offsets(header.place)
         layouts = [(false, false), (true, false), (true, true)].map { MP3Bands.layout(header.place, isShort: $0.0, isMixed: $0.1) }
         channels = [Channel](repeating: Channel(), count: count)
+        store.reserveCapacity(Self.longestReach)
     }
 
     mutating func decode(_ bytes: [UInt8], _ packet: Range<Int>, into output: inout [[Float]]) {
         guard let frame = MP3Header(bytes, at: packet.lowerBound) else { return }
-        if packet.lowerBound != next { store = [] }
+        if packet.lowerBound != next {
+            store.removeAll(keepingCapacity: true)
+            storeStart = 0
+        }
         next = packet.upperBound
-        let start = packet.lowerBound + (frame.hasChecksum ? 6 : 4), body = min(start + frame.sideLength, packet.upperBound), sides = 0..<min(frame.channels, channels.count)
+        let start = packet.lowerBound + (frame.hasChecksum ? 6 : 4), body = min(start + frame.sideLength, packet.upperBound)
+        let sideCount = min(frame.channels, channels.count)
         var bits = SoundBits(bytes, min(start, body)..<body)
         let reach = bits.read(header.version == 0 ? 9 : 8)
         bits.skip(header.version == 0 ? (frame.channels == 1 ? 5 : 3) : frame.channels)
-        let kept = sides.map { _ in header.version == 0 ? bits.read(4) : 0 }
-        let granules = (0..<header.granules).map { _ in sides.map { _ in MP3Granule(&bits, header, offsets) } }
+        let kept0 = header.version == 0 && sideCount > 0 ? bits.read(4) : 0
+        let kept1 = header.version == 0 && sideCount > 1 ? bits.read(4) : 0
+        let g00 = sideCount > 0 ? MP3Granule(&bits, header, offsets) : MP3Granule()
+        let g01 = sideCount > 1 ? MP3Granule(&bits, header, offsets) : MP3Granule()
+        let g10 = header.granules > 1 && sideCount > 0 ? MP3Granule(&bits, header, offsets) : MP3Granule()
+        let g11 = header.granules > 1 && sideCount > 1 ? MP3Granule(&bits, header, offsets) : MP3Granule()
         let isWhole = bits.left >= 0
-        var place = (store.count - reach) * 8, isLost = sides.map { _ in false }
+        let available = store.count - storeStart
+        var place = (storeStart + available - reach) * 8
+        var lost0 = false, lost1 = false
         store += bytes[body..<packet.upperBound]
-        for (number, granule) in granules.enumerated() {
-            for index in sides {
-                if !isWhole || isLost[index] && kept[index] != 0 || !read(index, granule[index], place, frame, number == 1 ? kept[index] : 0) {
-                    silence(index)
-                    isLost[index] = true
+        for number in 0..<header.granules {
+            let own0 = number == 0 ? g00 : g10
+            let own1 = number == 0 ? g01 : g11
+            if sideCount > 0 {
+                if !isWhole || lost0 && kept0 != 0 || !read(0, own0, place, frame, number == 1 ? kept0 : 0) {
+                    silence(0)
+                    lost0 = true
                 }
-                place += granule[index].length
+                place += own0.length
             }
-            if frame.channels == 2, isWhole { join(granule[0], granule[1], frame.stereo) }
-            if frame.channels < channels.count { (channels[1].spectrum, channels[1].used) = (channels[0].spectrum, channels[0].used) }
+            if sideCount > 1 {
+                if !isWhole || lost1 && kept1 != 0 || !read(1, own1, place, frame, number == 1 ? kept1 : 0) {
+                    silence(1)
+                    lost1 = true
+                }
+                place += own1.length
+            }
+            if frame.channels == 2, isWhole { join(own0, own1, frame.stereo) }
+            if frame.channels < channels.count {
+                for line in 0..<576 { channels[1].spectrum[line] = channels[0].spectrum[line] }
+                channels[1].used = channels[0].used
+            }
             for index in channels.indices {
-                let own = granule[min(index, sides.count - 1)]
+                let own = min(index, sideCount - 1) == 0 ? own0 : own1
                 channels[index].render(layouts[own.shape], own, into: &output[index])
             }
         }
-        store.removeFirst(max(0, store.count - Self.longestReach))
+        storeStart = max(storeStart, store.count - Self.longestReach)
+        if storeStart >= 2048 {
+            store.removeFirst(storeStart)
+            storeStart = 0
+        }
     }
 
     private mutating func silence(_ index: Int) {
@@ -214,7 +278,7 @@ struct MP3Decoder {
     }
 
     private mutating func read(_ index: Int, _ granule: MP3Granule, _ place: Int, _ frame: MP3Header, _ kept: Int) -> Bool {
-        guard place >= 0, place + granule.length <= store.count * 8 else { return false }
+        guard place >= storeStart * 8, place + granule.length <= store.count * 8 else { return false }
         var bits = SoundBits(store, (place / 8)..<store.count)
         bits.skip(place % 8)
         let end = bits.left - granule.length, isIntensity = index == 1 && frame.stereo & 1 == 1
@@ -235,30 +299,37 @@ struct MP3Decoder {
             for band in 0..<(border + 18) { channels[index].factors[band] = bits.read(band < border ? first : second) }
             for band in (border + 18)..<39 { channels[index].factors[band] = 0 }
         } else {
-            for (part, bands) in [0..<6, 6..<11, 11..<16, 16..<21].enumerated() where kept >> (3 - part) & 1 == 0 {
-                for band in bands { channels[index].factors[band] = bits.read(part < 2 ? first : second) }
-            }
+            if kept >> 3 & 1 == 0 { for band in 0..<6 { channels[index].factors[band] = bits.read(first) } }
+            if kept >> 2 & 1 == 0 { for band in 6..<11 { channels[index].factors[band] = bits.read(first) } }
+            if kept >> 1 & 1 == 0 { for band in 11..<16 { channels[index].factors[band] = bits.read(second) } }
+            if kept & 1 == 0 { for band in 16..<21 { channels[index].factors[band] = bits.read(second) } }
             channels[index].factors[21] = 0
         }
         for band in channels[index].limits.indices { channels[index].limits[band] = 7 }
     }
 
     private mutating func readParts(_ index: Int, _ granule: MP3Granule, isIntensity: Bool, _ bits: inout SoundBits) {
+        let parts = MP3Factors.parts(granule.code, isIntensity: isIntensity, shape: granule.shape)
         var band = 0
-        for part in MP3Factors.parts(granule.code, isIntensity: isIntensity, shape: granule.shape) {
-            for _ in 0..<part.count {
-                channels[index].factors[band] = bits.read(part.length)
-                channels[index].limits[band] = part.length > 0 ? 1 << part.length - 1 : Self.anyPosition
+        func readGroup(_ count: Int, _ length: Int) {
+            let limit = length > 0 ? 1 << length - 1 : Self.anyPosition
+            for _ in 0..<count {
+                channels[index].factors[band] = bits.read(length)
+                channels[index].limits[band] = limit
                 band += 1
             }
         }
+        readGroup(parts.0.0, parts.0.1)
+        readGroup(parts.1.0, parts.1.1)
+        readGroup(parts.2.0, parts.2.1)
+        readGroup(parts.3.0, parts.3.1)
         for band in band..<39 { (channels[index].factors[band], channels[index].limits[band]) = (0, Self.anyPosition) }
     }
 
     private mutating func readValues(_ index: Int, _ granule: MP3Granule, _ end: Int, _ bits: inout SoundBits) {
         var line = 0
         for region in 0..<3 {
-            let stop = min(region < 2 ? granule.ends[region] : 576, granule.pairs * 2), name = granule.books[region]
+            let stop = min(region < 2 ? granule.end(region) : 576, granule.pairs * 2), name = granule.book(region)
             let place = name < 16 ? Self.bookPlaces[name] : name < 24 ? 13 : 14, extra = name < 16 ? 0 : Self.extraBits[name - 16]
             guard place >= 0 else {
                 while line < stop {
@@ -268,18 +339,34 @@ struct MP3Decoder {
                 continue
             }
             let book = MP3Codebook.pairs[place]
-            while line < stop, bits.left > end {
-                let symbol = book.read(&bits)
-                for value in [symbol >> 4, symbol & 15] {
-                    let size = value == 15 && extra > 0 ? 15 + bits.read(extra) : value
-                    channels[index].values[line] = size != 0 && bits.flag() ? -size : size
-                    line += 1
+            if extra == 0 {
+                while line < stop, bits.left > end {
+                    let symbol = book.read(&bits)
+                    let high = symbol >> 4
+                    channels[index].values[line] = high != 0 && bits.flag() ? -high : high
+                    let low = symbol & 15
+                    channels[index].values[line + 1] = low != 0 && bits.flag() ? -low : low
+                    line += 2
+                }
+            } else {
+                while line < stop, bits.left > end {
+                    let symbol = book.read(&bits)
+                    let high = symbol >> 4
+                    let highSize = high == 15 ? 15 + bits.read(extra) : high
+                    channels[index].values[line] = highSize != 0 && bits.flag() ? -highSize : highSize
+                    let low = symbol & 15
+                    let lowSize = low == 15 ? 15 + bits.read(extra) : low
+                    channels[index].values[line + 1] = lowSize != 0 && bits.flag() ? -lowSize : lowSize
+                    line += 2
                 }
             }
         }
         while line <= 572, bits.left > end {
             let symbol = granule.quads == 1 ? 15 - bits.read(4) : MP3Codebook.quads.read(&bits)
-            for place in 0..<4 { channels[index].values[line + place] = symbol >> (3 - place) & 1 == 0 ? 0 : bits.flag() ? -1 : 1 }
+            channels[index].values[line] = symbol >> 3 & 1 == 0 ? 0 : bits.flag() ? -1 : 1
+            channels[index].values[line + 1] = symbol >> 2 & 1 == 0 ? 0 : bits.flag() ? -1 : 1
+            channels[index].values[line + 2] = symbol >> 1 & 1 == 0 ? 0 : bits.flag() ? -1 : 1
+            channels[index].values[line + 3] = symbol & 1 == 0 ? 0 : bits.flag() ? -1 : 1
             guard bits.left >= end else { break }
             line += 4
         }
@@ -289,26 +376,49 @@ struct MP3Decoder {
     private mutating func join(_ first: MP3Granule, _ second: MP3Granule, _ mode: Int) {
         guard mode > 0 else { return }
         let layout = layouts[second.shape], back = second.isShort ? 3 : 1, used = max(channels[0].used, channels[1].used)
-        var isBusy = [Bool](repeating: mode & 1 == 0, count: 3)
+        let initial = mode & 1 == 0
+        var busy0 = initial, busy1 = initial, busy2 = initial
         for (number, band) in layout.enumerated().reversed() where band.start < used {
-            let lines = band.start..<(band.start + band.width), window = max(band.window, 0)
-            if band.window < 0, isBusy.contains(true) { isBusy[0] = true }
-            if !isBusy[window] {
-                isBusy[window] = lines.contains { channels[1].spectrum[$0] != 0 }
+            let stop = band.start + band.width, window = max(band.window, 0)
+            if band.window < 0, busy0 || busy1 || busy2 { busy0 = true }
+            let isWindowBusy = window == 0 ? busy0 : window == 1 ? busy1 : busy2
+            if !isWindowBusy {
+                var found = false
+                var line = band.start
+                while line < stop {
+                    if channels[1].spectrum[line] != 0 { found = true; break }
+                    line += 1
+                }
+                if found {
+                    if window == 0 { busy0 = true } else if window == 1 { busy1 = true } else { busy2 = true }
+                }
             }
             var position = channels[1].factors[band.factor], isLegal = position < channels[1].limits[band.factor]
             if number >= layout.count - back {
-                let last = layout[number - back], isEmpty = !(last.start..<(last.start + last.width)).contains { channels[1].spectrum[$0] != 0 }
+                let last = layout[number - back]
+                var isEmpty = true
+                var line = last.start
+                let lastStop = last.start + last.width
+                while line < lastStop {
+                    if channels[1].spectrum[line] != 0 { isEmpty = false; break }
+                    line += 1
+                }
                 position = isEmpty ? channels[1].factors[last.factor] : header.version == 0 ? 3 : 0
                 isLegal = !isEmpty || position < channels[1].limits[last.factor]
             }
-            if !isBusy[window], isLegal {
+            let busyNow = window == 0 ? busy0 : window == 1 ? busy1 : busy2
+            if !busyNow, isLegal {
                 let (left, right) = weights(position, isWide: second.code & 1 == 1)
-                for line in lines { (channels[0].spectrum[line], channels[1].spectrum[line]) = (channels[0].spectrum[line] * left, channels[0].spectrum[line] * right) }
+                for line in band.start..<stop {
+                    let value = channels[0].spectrum[line]
+                    channels[0].spectrum[line] = value * left
+                    channels[1].spectrum[line] = value * right
+                }
             } else if mode & 2 != 0 {
-                for line in lines {
+                for line in band.start..<stop {
                     let middle = channels[0].spectrum[line] * Self.balance, side = channels[1].spectrum[line] * Self.balance
-                    (channels[0].spectrum[line], channels[1].spectrum[line]) = (middle + side, middle - side)
+                    channels[0].spectrum[line] = middle + side
+                    channels[1].spectrum[line] = middle - side
                 }
             }
         }
@@ -317,8 +427,12 @@ struct MP3Decoder {
 
     private func weights(_ position: Int, isWide: Bool) -> (Float, Float) {
         if header.version == 0 {
+            if position >= 0, position < Self.mpeg1Weights.count { return Self.mpeg1Weights[position] }
             let angle = Double(position) * Double.pi / 12
             return (Float(sin(angle) / (sin(angle) + cos(angle))), Float(cos(angle) / (sin(angle) + cos(angle))))
+        }
+        if position >= 0, position < 64 {
+            return isWide ? Self.mpeg2WeightsWide[position] : Self.mpeg2WeightsNarrow[position]
         }
         let weight = Float(pow(2, -Double((position + 1) / 2) / (isWide ? 2 : 4)))
         return position.isMultiple(of: 2) ? (1, weight) : (weight, 1)

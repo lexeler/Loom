@@ -248,14 +248,11 @@ public extension LoomView {
 
     func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? {
         updateIfPending()
-        interactionViews = interactionViews.filter { $0.value.superview === self }
-        guard let element = element(id: id) else { return nil }
-        let view = (interactionViews[id] as? LoomInteractionView) ?? LoomInteractionView(host: self, elementId: id)
-        view.capturesSnapshot = capturesSnapshot
-        view.frame = renderedFrame(element)
-        if view.superview == nil { addSubview(view) }
-        interactionViews[id] = view
-        return view
+        if let proxy = interactionProxies[id], proxy.superview !== self {
+            proxy.detach()
+            interactionProxies[id] = nil
+        }
+        return interactionProxy(id: id, capturesSnapshot: capturesSnapshot)
     }
 
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
@@ -312,6 +309,27 @@ public extension LoomView {
         let taken = handle(name, arguments, directInput: directInput) && !eventPassed
         eventPassed = outer
         return taken
+    }
+}
+
+extension LoomView: LoomInteractionHost {
+    var interactionRoot: Element { runtime.root }
+    var interactionBounds: CGRect { bounds }
+    func interactionElement(_ id: String) -> Element? { element(id: id) }
+    func interactionFrame(_ element: Element) -> CGRect { renderedFrame(element) }
+    func interactionRadius(_ element: Element) -> CGFloat { (element.renderObject as? SimpleLayer)?.cornerRadius ?? 0 }
+    func interactionDidChange() {
+        dropRenderedText()
+        LoomHostMotion.requestFrame()
+    }
+    func concealElement(_ element: Element, _ hidden: Bool) { surface.conceal(element, hidden) }
+
+    func makeInteractionProxy(_ id: String) -> LoomInteractionView {
+        LoomInteractionView(host: self, elementId: id)
+    }
+
+    func attachInteractionProxy(_ proxy: LoomInteractionView) {
+        if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
     }
 }
 #endif

@@ -218,6 +218,13 @@ enum LoomHostInk {
     }
 }
 
+extension CGContext {
+    var smoothsFontsAtItsScale: Bool {
+        let device = userSpaceToDeviceSpaceTransform
+        return LoomContextTextPlan.shouldSmoothFonts(ctmA: device.a, ctmB: device.b)
+    }
+}
+
 public struct LoomContextText {
     private enum Storage {
         case point(LoomCoreTextBackend.Label, CGPoint)
@@ -254,7 +261,7 @@ public struct LoomContextText {
 
     func draw(in context: CGContext, dirtyRect: CGRect) {
         guard calibrated else { return drawText(in: context, dirtyRect: dirtyRect) }
-        let smooths = LoomContextTextPlan.shouldSmoothFonts(ctmA: context.ctm.a, ctmB: context.ctm.b)
+        let smooths = context.smoothsFontsAtItsScale
         context.saveGState()
         context.setAllowsFontSubpixelPositioning(true)
         context.setShouldSubpixelPositionFonts(true)

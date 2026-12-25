@@ -234,7 +234,7 @@ final class GLTFStore {
         var accessorsOut: [GLTFAccessor] = []
         accessorsOut.reserveCapacity(accessorList.count)
         for (i, a) in accessorList.enumerated() {
-            let what = "accessor \(i)"
+            var what: String { "accessor \(i)" }
             let view = try J.optionalIndex(a, "bufferView", below: viewsOut.count, what: what)
             let offset = a["byteOffset"] == nil ? 0 : try J.index(a["byteOffset"]).orThrow("\(what) byteOffset")
             guard let ct = J.index(a["componentType"]), let component = GLTFComponent(rawValue: ct) else { throw GLTFError.malformed("\(what) componentType is invalid") }
@@ -345,58 +345,63 @@ final class GLTFStore {
         for (id, accessor) in attributes { decoded[accessor] = (view, id, try mesh.data(of: id, as: accessors[accessor])) }
     }
 
-    func floats(_ index: Int, _ allowed: Set<GLTFElement>, what: String) throws -> [Float] {
+    func floats(_ index: Int, _ allowed: Set<GLTFElement>, what: @autoclosure () -> String) throws -> [Float] {
         let a = accessors[index]
-        guard allowed.contains(a.element) else { throw GLTFError.malformed("\(what) accessor has type \(a.element.rawValue)") }
+        guard allowed.contains(a.element) else { throw GLTFError.malformed("\(what()) accessor has type \(a.element.rawValue)") }
         if let cached = floatCache[index] { return cached }
         let comps = a.element.components
         if a.element == .mat2 || a.element == .mat3 {
-            guard a.component == .float else { throw GLTFError.unsupported("\(what) packed matrices are not supported") }
+            guard a.component == .float else { throw GLTFError.unsupported("\(what()) packed matrices are not supported") }
         }
         let (n, overflow) = a.count.multipliedReportingOverflow(by: comps)
-        guard !overflow else { throw GLTFError.limitExceeded("\(what) accessor is too large") }
+        guard !overflow else { throw GLTFError.limitExceeded("\(what()) accessor is too large") }
         try spend(n)
-        let read = try readRanges(for: index, what: what)
+        let read = try readRanges(for: index, what: what())
         var out: [Float]
         if let dense = read.dense, a.component == .float, dense.stride == 4 * comps {
             out = LoomWireBytes.floats(dense.data, in: dense.range)
+        } else if let dense = read.dense, a.component == .float {
+            out = Self.gather(dense, count: a.count, comps: comps, component: .float, zero: 0) { Float(bitPattern: $0) }
+        } else if let dense = read.dense {
+            out = Self.gather(dense, count: a.count, comps: comps, component: a.component, zero: 0) {
+                a.component.floatValue($0, normalized: a.normalized)
+            }
         } else {
             out = Array(repeating: 0, count: n)
-            if let dense = read.dense {
-                Self.scatter(dense, count: a.count, comps: comps, component: a.component, into: &out) {
-                    a.component.floatValue($0, normalized: a.normalized)
-                }
-            }
         }
         if let sparse = read.sparse {
             Self.scatter(sparse.source, count: sparse.targets.count, comps: comps, component: a.component,
                          into: &out, targets: sparse.targets) { a.component.floatValue($0, normalized: a.normalized) }
         }
-        for f in out where !f.isFinite { throw GLTFError.malformed("\(what) has non-finite values") }
+        var largest: UInt32 = 0
+        for f in out { largest = max(largest, f.magnitude.bitPattern) }
+        guard largest < Float.infinity.bitPattern else { throw GLTFError.malformed("\(what()) has non-finite values") }
         floatCache[index] = out
         return out
     }
 
-    func uints(_ index: Int, _ allowed: Set<GLTFElement>, what: String) throws -> [UInt32] {
+    func uints(_ index: Int, _ allowed: Set<GLTFElement>, what: @autoclosure () -> String) throws -> [UInt32] {
         let a = accessors[index]
-        guard allowed.contains(a.element) else { throw GLTFError.malformed("\(what) accessor has type \(a.element.rawValue)") }
+        guard allowed.contains(a.element) else { throw GLTFError.malformed("\(what()) accessor has type \(a.element.rawValue)") }
         guard a.component == .ubyte || a.component == .ushort || a.component == .uint else {
-            throw GLTFError.malformed("\(what) accessor is not an unsigned integer accessor")
+            throw GLTFError.malformed("\(what()) accessor is not an unsigned integer accessor")
         }
         let comps = a.element.components
         let (n, overflow) = a.count.multipliedReportingOverflow(by: comps)
-        guard !overflow else { throw GLTFError.limitExceeded("\(what) accessor is too large") }
+        guard !overflow else { throw GLTFError.limitExceeded("\(what()) accessor is too large") }
         try spend(n)
-        let read = try readRanges(for: index, what: what)
+        let read = try readRanges(for: index, what: what())
         var out: [UInt32]
-        if let dense = read.dense, dense.stride == a.component.size * comps,
-           a.component == .uint {
+        if let dense = read.dense, dense.stride == a.component.size * comps, a.component == .uint {
             out = LoomWireBytes.words32(dense.data, in: dense.range)
+        } else if let dense = read.dense, dense.stride == a.component.size * comps, a.component == .ushort {
+            let words = LoomWireBytes.words16(dense.data, in: dense.range)
+            out = Array(repeating: 0, count: words.count)
+            for index in 0..<words.count { out[index] = UInt32(words[index]) }
+        } else if let dense = read.dense {
+            out = Self.gather(dense, count: a.count, comps: comps, component: a.component, zero: 0) { $0 }
         } else {
             out = Array(repeating: 0, count: n)
-            if let dense = read.dense {
-                Self.scatter(dense, count: a.count, comps: comps, component: a.component, into: &out) { $0 }
-            }
         }
         if let sparse = read.sparse {
             Self.scatter(sparse.source, count: sparse.targets.count, comps: comps, component: a.component,
@@ -411,7 +416,7 @@ final class GLTFStore {
         let stride: Int
     }
 
-    private func readRanges(for index: Int, what: String) throws -> (dense: ReadRange?, sparse: (source: ReadRange, targets: [Int])?) {
+    private func readRanges(for index: Int, what: @autoclosure () -> String) throws -> (dense: ReadRange?, sparse: (source: ReadRange, targets: [Int])?) {
         let accessor = accessors[index]
         let elementBytes = accessor.component.size * accessor.element.components
         if let data = decoded[index]?.data { return (ReadRange(data: data, range: 0..<data.count, stride: elementBytes), nil) }
@@ -425,7 +430,7 @@ final class GLTFStore {
         guard let sparse = accessor.sparse else { return (dense, nil) }
         let view = views[sparse.valuesView]
         guard sparse.valuesOffset <= view.length, sparse.count <= (view.length - sparse.valuesOffset) / elementBytes else {
-            throw GLTFError.malformed("\(what) sparse values run past their bufferView")
+            throw GLTFError.malformed("\(what()) sparse values run past their bufferView")
         }
         let start = view.offset + sparse.valuesOffset
         let end = start + sparse.count * elementBytes
@@ -452,6 +457,48 @@ final class GLTFStore {
             }
             prev = value
             out.append(value)
+        }
+        return out
+    }
+
+    @inline(__always)
+    private static func gather<Element>(
+        _ source: ReadRange, count: Int, comps: Int, component: GLTFComponent, zero: Element, convert: (UInt32) -> Element
+    ) -> [Element] {
+        var out = Array(repeating: zero, count: count * comps)
+        guard #available(macOS 10.14.4, *) else {
+            scatter(source, count: count, comps: comps, component: component, into: &out, convert: convert)
+            return out
+        }
+        let data = source.data
+        let bytes = data.span.extracting(source.range)
+        @inline(__always)
+        func rows(_ width: Int, _ size: Int, _ load: (Span<UInt8>, Int) -> UInt32) {
+            var from = 0, to = 0
+            for _ in 0..<count {
+                let row = bytes.extracting(from..<(from &+ width &* size))
+                var channel = 0
+                while channel < width {
+                    out[to &+ channel] = convert(load(row, channel &* size))
+                    channel += 1
+                }
+                from &+= source.stride
+                to &+= width
+            }
+        }
+        @inline(__always)
+        func read(_ size: Int, _ load: (Span<UInt8>, Int) -> UInt32) {
+            switch comps {
+            case 2: rows(2, size, load)
+            case 3: rows(3, size, load)
+            case 4: rows(4, size, load)
+            default: rows(comps, size, load)
+            }
+        }
+        switch component {
+        case .byte, .ubyte: read(1) { UInt32($0[$1]) }
+        case .short, .ushort: read(2) { UInt32(LoomWireBytes.u16($0, at: $1)) }
+        case .uint, .float: read(4) { LoomWireBytes.u32($0, at: $1) }
         }
         return out
     }

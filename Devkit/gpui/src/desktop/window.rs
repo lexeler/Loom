@@ -498,6 +498,9 @@ fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
     match stroke.key.as_str() {
         _ if cfg!(target_os = "macos") => (&stroke.key, stroke.modifiers),
         "y" if stroke.modifiers == control && field::active() => ("z", Modifiers::control_shift()),
+        "copy" if stroke.modifiers == Modifiers::none() => ("c", control),
+        "cut" if stroke.modifiers == Modifiers::none() => ("x", control),
+        "paste" if stroke.modifiers == Modifiers::none() => ("v", control),
         "insert" if stroke.modifiers == control => ("c", control),
         "insert" if stroke.modifiers == shift => ("v", control),
         "delete" if stroke.modifiers == shift && field::active() => ("x", control),
@@ -1907,6 +1910,21 @@ mod tests {
         );
         field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&keys), usual);
+        field::reset();
+    }
+
+    #[test]
+    fn dedicated_clipboard_keys_use_the_existing_editing_commands() {
+        let keys = ["copy", "cut", "paste"];
+        let usual = if cfg!(target_os = "macos") {
+            vec![vec![], vec![], vec![]]
+        } else {
+            received(&["ctrl-c", "ctrl-x", "ctrl-v"])
+        };
+        assert_eq!(received(&keys), usual);
+        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        assert_eq!(received(&keys), usual);
+        assert!(received(&["alt-copy", "ctrl-cut", "shift-paste"]).iter().all(Vec::is_empty));
         field::reset();
     }
 

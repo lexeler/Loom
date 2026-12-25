@@ -1,9 +1,16 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class PictureSheetTests: XCTestCase {
+    override func setUp() {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(loom_host_capture(file.path, 1, 1, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }), "The drawing list still holds what earlier tests painted")
+    }
+
     private func alpha(_ body: String, _ size: CGSize, state: [String: Value] = [:], prepare: (Screen) -> Void = { _ in }) throws -> [[UInt8]] {
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: size, state: state)
         prepare(screen)

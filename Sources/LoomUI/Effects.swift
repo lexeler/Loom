@@ -694,8 +694,13 @@ extension Renderer {
         let colors: [CGColor]
         if let cached = gradientColors, cached.items == items {
             colors = cached.colors
+        } else if let cached = gradientColorCache[items] {
+            colors = cached
+            gradientColors = (items, cached)
         } else {
             colors = items.map { theme.color(ColorRef($0), default: "clear") }
+            if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
+            gradientColorCache[items] = colors
             gradientColors = (items, colors)
         }
         let base = colors[0], shine = colors[1]
@@ -795,8 +800,13 @@ extension Renderer {
         let colors: [CGColor]
         if let cached = gradientColors, cached.items == items {
             colors = cached.colors
+        } else if let cached = gradientColorCache[items] {
+            colors = cached
+            gradientColors = (items, cached)
         } else {
             colors = items.map { theme.color(ColorRef($0), default: "clear") }
+            if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
+            gradientColorCache[items] = colors
             gradientColors = (items, colors)
         }
         layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors

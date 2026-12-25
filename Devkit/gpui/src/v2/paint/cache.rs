@@ -208,7 +208,7 @@ const POOL_IDLE_FRAMES: u64 = 2;
 const SIZED_IDLE_FRAMES: u64 = 6;
 const SETTLED_USES: u32 = 3;
 const STILL_FRAMES: u64 = 30;
-pub(super) const SPARE_SCENE_LIMIT: usize = 8;
+pub(super) const SPARE_SCENE_LIMIT: usize = 4;
 const TILE_LIMIT: usize = 256;
 #[cfg(has_paths)]
 const PATH_LIMIT: usize = 1024;
@@ -505,6 +505,7 @@ impl Cache {
         }
         self.skipped_paints = 0;
         self.trim_pool(POOL_IDLE_FRAMES);
+        self.make_room(0, self.frame);
     }
 
     pub(in crate::v2) fn skip_paint(&mut self) {

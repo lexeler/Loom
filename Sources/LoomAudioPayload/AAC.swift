@@ -66,6 +66,8 @@ struct AACConfiguration: Equatable {
 struct AACDecoder {
     static let frameLength = 1024
 
+    private static let quarterPowers: [Float] = (-1023...1023).map { Float(pow(2, Double($0) / 4)) }
+
     let configuration: AACConfiguration
     private var channels: [AACChannel]
     private var spectrum: [SIMD4<Float>]
@@ -75,6 +77,7 @@ struct AACDecoder {
     private var short = AACTransform.short
     private var block = [SIMD4<Float>](repeating: .zero, count: 512)
     private var frame = [Float](repeating: 0, count: frameLength)
+    private var sharedWindows = AACWindows()
     private var noise: UInt32 = 0x1f2e_3d4c
 
     init(_ configuration: AACConfiguration) {
@@ -85,20 +88,22 @@ struct AACDecoder {
     }
 
     mutating func decode(_ bits: inout SoundBits, into output: inout [[Float]]) throws {
-        var filled = Set<Int>()
+        var filled: UInt64 = 0
         while true {
             let element = bits.read(3)
             guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
             switch element {
             case 0, 1:
-                let first = try place(.init(tag: bits.read(4), isPair: element == 1), after: filled.count)
+                let first = try place(.init(tag: bits.read(4), isPair: element == 1), after: filled.nonzeroBitCount)
                 for channel in first...(first + element) {
-                    guard channel < channels.count, filled.insert(channel).inserted else { throw LoomAudioPayloadError.badFormat }
+                    let bit = UInt64(1) << channel
+                    guard channel < channels.count, filled & bit == 0 else { throw LoomAudioPayloadError.badFormat }
+                    filled |= bit
                 }
                 if element == 1 {
                     try readPair(&bits, first)
                 } else {
-                    try readChannel(&bits, first, shared: nil)
+                    try readChannel(&bits, first, useShared: false)
                     fillNoise(first, following: nil)
                 }
             case 4:
@@ -116,7 +121,7 @@ struct AACDecoder {
                 if count > 0, [13, 14].contains(bits.peek(4)) { throw LoomAudioPayloadError.badFormat }
                 bits.skip(count * 8)
             case 7:
-                guard filled.count == channels.count else { throw LoomAudioPayloadError.badFormat }
+                guard filled.nonzeroBitCount == channels.count else { throw LoomAudioPayloadError.badFormat }
                 for index in channels.indices { render(index, into: &output[index]) }
                 return
             default:
@@ -132,36 +137,38 @@ struct AACDecoder {
     }
 
     private mutating func readPair(_ bits: inout SoundBits, _ first: Int) throws {
-        var windows: AACWindows?, mode = 0
+        var useShared = false, mode = 0
         if bits.flag() {
-            let shared = try AACWindows(&bits, configuration.rateIndex)
+            try sharedWindows.read(&bits, configuration.rateIndex)
             mode = bits.read(2)
             guard mode < 3 else { throw LoomAudioPayloadError.badFormat }
-            for index in 0..<(shared.groups.count * shared.bands) { masks[index] = mode == 2 || mode == 1 && bits.flag() }
-            windows = shared
+            for index in 0..<(sharedWindows.groups.count * sharedWindows.bands) { masks[index] = mode == 2 || mode == 1 && bits.flag() }
+            useShared = true
         }
-        try readChannel(&bits, first, shared: windows)
-        try readChannel(&bits, first + 1, shared: windows)
+        try readChannel(&bits, first, useShared: useShared)
+        try readChannel(&bits, first + 1, useShared: useShared)
         if mode > 0 { mix(first) }
         fillNoise(first, following: nil)
         fillNoise(first + 1, following: mode > 0 ? first : nil)
-        if windows != nil { spread(first, flips: mode == 1) }
+        if useShared { spread(first, flips: mode == 1) }
     }
 
-    private mutating func readChannel(_ bits: inout SoundBits, _ index: Int, shared: AACWindows?) throws {
-        try channels[index].read(&bits, configuration.rateIndex, shared, into: &spectrum, at: index * 256)
+    private mutating func readChannel(_ bits: inout SoundBits, _ index: Int, useShared: Bool) throws {
+        try channels[index].read(&bits, configuration.rateIndex, useShared ? sharedWindows : nil, into: &spectrum, at: index * 256)
         guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
     }
 
     private mutating func mix(_ first: Int) {
         let left = first * 256, right = left + 256
         for (index, band) in channels[first].windows.layout.enumerated() where masks[index] && channels[first].books[index] < 13 && channels[first + 1].books[index] < 13 {
-            for start in band.starts {
+            var start = band.first
+            for _ in 0..<band.count {
                 for line in start..<(start + band.width) {
                     let middle = spectrum[left + line], side = spectrum[right + line]
                     spectrum[left + line] = middle + side
                     spectrum[right + line] = middle - side
                 }
+                start += 32
             }
         }
     }
@@ -170,22 +177,26 @@ struct AACDecoder {
         let left = first * 256, right = left + 256
         for (index, band) in channels[first].windows.layout.enumerated() where channels[first + 1].books[index] >= 14 {
             let isNegative = (channels[first + 1].books[index] == 14) != (flips && masks[index])
-            let scale = (isNegative ? -1 : 1) * Float(pow(0.5, Double(channels[first + 1].factors[index]) / 4))
-            for start in band.starts {
+            let scale = (isNegative ? -1 : 1) * Self.quarterPowers[1023 - channels[first + 1].factors[index]]
+            var start = band.first
+            for _ in 0..<band.count {
                 for line in start..<(start + band.width) { spectrum[right + line] = spectrum[left + line] * scale }
+                start += 32
             }
         }
     }
 
     private mutating func fillNoise(_ index: Int, following leader: Int?) {
         for (number, band) in channels[index].windows.layout.enumerated() where channels[index].books[number] == 13 {
-            let energy = Float(pow(2, Double(channels[index].factors[number]) / 4))
+            let energy = Self.quarterPowers[1023 + channels[index].factors[number]]
             let copies = leader.map { masks[number] && channels[$0].books[number] == 13 } ?? false
-            for start in band.starts {
+            var start = band.first
+            for _ in 0..<band.count {
                 let lines = (index * 256 + start)..<(index * 256 + start + band.width)
                 if copies, let leader {
-                    let scale = Float(pow(2, Double(channels[index].factors[number] - channels[leader].factors[number]) / 4))
+                    let scale = Self.quarterPowers[1023 + channels[index].factors[number] - channels[leader].factors[number]]
                     for line in lines { spectrum[line] = spectrum[line + (leader - index) * 256] * scale }
+                    start += 32
                     continue
                 }
                 var sum: Float = 0
@@ -201,6 +212,7 @@ struct AACDecoder {
                 }
                 let scale = energy / sum.squareRoot()
                 for line in lines { spectrum[line] *= scale }
+                start += 32
             }
         }
     }
@@ -231,7 +243,11 @@ struct AACDecoder {
         }
         for line in 0..<256 {
             let values = overlaps[head + line]
-            for lane in 0..<4 { frame[line * 4 + lane] = values[lane] }
+            let out = line * 4
+            frame[out] = values[0]
+            frame[out + 1] = values[1]
+            frame[out + 2] = values[2]
+            frame[out + 3] = values[3]
             overlaps[head + line] = overlaps[tail + line]
             overlaps[tail + line] = .zero
         }
@@ -249,23 +265,35 @@ struct AACWindows {
         var starts: StrideTo<Int> { stride(from: first, to: first + count * 32, by: 32) }
     }
 
-    let sequence: Int
-    let shape: Int
-    let bands: Int
-    let groups: [Range<Int>]
-    let offsets: [Int]
-    let layout: [Band]
+    private(set) var sequence = 0
+    private(set) var shape = 0
+    private(set) var bands = 0
+    private(set) var groups: [Range<Int>] = []
+    private(set) var offsets: [Int] = []
+    private(set) var layout: [Band] = []
 
     var isShort: Bool { sequence == 2 }
 
-    init() { (sequence, shape, bands, groups, offsets, layout) = (0, 0, 0, [], [], []) }
+    init() {}
 
-    init(_ bits: inout SoundBits, _ rateIndex: Int) throws {
+    mutating func copy(from other: AACWindows) {
+        sequence = other.sequence
+        shape = other.shape
+        bands = other.bands
+        offsets = other.offsets
+        groups.removeAll(keepingCapacity: true)
+        groups.append(contentsOf: other.groups)
+        layout.removeAll(keepingCapacity: true)
+        layout.append(contentsOf: other.layout)
+    }
+
+    mutating func read(_ bits: inout SoundBits, _ rateIndex: Int) throws {
         guard !bits.flag() else { throw LoomAudioPayloadError.badFormat }
         sequence = bits.read(2)
         shape = bits.read(1)
         offsets = AACBands.offsets(rateIndex, isShort: sequence == 2)
-        var groups = [0..<1]
+        groups.removeAll(keepingCapacity: true)
+        groups.append(0..<1)
         if sequence == 2 {
             bands = bits.read(4)
             for window in 1..<8 {
@@ -275,21 +303,33 @@ struct AACWindows {
             bands = bits.read(6)
             guard !bits.flag() else { throw LoomAudioPayloadError.badFormat }
         }
-        self.groups = groups
         guard bands < offsets.count else { throw LoomAudioPayloadError.badFormat }
-        let bands = bands, offsets = offsets
-        layout = groups.flatMap { group in
-            (0..<bands).map { band in Band(first: group.lowerBound * 32 + offsets[band] / 4, count: group.count, width: (offsets[band + 1] - offsets[band]) / 4) }
+        layout.removeAll(keepingCapacity: true)
+        for group in groups {
+            let base = group.lowerBound * 32
+            let count = group.count
+            for band in 0..<bands {
+                let start = offsets[band]
+                layout.append(Band(first: base + start / 4, count: count, width: (offsets[band + 1] - start) / 4))
+            }
         }
     }
 }
 
 struct AACChannel {
+    private static let reflections: [[Float]] = (3...4).map { precision in
+        (-8...7).map { code in
+            let steps = Double(1 << (precision - 1)) + (code >= 0 ? -0.5 : 0.5)
+            return Float(sin(Double(code) * Double.pi / 2 / steps))
+        }
+    }
+
     private struct Filter {
         let window: Int
         let bands: Range<Int>
         let isReversed: Bool
-        let weights: [Float]
+        let start: Int
+        let count: Int
     }
 
     var windows = AACWindows()
@@ -297,23 +337,40 @@ struct AACChannel {
     var factors = [Int](repeating: 0, count: 128)
     var shape = 0
     private var filters: [Filter] = []
+    private var filterWeights: [Float] = []
+    private var scratchWeights: [Float] = []
+    private var pulses: [(line: Int, amount: Int)] = []
+
+    init() {}
 
     mutating func read(_ bits: inout SoundBits, _ rateIndex: Int, _ shared: AACWindows?, into spectrum: inout [SIMD4<Float>], at start: Int) throws {
         let gain = bits.read(8)
-        windows = try shared ?? AACWindows(&bits, rateIndex)
+        if let shared {
+            windows.copy(from: shared)
+        } else {
+            try windows.read(&bits, rateIndex)
+        }
         try readBooks(&bits)
         try readFactors(&bits, gain)
-        let pulses = bits.flag() ? try readPulses(&bits) : []
-        filters = bits.flag() ? try readFilters(&bits) : []
+        let hasPulses = bits.flag()
+        if hasPulses { try readPulses(&bits) } else { pulses.removeAll(keepingCapacity: true) }
+        if bits.flag() { try readFilters(&bits) } else {
+            filters.removeAll(keepingCapacity: true)
+            filterWeights.removeAll(keepingCapacity: true)
+        }
         guard !bits.flag() else { throw LoomAudioPayloadError.badFormat }
         for line in start..<(start + 256) { spectrum[line] = .zero }
-        try readValues(&bits, into: &spectrum, at: start)
-        for (line, amount) in pulses { add(amount, to: &spectrum, start, line) }
-        for (index, band) in windows.layout.enumerated() where (1...11).contains(books[index]) {
-            let scale = AACCodebook.scales[factors[index]]
-            for first in band.starts {
-                for line in (start + first)..<(start + first + band.width) { spectrum[line] *= scale }
+        if hasPulses {
+            try readValues(&bits, into: &spectrum, at: start, scaling: false)
+            for (line, amount) in pulses { add(amount, to: &spectrum, start, line) }
+            for (index, band) in windows.layout.enumerated() where (1...11).contains(books[index]) {
+                let scale = AACCodebook.scales[factors[index]]
+                for first in band.starts {
+                    for line in (start + first)..<(start + first + band.width) { spectrum[line] *= scale }
+                }
             }
+        } else {
+            try readValues(&bits, into: &spectrum, at: start, scaling: true)
         }
     }
 
@@ -325,6 +382,7 @@ struct AACChannel {
     }
 
     func shapeNoise(_ rateIndex: Int, _ spectrum: inout [SIMD4<Float>], at start: Int, _ lines: inout [Float]) {
+        guard !filters.isEmpty else { return }
         let limit = min(AACBands.filterLimit(rateIndex, isShort: windows.isShort), windows.bands)
         for filter in filters {
             let low = windows.offsets[min(filter.bands.lowerBound, limit)] / 4, count = windows.offsets[min(filter.bands.upperBound, limit)] - low * 4
@@ -333,10 +391,11 @@ struct AACChannel {
                 let values = filter.isReversed ? spectrum[last - place] : spectrum[first + place]
                 for lane in 0..<4 { lines[place * 4 + lane] = values[filter.isReversed ? 3 - lane : lane] }
             }
-            let weights = filter.weights
+            let weightStart = filter.start, weightCount = filter.count
             for line in 0..<count {
                 var value = lines[line]
-                for index in 0..<min(line, weights.count) { value -= lines[line - 1 - index] * weights[index] }
+                let order = min(line, weightCount)
+                for index in 0..<order { value -= lines[line - 1 - index] * filterWeights[weightStart + index] }
                 lines[line] = value
             }
             for place in places {
@@ -392,21 +451,23 @@ struct AACChannel {
         }
     }
 
-    private func readPulses(_ bits: inout SoundBits) throws -> [(line: Int, amount: Int)] {
+    private mutating func readPulses(_ bits: inout SoundBits) throws {
         guard !windows.isShort else { throw LoomAudioPayloadError.badFormat }
         let count = bits.read(2) + 1, band = bits.read(6)
         guard band < windows.offsets.count else { throw LoomAudioPayloadError.badFormat }
         var line = windows.offsets[band]
-        return try (0..<count).map { _ in
+        pulses.removeAll(keepingCapacity: true)
+        for _ in 0..<count {
             line += bits.read(5)
             guard line < 1024 else { throw LoomAudioPayloadError.badFormat }
-            return (line, bits.read(4))
+            pulses.append((line, bits.read(4)))
         }
     }
 
-    private func readFilters(_ bits: inout SoundBits) throws -> [Filter] {
+    private mutating func readFilters(_ bits: inout SoundBits) throws {
         let isShort = windows.isShort
-        var filters: [Filter] = []
+        filters.removeAll(keepingCapacity: true)
+        filterWeights.removeAll(keepingCapacity: true)
         for window in 0..<(isShort ? 8 : 1) {
             let count = bits.read(isShort ? 1 : 2)
             guard count > 0 else { continue }
@@ -417,32 +478,39 @@ struct AACChannel {
                 guard order <= (isShort ? 7 : 12) else { throw LoomAudioPayloadError.badFormat }
                 if order > 0 {
                     let isReversed = bits.flag(), width = precision - bits.read(1)
-                    let reflections = (0..<order).map { _ in Self.reflection(bits.readSigned(width), precision) }
-                    filters.append(Filter(window: window, bands: bottom..<top, isReversed: isReversed, weights: Self.weights(reflections)))
+                    let weightStart = filterWeights.count
+                    let table = Self.reflections[precision - 3]
+                    scratchWeights.removeAll(keepingCapacity: true)
+                    for step in 0..<order {
+                        let code = bits.readSigned(width)
+                        let reflection = table[code + 8]
+                        for index in 0..<step {
+                            filterWeights[weightStart + index] = scratchWeights[index] + reflection * scratchWeights[step - 1 - index]
+                        }
+                        filterWeights.append(reflection)
+                        scratchWeights.removeAll(keepingCapacity: true)
+                        for index in 0...step { scratchWeights.append(filterWeights[weightStart + index]) }
+                    }
+                    filters.append(Filter(window: window, bands: bottom..<top, isReversed: isReversed, start: weightStart, count: order))
                 }
                 top = bottom
             }
         }
-        return filters
     }
 
-    private static func reflection(_ code: Int, _ precision: Int) -> Float {
-        let steps = Double(1 << (precision - 1)) + (code >= 0 ? -0.5 : 0.5)
-        return Float(sin(Double(code) * Double.pi / 2 / steps))
-    }
-
-    private static func weights(_ reflections: [Float]) -> [Float] {
-        reflections.reduce(into: []) { weights, reflection in
-            weights = zip(weights, weights.reversed()).map { $0 + reflection * $1 } + [reflection]
-        }
-    }
-
-    private func readValues(_ bits: inout SoundBits, into spectrum: inout [SIMD4<Float>], at start: Int) throws {
+    private func readValues(_ bits: inout SoundBits, into spectrum: inout [SIMD4<Float>], at start: Int, scaling: Bool) throws {
         for (index, band) in windows.layout.enumerated() where (1...11).contains(books[index]) {
             let codes = AACCodebook.spectrum[books[index] - 1]
-            for first in band.starts {
-                for line in (start + first)..<(start + first + band.width) { spectrum[line] = try codes.readLines(&bits) }
+            let scale = scaling ? AACCodebook.scales[factors[index]] : 1
+            var first = band.first
+            for _ in 0..<band.count {
+                if scaling {
+                    for line in (start + first)..<(start + first + band.width) { spectrum[line] = try codes.readLines(&bits) * scale }
+                } else {
+                    for line in (start + first)..<(start + first + band.width) { spectrum[line] = try codes.readLines(&bits) }
+                }
                 guard bits.left >= 0 else { throw LoomAudioPayloadError.truncated }
+                first += 32
             }
         }
     }

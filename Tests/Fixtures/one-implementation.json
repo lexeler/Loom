@@ -93,6 +93,7 @@
     "SceneGlyphs.swift": "text in a 3D scene",
     "ScenePanels.swift": "panels in a 3D scene",
     "ScreenControls.swift": "what tests and tools do in a view of Linux and Windows",
+    "ScreenSecrets.swift": "forgets the laid out texts of a secret",
     "ShaderChain.swift": "shader passes",
     "ShaderCode.swift": "shader programs for GPUI",
     "ShaderEffect.swift": "shader effects",

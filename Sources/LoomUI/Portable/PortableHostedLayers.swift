@@ -206,7 +206,7 @@ extension LoomView {
     private func move(_ mounted: LoomMountedLayer, to frame: CGRect) {
         mounted.place = frame
         if mounted.view.frame != frame { mounted.view.frame = frame }
-        mounted.view.viewport = viewport(of: mounted.element, inStrips: true)
+        (mounted.view.viewport, mounted.view.roundedClips) = hostedClips(of: mounted.element, at: frame, roundsItself: false, inStrips: true)
     }
 
     private func place(_ mounted: LoomMountedLayer) {

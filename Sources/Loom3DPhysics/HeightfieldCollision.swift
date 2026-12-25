@@ -5,8 +5,7 @@ extension P3World {
         guard isValid(body), sims[body].type == .static, samples.columns >= 2, samples.rows >= 2,
               p3Valid(cell), abs(cell.x) >= 1e-6, abs(cell.y) >= 1e-6, abs(cell.z) >= 1e-6,
               validShapeDefinition(definition) else { return [] }
-        let rotation = definition.rotation
-        let local = P3Transform(p: definition.position, q: simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity)
+        let local = P3Transform(p: definition.position, q: p3Rotation(definition.rotation))
         var ids: [Int32] = []
         let side = P3HeightSamples.patchSide
         let count = ((samples.columns - 2) / side + 1) * ((samples.rows - 2) / side + 1)

@@ -9,20 +9,52 @@ package enum LoomGlyphCaretRules {
     }
 
     package static func keepsGlyphs(recoloredAt borders: [Int], in text: String) -> Bool {
-        let units = Array(text.utf16)
-        guard borders.allSatisfy({ $0 > 0 && $0 < units.count && isPlain(units[$0 - 1]) && isPlain(units[$0]) }) else { return false }
+        for b in borders where b <= 0 { return false }
+        if #available(macOS 26, *) {
+            let bytes = text.utf8.span
+            let n = bytes.count
+            var ascii = true
+            var i = 0
+            while i < n {
+                let b = bytes[i]
+                if b < 0x20 || b > 0x7E {
+                    ascii = false
+                    break
+                }
+                i += 1
+            }
+            if ascii {
+                for b in borders where b >= n { return false }
+                return true
+            }
+        }
         var startsLeftToRight = false
-        for (index, unit) in units.enumerated() {
+        var it = text.utf16.makeIterator()
+        var current = it.next()
+        var prev: UInt16 = 0
+        var index = 0
+        var matched = 0
+        while let unit = current {
+            let next = it.next()
+            if !borders.isEmpty {
+                for b in borders where b == index {
+                    guard index > 0 && isPlain(prev) && isPlain(unit) else { return false }
+                    matched += 1
+                }
+            }
             switch unit {
             case 0x0A: startsLeftToRight = false
             case 0x41...0x5A, 0x61...0x7A, 0xC0...0xD6, 0xD8...0xF6, 0xF8...0x24F, 0x400...0x481: startsLeftToRight = true
-            case 0x200D where index > 0 && index + 1 < units.count && min(units[index - 1], units[index + 1]) >= 0x2600: continue
+            case 0x200D where index > 0 && next != nil && min(prev, next!) >= 0x2600: break
             case 0...0x1F, 0x7F...0x9F, 0xAD, 0x300...0x36F, 0x483...0x489, 0x61C, 0x180E, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0x20D0...0x20FF, 0xFEFF, 0xFFF9...0xFFFC: return false
             case 0x590...0x8FF, 0xD802, 0xD803, 0xD83A, 0xD83B, 0xFB1D...0xFDFF, 0xFE70...0xFEFE: if !startsLeftToRight { return false }
-            default: continue
+            default: break
             }
+            prev = unit
+            current = next
+            index += 1
         }
-        return true
+        return matched == borders.count
     }
 
     static func startsVisibleCharacter(in text: NSString, at index: Int) -> Bool {

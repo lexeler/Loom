@@ -6,8 +6,8 @@ import LoomNavigation
 final class LoomViewScrolling {
     struct Move {
         weak var scroll: Element?
-        let from: CGFloat
-        let to: CGFloat
+        var from: CGFloat
+        var to: CGFloat
         var shown: CGFloat
         let start: Double
         let duration: Double
@@ -48,6 +48,15 @@ final class LoomViewScrolling {
 
     func index(of element: Element) -> Int? {
         moves.firstIndex { $0.scroll === element }
+    }
+
+    func rest(_ scroll: Element, at target: CGFloat) -> CGFloat {
+        guard let index = index(of: scroll), moves[index].shown == scroll.scrollOffset.y else { return target }
+        let shift = target - moves[index].to
+        moves[index].from += shift
+        moves[index].to = target
+        moves[index].shown = min(max(0, moves[index].shown + shift), scroll.maxScrollOffset)
+        return moves[index].shown
     }
 }
 
@@ -118,6 +127,10 @@ public extension LoomView {
     }
 
     func visualScrollOffset(of element: Element) -> CGPoint { element.scrollOffset }
+    func restingScrollOffset(of element: Element) -> CGFloat {
+        guard let index = scrolling.index(of: element), scrolling.moves[index].shown == element.scrollOffset.y else { return element.scrollOffset.y }
+        return scrolling.moves[index].to
+    }
 
     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
 

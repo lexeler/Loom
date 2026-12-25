@@ -25,7 +25,7 @@ private extension LoomHostView {
 
 private extension LoomView {
     func whileShown<Result>(_ id: String, _ draw: () -> Result) -> Result {
-        guard concealed.contains(id), let element = element(id: id) else { return draw() }
+        guard interactionHidden.contains(id), let element = element(id: id) else { return draw() }
         surface.conceal(element, false)
         defer { surface.conceal(element, true) }
         return draw()
