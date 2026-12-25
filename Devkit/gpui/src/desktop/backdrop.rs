@@ -104,18 +104,36 @@ impl Backdrop {
 }
 
 fn spread<'a>(out: &mut [[f32; 4]], center: &[[f32; 4]], weights: &[f32], sides: impl Fn(usize) -> [&'a [[f32; 4]]; 2]) {
-    for (sum, v) in out.as_flattened_mut().iter_mut().zip(center.as_flattened()) {
-        *sum = v * weights[0];
+    let dst = out.as_flattened_mut();
+    let n = dst.len();
+    let w0 = weights[0];
+    for (sum, &v) in dst.iter_mut().zip(&center.as_flattened()[..n]) {
+        *sum = v * w0;
     }
-    for (i, weight) in weights.iter().enumerate().skip(1) {
-        let [before, after] = sides(i).map(|side| side.as_flattened());
-        for (sum, (a, b)) in out.as_flattened_mut().iter_mut().zip(before.iter().zip(after)) {
-            *sum += (a + b) * weight;
+    let mut i = 1;
+    while i + 3 < weights.len() {
+        let [w1, w2, w3, w4] = [weights[i], weights[i + 1], weights[i + 2], weights[i + 3]];
+        let [l1, r1] = sides(i).map(|side| &side.as_flattened()[..n]);
+        let [l2, r2] = sides(i + 1).map(|side| &side.as_flattened()[..n]);
+        let [l3, r3] = sides(i + 2).map(|side| &side.as_flattened()[..n]);
+        let [l4, r4] = sides(i + 3).map(|side| &side.as_flattened()[..n]);
+        for j in 0..n {
+            dst[j] += ((l1[j] + r1[j]) * w1 + (l2[j] + r2[j]) * w2)
+                + ((l3[j] + r3[j]) * w3 + (l4[j] + r4[j]) * w4);
         }
+        i += 4;
+    }
+    while i < weights.len() {
+        let w = weights[i];
+        let [l, r] = sides(i).map(|side| &side.as_flattened()[..n]);
+        for j in 0..n {
+            dst[j] += (l[j] + r[j]) * w;
+        }
+        i += 1;
     }
 }
 
-fn blurred(texels: &[[f32; 4]], [width, height]: [usize; 2], sigma: f32) -> Texels {
+fn blurred_rows(texels: &[[f32; 4]], [width, height]: [usize; 2], sigma: f32, mut finish: impl FnMut(usize, &mut [[f32; 4]])) -> Texels {
     let reach = (sigma * 3.).ceil() as usize;
     let mut weights: Vec<f32> = (0..=reach).map(|i| (-((i * i) as f32) / (2. * sigma * sigma)).exp()).collect();
     let total = weights[0] + 2. * weights[1..].iter().sum::<f32>();
@@ -132,8 +150,63 @@ fn blurred(texels: &[[f32; 4]], [width, height]: [usize; 2], sigma: f32) -> Texe
     let line = |y: usize| &rows[y * width..][..width];
     for (y, out) in columns.chunks_exact_mut(width).enumerate() {
         spread(out, line(y), &weights, |i| [line(y.saturating_sub(i)), line((y + i).min(height - 1))]);
+        finish(y, out);
     }
     columns
+}
+
+#[cfg(test)]
+fn blurred(texels: &[[f32; 4]], size: [usize; 2], sigma: f32) -> Texels {
+    blurred_rows(texels, size, sigma, |_, _| {})
+}
+
+struct Shade {
+    saturation: f32,
+    brightness: f32,
+    tint: [f32; 4],
+    tone: [f32; 4],
+    darken: [f32; 4],
+}
+
+impl Shade {
+    #[inline]
+    fn apply(&self, below: [f32; 4], level: f32) -> [f32; 4] {
+        let [r, g, b, a] = below;
+        let denom = a.max(1e-6);
+        let color = [r / denom, g / denom, b / denom];
+        self.apply_color(color, a, level)
+    }
+
+    #[inline(always)]
+    fn apply_color(&self, color: [f32; 3], a: f32, level: f32) -> [f32; 4] {
+        let gray = color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
+        let al = a * level;
+        let sat = self.saturation;
+        let bright = self.brightness;
+        let [tr, tg, tb, ta] = self.tint;
+        let [or, og, ob, oa] = self.tone;
+        let [dr, dg, db, da] = self.darken;
+        let shade = |c: f32, o: f32, d: f32, t: f32| {
+            let v = (gray + (c - gray) * sat + bright).clamp(0., 1.);
+            let v = v + (o - v) * oa;
+            let v = v + (v.min(d) - v) * da;
+            (v + (t - v) * ta) * al
+        };
+        [shade(color[0], or, dr, tr), shade(color[1], og, dg, tg), shade(color[2], ob, db, tb), al]
+    }
+
+    fn apply_row(&self, row: &mut [[f32; 4]], level: f32) {
+        if row.iter().all(|texel| texel[3] == 1.) {
+            for texel in row {
+                let [r, g, b, _] = *texel;
+                *texel = self.apply_color([r, g, b], 1., level);
+            }
+        } else {
+            for texel in row {
+                *texel = self.apply(*texel, level);
+            }
+        }
+    }
 }
 
 impl Backdrop {
@@ -152,18 +225,21 @@ impl Backdrop {
         [self.look.tint, self.look.tone, self.look.darken].map(|color| color.to_be_bytes().map(|v| f32::from(v) / 255.))
     }
 
-    fn shaded(&self, below: [f32; 4], [tint, tone, darken]: &[[f32; 4]; 3], level: f32) -> [f32; 4] {
-        let [r, g, b, a] = below;
-        let color = [r, g, b].map(|v| v / a.max(1e-6));
-        let gray = color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
-        let mix = |from: f32, to: f32, by: f32| from + (to - from) * by;
-        let out = [0, 1, 2].map(|i| {
-            let v = (mix(gray, color[i], self.look.saturation) + self.look.brightness).clamp(0., 1.);
-            let v = mix(v, tone[i], tone[3]);
-            let v = mix(v, v.min(darken[i]), darken[3]);
-            mix(v, tint[i], tint[3]) * a * level
-        });
-        [out[0], out[1], out[2], a * level]
+    fn shade(&self) -> Shade {
+        let [tint, tone, darken] = self.colors();
+        Shade { saturation: self.look.saturation, brightness: self.look.brightness, tint, tone, darken }
+    }
+
+    #[cfg(test)]
+    fn shaded(&self, below: [f32; 4], colors: &[[f32; 4]; 3], level: f32) -> [f32; 4] {
+        Shade {
+            saturation: self.look.saturation,
+            brightness: self.look.brightness,
+            tint: colors[0],
+            tone: colors[1],
+            darken: colors[2],
+        }
+        .apply(below, level)
     }
 }
 
@@ -196,13 +272,19 @@ impl Look for Backdrop {
 
     fn change(&self, below: Texels, place: &Place) -> Texels {
         let sigma = self.look.blur / place.texel[1];
-        let mut out = if sigma < MIN_SIGMA { below } else { blurred(&below, place.size, sigma.min(MAX_SIGMA)) };
-        let colors = self.colors();
-        for (y, row) in out.chunks_exact_mut(place.size[0]).enumerate() {
-            let level = self.level(place.start[1] + (y as f32 + 0.5) * place.texel[1], f32::from(self.bounds.size.height));
-            row.iter_mut().for_each(|texel| *texel = self.shaded(*texel, &colors, level));
+        let shade = self.shade();
+        let height = f32::from(self.bounds.size.height);
+        let row_level = |y: usize| self.level(place.start[1] + (y as f32 + 0.5) * place.texel[1], height);
+        if sigma < MIN_SIGMA {
+            let mut out = below;
+            for (y, row) in out.chunks_exact_mut(place.size[0]).enumerate() {
+                shade.apply_row(row, row_level(y));
+            }
+            return out;
         }
-        out
+        blurred_rows(&below, place.size, sigma.min(MAX_SIGMA), |y, row| {
+            shade.apply_row(row, row_level(y));
+        })
     }
 }
 
@@ -229,6 +311,120 @@ mod tests {
     fn a_large_blur_works_on_fewer_pixels() {
         for (sigma, expected) in [(0.01, 1.), (3.9, 1.), (4., 2.), (30., 8.), (60., 16.), (400., 32.)] {
             assert_eq!(step(sigma), expected, "{sigma}");
+        }
+    }
+
+    #[test]
+    fn blurred_and_shaded_match_reference() {
+        fn ref_spread<'a>(out: &mut [[f32; 4]], center: &[[f32; 4]], weights: &[f32], sides: impl Fn(usize) -> [&'a [[f32; 4]]; 2]) {
+            for (sum, v) in out.as_flattened_mut().iter_mut().zip(center.as_flattened()) {
+                *sum = v * weights[0];
+            }
+            for (i, weight) in weights.iter().enumerate().skip(1) {
+                let [before, after] = sides(i).map(|side| side.as_flattened());
+                for (sum, (a, b)) in out.as_flattened_mut().iter_mut().zip(before.iter().zip(after)) {
+                    *sum += (a + b) * weight;
+                }
+            }
+        }
+
+        fn ref_blurred(texels: &[[f32; 4]], [width, height]: [usize; 2], sigma: f32) -> Texels {
+            let reach = (sigma * 3.).ceil() as usize;
+            let mut weights: Vec<f32> = (0..=reach).map(|i| (-((i * i) as f32) / (2. * sigma * sigma)).exp()).collect();
+            let total = weights[0] + 2. * weights[1..].iter().sum::<f32>();
+            weights.iter_mut().for_each(|weight| *weight /= total);
+            let mut rows = vec![[0.; 4]; texels.len()];
+            let mut wide = vec![[0.; 4]; width + 2 * reach];
+            for (out, row) in rows.chunks_exact_mut(width).zip(texels.chunks_exact(width)) {
+                wide[..reach].fill(row[0]);
+                wide[reach..reach + width].copy_from_slice(row);
+                wide[reach + width..].fill(row[width - 1]);
+                ref_spread(out, row, &weights, |i| [&wide[reach - i..][..width], &wide[reach + i..][..width]]);
+            }
+            let mut columns = vec![[0.; 4]; texels.len()];
+            let line = |y: usize| &rows[y * width..][..width];
+            for (y, out) in columns.chunks_exact_mut(width).enumerate() {
+                ref_spread(out, line(y), &weights, |i| [line(y.saturating_sub(i)), line((y + i).min(height - 1))]);
+            }
+            columns
+        }
+
+        fn ref_shaded(backdrop: &Backdrop, below: [f32; 4], [tint, tone, darken]: &[[f32; 4]; 3], level: f32) -> [f32; 4] {
+            let [r, g, b, a] = below;
+            let color = [r, g, b].map(|v| v / a.max(1e-6));
+            let gray = color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
+            let mix = |from: f32, to: f32, by: f32| from + (to - from) * by;
+            let out = [0, 1, 2].map(|i| {
+                let v = (mix(gray, color[i], backdrop.look.saturation) + backdrop.look.brightness).clamp(0., 1.);
+                let v = mix(v, tone[i], tone[3]);
+                let v = mix(v, v.min(darken[i]), darken[3]);
+                mix(v, tint[i], tint[3]) * a * level
+            });
+            [out[0], out[1], out[2], a * level]
+        }
+
+        let levels: [f32; LEVELS] = std::array::from_fn(|i| 1. - i as f32 / (LEVELS - 1) as f32);
+        for &(w, h) in &[(17, 23), (64, 48)] {
+            let texels: Vec<[f32; 4]> = (0..w * h)
+                .map(|i| {
+                    let x = (i % w) as f32 / w as f32;
+                    let y = (i / w) as f32 / h as f32;
+                    let a = if i % 5 == 0 { 1.0 } else if i % 7 == 0 { 0.0 } else { 0.5 };
+                    [x * a, y * a, ((x + y) * 0.5) * a, a]
+                })
+                .collect();
+            for &sigma in &[0.0, 0.5, 4.0, 12.0] {
+                if sigma >= MIN_SIGMA {
+                    let expected = ref_blurred(&texels, [w, h], sigma);
+                    let actual = blurred(&texels, [w, h], sigma);
+                    let max_diff = expected
+                        .iter()
+                        .zip(&actual)
+                        .flat_map(|(a, b)| (0..4).map(move |i| (a[i] - b[i]).abs()))
+                        .fold(0.0f32, f32::max);
+                    assert!(max_diff < 2e-6, "blurred {w}x{h} sigma={sigma} max_diff={max_diff}");
+                }
+                let backdrop = Backdrop {
+                    bounds: rect(0., 0., w as f32, h as f32),
+                    radii: corners(0., 0., 0., 0.),
+                    look: LoomBackdrop {
+                        blur: sigma,
+                        saturation: 1.3,
+                        brightness: -0.05,
+                        edge: if sigma > 1. { 16. } else { 0. },
+                        opacity: 1.,
+                        tone: 0xffffff40,
+                        darken: 0x8090a060,
+                        tint: 0x20408050,
+                    },
+                    levels,
+                };
+                let colors = backdrop.colors();
+                for &texel in &[[0.2, 0.4, 0.8, 1.0], [0.1, 0.2, 0.3, 0.5], [0., 0., 0., 0.]] {
+                    for &level in &[0., 0.37, 1.0] {
+                        let expected = ref_shaded(&backdrop, texel, &colors, level);
+                        let actual = backdrop.shaded(texel, &colors, level);
+                        for i in 0..4 {
+                            assert!((expected[i] - actual[i]).abs() <= 1e-6);
+                        }
+                    }
+                }
+                let place = Place { size: [w, h], start: [0., 0.], texel: [1., 1.] };
+                let mut expected = if sigma < MIN_SIGMA { texels.clone() } else { ref_blurred(&texels, [w, h], sigma) };
+                for (y, row) in expected.chunks_exact_mut(w).enumerate() {
+                    let level = backdrop.level(place.start[1] + (y as f32 + 0.5) * place.texel[1], h as f32);
+                    for texel in row {
+                        *texel = ref_shaded(&backdrop, *texel, &colors, level);
+                    }
+                }
+                let actual = backdrop.change(texels.clone(), &place);
+                let max_diff = expected
+                    .iter()
+                    .zip(&actual)
+                    .flat_map(|(a, b)| (0..4).map(move |i| (a[i] - b[i]).abs()))
+                    .fold(0.0f32, f32::max);
+                assert!(max_diff < 2e-6, "change {w}x{h} sigma={sigma} max_diff={max_diff}");
+            }
         }
     }
 }

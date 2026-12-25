@@ -134,6 +134,12 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(line.pen(flush: 1, width: 10), 0)
     }
 
+    func testTheDrawnWidthCountsTrailingSpacesButNoLineBreaks() {
+        for (text, width) in [("", 0), ("ab", 20), ("ab  ", 40), ("  ", 20), ("ab  \nabc", 40), ("abc\nab  ", 40), ("ab\r\n\n", 20), ("\u{05D0}\u{05D1}  ", 40)] as [(String, CGFloat)] {
+            XCTAssertEqual(content(text).breaker().drawnWidth, width, text.debugDescription)
+        }
+    }
+
     func testCaretsAndHitsFollowRightToLeftRuns() {
         let line = content("ab שלו").breaker().rest(at: 0)
         XCTAssertFalse(line.startsRightToLeft)
@@ -222,6 +228,7 @@ final class ParagraphTests: XCTestCase {
                     XCTAssertEqual(line.metrics, drawn.metrics, note)
                     XCTAssertEqual(line.cut, drawn.cut, note)
                     XCTAssertEqual(line.flowsRightToLeft, drawn.containsRightToLeft, note)
+                    XCTAssertEqual(line.startsRightToLeft, drawn.glyphs.first?.isRightToLeft ?? false, note)
                 }
                 XCTAssertEqual(measurer.length, breaker.length)
                 for width in [5, 35, 72, 1000] as [CGFloat] {
@@ -580,5 +587,55 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(cut.glyphs.map(\.isToken), [false, false, false, true])
         XCTAssertEqual(cut.cut, 3 ..< 8)
         XCTAssertNil(line.truncated(to: 5, token: token))
+    }
+
+    func testUnchangedBreakLengthSupportsExactFlowReuse() {
+        let shaper = RecordingShaper(findsBreaks: true)
+        var spaced = LoomClusterStyle(font: font)
+        spaced.gap = 4
+        let styles = [LoomClusterStyle(font: font), LoomClusterStyle(font: small), spaced]
+        let pieces = ["Alpha beta gamma ", "привет мир ", "مرحبا بالعالم ", "日本語テキスト ", "🎉👍🏽 words ", "code_token "]
+        var runs: [LoomClusterText.Run] = []
+        var earlierBreaker: LoomClusterBreaker?
+        var previousLines: [LoomClusterBreaker.Measurer.Line] = []
+        var previousWidths: [CGFloat] = []
+        let grid = LoomLineGrid(height: 16, spacing: 2)
+        var reusedSteps = 0
+        for step in 0..<28 {
+            runs.append(.init(pieces[step % pieces.count], style: styles[step % styles.count]))
+            let text = LoomClusterText(runs, shaper: shaper)
+            let grown = text.breaker(growing: earlierBreaker)
+            let fresh = text.breaker()
+            let measurer = LoomClusterBreaker.Measurer(grown)
+            let freshMeasurer = LoomClusterBreaker.Measurer(fresh)
+            var flow = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: 140)
+            if earlierBreaker != nil, grown.unchangedBreakLength > 0, previousLines.count >= 3 {
+                var kept = 0
+                while kept + 1 < previousLines.count, NSMaxRange(previousLines[kept].characterRange) <= grown.unchangedBreakLength {
+                    kept += 1
+                }
+                if kept > 0 {
+                    flow.reuse(previousLines[..<kept], widths: previousWidths, next: previousLines[kept].characterRange.location)
+                    reusedSteps += 1
+                }
+            }
+            flow.wrap(measurer, breakWidth: 140) { start, count, _ in
+                let line = measurer.line(at: start, count: count)
+                return (line, line)
+            }
+            var reference = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: 140)
+            reference.wrap(freshMeasurer, breakWidth: 140) { start, count, _ in
+                let line = freshMeasurer.line(at: start, count: count)
+                return (line, line)
+            }
+            XCTAssertEqual(flow.lines.map(\.characterRange), reference.lines.map(\.characterRange), "step \(step)")
+            XCTAssertEqual(flow.lines.map(\.metrics), reference.lines.map(\.metrics), "step \(step)")
+            XCTAssertEqual(flow.origins, reference.origins, "step \(step)")
+            XCTAssertEqual(flow.size, reference.size, "step \(step)")
+            earlierBreaker = grown
+            previousLines = flow.lines
+            previousWidths = flow.widths
+        }
+        XCTAssertGreaterThan(reusedSteps, 15)
     }
 }

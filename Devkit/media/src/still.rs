@@ -1,45 +1,135 @@
 use super::{Size, Source, colors::Colors};
 use image::{ImageDecoder, metadata::Orientation};
-use std::array::from_fn;
+use std::{
+    array::from_fn,
+    sync::{PoisonError, RwLock},
+};
 
 type Word = [u8; 4];
 
 const SIDE: usize = 16;
 const OPAQUE: u32 = u32::from_ne_bytes([0, 0, 0, 255]);
 const MOST_ROWS: u32 = 256;
+const SHARE_BITS: u32 = 40;
+
+#[derive(Clone, Copy)]
+struct Transform {
+    across: usize,
+    turned: bool,
+    flips: [bool; 2],
+}
 
 pub(super) struct Packed {
-    pixels: Vec<Word>,
     is_gray: bool,
+    pixels: Pixels,
+}
+
+enum Pixels {
+    Upright(Vec<Word>),
+    Oriented(RwLock<Photo>),
+}
+
+enum Photo {
+    Samples(Vec<u8>, Transform),
+    Rgba(Vec<u8>),
+}
+
+impl Transform {
+    fn write<const N: usize>(self, bytes: &[u8], out: &mut [Word]) {
+        let samples = bytes.as_chunks::<N>().0;
+        if self.turned {
+            transpose(samples, self.across, self.flips, out);
+        } else {
+            mirror(samples, self.across, self.flips, out);
+        }
+    }
+
+    fn apply(self, bytes: &[u8], is_gray: bool, out: &mut [u8]) {
+        let out = out.as_chunks_mut().0;
+        if is_gray {
+            self.write::<1>(bytes, out);
+        } else {
+            self.write::<3>(bytes, out);
+        }
+    }
 }
 
 impl Packed {
-    pub(super) fn widened(mut self) -> Vec<u8> {
-        if self.is_gray {
-            widen_in_place::<1>(&mut self.pixels);
-        } else {
-            widen_in_place::<3>(&mut self.pixels);
+    pub(super) fn widened(self) -> Vec<u8> {
+        match self.pixels {
+            Pixels::Upright(mut pixels) => {
+                if self.is_gray {
+                    widen_in_place::<1>(&mut pixels);
+                } else {
+                    widen_in_place::<3>(&mut pixels);
+                }
+                pixels.into_flattened()
+            }
+            Pixels::Oriented(photo) => {
+                match photo.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                    Photo::Rgba(pixels) => pixels,
+                    Photo::Samples(bytes, transform) => {
+                        let count = bytes.len() / if self.is_gray { 1 } else { 3 };
+                        let mut out = vec![0; count * 4];
+                        transform.apply(&bytes, self.is_gray, &mut out);
+                        out
+                    }
+                }
+            }
         }
-        self.pixels.into_flattened()
     }
 
     pub(super) fn copy_to(&self, out: &mut [u8]) {
-        let count = self.pixels.len();
-        let bytes = self.pixels.as_flattened();
-        let dst = out.as_chunks_mut::<4>().0;
-        if self.is_gray {
-            widen_row::<1>(bytes[..count].as_chunks::<1>().0, dst);
-        } else {
-            widen_row::<3>(bytes[..count * 3].as_chunks::<3>().0, dst);
+        match &self.pixels {
+            Pixels::Upright(pixels) => {
+                let count = pixels.len();
+                let bytes = pixels.as_flattened();
+                let dst = out.as_chunks_mut::<4>().0;
+                if self.is_gray {
+                    widen_row::<1>(bytes[..count].as_chunks::<1>().0, dst);
+                } else {
+                    widen_row::<3>(bytes[..count * 3].as_chunks::<3>().0, dst);
+                }
+            }
+            Pixels::Oriented(photo) => {
+                if let Photo::Rgba(bytes) = &*photo.read().unwrap_or_else(PoisonError::into_inner) {
+                    return out.copy_from_slice(bytes);
+                }
+                let mut photo = photo.write().unwrap_or_else(PoisonError::into_inner);
+                match &mut *photo {
+                    Photo::Rgba(bytes) => out.copy_from_slice(bytes),
+                    Photo::Samples(bytes, transform) => {
+                        transform.apply(bytes, self.is_gray, out);
+                        drop(std::mem::take(bytes));
+                        *photo = Photo::Rgba(out.to_vec());
+                    }
+                }
+            }
         }
     }
 
     pub(super) fn shrunk(&self, width: u32, step: u32) -> Vec<u8> {
-        let (count, bytes) = (self.pixels.len(), self.pixels.as_flattened());
-        if self.is_gray {
-            shrunk::<1>(&bytes[..count], width, step)
-        } else {
-            shrunk::<3>(&bytes[..count * 3], width, step)
+        match &self.pixels {
+            Pixels::Upright(pixels) => {
+                let (count, bytes) = (pixels.len(), pixels.as_flattened());
+                if self.is_gray {
+                    shrunk::<1>(&bytes[..count], width, step)
+                } else {
+                    shrunk::<3>(&bytes[..count * 3], width, step)
+                }
+            }
+            Pixels::Oriented(photo) => {
+                let photo = photo.read().unwrap_or_else(PoisonError::into_inner);
+                match &*photo {
+                    Photo::Rgba(bytes) => shrunk::<4>(bytes, width, step),
+                    Photo::Samples(bytes, transform) if self.is_gray => {
+                        reduce::<1>(bytes, *transform, step as usize)
+                    }
+                    Photo::Samples(bytes, transform) => {
+                        reduce::<3>(bytes, *transform, step as usize)
+                    }
+                }
+            }
         }
     }
 }
@@ -51,19 +141,38 @@ pub(super) fn step((width, height): (u32, u32), side: u32) -> u32 {
 pub(super) fn shrunk<const N: usize>(bytes: &[u8], width: u32, step: u32) -> Vec<u8> {
     let (across, step) = (width as usize * N, step as usize);
     let mut sums = vec![0_u16; across];
-    let mut means = vec![0_u8; across];
-    let mut pixels = Vec::with_capacity(bytes.len().div_ceil(N * step));
+    let mut means = if (2..=4).contains(&step) {
+        vec![0_u8; across]
+    } else {
+        Vec::new()
+    };
+    let out_width = (width as usize).div_ceil(step);
+    let out_height = bytes.len().div_ceil(across * step);
+    let mut pixels = Vec::with_capacity(out_width * out_height);
     for rows in bytes.chunks(across * step) {
         add_rows(rows, across, &mut sums);
         let down = rows.len() / across;
+        append_row::<N>(&sums, &mut means, step, down, &mut pixels);
+    }
+    pixels.into_flattened()
+}
+
+fn append_row<const N: usize>(
+    sums: &[u16],
+    means: &mut [u8],
+    step: usize,
+    down: usize,
+    pixels: &mut Vec<Word>,
+) {
+    let is_averaged = down == step && (2..=4).contains(&step);
+    if is_averaged {
         match step {
-            2 => average_all::<N, 2>(&sums, &mut means),
-            3 => average_all::<N, 3>(&sums, &mut means),
-            4 => average_all::<N, 4>(&sums, &mut means),
+            2 => average_all::<N, 2>(sums, means),
+            3 => average_all::<N, 3>(sums, means),
+            4 => average_all::<N, 4>(sums, means),
             _ => {}
         }
-        let is_averaged = down == step && (2..=4).contains(&step);
-        let whole = if is_averaged { across / (step * N) } else { 0 };
+        let whole = sums.len() / (step * N);
         pixels.extend(means.chunks_exact(step * N).take(whole).map(
             |mean| match mean.first_chunk() {
                 Some(next) if N == 3 => (u32::from_ne_bytes(*next) | OPAQUE).to_ne_bytes(),
@@ -75,8 +184,67 @@ pub(super) fn shrunk<const N: usize>(bytes: &[u8], width: u32, step: u32) -> Vec
                 .chunks(step * N)
                 .map(|column| average::<N>(column, down)),
         );
+    } else {
+        let full_count = (step * down) as u32;
+        let share = share_of(full_count);
+        let mut columns = sums.chunks_exact(step * N);
+        for column in columns.by_ref() {
+            pixels.push(average_full::<N>(column, full_count, share));
+        }
+        let tail = columns.remainder();
+        if !tail.is_empty() {
+            pixels.push(average::<N>(tail, down));
+        }
     }
-    pixels.into_flattened()
+}
+
+fn reduce<const N: usize>(bytes: &[u8], transform: Transform, step: usize) -> Vec<u8> {
+    let Transform {
+        across: width,
+        turned,
+        mut flips,
+    } = transform;
+    if turned {
+        flips.swap(0, 1);
+    }
+    let across = width * N;
+    let height = bytes.len() / across;
+    let columns = width.div_ceil(step);
+    let rows = height.div_ceil(step);
+    let mut sums = vec![0_u16; across];
+    let mut means = if (2..=4).contains(&step) {
+        vec![0_u8; across]
+    } else {
+        Vec::new()
+    };
+    let mut output = Vec::with_capacity(columns * rows);
+    let mut column = Vec::new();
+    if turned {
+        output.resize(columns * rows, [0; 4]);
+        column.reserve(columns);
+    }
+    let leading = if flips[0] { width % step * N } else { 0 };
+    for top in (0..height).step_by(step) {
+        let down = step.min(height - top);
+        let first = if flips[1] { height - top - down } else { top };
+        let band = &bytes[first * across..][..down * across];
+        add_rows(band, across, &mut sums);
+        let pixels = if turned { &mut column } else { &mut output };
+        let row_start = pixels.len();
+        if leading != 0 {
+            pixels.push(average::<N>(&sums[..leading], down));
+        }
+        append_row::<N>(&sums[leading..], &mut means, step, down, pixels);
+        if flips[0] {
+            pixels[row_start..].reverse();
+        }
+        if turned {
+            for (row, pixel) in output.chunks_exact_mut(rows).zip(column.drain(..)) {
+                row[top / step] = pixel;
+            }
+        }
+    }
+    output.into_flattened()
 }
 
 fn add_rows(rows: &[u8], across: usize, sums: &mut [u16]) {
@@ -120,6 +288,24 @@ fn average_all<const N: usize, const STEP: usize>(sums: &[u16], means: &mut [u8]
     }
 }
 
+fn average_full<const N: usize>(column: &[u16], count: u32, share: u64) -> Word {
+    let mut total = [count / 2; N];
+    for pixel in column.as_chunks::<N>().0 {
+        for (total, sum) in total.iter_mut().zip(pixel) {
+            *total += u32::from(*sum);
+        }
+    }
+    word(&total.map(|total| part_of(total, share)))
+}
+
+fn share_of(count: u32) -> u64 {
+    (1_u64 << SHARE_BITS).div_ceil(u64::from(count))
+}
+
+fn part_of(total: u32, share: u64) -> u8 {
+    ((u64::from(total) * share) >> SHARE_BITS) as u8
+}
+
 fn average<const N: usize>(column: &[u16], down: usize) -> Word {
     let pixels = column.as_chunks::<N>().0;
     let count = (pixels.len() * down) as u32;
@@ -148,7 +334,7 @@ fn widen<const N: usize>(packed: &[[u8; N]; SIDE], wide: &mut [Word; SIDE]) {
     }
 }
 
-fn widen_in_place<const N: usize>(pixels: &mut [Word]) {
+pub(super) fn widen_in_place<const N: usize>(pixels: &mut [Word]) {
     let whole = pixels.len() / SIDE * SIDE;
     for index in (whole..pixels.len()).rev() {
         pixels[index] = word(&pixels.as_flattened().as_chunks::<N>().0[index]);
@@ -171,8 +357,12 @@ fn widen_row<const N: usize>(packed: &[[u8; N]], row: &mut [Word]) {
     }
 }
 
-fn mirror<const N: usize>(packed: &[[u8; N]], across: usize, flips: [bool; 2]) -> Vec<Word> {
-    let mut pixels = vec![[0; 4]; packed.len()];
+fn mirror<const N: usize>(
+    packed: &[[u8; N]],
+    across: usize,
+    flips: [bool; 2],
+    pixels: &mut [Word],
+) {
     let down = packed.len() / across;
     for (y, row) in pixels.chunks_exact_mut(across).enumerate() {
         let from = if flips[1] { down - 1 - y } else { y };
@@ -181,11 +371,14 @@ fn mirror<const N: usize>(packed: &[[u8; N]], across: usize, flips: [bool; 2]) -
             row.reverse();
         }
     }
-    pixels
 }
 
-fn transpose<const N: usize>(packed: &[[u8; N]], across: usize, flips: [bool; 2]) -> Vec<Word> {
-    let mut pixels = vec![[0; 4]; packed.len()];
+fn transpose<const N: usize>(
+    packed: &[[u8; N]],
+    across: usize,
+    flips: [bool; 2],
+    pixels: &mut [Word],
+) {
     let down = packed.len() / across;
     for top in (0..down).step_by(SIDE) {
         let rows = SIDE.min(down - top);
@@ -207,7 +400,6 @@ fn transpose<const N: usize>(packed: &[[u8; N]], across: usize, flips: [bool; 2]
             }
         }
     }
-    pixels
 }
 
 pub(super) fn opaque<const N: usize>(
@@ -228,7 +420,7 @@ pub(super) fn opaque<const N: usize>(
             return Some((
                 size,
                 Source::Packed(Packed {
-                    pixels,
+                    pixels: Pixels::Upright(pixels),
                     is_gray: N == 1,
                 }),
             ));
@@ -247,13 +439,23 @@ pub(super) fn opaque<const N: usize>(
         colors.apply::<N>(packed.as_flattened_mut());
     }
     let across = size.width as usize;
-    let (size, pixels) = if turned {
-        let size = Size::new(size.height, size.width)?;
-        (size, transpose(&packed, across, flips))
+    let size = if turned {
+        Size::new(size.height, size.width)?
     } else {
-        (size, mirror(&packed, across, flips))
+        size
     };
-    Some((size, Source::Pixels(pixels.into_flattened())))
+
+    let transform = Transform {
+        across,
+        turned,
+        flips,
+    };
+    let photo = Photo::Samples(packed.into_flattened(), transform);
+    let packed = Packed {
+        is_gray: N == 1,
+        pixels: Pixels::Oriented(RwLock::new(photo)),
+    };
+    Some((size, Source::Packed(packed)))
 }
 
 #[cfg(test)]
@@ -288,18 +490,11 @@ mod tests {
         }
     }
 
-    fn whole(source: Source) -> Vec<u8> {
-        match source {
-            Source::Pixels(pixels) => pixels,
-            Source::Packed(packed) => {
-                let mut copy = vec![0; packed.pixels.len() * 4];
-                packed.copy_to(&mut copy);
-                let pixels = packed.widened();
-                assert!(copy == pixels);
-                pixels
-            }
-            _ => panic!("not a still"),
-        }
+    fn packed(source: Source) -> Packed {
+        let Source::Packed(packed) = source else {
+            panic!("expanded the whole picture before a size was requested");
+        };
+        packed
     }
 
     fn check<const N: usize>(width: u32, height: u32, color: ColorType) {
@@ -321,10 +516,24 @@ mod tests {
             let mut expected = DynamicImage::from_decoder(raw()).unwrap();
             expected.apply_orientation(orientation);
             let expected = expected.into_rgba8();
-            let size = Size::new(width, height).unwrap();
-            let (size, source) = opaque::<N>(raw(), size, orientation).unwrap();
-            let pixels = whole(source);
+            let original = Size::new(width, height).unwrap();
+            let (size, source) = opaque::<N>(raw(), original, orientation).unwrap();
             assert_eq!((size.width, size.height), expected.dimensions());
+            let picture = packed(source);
+            for step in [2, 3, 4, 5, 16, 256] {
+                let thumbnail = picture.shrunk(size.width, step);
+                assert!(
+                    thumbnail == shrunk::<4>(&expected, size.width, step),
+                    "{width}x{height} {color:?} {orientation:?} step {step}"
+                );
+            }
+            let mut copy = vec![0; size.bytes];
+            picture.copy_to(&mut copy);
+            assert!(picture.shrunk(size.width, 3) == shrunk::<4>(&expected, size.width, 3));
+            assert!(picture.widened() == copy);
+            let (_, source) = opaque::<N>(raw(), original, orientation).unwrap();
+            let pixels = packed(source).widened();
+            assert!(copy == pixels);
             assert!(
                 pixels == expected.into_raw(),
                 "{width}x{height} {color:?} {orientation:?}"
@@ -340,8 +549,39 @@ mod tests {
                 check::<1>(width, height, ColorType::L8);
             }
         }
+        check::<3>(257, 258, ColorType::Rgb8);
+        check::<1>(258, 257, ColorType::L8);
         check::<3>(8192, 1, ColorType::Rgb8);
         check::<1>(1, 8192, ColorType::L8);
+    }
+
+    #[test]
+    fn rotated_samples_stay_packed_until_the_first_full_read() {
+        let size = Size::new(35, 19).unwrap();
+        let data: Vec<_> = (0..35 * 19 * 3).map(|i| (i * 17) as u8).collect();
+        let raw = || Raw(35, 19, ColorType::Rgb8, &data);
+        let (size, source) = opaque::<3>(raw(), size, Rotate90).unwrap();
+        let picture = packed(source);
+        let Pixels::Oriented(photo) = &picture.pixels else {
+            unreachable!()
+        };
+        let small = picture.shrunk(size.width, 4);
+        assert!(matches!(&*photo.read().unwrap(), Photo::Samples(bytes, _) if *bytes == data));
+        let mut expected = DynamicImage::from_decoder(raw()).unwrap();
+        expected.apply_orientation(Rotate90);
+        let expected = expected.into_rgba8().into_raw();
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    let mut copy = vec![0; size.bytes];
+                    picture.copy_to(&mut copy);
+                    assert_eq!(copy, expected);
+                });
+            }
+            assert_eq!(picture.shrunk(size.width, 4), small);
+        });
+        assert!(matches!(&*photo.read().unwrap(), Photo::Rgba(bytes) if *bytes == expected));
+        assert_eq!(picture.widened(), expected);
     }
 
     #[test]
@@ -350,7 +590,7 @@ mod tests {
         let size = Size::new(256, 1).unwrap();
         let (_, source) =
             opaque::<1>(Raw(256, 1, ColorType::L8, &data), size, NoTransforms).unwrap();
-        let pixels = whole(source);
+        let pixels = packed(source).widened();
         assert!(
             pixels
                 .as_chunks()
@@ -450,5 +690,34 @@ mod tests {
         }
         assert_eq!(step((800, 600), u32::MAX), 1);
         assert_eq!(step((8192, 1), 0), 256);
+    }
+    #[test]
+    fn a_share_divides_like_a_division_for_every_size_of_a_block() {
+        for step in 1..=MOST_ROWS {
+            for down in 1..=step {
+                let (count, share) = (step * down, share_of(step * down));
+                let largest = u32::from(u8::MAX) * count + count / 2;
+                for level in 0..=u32::from(u8::MAX) {
+                    for total in [level * count, (level * count + count - 1).min(largest)] {
+                        assert_eq!(
+                            u32::from(part_of(total, share)),
+                            total / count,
+                            "{total} / {count}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shrunk_reserves_only_the_output_pixels() {
+        let input = vec![42u8; 256 * 256 * 3];
+        for step in [1, 2, 3, 4, 16, 256] {
+            let out = shrunk::<3>(&input, 256, step);
+            let expected = 256usize.div_ceil(step as usize).pow(2) * 4;
+            assert_eq!(out.len(), expected, "{step}");
+            assert_eq!(out.capacity(), expected, "{step}");
+        }
     }
 }

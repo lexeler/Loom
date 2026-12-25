@@ -28,14 +28,20 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertNotEqual(try shot("Image(\"no.such.symbol\")"), blank)
     }
 
-    private func star(_ view: String) throws -> Data {
+    private func star(_ view: String, icon: String = "star", rightToLeft: Bool = false) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try Data("<svg width=\"24\" height=\"12\" viewBox=\"0 0 24 12\"><path d=\"M0 0H24V12H0Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("star.svg"))
+        try Data("<svg width=\"24\" height=\"12\" viewBox=\"0 0 24 12\"><path d=\"M0 0H24V12H0Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("\(icon).svg"))
         let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
         try Data("ZStack { \(view) }".utf8).write(to: page)
-        let options = try Options([page.path, "--icons", folder.path, "--size", "60,60", "--shot", file.path])
+        var arguments = [page.path, "--icons", folder.path, "--size", "60,60", "--shot", file.path]
+        if rightToLeft {
+            let mock = folder.appendingPathComponent("mock.json")
+            try Data("{\"direction\": \"rtl\"}".utf8).write(to: mock)
+            arguments += ["--mock", mock.path]
+        }
+        let options = try Options(arguments)
         XCTAssertTrue(try Desktop.run(Screen(options), options))
         return try Data(contentsOf: file)
     }
@@ -68,7 +74,6 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertEqual(try star("HStack { Image(\"star\").symbol(size: 12) \(bar(4, 4)) }"), try star("HStack { \(bar(12, 6)) \(bar(4, 4)) }"))
     }
 
-    #if os(macOS)
     func testASystemSymbolIsDrawnInItsColorAtItsSize() throws {
         let frame = ".frame(width: 40, height: 40)", blank = try star("Rect().frame(width: 40, height: 40)")
         let small = try star("Image(\"lock.fill\").symbol(size: 12)\(frame)")
@@ -81,5 +86,58 @@ final class SymbolFallbackTests: XCTestCase {
         let choice = { (name: String) in "if symbolAvailable(\"\(name)\") { \(self.bar(40, 20)) } else { \(self.bar(12, 6)) }" }
         XCTAssertEqual(try star(choice("lock.fill")), try star(bar(40, 20)))
     }
+
+    func testAnIconOfTheSameNameIsDrawnInsteadOfTheSymbol() throws {
+        XCTAssertEqual(try star("Image(\"lock.fill\").symbol(size: 12)", icon: "lock.fill"), try star(bar(12, 6)))
+        XCTAssertNotEqual(try star("Image(\"lock.fill\").symbol(size: 12)", icon: "lock.fill"), try star("Image(\"lock.fill\").symbol(size: 12)"))
+    }
+
+    #if !os(macOS)
+    func testANameWithoutAPictureStaysEmptyAndNotAvailable() throws {
+        let blank = try star("Rect().frame(width: 40, height: 40)")
+        for name in ["photo.artframe", "squareshape.split.3x3"] {
+            XCTAssertEqual(try star("Image(\"\(name)\").symbol(size: 24).frame(width: 40, height: 40)"), blank, name)
+            XCTAssertEqual(try star("if symbolAvailable(\"\(name)\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(12, 6)), name)
+        }
+    }
     #endif
+
+    private func room(_ view: String, rightToLeft: Bool = false, column: Bool = false) throws -> Data {
+        let stack = column ? "VStack(spacing: 0)" : "HStack(spacing: 0)"
+        return try star("\(stack) { \(view) \(bar(4, 4)) }.frame(width: 60, height: 60)", rightToLeft: rightToLeft)
+    }
+
+    #if !os(macOS)
+    func testASymbolTakesTheBoxOfTheMacWhatEverItsDrawingIs() throws {
+        for (name, size, width, height) in [("lock.fill", 15, 14, 17), ("chevron.right", 19, 14, 20), ("star.fill", 24, 31, 29), ("laptopcomputer", 12, 20, 12), ("sidebar.left", 15, 22, 16)] {
+            let symbol = "Image(\"\(name)\").symbol(size: \(size)).opacity(0)"
+            XCTAssertEqual(try room(symbol), try room("Rect().frame(width: \(width), height: \(height)).opacity(0)"), name)
+            XCTAssertEqual(try room(symbol, column: true), try room("Rect().frame(width: \(width), height: \(height)).opacity(0)", column: true), name)
+        }
+        XCTAssertNotEqual(try room("Image(\"lock.fill\").symbol(size: 15).opacity(0)", column: true), try room("Rect().frame(width: 14, height: 14).opacity(0)", column: true))
+    }
+    #endif
+
+    func testTheBoxOfASymbolFollowsItsWeight() throws {
+        XCTAssertEqual(try room("Image(\"minus\").symbol(size: 24).opacity(0)", column: true), try room("Rect().frame(width: 26, height: 6).opacity(0)", column: true))
+        XCTAssertEqual(try room("Image(\"minus\").symbol(size: 24, weight: .bold).opacity(0)", column: true), try room("Rect().frame(width: 27, height: 8).opacity(0)", column: true))
+    }
+
+    func testTheBoxStaysTheSameInALayoutFromRightToLeft() throws {
+        for rightToLeft in [false, true] {
+            XCTAssertEqual(try room("Image(\"chevron.right\").symbol(size: 19).opacity(0)", rightToLeft: rightToLeft), try room("Rect().frame(width: 14, height: 20).opacity(0)", rightToLeft: rightToLeft))
+        }
+        let drawn = "Image(\"chevron.right\").symbol(size: 19)"
+        XCTAssertNotEqual(try room(drawn), try room(drawn, rightToLeft: true))
+        XCTAssertNotEqual(try room("\(drawn).flipsForRightToLeft()", rightToLeft: true), try room(drawn, rightToLeft: true))
+    }
+
+    func testTheComposedSymbolsAreDrawn() throws {
+        let frame = ".frame(width: 40, height: 40)", blank = try star("Rect().frame(width: 40, height: 40)")
+        for name in ["lock.shield.fill", "lock.shield", "xmark.octagon.fill", "xmark.diamond", "checkmark.diamond", "square.dashed", "rectangle.bottomthird.inset.filled"] {
+            XCTAssertNotEqual(try star("Image(\"\(name)\").symbol(size: 24)\(frame)"), blank, name)
+            XCTAssertEqual(try star("if symbolAvailable(\"\(name)\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(40, 20)), name)
+        }
+        XCTAssertNotEqual(try star("Image(\"lock.shield.fill\").symbol(size: 24)\(frame)"), try star("Image(\"lock.shield.fill\").symbol(size: 24, weight: .bold)\(frame)"))
+    }
 }

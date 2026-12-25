@@ -167,7 +167,7 @@ public class LoomReadingTools {
     static var hostTopicsDescription: String {
         var topics: [String] = []
         for topic in LoomDocs.hostTopics {
-            let lines = (LoomDocs.hostPage(topic) ?? "").split(separator: "\n")
+            let lines = (LoomDocs.hostPage(topic) ?? "").split(whereSeparator: \.isNewline)
             if let title = lines.first(where: { $0.hasPrefix("# ") }) {
                 topics.append("\(topic) (\(title.dropFirst(2)))")
             } else {
@@ -257,7 +257,7 @@ public class LoomReadingTools {
     func compileErrors(_ failure: LoomCompilation.Failure, source: String? = nil) -> [String: Any] {
         var error: [String: Any] = ["line": failure.line, "column": failure.column, "message": failure.message]
         if let source, failure.line > 0 {
-            let lines = source.components(separatedBy: "\n")
+            let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
             if failure.line <= lines.count { error["text"] = String(lines[failure.line - 1].prefix(200)) }
         }
         return ["errors": [error]]
@@ -265,7 +265,7 @@ public class LoomReadingTools {
 
     static func firstLine(mentioning problem: String, in source: String) -> Int {
         guard let name = problem.split(separator: " ").first.map(String.init), name.contains(".") else { return 0 }
-        let lines = source.components(separatedBy: "\n")
+        let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
         guard let index = lines.firstIndex(where: { $0.contains(name) }) else { return 0 }
         return index + 1
     }

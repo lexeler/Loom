@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE && (os(Linux) || os(Windows))
+#if LOOM_PORTABLE
 import LoomCore
 import LoomGeometry
 
@@ -18,13 +18,7 @@ extension LoomGlassPressMotion {
         }
     }
 
-    private static let liftOnTiming = timing(.liftOn)
-    private static let liftOffTiming = timing(.liftOff)
-
-    private static func timing(_ parameters: LoomGlassPressSpringParameters) -> LoomCurve {
-        let mass = Double(parameters.mass), stiffness = Double(parameters.stiffness), damping = Double(parameters.damping)
-        let duration = LoomCurve.settling(mass: mass, stiffness: stiffness, damping: damping)
-        return LoomCurve(kind: .spring(mass: mass, stiffness: stiffness, damping: damping), duration: duration, delay: 0)
-    }
+    private static let liftOnTiming = LoomGlassPressSpringParameters.liftOn.curve
+    private static let liftOffTiming = LoomGlassPressSpringParameters.liftOff.curve
 }
 #endif

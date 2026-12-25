@@ -264,6 +264,7 @@ extension LoomLayerScrollMotion {
         glide.release()
         latched = nil
         endLive(s, e)
+        view?.renderer.updatePostponedImages()
     }
 
     func resetGlide(_ e: Element) {

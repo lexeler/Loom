@@ -1,8 +1,8 @@
-use super::{Shape, Stop, corners, keep_thin, media, rect, snapped, stage};
+use super::{KeyHasher, Shape, Stop, corners, keep_thin, media, rect, snapped, stage};
 use crate::gradient::{self, interpolate};
 use gpui::{ImageFrame, RenderImage, Rgba};
 use safer_ffi::prelude::*;
-use std::{collections::HashMap, f32::consts::TAU, sync::Arc, time::Duration};
+use std::{collections::HashMap, f32::consts::TAU, hash::BuildHasherDefault, sync::Arc, time::Duration};
 
 const MAX_SIDE: f32 = 2048.;
 const MAX_IMAGE_PIXELS: u32 = 1 << 20;
@@ -405,7 +405,7 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Cache {
     entries: Vec<Entry>,
-    index: HashMap<u64, usize>,
+    index: HashMap<u64, usize, BuildHasherDefault<KeyHasher>>,
     current_len: usize,
     pixels: u32,
 }

@@ -66,6 +66,44 @@ final class MetalGlassTests: XCTestCase {
         return found?.renderObject as? LoomLayer
     }
 
+    func testSegmentsThatLoseTheirGlassShowThePillOfTheirValue() throws {
+        try requireGPU()
+        let (view, window) = try self.view("""
+        state size = "xl"
+        state tab = 1
+        ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab, glassSize: size).id("tabs") }.frame(width: 400, height: 300)
+        """)
+        defer { window.close() }
+        let segments = try XCTUnwrap(layer(view, id: "tabs") as? SegmentsLayer)
+        for tab in [1, 2] {
+            view.runtime.set("size", .string("xl"))
+            view.runtime.set("tab", .int(tab))
+            view.updateNow()
+            XCTAssertNotNil(segments.native)
+            view.runtime.set("size", .string(""))
+            view.updateNow()
+            XCTAssertNil(segments.native)
+            XCTAssertFalse(segments.selectionLayer.isHidden, "\(tab)")
+            XCTAssertEqual(segments.selectionLayer.frame, LoomSegmentsGeometry.selectionFrame(at: CGFloat(tab), slots: segments.slotFrames), "\(tab)")
+        }
+    }
+
+    func testTheFirstTitleOfGlassSegmentsWithoutASelectionCanBePicked() throws {
+        try requireGPU()
+        let (view, window) = try self.view("""
+        state tab = -1
+        ZStack(alignment: .topLeading) {
+            Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
+        }.frame(width: 400, height: 300)
+        """)
+        defer { window.close() }
+        let native = try XCTUnwrap((layer(view, id: "seg") as? SegmentsLayer)?.native)
+        let p = CGPoint(x: 100 + native.layout.pillFrames[0].midX, y: 58)
+        view.mouseDown(with: try mouse(.leftMouseDown, view, window, p))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, window, p))
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
+    }
+
     func testPyramidBlurKeepsDriverScratchSmall() throws {
         try requireGPU()
         guard #available(macOS 11.0, *) else { throw XCTSkip("Apple GPU families required") }

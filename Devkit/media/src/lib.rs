@@ -3,8 +3,10 @@
 mod colors;
 mod frames;
 mod gif;
-mod large;
+mod heif;
+mod jpeg;
 mod large_png;
+mod png_thumb;
 mod process;
 mod resample;
 mod sound;
@@ -25,7 +27,7 @@ use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
-use large::LargePhoto;
+use jpeg::Jpeg;
 use safer_ffi::{prelude::*, slice};
 use std::{
     cell::RefCell,
@@ -104,6 +106,7 @@ enum Source {
     Pixels(Vec<u8>),
     Frames(Frames),
     Gif(gif::Gif),
+    Webp(webp::Webp),
     Sticker(Arc<Composition>),
     Clip(video::Clip),
     Packed(still::Packed),
@@ -156,8 +159,12 @@ impl Media {
         if data.starts_with(b"\x1aE\xdf\xa3") {
             return video::decode(data, "matroska", "libvpx-vp9");
         }
-        if data.get(4..8) == Some(b"ftyp") {
-            return video::decode(data, "mov", "h264");
+        if matches!(data.get(4..8), Some(b"ftyp" | b"wide" | b"mdat" | b"moov")) {
+            return refusing(if heif::is_picture(data) {
+                heif::decode(data)
+            } else {
+                video::film(data)
+            });
         }
         let mut limits = Limits::default();
         limits.max_image_width = Some(MAX_EDGE);
@@ -176,7 +183,8 @@ impl Media {
                 decoder.set_limits(limits).ok()?;
                 Self::photo(decoder)
             }
-            ImageFormat::Png | ImageFormat::Jpeg => {
+            ImageFormat::Jpeg => Self::photo(Jpeg::new(data)?),
+            ImageFormat::Png => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
                 let decoder = reader.into_decoder().ok().filter(|decoder| {
@@ -185,9 +193,7 @@ impl Media {
                 });
                 match decoder {
                     Some(decoder) => Self::photo(decoder),
-                    None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
-                    None if format == ImageFormat::Png => large_png::decode(data),
-                    None => None,
+                    None => large_png::decode(data),
                 }
             }
             _ => None,
@@ -297,6 +303,7 @@ impl Media {
             | Source::Packed(_)
             | Source::Frames(_)
             | Source::Gif(_)
+            | Source::Webp(_)
             | Source::Clip(_) => self.duration as f64 / SECOND as f64,
             Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
         }
@@ -329,6 +336,7 @@ impl Media {
             Source::Clip(clip) => clip.take(index, &self.starts, size.bytes)?,
             Source::Frames(frames) => frames.take(index),
             Source::Gif(gif) => gif.take(index)?,
+            Source::Webp(webp) => webp.take(index)?,
             Source::Pixels(_) | Source::Packed(_) | Source::Sticker(_) => {
                 let mut pixels = vec![0; size.bytes];
                 self.draw(index, size, &mut pixels)?;
@@ -352,6 +360,7 @@ impl Media {
             Source::Packed(packed) => packed.copy_to(out),
             Source::Frames(frames) => frames.render(index, out),
             Source::Gif(gif) => gif.render(index, out)?,
+            Source::Webp(webp) => webp.render(index, out)?,
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
             Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }
@@ -371,8 +380,8 @@ thread_local! {
     static REFUSAL: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-fn refusing(sticker: Result<Media, String>) -> Option<Media> {
-    sticker.map_err(|reason| REFUSAL.set(Some(reason))).ok()
+fn refusing(opened: Result<Media, String>) -> Option<Media> {
+    opened.map_err(|reason| REFUSAL.set(Some(reason))).ok()
 }
 
 pub fn loom_media_refusal() -> Option<String> {
@@ -406,7 +415,11 @@ pub fn loom_media_open_path(utf8: slice::Ref<'_, u8>) -> u64 {
         let path = std::str::from_utf8(&utf8).ok()?;
         let file = File::open(path).ok()?;
         let meta = file.metadata().ok()?;
-        if !meta.is_file() || meta.len() > MAX_INPUT as u64 {
+        if !meta.is_file() {
+            return None;
+        }
+        if meta.len() > MAX_INPUT as u64 {
+            REFUSAL.set(Some("larger than 32 MiB".into()));
             return None;
         }
         let data = read_bounded_with_hint(file, MAX_INPUT, meta.len() as usize)?;
@@ -497,6 +510,18 @@ pub fn loom_media_scales(id: u64) -> bool {
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
     get(id)?.index(seconds)
+}
+
+pub fn loom_media_take_png_path(path: &str, expected: Option<(u32, u32)>, side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if side == u32::MAX { return None; }
+    let mut file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() < 8 || meta.len() > MAX_INPUT as u64 { return None; }
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature).ok()?;
+    if signature != *b"\x89PNG\r\n\x1a\n" { return None; }
+    let data = read_bounded_with_hint(Cursor::new(signature).chain(file), MAX_INPUT, meta.len() as usize)?;
+    png_thumb::take(&data, expected, side)
 }
 
 pub fn loom_media_take_still(id: u64, side: u32) -> Option<(u32, u32, Vec<u8>)> {

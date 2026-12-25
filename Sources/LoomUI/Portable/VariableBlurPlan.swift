@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomGeometry
 
 enum LoomVariableBlurPlan {
@@ -30,5 +31,16 @@ enum LoomVariableBlurPlan {
 
     static func shouldAnimateBounds(hasCurve: Bool, currentSize: CGSize) -> Bool {
         hasCurve && currentSize != .zero
+    }
+}
+
+struct LoomDisplacementPlan: Equatable {
+    let amount: CGFloat
+    let blur: CGFloat
+
+    init?(_ style: ElementStyle, limit: CGFloat) {
+        guard style.displacesBackdrop, case let .record(fields) = style.backdrop else { return nil }
+        amount = max(0, min(256, CGFloat(fields["displacement"]?.asFiniteDouble ?? 0)))
+        blur = max(0, min(limit, CGFloat(fields["blur"]?.asFiniteDouble ?? 0)))
     }
 }

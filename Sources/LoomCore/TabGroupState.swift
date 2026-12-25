@@ -49,14 +49,14 @@ public struct LoomTabGroupState {
     public private(set) var allowsReordering = false
     public private(set) var gesture: LoomTabGroupGesture?
     public private(set) var previewIndex: Int?
-    public var stretchesUntilReorder = false
+    public var hasGlassLens = false
 
     public init(elastic: Bool) {
         self.elastic = elastic
     }
 
     public var count: Int { contents.keys.count }
-    public var stretches: Bool { elastic && (!allowsReordering || stretchesUntilReorder && reorderGesture == nil) }
+    public var stretches: Bool { elastic && (!allowsReordering || hasGlassLens && reorderGesture == nil) }
 
     public var reorderGesture: LoomTabGroupGesture? {
         gesture.flatMap { $0.reordersTabs && $0.isDragging ? $0 : nil }

@@ -2,7 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-final class HostWindow {
+final class HostWindow: LoomRenderWindow {
     let id: UInt32
     var screen: Screen? {
         didSet {
@@ -14,6 +14,7 @@ final class HostWindow {
     }
     var layers: [Desktop.Layer] = [] { didSet { Desktop.layersChanged?() } }
     var leaving: Page?
+    var movesByBackground = false
     var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
@@ -22,10 +23,17 @@ final class HostWindow {
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
 
-    init(id: UInt32) { self.id = id }
+    init(id: UInt32) {
+        self.id = id
+        if id == 0 { (RenderWindows.all, RenderWindows.current) = ([self], self) }
+    }
+
+    var isFullScreen: Bool? { place.map { $0.state == .fullScreen } }
+    func retitle(_ title: String) { Desktop.retitle(title) }
+    func dragFiles(_ paths: [String], from screen: Screen) -> Bool { Desktop.dragFiles(paths, from: screen) }
 
     var flights: Flights? { screen?.flights }
-    var shown: [Screen] { ([screen, leaving?.window, leaving?.content] + layers.flatMap { [$0.screen, $0.document] }).compactMap { $0 } }
+    var shown: [Screen] { ([screen, leaving?.window] + (leaving?.documents ?? []) + layers.flatMap { [$0.screen] + $0.documents }).compactMap { $0 } }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
@@ -44,11 +52,10 @@ final class HostWindow {
 
     func ended() {
         PointerLock.end(in: self)
+        screen?.letGoOfFiles()
         flights?.end()
         for layer in layers.reversed() {
-            layer.screen.makeWay()
-            layer.document.unfocus()
-            layer.document.reportSteps()
+            layer.leave()
         }
         (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
     }
@@ -56,8 +63,13 @@ final class HostWindow {
 
 extension Desktop {
     static let main = HostWindow(id: 0)
-    static var windows: [UInt32: HostWindow] = [0: main] { didSet { layersChanged?() } }
-    static var window = main
+    static var windows: [UInt32: HostWindow] = [0: main] {
+        didSet {
+            RenderWindows.all = Array(windows.values)
+            layersChanged?()
+        }
+    }
+    static var window = main { didSet { RenderWindows.current = window } }
     private static var lastWindow: UInt32 = 0
 
     static var screen: Screen? {
@@ -103,7 +115,7 @@ extension Desktop {
             guard let closed = Desktop.windows[id] else { return }
             closed.ended()
             if id != 0 { Desktop.windows[id] = nil }
-            Desktop.stopLeftTimers()
+            LeftTimers.stop()
         })
     }
 }

@@ -7,6 +7,8 @@ public protocol LoomDocumentTextInput: AnyObject {
     var string: String { get }
     var selection: NSRange { get }
     var markedRange: NSRange { get }
+    var accessibility: LoomEditorAccessibility { get }
+    func setAccessibilityLabel(_ label: String?)
     func insert(_ text: String, replacing range: NSRange)
     func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
     func unmark()
@@ -19,6 +21,7 @@ public protocol LoomDocumentTextInput: AnyObject {
 }
 
 public extension LoomDocumentTextInput {
+    func setAccessibilityLabel(_ label: String?) {}
     func handleKey(_ event: LoomInputEvent) -> Bool { false }
 }
 
@@ -36,6 +39,19 @@ extension LoomView {
         if !input.performCommand(command), command == "copy:", !copySelectedText() { _ = selectedText.map(LoomTypesetEditor.copiesText) }
         return true
     }
+}
+
+public extension LoomHostWindow {
+    private var focusedField: Element? {
+        (focusTarget as? LoomViewInput)?.element.flatMap { [.textField, .searchField, .tokenField].contains($0.kind) ? $0 : nil }
+    }
+
+    var hasEditableTextResponder: Bool {
+        if let editor = (focusTarget as? LoomView)?.documentTextInput as? LoomTextEditor { return editor.isEditable }
+        return focusedField?.style.disabled == false
+    }
+
+    var hasTextResponder: Bool { focusedField != nil || hasEditableTextResponder }
 }
 
 extension LoomViewWindow {

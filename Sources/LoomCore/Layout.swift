@@ -360,7 +360,15 @@ public final class LayoutEngine {
     }
 
     private func answersAsBefore(_ x: Element, _ saved: SavedMeasures) -> Bool {
-        if x.kind == .text, saved.asksWiderSecond, size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
+        if x.kind == .text ? saved.asksWiderSecond : saved.asksInfiniteWidthSecond {
+            if size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
+            if size(x, saved.p0) != saved.a0 || x.widthRange != saved.range0 { return false }
+            if saved.count > 2 {
+                if size(x, saved.p2) != saved.a2 || x.widthRange != saved.range2 { return false }
+                _ = size(x, saved.p0)
+            }
+            return true
+        }
         if size(x, saved.p0) != saved.a0 || x.widthRange != saved.range0 { return false }
         if saved.count > 1, size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
         if saved.count > 2, size(x, saved.p2) != saved.a2 || x.widthRange != saved.range2 { return false }
@@ -591,8 +599,10 @@ public final class LayoutEngine {
 
     @inline(__always)
     static func sameAnswer(_ e: Element, _ m: CGSize, _ p: CGSize) -> Bool {
-        guard m.width == p.width || e.storedStyle.width?.isFinite == true else { return false }
-        guard m.height == p.height || e.storedStyle.height?.isFinite == true else { return false }
+        guard m.width == p.width || e.storedStyle.width?.isFinite == true
+            || (e.storedStyle.width == nil && e.storedStyle.maxWidth.map { $0.isFinite && m.width >= $0 && p.width >= $0 } == true) else { return false }
+        guard m.height == p.height || e.storedStyle.height?.isFinite == true
+            || (e.storedStyle.height == nil && e.storedStyle.maxHeight.map { $0.isFinite && m.height >= $0 && p.height >= $0 } == true) else { return false }
         return e.storedStyle.layoutBox == nil
     }
 
@@ -727,6 +737,7 @@ public final class LayoutEngine {
         e.storedDirection = bits
         guard ownChanged else { return }
         touch(e)
+        if e.kind == .text { e.textStamp = .max }
         if e.storedStyle.anchor != .null { e.dirty.insert(.paint) }
         if e.kind == .hscroll, !e.storedStyle.pager {
             e.contentSize = .zero
@@ -2596,6 +2607,7 @@ struct SavedMeasures {
     }
 
     var asksWiderSecond: Bool { count > 1 && p1.height == p0.height && p1.width > p0.width && p1.width.isFinite }
+    var asksInfiniteWidthSecond: Bool { count > 1 && p1.height == p0.height && !p1.width.isFinite && p0.width.isFinite }
 }
 
 extension Element {

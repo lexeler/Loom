@@ -7,7 +7,6 @@ final class SegmentStrip {
     var slides = true
     private var state = LoomSegmentsState()
     private var place: Track<Double>?
-    private var options: Value?
     var icons: [LoomSegmentIconStrip] = []
 
     init(_ element: Element) { self.element = element }
@@ -16,15 +15,15 @@ final class SegmentStrip {
     var isHeld: Bool { state.isTracking }
 
     func update(_ e: Element, _ layout: SegmentsLayout, at time: Double) {
-        let changed = options != nil && options != e.style.steps
-        options = e.style.steps
+        let overlaps = e.style.overlapping, (restarts, change) = state.follow(e.style.steps, overlapping: overlaps, index: layout.selected, count: layout.slots.count)
+        perform(change, at: time)
         state.layout = layout.shape
         let shows = state.selectedIndex != nil && slides
         if icons.count > layout.icons.count { icons.removeLast(icons.count - layout.icons.count) }
         while icons.count < layout.icons.count { icons.append(LoomSegmentIconStrip()) }
         for (index, names) in layout.icons.enumerated() { icons[index].update(names, animated: shows, at: time) }
-        if changed { state.dropTracking() }
-        perform(state.apply(index: layout.selected, position: e.style.position, count: layout.slots.count, resets: changed && e.style.overlapping, clears: true), at: time)
+        perform(state.apply(index: layout.selected, position: e.style.position, count: layout.slots.count, resets: restarts,
+                            clears: LoomSegmentSelection.allowsNone(e.style.value, overlapping: overlaps)), at: time)
         _ = state.fitViewport()
     }
 
@@ -91,17 +90,11 @@ struct SegmentsLayout {
         shape.fillsHeight = true
         self.shape = shape
         slots = shape.slots(scrollOffset: offset)
-        selected = LoomSegmentSelection.exactIndex(of: s.value, count: labels.count)
+        selected = LoomSegmentSelection.index(of: s.value, count: labels.count, overlapping: s.overlapping)
     }
 
     private static func face(_ e: Element, _ type: Typesetter) -> Face {
-        var font = e.effectiveFont
-        font.style = nil
-        font.monospaced = nil
-        font.digits = nil
-        font.size = e.style.compact ? 13 : 14
-        font.weight = "medium"
-        return type.palette.face(font)
+        type.palette.face(LoomSegmentsGeometry.titleFont(e.effectiveFont, compact: e.style.compact))
     }
 
     private static func sizes(_ labels: [TextBlock], _ options: [LoomSegmentOption]) -> [CGSize] {
@@ -109,23 +102,14 @@ struct SegmentsLayout {
     }
 
     static func measure(_ e: Element, _ type: Typesetter, maxWidth: CGFloat) -> CGSize? {
-        let s = e.style, options = LoomSegmentOption.read(s.steps), face = face(e, type)
+        let options = LoomSegmentOption.read(e.style.steps), face = face(e, type)
         let widths = sizes(options.map { type.line($0.title, face, Ink(0, 0, 0)) }, options).map(\.width)
-        if s.overlapping {
-            let height = s.compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height
-            return CGSize(width: LoomSegmentsGeometry.overlappingFrames(labelWidths: widths, height: height).last?.maxX ?? 0, height: height)
-        }
-        guard s.width == nil, s.maxWidth != .infinity, s.widthPercent == nil else { return nil }
-        return LoomSegmentsGeometry.contentSize(labelWidths: widths, fits: s.fit || options.contains { !$0.icons.isEmpty }, compact: s.compact, maxWidth: maxWidth)
+        return LoomSegmentsGeometry.size(e.style, labelWidths: widths, hasIcons: options.contains { !$0.icons.isEmpty }, maxWidth: maxWidth)
     }
 
     func pill(at place: CGFloat) -> CGRect { shape.pillFrame(at: place, slots: slots) }
 
-    func index(at p: CGPoint) -> Int? {
-        guard rect.contains(p), let last = slots.last else { return nil }
-        guard shape.overlapping || (shape.rightToLeft ? p.x >= last.minX : p.x < last.maxX) else { return nil }
-        return shape.pressedSlot(at: p, slots: slots)
-    }
+    func index(at p: CGPoint) -> Int? { rect.contains(p) ? shape.pressedSlot(at: p, slots: slots) : nil }
 }
 
 extension Element {
@@ -181,7 +165,7 @@ extension Painter {
         let strip = strip(e)
         guard strip.isHeld else { return nil }
         defer { loom_host_redraw() }
-        guard let p, !e.style.disabled else {
+        guard let p else {
             strip.cancel(at: clock.now)
             return nil
         }

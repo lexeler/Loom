@@ -97,6 +97,16 @@ final class KLoop {
         self.localCount = localCount
     }
 
+    func template() -> KLoop { KLoop(kernel: kernel.template(), homes: homes, localCount: localCount) }
+
+    func instance() -> KLoop { KLoop(kernel: kernel.instance(), homes: homes, localCount: localCount) }
+
+    var retainedBytes: Int { kernel.retainedBytes + 96 + homes.capacity * MemoryLayout<KHome>.stride }
+
+    func fits(_ locals: [Value]) -> Bool {
+        homes.allSatisfy { !$0.scalar || Int($0.local) >= locals.count || KCompiler.isScalar(locals[Int($0.local)]) }
+    }
+
     static func header(_ actions: [Action], _ h: Int) -> (cond: Int32, body: [ActionOp], index: Int32, step: Int32)? {
         guard h >= 0, h < actions.count, actions[h].ops.count == 1, case let .ifElse(cond, then, _) = actions[h].ops[0],
               case let .jump(step)? = then.last, step >= 0, Int(step) < actions.count, Int(step) != h else { return nil }

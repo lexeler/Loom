@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCore
 import XCTest
@@ -527,7 +527,7 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(notes, [])
     }
 
-    private var pose: CardMotion.Pose? { Desktop.card?.window.painter.poses["card"] }
+    private var pose: Pose? { Desktop.card?.window.painter.poses["card"] }
 
     func testAnOpenCardDoesNotOpenAgainWhenItIsReloaded() throws {
         _ = try openMovingCard()

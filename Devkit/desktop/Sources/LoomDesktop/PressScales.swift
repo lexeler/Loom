@@ -1,6 +1,11 @@
 import Foundation
 import LoomCore
 
+protocol PressedHost: AnyObject {
+    var pressScale: CGFloat { get }
+    func press(_ change: LoomPressScale)
+}
+
 struct PressScales {
     private struct Motion {
         weak var element: Element?
@@ -16,6 +21,8 @@ struct PressScales {
     }
 
     private(set) weak var target: Element?
+    private weak var host: PressedHost?
+    private var held: Element?
     private var isDown = false
     private var reducesMotion = false
     private var motions: [Motion] = []
@@ -31,16 +38,23 @@ struct PressScales {
         LoomPressFeedback.applies(to: e) && !e.style.disabled && LoomPressFeedback.scales(e)
     }
 
-    mutating func begin(_ e: Element, at time: Double, reducesMotion: Bool) {
+    mutating func begin(_ e: Element, at time: Double, reducesMotion: Bool, allowed: Bool = true, on host: PressedHost? = nil) {
         end(at: time)
-        guard Self.scales(e) else { return }
+        guard allowed, Self.scales(e) else { return }
         target = e
+        self.host = host
+        held = host.map { _ in e }
         self.reducesMotion = reducesMotion
         track(inside: true, at: time)
     }
 
     mutating func track(inside: Bool, at time: Double) {
         guard let e = target else { return }
+        if let host {
+            guard let change = LoomPressScale(e.style.pressScale, pressed: inside, isDown: isDown, current: host.pressScale, still: reducesMotion) else { return }
+            isDown = inside
+            return host.press(change)
+        }
         let index = motions.firstIndex { $0.element === e }, old = index.map { motions[$0] }
         let scale = inside ? e.style.pressScale : CGFloat(old?.to ?? 1), current = old.map { CGFloat($0.scale(at: time)) }
         guard let change = LoomPressScale(scale, pressed: inside, isDown: isDown, current: current, still: reducesMotion) else { return }
@@ -51,7 +65,7 @@ struct PressScales {
 
     mutating func end(at time: Double) {
         track(inside: false, at: time)
-        target = nil
+        (target, host, held) = (nil, nil, nil)
         isDown = false
     }
 

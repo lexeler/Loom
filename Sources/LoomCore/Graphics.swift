@@ -31,6 +31,11 @@ public final class LoomColor: LoomAttributeValue {
         super.init()
     }
 
+    public convenience init(gray: CGFloat, alpha: CGFloat) {
+        let level = CGFloat(LoomGenericRGB.sRGB(gray: Double(gray)))
+        self.init(red: level, green: level, blue: level, alpha: alpha)
+    }
+
     public static let black = LoomColor(red: 0, green: 0, blue: 0)
     public static let white = LoomColor(red: 1, green: 1, blue: 1)
     public static let clear = LoomColor(red: 0, green: 0, blue: 0, alpha: 0)

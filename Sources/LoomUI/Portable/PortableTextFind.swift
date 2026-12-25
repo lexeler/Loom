@@ -85,9 +85,7 @@ extension LoomView {
         }
     }
 
-    var interactionHidden: Set<String> { concealed }
-
-    private var shownText: ShownText { ShownText(root: runtime.root, measurer: layoutEngine.measurer, concealed: concealed, revealed: surface.revealsText) }
+    private var shownText: ShownText { ShownText(root: runtime.root, measurer: layoutEngine.measurer, concealed: interactionHidden, revealed: surface.revealsText) }
 
     func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot {
         guard !isHiddenOrHasHiddenAncestor else { return LoomRenderedTextSnapshot(generation: state.generation, segments: [], omissions: []) }

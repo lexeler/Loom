@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -136,7 +136,7 @@ final class DocumentPictureTests: XCTestCase {
     }
 
     func testADocumentBecomesAPicture() throws {
-        let stamp = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
+        let stamp = try XCTUnwrap(LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
         let source = "ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 20, height: 20); Path(\"M0 0h1v1h-1zM20 0h20v10h-20zM39 19h1v1h-1z\").fill(\"#00ff00\").frame(width: 40, height: 20); Image(\"stamp\").frame(width: 10, height: 10).offset(x: 30, y: 10) }.frame(width: 40, height: 20)"
         let image = try XCTUnwrap(ink(source, images: ["stamp": stamp]).renderedImage(scale: 2))
         XCTAssertEqual([image.width, image.height], [80, 40])
@@ -144,6 +144,15 @@ final class DocumentPictureTests: XCTestCase {
         XCTAssertEqual(pixel(image, 60, 10), [0, 255, 0, 255])
         XCTAssertEqual(pixel(image, 70, 30), [255, 0, 0, 255])
         XCTAssertEqual(pixel(image, 50, 30), [0, 0, 0, 0])
+    }
+
+    func testALargePictureKeepsWhatIsDrawnWithACuttingBlend() throws {
+        let line = "for i in [1] { Path(\"M0 5L40 5\").contentMode(\"original\").border(\"#ff0000\", width: 4).frame(width: 40, height: 20).blend(\"copy\") }"
+        for scale in [1, 100] {
+            let image = try XCTUnwrap(ink("ZStack(alignment: .topLeading) { \(line) }.frame(width: 40, height: 20)").renderedImage(scale: CGFloat(scale)))
+            XCTAssertEqual(pixel(image, 20 * scale, 5 * scale), [0, 0, 255, 255])
+            XCTAssertEqual(pixel(image, 20 * scale, 15 * scale), [0, 0, 0, 0])
+        }
     }
 
     func testAPictureIsTheSameFromAnotherThreadAndDrawnOverAnEarlierOne() throws {

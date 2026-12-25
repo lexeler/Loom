@@ -198,7 +198,7 @@ impl Stage {
             self.frame.items.push(Item { clip: area, shape, curve: CornerCurve::Circular });
             return true;
         }
-        if !loom_glass_supported() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
+        if !self.keeps_groups() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
             let is_done = match group {
                 Group::Mix(blend, opacity) => soft::mix_below(self, start, region, blend, opacity),
                 _ => soft::flatten(self, start, None, &[], opacity),
@@ -279,7 +279,7 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
         if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii, curve, scale)) {
             return;
         }
-        if !loom_glass_supported() {
+        if !s.keeps_groups() {
             return soft::cut_corners(s, start, clip, soft::sides(&radii));
         }
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };

@@ -208,6 +208,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var lastEmptyLine: CGRect { ending?.rect ?? .zero }
 
+    var endingCaret: CGRect? { ending.map { CGRect(x: $0.used.midX, y: $0.used.minY, width: 0, height: $0.used.height) } }
+
     private var ending: (rect: CGRect, used: CGRect)? {
         let length = storage.length
         if length > 0 {
@@ -327,7 +329,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     func word(at index: Int) -> NSRange {
         guard !entries.isEmpty else { return NSRange(location: 0, length: 0) }
         let paragraph = self.paragraph(at: index), start = starts[paragraph]
-        let word = edit(start, entries[paragraph].length).word(at: index - start)
+        let word = edit(start, entries[paragraph].length).dictionaryWord(at: index - start)
         return NSRange(location: start + word.lowerBound, length: word.count)
     }
 
@@ -337,7 +339,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         while entries.indices.contains(paragraph) {
             let before = forward || paragraph == 0 ? 0 : 1
             let start = starts[paragraph] - before, end = starts[paragraph + 1]
-            let found = start + edit(start, end - start).word(from: index - start, forward: forward)
+            let found = start + edit(start, end - start).dictionaryWord(from: index - start, forward: forward)
             if forward ? found < end : found > start { return found }
             index = forward ? end : starts[paragraph]
             paragraph += forward ? 1 : -1
@@ -351,9 +353,9 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     func attachments(in range: NSRange) -> [TextEditorAttachment] {
         var found: [TextEditorAttachment] = []
-        storage.enumerateAttribute(.attachment, in: range, options: []) { value, range, _ in
-            guard let item = value as? TextEditorInlineItem else { return }
-            found.append(TextEditorAttachment(value: item, text: item.text, box: item.box, range: range))
+        storage.enumerateAttributes(in: range, options: []) { fields, range, _ in
+            guard let item = fields[.attachment] as? TextEditorInlineItem else { return }
+            found.append(TextEditorAttachment(value: item, text: item.text, box: item.box(in: fields), range: range))
         }
         return found
     }

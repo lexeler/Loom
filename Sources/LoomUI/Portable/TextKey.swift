@@ -64,6 +64,7 @@ public struct TextKey: Hashable {
     var host: HostTextIdentity? = nil
     var legacyStrike = false
     var firstLineIndent: CGFloat = 0
+    var indentsFromRight = false
     var hostFallback = false
     var naturalAlignment = false
     var secret = false

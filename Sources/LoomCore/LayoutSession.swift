@@ -25,6 +25,7 @@ public final class LoomLayoutSession {
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
     private var asked: LoomCurve?
+    public private(set) var askedMotion: (duration: Double, curve: LoomCurve?) = (0, nil)
     public var nextCurve: LoomCurve?
     public var hostRules = LoomHostRules()
     public var willMoveRows: (([Element]) -> Void)?
@@ -50,6 +51,7 @@ public final class LoomLayoutSession {
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
+        engine.fractionalFrames = document.usesFractionalFrames
     }
 
     public func holdsRowContent(_ element: Element) -> Bool {
@@ -101,6 +103,7 @@ public final class LoomLayoutSession {
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
         let result = update(followsLists: followsLists)
+        askedMotion = (result.animation, result.animationCurve)
         lastUpdate = LoomHostClock.now
         let kept: Set<ObjectIdentifier> = freeScroll.map { [ObjectIdentifier($0)] } ?? []
         freeScroll = nil

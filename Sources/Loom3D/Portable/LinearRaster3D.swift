@@ -17,7 +17,7 @@ extension RasterFrame3D {
         }
     }
 
-    private mutating func open(_ look: Gloss3D, own: RasterTexture3D?, triangles: Int, _ view: SceneView3D) -> RasterSurface3D? {
+    private mutating func open(_ look: Gloss3D, own: RasterTexture3D? = nil, relief: RasterTexture3D? = nil, reliefScale: Float = 1, finish: RasterTexture3D? = nil, triangles: Int, _ view: SceneView3D) -> RasterSurface3D? {
         func sampler(_ map: GlossMap3D, decodes: Bool) -> RasterSampler3D? {
             guard let spec = map.picture, let sprite = spec.asset.flatMap({ gloss?.sprites[$0] }) else { return nil }
             return RasterSampler3D(sprite, spec, decodes: decodes)
@@ -26,13 +26,14 @@ extension RasterFrame3D {
         let glow = sampler(look.emissive, decodes: false)
         guard look.texture.isEmpty || texture != nil, look.emissive.isEmpty || glow != nil, triangles <= view.triangles - drawnTriangles else { return nil }
         drawnTriangles += triangles
-        let surface = RasterGloss3D(look, texture: texture, glow: glow, time: gloss?.time ?? 0)
+        var surface = RasterGloss3D(look, texture: texture, glow: glow, time: gloss?.time ?? 0)
+        if look.lit { (surface.relief, surface.reliefScale, surface.finish) = (relief, reliefScale, finish) }
         gloss?.surfaces.append(surface)
         return RasterSurface3D(material: surface.isPlain ? RasterSurface3D.unlit : 2, roughness: 0, metalness: 0)
     }
 
     private mutating func addLinear(_ data: MeshData, _ n: Node3D, _ view: SceneView3D) {
-        guard let surface = open(n.gloss ?? .plain(n), own: nil, triangles: data.triangles, view) else { return }
+        guard let surface = open(n.gloss ?? .plain(n), triangles: data.triangles, view) else { return }
         let base = vertices.count, tint = SceneLight3D.linear(n.color), place = RasterPlace3D(n.instance, view, half: half)
         for v in data.vertices {
             let color = SceneLight3D.color(SIMD4(truncatingIfNeeded: SIMD4(v.color, v.color >> 8, v.color >> 16, v.color >> 24)))
@@ -49,8 +50,11 @@ extension RasterFrame3D {
             let submesh = asset.submeshes[piece.submesh], end = piece.indexCount < 0 ? submesh.indices.count : piece.indexStart + piece.indexCount
             guard !n.hiddenSubmeshes.contains(ObjectIdentifier(submesh)), piece.indexStart >= 0, piece.indexStart < end, end <= submesh.indices.count else { continue }
             let material = asset.material(at: submesh.materialIndex)
-            let own = asset.textures.indices.contains(material.textureIndex) ? RasterTexture3D.of(asset.textures[material.textureIndex]) : nil
-            guard var surface = open(.surface(n, material), own: own, triangles: (end - piece.indexStart) / 3, view) else { continue }
+            let own = asset.texture(at: material.textureIndex).flatMap(RasterTexture3D.of)
+            let relief = material.normalScale == 0 ? nil : asset.texture(at: material.normalIndex).flatMap(RasterTexture3D.of)
+            let finish = n.gloss != nil || n.hasMaterialOverride ? nil : asset.texture(at: material.finishIndex).flatMap(RasterTexture3D.of)
+            guard var surface = open(.surface(n, material), own: own, relief: relief, reliefScale: material.normalScale, finish: finish,
+                                     triangles: (end - piece.indexStart) / 3, view) else { continue }
             (surface.culls, surface.flipsBack) = (!material.isDoubleSided, material.isDoubleSided)
             let base = vertices.count, tint = SceneLight3D.linear(SceneColor3D.multiplied(material.packedColor, n.color))
             for v in submesh.vertices { vertices.append(place.vertex(F3(v.px, v.py, v.pz), F3(v.nx, v.ny, v.nz), tint, SIMD2(v.u, v.v))) }

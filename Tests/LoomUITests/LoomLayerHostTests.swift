@@ -72,6 +72,21 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertEqual(host.value(of: "n")?.asDouble, 1)
     }
 
+    func testDrawsTheShadersOfItsDocument() throws {
+        try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
+        let allowed = LoomShaders.allowsDocumentPrograms
+        defer { LoomShaders.allowsDocumentPrograms = allowed }
+        for (name, programs) in [("hostedSolid", true), ("hostedSolidPortable", false)] {
+            LoomShaders.allowsDocumentPrograms = programs
+            let source = "shader \(name) \"\"\"\nLOOM_FILL(\(name)) { return loom_color(u.args[0]); }\n\"\"\"\nMetalView(\"\(name)\", \"red\").frame(width: 10, height: 10)"
+            let host = LoomLayerHost(document: try document(source), size: CGSize(width: 10, height: 10), trust: .app, scale: 1)
+            let deadline = Date().addingTimeInterval(10)
+            let drawn = { self.layerTree(host.layer).contains { ($0 as? LoomLayer)?.shader.map { $0.shown > 0 } ?? false } }
+            while !drawn(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertTrue(drawn(), name)
+        }
+    }
+
     func testStateChangesRenderAgain() throws {
         let host = LoomLayerHost(document: try document("""
         state wide = false

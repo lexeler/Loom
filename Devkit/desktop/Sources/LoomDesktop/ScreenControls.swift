@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomUI
@@ -10,7 +10,7 @@ extension Screen: LoomSurfaceControls {
         var shift: CGFloat = 0
         var row = element
         while let loop = row.parent {
-            if let pin = PinnedRow(loop), pin.row === row { shift += pin.dy }
+            if let pin = PinnedRow.holding(row, in: loop) { shift += pin.dy }
             row = loop
         }
         return shift

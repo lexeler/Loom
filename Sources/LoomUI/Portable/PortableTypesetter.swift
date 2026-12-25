@@ -30,7 +30,8 @@ extension LoomCoreTextBackend {
             case let .attributes(at): index = at
             case let .lastLine(start, breaker): index = min(text.length - 1, breaker.clusterEnd(at: start, width: bounded))
             }
-            return LoomTypesetter.line(NSAttributedString(string: "…", attributes: text.attributes(at: index, effectiveRange: nil)))
+            let fields = text.attributes(at: index, effectiveRange: nil).merging([truncationTokenKey: true]) { $1 }
+            return LoomTypesetter.line(NSAttributedString(string: "…", attributes: fields))
         }) else { return nil }
         let advance = shaped.lineHeight + shaped.spacing
         let origins = shaped.lines.enumerated().map { index, line in
@@ -136,16 +137,9 @@ extension LoomCoreTextBackend {
     static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
-        let unit = (text as NSString).rangeOfComposedCharacterSequence(at: index)
-        guard var word = Range(unit, in: text) else { return unit }
-        func kind(_ at: String.Index) -> Int {
-            LoomTextEdit.isWord(text, at) ? 1 : text[at].isWhitespace && !text[at].isNewline ? 2 : 0
-        }
-        let found = kind(word.lowerBound)
-        guard found > 0 else { return unit }
-        while word.lowerBound > text.startIndex, case let before = text.index(before: word.lowerBound), kind(before) == found { word = before ..< word.upperBound }
-        while word.upperBound < text.endIndex, kind(word.upperBound) == found { word = word.lowerBound ..< text.index(after: word.upperBound) }
-        return NSRange(word, in: text)
+        let text = text as NSString, unit = text.rangeOfComposedCharacterSequence(at: index), paragraph = text.paragraphRange(for: unit)
+        guard let word = LoomTextEdit(text.substring(with: paragraph)).doubleClicked(at: index - paragraph.location) else { return unit }
+        return NSUnionRange(unit, NSRange(location: paragraph.location + word.lowerBound, length: word.count))
     }
 
     static func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { line("…", font: font, ink: color) }

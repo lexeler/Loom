@@ -27,7 +27,7 @@ const ENDED: u32 = 1;
 const FAILED: u32 = 2;
 const SOUGHT: u32 = 3;
 const LARGEST_SIDE: f64 = 1280.;
-const FRAME_AFTER_SEEK: Duration = Duration::from_millis(300);
+const FRAME_AFTER_SEEK: Duration = Duration::from_millis(100);
 const STEPS: u32 = 3;
 
 enum Step {
@@ -155,13 +155,21 @@ fn open(path: &str, steps: &Sender<Step>, waits: &Arc<AtomicBool>) -> Result<Med
 fn follow(id: u32, player: &MediaPlayer, steps: &Receiver<Step>, waits: &AtomicBool, picture: Picture, event: Event) -> Result<()> {
     let session = player.PlaybackSession()?;
     let mut screen = None;
-    let mut frameless: Option<u32> = None;
+    let mut frameless = false;
+    let mut steps_left: Option<u32> = None;
+    let sought = || -> Result<()> {
+        event(id, SOUGHT, session.Position()?.Duration);
+        Ok(())
+    };
     loop {
-        let step = match if frameless.is_some() { steps.recv_timeout(FRAME_AFTER_SEEK) } else { steps.recv().map_err(RecvTimeoutError::from) } {
+        let step = match if steps_left.is_some() { steps.recv_timeout(FRAME_AFTER_SEEK) } else { steps.recv().map_err(RecvTimeoutError::from) } {
             Ok(step) => step,
             Err(RecvTimeoutError::Timeout) => {
-                frameless = frameless.filter(|taken| *taken < STEPS).map(|taken| taken + 1);
-                if frameless.is_some() && session.PlaybackState()? == MediaPlaybackState::Paused {
+                steps_left = steps_left.and_then(|left| left.checked_sub(1));
+                if steps_left.is_none() || session.PlaybackState()? != MediaPlaybackState::Paused {
+                    steps_left = None;
+                    sought()?;
+                } else {
                     player.StepForwardOneFrame()?;
                 }
                 continue;
@@ -178,16 +186,20 @@ fn follow(id: u32, player: &MediaPlayer, steps: &Receiver<Step>, waits: &AtomicB
             }
             Step::Frame => {
                 waits.store(false, Ordering::Release);
-                frameless = None;
+                frameless = false;
                 if let Some(screen) = &mut screen && screen.read(player).is_ok() && films().get_mut(&id).map(|film| film.planes.clone_from(&screen.planes)).is_some() {
                     picture(id, screen.size[0] as u32, screen.size[1] as u32);
                 }
+                if steps_left.take().is_some() {
+                    sought()?;
+                }
             }
-            Step::Sought => event(id, SOUGHT, session.Position()?.Duration),
+            Step::Sought if frameless && screen.is_some() && session.PlaybackState()? == MediaPlaybackState::Paused => steps_left = Some(STEPS),
+            Step::Sought => sought()?,
             Step::Play => player.Play()?,
             Step::Pause => player.Pause()?,
             Step::Seek(time) => {
-                frameless = Some(0);
+                (frameless, steps_left) = (true, None);
                 session.SetPosition(TimeSpan { Duration: time })?;
             }
             Step::Volume(volume) => {

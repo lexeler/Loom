@@ -17,14 +17,5 @@ struct LoomSegmentsLabels: Equatable {
         compactStyle = takesThemedStyle ? themed : nil
     }
 
-    func font(_ base: FontSpec) -> FontSpec {
-        var font = base
-        font.style = nil
-        font.monospaced = nil
-        font.digits = nil
-        font.lineHeightBits = 0
-        font.size = compactStyle?.fontSize ?? (compact ? 13 : 14)
-        font.weight = "medium"
-        return font
-    }
+    func font(_ base: FontSpec) -> FontSpec { LoomSegmentsGeometry.titleFont(base, compact: compact, style: compactStyle) }
 }

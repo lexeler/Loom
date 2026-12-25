@@ -69,6 +69,15 @@ struct LoomDocumentScan {
 }
 
 final class LoomPreparedDocument {
+    struct Fused {
+        var exprs: [Expr] = []
+        var state: [UInt8] = []
+        var count = 0
+        var bytes: Int {
+            exprs.reduce(exprs.count * (MemoryLayout<Expr>.stride + 1)) { $0 + $1.exec.capacity * MemoryLayout<Instr>.stride }
+        }
+    }
+
     enum CachedKernel {
         case built(Kernel)
         case failed
@@ -79,6 +88,10 @@ final class LoomPreparedDocument {
     fileprivate let exprCount: Int
     fileprivate var speculative: [CachedKernel?] = []
     fileprivate var plain: [Int: CachedKernel] = [:]
+    fileprivate var speculativeLoops: [Int: KLoop] = [:]
+    fileprivate var plainLoops: [Int: KLoop] = [:]
+    fileprivate var fused = Fused()
+    fileprivate var fusedBytes = 0
     fileprivate var bytes = 0
     fileprivate var lastUse: UInt64 = 0
     fileprivate var evicted = false
@@ -102,6 +115,22 @@ final class LoomPreparedDocument {
 
     func cachedKernel(_ index: Int, speculate: Bool) -> CachedKernel? {
         LoomDocumentCache.registry.cachedKernel(self, index, speculate: speculate)
+    }
+
+    func fusedExprs() -> Fused {
+        LoomDocumentCache.registry.withLock { _ in fused }
+    }
+
+    func publish(_ fused: Fused) {
+        LoomDocumentCache.registry.publish(self, fused)
+    }
+
+    func loop(_ action: Int, _ locals: [Value], speculate: Bool) -> KLoop? {
+        LoomDocumentCache.registry.loop(self, action, locals, speculate: speculate)?.instance()
+    }
+
+    func publish(_ loop: KLoop, at action: Int, speculate: Bool) {
+        LoomDocumentCache.registry.publish(self, loop.template(), at: action, speculate: speculate)
     }
 
     func kernel(_ index: Int, _ exprs: [Expr], speculate: Bool) -> Kernel? {
@@ -201,6 +230,7 @@ public enum LoomDocumentCache {
             }
 
             mutating func trim(keeping kept: ObjectIdentifier?) {
+                if let kept, let entry = entries[kept], entry.prepared.bytes > byteLimit { dropFused(entry.prepared) }
                 if let kept, let entry = entries[kept], entry.prepared.bytes > byteLimit {
                     remove(kept)
                     evictions += 1
@@ -226,13 +256,23 @@ public enum LoomDocumentCache {
                 for key in released { remove(key) }
             }
 
+            mutating func dropFused(_ prepared: LoomPreparedDocument) {
+                bytes -= prepared.fusedBytes
+                prepared.bytes -= prepared.fusedBytes
+                prepared.fused = .init()
+                prepared.fusedBytes = 0
+            }
+
             mutating func remove(_ key: ObjectIdentifier) {
                 guard let entry = entries.removeValue(forKey: key) else { return }
                 entry.prepared.evicted = true
+                dropFused(entry.prepared)
                 bytes -= entry.prepared.bytes
                 entry.prepared.bytes = 0
                 entry.prepared.speculative = []
                 entry.prepared.plain = [:]
+                entry.prepared.speculativeLoops = [:]
+                entry.prepared.plainLoops = [:]
             }
 
             mutating func removeAll() {
@@ -243,6 +283,7 @@ public enum LoomDocumentCache {
                 var out = Statistics()
                 out.documents = entries.count
                 for entry in entries.values {
+                    out.kernels += entry.prepared.speculativeLoops.count + entry.prepared.plainLoops.count
                     for cached in entry.prepared.speculative {
                         switch cached {
                         case .built?: out.kernels += 1
@@ -312,6 +353,40 @@ public enum LoomDocumentCache {
                 state.touch(prepared)
             }
             return found
+        }
+
+        func loop(_ prepared: LoomPreparedDocument, _ action: Int, _ locals: [Value], speculate: Bool) -> KLoop? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let found = speculate ? prepared.speculativeLoops[action] : prepared.plainLoops[action], found.fits(locals) else { return nil }
+            state.hits += 1
+            state.touch(prepared)
+            return found
+        }
+
+        func publish(_ prepared: LoomPreparedDocument, _ fused: LoomPreparedDocument.Fused) {
+            let size = fused.bytes
+            var replaced = fused
+            withLock { state in
+                let added = size - prepared.fusedBytes
+                guard !prepared.evicted, fused.count > prepared.fused.count, state.bytes + added <= state.byteLimit else { return }
+                swap(&replaced, &prepared.fused)
+                prepared.fusedBytes = size
+                prepared.bytes += added
+                state.bytes += added
+            }
+        }
+
+        func publish(_ prepared: LoomPreparedDocument, _ loop: KLoop, at action: Int, speculate: Bool) {
+            lock.lock()
+            defer { lock.unlock() }
+            state.misses += 1
+            guard !prepared.evicted, (speculate ? prepared.speculativeLoops[action] : prepared.plainLoops[action]) == nil else { return }
+            if speculate { prepared.speculativeLoops[action] = loop } else { prepared.plainLoops[action] = loop }
+            prepared.bytes += loop.retainedBytes
+            state.bytes += loop.retainedBytes
+            state.touch(prepared)
+            state.trim(keeping: prepared.key)
         }
 
         func publish(_ prepared: LoomPreparedDocument, _ index: Int, speculate: Bool, _ kernel: LoomPreparedDocument.CachedKernel) {

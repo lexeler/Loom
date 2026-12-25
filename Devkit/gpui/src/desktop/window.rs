@@ -4,7 +4,7 @@ use super::webkit;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, Window, WindowOptions,
     Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
@@ -45,6 +45,7 @@ struct Pending {
     attention: bool,
     hide: bool,
     full_screen: Option<Option<bool>>,
+    moves: Option<u32>,
 }
 
 #[derive(Default)]
@@ -130,6 +131,10 @@ impl Kept {
     pub fn waits(&self) -> bool {
         self.pending != Pending::default()
     }
+}
+
+pub fn asks() -> bool {
+    PENDING.with_borrow(|asked| *asked != Pending::default())
 }
 
 pub fn swap(kept: &mut Kept) {
@@ -386,6 +391,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     let turns = true;
     if let Some(wanted) = pending.full_screen.filter(|_| turns) {
         place::turn(window, wanted);
+    }
+    if let Some(clicks) = pending.moves.filter(|_| turns) {
+        if clicks == 2 { window.titlebar_double_click() } else { window.start_window_move() }
     }
     if pending.activate {
         #[cfg(target_os = "linux")]
@@ -905,6 +913,10 @@ pub(super) fn ask_full_screen(wanted: Option<bool>) {
     loom_host_signal();
 }
 
+pub(super) fn ask_move(clicks: u32) {
+    PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
+}
+
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
         let near = if cfg!(target_os = "windows") { panes::front_display(cx) } else { None };
@@ -923,12 +935,13 @@ pub(super) fn open_asked(cx: &mut App) {
 }
 
 fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
+    let titlebar = Some(place::title_bar(id, title));
     let (bounds, least, display_id) = place::opening(id, extent, near, cx);
     WindowOptions {
         window_bounds: Some(bounds),
         display_id,
         window_min_size: least,
-        titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        titlebar,
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
         ..Default::default()

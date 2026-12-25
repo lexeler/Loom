@@ -2,6 +2,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomTools
+import LoomUI
 import XCTest
 
 final class PortableDeveloperCommandsTests: XCTestCase {
@@ -334,5 +335,13 @@ final class PortableDeveloperCommandsTests: XCTestCase {
         )
         XCTAssertEqual(inPlace.exitCode, 0, inPlace.stdout + inPlace.stderr)
         XCTAssertTrue(try String(contentsOf: screen, encoding: .utf8).contains(".padding(6)"))
+    }
+
+    func testALongDiffOfWindowsSourcesIsCutAtTheLineLimit() {
+        let old = (1 ... 200).map { "Text(\"\($0)\")\r\n" }.joined()
+        let new = old.replacingOccurrences(of: "Text", with: "Label")
+        let diff = LoomPortableAST.shortDiff(from: old, to: new, name: "screen")
+        XCTAssertTrue(diff.hasSuffix("more diff lines"), String(diff.suffix(80)))
+        XCTAssertEqual(LoomTextMerge.lines(diff).count, LoomPortableAST.maxDiffLines + 1)
     }
 }

@@ -83,6 +83,53 @@ final class GPUIHostTests: XCTestCase {
         }
     }
 
+    func testNativeMaskRetainsHolesAcrossResizeAndReattachment() throws {
+        for flipped in [false, true] {
+            let root = CALayer()
+            root.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+            root.isGeometryFlipped = flipped
+            root.backgroundColor = NSColor.red.cgColor
+            let mask = LoomGPUINativeMask(), edit = LoomGPUILayerEdit()
+            let first = CGRect(x: 4, y: 6, width: 10, height: 8)
+            let second = CGRect(x: 22, y: 16, width: 6, height: 12)
+
+            edit.scope { mask.apply([first, second], to: root, in: edit) }
+            let layer = try XCTUnwrap(root.mask)
+            let holes = try XCTUnwrap(layer.sublayers)
+            XCTAssertEqual(holes.map(\.frame), [first, second])
+            let initial = try pixels(root, side: 40)
+
+            edit.scope { mask.apply([first, second], to: root, in: edit) }
+            XCTAssertTrue(root.mask === layer)
+            XCTAssertTrue(layer.sublayers?[0] === holes[0])
+            XCTAssertTrue(layer.sublayers?[1] === holes[1])
+            XCTAssertEqual(try pixels(root, side: 40), initial)
+
+            edit.scope {
+                edit.open()
+                root.bounds = CGRect(x: -3, y: 2, width: 40, height: 40)
+                mask.apply([second], to: root, in: edit)
+            }
+            XCTAssertEqual(layer.frame, root.bounds)
+            XCTAssertEqual(layer.sublayers?.map(\.frame), [second])
+            XCTAssertTrue(layer.sublayers?[0] === holes[0])
+            XCTAssertNil(holes[1].superlayer)
+            let resized = try pixels(root, side: 40)
+
+            edit.scope { mask.remove() }
+            XCTAssertNil(root.mask)
+            edit.scope { mask.apply([second], to: root, in: edit) }
+            XCTAssertTrue(root.mask === layer)
+            XCTAssertTrue(layer.sublayers?[0] === holes[0])
+            XCTAssertEqual(try pixels(root, side: 40), resized)
+
+            let foreign = CALayer()
+            root.mask = foreign
+            mask.remove()
+            XCTAssertTrue(root.mask === foreign)
+        }
+    }
+
     func testAWindowGetsOneSurfaceBelowItsContentAndSkipsUnchangedFrames() throws {
         let renderer = RecordingRenderer()
         let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)

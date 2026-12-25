@@ -18,9 +18,7 @@ final class HostImages: LoomImageSource {
     func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? { stickers?.sticker(named: id) }
 
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
-        let number = Int(name.dropFirst(6)) ?? 0
-        let width = max(1, Int(max(size.width, size.height) * scale))
-        let key = "\(number):\(width)"
+        let (number, width) = Self.photo(name, size, scale), key = "\(number):\(width)"
         if let image = ready[key] {
             update(image, false)
             return nil
@@ -36,6 +34,15 @@ final class HostImages: LoomImageSource {
             }
         }
         return LoomImageRequest { cancelled = true }
+    }
+
+    func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool {
+        let (number, width) = Self.photo(name, size, scale)
+        return ready["\(number):\(width)"] != nil
+    }
+
+    private static func photo(_ name: String, _ size: CGSize, _ scale: CGFloat) -> (number: Int, width: Int) {
+        (Int(name.dropFirst(6)) ?? 0, max(1, Int(max(size.width, size.height) * scale)))
     }
 
     private static func context(_ side: Int) -> CGContext? {

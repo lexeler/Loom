@@ -39,7 +39,7 @@ public extension LoomAccessibilityReader {
             view.value = fieldValue(e)
         case .segments:
             let titles = LoomSegmentOption.read(style.steps).map(\.title)
-            view.value = LoomSegmentSelection.exactIndex(of: style.value, count: titles.count).map { titles[$0] }
+            view.value = LoomSegmentSelection.index(of: style.value, count: titles.count, overlapping: style.overlapping).map { titles[$0] }
         case .chart, .chartPreview, .chartLegend:
             let chart = shownChart(e)
             name(chart.label)

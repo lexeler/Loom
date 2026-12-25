@@ -38,10 +38,13 @@ final class LoomViewScrolling {
     var nextObserver = 0
     var isNotifying = false
     var ids = LoomScrollIndex()
-    weak var live: Element?
     var liveObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
 
-    deinit { for move in moves { move.finish(false) } }
+    deinit {
+        guard moves.contains(where: { !$0.completions.isEmpty }) else { return }
+        let moves = moves
+        DispatchQueue.main.async { for move in moves { move.finish(false) } }
+    }
 
     func index(of element: Element) -> Int? {
         moves.firstIndex { $0.scroll === element }
@@ -64,10 +67,13 @@ public extension LoomView {
     }
 
     func overscroll(of element: Element) -> CGFloat { element.overscrollY }
-    func animatedScrollOffset(of element: Element) -> CGFloat? { nil }
+    func animatedScrollOffset(of element: Element) -> CGFloat? {
+        scrolling.index(of: element) != nil || isGliding(element) ? element.scrollOffset.y : nil
+    }
+
     var displayRate: Int? { nil }
     func isGliding(_ element: Element) -> Bool { surface.isGliding(element) }
-    func isScrollTouched(_ element: Element) -> Bool { scrolling.live === element && !isGliding(element) }
+    func isScrollTouched(_ element: Element) -> Bool { window != nil && surface.isScrollTouched(element) }
     func scrollElement(id: String) -> Element? { scrolling.ids.scroll(id: id, in: runtime, committed: committed) }
 
     func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
@@ -146,9 +152,9 @@ public extension LoomView {
 
     var observesLiveScroll: Bool { !scrolling.liveObservers.isEmpty }
 
-    func liveScrolled(_ element: Element, started: Bool) {
+    func liveScrolled(_ element: Element, started: Bool, gesture: Bool = true) {
         if started { release(element) }
-        scrolling.live = started ? element : nil
+        guard gesture else { return }
         for (_, observer) in scrolling.liveObservers { observer(element, started) }
     }
 
@@ -161,7 +167,7 @@ public extension LoomView {
         followScrolling()
     }
 
-    var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager }
+    var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager(isRendered: isRendered) }
 
     func ownsHorizontalSwipe(atWindowPoint point: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         let local = convert(point, from: nil)
@@ -173,7 +179,7 @@ public extension LoomView {
         return onUnconsumedScrollWheel(event)
     }
 
-    private func holdsWheel(_ event: LoomInputEvent) -> Bool {
+    @_spi(LoomDesktop) func holdsWheel(_ event: LoomInputEvent) -> Bool {
         let bounces = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty && scrollElasticity != .none
         let isHorizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         return hosted.hit(convert(event.locationInWindow, from: nil)) { element in

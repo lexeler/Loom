@@ -67,6 +67,41 @@ Right, the place of the picture is there before the picture:
 Image("photo").frame(width: 120, height: 90)
 ```
 
+## flashes
+
+Run `LoomDesktop screen.loom --check --find flashes --json report.json`. A finding points to the frame in which a visible list row or picture went blank. The same content must come back in the next frame, in the same place. A first load, a lasting placeholder and a different replacement are quiet. The check starts over when the screen scrolls, resizes, animates, changes rows or enters another step.
+
+This row hides its current text while a refresh is in flight. If the answer comes one frame later the user sees the row blink.
+
+```loom
+state r = ["name": "Ana"]
+state loading = false
+Text(r.name).opacity(loading ? 0 : 1)
+```
+
+Keep showing the current value until the new one arrives.
+
+```loom
+state r = ["name": "Ana"]
+Text(r.name)
+```
+
+A picture can lose its pixels for one frame when the host refreshes the same source while a photo opens.
+
+```loom
+state name = "photo"
+Image(name).frame(width: 40, height: 40)
+```
+
+When the opening view needs the first available picture for that name, keep it.
+
+```loom
+state name = "photo"
+Image(name).holdsFirst().frame(width: 40, height: 40)
+```
+
+The check samples the rendered picture on a grid inside each fully visible item. A flat neutral or transparent frame between two identical samples with enough contrast counts as blank. A partial flash between sample points or a low-contrast change can go undetected. Give siblings distinct ids if they share the same path.
+
 ## The report
 
 Each finding is one line of text, `file:line: kind: message (element, data, step, frame)`. One finding is kept for each kind and line of the document: the first, in the order of the data and the steps. `--json` writes the runs and the findings:
@@ -91,3 +126,17 @@ A kind is a type conforming to `CheckKind` in a file of its own under `Devkit/de
 - `screen`: the running screen.
 
 It returns the findings it is sure of. `finish` returns what was waiting for a later frame.
+
+## Picture set
+
+Pass --pictures with a new directory under an existing parent:
+
+```sh
+LoomDesktop chats.loom --check --mock seed.json --data none,one,many --steps open --pictures shots --json report.json
+```
+
+This keeps the ordinary checks and adds 48 native PNGs for visual inspection: Day/Night, narrow (380 × 720)/wide (1080 × 720), normal/long labels and LTR/RTL, for each selected data case. Without --pictures there are no extra runs or picture files. Omit --json for images alone. Captures always use the last of 45 open frames (index 44), at 1×. The ordinary run still honors its own size, steps and scale.
+
+Seed at least one row to exercise the generated data cases. As in the ordinary check, the many case targets 20,000 rows but falls back to 200 for eager lists. For pictures, initial mock state and first-frame state updates are combined before generating rows, so an update cannot undo the selected workload. The report records the actual generated initial workload, not later changes made by screen actions; a screen with no seeded row data reports zero. The long-text variant expands localization values and conventional label fields in state and mock updates (title, heading, body, etc.). It does not rewrite source literals or translate strings. A hard-coded screen can legitimately look identical in some variants.
+
+Each entry in the optional pictures array gives the PNG basename relative to the output directory, actual dimensions, theme, direction, text mode, data, rows, step and frame. For example: dark-wide-long-rtl-many.png. These are comparison artifacts, not findings. A named --theme conflicts with capturing both themes; pass a theme file with working Day and Night variants instead. Use a new --json file outside the picture directory when requesting pictures. Existing picture directories are refused; failed captures do not publish partial sets.

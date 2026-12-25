@@ -15,39 +15,16 @@ final class SegmentsContentTests: XCTestCase {
 
     func testOnlyWhatLabelsShowRebuildsThem() {
         let edits: [((inout Content) -> Void, Bool)] = [
-            ({ _ in }, false), ({ $0.overlapping = true }, false), ({ $0.options = .int(1) }, false),
+            ({ _ in }, false),
             ({ $0.titles[0] = "C" }, true), ({ $0.icons = [["star"], []] }, true), ({ $0.compact = true }, true),
             ({ $0.ink = "white" }, true), ({ $0.inactiveInk = "gray" }, true),
         ]
         for (index, (edit, rebuilds)) in edits.enumerated() {
             var current = content()
             let next = content(edit: edit)
-            XCTAssertEqual(current.update(to: next, index: 0, selected: 0, isTracking: false).rebuildsLabels, rebuilds, "\(index)")
-            XCTAssertFalse(current.update(to: next, index: 0, selected: 0, isTracking: false).rebuildsLabels, "\(index)")
+            XCTAssertEqual(current.update(to: next), rebuilds, "\(index)")
+            XCTAssertFalse(current.update(to: next), "\(index)")
         }
-    }
-
-    func testOverlappingOptionsResetTheSelectionOnce() {
-        var current = content()
-        let tabs = content { $0.overlapping = true; $0.options = .int(1) }
-        let first = current.update(to: tabs, index: 0, selected: nil, isTracking: false)
-        XCTAssertTrue(first.resets)
-        XCTAssertEqual(first.tracking, .restarts)
-        let second = current.update(to: tabs, index: 0, selected: 0, isTracking: false)
-        XCTAssertFalse(second.resets)
-        XCTAssertEqual(second.tracking, .continues)
-        current.forgetDecorations()
-        XCTAssertTrue(current.update(to: tabs, index: 0, selected: 0, isTracking: false).resets)
-    }
-
-    func testAPressSurvivesUnlessItsSegmentsChange() {
-        var current = content(["A", "B", "C"])
-        XCTAssertEqual(current.update(to: content(["A", "B", "D"]), index: 1, selected: 0, isTracking: true).tracking, .continues)
-        XCTAssertEqual(current.update(to: content(["A"]), index: 0, selected: 0, isTracking: true).tracking, .forgetsPosition)
-        var tabs = content { $0.overlapping = true }
-        let same = tabs
-        XCTAssertEqual(tabs.update(to: same, index: 1, selected: 0, isTracking: true).tracking, .restarts)
-        XCTAssertEqual(tabs.update(to: same, index: 0, selected: 0, isTracking: true).tracking, .continues)
     }
 
     func testControlsWithoutIconsKeepNone() {

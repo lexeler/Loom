@@ -15,9 +15,10 @@ final class HostDeliveryTests: XCTestCase {
     }
 
     private final class System: LoomWindowSystem {
-        var rects: [CGRect?] = [], titles: [String] = [], fills: Bool?
+        var rects: [CGRect?] = [], titles: [String] = [], fills: Bool?, covers = false
         func isFullScreen(_: LoomViewWindow) -> Bool? { fills }
         func titleChanged(of window: LoomViewWindow) { titles.append(window.title) }
+        func hasSheetOrMenu(_: LoomViewWindow) -> Bool { covers }
         func isOccluded(_: LoomViewWindow) -> Bool? { false }
         func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { CGRect(x: 0, y: 25, width: 800, height: 575) }
         func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool { rects.append(rect); return true }
@@ -125,6 +126,15 @@ final class HostDeliveryTests: XCTestCase {
         XCTAssertEqual(system.rects, [CGRect(x: 0, y: 0, width: 10, height: 10)])
         window.isVisible = false
         XCTAssertEqual(window.isOccluded, true)
+    }
+
+    func testAMenuOrSheetOfTheSystemCoversTheWindow() {
+        XCTAssertFalse(window.isCoveredBySheetOrMenu)
+        let system = System()
+        window.system = system
+        XCTAssertFalse(window.isCoveredBySheetOrMenu)
+        system.covers = true
+        XCTAssertTrue(window.isCoveredBySheetOrMenu)
     }
 
     func testAWindowTellsItsSystemItsTitleAndAsksWhetherItFillsTheScreen() {

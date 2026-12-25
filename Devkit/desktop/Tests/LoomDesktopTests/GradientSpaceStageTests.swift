@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -44,7 +44,7 @@ final class GradientSpaceStageTests: XCTestCase {
     }
 
     private func ramp(_ y: CGFloat) -> LoomColor {
-        LoomColor(red: max(0, min(1, y / 255)), green: 0, blue: 1, alpha: 1)
+        .loomSRGB(red: max(0, min(1, y / 255)), green: 0, blue: 1, alpha: 1)
     }
 
     func testASpacedElementIsDrawnAsTheGradientOfItsPlaceAndFollowsTheOffset() throws {

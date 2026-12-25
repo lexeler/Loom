@@ -14,7 +14,7 @@ Without arguments it opens a list of screens. Escape returns to the list unless 
 
 On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
 
-Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
@@ -54,7 +54,9 @@ A document without a `presentation` opens as a page over the whole window, by th
 
 The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
 
-A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons` or `search`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: `sections`, and reaching the buttons with Tab. Going back doesn't restore the focused field.
+A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons`, `search` or `sectionScreens`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: reaching the buttons with Tab. Going back doesn't restore the focused field.
+
+A page with `meta sections = "tabs"` shows a segmented control in the bar in place of the title and a document for each title below it, by the rules of the `screens` topic. `meta sectionScreens` names the documents: a list of records with the name of a document of the same folder as `screen`; the other fields are its initial `state`. A click on a title, Tab and a two-finger swipe turn to another section, write `selected` and run `on section(index)`. Tab goes on from the last section to the first, and Shift+Tab goes the same way, as in the app. Each document keeps its state and its scroll position and can open pages. As in the app, a document runs `on appear()` when it is shown for the first time, `on reappear()` when it is shown again, and `on disappear()` when it leaves; the page itself runs `on appear()` and `on disappear()`. Only the selected one is drawn, and its neighbour during a swipe; a neighbour is laid out once before that, to learn where its content starts. `meta sectionsPaging` names a Bool slot that turns the swipe off, and `meta sectionsBottom` a number slot with the height left to the body of the page at the bottom. A document that is missing leaves its section empty and is reported; the app leaves the document out, so the later ones move up. The `ids` of the slot are not read. `demo/sections.loom` has three sections.
 
 ## Windows
 
@@ -64,7 +66,7 @@ A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another
 
 `HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
-`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
 
 ## Dragging selected text
 
@@ -82,13 +84,15 @@ With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --featu
 
 ## Liquid Glass
 
-`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
+`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle`, `StepSlider` and a tab group are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
 
 On Linux and Windows, `.glass(contentLensing: true)` on a single view refracts its children at the rim and clips them to the glass. GPUI keeps their picture separate from the backdrop. A group, a flat panel or a view with children that cannot be captured keeps its usual drawing order. This includes child drawings with continuous corners, another glass, a backdrop or a blend.
 
 The same fallback applies above 4096 parts, 4096 pixels on either side of the padded picture, 2,097,152 pixels per picture or 4,194,304 per frame. A separate limit of 4,194,304 pixels per frame covers source images and saved layers together. Each image counts at its original size and each saved layer at the size of the padded picture.
 
 Glass is drawn at the size its view has on the screen. Under `scale`, `keyframes(scale:)`, a transition or `pressScale`, the radius, blur, refraction, border and shadow grow by the same factor, and so does the refraction of its children. A `glassGroup` scales as a whole, and a member with a `scale` of its own is drawn apart from the others. `Segments` and the lenses scale too, but in a view that fades they are drawn without glass. The rounded clips of ancestors cut it, and the `clip()` of a `glassGroup` cuts the glass of the group. Under a rotation, a flip or a scale that differs by axis it is the flat panel.
+
+A `meta tabGroup` puts its selected tab under a lens that lifts on a press, follows the drag, enlarges the icons below it and gives them the colors of `tabGroupInk` and `tabGroupSelectedInk`. Without glass, and in a bar that fades or is turned, the marker is flat. In an app `LoomTabGroup` decides too, as on the Mac: `lensEnabled` is asked at every update of the document and at every press, `reduceMotion` moves the marker at once, `now` and `eventTime` are the time outside an event and the time of the press or drag that is handled.
 
 ## Cursors
 
@@ -189,6 +193,8 @@ A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazy
 
 `overlay.passesThroughNonInteractive = true` leaves clicks, hover, wheel, menus, pinches and dropped files to the screen below, except over the overlay's own controls. It is off by default. A wheel that the overlay doesn't use goes to the screen below even over a control. With `paintsBackground = false` the overlay does not cover the list with its background.
 
+Dragged files follow the Mac: the frame of a drop target with `.aboveNatives()` comes before the views hosted under it, then the front view whose document has drop targets. A hosted view without any lets files through to the document around it. With PlatformServices, `pasteboard` in `onDrop` names a board that holds the files while they are over the window and inside `onDrop`. On Linux and Windows it is emptied right after `onDrop`, so read it there.
+
 ## Parts of a text
 
 `Text(value).glyphRange(from, to)` draws only the letters of a UTF-16 range. Measuring, wrapping, alignment and hit testing use the whole text, and the letters keep their ligatures, kerning and joined forms because the text is not shaped again. A cluster belongs to the range that contains its first unit, and the ellipsis of a shortened text has the index `-1`.
@@ -264,6 +270,8 @@ Copy the folder `zoneinfo` next to your program to give it newer time zone data 
 
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
+A name whose picture arrives later or changes is announced with `LoomImageNames`, as on macOS ([architecture.md](../../docs/architecture.md#images)).
+
 ## Backdrops
 
 `.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view gets a panel instead, or nothing with `variableBlur`.
@@ -279,6 +287,10 @@ When `Screen.draw` handles a span's image or emoji, `canvas.inlineInk` gives the
 A still picture from a file is kept at the size it is shown at, not at the size of the file. The file is read again when a view shows the picture larger, and the smaller copy stays on screen until that is done. If the file is gone or was replaced, the smaller copy stays. Pictures under 256 KB, animations and pictures that an app hands over itself are kept as they are.
 
 `holdsFirst()` keeps a copy of the first picture the host's picture source returns for a name, so the host can close that picture or reuse it. It doesn't apply to pictures the host paints itself in `Screen.draw`.
+
+## Symbols
+
+On Linux and Windows `Image("star.fill")`, `.symbol(size:weight:)` and `symbolAvailable` know the names listed in [names.tsv](../gpui/symbols/names.tsv): 254 names drawn from [Phosphor Icons](../gpui/symbols/README.md) (MIT), not from Apple's SF Symbols. The weight picks a light, regular or bold drawing; names ending in `.fill` use the solid icon and grow heavier by a stroke; `lock.shield`, `lock.shield.fill`, `xmark.octagon.fill`, `xmark.diamond`, `checkmark.diamond`, `square.dashed` and `rectangle.bottomthird.inset.filled` are composed from the set or plain geometry. The box of a symbol has the size macOS 26.5 reports for the name, weight and point size (within 1 pt at 12 to 24 pt), the drawing is scaled and centred in it; a name without a measured size keeps the size of its drawing. A name that is not in the list draws nothing, `symbolAvailable` is false and `fallback:` is used. A theme image, `--icons` or `--media` picture of the same name still comes first. Mirrored arrows in a right-to-left interface are asked for with `flipsForRightToLeft()`, as on macOS.
 
 ## Effects and flights
 
@@ -314,6 +326,8 @@ A view with `.matchedGeometry("id")` moves out of the view with the same id that
 
 `plusL`, `plusD` and names ending in `BlendMode` use display colors. The other color blends use linear light. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
 
+A layer of a hosted view with a `compositingFilter` of `plusL`, `plusD` or a name ending in `BlendMode` mixes in the same way, with its sublayers as one picture. A layer inside a layer that is drawn as one picture, under a mask or a cross-fade, is drawn plain.
+
 Radial and conic gradients are mixed as the view's picture. If a view contains glass or a backdrop, only its fill is mixed. A renderer without effects mixes boxes, views and wallpaper patterns on the CPU, up to 4,194,304 pixels for each.
 
 Inside a view that is drawn into a picture first (a blur, a layer effect, a flight), blends are mixed in software by the same formulas, only with what that view draws, and kept while nothing in it changes. A picture with more than 2 million mixed pixels isn't made: the view stays as it is without the effect. For `hue`, `saturation`, `color`, `luminosity` and gradients the limit is an eighth of that.
@@ -336,10 +350,10 @@ On Linux and Windows, a capture-enabled build can run [document tests](../../Sou
 
 ```sh
 ./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
-./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom
+./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom --strings en.lproj/Localizable.strings
 ```
 
-Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. `--strings` names the file with the texts of `l10n(…)`, in UTF-8 or UTF-16; without it a test sees the keys, unless a `Localizable.strings` lies in the folder of the screen or up to three folders above. Use `--fixture` and `--element` with `--shot` separately from `--test`.
 
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 
@@ -467,11 +481,24 @@ python3 Tests/ime/check.py caret out/linux/trace.log out/linux/caret.png 1.5 car
 
 The first line needs no window or input method. The Linux run starts its own headless sway with fcitx5 and mozc, so install `sway grim fcitx5 fcitx5-mozc fonts-noto-cjk`. The Windows run needs the Japanese language with MS-IME and an unlocked desktop at the given DPI. It sends real keys and clicks, so leave the desktop alone until it ends. Both write a trace, screenshots and the peak memory. `caret` fails when the rectangle given to the system is more than one logical pixel from the painted caret.
 
+Hosted editors are another path: `Tests/ime/hosted.py` types with real input methods into two `LoomTypesetEditor`s in a window of `LoomHostProgram` (`Tests/ime/hosted/main.swift`). It runs IBus and Fcitx 5 on a private Xvfb and Fcitx 5 in a headless sway, with Pinyin, Mozc and Hangul, builds what it needs, names every missing package, prints one line per case and exits with status 1 when a case fails. With Fcitx 5 on X11 the text is composed in the field only with the option Use On The Spot Style of its XIM addon, which is off by default; the script turns it on. A line that begins with `KNOWN` is a case that GPUI fails: its X11 window drops the copy of a composition that IBus sends at a reset only when no new composition has begun, so with Mozc and Hangul the old composed text comes back after the program moves the focus or sets the text. It also deletes the composed text when the window loses the keyboard, which the Mac keeps; Mozc and Hangul under IBus commit it first and are not affected. Such a line does not change the exit status. IBus is not run under sway: the window takes text through `zwp_text_input_v3`, which IBus reaches only through a desktop such as GNOME.
+
+```sh
+sudo apt-get install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+    mesa-vulkan-drivers fonts-noto-cjk dbus libglib2.0-bin xvfb xdotool x11-utils imagemagick sway grim \
+    ibus ibus-libpinyin ibus-mozc ibus-hangul fcitx5 fcitx5-chinese-addons fcitx5-mozc fcitx5-hangul
+python3 Tests/ime/hosted.py
+```
+
+`--desktop`, `--im`, `--engine` and `--case` choose a part of it, and `--out` keeps the logs and screenshots.
+
 ## Screen readers
 
 While assistive technology is connected, every frame describes the screen to it: roles, labels, values and actions, by the rules in [accessibility](../../Sources/LoomCompiler/Docs/accessibility.md). Without it the tree is not built. The text of a secure field is never described, except for the digits of a `CodeField`, which are read cell by cell like in LoomUI.
 
 The text of a `TextField`, `SearchField` and `TokenField` can be read by characters, words and lines. The field that has the focus also gives its caret, its selection and the places of its visible lines, and a screen reader can set the caret and the selection. A secure or secret field gives none of this. A view that is `busy` is announced with `Loading` after 0.25 s and with `Done` at the end, as in LoomUI.
+
+A `LoomView` in a host is read by what its host says, as on the Mac: `hostedAccessibilityList` gives rows in place of the document, `hostAccessibilityChildren` chooses what is read inside, and a view whose `hostAccessibilityIsElement` is true speaks the label, value and help it was given. Rows are objects of the program. With PlatformServices they are `PlatformAccessibilityNode`, another program sets `LoomView.readHostAccessibility`. Give the same object for the same row each time: the reader keeps its place by the object, and an action runs only while that object is still in the tree. A view is told apart the same way, a new one never takes the place of one that is gone. A row or view whose role is `sensitive` follows the rule below with everything inside it, one whose role is `none` is never read, and of a secure row or view only the label and the help are read, never its value or what is inside.
 
 A text with `accessibility(role: "sensitive")` and the text of `secretText` are in the tree only while the system says that a screen reader runs: `ScreenReaderEnabled` of `org.a11y.Status` on Linux, the screen reader flag of the system on Windows and VoiceOver on macOS. Another program that reads the tree doesn't get them, and they leave the tree when the screen reader stops, also in a window that is out of sight. NVDA and JAWS set the flag on Windows, but Narrator doesn't, so it doesn't read these texts.
 
@@ -697,14 +724,6 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
-
-## Windows video and sound encoders
-
-`Platform.current.makeH264Encoder` and `makeAACEncoder` use the encoders that are part of Windows. The Rust host loads Media Foundation from the system folder on first use, so the program also starts on an edition of Windows without it, where both encoders are not available. Frames are I420 pictures in a `WindowsVideoSample`, sound is float samples in a `PlatformAudioSample`. Nothing is written to disk.
-
-Video is H.264 High without reordered frames, from 48 to 4096 pixels a side, with even sizes. It always runs on the processor. Windows does not write the color matrix into the stream, so `WindowsH264Stream` adds it to the decoder configuration. All frames of one encoder need the same colors. Sound comes out at 32, 44.1 or 48 kHz with one or two channels, from any rate between 8 and 192 kHz. It is always AAC-LC with 1024 frames in a packet. The lowest bit rate is 64 kbit/s, or 96 kbit/s for two channels at 44.1 and 48 kHz, where Windows would change to HE-AAC below that. Windows damages the first packet of a recording, so 1024 silent frames go before the sound and `primingFrames` tells the player to skip them.
-
-`cargo test -p loom_win32_shell encoders` in `Devkit/gpui` encodes generated pictures and tones and decodes them with the decoders of Windows. `EncoderTests` go the same way through the whole platform.
 
 ## Text in pictures on Windows
 

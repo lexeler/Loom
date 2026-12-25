@@ -63,6 +63,15 @@ final class FlattenRulesTests: XCTestCase {
         return try withExtendedLifetime(runtime) { Flattener.isBareText(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("clear") } }
     }
 
+    private func isSolid(_ cell: String, in container: String = "LazyGrid(columns: 3, cellHeight: 40)", margin: CGSize = .zero) throws -> Bool {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app)
+        for rows in runtime.lazyForEaches { runtime.realize(rows, row: 0) }
+        _ = runtime.flush()
+        LayoutEngine(measurer: Measurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
+        func find(_ e: Element) -> Element? { e.style.id == "cell" ? e : e.children.lazy.compactMap(find).first }
+        return try withExtendedLifetime(runtime) { Flattener.isSolidText(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("clear") } }
+    }
+
     func testACellThatOnlyHoldsTextIsBare() throws {
         let text = #"ZStack { Text("a") }.id("cell")"#
         for style in [#".transition("pop").background("clear").cornerRadius(10)"#, #".transition("pop")"#, #".transition("fade")"#, #".fillWidth().fillHeight().transition("scale")"#] {
@@ -75,6 +84,17 @@ final class FlattenRulesTests: XCTestCase {
         XCTAssertFalse(try isBare(#"ZStack { Text("a").opacity(0.5) }.id("cell")"#))
         XCTAssertFalse(try isBare(#"Text("a").id("cell")"#))
         XCTAssertFalse(try isBare(text, in: "List"), "a row of a list has its own rules")
+    }
+
+    func testACellWithSolidBackgroundAndUniformCornersIsSolidText() throws {
+        let text = #"ZStack { Text("a") }.id("cell")"#
+        for style in [#".background("accent@0.1").cornerRadius(10).transition("pop")"#, #".background(.accent).transition("fade")"#, #".fillWidth().fillHeight().background(.accent).cornerRadius(8).transition("scale")"#] {
+            XCTAssertTrue(try isSolid(text + style), style)
+        }
+        for style in [#".transition("pop")"#, #".background("clear").cornerRadius(10).transition("pop")"#, #".background(.accent).cornerRadius(8, curve: "drawn").transition("pop")"#, #".background(.accent).cornerRadius(topLeading: 8).transition("pop")"#, #".background(.accent).clip().transition("pop")"#, #".background(.accent).border(.separator, 1).transition("pop")"#, #".background(.accent).opacity(0.5).transition("pop")"#, #".background(.accent).pressColor(.surface).transition("pop")"#, #".background(.accent).transition("grow|shrink")"#] {
+            XCTAssertFalse(try isSolid(text + style), style)
+        }
+        XCTAssertFalse(try isSolid(text + #".background(.accent).transition("pop")"#, in: "List"))
     }
 
     func testTextThatDoesNotFitItsCellKeepsItsOwnLayer() throws {

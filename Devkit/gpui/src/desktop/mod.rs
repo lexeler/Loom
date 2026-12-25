@@ -3,7 +3,6 @@ mod access;
 mod address;
 #[cfg(target_os = "linux")]
 mod activation;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod audio;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod camera;
@@ -27,8 +26,6 @@ mod backdrop;
 mod blend;
 mod drag_out;
 mod drops;
-#[cfg(target_os = "windows")]
-mod encoders;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
 mod blur;

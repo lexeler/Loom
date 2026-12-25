@@ -42,6 +42,10 @@ public extension LoomView {
     static var isWindowLiveSwiping: (LoomPlatformWindow) -> Bool { { windowBridge.inLiveSwiping($0) } }
 }
 
+extension LoomPlatformWindow {
+    var isCoveredBySheetOrMenu: Bool { hasOwnSheetOrMenu || LoomMenuPresenter.isShown }
+}
+
 public extension LoomPlatformView {
     func _mouseInside() -> Bool {
         guard let window else { return false }

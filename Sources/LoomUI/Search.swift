@@ -539,7 +539,7 @@ public final class LoomSearchField: LoomSearchEditor {
 
 extension LoomView {
     func searchField(at p: CGPoint) -> LoomSearchField? {
-        guard searchFieldControls > 0, let e = hit(runtime.root, p, { $0.kind == .searchField })?.0 else { return nil }
+        guard searchFieldControls > 0, let e = uncoveredControl(.searchField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomSearchFieldControl)?.search
     }
 
@@ -582,29 +582,5 @@ private final class LoomSearchEditorControl: LoomNativeMotionControl, LoomHostPr
 
     func move(to frame: CGRect, curve: LoomCurve?) {
         nativeHost.slideDocument(to: frame, curve: curve)
-    }
-}
-
-private final class LoomSearchImages: LoomImageSource {
-    private var images: [String: CGImage] = [:]
-    private var revision = 0
-    private(set) var search = ""
-    private(set) var clear = ""
-    private(set) var placeholder = ""
-
-    func update(search: CGImage, clear: CGImage, placeholder: CGImage?) {
-        revision += 1
-        self.search = "loom.search.icon.\(revision)"
-        self.clear = "loom.search.clear.\(revision)"
-        self.placeholder = placeholder == nil ? "" : "loom.search.placeholder.\(revision)"
-        images = [self.search: search, self.clear: clear]
-        images[self.placeholder] = placeholder
-    }
-
-    func handles(_ name: String) -> Bool { name.hasPrefix("loom.search.") }
-
-    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
-        update(images[name], false)
-        return nil
     }
 }

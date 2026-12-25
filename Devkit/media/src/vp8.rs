@@ -9,6 +9,7 @@ mod blocks;
 mod colors;
 mod edges;
 mod frame;
+mod lossless;
 mod tables;
 
 pub(super) struct Webp<'a> {
@@ -29,6 +30,9 @@ impl<'a> Webp<'a> {
         let (width, height) = self.decoder.dimensions();
         let size = [width as usize, height as usize];
         let mut chunks = chunks(self.data)?;
+        if let Some((_, chunk)) = chunks.clone().find(|(name, _)| *name == b"VP8L") {
+            return lossless::picture(chunk, size, out);
+        }
         let alpha = if self.decoder.color_type() == ColorType::Rgba8 {
             alpha(chunks.clone().find(|(name, _)| *name == b"ALPH")?.1, size)?
         } else {
@@ -78,7 +82,7 @@ impl ImageDecoder for Webp<'_> {
 
 type Chunk<'a> = (&'a [u8; 4], &'a [u8]);
 
-fn chunks(data: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>> + Clone> {
+pub(super) fn chunks(data: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>> + Clone> {
     let (head, _) = data.split_first_chunk::<12>()?;
     let size = u32::from_le_bytes(*head[4..].first_chunk()?) as usize;
     let mut rest = data.get(12..size.checked_add(8)?)?;
@@ -96,7 +100,7 @@ fn alpha(chunk: &[u8], [width, height]: [usize; 2]) -> Option<Vec<u8>> {
     let (head, body) = chunk.split_first()?;
     let mut alpha = match head & 0b10_0011 {
         0 => body.get(..width * height)?.to_vec(),
-        1 => lossless(body, [width, height])?,
+        1 => lossless::greens(body, [width, height])?,
         _ => return None,
     };
     let filter = (head >> 2) & 3;
@@ -135,31 +139,27 @@ fn add_left(row: &mut [u8], mut left: u8) {
     }
 }
 
-fn lossless(body: &[u8], [width, height]: [usize; 2]) -> Option<Vec<u8>> {
-    if width.max(height) > 1 << 14 {
-        return None;
-    }
-    let size = (width - 1) | (height - 1) << 14 | 1 << 28;
-    let chunk = u32::try_from(body.len() + 5).ok()?;
-    let mut file = Vec::with_capacity(body.len() + 25);
-    file.extend(b"RIFF");
-    file.extend(chunk.checked_add(12)?.to_le_bytes());
-    file.extend(b"WEBPVP8L");
-    file.extend(chunk.to_le_bytes());
-    file.push(0x2f);
-    file.extend(u32::try_from(size).ok()?.to_le_bytes());
-    file.extend(body);
-    let mut pixels = vec![[0; 4]; width * height];
-    let decoder = WebPDecoder::new(Cursor::new(&file)).ok()?;
-    decoder.read_image(pixels.as_flattened_mut()).ok()?;
-    Some(pixels.iter().map(|[_, green, ..]| *green).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const FILES: [&str; 3] = ["lossy", "lossy-alpha", "lossy-parts"];
+    const FILES: [(&str, usize); 5] = [
+        ("lossy", 400),
+        ("lossy-alpha", 300),
+        ("lossy-parts", 500),
+        ("lossy-cache", 100),
+        ("lossless", 200),
+    ];
+
+    const ODD: [u64; 7] = [
+        0x294f_e13b_a896_0aea,
+        0xa184_1364_a381_2fe9,
+        0x9a02_6bc7_2b56_4bd8,
+        0xa81f_1426_e88a_f354,
+        0x800a_dba3_bb0a_5625,
+        0xc3e3_9dd1_7978_5216,
+        0xdcbb_06af_0114_dc2d,
+    ];
 
     fn file(name: &str) -> Vec<u8> {
         std::fs::read(format!("fixtures/{name}.webp")).unwrap()
@@ -180,8 +180,8 @@ mod tests {
     }
 
     #[test]
-    fn lossy_pictures_have_the_pixels_of_the_image_crate() {
-        for name in FILES {
+    fn pictures_have_the_pixels_of_the_image_crate() {
+        for (name, _) in FILES {
             let data = file(name);
             assert!(decoded(&data).is_some(), "{name}");
             assert_eq!(decoded(&data), expected(&data), "{name}");
@@ -189,8 +189,29 @@ mod tests {
     }
 
     #[test]
+    fn odd_lossless_pictures_have_the_pixels_of_libwebp() {
+        for (at, expected) in ODD.into_iter().enumerate() {
+            let pixels = decoded(&file(&format!("odd-{}", at + 1))).unwrap();
+            let hash = pixels.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+                (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+            });
+            assert_eq!(hash, expected, "{at}");
+        }
+    }
+
+    #[test]
+    fn a_cut_lossless_picture_is_left_to_the_image_crate() {
+        let mut data = file("lossless");
+        data.truncate(data.len() - 40);
+        let size = u32::try_from(data.len()).unwrap();
+        data[4..8].copy_from_slice(&(size - 8).to_le_bytes());
+        data[16..20].copy_from_slice(&(size - 20).to_le_bytes());
+        assert_eq!(decoded(&data), None);
+    }
+
+    #[test]
     fn a_changed_picture_is_the_same_or_left_to_the_image_crate() {
-        for (name, least) in FILES.into_iter().zip([400, 300, 500]) {
+        for (name, least) in FILES {
             let mut data = file(name);
             let mut count = 0;
             for turn in 0..700 {

@@ -5,7 +5,7 @@ import LoomGeometry
 extension ElementStyle {
     var desktopBackdrop: Value {
         let value = backdrop
-        if case let .record(fields) = value, fields["material"]?.asString == "variableBlur" { return .null }
+        if case let .record(fields) = value, fields["material"]?.asString == "variableBlur" || displacesBackdrop { return .null }
         return value
     }
 }
@@ -59,6 +59,7 @@ final class Look {
     let shadow: BoxShadow?
     let surface: Surface
     let isPlain: Bool
+    let isFractional: Bool
     let isFrameOnly: Bool
     let hasStateColor: Bool
     let hasMatrix: Bool
@@ -86,6 +87,8 @@ final class Look {
     var pathText: TextAlongPath?
     var outline: PathShape?
 
+    func isShown(cutting: Bool) -> Bool { !skipped || cutting && cuts }
+
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
         hasParticleOverlay = e.kind != .particles && s.particles != .null
@@ -97,7 +100,7 @@ final class Look {
         let blending = s.blend
         blend = blending.isEmpty ? nil : Blend(blending)
         cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
-        skipped = s.hidden || s.maskContent || cuts
+        skipped = s.hidden || s.maskContent || cuts || e.parent?.style.displacesBackdrop == true
         groups = s.glassGroup >= 0
         isGame = s.game != .null
         draws = isGame || Self.draws(e.kind)
@@ -117,12 +120,13 @@ final class Look {
         hasMatrix = LoomTransform3D(e) != nil
         posed = holdsBody || hasMatrix || s.panel3d != .null || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
-        isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
+        isFractional = s.fractionalFrame && e.needsLayer
+        isPlain = !isFractional && path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
         repeats = path == nil && s.gradient.fields?["space"] == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
-            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
+            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
@@ -171,5 +175,13 @@ final class Look {
         let made = Text(e, type, width: width, ink: ink)
         (text, textChanges) = (made, made.content.marks.contains { $0.image != nil || $0.spoiler })
         return made
+    }
+
+    func forgetText() { text = nil }
+
+    func forgetUndrawnText(generation: Int, turn: Int) -> Bool {
+        let isOld = palette != generation || text == nil
+        if isOld { (text, roll, pathText) = (nil, nil, nil) }
+        return changes?.forgetUndrawnText(turn: isOld ? .max : turn) == true
     }
 }

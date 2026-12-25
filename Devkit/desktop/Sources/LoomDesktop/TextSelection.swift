@@ -32,24 +32,18 @@ struct TextSelection {
 
     var selected: String { Self.part(text, range) }
 
-    static func part(_ text: String, _ range: Range<Int>) -> String { String(decoding: Array(text.utf8)[range], as: UTF8.self) }
+    static func part(_ text: String, _ range: Range<Int>) -> String { LoomShownTextSelection.copy(in: text, utf8: range) ?? "" }
 
     static func span(_ text: String, _ offset: Int, _ unit: Unit) -> Range<Int> {
         let bytes = text.utf8, limit = bytes.count
         let at = max(0, min(limit, offset))
         if unit == .whole { return 0..<limit }
+        if unit == .word { return LoomShownTextSelection.word(in: text, atUTF8: at) }
+        if unit == .paragraph { return LoomShownTextSelection.paragraph(in: text, atUTF8: at) }
         var index = text.startIndex
         while index < text.endIndex, bytes.distance(from: bytes.startIndex, to: text.index(after: index)) <= at { index = text.index(after: index) }
-        func place(_ i: String.Index) -> Int { bytes.distance(from: bytes.startIndex, to: i) }
-        if unit == .character { return place(index)..<place(index) }
-        if index == text.endIndex, index > text.startIndex { index = text.index(before: index) }
-        guard index < text.endIndex else { return 0..<0 }
-        let matches: (String.Index) -> Bool = unit == .paragraph ? { !text[$0].isNewline } : { LoomTextEdit.isWord(text, $0) }
-        guard matches(index) else { return place(index)..<place(text.index(after: index)) }
-        var low = index, high = text.index(after: index)
-        while low > text.startIndex, matches(text.index(before: low)) { low = text.index(before: low) }
-        while high < text.endIndex, matches(high) { high = text.index(after: high) }
-        return place(low)..<place(high)
+        let caret = bytes.distance(from: bytes.startIndex, to: index)
+        return caret..<caret
     }
 }
 
@@ -64,6 +58,7 @@ protocol ScreenTextHost: AnyObject {
 protocol SelectableText {
     var text: String { get }
     var area: CGRect { get }
+    var cut: CGRect? { get }
     func covers(_ p: CGPoint) -> Bool
     func offset(_ p: CGPoint, under: Bool) -> Int
     func selectionRects(_ range: Range<Int>) -> [CGRect]
@@ -84,7 +79,7 @@ extension String {
 }
 
 extension Typesetter {
-    func selectable(_ e: Element) -> SelectableText { hosted(e).map { HostedText.Placed(hosted: $0, origin: $0.origin(in: e)) } ?? placed(e) }
+    func selectable(_ e: Element) -> SelectableText { hosted(e).map { HostedText.Placed(hosted: $0, origin: $0.origin(in: e), view: e.frame.size) } ?? placed(e) }
 
     struct Placed: SelectableText {
         let content: Content
@@ -92,6 +87,7 @@ extension Typesetter {
         let align: Align
         let width: Double
         let origin: CGPoint
+        var view: CGSize?
 
         var text: String { content.spans.map(\.text).joined() }
         var area: CGRect { CGRect(x: origin.x, y: origin.y, width: width, height: block.size.height) }
@@ -148,6 +144,6 @@ extension Typesetter {
         let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
         let block = block(e, text, width: width)
         return Placed(content: text.content, block: block, align: s.textAlign, width: Double(width),
-                      origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())))
+                      origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())), view: s.counter.isEmpty ? e.frame.size : nil)
     }
 }

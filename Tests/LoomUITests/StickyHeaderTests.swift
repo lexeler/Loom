@@ -115,6 +115,50 @@ final class StickyHeaderTests: XCTestCase {
         XCTAssertEqual(fe.stickyRows, expected)
     }
 
+    private static let mixed = """
+    state items = []
+    ScrollView {
+        List(spacing: 0) {
+            for item in items key item.id {
+                if item.header { Rect().fill("#336699").frame(height: 30).fillWidth().sticky() }
+                Rect().fill(item.c).frame(height: 44).fillWidth().onTap { emit("row", item.id) }
+            }
+        }
+    }
+    """
+
+    private func views(_ view: LoomView, row: Int) throws -> [LoomLayer] {
+        try XCTUnwrap(list(view)?.lazyRows?[row]).layoutChildren.compactMap { $0.renderObject as? LoomLayer }
+    }
+
+    func testOnlyTheHeaderOfAMixedRowIsPinned() throws {
+        let (view, window) = try make(Self.rows(sections: 12), source: Self.mixed)
+        defer { window.close() }
+        for (y, header, row) in [(0, 0, 30), (20, 20, 30), (100, 100, 30), (270, 264, 30), (0, 0, 30)] as [(CGFloat, CGFloat, CGFloat)] {
+            scroll(view, to: y)
+            let layers = try views(view, row: 0)
+            XCTAssertEqual(layers.map(\.frame.minY), [header, row], "\(y)")
+            XCTAssertEqual(layers.map(\.zPosition), [y == 0 ? 0 : 1, 0], "\(y)")
+        }
+        scroll(view, to: 300)
+        XCTAssertEqual(try views(view, row: 6).map(\.frame.minY), [300, 324])
+        XCTAssertTrue(try views(view, row: 0).allSatisfy { $0.zPosition == 0 })
+    }
+
+    func testAnAnimatedUpdateLeavesThePinnedHeaderOfAMixedRowAtRest() throws {
+        let (view, window) = try make(Self.rows(sections: 12), source: Self.mixed)
+        defer { window.close() }
+        view.structuralAnimation = 0.2
+        scroll(view, to: 100)
+        guard case var .list(items) = Self.rows(sections: 12) else { return XCTFail() }
+        items.insert(.record(["id": .int(-5), "c": .string("#000000"), "h": .double(44), "header": .bool(false)]), at: 4)
+        view.runtime.set("items", .list(items))
+        view.updateNow()
+        let layers = try views(view, row: 0)
+        XCTAssertEqual(layers[0].frame.minY, view.firstScroll()!.scrollOffset.y)
+        XCTAssertEqual(layers.map { $0.animationKeys() ?? [] }, [[], []])
+    }
+
     func testAnimatedUpdateKeepsThePinnedHeader() throws {
         let (view, window) = try make(Self.rows(sections: 12))
         defer { window.close() }

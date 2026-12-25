@@ -223,6 +223,62 @@ final class PinnedHeaderTests: XCTestCase {
         }
     }
 
+    private static func mixed(_ modifiers: String = "", row: String = "") -> String {
+        """
+        state rows = []
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row.id {
+                    if row.head { ZStack { Image("head-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 30)\(modifiers).sticky().id("head-\\(row.id)") }
+                    ZStack { Image("row-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 40)\(row).id("row-\\(row.id)")
+                }
+            }
+        }.fillWidth().fillHeight()
+        """
+    }
+
+    func testARowUnderItsHeaderScrollsAwayWhileTheHeaderStays() throws {
+        let screen = try open(Self.mixed())
+        for (offset, header, y, row, rowY) in [(10, "head-0", 0, "row-0", 20), (35, "head-0", 0, "row-0", -5), (100, "head-0", 0, "row-2", 10), (250, "head-0", -10, "row-100", 50), (275, "head-100", 0, "row-100", 25)] {
+            let drawn = paint(screen, at: CGFloat(offset))
+            XCTAssertEqual(drawn.last?.name, header, "\(offset)")
+            XCTAssertEqual(drawn.last?.y, y, "\(offset)")
+            XCTAssertEqual(drawn.first { $0.name == row }?.y, rowY, "\(offset)")
+            XCTAssertEqual(Set(drawn.map(\.name)).count, drawn.count, "\(offset)")
+        }
+        XCTAssertFalse(paint(screen, at: 200).contains { $0.name == "row-0" })
+    }
+
+    func testClicksAndHoverFollowAHeaderAndLeaveItsRowInPlace() throws {
+        let tap = ".onTap { emit(\"header\", row.id) }.onHover { emit(\"over header\", hovering) }"
+        let screen = try open(Self.mixed(tap, row: ".onTap { emit(\"row\", row.id) }.onHover { emit(\"over\", row.id, hovering) }"))
+        _ = paint(screen, at: 35)
+        events = []
+        for y in [10.0, 32, 37] { click(screen, y) }
+        XCTAssertEqual(events.filter { !$0.hasPrefix("over") }, ["header 0", "row 0", "row 1"])
+        _ = paint(screen, at: 100)
+        events = []
+        for y in [10.0, 35] { click(screen, y) }
+        XCTAssertEqual(events.filter { !$0.hasPrefix("over") }, ["header 0", "row 2"])
+        _ = paint(screen, at: 35)
+        screen.move(CGPoint(x: 50, y: 150), held: false)
+        events = []
+        screen.move(CGPoint(x: 50, y: 10), held: false)
+        XCTAssertTrue(events.contains("over header true"))
+        XCTAssertFalse(events.contains("over 0 true"))
+        events = []
+        screen.move(CGPoint(x: 50, y: 32), held: false)
+        XCTAssertEqual(Set(events), ["over header false", "over 0 true"])
+    }
+
+    func testOnlyTheHeaderOfARowReportsAPinnedFrame() throws {
+        let label = ".onTap { emit(\"tap\") }.accessibilityLabel(\"Item\")"
+        let screen = try open(Self.mixed(label, row: label))
+        _ = paint(screen, at: 10)
+        let frames = Dictionary(uniqueKeysWithValues: screen.accessNodes().map { ($0.element.style.id, $0.frame) }.filter { ["head-0", "row-0"].contains($0.0) })
+        XCTAssertEqual(frames, ["head-0": CGRect(x: 0, y: 0, width: 200, height: 30), "row-0": CGRect(x: 0, y: 20, width: 200, height: 40)])
+    }
+
     func testAFixedHeaderStaysOverWhatFollowsInItsList() throws {
         let tail = "ZStack { Image(\"tail\").fillWidth().fillHeight() }.fillWidth().frame(height: 900).onTap { emit(\"tail\") }"
         let screen = try open(Self.list(".sticky(\"fixed\")", tail: tail), Self.rows(1))

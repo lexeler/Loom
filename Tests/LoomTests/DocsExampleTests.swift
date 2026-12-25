@@ -29,7 +29,7 @@ final class DocsExampleTests: XCTestCase {
         for folder in ["Sources/LoomCompiler/Docs", "docs"] {
             let files = FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
             for file in files.filter({ $0.pathExtension == "md" }).sorted(by: { $0.path < $1.path }) {
-                let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+                let lines = try String(contentsOf: file, encoding: .utf8).split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }.map(String.init)
                 var i = 0
                 while i < lines.count {
                     let place = "\(file.lastPathComponent):\(i + 1)"

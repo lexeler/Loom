@@ -21,6 +21,81 @@ final class PortableHostMembersTests: XCTestCase {
         return view
     }
 
+    func testAReplacedViewGivesItsPlaceToTheNewOne() {
+        final class Moved: LoomHostView {
+            var windows: [Bool] = []
+            override func viewDidMoveToWindow() { windows.append(window != nil) }
+        }
+        let below = LoomHostView(), old = Moved(), above = LoomHostView(), new = Moved(frame: CGRect(x: 1, y: 2, width: 3, height: 4)), stranger = LoomHostView()
+        [below, old, above].forEach(window.root.addSubview)
+        window.root.replaceSubview(old, with: new)
+        XCTAssertTrue(window.root.subviews.elementsEqual([below, new, above], by: ===))
+        XCTAssertNil(old.superview)
+        XCTAssertEqual([old.windows, new.windows], [[true, false], [true]])
+        XCTAssertEqual(new.frame, CGRect(x: 1, y: 2, width: 3, height: 4))
+        window.root.replaceSubview(stranger, with: LoomHostView())
+        window.root.replaceSubview(new, with: new)
+        new.replaceSubview(above, with: LoomHostView())
+        XCTAssertTrue(window.root.subviews.elementsEqual([below, new, above], by: ===))
+        window.root.replaceSubview(below, with: above)
+        XCTAssertTrue(window.root.subviews.elementsEqual([above, new], by: ===))
+    }
+
+    func testAViewKeepsItsLabelAndADocumentSpeaksIt() throws {
+        let host = LoomHostView(), document = try view("Rect()")
+        for view in [host, document] {
+            XCTAssertNil(view.accessibilityLabel())
+            view.setAccessibilityLabel("Photo")
+            XCTAssertEqual(view.accessibilityLabel(), "Photo")
+        }
+        XCTAssertEqual(document.accessibility.label, "Photo")
+        document.setAccessibilityLabel(nil)
+        XCTAssertNil(document.accessibility.label)
+    }
+
+    func testAViewSaysWhetherItCoversWhatLiesBelow() {
+        final class Solid: LoomHostView {
+            override var isOpaque: Bool { true }
+        }
+        XCTAssertEqual([LoomHostView(), Solid()].map(\.isOpaque), [false, true])
+    }
+
+    func testTheIdentifierOfAViewIsItsHostIdentifier() {
+        let view = LoomHostView()
+        XCTAssertNil(view.identifier)
+        view.identifier = .init("morph")
+        XCTAssertEqual(view.hostIdentifier, "morph")
+        view.hostIdentifier = "slot"
+        XCTAssertEqual(view.identifier?.rawValue, "slot")
+        view.identifier = nil
+        XCTAssertNil(view.hostIdentifier)
+    }
+
+    func testAWindowMovesWithoutChangingItsSize() {
+        window.setFrameOrigin(CGPoint(x: 30, y: 40))
+        XCTAssertEqual(window.frame, CGRect(x: 30, y: 40, width: 200, height: 200))
+        XCTAssertEqual(window.convertPoint(toScreen: CGPoint(x: 1, y: 1)), CGPoint(x: 31, y: 41))
+    }
+
+    func testAWindowKnowsWhetherATextHasTheFocus() throws {
+        func answers() -> [Bool] { [window.hasTextResponder, window.hasEditableTextResponder] }
+        let view = try view("state text = \"\"\nstate time = 0\nVStack { TextField(text: $text).id(\"field\") SearchField(text: $text).id(\"search\") TextField(text: $text).disabled(true).id(\"still\") TimePicker(value: $time).id(\"time\") }")
+        view.updateNow()
+        XCTAssertEqual(answers(), [false, false])
+        window.makeFirstResponder(view)
+        XCTAssertEqual(answers(), [false, false])
+        for (id, expected) in [("field", [true, true]), ("search", [true, true]), ("still", [true, false]), ("time", [false, false])] {
+            window.makeFirstResponder(view.focusTarget(of: try XCTUnwrap(view.element(id: id))))
+            XCTAssertEqual(answers(), expected, id)
+        }
+        let editor = LoomTypesetEditor()
+        editor.attach(to: view)
+        window.makeFirstResponder(view)
+        XCTAssertEqual(answers(), [true, true])
+        editor.isEditable = false
+        XCTAssertEqual(answers(), [false, false])
+    }
+
     func testAViewHearsWhenItsWindowIsBeingResized() throws {
         let view = try view("Rect()")
         var heard: [LoomLiveResizeEvent] = []

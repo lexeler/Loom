@@ -5,12 +5,6 @@ import LoomCore
 import protocol LoomUI.LoomModelAssetSource
 #endif
 
-struct Failure: Error, CustomStringConvertible {
-    let description: String
-
-    init(_ description: String) { self.description = description }
-}
-
 struct Options {
     struct HelpRequested: Error {}
 
@@ -18,10 +12,10 @@ struct Options {
         case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), keyDown(String), keyUp(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double), handle(String, [Value]), fill(String, String), scrollFirst(Double)
     }
 
-    #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+    #if LOOM_CAPTURE && LOOM_PORTABLE
     static let testUsage = """
 
-           LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom]
+           LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom] [--strings file.strings]
            LoomDesktop screen.loom --inspect [--element id] [--question why] [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
            LoomDesktop screen.loom --query "kind=text and truncated" [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
            LoomDesktop screen.loom --validate [--scenario name] [--prelude prelude.loom] [--width n] [--inset n]
@@ -43,7 +37,7 @@ struct Options {
     private static let modelsUsage = " [--models file.json]"
     #endif
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private static let filesUsage = " [--sounds file.json|folder] [--overrides folder]"
     private static let watchUsage = " [--watch]"
     private static let spellUsage = """
@@ -66,7 +60,7 @@ struct Options {
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
 
-           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--json report.json]
+           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--pictures new-directory] [--json report.json]
                (close has no frames of its own yet: the screen is released at the end of every run)
     """ + testUsage + spellUsage
 
@@ -81,6 +75,7 @@ struct Options {
     var checkData: [String]?
     var checkSteps: [String]?
     var checkKinds: [String]?
+    var checkPictures: URL?
     var journal: URL?
     var profile = false
     var top: Int?
@@ -109,7 +104,7 @@ struct Options {
     #if !os(Android)
     var models: LoomModelAssetSource?
     #endif
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     var sounds: SoundFiles?
     var overrides: URL?
     #endif
@@ -199,7 +194,7 @@ struct Options {
                 continue
             }
             if argument == "--watch" {
-                #if os(Linux) || os(Windows)
+                #if LOOM_PORTABLE
                 seenOptions.append(argument)
                 watch = true
                 continue
@@ -207,7 +202,7 @@ struct Options {
                 throw Failure("--watch is only available on Linux and Windows")
                 #endif
             }
-            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            #if LOOM_CAPTURE && LOOM_PORTABLE
             if argument == "--inspect" {
                 seenOptions.append(argument)
                 inspect = true
@@ -242,7 +237,7 @@ struct Options {
             guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
             seenOptions.append(argument)
             switch argument {
-            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            #if LOOM_CAPTURE && LOOM_PORTABLE
             case "--test":
                 guard tests == nil else { throw Failure("--test takes one path") }
                 tests = URL(fileURLWithPath: value)
@@ -292,6 +287,7 @@ struct Options {
                 guard let count = Int(value), count > 0 else { throw Failure("--tokens needs a positive integer") }
                 tokens = count
             #endif
+            case "--pictures": checkPictures = URL(fileURLWithPath: value, isDirectory: true)
             case "--data": checkData = value.split(separator: ",").map(String.init)
             case "--steps": checkSteps = value.split(separator: ",").map(String.init)
             case "--find": checkKinds = value.split(separator: ",").map(String.init)
@@ -313,7 +309,7 @@ struct Options {
             #if !os(Android)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
             #endif
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
             case "--overrides":
                 var isFolder: ObjCBool = false
@@ -354,7 +350,7 @@ struct Options {
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], Array(paths), released: argument == "--drop"))
             case "--bench": bench = value
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             case "--spell": spell = value
             #endif
             case "--glass":
@@ -378,7 +374,7 @@ struct Options {
             return
         }
         if tests != nil {
-            if let otherOption = seenOptions.first(where: { !["--test", "--filter", "--prelude", "--scenario"].contains($0) }) {
+            if let otherOption = seenOptions.first(where: { !["--test", "--filter", "--prelude", "--scenario", "--strings"].contains($0) }) {
                 throw Failure("--test cannot be combined with \(otherOption)")
             }
             guard screen == nil else { throw Failure("--test takes one path") }
@@ -415,11 +411,26 @@ struct Options {
         guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
         let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
         if check {
-            let allowed = ["--check", "--data", "--steps", "--find", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
+            let allowed = ["--check", "--data", "--steps", "--find", "--pictures", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
             if let otherOption = seenOptions.first(where: { !allowed.contains($0) }) { throw Failure("--check cannot be combined with \(otherOption)") }
             guard screen != nil else { throw Failure("--check requires a screen") }
-        } else if checkData != nil || checkSteps != nil || checkKinds != nil {
-            throw Failure("--data, --steps and --find require --check")
+            if checkPictures != nil, explicitThemeName != nil { throw Failure("--pictures needs both Day and Night; pass a theme file without a name") }
+            if let directory = checkPictures, let report {
+                let parent = report.standardizedFileURL.deletingLastPathComponent()
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder), isFolder.boolValue else {
+                    throw Failure("--json needs an existing parent directory")
+                }
+                func canonical(_ url: URL) -> String {
+                    let file = url.standardizedFileURL
+                    return file.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent).path.lowercased()
+                }
+                let folder = canonical(directory), path = canonical(report)
+                guard path != folder, !path.hasPrefix(folder + "/") else { throw Failure("--json must be outside the new picture directory") }
+                guard !FileManager.default.fileExists(atPath: report.path) else { throw Failure("--pictures requires a new --json file") }
+            }
+        } else if checkData != nil || checkSteps != nil || checkKinds != nil || checkPictures != nil {
+            throw Failure("--data, --steps, --find and --pictures require --check")
         } else if inspect {
             if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
                 throw Failure("--inspect cannot be combined with \(otherOption)")
@@ -513,14 +524,14 @@ struct Options {
         icons = icons ?? find("icons") ?? find("icons.lvt")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         sounds = sounds ?? find("sounds/sounds.json").flatMap(SoundFiles.found)
         #endif
     }
 
     var files: [URL] {
         var files = [screen, mock, theme, strings].compactMap { $0 } + (prelude.map(Prelude.files) ?? [])
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if let overrides, let screen { files += ["components.loom", screen.lastPathComponent].map(overrides.appendingPathComponent) }
         #endif
         return files
@@ -536,7 +547,7 @@ struct Options {
         #if !os(Android)
         next.models = models
         #endif
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         next.sounds = sounds
         next.overrides = overrides
         #endif

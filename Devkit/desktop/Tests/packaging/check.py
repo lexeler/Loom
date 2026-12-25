@@ -31,6 +31,8 @@ def check(root: Path, env: dict[str, str], release: Path) -> None:
         raise AssertionError(copies)
     if packaged.with_name("loom-webkit").exists() != WEBKIT:
         raise AssertionError("loom-webkit")
+    if packaged.with_name("Phosphor-license.txt").exists() == (sys.platform == "darwin"):
+        raise AssertionError("Phosphor-license.txt")
     zones = {file.name for file in packaged.parent.glob("zoneinfo/*.res")}
     if zones != (set() if sys.platform == "darwin" else ZONE_FILES):
         raise AssertionError(zones)
@@ -54,13 +56,14 @@ def main() -> None:
             env.pop(key, None)
         env["CARGO_HOME"] = str(root / "cargo-home")
         env["CDPATH"] = "."
-        for folder in ("desktop/demo", "desktop/fixtures", "gpui/src", "gpui/fonts", "webkit/src"):
+        for folder in ("desktop/demo", "desktop/fixtures", "gpui/src", "gpui/fonts", "gpui/symbols", "webkit/src"):
             (root / folder).mkdir(parents=True)
         for name in ("package.sh", "package-library.py"):
             shutil.copy(Path(__file__).resolve().parents[2] / name, root / "desktop")
         shutil.copytree(ZONES, root / "desktop/zoneinfo")
         (root / "desktop/README.md").touch()
         (root / "gpui/fonts/license.txt").touch()
+        (root / "gpui/symbols/license.txt").touch()
         (root / "gpui/unicode-license.txt").touch()
         (root / "gpui/src/lib.rs").write_text(
             '#[used]\nstatic BUILT: [u8; 9] = if cfg!(target_feature = "avx2") '
@@ -68,7 +71,7 @@ def main() -> None:
         )
         (root / "gpui/Cargo.toml").write_text(
             '[package]\nname = "loom-gpui"\nversion = "0.1.0"\nedition = "2024"\n'
-            "[features]\ncapture = []\ndesktop = []\n"
+            "[features]\ncapture = []\ndesktop = []\npipewire-camera = []\n"
         )
         (root / "webkit/src/main.rs").write_text("fn main() {}\n")
         (root / "webkit/Cargo.toml").write_text(

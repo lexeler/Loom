@@ -16,17 +16,7 @@ private struct Change {
 
     var isValid: Bool {
         guard destination.isFinite else { return false }
-        if let timing {
-            guard timing.hasFiniteParameters, timing.duration.isFinite, timing.delay.isFinite, timing.delay >= 0,
-                  (timing.delay + timing.duration).isFinite else { return false }
-            switch timing.kind {
-            case .timing: break
-            case let .bezier(a, b, c, d):
-                guard (0...1).contains(a), b.isFinite, (0...1).contains(c), d.isFinite else { return false }
-            case let .spring(m, k, d, t):
-                guard m.isFinite, k.isFinite, d.isFinite, t.isFinite, m > 0, k > 0, d >= 0, t >= 0 else { return false }
-            }
-        }
+        if let timing, !timing.isPlayable { return false }
         if let segments, segments.count != keyframes.count + 1 { return false }
         var last = 0.0
         for frame in keyframes {

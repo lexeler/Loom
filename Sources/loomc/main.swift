@@ -9,6 +9,7 @@ import ucrt
 import Foundation
 import LoomCore
 import LoomFuzz
+import LoomLanguageServer
 import LoomTools
 
 let arguments = CommandLine.arguments
@@ -40,6 +41,12 @@ if arguments.count >= 2 && (arguments[1] == "fuzz" || arguments[1] == "fuzz-run"
         )
         exit(code)
     }
+}
+
+if arguments.dropFirst().first == "lsp" { exit(LoomLanguageServer.serve(Array(arguments.dropFirst(2)))) }
+if arguments.count == 2, ["help", "--help", "-h"].contains(arguments[1]) {
+    FileHandle.standardOutput.write(Data((LoomPortableCommandLine.usage() + LoomLanguageServer.usage()).utf8))
+    exit(0)
 }
 
 LoomPortableCommandLine.main()

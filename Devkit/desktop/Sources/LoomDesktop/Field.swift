@@ -93,7 +93,7 @@ final class Field {
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     var spelling = FieldSpelling()
     #endif
 
@@ -369,12 +369,36 @@ struct FieldLayout {
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {
         guard !edit.text.isEmpty else { return FieldSpot(offset: 0, line: 0) }
-        let byte = block.byte(line, x - lead(line))
-        return FieldSpot(offset: secure ? offset(byte: byte) : edit.character(at: offset(byte: byte)), line: line, isAtGlyph: true)
+        let local = (wraps && isRightToLeft(line) ? min(x, Double(area.maxX)) : x) - lead(line), found = block.byte(line, local)
+        let byte = secure ? found : min(found, content(line)?.upperBound ?? found)
+        let offset = secure ? offset(byte: byte) : edit.character(at: offset(byte: byte))
+        let glyph = FieldSpot(offset: offset, line: line, isAtGlyph: true)
+        func distance(_ place: LoomCaretPlaces.Place) -> Double { abs(Double(place.x) - local) }
+        guard let places = places(line), let nearest = places.places.min(by: { distance($0) < distance($1) }) else { return glyph }
+        guard distance(nearest) + 0.5 < abs(block.x(line, self.byte(offset)) - local) else { return glyph }
+        let isNear = places.place(of: offset).map { distance($0) <= distance(nearest) + 0.5 } == true
+        return FieldSpot(offset: isNear ? offset : nearest.index, line: line)
+    }
+
+    private func covered(_ line: Int, _ x: Double) -> Int? {
+        guard block.isTwoWay, !secure, !edit.text.isEmpty, let content = content(line) else { return nil }
+        guard content.upperBound - content.lowerBound <= Self.longestSeenLine else { return nil }
+        let text = edit.text
+        let from = text.utf8.index(text.startIndex, offsetBy: content.lowerBound - prefix)
+        var byte = content.lowerBound, offset = from.utf16Offset(in: text)
+        for character in text[from...] {
+            let next = byte + character.utf8.count
+            guard next <= content.upperBound else { break }
+            if block.extents(line, byte..<next).contains(where: { x >= $0.lowerBound && x < $0.upperBound }) { return offset }
+            byte = next
+            offset += character.utf16.count
+        }
+        return nil
     }
 
     func character(under p: CGPoint) -> Int {
         let found = spot(p), offset = found.offset, line = found.line
+        if let shown = covered(line, Double(p.x) - lead(line)) { return shown }
         guard offset > 0 else { return 0 }
         let before = edit.before(offset), start = byte(before), end = byte(offset)
         guard start >= block.start(line) else { return offset }
@@ -499,7 +523,7 @@ struct FieldLayout {
     func edge(_ offset: Int, end: Bool) -> FieldSpot {
         guard block.lines > 1 else { return FieldSpot(offset: end ? edit.length : 0, line: 0) }
         let line = line(offset, byte(offset))
-        return FieldSpot(offset: self.offset(byte: end ? block.end(line) : block.start(line)), line: line)
+        return FieldSpot(offset: self.offset(byte: end ? content(line)?.upperBound ?? block.end(line) : block.start(line)), line: line)
     }
 
     func step(_ offset: Int, lines: Int) -> FieldSpot {

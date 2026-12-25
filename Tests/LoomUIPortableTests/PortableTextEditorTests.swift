@@ -67,6 +67,39 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertFalse(key("backspace"))
     }
 
+    func testAViewSpeaksWithTheLabelOfItsEditor() {
+        view.setAccessibilityLabel("Message")
+        XCTAssertEqual(editor.accessibility.label, "Message")
+        XCTAssertEqual(view.accessibilityLabel(), "Message")
+        editor.detach()
+        XCTAssertNil(view.accessibilityLabel())
+        view.setAccessibilityLabel("Page")
+        XCTAssertEqual(view.accessibilityLabel(), "Page")
+        XCTAssertEqual(editor.accessibility.label, "Message")
+    }
+
+    func testKeysTakeOneWordOfATextWithoutSpaces() {
+        let word: LoomModifierFlags = TextEditorKeys.platform == .mac ? .option : main
+        editor.insert("我们周末去公园散步", replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(key("backspace", word))
+        XCTAssertEqual(editor.string, "我们周末去公园")
+        XCTAssertTrue(key("z", main))
+        XCTAssertEqual(editor.string, "我们周末去公园散步")
+        editor.select(NSRange(location: 2, length: 0))
+        XCTAssertTrue(key("delete", word))
+        XCTAssertEqual(editor.string, "我们去公园散步")
+        XCTAssertTrue(key("right", word))
+        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
+        XCTAssertTrue(key("right", word.union(.shift)))
+        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 2))
+        XCTAssertTrue(key("left", word))
+        XCTAssertTrue(key("left", word))
+        XCTAssertEqual(editor.selection, NSRange(location: 2, length: 0))
+        pointer(.primaryDown, at: 5, clicks: 2)
+        pointer(.primaryUp, at: 5, clicks: 2)
+        XCTAssertEqual(editor.selection, NSRange(location: 5, length: 2))
+    }
+
     func testAHandlerOfTheWindowComesBeforeTheEditor() {
         let owner = NSObject()
         window.router.setKey(LoomKeyNames.code(of: "enter") ?? 0, with: owner, priority: .modal, modifiers: nil) { _ in .invoked }
