@@ -17,8 +17,6 @@ final class TokenList {
         let clears: Bool
     }
 
-    enum Step { case select(UInt32?), remove(Token, next: UInt32?) }
-
     static let tallest: CGFloat = 108
     private static let row: CGFloat = 22
     private static let gap = CGSize(width: 5, height: 4)
@@ -121,21 +119,12 @@ final class TokenList {
         e.scrollOffset.y = min(over, max(0, min(top, max(offset, top + Self.row + Self.gap.height * 2 - e.frame.height))))
     }
 
-    func step(_ key: String, from selected: UInt32?, typed: Bool) -> Step? {
-        let tokens = removed.isEmpty ? tokens : tokens.filter { !removed.contains($0.part) }
-        let index = selected.flatMap { part in tokens.firstIndex { $0.part == part } }
-        switch key {
-        case mirrored ? "right" : "left":
-            guard index != nil || !mirrored || !typed else { return nil }
-            guard let last = tokens.last else { return nil }
-            return .select(index.map { tokens[max(0, $0 - 1)].part } ?? last.part)
-        case mirrored ? "left" : "right":
-            return index.map { .select($0 + 1 < tokens.count ? tokens[$0 + 1].part : nil) }
-        case "backspace":
-            guard let index else { return tokens.last.map { .select($0.part) } }
-            return .remove(tokens[index], next: index + 1 < tokens.count ? tokens[index + 1].part : nil)
-        default: return nil
-        }
+    var kept: [Token] { removed.isEmpty ? tokens : tokens.filter { !removed.contains($0.part) } }
+
+    func key(_ name: String, selected: Bool, typed: Bool) -> LoomTokenStep.Key? {
+        if name == (mirrored ? "right" : "left") { return selected || !mirrored || !typed ? .left : nil }
+        if name == (mirrored ? "left" : "right") { return .right }
+        return ["backspace": .deleteBackward, "enter": .insertNewline][name]
     }
 }
 

@@ -3312,8 +3312,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func removes(_ e: Element, before edit: LoomTextEdit) -> Bool {
-        guard let action = e.style.onRemove, edit.selection == 0..<0,
-              e.kind == .textField ? edit.length == 0 : e.kind == .tokenField && e.style.stepCount == 0 else { return false }
+        guard e.kind == .textField, edit.selection == 0..<0, case let .remove(action) = LoomFieldStep(.deleteBackward, in: e, empty: edit.length == 0) else { return false }
         runtime.perform(action: action, on: e, arguments: [.null])
         return true
     }
@@ -3425,13 +3424,23 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [.int(token.id)], directInput: true) }
     }
 
-    private func stepTokens(_ field: Field, _ e: Element, _ key: String) -> Bool {
-        guard e.kind == .tokenField, !isBusy(e), field.edit.marked == nil, field.edit.selection.isEmpty, field.edit.caret == 0,
-              let step = type.tokens(e).step(key, from: field.token, typed: !field.edit.text.isEmpty) else { return false }
-        switch step {
-        case let .select(token): select(token, in: field)
-        case let .remove(token, next: next):
-            select(next, in: field)
+    private func stepTokens(_ field: Field, _ e: Element, _ name: String) -> Bool {
+        guard e.kind == .tokenField, !isBusy(e), field.edit.marked == nil else { return false }
+        let list = type.tokens(e), selection = field.edit.selection
+        var tokens = list.kept
+        let selected = field.token.flatMap { part in tokens.firstIndex { $0.part == part } }
+        let step = LoomTokenStep(list.key(name, selected: selected != nil, typed: !field.edit.text.isEmpty), enabled: true,
+                                 text: NSRange(location: selection.lowerBound, length: selection.count), selected: selected, count: tokens.count,
+                                 removesAtStart: e.style.onRemove != nil && e.style.stepCount == 0)
+        guard step.handled else { return false }
+        switch step.action {
+        case .keep: break
+        case let .select(index): select(index.map { tokens[$0].part }, in: field)
+        case .edit: select(nil, in: field)
+        case .removeAtStart: if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [.null]) }
+        case let .remove(index):
+            let token = tokens.remove(at: index)
+            if case let .select(next?) = LoomTokenStep.afterRemoving(index, count: tokens.count) { select(tokens[next].part, in: field) } else { select(nil, in: field) }
             remove(token, from: e)
         }
         return true
@@ -3569,7 +3578,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             } else if let tap = e.style.onTap {
                 if !isBusy(e) { runtime.perform(action: tap, on: e, arguments: [.string(field.edit.text)], directInput: true) }
                 takeBoundText(field)
-            } else if action == 100, Field.takesLines(e) {
+            } else if action == 100, LoomFieldStep.takesLines(e) {
                 return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
             }
             if action == 6 { focus(nil) } else { return finishImeEdit(field, LoomFieldEditResult()) }
@@ -4024,7 +4033,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if let child = keyboardChild { return child.key(name, modifiers: modifiers) }
-        func addsLine(_ e: Element?) -> Bool { name == "enter" && modifiers & 5 != 0 && !command && e.map(Field.takesLines) == true }
+        func addsLine(_ e: Element?) -> Bool { name == "enter" && modifiers & 5 != 0 && !command && e.map(LoomFieldStep.takesLines) == true }
         if !addsLine(painter.field?.element), let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key.name, name, field.edit.selection) == true { return }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let taken = documentTakes(name, typedInto: e, modifiers: modifiers) {
             guard !taken, settleField(field) else { return }
@@ -4040,7 +4049,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if ["backspace", "escape"].contains(name) { return }
         }
         if e.kind == .codeField, name != "escape" { return codeKey(name, e, field, modifiers: modifiers) }
-        if !word, !command, !extending || name == "backspace", stepTokens(field, e, name) { return }
+        if !word, !command, !extending || name == "backspace" || name == "enter", stepTokens(field, e, name) { return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
         func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
@@ -4061,14 +4070,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if layout.isRightToLeft(at: edit.caret) { name = name == "left" ? "right" : "left" }
         }
         switch name {
-        case "enter" where addsLine(e): edited(field) { $0.replace(with: "\n", as: .typing) }
         case "enter":
-            if !e.style.secretField.isEmpty { return submit(e, edit.text) }
-            if let action = e.style.onTap {
-                if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
-                return
+            switch LoomFieldStep(.submit, in: e, breaksLine: addsLine(e), empty: false) {
+            case .newline: edited(field) { $0.replace(with: "\n", as: .typing) }
+            case .submitSecret: submit(e, edit.text)
+            case let .submit(action): if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
+            default: if !LoomFieldStep.takesLines(e) { returned?() }
             }
-            if !Field.takesLines(e) { returned?() } else if !command { edited(field) { $0.replace(with: "\n", as: .typing) } }
         case "backspace":
             if removes(e, before: edit) { return }
             edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "", as: .deleting) }

@@ -2549,7 +2549,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 LoomSecureField.configure(field, secure: e.style.secure)
                 nativeStamps[id] = nil
             }
-            let multiline = LoomMultilineField.applies(e)
+            let multiline = LoomFieldStep.takesLines(e)
             if multiline != multilineFields.contains(id) {
                 LoomMultilineField.configure(field, multiline: multiline)
                 if multiline { multilineFields.insert(id) } else { multilineFields.remove(id) }
@@ -3239,9 +3239,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
         let event = ownKeyEvent(NSApp.currentEvent)
         let taken = refreshingEditor(id, e, control, textView) { takesFieldKey(selector, e, event: event) }
-        let command = LoomFieldCommand(NSStringFromSelector(selector))
-        switch LoomHostedField.command(e, taken: taken, backspace: command == .deleteBackward, newline: command == .submit, empty: textView.string.isEmpty) {
-        case .pass: return false
+        if taken { return true }
+        switch LoomFieldStep(LoomFieldCommand(NSStringFromSelector(selector)), in: e, empty: textView.string.isEmpty) {
+        case .pass, .newline: return false
         case .handled: return true
         case let .remove(remove):
             refreshingEditor(id, e, control, textView) { runtime.perform(action: remove, on: e, arguments: [.null]) }

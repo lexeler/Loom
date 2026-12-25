@@ -56,27 +56,4 @@ final class HostedFieldEditingTests: XCTestCase {
         XCTAssertEqual(edits, [.string("private")])
         XCTAssertEqual(runtime.value(of: "seen"), .string("abc"))
     }
-
-    func testCommandPrecedenceAndLazyEditorRead() {
-        let field = Element(node: 0, kind: .textField, scope: .empty)
-        var reads = 0
-        func command(taken: Bool = false, backspace: Bool = false, newline: Bool = false, empty: Bool = true) -> LoomHostedField.Command {
-            func isEmpty() -> Bool { reads += 1; return empty }
-            return LoomHostedField.command(field, taken: taken, backspace: backspace, newline: newline, empty: isEmpty())
-        }
-        XCTAssertEqual(command(), .pass)
-        XCTAssertEqual(command(newline: true), .handled)
-        XCTAssertEqual(command(backspace: true), .pass)
-        field.storedStyle.onTap = 7
-        field.storedStyle.onRemove = 8
-        XCTAssertEqual(command(taken: true, backspace: true), .handled)
-        XCTAssertEqual(command(taken: true, newline: true), .handled)
-        XCTAssertEqual(command(newline: true), .submit(7))
-        field.storedStyle.secretField = "password"
-        XCTAssertEqual(command(newline: true), .submitSecret)
-        XCTAssertEqual(reads, 0)
-        XCTAssertEqual(command(backspace: true, empty: false), .pass)
-        XCTAssertEqual(command(backspace: true), .remove(8))
-        XCTAssertEqual(reads, 2)
-    }
 }

@@ -472,6 +472,14 @@ final class FieldTests: XCTestCase {
         guard captured else { throw Failure("Could not initialize the desktop text system") }
     }
 
+    func testPlainReturnAddsNoLineToATallFieldAndShiftReturnAddsOne() throws {
+        let (screen, field) = try noteScreen("one", ".lineLimit(4)")
+        screen.key("enter", modifiers: 0)
+        XCTAssertEqual(field.edit.text, "one")
+        screen.key("enter", modifiers: 1)
+        XCTAssertEqual(field.edit.text.filter(\.isNewline).count, 1)
+    }
+
     private func noteScreen(_ note: String, _ options: String = "") throws -> (Screen, Field) {
         try startTextSystem()
         let document = try LoomCompiler.compile("""
@@ -1137,7 +1145,7 @@ final class FieldTests: XCTestCase {
             return field.edit.text
         }
         type("hello")
-        press("enter")
+        screen.key("enter", modifiers: 1)
         type("you")
         XCTAssertEqual(undo(), "")
         screen.key("z", modifiers: 17)

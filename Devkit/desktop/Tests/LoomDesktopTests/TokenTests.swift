@@ -288,6 +288,24 @@ final class TokenTests: XCTestCase {
         }
     }
 
+    func testReturnStaysInTheTokenField() throws {
+        let screen = try open(Self.plain + ".onTap { emit(\"tap\", query) }")
+        screen.focus(on: "t")
+        type(screen, "a")
+        press(screen, "enter")
+        press(screen, "enter", modifiers: 1)
+        XCTAssertEqual(events, ["change a"])
+    }
+
+    func testOnlyAPlainBackspaceAsksToRemoveWhatIsBeforeAnEmptyTokenField() throws {
+        let screen = try open(Self.plain, people: 0)
+        screen.focus(on: "t")
+        press(screen, "backspace", modifiers: 16)
+        XCTAssertEqual(events, [])
+        press(screen, "backspace")
+        XCTAssertEqual(events, ["remove nil"])
+    }
+
     func testAClickBesideTheTokensShowsTheText() throws {
         let screen = try open(Self.plain, people: 40, named: false)
         XCTAssertEqual(try field(screen).frame, .zero)
@@ -416,6 +434,13 @@ final class TokenTests: XCTestCase {
             XCTAssertFalse(screen.editing, state)
             XCTAssertEqual(tokens(screen).map(\.enabled), [false, false, false], state)
         }
+    }
+
+    func testAFieldThatTurnedBusyAsksToRemoveNothing() throws {
+        let screen = try open(Self.plain + ".busy(people.count == 2)")
+        screen.focus(on: "t")
+        press(screen, "backspace", "backspace", "backspace")
+        XCTAssertEqual(events, ["remove 3"])
     }
 
     func testAScreenThatDeclinesFocusSelectsNoToken() throws {

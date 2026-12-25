@@ -5,10 +5,6 @@ enum LoomMultilineField {
     static let horizontalInset: CGFloat = 8
     static let textPadding: CGFloat = 2
 
-    static func applies(_ e: Element) -> Bool {
-        e.kind == .textField && e.style.lineLimit >= 2 && !e.style.secure
-    }
-
     static func size(_ e: Element, font: LoomFont, maxWidth: CGFloat) -> CGSize {
         let width = maxWidth.isFinite ? maxWidth : 200
         let textWidth = width - 2 * horizontalInset - 2 * textPadding
