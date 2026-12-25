@@ -39,14 +39,17 @@ enum RenderedInspection {
         return visit(root)
     }
 
-    static func frame(_ element: Element, presentation: (LoomHostLayer) -> CGRect?) -> CGRect {
-        if element.kind.isTransparent {
-            let drawn = element.layoutChildren.reduce(CGRect.null) { union, child in
-                let rect = frame(child, presentation: presentation)
-                return rect.isEmpty ? union : union.union(rect)
-            }
-            if !drawn.isNull { return drawn }
+    static func childBounds(_ element: Element, frame: (Element) -> CGRect) -> CGRect? {
+        guard element.kind.isTransparent else { return nil }
+        let drawn = element.layoutChildren.reduce(CGRect.null) { union, child in
+            let rect = frame(child)
+            return rect.isEmpty ? union : union.union(rect)
         }
+        return drawn.isNull ? nil : drawn
+    }
+
+    static func frame(_ element: Element, presentation: (LoomHostLayer) -> CGRect?) -> CGRect {
+        if let drawn = childBounds(element, frame: { frame($0, presentation: presentation) }) { return drawn }
         if let layer = element.renderObject as? LoomHostLayer, let rect = presentation(layer),
            rect.width.isFinite, rect.height.isFinite, rect.minX.isFinite, rect.minY.isFinite {
             return rect

@@ -21,9 +21,9 @@ final class PortableLoomViewTests: XCTestCase {
         var takesPinch = false
         var secretTexts: [String: String] = [:]
 
-        init(_ request: LoomViewSurfaceRequest) {
+        init(_ request: LoomViewSurfaceRequest, visibleRowsOnly: Bool = false) {
             session = LoomLayoutSession(document: request.document, state: request.state, measurer: Measurer(), environment: request.environment,
-                                        libraries: request.context.libraries, trust: request.trust)
+                                        libraries: request.context.libraries, trust: request.trust, visibleRowsOnly: visibleRowsOnly)
         }
 
         func wear(_ theme: LoomTheme) {}
@@ -607,10 +607,18 @@ final class PortableLoomViewTests: XCTestCase {
         """
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
         func rect(_ id: String) throws -> CGRect { view.rect(of: try XCTUnwrap(view.element(id: id))) }
+        for id in ["moved", "scaled", "turned"] {
+            let element = try XCTUnwrap(view.element(id: id))
+            XCTAssertEqual(view.renderedFrame(element), view.rect(of: element), id)
+        }
         XCTAssertEqual(try rect("moved"), CGRect(x: 34, y: 45, width: 20, height: 10))
         XCTAssertEqual(try rect("scaled"), CGRect(x: -10, y: -5, width: 40, height: 20))
         XCTAssertTrue(try rect("turned").insetBy(dx: 0.01, dy: 0.01).contains(CGRect(x: 5.1, y: -4.9, width: 9.8, height: 19.8)))
         XCTAssertEqual(try rect("turned").width, 10, accuracy: 0.001)
+        let moved = try XCTUnwrap(view.element(id: "moved"))
+        moved.rendered = true
+        XCTAssertTrue(view.deepestRenderedElement(at: CGPoint(x: 40, y: 50)) { $0 === moved } === moved)
+        XCTAssertNil(view.deepestRenderedElement(at: CGPoint(x: 5, y: 5)) { $0 === moved })
         XCTAssertTrue(view.takesClick(at: CGPoint(x: 40, y: 50)))
         XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
     }
@@ -686,6 +694,23 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(view.element(id: "files")?.style.text, "zwei Dateien")
         XCTAssertEqual(view.element(id: "number")?.style.text, "1,5")
         XCTAssertEqual(view.element(id: "time")?.style.text, "02:00")
+    }
+
+    func testRenderedRowUnitesTransformedChildren() throws {
+        LoomView.makeSurface = { Surface($0, visibleRowsOnly: true) }
+        let source = """
+        List(spacing: 0) {
+            for i in range(40) key i {
+                Rect().frame(width: 100, height: 15).offset(x: 10, y: 5)
+                Rect().frame(width: 100, height: 10).offset(x: -10, y: 5)
+                Rect().frame(width: 0, height: 0).offset(x: 200)
+            }
+        }.frame(width: 100, height: 80)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 80), trust: .app)
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let row = try XCTUnwrap(list.lazyRows?[1] ?? nil)
+        XCTAssertEqual(view.renderedFrame(row), CGRect(x: -10, y: 30, width: 120, height: 25))
     }
 
     func testTheInsetOfTextFieldsReachesEverySurface() throws {

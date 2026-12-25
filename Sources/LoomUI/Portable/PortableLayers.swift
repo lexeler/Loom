@@ -554,9 +554,10 @@ public final class LoomLayerHost {
     private var arranging = false
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero, images: LoomImageSource? = nil,
-                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true) {
+                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true,
+                hostTextRegistry: LoomHostText? = nil) {
         view = LoomView(document: document, context: context, initialState: initialState, frame: CGRect(origin: .zero, size: size), images: images, trust: trust,
-                        startsSources: false, rendersInitially: false)
+                        startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry)
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         view.passesThroughUnpainted = true
@@ -575,11 +576,11 @@ public final class LoomLayerHost {
 
     public convenience init(document: Document, theme: LoomTheme = .light, initialState: [String: Value] = [:], size: CGSize = .zero, libraries: LoomLibraries = .standard,
                             images: LoomImageSource? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil,
-                            startsSources: Bool = true, rendersInitially: Bool = true) {
+                            startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         var context = LoomUIContext(theme: theme, localize: { $0 })
         context.libraries = libraries
         self.init(document: document, context: context, initialState: initialState, size: size, images: images, layers: layers, trust: trust, scale: scale,
-                  startsSources: startsSources, rendersInitially: rendersInitially)
+                  startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
     }
 
     public var runtime: LoomRuntime { view.runtime }

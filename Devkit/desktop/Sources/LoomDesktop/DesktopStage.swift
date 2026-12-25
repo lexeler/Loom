@@ -159,6 +159,11 @@ extension Screen: LoomViewSurface {
         set { painter.swipes.allows = newValue }
     }
 
+    var swipeRules: LoomSwipeWheelRules {
+        get { LoomSwipeWheelRules(needsHorizontalStart: painter.swipes.needsHorizontalStart, isInverted: painter.swipes.isInverted, claimed: claimedSwipe) }
+        set { (painter.swipes.needsHorizontalStart, painter.swipes.isInverted, claimedSwipe) = (newValue.needsHorizontalStart, newValue.isInverted, newValue.claimed) }
+    }
+
     func closeSwipedRow() {
         painter.swipes.close()
         loom_host_redraw()
@@ -394,6 +399,10 @@ extension Screen: LoomViewSurface {
         hostWheel = { [weak self] point, wheel in
             guard let self, let view = self.hostingView, view.onUnconsumedScrollWheel != nil else { return false }
             return DesktopStage.holding(view)?.offers(wheel, to: view, at: point, modifiers: self.scrollModifiers) == true
+        }
+        claimedWheel = { [weak self] point, wheel in
+            guard let self, let claimed = self.claimedSwipe, let view = self.hostingView else { return }
+            DesktopStage.holding(view).map { claimed($0.event(wheel, in: view, at: point, modifiers: self.scrollModifiers)) }
         }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
@@ -1134,11 +1143,15 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     fileprivate func offers(_ wheel: HostWheel, to view: LoomView, at p: CGPoint, modifiers: UInt32) -> Bool {
-        let unit = wheel.precise ? 1 : Screen.wheelLineHeight, touches = wheel.precise && wheel.momentum.isEmpty
-        let event = self.wheel(touches ? gesture : [], view.convert(p, to: nil), dx: wheel.dx / unit, dy: wheel.dy / unit)
+        if wheel.touches { offered = view }
+        return view.takesUnconsumedWheel(event(wheel, in: view, at: p, modifiers: modifiers))
+    }
+
+    fileprivate func event(_ wheel: HostWheel, in view: LoomView, at p: CGPoint, modifiers: UInt32) -> LoomInputEvent {
+        let unit = wheel.precise ? 1 : Screen.wheelLineHeight
+        let event = self.wheel(wheel.touches ? gesture : [], view.convert(p, to: nil), dx: wheel.dx / unit, dy: wheel.dy / unit)
         (event.eventMomentum, event.eventModifiers, event.hasPreciseScrollingDeltas) = (wheel.momentum, Screen.flags(modifiers), wheel.precise)
-        if touches { offered = view }
-        return view.takesUnconsumedWheel(event)
+        return event
     }
 
     func endScroll(_ phase: LoomEventPhase) -> Bool {

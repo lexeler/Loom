@@ -848,7 +848,7 @@ public final class TextSystem: TextMeasurer {
         return b
     }
 
-    private func cached(_ k: TextKey, width: CGFloat, generation g: Int? = nil) -> TextBox? {
+    func cached(_ k: TextKey, width: CGFloat, generation g: Int? = nil) -> TextBox? {
         let (k, hosted) = resolveHost(k, generation: g)
         if let hosted { return hosted.serves(width) ? hosted : nil }
         lock.lock()
