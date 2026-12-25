@@ -115,6 +115,8 @@ final class StepSliderTests: XCTestCase {
 
     func testAClickReportsItsStepOnceTheThumbHasSettled() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
+        GlassClock.override = { screen.clock.now }
+        defer { GlassClock.override = nil }
         click(screen, 386)
         XCTAssertEqual(picked, [])
         screen.frame(size, scale: 1, time: 0.1)
