@@ -59,11 +59,12 @@ public enum LoomGameValues {
                 })),
             ]
             if let art = pixels[ts.image] { pairs.append(("pixels", art)) }
-            return .record(LoomRecord(pairs: pairs))
+            return .record(LoomRecord(pairs: pairs + looks(ts)))
         }
         let layers: [Value] = map.layers.indices.map { i in
             let l = map.layers[i]
-            return .record(LoomRecord(pairs: [
+            let tint: [(String, Value)] = l.tint == LoomTilemap.untinted ? [] : [("tint", .int(Int(l.tint)))]
+            return .record(LoomRecord(pairs: tint + [
                 ("name", .string(l.name)), ("w", .int(l.width)), ("h", .int(l.height)), ("gids", .string(map.encodedGids(layer: i))),
                 ("visible", .bool(l.visible)), ("opacity", .double(Double(l.opacity))), ("collides", .bool(l.collides)),
                 ("ox", .double(Double(l.offset.x))), ("oy", .double(Double(l.offset.y))), ("px", .double(Double(l.parallax.x))), ("py", .double(Double(l.parallax.y))),
@@ -74,9 +75,9 @@ public enum LoomGameValues {
                 ("id", .int(o.id)), ("name", .string(o.name)), ("type", .string(o.type)),
                 ("x", .double(Double(o.x))), ("y", .double(Double(o.y))), ("w", .double(Double(o.width))), ("h", .double(Double(o.height))),
                 ("props", .record(LoomRecord(o.properties.mapValues { .string($0) }))),
-            ]))
+            ] + outline(o)))
         }
-        return .record(LoomRecord(pairs: [
+        return .record(LoomRecord(pairs: scenery(map, pixels: pixels) + [
             ("w", .int(map.width)), ("h", .int(map.height)), ("tw", .int(map.tileWidth)), ("th", .int(map.tileHeight)),
             ("tilesets", .list(tilesets)), ("layers", .list(layers)), ("objects", .list(objects)),
         ]))
@@ -115,6 +116,7 @@ public enum LoomGameValues {
                                         tileWidth: int(ts["tw"], tw, 1...1024), tileHeight: int(ts["th"], th, 1...1024),
                                         columns: int(ts["cols"], 1, 1...4096), tileCount: int(ts["count"], 0, 0...(1 << 24)),
                                         margin: int(ts["margin"], 0, 0...1024), spacing: int(ts["spacing"], 0, 0...1024), tiles: tiles))
+            readLooks(ts, into: &tilesets[tilesets.count - 1])
         }
         var layers: [LoomTileLayer] = []
         var cells = 0
@@ -126,6 +128,7 @@ public enum LoomGameValues {
             layers.append(LoomTileLayer(name: string(l["name"]), width: lw, height: lh, gids: gids, visible: l["visible"]?.isTruthy ?? true,
                                         opacity: max(0, min(1, float(l["opacity"], 1))), collides: l["collides"]?.isTruthy ?? true,
                                         offset: SIMD2(float(l["ox"]), float(l["oy"])), parallax: SIMD2(float(l["px"], 1), float(l["py"], 1))))
+            layers[layers.count - 1].tint = tint(l["tint"])
         }
         let objects: [LoomMapObject] = (r["objects"]?.asList ?? []).prefix(LoomTilemap.maxObjects).compactMap { item in
             guard case let .record(o) = item else { return nil }
@@ -133,10 +136,18 @@ public enum LoomGameValues {
             if case let .record(p)? = o["props"] {
                 for k in p.keys.prefix(64) { props[String(k.prefix(256))] = string(p[k]) }
             }
-            return LoomMapObject(id: int(o["id"]), name: string(o["name"]), type: string(o["type"]),
-                                 x: float(o["x"]), y: float(o["y"]), width: float(o["w"]), height: float(o["h"]), properties: props)
+            var object = LoomMapObject(id: int(o["id"]), name: string(o["name"]), type: string(o["type"]),
+                                       x: float(o["x"]), y: float(o["y"]), width: float(o["w"]), height: float(o["h"]), properties: props)
+            readOutline(o, into: &object)
+            return object
         }
-        return (LoomTilemap(width: w, height: h, tileWidth: tw, tileHeight: th, tilesets: tilesets, layers: layers, objects: objects), pixelArt)
+        var map = LoomTilemap(width: w, height: h, tileWidth: tw, tileHeight: th, tilesets: tilesets, layers: layers, objects: objects)
+        readScenery(r, into: &map)
+        for item in (r["art"]?.asList ?? []).prefix(256) {
+            guard let list = item.asList, list.count == 2, let art = self.pixels(list[1]) else { continue }
+            pixelArt[string(list[0])] = art
+        }
+        return (map, pixelArt)
     }
 
     public static func objects(_ map: LoomTilemap) -> Value {
@@ -146,7 +157,7 @@ public enum LoomGameValues {
                 ("x", .double(Double(o.x))), ("y", .double(Double(o.y))), ("w", .double(Double(o.width))), ("h", .double(Double(o.height))),
             ]
             pairs.append(("props", .record(LoomRecord(o.properties.mapValues { .string($0) }))))
-            return .record(LoomRecord(pairs: pairs))
+            return .record(LoomRecord(pairs: pairs + outline(o)))
         })
     }
 

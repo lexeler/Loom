@@ -114,7 +114,7 @@ final class TiledExternalTilesetTests: XCTestCase {
         XCTAssertEqual(result.info(for: LoomTilemap.gidMask)?.collision, .solid)
         rejects("exceeds the gid range", try parse(entry, #"{"tilewidth":8,"tileheight":8,"tiles":[{"id":1}]}"#))
         rejects("duplicate tile id", try parse(entry, #"{"tilewidth":8,"tileheight":8,"tiles":[{"id":0},{"id":0}]}"#))
-        rejects("per-tile images", try parse(entry, #"{"tilewidth":8,"tileheight":8,"tiles":[{"id":0,"image":"tile.png"}]}"#))
+        rejects("imagewidth is missing", try parse(entry, #"{"tilewidth":8,"tileheight":8,"tiles":[{"id":0,"image":"tile.png"}]}"#))
     }
 
     func testTilesetLimitIncludesEmbeddedAndRepeatedReferences() throws {

@@ -211,6 +211,25 @@ final class GameTests: XCTestCase {
         XCTAssertTrue(screen.clock.frames.isEmpty)
     }
 
+    func testEditsOfOneLayerDoNotStarveAnother() throws {
+        let cells = [String](repeating: "1", count: 112).joined(separator: ",")
+        let set = "<tileset firstgid='1' name='set' tilewidth='1' tileheight='1' tilecount='8' columns='4'><image source='tiles' width='4' height='2'/></tileset>"
+        let layers = ["name='low' offsetx='0.25'", "name='high'"].map { "<layer width='112' height='1' \($0)><data encoding='csv'>\(cells)</data></layer>" }.joined()
+        let map = "<map orientation='orthogonal' width='112' height='1' tilewidth='1' tileheight='1'>\(set)\(layers)</map>"
+        let screen = try open(Self.art + "tilemap wide(tiled: \"\(map)\")\n" + world("Tilemap(\"wide\")"))
+        let pictures = try XCTUnwrap(screen.gamePictures), physics = try XCTUnwrap(screen.physicsSimulation)
+        XCTAssertEqual(pictures.drawn, 14)
+        physics.perform("p2d.setTile", [.int(96), .int(0), .int(3), .string("high")])
+        var gid = 3
+        func edit() {
+            for chunk in 0..<6 { physics.perform("p2d.setTile", [.int(16 * chunk + 1), .int(0), .int(gid), .string("low")]) }
+            gid = 4 - gid
+            run(screen, 1.0 / 60)
+        }
+        for _ in 0..<4 { edit() }
+        XCTAssertEqual(try pixel(at: 96, edit), try pixel(at: 96) { Canvas().fill(CGRect(x: 96, y: 0, width: 1, height: 1), Ink(1, 1, 0)) })
+    }
+
     func testSplitTileRedrawsFollowTheVisibleParts() throws {
         let screen = try open(Self.art + world("Tilemap(\"level\").id(\"map\")"))
         let pictures = try XCTUnwrap(screen.gamePictures)
@@ -223,7 +242,7 @@ final class GameTests: XCTestCase {
             canvas.t = Affine.scale(scale, 1)
             let visible = Area(left: left, top: 0, right: 8192, bottom: 32)
             defer { pictures.finish(turn: turn) }
-            return pictures.paint(map, canvas, .zero, turn: turn, visible: visible)
+            return pictures.paint(map, canvas, .zero, turn: turn, time: 0, visible: visible) == nil
         }
         let initial = pictures.drawn
         XCTAssertTrue(paint(256))
