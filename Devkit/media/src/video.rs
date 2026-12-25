@@ -8,7 +8,7 @@ use std::{
     process::{ChildStderr, ChildStdout},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, Weak,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Sender, channel},
     },
     thread,
     time::{Duration, Instant},
@@ -23,12 +23,15 @@ const MAX_REORDERED: usize = 16;
 const DISCARDED: u32 = 4;
 const MOST_STREAMS: &str = "32";
 const IDLE: Duration = Duration::from_secs(2);
+const SCALED: &str = "scale=round(iw*sar):ih";
+const EDGES: [&str; 4] = ["-map", "[row]", "-map", "[column]"];
 
 struct Input {
     file: NamedTempFile,
     demuxer: &'static str,
     decoder: &'static str,
     is_fragmented: bool,
+    seems_short: bool,
     is_plain_hd: bool,
 }
 
@@ -84,6 +87,67 @@ fn names_matrix(color: &[u8]) -> bool {
     matches!(color, [b'n', b'c', b'l', b'c' | b'x', _, _, _, _, a, b, ..] if [*a, *b] != [0, 2])
 }
 
+struct Contents {
+    frames: usize,
+    width: u64,
+    height: u64,
+}
+
+fn matroska_number(data: &[u8]) -> Option<(u64, &[u8])> {
+    let length = data.first()?.leading_zeros() as usize + 1;
+    let (number, rest) = data.split_at_checked(length).filter(|_| length <= 8)?;
+    let number = number
+        .iter()
+        .fold(0, |all, &byte| all << 8 | u64::from(byte));
+    Some((number, rest))
+}
+
+fn matroska_contents(mut data: &[u8]) -> Option<Contents> {
+    let (mut frames, mut width, mut height) = (0, 0, 0);
+    while !data.is_empty() {
+        let (kind, rest) = matroska_number(data)?;
+        let (size, body) = matroska_number(rest)?;
+        let mark = 1 << (7 * (rest.len() - body.len()));
+        let inside = usize::try_from(size ^ mark).ok();
+        let number = || {
+            let bytes = body.get(..inside?).filter(|bytes| bytes.len() <= 4)?;
+            Some(
+                bytes
+                    .iter()
+                    .fold(0, |all, &byte| all << 8 | u64::from(byte)),
+            )
+        };
+        match kind {
+            0xa0 | 0xa3 => frames += 1,
+            0xb0 => width = number()?,
+            0xba => height = number()?,
+            _ => {}
+        }
+        data = match kind {
+            0x1853_8067 | 0x1654_ae6b | 0xae | 0xe0 | 0x1f43_b675 => body,
+            _ => body.get(inside?..)?,
+        };
+    }
+    Some(Contents {
+        frames,
+        width,
+        height,
+    })
+}
+
+fn seems_short(data: &[u8], demuxer: &str) -> bool {
+    let contents = (demuxer == "matroska").then(|| matroska_contents(data));
+    contents.flatten().is_some_and(|contents| {
+        let edges = u32::try_from(contents.width)
+            .ok()
+            .zip(u32::try_from(contents.height).ok());
+        contents.frames > 0
+            && edges
+                .and_then(|(width, height)| Size::new(width, height))
+                .is_some_and(|size| Frames::new(size).fits(contents.frames))
+    })
+}
+
 impl Input {
     fn new(data: &[u8], demuxer: &'static str, decoder: &'static str) -> Option<Self> {
         let mut file = NamedTempFile::new().ok()?;
@@ -93,11 +157,12 @@ impl Input {
             demuxer,
             decoder,
             is_fragmented: demuxer == "mov" && has_fragments(data),
+            seems_short: seems_short(data, demuxer),
             is_plain_hd: demuxer == "mov" && is_plain_hd(data),
         })
     }
 
-    fn source(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
+    fn input(&self, from: Option<i64>) -> FfmpegCommand {
         let mut command = process::command();
         command
             .args(["-max_pixels", &MAX_PIXELS.to_string()])
@@ -110,20 +175,26 @@ impl Input {
         if let Some(from) = from {
             command.args(["-ss", &format!("{from}us")]);
         }
-        command
-            .arg("-i")
-            .arg(self.file.path())
-            .args(["-map", "0:v:0", "-map_metadata", "-1", "-threads", "1"])
-            .args(["-frames:v", &frames.to_string()]);
+        command.arg("-i").arg(self.file.path());
         command
     }
 
     fn command(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
-        let mut command = self.source(from, frames);
+        let mut command = self.input(from);
+        pictures(command.args(["-map", "0:v:0", "-vf", SCALED]), frames);
         command
-            .args(["-vf", "scale=round(iw*sar):ih"])
-            .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
-            .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"]);
+    }
+
+    fn edges(&self, pictures: &str) -> FfmpegCommand {
+        let mut command = self.input(None);
+        let copies = if pictures.is_empty() { 2 } else { 3 };
+        command.args([
+            "-filter_complex",
+            &format!(
+                "[0:v:0]{SCALED},split={copies}[wide][tall]{pictures};\
+                 [wide]crop=iw:1:0:0:exact=1[row];[tall]crop=1:ih:0:0:exact=1[column]"
+            ),
+        ]);
         command
     }
 
@@ -160,6 +231,9 @@ impl Input {
         let count = Arc::new(OnceLock::new());
         let (whole, packets) = thread::scope(|scope| {
             let packets = scope.spawn(|| {
+                if self.seems_short {
+                    return None;
+                }
                 let times = packet_times(&self.packets()?)?;
                 let _ = count.set(times.len());
                 Some(times)
@@ -178,6 +252,7 @@ impl Input {
 
     fn timeline(&self, packets: Option<Vec<(i64, u64)>>, shown: &Timeline) -> Option<Timeline> {
         packets
+            .or_else(|| packet_times(&self.packets()?))
             .and_then(|times| packet_timeline(&times, shown))
             .or_else(|| timeline(&self.decoded()?, MAX_CLIP_FRAMES))
     }
@@ -187,29 +262,30 @@ impl Input {
         count: Arc<OnceLock<usize>>,
         limit: usize,
     ) -> Option<(Option<Frames>, String)> {
-        let mut command = self.command(None, limit);
-        command.args([
-            "-f",
-            "tee",
-            "[f=framecrc:flush_packets=1]pipe:2|[f=rawvideo]pipe:1",
-        ]);
+        let mut command = self.edges("[whole]");
+        pictures(command.args(EDGES), limit);
+        command.args(["-flush_packets", "1", "-f", "framecrc", "pipe:2"]);
+        pictures(command.args(["-map", "[whole]"]), limit);
+        command.args(["-f", "rawvideo", "pipe:1"]);
         let (send, size) = channel();
         let (frames, info) = process::run(
             command,
-            move |output| read_frames(output, size, &count),
+            move |output| read_frames(output, Frames::new(size.recv().ok()?), &count),
             |info| read_info(info, send),
         )?;
         Some((frames, String::from_utf8(info).ok()?))
     }
 
     fn packets(&self) -> Option<String> {
-        let mut command = self.source(None, MAX_CLIP_FRAMES + 1);
-        command.args(["-c:v", "copy"]);
+        let mut command = self.input(None);
+        limited(command.args(["-map", "0:v:0"]), MAX_CLIP_FRAMES + 1).args(["-c:v", "copy"]);
         listed(command)
     }
 
     fn decoded(&self) -> Option<String> {
-        listed(self.command(None, MAX_CLIP_FRAMES + 1))
+        let mut command = self.edges("");
+        pictures(command.args(EDGES), MAX_CLIP_FRAMES + 1);
+        listed(command)
     }
 
     fn streamed(self, timeline: Timeline) -> Option<Media> {
@@ -235,6 +311,18 @@ impl Input {
             }),
         })
     }
+}
+
+fn limited(command: &mut FfmpegCommand, frames: usize) -> &mut FfmpegCommand {
+    command
+        .args(["-map_metadata", "-1", "-threads", "1"])
+        .args(["-frames:v", &frames.to_string()])
+}
+
+fn pictures(command: &mut FfmpegCommand, frames: usize) {
+    limited(command, frames)
+        .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
+        .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"]);
 }
 
 fn listed(mut command: FfmpegCommand) -> Option<String> {
@@ -444,12 +532,11 @@ fn read_info(info: ChildStderr, size: Sender<Size>) -> Option<Vec<u8>> {
     let mut info = BufReader::new(info);
     let mut header = Vec::new();
     loop {
-        let start = header.len();
-        let mut line = info.by_ref().take((MAX_INFO - start) as u64);
+        let mut line = info.by_ref().take((MAX_INFO - header.len()) as u64);
         if line.read_until(b'\n', &mut header).ok()? == 0 {
             break;
         }
-        if let Some(found) = dimensions(std::str::from_utf8(&header[start..]).ok()?) {
+        if let Some(found) = dimensions(std::str::from_utf8(&header).ok()?) {
             size.send(found).ok()?;
             break;
         }
@@ -460,10 +547,9 @@ fn read_info(info: ChildStderr, size: Sender<Size>) -> Option<Vec<u8>> {
 
 fn read_frames(
     mut output: ChildStdout,
-    size: Receiver<Size>,
+    mut frames: Frames,
     count: &OnceLock<usize>,
 ) -> Option<Frames> {
-    let mut frames = Frames::new(size.recv().ok()?);
     let mut frame = Vec::new();
     for shown in 0.. {
         frame.clear();
@@ -484,10 +570,9 @@ fn read_frames(
 }
 
 fn dimensions(info: &str) -> Option<Size> {
-    let dimensions = info
-        .lines()
-        .find_map(|line| line.strip_prefix("#dimensions 0: "))?;
-    let (w, h) = dimensions.split_once('x')?;
+    let edge = |name| info.lines().find_map(|line: &str| line.strip_prefix(name));
+    let w = edge("#dimensions 0: ")?.strip_suffix("x1")?;
+    let h = edge("#dimensions 1: ")?.strip_prefix("1x")?;
     Size::new(w.parse().ok()?, h.parse().ok()?)
 }
 
@@ -504,15 +589,19 @@ fn timeline(info: &str, limit: usize) -> Option<Timeline> {
     let mut times = Vec::new();
     for line in info.lines().filter(|s| !s.starts_with('#')) {
         let mut fields = line.split(',').map(str::trim);
-        if fields.next()? != "0" || times.len() >= limit {
-            return None;
-        }
+        let is_row = fields.next()? == "0";
         let start = fields.nth(1)?.parse().ok()?;
         let delay = fields.next()?.parse().ok()?;
-        if fields.next()?.parse::<usize>().ok()? != size.bytes {
+        let edge = if is_row { size.width } else { size.height };
+        if fields.next()?.parse::<usize>().ok()? != edge as usize * 4 {
             return None;
         }
-        times.push((start, delay));
+        if is_row {
+            if times.len() >= limit {
+                return None;
+            }
+            times.push((start, delay));
+        }
     }
     Timeline::new(size, &times)
 }
@@ -569,8 +658,8 @@ mod tests {
 
     #[test]
     fn variable_pts_and_malformed_output() {
-        let header = "#dimensions 0: 1x1\n#tb 0: 1/1000000\n";
-        let valid = format!("{header}0,0,90,10,4,0\n0,0,100,35,4,0\n0,0,135,25,4,0");
+        let header = "#tb 0: 1/1000000\n#dimensions 0: 1x1\n#dimensions 1: 1x1\n";
+        let valid = format!("{header}0,0,90,10,4,0\n1,0,90,10,4,0\n0,0,100,35,4,0\n0,0,135,25,4,0");
         let media = from_streams(&valid, black(3)).unwrap();
         assert_eq!(media.starts, [0, 10, 45]);
         assert_eq!(media.duration, 70);
@@ -579,10 +668,27 @@ mod tests {
             "",
             "0,0,0,10,4,0\n0,0,-1,10,4,0",
             "0,0,0,10,7,0",
+            "0,0,0,10,4,0\n1,0,0,10,8,0\n0,0,10,10,4,0",
             "0,0,-1,10,4,0\n0,0,9223372036854775807,10,4,0",
             "0,0,0,10,4,0\n0,0,5,18446744073709551615,4,0",
         ] {
             assert!(from_streams(&format!("{header}{bad}"), black(2)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_row_and_a_column_give_the_size() {
+        let size = |info| dimensions(info).map(|size| (size.width, size.height));
+        assert_eq!(
+            size("#dimensions 0: 512x1\n#dimensions 1: 1x100\n"),
+            Some((512, 100))
+        );
+        for bad in [
+            "#dimensions 0: 512x1\n",
+            "#dimensions 0: 512x100\n#dimensions 1: 1x100\n",
+            "#dimensions 0: 0x1\n#dimensions 1: 1x9\n",
+        ] {
+            assert_eq!(size(bad), None, "{bad}");
         }
     }
 
@@ -595,9 +701,8 @@ mod tests {
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            let (send, size) = channel();
-            send.send(Size::new(1, 1).unwrap()).unwrap();
-            let frames = read_frames(child.stdout.take().unwrap(), size, &OnceLock::new());
+            let empty = Frames::new(Size::new(1, 1).unwrap());
+            let frames = read_frames(child.stdout.take().unwrap(), empty, &OnceLock::new());
             assert_eq!(frames.map(|frames| frames.len()), count);
             child.wait().unwrap();
         }
@@ -621,10 +726,9 @@ mod tests {
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            let (send, size) = channel();
-            send.send(Size::new(1, 1).unwrap()).unwrap();
+            let empty = Frames::new(Size::new(1, 1).unwrap());
             let known = OnceLock::from(packets);
-            let frames = read_frames(child.stdout.take().unwrap(), size, &known);
+            let frames = read_frames(child.stdout.take().unwrap(), empty, &known);
             assert_eq!(frames.map(|frames| frames.len()), count);
             child.wait().unwrap();
         }
@@ -773,6 +877,46 @@ mod tests {
                 out == whole[index * bytes..(index + 1) * bytes],
                 "{name} {index}"
             );
+        }
+    }
+
+    #[test]
+    fn opening_keeps_the_pictures_and_times_of_a_single_output() {
+        for (name, demuxer, decoder) in [
+            ("sample.mp4", "mov", "h264"),
+            ("sample.webm", "matroska", "libvpx-vp9"),
+            ("resized.webm", "matroska", "libvpx-vp9"),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let input = Input::new(&data, demuxer, decoder).unwrap();
+            let mut command = input.command(None, MAX_FRAMES);
+            command.args(["-f", "tee", "[f=framecrc]pipe:2|[f=rawvideo]pipe:1"]);
+            let (pixels, info) = process::run(
+                command,
+                |output| read_bounded(output, MAX_OUTPUT),
+                |info| read_bounded(info, MAX_INFO),
+            )
+            .unwrap();
+            let mut pixels = pixels.unwrap();
+            premultiply(&mut pixels);
+            let info = String::from_utf8(info).unwrap();
+            let times: Vec<u64> = info
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(|line| line.split(',').nth(2).unwrap().trim().parse().unwrap())
+                .collect();
+            let media = input.open().unwrap();
+            let size = format!("#dimensions 0: {}x{}", media.size.width, media.size.height);
+            assert!(info.lines().any(|line| line == size), "{name}");
+            assert_eq!(media.starts, times, "{name}");
+            assert_eq!(pixels.len(), times.len() * media.size.bytes, "{name}");
+            let mut out = vec![0; media.size.bytes];
+            for (&start, expected) in times.iter().zip(pixels.chunks(media.size.bytes)) {
+                media
+                    .render(start as f64 / SECOND as f64, &mut out)
+                    .unwrap();
+                assert!(out == expected, "{name} {start}");
+            }
         }
     }
 
@@ -959,6 +1103,56 @@ mod tests {
             whole.render(seconds, &mut expected).unwrap();
             fragmented.render(seconds, &mut out).unwrap();
             assert!(out == expected, "{index}");
+        }
+    }
+
+    #[test]
+    fn frames_and_sizes_are_read_without_decoding() {
+        for (name, expected) in [
+            ("sample.webm", (5, 64, 48)),
+            ("resized.webm", (10, 64, 48)),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let found = matroska_contents(&data).unwrap();
+            assert_eq!((found.frames, found.width, found.height), expected);
+            assert!(seems_short(&data, "matroska"));
+            for length in 0..data.len().min(4096) {
+                matroska_contents(&data[..length]);
+            }
+        }
+        assert!(!seems_short(include_bytes!("../fixtures/sample.mp4"), "mov"));
+        assert!(!seems_short(b"\x1f\x43", "matroska"));
+    }
+
+    #[test]
+    fn a_wrong_guess_of_the_length_changes_nothing() {
+        for (name, demuxer, decoder) in [
+            ("long.mp4", "mov", "h264"),
+            ("sample.mp4", "mov", "h264"),
+            ("sample.webm", "matroska", "libvpx-vp9"),
+        ] {
+            let data = std::fs::read(format!("fixtures/{name}")).unwrap();
+            let open = |seems_short| {
+                let input = Input::new(&data, demuxer, decoder).unwrap();
+                Input {
+                    seems_short,
+                    ..input
+                }.open_whole().unwrap()
+            };
+            let expected = open(false);
+            let is_clip = |media: &Media| matches!(media.source, Source::Clip(_));
+            let mut frame = vec![0; expected.size.bytes];
+            let mut other = frame.clone();
+            let media = open(true);
+            assert_eq!(media.starts, expected.starts);
+            assert_eq!(media.duration, expected.duration);
+            assert_eq!(is_clip(&media), is_clip(&expected));
+            for index in [0, expected.starts.len() - 1] {
+                let at = expected.starts[index] as f64 / SECOND as f64;
+                expected.render(at, &mut frame).unwrap();
+                media.render(at, &mut other).unwrap();
+                assert!(frame == other, "{name} {index}");
+            }
         }
     }
 
