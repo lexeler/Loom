@@ -45,16 +45,26 @@ enum DesktopDocumentTests {
     }
 
     static func run(_ path: URL, options: Options) throws -> LoomTestReport {
-        try withHost(scale: options.scale) {
+        var texts: [URL: [String: String]] = [:]
+        func strings(_ file: URL?) throws -> [String: String]? {
+            guard let file else { return nil }
+            if let known = texts[file] { return known }
+            let read = try Environment(file).strings
+            texts[file] = read
+            return read
+        }
+        return try withHost(scale: options.scale) {
             try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
                 var file = try Options([url.path])
                 file.prelude = options.prelude ?? file.prelude
+                let texts = try strings(options.strings ?? file.strings)
+                file.strings = nil
                 let prelude = try Prelude.cached(file.prelude)
                 let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
                 let document = try LoomTestReport.compileFixture(url) {
                     try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
                 }
-                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
+                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file, texts: texts) }
             }
         }
     }
@@ -700,6 +710,7 @@ private final class DesktopTestScreen: LoomTestScreen {
         registry: LoomLibraries,
         scenario: LoomScenario,
         options: Options,
+        texts: [String: String]? = nil,
         diagnostics: LoomDiagnostics? = nil,
         recordCalls: Bool = true,
         profiler: LoomProfiler? = nil,
@@ -749,6 +760,7 @@ private final class DesktopTestScreen: LoomTestScreen {
             profiler: profiler
         )
         screen = try Screen(settings, state: initialState, fixture: fixture)
+        if let texts { screen.environment.strings = texts.merging(screen.environment.strings) { $1 } }
         currentSize = screen.initialSize
         screen.clock.uptime = { test.seconds }
         screen.emitted = { name, args in

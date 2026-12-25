@@ -88,21 +88,24 @@ extension GlassProgramBuilder {
         return glass(GlassProgramGlass(plan: base.sharing(lens.scene), foregroundAspect: lens.foregroundAspect, opacity: lens.opacity))
     }
 
-    private func displacement(plan: MetalGlassPlan, _ displacement: GlassSegmentedPasses.Displacement) -> Bool {
+    func displacement(plan: MetalGlassPlan, _ displacement: GlassSegmentedPasses.Displacement, replaces: Bool = false) -> Bool {
         let s = plan.root.scale
         guard let area = box(displacement.lens, scale: s) else { return true }
         var platter = plan.root
         platter.originPx = [Double(frame.originPixels[0]), Double(frame.originPixels[1])]
         var ds = displacement.scene
         ds.originPx = platter.originPx
-        let clip = texture(area.width, area.height, .rgba8Unorm)
-        let platterU = GlassProgramBuilder.padded(MetalGlassPacker.pack(scene: platter, capture: plan.pyramid.geometry), 332)
+        let clip = displacement.inside || replaces ? nil : texture(area.width, area.height, .rgba8Unorm)
         let lensU = GlassProgramBuilder.padded(MetalGlassPacker.pack(scene: ds, capture: plan.pyramid.geometry), 332)
-        draw(.controls, .clipFrag, controlBindings(.frame, uniforms: platterU, params: controlParameters(target: area)), .texture(clip, mip: 0), area: nil)
+        if let clip {
+            let platterU = GlassProgramBuilder.padded(MetalGlassPacker.pack(scene: platter, capture: plan.pyramid.geometry), 332)
+            draw(.controls, .clipFrag, controlBindings(.frame, uniforms: platterU, params: controlParameters(target: area)), .texture(clip, mip: 0), area: nil)
+        }
         var d = [Float](repeating: 0, count: 23)
         d.replaceSubrange(0..<8, with: displacement.parameters(scale: s))
+        d[8] = replaces ? 1 : 0
         d[22] = Float(s)
-        draw(.controls, .displaceFrag, controlBindings(.frame, uniforms: lensU, params: controlParameters(d, aux: area), aux: .texture(clip)), .frame, area: area)
+        draw(.controls, .displaceFrag, controlBindings(.frame, uniforms: lensU, params: controlParameters(d, aux: area), aux: clip.map { .texture($0) }), .frame, area: area)
         return true
     }
 

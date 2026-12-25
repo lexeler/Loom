@@ -60,6 +60,10 @@ public struct LoomDrawerMotionPlan: Equatable, Sendable {
         }
     }
 
+    func curves(entering: Bool) -> (slide: LoomDrawerCurvePlan, scrim: LoomDrawerCurvePlan) {
+        entering ? (enter, scrimEnter) : (exit, scrimExit)
+    }
+
     public func effectiveDuration(reducesMotion: Bool) -> TimeInterval {
         reducesMotion ? 0 : duration
     }
