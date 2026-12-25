@@ -62,6 +62,15 @@ final class ViewInspectionTests: XCTestCase {
 
     private func log(_ view: LoomView) -> [String] { view.runtime.value(of: "log")?.asList?.compactMap(\.asString) ?? [] }
 
+    func testIDLookupIncludesTheRootAndHiddenElements() throws {
+        let view = try makeView()
+        let row = try element("row", in: view)
+        XCTAssertIdentical(view.element(id: "row", within: row), row)
+        XCTAssertNil(view.element(id: "hidden", within: row))
+        let hidden = try element("hidden", in: view)
+        XCTAssertTrue(view.elements { $0 === hidden }.isEmpty)
+    }
+
     func testRowsCarryPlaceStateAndColor() throws {
         let view = try makeView()
         let rows = Dictionary(uniqueKeysWithValues: view.inspectionRows().compactMap { row in (row["id"] as? String).map { ($0, row) } })

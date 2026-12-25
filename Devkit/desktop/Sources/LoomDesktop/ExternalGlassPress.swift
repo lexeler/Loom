@@ -74,7 +74,7 @@ extension Painter {
 
     func cancelExternalGlassPresses() {
         guard !externalGlassPresses.isEmpty else { return }
-        externalGlassPresses.removeAll()
+        externalGlassPresses = externalGlassPresses.filter { _, press in press.target.isIdentity }
         loom_host_redraw()
     }
 }

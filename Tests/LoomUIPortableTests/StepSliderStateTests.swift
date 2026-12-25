@@ -137,6 +137,37 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertEqual(state.current, 3)
     }
 
+    func testGoingBackToTheHostStepIsAChangeWhileAnotherStepIsReported() {
+        var state = shown()
+        func pick(_ step: Int, at time: TimeInterval) -> Bool? {
+            _ = press(&state, step: step, time: time)
+            return state.release(reduceMotion: false, time: time)?.changes
+        }
+        XCTAssertEqual(pick(3, at: 10), true)
+        XCTAssertEqual(pick(0, at: 10.1), false)
+        XCTAssertEqual(pick(3, at: 10.2), true)
+        state.report(3)
+        XCTAssertFalse(state.show(0, count: 4, changed: false, at: 10.7))
+        XCTAssertEqual(pick(0, at: 10.8), true)
+        state.report(0)
+        XCTAssertFalse(state.show(0, count: 4, changed: false, at: 11.3))
+        XCTAssertEqual(pick(0, at: 11.4), false)
+        XCTAssertEqual(pick(3, at: 11.5), true)
+        state.report(3)
+        XCTAssertTrue(state.show(3, count: 4, changed: true, at: 11.6))
+        XCTAssertEqual(pick(3, at: 11.7), false)
+    }
+
+    func testARefusedStepIsForgottenWhenTheHoldEnds() {
+        var state = shown()
+        _ = press(&state, step: 3)
+        _ = state.release(reduceMotion: false, time: 10)
+        state.report(3)
+        XCTAssertTrue(state.show(0, count: 4, changed: false, at: 60))
+        _ = press(&state, step: 0, time: 61)
+        XCTAssertEqual(state.release(reduceMotion: false, time: 61)?.changes, false)
+    }
+
     func testCancellingAPressReturnsToTheHostStep() {
         var state = shown(1)
         XCTAssertFalse(state.cancelPress())

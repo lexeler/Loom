@@ -188,12 +188,12 @@ final class ScrollActionsTests: XCTestCase {
 
     func testNavigationKeysInterruptProgrammaticScrolling() throws {
         for key in ["home", "end", "up", "down", "pageup", "pagedown"] {
-            let (screen, list, moving) = try movingList()
+            let (screen, list, _) = try movingList()
+            let page = list.pageDistance
+            let ends: [String: CGFloat] = ["home": 0, "end": list.maxScrollOffset, "up": 360, "down": 440, "pageup": 400 - page, "pagedown": 400 + page]
             screen.key(key, modifiers: 0)
-            let requested = list.scrollOffset.y
-            XCTAssertNotEqual(requested, moving, key)
-            screen.frame(size, scale: 1, time: 1.4)
-            XCTAssertEqual(list.scrollOffset.y, requested, accuracy: 1, key)
+            for time in [1.4, 2.4, 3.4] { screen.frame(size, scale: 1, time: time) }
+            XCTAssertEqual(list.scrollOffset.y, try XCTUnwrap(ends[key]), accuracy: 1, key)
         }
     }
 

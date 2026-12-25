@@ -20,7 +20,7 @@ public enum LoomProgressControlPlan {
     }
 
     public static func ringCenterY(diameter: CGFloat, scale: CGFloat) -> CGFloat {
-        floor(diameter / 2 * scale) / scale
+        RadialProgressGlyphGeometry.ringCenter(diameter: diameter, scale: scale).y
     }
 
     public static func shouldScaleAroundCenter(scale: CGFloat) -> Bool {

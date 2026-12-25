@@ -70,6 +70,8 @@ extension NSView: LoomFrameHost {
 }
 
 public enum LoomPlatformScreens {
+    public static let givesPassedTime = false
+
     public static var current: LoomFrameScreen? {
         NSApp?.keyWindow?.screen ?? NSApp?.mainWindow?.screen ?? NSScreen.main
     }

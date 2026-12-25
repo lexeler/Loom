@@ -2,6 +2,11 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+struct WantedShake {
+    let whole: Bool
+    let silent: Bool
+}
+
 struct Shakes {
     private struct Shake {
         let link: ElementLink
@@ -40,14 +45,32 @@ extension Painter {
 
 extension Screen {
     func wantShake(_ id: String, silent: Bool) {
-        wantedShakes[id] = silent
+        wantedShakes[id] = WantedShake(whole: false, silent: silent)
         loom_host_redraw()
     }
 
-    func shake(_ id: String, silent: Bool) {
-        let found = input(id) ?? element(withId: id)
-        if let found, found.kind == .codeField, silent { return shakeEmptyCell(found) }
-        if let found, found.kind != .keyEntry { painter.shakes.begin(found, at: clock.now) }
-        if !silent { Self.beep() }
+    func wantShakeWhole(_ id: String, silent: Bool) {
+        wantedShakes[id] = WantedShake(whole: true, silent: silent)
+        loom_host_redraw()
+    }
+
+    func shake(_ id: String, whole: Bool = false, silent: Bool) {
+        guard let root = runtime.root else {
+            if !silent { Self.beep() }
+            return
+        }
+        let action = whole ? LoomShakeMotion.wholePlan(id: id, in: root, silent: silent)
+                           : LoomShakeMotion.plan(id: id, in: root, silent: silent)
+        switch action {
+        case .none: return
+        case .beep: Self.beep()
+        case let .codeFieldEmptyCell(found): shakeEmptyCell(found)
+        case let .element(found, beep), let .whole(found, beep):
+            painter.shakes.begin(found, at: clock.now)
+            if beep { Self.beep() }
+        case let .input(found, isSilent):
+            painter.shakes.begin(found, at: clock.now)
+            if !isSilent { Self.beep() }
+        }
     }
 }

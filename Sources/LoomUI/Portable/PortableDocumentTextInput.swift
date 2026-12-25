@@ -9,6 +9,8 @@ public protocol LoomDocumentTextInput: AnyObject {
     var markedRange: NSRange { get }
     var accessibility: LoomEditorAccessibility { get }
     func setAccessibilityLabel(_ label: String?)
+    func accessibilitySelect(_ range: NSRange)
+    func accessibilityRect(for range: NSRange) -> CGRect
     func insert(_ text: String, replacing range: NSRange)
     func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
     func unmark()
@@ -26,6 +28,8 @@ public extension LoomDocumentTextInput {
 }
 
 extension LoomView {
+    public var isComposingText: Bool { documentTextInput.map { $0.markedRange.location != NSNotFound } ?? surface.isComposingText }
+
     func takesKey(_ event: LoomInputEvent) -> Bool {
         guard let input = documentTextInput else { return false }
         let isComposing = input.markedRange.location != NSNotFound

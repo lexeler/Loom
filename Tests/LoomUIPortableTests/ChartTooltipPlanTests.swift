@@ -115,39 +115,12 @@ final class ChartTooltipPlanTests: XCTestCase {
         ])
     }
 
-    func testTargetOfAHoveredSliceOrSample() throws {
-        let plot = CGRect(x: 16, y: 40, width: 200, height: 100)
-        let slices = [
-            ChartPieSlice(seriesIndex: 0, sum: 12, fraction: 0.4, startAngle: 1, endAngle: 2, percentText: "40%"),
-            ChartPieSlice(seriesIndex: 2, sum: 18, fraction: 0.6, startAngle: 2, endAngle: 3, percentText: "60%"),
-        ]
-        let slice = try XCTUnwrap(ChartTooltipTarget(slice: 1, in: slices, plotRect: plot))
-        XCTAssertEqual(slice.index, 2)
-        XCTAssertEqual(slice.pieSum, 18)
-        XCTAssertEqual(slice.anchorX, 50)
-        XCTAssertNil(ChartTooltipTarget(slice: nil, in: slices, plotRect: plot))
-        XCTAssertNil(ChartTooltipTarget(slice: 2, in: slices, plotRect: plot))
-        XCTAssertNil(ChartTooltipTarget(slice: 0, in: [], plotRect: plot))
-        XCTAssertNil(ChartTooltipTarget(slice: 1, in: [slices[0]], plotRect: plot))
-
-        let viewport = ChartPlotViewport(range: 0...1, left: 0...30, right: nil, leftTicks: [], rightTicks: [])
-        let overlay = try XCTUnwrap(ChartPlotOverlay(data: data, type: .line, dualAxis: false, visibleMask: [true, true], hoveredIndex: 1, plotRect: plot, viewport: viewport))
-        let sample = ChartTooltipTarget(overlay, plotRect: plot)
-        XCTAssertEqual(sample.index, 1)
-        XCTAssertEqual(sample.pieSum, 0)
-        XCTAssertEqual(sample.anchorX, 116)
-    }
-
-    func testTheTooltipTurnsToTheFreeSideOnWholePixels() throws {
-        func frame(_ anchor: CGFloat, scale: CGFloat = 2) throws -> CGRect {
-            let slices = [ChartPieSlice(seriesIndex: 0, sum: 1, fraction: 1, startAngle: 0, endAngle: 1, percentText: "100%")]
-            let target = try XCTUnwrap(ChartTooltipTarget(slice: 0, in: slices, plotRect: CGRect(x: 0, y: 0, width: anchor * 4, height: 1)))
-            return target.frame(size: CGSize(width: 90, height: 44), plotRect: CGRect(x: 16, y: 40, width: 300, height: 150), containerWidth: 332, scale: scale)
-        }
-        XCTAssertEqual(try frame(50.4), CGRect(x: 58, y: 45, width: 90, height: 44))
-        XCTAssertEqual(try frame(50.4, scale: 1), CGRect(x: 58, y: 45, width: 90, height: 44))
-        XCTAssertEqual(try frame(50.75).minX, 58.5)
-        XCTAssertEqual(try frame(50.75, scale: 1).minX, 58)
-        XCTAssertEqual(try frame(150).minX, 52)
+    func testTheBoxCoversWholePixelsAndItsOutlineStandsOnHalfPoints() throws {
+        let box = try XCTUnwrap(ChartTooltipBox(size: CGSize(width: 90, height: 43.75), scale: 1.5))
+        XCTAssertEqual(box.pixelWidth, 135)
+        XCTAssertEqual(box.pixelHeight, 66)
+        XCTAssertEqual(box.outline, CGRect(x: 0.5, y: 0.5, width: 89, height: 42.75))
+        XCTAssertNil(ChartTooltipBox(size: .zero, scale: 2))
+        XCTAssertNil(ChartTooltipBox(size: CGSize(width: 90, height: 0), scale: 2))
     }
 }

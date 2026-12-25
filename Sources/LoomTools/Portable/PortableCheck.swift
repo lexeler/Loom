@@ -89,6 +89,10 @@ public enum LoomPortableCheck {
         return out
     }
 
+    static func followingLink(_ folder: URL) -> URL {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: folder.path)) == nil ? folder : folder.resolvedFile
+    }
+
     public static func walk(_ folder: URL, matching: (URL) -> Bool) -> [URL] {
         let skipped = ["submodules", "third-party", "node_modules"]
         var urls: [URL] = []
@@ -137,7 +141,7 @@ public enum LoomPortableCheck {
             return screens.values.flatMap(withSidecars).sorted { $0.path < $1.path }
         }
         let folder = path ?? currentDirectory
-        let files = walk(folder) { $0.pathExtension == "loom" || $0.lastPathComponent.hasSuffix(".mock.json") }
+        let files = walk(followingLink(folder)) { $0.pathExtension == "loom" || $0.lastPathComponent.hasSuffix(".mock.json") }
         guard !files.isEmpty else { throw LoomToolError("no Loom sources in \(folder.path)") }
         return files
     }

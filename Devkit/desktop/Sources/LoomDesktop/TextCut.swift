@@ -9,6 +9,8 @@ extension LoomTextOutset {
         let outset = outset()
         return CGRect(x: -outset.width, y: -outset.height, width: view.width + outset.width * 2, height: view.height + outset.height * 2)
     }
+
+    static func emojiCut(_ cut: CGRect?, of e: Element) -> CGRect? { e.style.clip || cut?.isEmpty == true ? cut : nil }
 }
 
 extension Typesetter.Placed {
@@ -24,7 +26,7 @@ extension Typesetter.Placed {
 }
 
 extension HostedText.Placed {
-    var cut: CGRect? { LoomTextOutset.cut(area, in: view) }
+    var cut: CGRect? { LoomTextOutset.cut(hosted.bounds.offsetBy(dx: origin.x, dy: origin.y), in: view) }
 }
 
 extension Canvas {

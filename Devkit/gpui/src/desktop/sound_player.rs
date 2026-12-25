@@ -21,6 +21,7 @@ struct Voice {
     volume: f32,
     samples: Option<Samples>,
     at: usize,
+    repeats: i32,
 }
 
 struct Mixer {
@@ -73,14 +74,15 @@ impl Mixer {
     fn add(&mut self, id: u32, volume: f32) -> bool {
         let fits = self.voices.len() < MAX_VOICES;
         if fits {
-            self.voices.push(Voice { id, volume: level(volume), samples: None, at: 0 });
+            self.voices.push(Voice { id, volume: level(volume), samples: None, at: 0, repeats: 0 });
         }
         fits
     }
 
-    fn start(&mut self, id: u32, samples: Option<Samples>) -> bool {
+    fn start(&mut self, id: u32, samples: Option<Samples>, repeats: i32) -> bool {
         let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == id) else { return false };
-        voice.samples = samples;
+        voice.samples = samples.filter(|samples| !samples.is_empty());
+        voice.repeats = repeats;
         if voice.samples.is_none() {
             self.stop(id);
             return false;
@@ -105,12 +107,25 @@ impl Mixer {
     fn mix(&mut self, block: &mut [f32]) -> bool {
         self.voices.retain_mut(|voice| {
             let Some(samples) = &voice.samples else { return true };
-            let part = &samples[voice.at..];
-            for (out, sample) in block.iter_mut().zip(part) {
-                *out += sample * voice.volume;
+            let mut filled = 0;
+            while filled < block.len() {
+                if voice.at == samples.len() {
+                    // a negative number of repeats goes on until the sound is stopped
+                    if voice.repeats == 0 {
+                        break;
+                    }
+                    voice.repeats = voice.repeats.saturating_sub(1).max(-1);
+                    voice.at = 0;
+                }
+                let part = &samples[voice.at..];
+                let count = part.len().min(block.len() - filled);
+                for (out, sample) in block[filled..].iter_mut().zip(part) {
+                    *out += sample * voice.volume;
+                }
+                voice.at += count;
+                filled += count;
             }
-            voice.at += block.len().min(part.len());
-            voice.at < samples.len()
+            voice.at < samples.len() || voice.repeats != 0
         });
         for out in block {
             *out = out.clamp(-1., 1.);
@@ -152,11 +167,11 @@ pub fn loom_sound_open(volume: f32) -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>) {
+pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>, repeats: i32) {
     let bytes = bytes.to_vec();
     let started = thread::Builder::new().name("loom-sound".into()).spawn(move || {
         let samples = decoded(bytes, &KEPT);
-        if lock(&MIXER).start(id, samples) {
+        if lock(&MIXER).start(id, samples, repeats) {
             run();
         }
     });
@@ -183,7 +198,7 @@ mod tests {
         let mut mixer = Mixer::new();
         for (id, volume, samples) in sounds {
             assert!(mixer.add(*id, *volume));
-            mixer.start(*id, Some(samples.to_vec().into()));
+            mixer.start(*id, Some(samples.to_vec().into()), 0);
         }
         mixer
     }
@@ -218,21 +233,21 @@ mod tests {
         let mut mixer = mixer(&[]);
         assert!(mixer.add(1, 1.) && mixer.add(2, 1.) && mixer.add(3, 1.));
         mixer.stop(1);
-        assert!(!mixer.start(1, Some(vec![1.; 2].into())));
-        assert!(!mixer.start(2, None));
+        assert!(!mixer.start(1, Some(vec![1.; 2].into()), 0));
+        assert!(!mixer.start(2, None, 0));
         assert_eq!(mixer.voices.len(), 1);
-        assert!(mixer.start(3, Some(vec![1.; 2].into())));
+        assert!(mixer.start(3, Some(vec![1.; 2].into()), 0));
     }
 
     #[test]
     fn one_player_serves_all_sounds() {
         let mut mixer = mixer(&[(1, 1., &[1.; 2])]);
         assert!(mixer.add(2, 1.) && mixer.add(3, 1.));
-        assert!(!mixer.start(2, Some(vec![1.; 2].into())));
+        assert!(!mixer.start(2, Some(vec![1.; 2].into()), 0));
         assert!(!mixer.finish(true));
         assert!(!mixer.mix(&mut [0.; 2]));
         assert!(mixer.finish(true));
-        assert!(mixer.start(3, Some(vec![1.; 2].into())));
+        assert!(mixer.start(3, Some(vec![1.; 2].into()), 0));
         assert!(mixer.finish(false));
         assert!(mixer.voices.is_empty());
     }
@@ -245,7 +260,7 @@ mod tests {
         let play = |file: &[u8]| {
             let id = loom_sound_open(0.2);
             assert_ne!(id, 0);
-            loom_sound_start(id, file.into());
+            loom_sound_start(id, file.into(), 0);
             id
         };
         for file in &files {
@@ -284,6 +299,51 @@ mod tests {
         assert_eq!(files(&kept), [1, 4, 3]);
         kept.keep((vec![5], vec![0.; MAX_KEPT_BYTES / size_of::<f32>()].into()));
         assert_eq!(files(&kept), [1, 4, 3]);
+    }
+
+    fn heard(mixer: &mut Mixer, blocks: usize) -> Vec<f32> {
+        let mut heard = Vec::new();
+        for _ in 0..blocks {
+            let mut block = [0.; 3];
+            mixer.mix(&mut block);
+            heard.extend(block);
+        }
+        heard
+    }
+
+    #[test]
+    fn a_sound_goes_round_as_often_as_asked() {
+        for (repeats, rounds) in [(0, 1), (1, 2), (4, 5)] {
+            let mut mixer = mixer(&[]);
+            assert!(mixer.add(1, 1.));
+            assert!(mixer.start(1, Some(vec![0.5, 0.25].into()), repeats));
+            let heard = heard(&mut mixer, 12);
+            let expected: Vec<f32> = [0.5, 0.25].repeat(rounds).into_iter().chain([0.; 36]).take(36).collect();
+            assert_eq!(heard, expected, "{repeats}");
+            assert!(mixer.voices.is_empty(), "{repeats}");
+        }
+    }
+
+    #[test]
+    fn a_sound_with_negative_repeats_goes_on_until_it_is_stopped() {
+        for repeats in [-1, i32::MIN] {
+            let mut mixer = mixer(&[]);
+            assert!(mixer.add(1, 1.));
+            assert!(mixer.start(1, Some(vec![0.5, 0.25].into()), repeats));
+            let heard = heard(&mut mixer, 2000);
+            assert!(heard.iter().enumerate().all(|(at, sample)| *sample == [0.5, 0.25][at % 2]), "{repeats}");
+            assert!(mixer.sounding());
+            mixer.stop(1);
+            assert!(!mixer.mix(&mut [0.; 3]));
+        }
+    }
+
+    #[test]
+    fn a_sound_without_samples_is_not_started_however_often_it_repeats() {
+        let mut mixer = mixer(&[]);
+        assert!(mixer.add(1, 1.));
+        assert!(!mixer.start(1, Some(Vec::new().into()), -1));
+        assert!(mixer.voices.is_empty());
     }
 
     #[test]

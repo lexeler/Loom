@@ -5,23 +5,18 @@ import LoomCore
 @testable import LoomUI
 
 final class IconCatalogTests: XCTestCase {
-    private final class Image {
-        let vector: LoomVector
-        init(_ vector: LoomVector) { self.vector = vector }
-    }
-
-    private final class Factory: LoomIconImageFactory {
+    private final class Factory {
         private let lock = NSLock()
-        private(set) var calls = 0
+        private(set) var vectors: [LoomVector] = []
         let failFirst: Bool
 
         init(failFirst: Bool = false) { self.failFirst = failFirst }
 
-        func makeIconImage(_ vector: LoomVector) -> Image? {
+        func image(_ vector: LoomVector) -> LoomImage? {
             lock.lock()
             defer { lock.unlock() }
-            calls += 1
-            return failFirst && calls == 1 ? nil : Image(vector)
+            vectors.append(vector)
+            return failFirst && vectors.count == 1 ? nil : LoomImage(vector: vector)
         }
     }
 
@@ -92,11 +87,11 @@ final class IconCatalogTests: XCTestCase {
         let bytes = try LoomVectorTable.encode([("large", icon)])
         let skin = try LoomIconCatalog(bytes: bytes)
         let factory = Factory()
-        let images = LoomIconSetImages(table: skin.table, factory: factory)
+        let images = LoomIconSet(table: skin.table, makeImage: factory.image)
         XCTAssertTrue(skin.contains("large"))
         XCTAssertNil(skin.vector(named: "large"))
         XCTAssertNil(images.image(named: "large"))
-        XCTAssertEqual(factory.calls, 0)
+        XCTAssertTrue(factory.vectors.isEmpty)
         let supplied = try LoomVectorTable(bytes: bytes, limits: .app)
         XCTAssertEqual(LoomIconCatalog(table: supplied).vector(named: "large"), icon)
     }
@@ -105,32 +100,32 @@ final class IconCatalogTests: XCTestCase {
         let icon = vector()
         let table = try LoomIconCatalog(bytes: LoomVectorTable.encode([("icon", icon), ("alias", icon)])).table
         let factory = Factory(failFirst: true)
-        let images = LoomIconSetImages(table: table, factory: factory)
+        let images = LoomIconSet(table: table, makeImage: factory.image)
         XCTAssertNil(images.image(named: "absent"))
-        XCTAssertEqual(factory.calls, 0)
+        XCTAssertTrue(factory.vectors.isEmpty)
         XCTAssertNil(images.image(named: "icon"))
         XCTAssertEqual(images.cachedImages, 0)
         let image = try XCTUnwrap(images.image(named: "icon"))
-        XCTAssertTrue(image.vector === table.vector(named: "icon"))
-        XCTAssertTrue(image === images.image(named: "icon"))
+        XCTAssertTrue(factory.vectors.last === table.vector(named: "icon"))
+        XCTAssertEqual(image, images.image(named: "icon"))
         XCTAssertEqual(images.cachedImages, 1)
-        XCTAssertEqual(factory.calls, 2)
-        XCTAssertFalse(try XCTUnwrap(images.image(named: "alias")) === image)
+        XCTAssertEqual(factory.vectors.count, 2)
+        XCTAssertNotEqual(try XCTUnwrap(images.image(named: "alias")), image)
         XCTAssertEqual(images.cachedImages, 2)
-        XCTAssertEqual(factory.calls, 3)
-        let other = LoomIconSetImages(table: table, factory: Factory())
+        XCTAssertEqual(factory.vectors.count, 3)
+        let other = LoomIconSet(table: table)
         XCTAssertEqual(other.cachedImages, 0)
-        XCTAssertFalse(try XCTUnwrap(other.image(named: "icon")) === image)
+        XCTAssertNotEqual(try XCTUnwrap(other.image(named: "icon")), image)
     }
 
     func testConcurrentFirstLookupCreatesOnlyOneImage() throws {
         let table = try LoomIconCatalog(bytes: LoomVectorTable.encode([("icon", vector())])).table
         let factory = Factory()
-        let images = LoomIconSetImages(table: table, factory: factory)
+        let images = LoomIconSet(table: table, makeImage: factory.image)
         DispatchQueue.concurrentPerform(iterations: 64) { _ in
             XCTAssertNotNil(images.image(named: "icon"))
         }
-        XCTAssertEqual(factory.calls, 1)
+        XCTAssertEqual(factory.vectors.count, 1)
         XCTAssertEqual(images.cachedImages, 1)
     }
 }

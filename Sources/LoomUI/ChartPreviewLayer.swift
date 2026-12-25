@@ -2,7 +2,7 @@ import Foundation
 import LoomGeometry
 import LoomCore
 
-final class ChartPreviewLayer: LoomLayer {
+final class ChartPreviewLayer: LoomLayer, ChartPreviewDisplaying {
     private let dataCache = ChartDataCache()
     weak var chartRenderer: Renderer?
     private var preview = ChartPreviewState()
@@ -72,14 +72,8 @@ final class ChartPreviewLayer: LoomLayer {
         renderNow()
     }
 
-    func beginPieZoom(data: ChartData, range: ClosedRange<Double>) {
-        preview.beginPieZoom(data: data, range: range)
-        images.invalidatePlot()
-        renderNow()
-    }
-
-    func endPieZoom() {
-        preview.endPieZoom()
+    func showPie(_ zoom: ChartPieZoom?) {
+        preview.showPie(zoom)
         images.invalidatePlot()
         renderNow()
     }

@@ -1,4 +1,4 @@
-use super::activation;
+use super::{activation, stay};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -26,6 +26,7 @@ const ACTIVATED: u32 = 2;
 const SECONDARY: u32 = 3;
 const PICKED: u32 = 4;
 const CLOSED: u32 = 5;
+const LEFT: u32 = 6;
 
 type Event = extern "C" fn(u32, i32);
 type Pixmap = (i32, i32, Vec<u8>);
@@ -63,6 +64,7 @@ struct Tray {
     connection: Connection,
     event: Event,
     name: Option<String>,
+    place: Place,
     names: u32,
     revision: u32,
     staged: Vec<Row>,
@@ -304,6 +306,7 @@ fn changes(message: &Message) -> &'static [u32] {
     }
     match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
         (Some(WATCHER), Some("StatusNotifierHostRegistered")) => &[APPEARED],
+        (Some(WATCHER), Some("StatusNotifierHostUnregistered")) => &[LEFT],
         (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if header.sender().is_some_and(|name| name.as_str() == "org.freedesktop.DBus") => {
             match message.body().deserialize::<(String, String, String)>() {
                 Ok((name, _, new)) if name == WATCHER && new.is_empty() => &[LOST],
@@ -315,27 +318,71 @@ fn changes(message: &Message) -> &'static [u32] {
     }
 }
 
+#[derive(Default)]
+struct Place {
+    registered: bool,
+    panel: bool,
+    turn: u64,
+}
+
+impl Place {
+    fn shown(&self) -> bool {
+        self.registered && self.panel
+    }
+
+    fn hears(&mut self, change: u32, has_tray: bool) -> bool {
+        self.panel = has_tray;
+        self.registered &= change != LOST;
+        self.turn += u64::from(!has_tray);
+        change == LOST || change == APPEARED && has_tray
+    }
+
+    fn registers(&mut self, turn: u64) {
+        if self.turn == turn {
+            (self.registered, self.panel) = (true, true);
+        }
+    }
+
+    fn leaves(&mut self) {
+        self.registered = false;
+        self.turn += 1;
+    }
+}
+
+fn change_place<T>(change: impl FnOnce(&mut Place) -> T) -> Option<T> {
+    tray(|t| {
+        let changed = change(&mut t.place);
+        stay::icon_shown(t.place.shown());
+        changed
+    })
+}
+
 fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostRegistered'"),
+        format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostUnregistered'"),
         format!("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{WATCHER}'"),
     ];
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
-    *lock() = Some(Tray { connection: connection.clone(), event, name: None, names: 0, revision: 0, staged: Vec::new(), shown: Content::default() });
+    *lock() = Some(Tray { connection: connection.clone(), event, name: None, place: Place::default(), names: 0, revision: 0, staged: Vec::new(), shown: Content::default() });
     thread::Builder::new().name("loom-tray".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
             for change in changes(&message) {
-                if *change == LOST || has_tray(&connection) {
+                let has_tray = *change != LOST && has_tray(&connection);
+                if change_place(|place| place.hears(*change, has_tray)) == Some(true) {
                     event(*change, 0);
                 }
             }
         }
-        lock().take();
+        let mut tray = lock();
+        tray.take();
+        stay::icon_shown(false);
+        drop(tray);
         event(CLOSED, 0);
     })?;
     Ok(())
@@ -390,13 +437,13 @@ pub fn loom_tray_publish(id: char_p::Ref<'_>, title: char_p::Ref<'_>, icon: char
 }
 
 fn register() -> zbus::Result<bool> {
-    let Some((connection, name, fresh)) = tray(|t| {
+    let Some((connection, name, fresh, turn)) = tray(|t| {
         let fresh = t.name.is_none();
         if fresh {
             t.names += 1;
         }
         let name = t.name.get_or_insert_with(|| format!("{ITEM}-{}-{}", std::process::id(), t.names)).clone();
-        (t.connection.clone(), name, fresh)
+        (t.connection.clone(), name, fresh, t.place.turn)
     }) else {
         return Ok(false);
     };
@@ -407,6 +454,7 @@ fn register() -> zbus::Result<bool> {
         return Ok(false);
     }
     Proxy::new(&connection, WATCHER, WATCHER_PATH, WATCHER)?.call_method("RegisterStatusNotifierItem", &(name,))?;
+    change_place(|place| place.registers(turn));
     Ok(true)
 }
 
@@ -427,6 +475,7 @@ pub fn loom_tray_withdraw() {
     .flatten() else {
         return;
     };
+    change_place(Place::leaves);
     let server = connection.object_server();
     let removed = connection.release_name(name).and(server.remove::<Menu, _>(MENU_PATH)).and(server.remove::<Item, _>(ITEM_PATH));
     if let Err(e) = removed {
@@ -491,6 +540,35 @@ mod tests {
         assert!(nested(0, 0).unwrap().is_empty());
         assert_eq!(nested(18, -1).unwrap(), [0]);
         assert_eq!(nested(1, -1), None);
+    }
+
+    #[test]
+    fn an_icon_counts_while_it_is_registered_and_a_panel_shows_it() {
+        let mut place = Place::default();
+        place.registers(0);
+        for (change, has_tray, shown, tells) in [
+            (LEFT, true, true, false),
+            (LEFT, false, false, false),
+            (APPEARED, true, true, true),
+            (APPEARED, false, false, false),
+            (LOST, false, false, true),
+            (APPEARED, true, false, true),
+        ] {
+            assert_eq!((place.hears(change, has_tray), place.shown()), (tells, shown), "{change} {has_tray}");
+        }
+    }
+
+    #[test]
+    fn an_answer_from_before_the_panel_left_does_not_count() {
+        for leave in [|place: &mut Place| _ = place.hears(LOST, false), |place: &mut Place| _ = place.hears(LEFT, false), Place::leaves] {
+            let mut place = Place::default();
+            let turn = place.turn;
+            leave(&mut place);
+            place.registers(turn);
+            assert!(!place.shown());
+            place.registers(place.turn);
+            assert!(place.shown());
+        }
     }
 
     #[test]

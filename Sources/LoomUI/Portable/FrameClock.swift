@@ -171,7 +171,7 @@ final class LoomFrameClock {
             animationsPaused = !visible
         }
         let run = !registry.isEmpty && visible
-        if run && !isRunning { start() } else if !run && isRunning { stop() }
+        if run && !isRunning { start() } else if !run && isRunning { stop() } else if run, timer != nil { followScreen() }
         if run { updateRate() }
         syncBatching()
     }
@@ -269,7 +269,7 @@ final class LoomFrameClock {
         LoomFramePacing.observeSystem()
         pacer.resume(at: LoomHostClock.now)
         extraWork = 0
-        if LoomFrameClock.benchRate == nil { link = view?.makeDisplayLink { [weak self] in self?.step($0) } }
+        followScreen()
         if link == nil {
             let rate = desiredTimerRate
             timerRate = rate
@@ -279,6 +279,13 @@ final class LoomFrameClock {
             t.resume()
             timer = t
         }
+    }
+
+    private func followScreen() {
+        guard LoomFrameClock.benchRate == nil, let made = view?.makeDisplayLink({ [weak self] in self?.step($0) }) else { return }
+        link = made
+        timer?.cancel()
+        (timer, timerRate) = (nil, 0)
     }
 
     private func stop() {

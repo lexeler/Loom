@@ -24,12 +24,14 @@ public struct LoomContentPose: Hashable {
 public struct LoomContentTransition: Hashable {
     public enum Picture { case none, plain, hosted }
 
-    public let timing: LoomAnimationTiming
-    public let entersFrom: Double
+    public let move: LoomSwapMove
+    public let duration: Double
+    public let easesOut: Bool
 
-    private init(_ curve: String, _ duration: Double, entersFrom: Double = 0) {
-        timing = LoomAnimationTiming(kind: .timing(curve), duration: duration, delay: 0)
-        self.entersFrom = entersFrom
+    init(_ move: LoomSwapMove, _ duration: Double, easesOut: Bool = true) {
+        self.move = move
+        self.duration = duration
+        self.easesOut = easesOut
     }
 
     public static func text(_ name: String, from old: String, to new: String, reducesMotion: Bool) -> LoomContentTransition? {
@@ -37,22 +39,37 @@ public struct LoomContentTransition: Hashable {
         switch name {
         case "pushNumeric":
             guard !reducesMotion, let from = number(old), let to = number(new), from != to else { return nil }
-            return LoomContentTransition("easeOut", 0.2, entersFrom: to > from ? -1 : 1)
-        case "stream": return reducesMotion ? nil : LoomContentTransition("easeOut", 0.14)
-        case "push" where !reducesMotion, "pushDown" where !reducesMotion: return LoomContentTransition("easeOut", 0.22, entersFrom: -1)
-        case "pushUp" where !reducesMotion: return LoomContentTransition("easeOut", 0.22, entersFrom: 1)
-        default: return LoomContentTransition("easeOut", 0.22)
+            return LoomContentTransition(.push(from: to > from ? .bottom : .top), 0.2)
+        case "stream": return reducesMotion ? nil : LoomContentTransition(.fade, 0.14)
+        case "push", "pushDown": return LoomContentTransition(.push(from: .bottom), 0.22)
+        case "pushUp": return LoomContentTransition(.push(from: .top), 0.22)
+        default: return LoomContentTransition(.fade, 0.22)
         }
     }
 
     public static func image(_ seconds: Double, from old: Picture, to new: Picture, hosted: Bool) -> LoomContentTransition? {
         guard seconds > 0 else { return nil }
         switch (old, new) {
-        case (.none, .plain): return LoomContentTransition("easeOut", seconds)
-        case (.plain, .plain), (.plain, .none): return LoomContentTransition("linear", seconds)
-        case (.hosted, .hosted) where hosted: return LoomContentTransition("linear", seconds)
+        case (.none, .plain): return LoomContentTransition(.fade, seconds)
+        case (.plain, .plain), (.plain, .none): return LoomContentTransition(.fade, seconds, easesOut: false)
+        case (.hosted, .hosted) where hosted: return LoomContentTransition(.fade, seconds, easesOut: false)
         default: return nil
         }
+    }
+
+    public static func container(_ name: String, animation: Double, rightToLeft: Bool) -> LoomContentTransition {
+        let seconds = animation > 0 ? animation : 0.18
+        switch name {
+        case "pushFromLeft": return LoomContentTransition(.push(from: rightToLeft ? .right : .left), seconds)
+        case "pushFromRight": return LoomContentTransition(.push(from: rightToLeft ? .left : .right), seconds)
+        case "moveInFromTop": return LoomContentTransition(.moveIn(from: .bottom), seconds)
+        case "flipOrFade": return LoomContentTransition(.fade, 0.2)
+        default: return LoomContentTransition(.fade, seconds, easesOut: name != "fadeWithDefaultTiming")
+        }
+    }
+
+    public func progress(at elapsed: Double) -> Double {
+        LoomAnimationTiming(kind: .timing(easesOut ? "easeOut" : "linear"), duration: duration, delay: 0).progress(at: elapsed)
     }
 
     public static func origin(leaving old: CGRect, for new: CGRect) -> CGPoint {
@@ -74,49 +91,19 @@ public struct LoomContentTransition: Hashable {
 }
 
 public struct LoomContentSwap<Content> {
-    private struct Track {
-        var from: LoomContentPose
-        var to: LoomContentPose
-    }
+    public let old: Content
+    public let transition: LoomContentTransition
+    private let start: Double
 
-    public static var maxLeaving: Int { 8 }
-
-    private var leaving: [(content: Content, track: Track)] = []
-    private var entering = Track(from: .rest, to: .rest)
-    private var timing = LoomAnimationTiming(kind: .timing("linear"), duration: 0, delay: 0)
-    private var start = 0.0
-
-    public init() {}
-
-    public func isRunning(at time: Double) -> Bool { time < start + timing.duration }
-
-    public func entering(at time: Double) -> LoomContentPose { pose(entering, time) }
-
-    public func leaving(at time: Double) -> [(content: Content, pose: LoomContentPose)] {
-        leaving.compactMap { item in
-            let pose = pose(item.track, time)
-            return pose.opacity > 0 ? (item.content, pose) : nil
-        }
-    }
-
-    public mutating func replace(_ old: Content?, with transition: LoomContentTransition, at time: Double) {
-        var shown = leaving(at: time)
-        if let old { shown.append((old, entering(at: time))) }
-        while shown.count > Self.maxLeaving, let faintest = shown.indices.min(by: { shown[$0].pose.opacity < shown[$1].pose.opacity }) {
-            shown.remove(at: faintest)
-        }
-        leaving = shown.map { item in
-            (item.content, Track(from: item.pose, to: LoomContentPose(offset: item.pose.offset - transition.entersFrom, opacity: 0)))
-        }
-        entering = Track(from: LoomContentPose(offset: transition.entersFrom, opacity: 0), to: .rest)
-        timing = transition.timing
+    public init(from old: Content, _ transition: LoomContentTransition, at time: Double) {
+        self.old = old
+        self.transition = transition
         start = time
     }
 
-    private func pose(_ track: Track, _ time: Double) -> LoomContentPose {
-        guard isRunning(at: time) else { return track.to }
-        return track.from.mixed(track.to, timing.progress(at: time - start))
-    }
+    public func isRunning(at time: Double) -> Bool { time < start + transition.duration }
+
+    public func progress(at time: Double) -> Double { transition.progress(at: time - start) }
 }
 
 public extension Document {

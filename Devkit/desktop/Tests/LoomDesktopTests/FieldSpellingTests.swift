@@ -422,6 +422,15 @@ final class FieldSpellingTests: XCTestCase {
         XCTAssertEqual(field.spelling.marks, [6..<11])
     }
 
+    func testTheMenuOfAWrongWordIsInTheLanguageOfTheApp() throws {
+        let (screen, field) = try open()
+        screen.environment.fallback = DefaultEnvironment(strings: ["VoiceOver.Common.Undo": "Отменить", "uRl-iY-unG.title": "Вырезать", "Ruw-6m-B2m.title": "Выделить весь текст этого поля"])
+        type("hello wrold ", screen, field)
+        let menu = try menu(screen, field, at: 8), words = ["world", "worlds", "Ignore Spelling", "Learn Spelling", "Отменить", "Redo", "Вырезать", "Copy", "Paste", "Delete", "Выделить весь текст этого поля"]
+        XCTAssertEqual(screen.accessNodes().map(\.label), words)
+        XCTAssertGreaterThan(menu.frame.width, 160)
+    }
+
     func testTheMenuOfASelectedWordOffersCorrections() throws {
         let (screen, field) = try open()
         type("hello wrold ", screen, field)

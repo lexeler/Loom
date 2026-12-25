@@ -10,10 +10,11 @@ final class ScrollActions {
         let displacement: CGFloat
         var to: CGFloat
         let start: Double
+        let isKeyed: Bool
     }
 
     private var motions: [ObjectIdentifier: Motion] = [:]
-    private var requests: [LoomScrollRequest] = []
+    private var requests: [(request: LoomScrollRequest, scroll: Element?)] = []
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
         let actions: [String: ([Value]) -> LoomScrollRequest?] = [
@@ -27,7 +28,7 @@ final class ScrollActions {
         for (name, parse) in actions where document.functions.contains(name) {
             result.implementAction(name) { [weak self] args, _ in
                 guard let self, let request = parse(args) else { return }
-                self.requests.append(request)
+                self.requests.append((request, nil))
                 loom_host_redraw()
             }
         }
@@ -36,7 +37,24 @@ final class ScrollActions {
 
     var keptTargets: [Element] { motions.values.compactMap { $0.target } }
 
-    func cancel(_ scroll: Element) { motions[ObjectIdentifier(scroll)] = nil }
+    func cancel(_ scroll: Element) {
+        motions[ObjectIdentifier(scroll)] = nil
+        requests.removeAll { $0.scroll === scroll }
+    }
+
+    func catchKeyed(_ scroll: Element) {
+        if motions[ObjectIdentifier(scroll)]?.isKeyed == true { cancel(scroll) }
+    }
+
+    func glide(_ scroll: Element, to target: LoomScrollRequest.Target) {
+        cancel(scroll)
+        requests.append((LoomScrollRequest(id: scroll.style.id, target: target, animated: true), scroll))
+    }
+
+    func destination(of scroll: Element) -> CGFloat? {
+        if let pending = requests.last(where: { $0.scroll === scroll }) { return pending.request.destination(from: scroll)?.offset }
+        return motions[ObjectIdentifier(scroll)]?.to
+    }
 
     func update(_ screen: Screen, session: LoomLayoutSession, time: Double) -> Bool {
         guard !requests.isEmpty || !motions.isEmpty else { return false }
@@ -45,8 +63,8 @@ final class ScrollActions {
         if !pending.isEmpty { screen.finishOpening() }
         let kept = session.keptElements
         defer { session.keptElements = kept }
-        for request in pending {
-            guard let target = find(request.id, session, screen),
+        for (request, keyed) in pending {
+            guard let target = keyed ?? find(request.id, session, screen),
                   !sequence(first: target, next: { $0.parent }).contains(where: { $0.style.hidden }) else { continue }
             if target.hiddenPage != nil {
                 session.keptElements.append(target)
@@ -69,7 +87,7 @@ final class ScrollActions {
                 move(screen, scroll, from)
                 screen.relayout()
             }
-            motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request, displacement: from - to, to: to, start: time)
+            motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request, displacement: from - to, to: to, start: time, isKeyed: keyed != nil)
         }
         var needsLayout = false
         for (id, var motion) in motions {

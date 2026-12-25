@@ -63,7 +63,7 @@ final class FloatingLayoutTests: XCTestCase {
         let modal = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
         defer { modal.close(.noneDelayed(0)) }
         XCTAssertEqual(modal.containerFrame, CGRect(x: 0, y: 112, width: 112, height: 80))
-        let arrow = try XCTUnwrap(modal.style.anchor?.pointer?.layer)
+        let arrow = try XCTUnwrap(modal.popover?.pointer?.layer)
         XCTAssertEqual(arrow.frame, CGRect(x: 12, y: 80, width: 16, height: 8))
         CATransaction.flush()
         let image = try XCTUnwrap(source.renderedImage(of: source.bounds, scale: 1))
@@ -313,7 +313,7 @@ final class FloatingLayoutTests: XCTestCase {
                            closes ? [[.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow]] : [])
             modal.view.mouseExited(with: event)
             XCTAssertEqual(modal.isClosing, closes)
-            XCTAssertNil(modal.style.anchor?.exitArea)
+            XCTAssertNil(modal.popover?.exitArea)
             XCTAssertFalse(modal.containerView.trackingAreas.contains { $0.owner === modal.view })
         }
     }

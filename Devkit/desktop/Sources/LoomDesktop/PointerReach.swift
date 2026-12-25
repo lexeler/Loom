@@ -38,6 +38,7 @@ extension Painter {
             let x = frame.origin.x.native, y = frame.origin.y.native
             return Area(left: own.left + x, top: own.top + y, right: own.right + x, bottom: own.bottom + y)
         }
+        if let tilt = Self.tilt(child, look, nil) { return tilt.area(own) }
         let outer = Self.pose(child, nil).area(own.rect)
         return outer.width.isFinite && outer.height.isFinite ? outer : .everywhere
     }

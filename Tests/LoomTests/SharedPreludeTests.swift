@@ -149,7 +149,7 @@ final class SharedPreludeTests: XCTestCase {
         func summary(_ parts: LoomCompiler.PreludeParts) -> [String] {
             parts.components.values.map { "\($0.name) \($0.loc.offset)" }.sorted()
                 + parts.constants.ordered.map { "\($0.name) \(parts.constants.values[$0.key].map { "\($0)" } ?? "-")" }
-                + parts.functions(reachableFrom: ["grown"]).map { "\($0.name) \($0.loc.offset)" }
+                + parts.functions(reachableFrom: [LoomWordScan("grown")]).map { "\($0.name) \($0.loc.offset)" }
         }
         let index = PreludeFamilyIndex(core: core, families: families)
         let choices = (0..<16).map { bits in (0..<4).filter { bits >> $0 & 1 == 1 } }

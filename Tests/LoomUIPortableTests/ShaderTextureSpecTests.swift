@@ -6,17 +6,23 @@ final class ShaderTextureSpecTests: XCTestCase {
     typealias Spec = LoomShaderTextureSpec
 
     func testSamplerAndGrid() throws {
-        for wrap in [Spec.Wrap.clamp, .repeat, .mirror, .zero] {
+        for (index, wrap) in Spec.Wrap.allCases.enumerated() {
             let spec = try XCTUnwrap(Spec(.record(["asset": .string("tile"), "wrap": .string(wrap.rawValue),
                                                    "filter": .string("trilinear"), "grid": .list([.int(2), .int(3)])])))
             XCTAssertEqual(spec.wrap, wrap)
+            XCTAssertEqual(spec.wrap.rawIndex, UInt32(index))
             XCTAssertTrue(spec.mipmapped)
+            XCTAssertTrue(spec.linear)
+            XCTAssertEqual(spec.asset, "tile")
             XCTAssertEqual(spec.columns, 2)
             XCTAssertEqual(spec.rows, 3)
         }
+        XCTAssertEqual(Spec(.record(["asset": .string("tile"), "filter": .string("nearest")]))?.linear, false)
         XCTAssertNil(Spec(.record(["asset": .string("tile"), "grid": .list([.int(0), .int(3)])])))
         XCTAssertNil(Spec(.record(["element": .string("view"), "wrap": .string("unknown")])))
         XCTAssertNil(Spec(.record(["asset": .string("tile"), "filter": .string("unknown")])))
+        XCTAssertNil(Spec(.record(["asset": .string("")])))
+        XCTAssertNil(Spec(.record(["asset": .string(String(repeating: "a", count: 201))])))
     }
 
     func testValuesFitInFiniteFloatPixels() throws {
@@ -26,6 +32,7 @@ final class ShaderTextureSpecTests: XCTestCase {
         let spec = try XCTUnwrap(values(0.5))
         XCTAssertEqual(spec.source, .values([0.5, -2], 2, 1))
         XCTAssertEqual(spec.filter, .nearest)
+        XCTAssertFalse(spec.linear)
         XCTAssertNotNil(values(Double(Float.greatestFiniteMagnitude)))
         for invalid in [Double.nan, .infinity, -.infinity, .greatestFiniteMagnitude, -.greatestFiniteMagnitude] {
             XCTAssertNil(values(invalid))
@@ -39,10 +46,19 @@ final class ShaderTextureSpecTests: XCTestCase {
         let glyphs = Value.record(["glyphs": .string("012")])
         XCTAssertEqual(Spec.list(.list([noise, glyphs]))?.first?.source, .noise(7, 4, 2))
         XCTAssertEqual(Spec.noise(seed: 7, count: 8), [61, 233, 156, 237, 12, 219, 92, 13])
+        XCTAssertEqual(Spec.noiseFloats(seed: 7, count: 4), [61, 233, 156, 237].map { Float($0) / 255 })
+        XCTAssertEqual(Spec.sideLimit, 2048)
+        XCTAssertEqual(Spec.pixelLimit, 1_048_576)
+        XCTAssertTrue(Spec.valid(2048, 512))
+        XCTAssertFalse(Spec.valid(2049, 1))
+        XCTAssertFalse(Spec.valid(1024, 1025))
+        XCTAssertFalse(Spec.valid(0, 1))
         XCTAssertNil(Spec.list(.list([noise, glyphs, noise])))
         XCTAssertNil(Spec.list(.list([noise, .null])))
         XCTAssertNil(Spec(.record(["asset": .string("a"), "element": .string("b")])))
         XCTAssertNil(Spec(.record(["noise": .int(1), "width": .int(1), "height": .int(2), "filter": .string("trilinear")])))
+        XCTAssertNil(Spec(.record(["glyphs": .string("012"), "filter": .string("trilinear")])))
+        XCTAssertEqual(Set([Spec(noise)?.source, Spec(glyphs)?.source, Spec(noise)?.source]).count, 2)
     }
 
     func testBudgetReturnsOnRelease() throws {

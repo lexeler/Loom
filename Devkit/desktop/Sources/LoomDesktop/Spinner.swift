@@ -21,6 +21,8 @@ enum DesktopSpinner {
         return max(0.001, (time / step).rounded(.down) * step + step - time)
     }
 
+    static let alphas = (0..<SpinnerDrawing.finCount).map { Double(max(SpinnerDrawing.alpha(at: $0, phase: 0), SpinnerDrawing.stoppedAlpha)) }
+
     static func colorRef(_ e: Element) -> ColorRef? {
         e.style.foreground ?? e.style.tint
     }
@@ -32,10 +34,9 @@ enum DesktopSpinner {
         return (0..<SpinnerDrawing.finCount).map { fin in
             let angle = SpinnerDrawing.stepAngle * CGFloat(fin)
             let start = rotated(geometry.finStart, angle), end = rotated(geometry.finEnd, angle)
-            let alpha = max(SpinnerDrawing.alpha(at: SpinnerDrawing.finCount - fin, phase: phase), SpinnerDrawing.stoppedAlpha)
             return SpinnerSegment(start: CGPoint(x: center.x + start.x, y: center.y + start.y),
                                   end: CGPoint(x: center.x + end.x, y: center.y + end.y),
-                                  width: Double(geometry.lineWidth), alpha: Double(alpha))
+                                  width: Double(geometry.lineWidth), alpha: alphas[(SpinnerDrawing.finCount - fin + phase) % SpinnerDrawing.finCount])
         }
     }
 
@@ -49,12 +50,17 @@ extension Painter {
     func spinnerFins(_ c: Canvas, _ rect: CGRect, _ ink: Ink) {
         let segments = DesktopSpinner.segments(in: rect, at: time)
         guard !segments.isEmpty else { return }
-        for segment in segments {
+        let count = segments.count, phase = DesktopSpinner.phase(at: time)
+        let turn = DesktopSpinner.alphas.map { ink.faded(c.alpha * $0).packed }, colors = turn + turn
+        var isPlayed = true
+        for (fin, segment) in segments.enumerated() {
             loom_path_begin()
             c.move(Double(segment.start.x), Double(segment.start.y))
             c.line(Double(segment.end.x), Double(segment.end.y))
-            loom_path_stroke(ink.faded(c.alpha * segment.alpha).packed, Float(segment.width * c.t.magnitude), 1, 1)
+            let first = (count - fin) % count
+            isPlayed = loom_path_cycle_part(colors, first, count, time, SpinnerDrawing.stepInterval) && isPlayed
+            loom_path_stroke(colors[first + phase], Float(segment.width * c.t.magnitude), 1, 1)
         }
-        again(DesktopSpinner.wake(at: time))
+        if isPlayed { spoil() } else { again(DesktopSpinner.wake(at: time)) }
     }
 }

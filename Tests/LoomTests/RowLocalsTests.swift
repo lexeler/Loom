@@ -113,10 +113,7 @@ final class RowLocalsTests: XCTestCase {
         let batch = (2...80).map { LoomListOp.update(key: .int($0), record: item($0, 24.25), at: $0) }
         XCTAssertTrue(rt.applyListOps("items", batch))
         verify(20)
-        let previous = try XCTUnwrap(rt.value(of: "items")?.asList)
-        var next = previous
-        for index in 1...80 { next[index] = item(index, 24.5) }
-        XCTAssertTrue(rt.setListSnapshot("items", previous: previous, next: next, changedRows: 1..<81))
+        XCTAssertTrue(rt.applyListOps("items", (1...80).map { .update(key: .int($0), record: item($0, 24.5), at: $0) }))
         verify(40)
         XCTAssertTrue(rt.applyListOps("items", [
             .patch(key: 3, fields: ["h": 24.25], at: 3),

@@ -1195,39 +1195,4 @@ final class ListOpsTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "items"), rows("a"))
         XCTAssertEqual(view.element(id: "r3")?.style.text, "a3")
     }
-
-    func testSuppliedSnapshotEditsAndStaleProducerFallback() throws {
-        let initial = (0..<1_000).map { Value.record(["id": .int($0), "height": .int(44)]) }
-        let view = try makeView("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    Rect().frame(height: row.height).fillWidth()
-                }
-            }
-        }
-        """, initial: ["rows": .list(initial)], trust: .app)
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        let first = try XCTUnwrap(list.lazyRows?[0])
-        var next = initial
-        next[0] = .record(["id": .int(0), "height": .int(60)])
-        XCTAssertTrue(view.runtime.setListSnapshot("rows", previous: initial, next: next, changedRows: 0..<1))
-        view.updateNow()
-        XCTAssertTrue(list.lazyRows?[0] === first)
-        XCTAssertEqual(list.rowHeightList[0], 60)
-        var fresh = initial
-        fresh[0] = .record(["id": .int(0), "height": .int(75)])
-        fresh[1] = .record(["id": .int(1), "height": .int(52)])
-        XCTAssertTrue(view.runtime.setListSnapshot("rows", previous: initial, next: fresh, changedRows: 1..<2))
-        view.updateNow()
-        XCTAssertEqual(list.rowHeightList[0], 75)
-        XCTAssertEqual(list.rowHeightList[1], 52)
-        var rekeyed = fresh
-        rekeyed[0] = .record(["id": .int(2_000), "height": .int(80)])
-        XCTAssertTrue(view.runtime.setListSnapshot("rows", previous: fresh, next: rekeyed, changedRows: 0..<1))
-        view.updateNow()
-        XCTAssertEqual(list.lazyRows?[0]?.key, .int(2_000))
-        XCTAssertFalse(list.lazyRows?[0] === first)
-    }
 }

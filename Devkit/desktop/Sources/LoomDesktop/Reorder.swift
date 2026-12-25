@@ -4,17 +4,13 @@ import LoomCore
 final class Reorder: RowDrag {
     private struct Slide {
         let from: CGPoint
-        let start: Double
-        let duration: Double
-        let curve: LoomTimingCurve
+        let pace: Pace
 
         func remaining(at time: Double) -> CGPoint {
-            let left = CGFloat(1 - curve.value(at: (time - start) / duration))
+            let left = CGFloat(1 - pace.progress(at: time))
             return CGPoint(x: from.x * left, y: from.y * left)
         }
     }
-
-    static let holdDelay = 0.35
 
     var cancelHold: (() -> Void)?
     private let session: LoomLayoutSession
@@ -23,6 +19,7 @@ final class Reorder: RowDrag {
     private var pointer: CGPoint?
     private var settling: Slide?
     private var gapSliding: Slide?
+    private var cornersSliding: Slide?
     private var slides: [ObjectIdentifier: Slide] = [:]
 
     init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, at p: CGPoint) {
@@ -31,21 +28,12 @@ final class Reorder: RowDrag {
         super.init(loop, row, in: session.runtime, down: back.apply(p), slot: Self.slot(row))
     }
 
-    var hasPlate: Bool { !drag.hold && !drag.horizontal }
     var slot: CGRect { Self.slot(row) }
 
+    @discardableResult
     func reconcile(in screen: Screen) -> Bool {
         if session.runtime.hasPendingChanges { screen.relayout() }
         return isCurrent
-    }
-
-    var scroll: Element? {
-        var node: Element? = container
-        while let e = node {
-            if e.kind == (drag.horizontal ? .hscroll : .scroll) { return e }
-            node = e.parent
-        }
-        return nil
     }
 
     private static func slot(_ row: Element) -> CGRect {
@@ -73,7 +61,7 @@ final class Reorder: RowDrag {
         pointer = p
         let end = target
         guard start != end, drag.springsToPointer() else { return }
-        settling = Slide(from: CGPoint(x: start.x - end.x, y: start.y - end.y), start: time, duration: 0.2, curve: LoomTimingCurve(.named("easeOut")))
+        settling = slide(from: start, to: end, Pace(Self.followCurve, from: time))
     }
 
     func moveHole(under p: CGPoint, in screen: Screen, at time: Double) {
@@ -83,14 +71,16 @@ final class Reorder: RowDrag {
             let at = Self.slot(other).origin, shift = slide(of: other, at: time)
             before[ObjectIdentifier(other)] = (other.link, CGPoint(x: at.x + shift.x, y: at.y + shift.y))
         }
-        let left = gapSlide(at: time), old = CGPoint(x: slot.minX + left.x, y: slot.minY + left.y)
+        let gap = gapSlide(at: time), corners = cornersSlide(at: time), old = slot.origin
         guard shift(to: index, in: screen) else { return }
+        let pace = Pace(slideCurve, from: time), new = slot.origin
         slides = [:]
         for other in loop.children {
             let id = ObjectIdentifier(other)
-            if let start = before[id], start.link === other.link { slides[id] = slide(from: start.origin, to: Self.slot(other).origin, at: time) }
+            if let start = before[id], start.link === other.link { slides[id] = slide(from: start.origin, to: Self.slot(other).origin, pace) }
         }
-        gapSliding = slide(from: old, to: slot.origin, at: time)
+        gapSliding = slide(from: CGPoint(x: old.x + gap.x, y: old.y + gap.y), to: new, pace)
+        cornersSliding = slide(from: CGPoint(x: new.x + corners.x, y: new.y + corners.y), to: old, Pace(Self.cornersCurve, from: time))
     }
 
     private func shift(to index: Int, in screen: Screen) -> Bool {
@@ -118,24 +108,25 @@ final class Reorder: RowDrag {
     }
 
     func drop(at time: Double) -> Double {
-        let at = position(at: time), slot = slot.origin
+        let at = position(at: time)
         land()
-        settling = slide(from: at, to: slot, at: time)
-        return settling?.duration ?? 0
+        settling = slide(from: at, to: slot.origin, Pace(slideCurve, from: time))
+        return settling?.pace.curve.duration ?? 0
     }
 
-    private func slide(from: CGPoint, to: CGPoint, at time: Double) -> Slide? {
-        guard from != to else { return nil }
-        return Slide(from: CGPoint(x: from.x - to.x, y: from.y - to.y), start: time, duration: drag.hold ? 0.2 : 0.25, curve: LoomTimingCurve(.named(drag.hold ? "easeOut" : "default")))
+    private func slide(from: CGPoint, to: CGPoint, _ pace: Pace) -> Slide? {
+        from == to ? nil : Slide(from: CGPoint(x: from.x - to.x, y: from.y - to.y), pace: pace)
     }
 
     func slide(of row: Element, at time: Double) -> CGPoint { slides[ObjectIdentifier(row)]?.remaining(at: time) ?? .zero }
 
     func gapSlide(at time: Double) -> CGPoint { gapSliding?.remaining(at: time) ?? .zero }
 
+    func cornersSlide(at time: Double) -> CGPoint { cornersSliding?.remaining(at: time) ?? .zero }
+
     func isMoving(at time: Double) -> Bool {
-        func moves(_ slide: Slide?) -> Bool { slide.map { time < $0.start + $0.duration } ?? false }
-        return moves(settling) || moves(gapSliding) || slides.values.contains { moves($0) }
+        func moves(_ slide: Slide?) -> Bool { slide.map { !$0.pace.isOver(at: time) } ?? false }
+        return moves(settling) || moves(gapSliding) || moves(cornersSliding) || slides.values.contains { moves($0) }
     }
 }
 

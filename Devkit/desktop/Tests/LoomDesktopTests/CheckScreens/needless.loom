@@ -1,0 +1,7 @@
+state loading = false
+VStack(spacing: 8) {
+    Text("Messages")
+    Rect().fill("accent").frame(width: 20, height: 20)
+        .keyframes(rotation: [0, 360], duration: 1, repeat: true)
+        .opacity(loading ? 1 : 0)
+}

@@ -39,6 +39,36 @@ final class CodegenStackDepthTests: XCTestCase {
         }
     }
 
+    private static func nested(_ opening: String, _ depth: Int, _ inside: String = "Text(\"a\")") -> String {
+        String(repeating: opening + " { ", count: depth) + inside + String(repeating: " }", count: depth)
+    }
+
+    func testDeeplyNestedViewsAndActionsCompileOnTheMainThreadOfWindows() throws {
+        let deepest = [
+            Self.deepest { Self.nested("VStack", $0) },
+            Self.deepest { "state on = true\n" + Self.nested("if on", $0) },
+            Self.deepest { "state list = [1, 2]\n" + Self.nested("for item in list", $0) },
+            Self.deepest { "state on = true\nButton(\"a\") { " + Self.nested("if on", $0, "on = false") + " }" },
+        ]
+        XCTAssertEqual(deepest.map(\.depth), [Parser.maxDepth - 3, Parser.maxDepth - 3, Parser.maxDepth - 3, Parser.maxDepth - 4])
+        let sources = deepest.map(\.source) + [
+            "component Card() { VStack { content } }\n" + Self.nested("Card", 31),
+            (0..<31).map { "component Card\($0)() { VStack { Card\($0 + 1)() } }\n" }.joined() + "component Card31() { Text(\"a\") }\nCard0()",
+        ]
+        for source in sources {
+            var compiled: Data?
+            let done = DispatchSemaphore(value: 0)
+            let thread = Thread {
+                compiled = try? LoomCompiler.compile(source).encoded()
+                done.signal()
+            }
+            thread.stackSize = 1 << 20
+            thread.start()
+            done.wait()
+            XCTAssertNotNil(compiled, String(source.prefix(60)))
+        }
+    }
+
     func testNestingPastTheParserLimitIsRejected() {
         XCTAssertThrowsError(try LoomCompiler.compile(Self.parenthesized(Parser.maxDepth + 1)))
     }

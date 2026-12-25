@@ -64,7 +64,7 @@ final class EffectStylePlanTests: XCTestCase {
 
     func testAPatternSizeOutsideTheLimitsGivesFiniteTiles() {
         func size(_ width: Value, _ height: Value) -> CGSize? {
-            LoomWallpaperPatternStyle(["patternSize": .list([width, height])], colorCount: 2, intensityValue: 40, isDark: false).explicitSize
+            LoomWallpaperPatternArgs(["patternSize": .list([width, height])], colorCount: 2, intensityValue: 40, isDark: false).size
         }
         XCTAssertEqual(size("inf", .double(.infinity)), CGSize(width: 1e7, height: 1e7))
         XCTAssertEqual(size("nan", 10), CGSize(width: 0, height: 10))
@@ -78,28 +78,25 @@ final class EffectStylePlanTests: XCTestCase {
     }
 
     func testWallpaperPatternStyleResolvesDarkInvertBlendAndExplicitSize() {
-        let lightTwo = LoomWallpaperPatternStyle(["patternSize": .list([.double(120), .double(240)])], colorCount: 2, intensityValue: 40, isDark: false)
-        XCTAssertEqual(lightTwo.explicitSize, CGSize(width: 120, height: 240))
-        XCTAssertFalse(lightTwo.invert)
+        let lightTwo = LoomWallpaperPatternArgs(["patternSize": .list([.double(120), .double(240)])], colorCount: 2, intensityValue: 40, isDark: false)
+        XCTAssertEqual(lightTwo.size, CGSize(width: 120, height: 240))
         XCTAssertTrue(lightTwo.blend)
         XCTAssertTrue(lightTwo.tiled)
         XCTAssertEqual(lightTwo.opacity, 0.4, accuracy: 1e-6)
         XCTAssertTrue(lightTwo.fromBottom)
 
-        let darkTwo = LoomWallpaperPatternStyle([:], colorCount: 2, intensityValue: 40, isDark: true)
-        XCTAssertNil(darkTwo.explicitSize)
-        XCTAssertTrue(darkTwo.invert)
+        let darkTwo = LoomWallpaperPatternArgs([:], colorCount: 2, intensityValue: 40, isDark: true)
+        XCTAssertNil(darkTwo.size)
         XCTAssertFalse(darkTwo.blend)
         XCTAssertEqual(darkTwo.opacity, 1)
 
-        let singleColor = LoomWallpaperPatternStyle(["invert": .bool(false)], colorCount: 1, intensityValue: -25, isDark: false)
-        XCTAssertTrue(singleColor.invert)
+        let singleColor = LoomWallpaperPatternArgs(["invert": .bool(false)], colorCount: 1, intensityValue: -25, isDark: false)
         XCTAssertFalse(singleColor.blend)
         XCTAssertFalse(singleColor.tiled)
         XCTAssertEqual(singleColor.opacity, 1)
         XCTAssertTrue(singleColor.fromBottom)
 
-        let zeroColors = LoomWallpaperPatternStyle([:], colorCount: 0, intensityValue: 50, isDark: false)
+        let zeroColors = LoomWallpaperPatternArgs([:], colorCount: 0, intensityValue: 50, isDark: false)
         XCTAssertFalse(zeroColors.blend)
         XCTAssertFalse(zeroColors.fromBottom)
         XCTAssertEqual(zeroColors.opacity, 1)

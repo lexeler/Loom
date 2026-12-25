@@ -127,11 +127,6 @@ public enum WindowColorSpace {
     public static let sRGB: CGColorSpace = LoomRasterSpace.sRGB
     private static let deviceRGB: CGColorSpace = CGColorSpaceCreateDeviceRGB()
 
-
-    public static func retagged(_ image: CGImage) -> CGImage {
-        guard usesSRGB, let colorSpace = image.colorSpace, CFEqual(colorSpace, deviceRGB) else { return image }
-        return image.copy(colorSpace: sRGB) ?? image
-    }
 }
 
 public let deviceColorSpace: CGColorSpace = {
@@ -350,6 +345,18 @@ public extension CGContext {
     var scale: CGFloat { abs(ctm.a) }
     var size: CGSize { CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale) }
     var isHighQuality: Bool { objc_getAssociatedObject(self, &previewKey) == nil }
+
+    func clip(to rect: CGRect, cornerRadius: CGFloat) {
+        let radius = max(0, min(cornerRadius, rect.width / 2, rect.height / 2))
+        addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        clip()
+    }
+
+    func transparencyLayer(_ draw: () -> Void) {
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        draw()
+        endTransparencyLayer()
+    }
 
     func withContext(isHighQuality: Bool = true, _ draw: (CGContext) -> Void) {
         if self.isHighQuality != isHighQuality {

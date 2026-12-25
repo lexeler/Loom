@@ -82,6 +82,14 @@ struct Homography: Equatable {
         return ((x * inverse.a + y * inverse.c + inverse.tx) / w, (x * inverse.b + y * inverse.d + inverse.ty) / w)
     }
 
+    func area(_ part: Area) -> Area {
+        guard !part.isEmpty else { return .nowhere }
+        let corners = [(part.left, part.top), (part.right, part.top), (part.right, part.bottom), (part.left, part.bottom)].compactMap { apply($0.0, $0.1) }
+        guard corners.count == 4 else { return .everywhere }
+        let x = corners.map(\.x), y = corners.map(\.y)
+        return Area(left: x.min()!, top: y.min()!, right: x.max()!, bottom: y.max()!)
+    }
+
     func seen(_ part: Area, in window: Area) -> (part: Area, shown: Area)? {
         guard !part.isEmpty, !window.isEmpty else { return nil }
         var corners = [(part.left, part.top), (part.right, part.top), (part.right, part.bottom), (part.left, part.bottom)]

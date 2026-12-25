@@ -28,6 +28,8 @@ public enum LoomTrust: UInt8, CaseIterable, Comparable {
 
     public func allows(_ access: LoomAccess) -> Bool { access.rawValue <= rawValue }
 
+    public var blurLimit: CGFloat { self == .untrusted ? 30 : 200 }
+
     public var name: String {
         switch self {
         case .untrusted: return "untrusted"

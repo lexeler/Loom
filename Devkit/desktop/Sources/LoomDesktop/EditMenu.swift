@@ -2,31 +2,7 @@ import Foundation
 import LoomCore
 
 struct EditMenu {
-    enum Command: Hashable {
-        case undo, redo, cut, copy, paste, delete, selectAll, copyLink
-        case guess(String), noGuesses, ignoreSpelling, learnSpelling
-
-        static let editing: [Command] = [.undo, .redo, .cut, .copy, .paste, .delete, .selectAll]
-
-        var title: String {
-            switch self {
-            case .undo: return "Undo"
-            case .redo: return "Redo"
-            case .cut: return "Cut"
-            case .copy: return "Copy"
-            case .paste: return "Paste"
-            case .delete: return "Delete"
-            case .selectAll: return "Select All"
-            case .copyLink: return "Copy Link"
-            case let .guess(word): return word
-            case .noGuesses: return "No Guesses Found"
-            case .ignoreSpelling: return "Ignore Spelling"
-            case .learnSpelling: return "Learn Spelling"
-            }
-        }
-
-        var opensGroup: Bool { [.undo, .cut, .selectAll, .ignoreSpelling].contains(self) }
-    }
+    typealias Command = LoomEditCommand
 
     struct Misspelling {
         let range: Range<Int>
@@ -41,6 +17,7 @@ struct EditMenu {
     static let row = 26.0
     static let lowestRow = 16.0
     static let inset = 5.0
+    static let side = 10.0
     static let gap = 9.0
     static let spellingHeight = Double(Command.editing.count + 2) * row + gap * 4 + inset * 2
     static let corner = 8.0
@@ -51,7 +28,7 @@ struct EditMenu {
     let anchor: CGPoint
     let misspelling: Misspelling?
     weak var owner: Screen?
-    let rows: [(command: Command, frame: CGRect)]
+    let rows: [(command: Command, title: String, frame: CGRect)]
     var selected: Command?
     var pressedInside = false
     fileprivate var opened: Double?
@@ -61,13 +38,20 @@ struct EditMenu {
 
     var isReady: Bool { !enabled.isEmpty }
 
-    init(at p: CGPoint, copying text: String, link: Bool, in size: CGSize) {
+    init(at p: CGPoint, copying text: String, link: Bool, on screen: Screen) {
         let command = link ? Command.copyLink : .copy
-        self.init(at: p, commands: [command], enabled: [command], in: size)
+        self.init(at: p, commands: [command], enabled: [command], on: screen)
         copied = text
     }
 
-    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize) {
+    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, misspelling: Misspelling? = nil, on screen: Screen) {
+        let type = screen.type, face = type.palette.face(.init()), widest = commands.map { Double(type.line($0.title(screen.localized), face, .clear).size.width) }.max() ?? 0
+        self.init(at: p, commands: commands, enabled: enabled, width: min(Self.widest, max(Self.width, widest.rounded(.up) + Self.inset * 2 + Self.side * 2)), misspelling: misspelling,
+                  in: screen.top.size, localized: screen.localized)
+    }
+
+    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize,
+         localized: (String) -> String? = { _ in nil }) {
         self.enabled = enabled
         self.misspelling = misspelling
         let width = min(width, Double(size.width)), gaps = Double(commands.dropFirst().filter(\.opensGroup).count) * Self.gap
@@ -85,14 +69,14 @@ struct EditMenu {
         let origin = CGPoint(x: fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
         frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
-        rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: row)) }
+        rows = places.map { ($0, $0.title(localized), CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: row)) }
     }
 
     func command(at p: CGPoint) -> Command? {
         rows.first { $0.frame.contains(p) && enabled.contains($0.command) }?.command
     }
 
-    private var entries: [LoomMenuEntry] { rows.map { LoomMenuEntry(title: $0.command.title, enabled: enabled.contains($0.command)) } }
+    private var entries: [LoomMenuEntry] { rows.map { LoomMenuEntry(title: $0.title, enabled: enabled.contains($0.command)) } }
     private var selectedRow: Int? { rows.firstIndex { $0.command == selected } }
 
     mutating func press(_ key: String?) -> LoomMenuKeyboard.Action {
@@ -108,7 +92,7 @@ struct EditMenu {
 
     func accessNodes(for screen: Screen) -> [Access.Node] {
         rows.enumerated().map { index, row in
-            Access.Node(element: screen.runtime.root, screen: screen, part: UInt32(index), role: .menuItem, frame: screen.placement.bounds(row.frame), label: row.command.title,
+            Access.Node(element: screen.runtime.root, screen: screen, part: UInt32(index), role: .menuItem, frame: screen.placement.bounds(row.frame), label: row.title,
                         enabled: enabled.contains(row.command), focused: selected == row.command, allowed: .press, panel: panel) { [weak screen] action, _ in
                 if action == .press { screen?.choose(row.command) }
             }
@@ -155,15 +139,15 @@ extension Painter {
         let radii = Radii(radius), type = menu.owner?.type ?? type, palette = type.palette, face = palette.face(.init())
         canvas.shadow(menu.frame, radius: radius, dx: 0, dy: 4, blur: 14, Ink(0, 0, 0, 0.24))
         canvas.fill(menu.frame, radii, palette.ink(.token("card"), "card").opaque(1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator"))
-        for (command, frame) in menu.rows {
+        for (command, title, frame) in menu.rows {
             if command.opensGroup, command != menu.rows.first?.command {
                 canvas.fill(CGRect(x: frame.minX + 5, y: frame.minY - CGFloat(EditMenu.gap / 2), width: frame.width - 10, height: 1), palette.ink(.token("separator"), "separator"))
             }
             let selected = menu.selected == command
             if selected { canvas.fill(frame, Radii(5), palette.ink(.token("accent"), "accent")) }
             let ink = selected ? Ink(1, 1, 1) : palette.ink(.token("text"), "text").faded(menu.enabled.contains(command) ? 1 : 0.35)
-            let title = type.line(command.title, face, ink)
-            canvas.text(title, x: Double(frame.minX) + 10, y: Double(frame.midY - title.size.height / 2), width: Double(frame.width) - 20, align: .start)
+            let room = Double(frame.width) - EditMenu.side * 2, whole = type.line(title, face, ink), line = Double(whole.size.width) <= room ? whole : type.line(title, face, ink, width: room)
+            canvas.text(line, x: Double(frame.minX) + EditMenu.side, y: Double(frame.midY - line.size.height / 2), width: room, align: .start)
         }
     }
 }

@@ -31,22 +31,21 @@ public enum LoomSlotSurface {
     }
 
     private static func apply(_ fade: LoomSlotFade, to content: CALayer) {
-        let locations = fade.locations.map { NSNumber(value: $0) }
         let gradient: LoomSlotMask
         if let current = content.mask as? LoomSlotMask {
             gradient = current
         } else {
             gradient = LoomSlotMask()
-            let clear = CGColor(gray: 0, alpha: 0)
-            let opaque = CGColor(gray: 0, alpha: 1)
-            gradient.colors = [clear, opaque, opaque, clear]
+            gradient.colors = LoomSlotFade.strengths.map { CGColor(gray: 0, alpha: CGFloat($0)) }
             content.mask = gradient
         }
         let frame = CGRect(origin: .zero, size: content.bounds.size)
         if gradient.frame != frame { gradient.frame = frame }
-        guard gradient.locations != locations else { return }
-        if let curve = fade.curve, let from = gradient.presentation()?.locations ?? gradient.locations {
-            gradient.add(curve.animation(keyPath: "locations", from: from, to: locations), forKey: "locations")
+        let locations = fade.locations.map { NSNumber(value: $0) }
+        switch fade.step(from: gradient.locations?.map(\.doubleValue), shown: gradient.presentation()?.locations?.map(\.doubleValue)) {
+        case .stay: return
+        case .place: break
+        case let .move(from, curve): gradient.add(curve.animation(keyPath: "locations", from: from.map { NSNumber(value: $0) }, to: locations), forKey: "locations")
         }
         gradient.locations = locations
     }

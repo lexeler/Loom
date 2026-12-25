@@ -11,14 +11,14 @@ extension Screen {
 
     func liftToggle(_ e: Element, _ p: CGPoint) -> Bool {
         let found = e.kind == .toggle ? e : hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element
-        guard let toggle = found, !toggle.style.disabled, painter.below(e, toggle), let local = window(toggle).inverse?.apply(p) else { return false }
+        guard let toggle = found, !toggle.style.disabled, painter.below(e, toggle), let local = inside(p, of: toggle) else { return false }
         painter.toggleDrag = LoomToggleDrag.Session(element: toggle, at: local, shown: isOn(toggle), value: currentValue(toggle.style) != 0)
         if painter.glass.enabled, !reducesMotion { Self.lift(lens(toggle), true, Self.unit(toggle)) }
         return true
     }
 
     func dragToggle(_ p: CGPoint) {
-        guard let e = painter.toggleDrag?.element, let local = window(e).inverse?.apply(p) else { return }
+        guard let e = painter.toggleDrag?.element, let local = inside(p, of: e) else { return }
         if painter.toggleDrag?.move(to: local, unit: Self.unit(e)) == true { loom_host_redraw() }
     }
 
@@ -57,9 +57,9 @@ extension Screen {
               case let .turn(side) = drag.release(in: e, value: currentValue(toggle.style) != 0,
                                                   isBusy: isBusy(e) || isBusy(toggle),
                                                   isAttached: { LoomLazyAnchor.isAttached($0, in: runtime) },
-                                                  isBelow: painter.below(e, toggle)),
-              let local = window(e).inverse?.apply(p) else { return true }
-        activate(e, local, p, modifiers, flipping: toggle.style.disabled ? nil : toggle, to: side)
+                                                  isBelow: painter.below(e, toggle)) else { return true }
+        let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
+        activate(e, center, window(e).apply(center), modifiers, flipping: toggle.style.disabled ? nil : toggle, to: side)
         return true
     }
 

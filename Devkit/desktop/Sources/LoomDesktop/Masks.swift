@@ -112,10 +112,14 @@ extension Painter {
         return [ElementMask.Stroke(width: frame?.width ?? width, cap: cap, join: join, trim: frame?.trim)]
     }
 
-    func fills(_ mask: ElementMask, _ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) -> Bool {
+    private func isBare(_ e: Element, _ look: Look, _ c: Canvas, _ radii: Radii) -> Bool {
         let s = e.style
-        guard e.children.isEmpty, !look.draws, !look.hasParticleOverlay, look.blend == nil, radii.isZero || e.kind == .circle, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty,
-              s.gradient == .null, s.backdrop == .null, s.shader == .null, s.borderWidth <= 0, s.borderSides == .null, c.clips.isEmpty else { return false }
+        return e.children.isEmpty && !look.draws && !look.hasParticleOverlay && look.blend == nil && (radii.isZero || e.kind == .circle) && s.shadow <= 0 && s.shadowStyle == .null && s.pathData.isEmpty
+            && s.backdrop == .null && s.shader == .null && s.borderWidth <= 0 && s.borderSides == .null && c.clips.isEmpty
+    }
+
+    func fills(_ mask: ElementMask, _ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) -> Bool {
+        guard isBare(e, look, c, radii), e.style.gradient == .null else { return false }
         guard let ink = ink(e) else { return true }
         switch mask {
         case .image: return e.kind != .circle
@@ -127,6 +131,23 @@ extension Painter {
             guard radii.isZero, strokes.isEmpty, bounds.insetBy(dx: -0.01, dy: -0.01).contains(box) else { return false }
             draw(mask, bounds, ink, c)
         }
+        return true
+    }
+
+    func strokes(_ mask: ElementMask, _ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) -> Bool {
+        guard case let .path(vector, node, box, strokes, _) = mask, strokes.count == 1, c.t.isEven, c.alpha == 1, radii.isZero, e.style.ripple == nil, isBare(e, look, c, radii),
+              shown.map({ $0.border <= 0 && $0.shadow == nil }) ?? true else { return false }
+        let stroke = strokes[0], paint = e.style.gradient
+        var gradient: Gradient?
+        if paint != .null {
+            guard paint.fields?["type"].map({ $0.asString == "linear" }) ?? true, let whole = Self.gradient(paint, bounds, palette, shown: shown), whole.stops.count == 2, stroke.trim == nil,
+                  vector.spreadsEvenly(node, stroke) else { return false }
+            gradient = whole.moved(from: bounds, to: box.insetBy(dx: -stroke.width / 2, dy: -stroke.width / 2))
+        }
+        let inks = gradient?.stops.map(\.ink) ?? [(shown == nil ? ink(e) : shown?.fill.ink) ?? .clear]
+        guard inks.allSatisfy({ $0.a == 1 }) else { return false }
+        let edges = c.edges(c.t.area(bounds)), side = c.scale
+        c.clipped(to: Area(left: edges.left / side, top: edges.top / side, right: edges.right / side, bottom: edges.bottom / side)) { draw(mask, bounds, inks[0], $0, gradient) }
         return true
     }
 
@@ -150,7 +171,7 @@ extension Painter {
         }
     }
 
-    private func draw(_ mask: ElementMask, _ bounds: CGRect, _ ink: Ink, _ c: Canvas) {
+    private func draw(_ mask: ElementMask, _ bounds: CGRect, _ ink: Ink, _ c: Canvas, _ gradient: Gradient? = nil) {
         switch mask {
         case .content: break
         case let .outline(points): c.fill(points, ink)
@@ -168,6 +189,7 @@ extension Painter {
             func paint(_ stroke: ElementMask.Stroke) {
                 loom_path_begin()
                 c.trace(vector, node, stroke: stroke.trim)
+                if let gradient { c.gradient(gradient) }
                 loom_path_stroke(ink.faded(c.alpha).packed, Float(stroke.width * c.t.magnitude), stroke.cap, stroke.join)
             }
             guard evenOdd else { return strokes.forEach(paint) }

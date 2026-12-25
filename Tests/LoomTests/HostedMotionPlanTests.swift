@@ -56,6 +56,17 @@ final class HostedMotionPlanTests: XCTestCase {
         XCTAssertEqual(soft.duration, 0.3)
     }
 
+    func testAPaceGivesTheCurveThatPlaysIt() {
+        typealias Pace = LoomHostedMotion.Pace
+        XCTAssertEqual(Pace.timing(.named("easeIn")).curve(over: 0.4), LoomCurve(kind: .timing("easeIn"), duration: 0.4, delay: 0))
+        XCTAssertEqual(Pace.timing(.bezier(0.1, 0.2, 0.3, 0.4)).curve(over: 0.4), LoomCurve(kind: .bezier(0.1, 0.2, 0.3, 0.4), duration: 0.4, delay: 0))
+        XCTAssertEqual(Pace.gentleSpring.curve(over: 0.4), LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0))
+        guard case let .spring(mass, stiffness, damping, length) = Pace.bouncySpring.curve(over: 0.4).kind else { return XCTFail("no spring") }
+        XCTAssertEqual([mass, stiffness, damping], [5, 900, 88])
+        XCTAssertGreaterThan(length, 0.5)
+        XCTAssertEqual(Pace.bouncySpring.curve(over: 0.4).duration, 0.4)
+    }
+
     func testAnUnknownNameStaysStillOnEntryAndFadesOnExit() throws {
         let owner = try root("")
         for name in ["", "none", "shrink", "softGrow"] { XCTAssertNil(enter(name, owner), name) }

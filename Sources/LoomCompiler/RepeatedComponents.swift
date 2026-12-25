@@ -74,6 +74,10 @@ struct RepeatedComponents {
     }
 }
 
+private struct BuildProgress {
+    let nodes: Int, calls: Int, sites: Int, expansions: Int, unique: Int, hasPanels: Bool, viewNames: Int
+}
+
 extension Codegen {
     mutating func componentViews(_ component: ComponentAST, _ scope: Scope) throws -> [Int32] {
         let place = SourcePlace(module: scope.module, offset: component.loc.offset)
@@ -89,24 +93,30 @@ extension Codegen {
             if built.hasViewNames { noteViewNames(ofCopied: component, scope) }
             return copy
         }
-        let start = nodes.count, firstCall = recorder.symbols.calls.count, firstSite = recorder.nodeSites.count
-        let expansionsBefore = expansions, unique = uniqueCount, hadPanels = panel3D, viewNames = branches.viewNameCount
-        let out = try views(component.body, scope)
-        noteSize(nodes.count - start, of: place)
+        let start = progress, out = try views(component.body, scope)
+        noteSize(nodes.count - start.nodes, of: place)
         if case .some(.none) = known { return out }
-        let isPlain = unique == uniqueCount && hadPanels == panel3D
-        repeats.built[use] = .some(isPlain ? BuiltComponent(
-            nodes: start..<nodes.count,
-            roots: out,
-            calls: firstCall..<recorder.symbols.calls.count,
-            sites: firstSite..<recorder.nodeSites.count,
-            expansions: expansions - expansionsBefore,
+        repeats.built[use] = .some(built(out, since: start))
+        return out
+    }
+
+    private var progress: BuildProgress {
+        BuildProgress(nodes: nodes.count, calls: recorder.symbols.calls.count, sites: recorder.nodeSites.count, expansions: expansions, unique: uniqueCount, hasPanels: panel3D, viewNames: branches.viewNameCount)
+    }
+
+    private func built(_ roots: [Int32], since start: BuildProgress) -> BuiltComponent? {
+        guard start.unique == uniqueCount, start.hasPanels == panel3D else { return nil }
+        return BuiltComponent(
+            nodes: start.nodes..<nodes.count,
+            roots: roots,
+            calls: start.calls..<recorder.symbols.calls.count,
+            sites: start.sites..<recorder.nodeSites.count,
+            expansions: expansions - start.expansions,
             depth: expansionDepth,
             replacements: repeats.replacements,
             callSite: recorder.callSites.last,
-            hasViewNames: viewNames != branches.viewNameCount
-        ) : nil)
-        return out
+            hasViewNames: start.viewNames != branches.viewNameCount
+        )
     }
 
     mutating func replaceNode(_ index: Int32, with node: Node) {
@@ -243,7 +253,7 @@ extension Scope {
         if let knownLocals { return knownLocals }
         var visible = (parent ?? caller)?.visibleLocals ?? [:]
         for name in visible.keys where params[name] != nil { visible[name] = nil }
-        if !locals.isEmpty { visible.merge(locals) { $1 } }
+        for local in locals.entries { visible[local.name.text] = local.value }
         knownLocals = visible
         return visible
     }

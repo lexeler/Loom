@@ -166,6 +166,7 @@ public enum LoomFuzzDriver {
         case .spelling: ext = "aff"
         case .zstandard: ext = "zst"
         case .soundFile: ext = "sound"
+        case .aseprite: ext = "ase"
         }
         let url = out.appendingPathComponent("\(kind)-\(target.rawValue)-\(seed)-\(iteration).\(ext)")
         do {

@@ -478,7 +478,7 @@ extension Renderer {
         case let .transition(side, owner):
             let motion = Renderer.motion(side, owner: owner)
             return { from in
-                Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: motion.duration, timing: motion.timing)
+                Renderer.play(.side(side, seconds: motion.duration), "opacity", from: from, to: Float(0), timing: motion.timing)
             }
         case let .own(own):
             return { from in own.animation(keyPath: "opacity", from: from, to: Float(0)) }

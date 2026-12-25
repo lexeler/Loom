@@ -9,6 +9,7 @@ final class HostInputTests: XCTestCase {
         let keyboardLanguage: String? = "ru"
         let keyboardSelectionDidChange = Notification.Name("HostInputTests.selection")
         let idleTime: TimeInterval = 0
+        let hardwareClickOrKeyIdleTime: TimeInterval = 0.25
         let currentEvent: PlatformInputEvent? = nil
         let mouseLocation = CGPoint(x: 3, y: 4)
         let pressedMouseButtons = 1
@@ -78,6 +79,7 @@ final class HostInputTests: XCTestCase {
         XCTAssertEqual(input.keyboardSelectionDidChange, base.keyboardSelectionDidChange)
         XCTAssertEqual(input.mouseLocation, CGPoint(x: 3, y: 4))
         XCTAssertEqual(input.pressedMouseButtons, 1)
+        XCTAssertEqual(input.hardwareClickOrKeyIdleTime, 0.25)
         XCTAssertTrue(input.hasMonitoringPermission)
         XCTAssertEqual(input.latinCharacter(forKeyCode: 7), "key 7")
         input.requestMonitoringPermission()

@@ -146,7 +146,7 @@ struct ChartPlot {
     let plane: ChartPlane
     private let layout = ChartShapes()
     private let shapes: [ChartShape]
-    var slices: [ChartPieSlice] = []
+    let slices: [ChartPieSlice]
     let leftTicks: [ChartYTick]
     let rightTicks: [ChartYTick]
     var xTicks: [ChartXTick] = []
@@ -159,17 +159,8 @@ struct ChartPlot {
         leftTicks = viewport.leftTicks
         rightTicks = viewport.rightTicks
         plane = ChartPlane(data, type, size: area.size, scale: scale, range: viewport.range, left: viewport.left, right: viewport.right, weights: state.motion.weights)
-        guard type != .pie else {
-            slices = state.pieSlices
-            shapes = []
-            return
-        }
-        shapes = data.isEmpty ? [] : plane.shapes(layout)
-    }
-
-    func overlay(_ state: ChartState, at index: Int) -> ChartPlotOverlay? {
-        ChartPlotOverlay(data: plane.data, type: plane.type, dualAxis: state.options.dualAxis, visibleMask: state.mask, hoveredIndex: index, plotRect: area,
-                         viewport: ChartPlotViewport(range: plane.range, left: plane.left, right: plane.right, leftTicks: leftTicks, rightTicks: rightTicks))
+        slices = state.pieSlices
+        shapes = data.isEmpty || type == .pie ? [] : plane.shapes(layout)
     }
 
     func shapes(hovered: Int?) -> [ChartShape] {
@@ -178,7 +169,7 @@ struct ChartPlot {
     }
 }
 
-final class ChartState {
+final class ChartState: ChartDisplaying {
     private var interaction = ChartInteractionState()
     var data: ChartData { interaction.data }
     var type: ChartType { interaction.chartType }
@@ -188,6 +179,7 @@ final class ChartState {
     var motion: ChartMotion { interaction.motion }
     private(set) var isMoving = false
     var tooltip: CGRect?
+    private var pointed: CGPoint?
     var reducesMotion = false {
         didSet { if oldValue != reducesMotion { needsAim = true } }
     }
@@ -209,10 +201,6 @@ final class ChartState {
         e.renderObject = state
         state.sync(e)
         return state
-    }
-
-    static func neighbours(_ e: Element) -> (chart: Element?, preview: Element?, legend: Element?) {
-        ChartSiblings.find(from: e, chartLayer: { $0 }, previewLayer: { $0 }, legendLayer: { $0 })
     }
 
     var shownType: ChartType { interaction.type }
@@ -237,25 +225,21 @@ final class ChartState {
         needsAim = true
     }
 
-    func select(_ range: ClosedRange<Double>, dragging: Bool = false) {
+    func applyInteractiveRange(_ range: ClosedRange<Double>, dragging: Bool) {
         guard let change = interaction.select(range, dragging: dragging, reduceMotion: reducesMotion) else { return }
         if change.clearHover { _ = interaction.clearHover() }
         jumps = !change.animate
         needsAim = true
     }
 
-    func select(_ series: [String]) {
-        interaction.pick(series)
+    func applyInteractiveVisible(_ ids: [String]) {
+        interaction.pick(ids)
         needsAim = true
     }
 
-    func show(_ zoom: ChartPieZoom?) {
-        if let zoom {
-            interaction.openPie(zoom)
-        } else {
-            _ = interaction.clearHover()
-            interaction.closePie()
-        }
+    func showPie(_ zoom: ChartPieZoom?) {
+        leave()
+        interaction.showPie(zoom)
         needsAim = true
         drawn = nil
     }
@@ -309,23 +293,27 @@ final class ChartState {
         return plot(size)
     }
 
-    @discardableResult
-    func hover(at point: CGPoint?, in plot: ChartPlot) -> Int? {
-        _ = interaction.hover(at: point, plotRect: plot.area, presentedRange: plot.plane.range)
+    func follow(_ point: CGPoint?, in area: CGRect) -> ChartHoverOverlay? {
+        if point != pointed { hover(at: point, in: area) }
         if !animates { interaction.settle() }
         isMoving = interaction.isMoving
-        return plot.plane.type == .pie ? interaction.pointer.pieSlice : interaction.pointer.index
+        return interaction.pointer.isOnChart ? interaction.overlay(plotRect: area) : nil
+    }
+
+    func hover(at point: CGPoint?, in area: CGRect) {
+        pointed = point
+        _ = interaction.hover(at: point, plotRect: area, presentedRange: nil)
     }
 
     func click(at point: CGPoint, in size: CGSize) -> ChartClick {
         ChartPointerState.click(at: point, zoomOutButton: zoomOut, options: options, showsPie: zoom != nil, tooltipFrame: tooltip, data: data, type: shownType) { refreshes in
-            if refreshes { hover(at: point, in: plot(size)) }
+            if refreshes { hover(at: point, in: plot(size).area) }
             return interaction.pointer.index
         }
     }
 }
 
-final class ChartPreview {
+final class ChartPreview: ChartPreviewDisplaying {
     var state = ChartPreviewState()
     var scale: CGFloat = 2
     private(set) var outlines = ChartOutlines()
@@ -353,8 +341,12 @@ final class ChartPreview {
         key = nil
     }
 
-    func show(_ zoom: ChartPieZoom?) {
-        if let zoom { state.beginPieZoom(data: zoom.data, range: zoom.range) } else { state.endPieZoom() }
+    var isPieZoomed: Bool { state.isPieZoomed }
+
+    func applyInteractiveVisible(_ ids: [String]) { state.applyInteractiveVisible(ids) }
+
+    func showPie(_ zoom: ChartPieZoom?) {
+        state.showPie(zoom)
         key = nil
     }
 
@@ -366,6 +358,10 @@ final class ChartPreview {
         }
         return small
     }
+}
+
+extension ChartCard where Chart == ChartState, Preview == ChartPreview {
+    init(around element: Element) { self.init(around: element, chart: ChartState.of, preview: ChartPreview.of) }
 }
 
 struct ChartLegendTarget: ChartLegendPressTarget {
@@ -440,23 +436,9 @@ extension Typesetter {
 
 extension Screen {
     func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartPreview.of)
-        switch state.click(at: p, in: e.frame.size) {
-        case .none:
-            return false
-        case .closePie:
-            state.leave()
-            state.show(nil)
-            preview?.show(nil)
-        case .zoomOut:
-            runtime.performChartZoomOut(e)
-        case let .openPie(zoom):
-            state.leave()
-            state.show(zoom)
-            preview?.show(zoom)
-        case let .zoom(x, index):
-            runtime.performChartZoom(e, x: x, index: index)
-        }
-        return true
+        let state = ChartState.of(e), click = state.click(at: p, in: e.frame.size)
+        ChartCard(around: e).show(click, on: state)
+        runtime.performChartClick(click, on: e)
+        return click != .none
     }
 }

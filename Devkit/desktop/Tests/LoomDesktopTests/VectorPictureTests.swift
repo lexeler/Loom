@@ -118,6 +118,13 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertNotEqual(try shot("<g opacity='.5'>\(two)</g>"), try shot(two))
     }
 
+    func testStrokeReachUsesSharedSqrtTwoLimit() throws {
+        let separated = "<g opacity='.5'><path d='M10 10 H90' fill='none' stroke='red' stroke-width='10' stroke-linejoin='round'/><path d='M10 24.5 H90' fill='none' stroke='blue' stroke-width='10' stroke-linejoin='round'/></g>"
+        let touching = "<g opacity='.5'><path d='M10 10 H90' fill='none' stroke='red' stroke-width='10' stroke-linejoin='round'/><path d='M10 24 H90' fill='none' stroke='blue' stroke-width='10' stroke-linejoin='round'/></g>"
+        XCTAssertFalse(try needsPicture(separated, at: Affine()))
+        XCTAssertTrue(try needsPicture(touching, at: Affine()))
+    }
+
     func testAStretchedStrokeMatchesTheStretchedOutline() throws {
         let line = "<path d='M50 0 V100' stroke='red' stroke-width='10'/>", outline = "<path d='M45 0 H55 V100 H45 Z' fill='red'/>"
         XCTAssertEqual(try shot(line, size: (200, 50)), try shot(outline, size: (200, 50)))

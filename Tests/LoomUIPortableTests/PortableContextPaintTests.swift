@@ -326,6 +326,21 @@ final class PortableContextPaintTests: XCTestCase {
         XCTAssertEqual(backend.regions.last, CGRect(x: 2, y: 1, width: 2, height: 3))
     }
 
+    func testInkPreparationKeepsImageFallbackAndState() throws {
+        let ink = LoomContextInk(document: try LoomCompiler.compile("state side = 4\nHStack { Rect().frame(width: side, height: 8).id(\"anchor\") }"))
+        let first = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB))
+        let second = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255, 0, 0, 0, 255], width: 2, height: 1, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
+        var theme = LoomTheme.light
+        theme.images = { _ in first }
+        ink.prepare(state: ["side": .double(6)], size: CGSize(width: 20, height: 20), theme: theme, images: ["override": second])
+        XCTAssertEqual(ink.scene.theme.images?("override")?.width, 2)
+        XCTAssertEqual(ink.scene.theme.images?("fallback")?.width, 1)
+        XCTAssertEqual(ink.geometry(of: "anchor")?.frame.width, 6)
+        ink.prepare(state: ["side": .double(9)], size: CGSize(width: 20, height: 20), theme: theme, images: [:])
+        XCTAssertEqual(ink.scene.theme.images?("override")?.width, 1)
+        XCTAssertEqual(ink.geometry(of: "anchor")?.frame.width, 9)
+    }
+
     func testViewKeepsPaintOnlyWhenAsked() throws {
         let document = try LoomCompiler.compile("Rect().frame(width: 40, height: 40)")
         let context = LoomUIContext(theme: .light, localize: { $0 })

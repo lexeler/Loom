@@ -144,6 +144,18 @@ final class PortableViewPictureTests: XCTestCase {
         XCTAssertEqual([try shown(page, 30, 5), try shown(page, 30, 35), try shown(page, 30, 45)], [white, black, white])
     }
 
+    func testAViewThatMovesWithItsClipIsNotCutInThePicture() throws {
+        let page = whitePage(), child = LoomHostView(frame: CGRect(x: 0, y: 0, width: 60, height: 10))
+        child.backgroundColor = .black
+        page.addSubview(child)
+        child.viewport = child.frame
+        child.glide {
+            LoomViewSlot(child).move(to: CGRect(x: 0, y: 40, width: 60, height: 10), curve: LoomCurve(kind: .timing("linear"), duration: 1, delay: 0))
+            child.viewport = child.frame
+        }
+        XCTAssertEqual([try shown(page, 30, 5), try shown(page, 30, 45)], [black, white])
+    }
+
     func testThePictureOfAViewKeepsItsTint() throws {
         let page = whitePage(), view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
         page.addSubview(view)
@@ -367,6 +379,15 @@ final class PortableViewPictureTests: XCTestCase {
             let mounted = try XCTUnwrap(drawn.subviews.first)
             XCTAssertEqual(try shown(drawn, 30, 30), isProtected ? [0, 0, 200, 255] : green, source)
             XCTAssertEqual(try region(mounted).transitionImage() == nil, isProtected, source)
+        }
+    }
+
+    func testAScaledLayerIsAsSmallInThePictureAsOnTheScreen() throws {
+        let layer = filled(CGRect(x: 0, y: 0, width: 60, height: 60)), blue: [UInt8] = [0, 0, 200, 255]
+        let view = try document("Media(\"photo\").frame(width: 60, height: 60).scale(0.5)", CGRect(x: 0, y: 0, width: 60, height: 60), layers: { _ in Mounted(layer) })
+        view.updateNow()
+        for (x, y, expected) in [(30, 30, green), (17, 17, green), (43, 43, green), (10, 10, blue), (50, 30, blue), (30, 50, blue)] {
+            XCTAssertEqual(try shown(view, x, y), expected, "\(x) \(y)")
         }
     }
 

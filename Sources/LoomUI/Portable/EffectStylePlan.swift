@@ -43,30 +43,6 @@ struct LoomShimmerCornerPlan: Equatable {
     }
 }
 
-struct LoomWallpaperPatternStyle: Equatable {
-    let explicitSize: CGSize?
-    let invert: Bool
-    let blend: Bool
-    let tiled: Bool
-    let opacity: Float
-    let fromBottom: Bool
-
-    init(_ record: LoomRecord, colorCount: Int, intensityValue: CGFloat, isDark: Bool) {
-        if case let .list(wh)? = record["patternSize"], wh.count == 2 {
-            explicitSize = CGSize(width: wh[0].asCoordinate ?? 0, height: wh[1].asCoordinate ?? 0)
-        } else {
-            explicitSize = nil
-        }
-        let invertValue = record["invert"] ?? .null
-        invert = (invertValue == .null ? isDark : invertValue.isTruthy) || colorCount == 1
-        blend = colorCount > 0 && !invert
-        tiled = colorCount > 1
-        let intensity = Float(abs(intensityValue) / 100)
-        opacity = blend ? intensity : 1
-        fromBottom = colorCount > 0
-    }
-}
-
 enum LoomMaskStyle: Equatable {
     case none
     case passthrough

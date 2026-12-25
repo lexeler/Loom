@@ -13,9 +13,11 @@ public struct ChartPointerState {
 
     public init() {}
 
+    public var isOnChart: Bool { index != nil || pieSlice != nil }
+
     @discardableResult
     public mutating func clear() -> Bool {
-        let hadHover = index != nil || pieSlice != nil
+        let hadHover = isOnChart
         index = nil
         pieSlice = nil
         return hadHover

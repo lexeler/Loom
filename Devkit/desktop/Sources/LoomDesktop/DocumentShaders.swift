@@ -20,6 +20,7 @@ final class DocumentShader {
     let id: UInt32
     let kind: LoomShaderKind
     let cost: Double
+    private(set) var workDone = 0.0
 
     var isEffect: Bool { [.color, .distortion, .layer].contains(kind) }
 
@@ -43,13 +44,14 @@ final class DocumentShader {
         cost = Double(loom_program_cost(id))
     }
 
-    func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil, rows: Range<Int>? = nil) -> ShaderPicture? {
+    func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil, rows: Range<Int>? = nil, covers: Bool = true) -> ShaderPicture? {
         for v in arguments { loom_shader_argument(v.x, v.y, v.z, v.w) }
         for (slot, input) in inputs.enumerated() { loom_program_input(UInt32(slot), input.texture, input.wrap, input.linear) }
         let rows = rows ?? 0..<height
         var bgra = [UInt8](repeating: 0, count: width * rows.count * 4)
         let below = before?.bgra ?? []
-        guard loom_program_draw(id, time, Float(size.width), Float(size.height), UInt32(width), UInt32(height), UInt32(rows.lowerBound), below, below.count, UInt32(before?.width ?? 0), &bgra, bgra.count) else { return nil }
+        guard loom_program_draw(id, time, Float(size.width), Float(size.height), UInt32(width), UInt32(height), UInt32(rows.lowerBound), below, below.count, UInt32(before?.width ?? 0), covers, &bgra, bgra.count) else { return nil }
+        workDone = Double(loom_program_work_done(id, UInt32(width), UInt32(rows.count)))
         return ShaderPicture(bgra: bgra, width: width)
     }
 

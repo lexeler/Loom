@@ -69,7 +69,8 @@ public struct LoomTimePickerState {
 
     public init() {}
 
-    public static func key(_ code: UInt16, shift: Bool, busy: Bool) -> Key {
+    public static func key(_ code: UInt16, shift: Bool, busy: Bool, enabled: Bool = true) -> Key {
+        guard enabled else { return .ignored }
         if busy, code != tab, code != escape { return .ignored }
         if let digit = LoomKeyNames.digit(code) { return .digit(digit) }
         switch code {
@@ -79,6 +80,24 @@ public struct LoomTimePickerState {
         case escape: return .leave
         default: return .ignored
         }
+    }
+
+    public static func key(_ name: String, shift: Bool, busy: Bool, enabled: Bool = true) -> Key {
+        let code: UInt16
+        switch name {
+        case "left": code = 123
+        case "right": code = 124
+        case "tab": code = tab
+        case "escape": code = escape
+        default: return .ignored
+        }
+        return key(code, shift: shift, busy: busy, enabled: enabled)
+    }
+
+    public mutating func beginFocus(enabled: Bool) -> Bool {
+        guard enabled else { return false }
+        begin()
+        return true
     }
 
     public mutating func show(_ next: LoomTimeValue) -> Bool {
@@ -116,8 +135,8 @@ public struct LoomTimePickerState {
         return right ? (current + 1 < count ? current + 1 : 0) : (current > 0 ? current - 1 : count - 1)
     }
 
-    public mutating func type(_ digit: Int) -> Entry? {
-        guard let field = focusedField, let current = time.field(at: field) else { return nil }
+    public mutating func type(_ digit: Int, busy: Bool = false, enabled: Bool = true) -> Entry? {
+        guard enabled, !busy, let field = focusedField, let current = time.field(at: field) else { return nil }
         guard !replaces, current < 10 else {
             replaces = false
             return Entry(time: time.setting(field, digit), advances: false)
@@ -125,19 +144,38 @@ public struct LoomTimePickerState {
         return Entry(time: time.setting(field, min(current * 10 + digit, LoomTimeValue.limit(field))), advances: true)
     }
 
-    public mutating func adjust(_ field: Int, up: Bool) -> LoomTimeValue? {
-        guard let value = time.field(at: field) else { return nil }
+    public mutating func typeText(_ text: String, busy: Bool = false, enabled: Bool = true) -> LoomTimeValue? {
+        guard enabled, !busy, text.count == 1, let digit = text.first?.wholeNumberValue, digit < 10, let entry = type(digit) else { return nil }
+        if entry.advances { _ = select(neighbor(right: true)) }
+        apply(entry.time)
+        return time
+    }
+
+    public mutating func adjust(_ field: Int, up: Bool, busy: Bool = false, enabled: Bool = true) -> LoomTimeValue? {
+        guard enabled, !busy, let value = time.field(at: field) else { return nil }
         if field == focusedField { replaces = true }
         let limit = LoomTimeValue.limit(field)
         return time.setting(field, up ? (value >= limit ? 0 : value + 1) : (value <= 0 ? limit : value - 1))
     }
 
-    public mutating func enter(_ value: Double, in field: Int) -> LoomTimeValue? {
-        guard value.isFinite, let held = time.field(at: field) else { return nil }
+    public mutating func step(_ field: Int, up: Bool, busy: Bool = false, enabled: Bool = true) -> LoomTimeValue? {
+        guard enabled, !busy, let next = adjust(field, up: up) else { return nil }
+        apply(next)
+        return time
+    }
+
+    public mutating func enter(_ value: Double, in field: Int, busy: Bool = false, enabled: Bool = true) -> LoomTimeValue? {
+        guard enabled, !busy, value.isFinite, let held = time.field(at: field) else { return nil }
         let entered = Int(max(0, min(Double(LoomTimeValue.limit(field)), value)).rounded())
         guard entered != held else { return nil }
         if field == focusedField { replaces = true }
         return time.setting(field, entered)
+    }
+
+    public mutating func setField(_ value: Double, in field: Int, busy: Bool = false, enabled: Bool = true) -> LoomTimeValue? {
+        guard enabled, !busy, let next = enter(value, in: field) else { return nil }
+        apply(next)
+        return time
     }
 }
 

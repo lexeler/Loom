@@ -840,12 +840,6 @@ extension LoomSplit {
         LoomView.liveSplits.live.first { $0.view === view }
     }
 
-    public var contentViews: [LoomPlatformView] {
-        var result = mounted.compactMap { $0.pane?.splitPaneView }.filter { $0.superview === view }
-        if host.trailingContainer.superview?.isDescendant(of: view) == true { result.append(contentsOf: host.trailingContainer.subviews) }
-        return result
-    }
-
     func slot(_ name: String) -> LoomNativeControl? {
         if name == "trailing" { return LoomSplitSlot(host.trailingContainer) }
         guard let entry = mounted.first(where: { $0.slot == name }), let pane = entry.pane else { return nil }

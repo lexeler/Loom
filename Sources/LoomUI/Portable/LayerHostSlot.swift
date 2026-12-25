@@ -17,6 +17,7 @@ public final class LoomLayerHostSlot: LoomHostedMotionLayer, LoomHostedHitShape,
     public let nativeContent: LoomHostLayer = LoomPlaneLayer.make()
     public var probe: String?
     public var onChange: (() -> Void)?
+    public var onScrollPathsChange: (() -> Void)?
     public private(set) var isShown = false
     public private(set) var scale: CGFloat = 0
 
@@ -25,6 +26,7 @@ public final class LoomLayerHostSlot: LoomHostedMotionLayer, LoomHostedHitShape,
             guard host !== oldValue else { return }
             if let oldValue { release(oldValue) }
             if plane == .foreground { host?.foregroundSlot = self }
+            if plane == .content { host?.contentSlot = self }
             if plane != .pointer, scale > 0 { host?.scale = scale }
             place()
         }
@@ -105,6 +107,7 @@ public final class LoomLayerHostSlot: LoomHostedMotionLayer, LoomHostedHitShape,
         switch plane {
         case .content:
             if old.layer.superlayer === layer { old.layer.removeFromSuperlayer() }
+            if old.contentSlot === self { old.contentSlot = nil }
         case .foreground:
             if old.foreground.superlayer === layer { old.foreground.removeFromSuperlayer() }
             if old.foregroundSlot === self { old.foregroundSlot = nil }

@@ -44,8 +44,6 @@ public extension LoomView {
 
     func layer(of element: Element) -> CALayer? { element.appKitLayer }
 
-    var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
-
     internal static func fieldKeyName(_ selector: Selector, event: LoomInputEvent?) -> String? {
         LoomFieldCommand.keyName(NSStringFromSelector(selector)) ?? event.flatMap { $0.keyCode == 53 ? "escape" : shortcutKeyName($0) }
     }

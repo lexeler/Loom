@@ -67,27 +67,3 @@ public struct ChartInteractiveModel {
         return ChartVisibility.parse(value, series: series)
     }
 }
-
-public enum ChartSiblings {
-    public static func find<C, P, L>(from element: Element, chartLayer: (Element) -> C?, previewLayer: (Element) -> P?,
-                              legendLayer: (Element) -> L?) -> (chart: C?, preview: P?, legend: L?) {
-        guard let parent = element.layoutParent else { return (nil, nil, nil) }
-        var chart: C?
-        var preview: P?
-        var legend: L?
-        func visit(_ node: Element) {
-            if node.kind.isTransparent {
-                for c in node.children { visit(c) }
-                return
-            }
-            switch node.kind {
-            case .chart: if chart == nil { chart = chartLayer(node) }
-            case .chartPreview: if preview == nil { preview = previewLayer(node) }
-            case .chartLegend: if legend == nil { legend = legendLayer(node) }
-            default: break
-            }
-        }
-        for c in parent.children { visit(c) }
-        return (chart, preview, legend)
-    }
-}

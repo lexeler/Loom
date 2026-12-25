@@ -98,6 +98,7 @@ as a full-height panel at the leading edge (trailing in right-to-left) above ano
   `mirror("sourceControl", onto: button)` drives a view of another window from the overlay's document; `beforeNextWait { … }` runs once before the main run loop next waits (after the current event's updates have drawn).
 - **Fallbacks.** `LoomOverlayWindow.reducesMotion` reads Reduce Motion. `LoomWindowPop.show(window, content:)` fades the window in over 0.2 s while its content shrinks from 1.04 over 0.3 s, `hide(window, content:, completion:)` grows it to 1.04 while fading out over 0.3 s, then orders it out and restores alpha; with Reduce Motion they only fade.
   `fadeInTitlebar(of: window)` fades the traffic-light buttons and title in over 0.2 s.
+  On Linux and Windows `show` and `hide` take a `LoomPresentedWindow` and play in what the app draws in it, from the window's first frame on; its title bar and frame belong to the system and come and go at once.
 - **Snapshots of other views.** `LoomSnapshotImages.capture(view, maximumPointSize: 72)` renders a view of any window once into a `CGImage`; `LoomSnapshotImages` serves such images by name (`set(image, for: "source")`, with an optional `fallback` source) to `Image("source")`.
 - **A window transition.** A document that samples analytic springs (`motion.springSamples`, `motion.springSettle`, the `stdlib` topic) into linear keyframes, with `width`/`height`/`cornerRadius`/`shadowOpacity` tracks on a bubble and its shadow (the shadow path follows them), and the `mask` tracks on the element whose keyframes the borrowed content mirrors,
   reproduces a sampled Core Animation window transition frame for frame; tracks take up to 512 keyframes (about 4 s at 120 Hz).
@@ -148,7 +149,7 @@ view.media = { element, changed in LoomNativeContainer.wrapping(CallVideoControl
 - A negative `.scaleX` or `.scaleY` mirrors about the centre, so the frame stays where it is, and turning it back restores the identity. `.cornerRadius` (with its `curve:` and per-corner flags, one radius for the rounded corners) follows the element's `.animation`, and a move or resize springs the container and the library's view together.
 - `hitPolicy`, `frame(for:)`, playback, and the `followsAncestorOpacity`, `followsAncestorMotion` and `clipsToScrollViewport` choices are the wrapped control's; other control protocols are not forwarded. `followsAncestorTransforms` stays off. With `hitPolicy = .none` the container takes no clicks either.
 - The wrapped control is `control` on the container. Don't use it in a view that sets `nativesFollowAncestorScale`, which would mirror a second time.
-- On Linux and Windows the largest radius rounds all four corners, and the radius and the size change at once. `move(to:curve:)` slides the container to its new place.
+- On Linux and Windows the largest radius rounds all four corners, and the radius changes at once. `move(to:curve:)` moves the container and its content to the new place and size.
 
 ## Layer hosts
 

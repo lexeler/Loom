@@ -95,7 +95,8 @@ final class TransformMatrixTests: XCTestCase {
                 middle = (middle.x + corner.x / 4, middle.y + corner.y / 4)
             }
             point(pose.apply(CGPoint(x: 20, y: 10)), middle.x, middle.y)
-            point(try XCTUnwrap(screen.hit(pose.apply(CGPoint(x: 4, y: 16)), Screen.interactive)).local, 4, 16)
+            let (x, y) = (-16.0, 6.0), k = 1 + x * m[3] + y * m[7], shown = CGPoint(x: 120 + (x * m[0] + y * m[4]) / k, y: 100 + (x * m[1] + y * m[5]) / k)
+            point(try XCTUnwrap(screen.hit(shown, Screen.interactive)).local, 4, 16)
             XCTAssertNil(screen.hit(CGPoint(x: 102, y: 100), Screen.interactive))
         }
     }

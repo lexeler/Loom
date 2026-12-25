@@ -107,34 +107,14 @@ public enum LoomWindowPop {
     public static let scale = WindowPopScale.away
     package static let key = "loom.windowPop"
     package static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    private static var pops = WindowPops<NSWindow>()
+    private static let motion = WindowPopMotion<NSWindow>()
 
-    public static func show(_ window: NSWindow, content: NSView?, fade: Double = 0.2, scaleDuration: Double = 0.3) {
-        pops.show(window)
-        window.alphaValue = 0
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-        if let content { scaleCenter(content, hiding: false, duration: scaleDuration) }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = fade
-            window.animator().alphaValue = 1
-        }, completionHandler: nil)
+    public static func show(_ window: NSWindow, content: NSView?, fade: Double = LoomWindowPopTiming.fade, scaleDuration: Double = LoomWindowPopTiming.scale) {
+        motion.show(window, content: content, fade: fade, scale: scaleDuration)
     }
 
-    public static func hide(_ window: NSWindow, content: NSView?, duration: Double = 0.3, completion: (() -> Void)? = nil) {
-        if let content { scaleCenter(content, hiding: true, duration: duration) }
-        let hide = pops.hide(window)
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
-            window.animator().alphaValue = 0
-        }, completionHandler: {
-            if pops.finish(hide, of: window) {
-                window.orderOut(nil)
-                window.alphaValue = 1
-                content?.layer?.removeAnimation(forKey: key)
-            }
-            completion?()
-        })
+    public static func hide(_ window: NSWindow, content: NSView?, duration: Double = LoomWindowPopTiming.hide, completion: (() -> Void)? = nil) {
+        motion.hide(window, content: content, duration: duration, completion: completion)
     }
 
     public static func fadeInTitlebar(of window: NSWindow, duration: Double = 0.2) {
@@ -150,19 +130,32 @@ public enum LoomWindowPop {
             alphas.forEach { $0.0.animator().alphaValue = $0.1 }
         }, completionHandler: nil)
     }
+}
 
-    private static func scaleCenter(_ content: NSView, hiding: Bool, duration: Double) {
-        guard let pop = WindowPopScale(hiding: hiding, reducesMotion: reducesMotion(), size: content.frame.size, scale: content.window?.loomRasterScale) else { return }
+extension NSWindow: WindowPopHost {
+    package func startPop(_: NSView?) { alphaValue = 0 }
+    package func whenOpen(_ play: @escaping () -> Void) { play() }
+
+    package func scalePop(_ content: NSView, hiding: Bool, _ curve: LoomCurve) {
+        guard let pop = WindowPopScale(hiding: hiding, reducesMotion: LoomWindowPop.reducesMotion(), size: content.frame.size, scale: content.window?.loomRasterScale) else { return }
         if content.layer == nil { content.wantsLayer = true }
         guard let layer = content.layer else { return }
-        let animation = CABasicAnimation(keyPath: "transform")
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        animation.fromValue = NSValue(caTransform3D: CATransform3D(pop.from))
-        animation.toValue = NSValue(caTransform3D: CATransform3D(pop.to))
-        animation.duration = duration
+        let animation = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: CATransform3D(pop.from)), to: NSValue(caTransform3D: CATransform3D(pop.to)))
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = !pop.holds
-        layer.add(animation, forKey: key)
+        layer.add(animation, forKey: LoomWindowPop.key)
+    }
+
+    package func fadePop(to opacity: CGFloat, _: LoomTiming, duration: Double, completion: @escaping () -> Void) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            animator().alphaValue = opacity
+        }, completionHandler: completion)
+    }
+
+    package func endPop(_ content: NSView?) {
+        alphaValue = 1
+        content?.layer?.removeAnimation(forKey: LoomWindowPop.key)
     }
 }
 
