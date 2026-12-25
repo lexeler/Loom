@@ -64,11 +64,12 @@ Return submits a full code, or focuses and shakes the first empty cell. Another 
 
 ### Horizontal scroll views
 
-`ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller or bounce. When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list.
+`ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller, and without a bounce unless it says `.elastic(…)` (Elastic edges below). When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list.
 `reveal:` centres a clipped or hidden child by ID on first layout or a change of ID, content width (not from cells measured in a scroll) or direction. If it ends in the left half, the offset stays 0. Narrowing scrolls just enough to keep a fully visible child in view.
 `justify: .center` always centres on reveal (clamped `midX - width / 2`). Later ID or content width changes use a spring (mass 3, stiffness 1000, damping 500, 0.35 s). During it, `matchedGeometry` moves in viewport space. Direction and resize corrections are immediate.
-`ScrollView(.horizontal, wheel: "horizontal")` sets the `stripWheel` property. `"horizontal"` is the only value `wheel:` accepts. It takes trackpad gestures that start more horizontal than vertical and wheel events with a horizontal delta.
+`ScrollView(.horizontal, wheel: "horizontal")` sets the `stripWheel` property. It takes trackpad gestures that start more horizontal than vertical and wheel events with a horizontal delta.
 It scrolls by the horizontal delta and lets the surrounding list scroll vertically even over a strip wider than its row.
+`wheel: "pass"` does the same for trackpads, and lets a plain mouse wheel move the strip sideways: a turn down goes towards its end, and once the strip can't move further in that direction the wheel scrolls the list around it.
 
 ### Pager physics
 
@@ -82,6 +83,8 @@ it reports events, not frames, since the pill animates its own settle. A screen 
 
 `.elastic("top")` on a vertical `ScrollView` picks the edges that rubber-band: `"both"` (the default, also `true`), `"top"`, `"bottom"` or `"none"` (also `false`). A stretched edge is a real offset (negative above the top, past the end below the bottom), so scroll observers, `.loadMore` and hosted views see it; a pull-to-refresh or a reveal above the list can read it.
 The stretch is `(1 - 1 / (x * 0.55 / d + 1)) * d` of the drag `x` past the edge (`d` the viewport height), momentum that runs into an edge stretches it at half rate, and release springs it back critically damped. A view-wide `LoomView.scrollElasticity = .none` turns it off for every scroll; a short list with `elastic` on still bounces under a trackpad.
+
+A horizontal `ScrollView` has stiff edges until it says `.elastic("both")`, `"leading"` or `"trailing"`. Then a trackpad gesture or its momentum stretches that edge the same way and the strip springs back; `offset: $x` reads below 0 past the leading edge. A strip that fits its viewport doesn't scroll or stretch. LoomDesktop keeps the edges of strips stiff.
 
 ### Grid placement
 

@@ -289,6 +289,71 @@ final class InterchangeFileTests: XCTestCase {
         XCTAssertEqual(Array(floatPayload.channel(1)), right.map { Float($0) / 32768 })
     }
 
+    private func coreAudioFile(flags: Int, channels: Int, bits: Int, data: [UInt8]) -> Data {
+        let fields = [flags, channels * bits / 8, 1, channels, bits]
+        let description = SoundBuilder.number(Int(Double(8000).bitPattern), 8) + Array("lpcm".utf8) + fields.flatMap { SoundBuilder.number($0) }
+        return SoundBuilder.coreAudio([("desc", description), ("data", SoundBuilder.number(0) + data)])
+    }
+
+    private func checkBothPlanes(_ name: String, bits: Int, isLittle: Bool = false, isFloat: Bool = false,
+                                 value: ((UInt8) -> Float)? = nil, file: ([UInt8]) -> Data, line: UInt = #line) throws {
+        let width = bits / 8, frames = 11
+        var samples: [[UInt8]] = [], values: [Float] = []
+        func floating(_ value: Float) -> [UInt8] {
+            let bytes = bits == 32 ? floatBytes(value) : doubleBytes(Double(value))
+            return isLittle ? bytes.reversed() : bytes
+        }
+        for index in 0..<frames * 2 {
+            if isFloat {
+                values.append(Float(index - 10) / 32)
+                samples.append(floating(values[index]))
+            } else {
+                let raw = (index * 0x1357_9bdf + 0x0181_8283) & ((1 << bits) - 1)
+                values.append(value?(UInt8(truncatingIfNeeded: raw)) ?? expectedInteger(raw, width: width))
+                samples.append(integerBytes(raw, width: width, isLittle: isLittle))
+            }
+        }
+        let expected = (0..<2).flatMap { channel in (0..<frames).map { values[$0 * 2 + channel] } }
+        XCTAssertEqual(try decode(file(samples.flatMap { $0 })).samples, expected, "\(name) \(bits)", line: line)
+        guard isFloat else { return }
+        for index in samples.indices {
+            var bad = samples
+            bad[index] = floating(5)
+            reject(file(bad.flatMap { $0 }), .badSamples, line: line)
+        }
+    }
+
+    func testEveryInterchangeTypeFillsBothPlanesAndChecksEveryFloat() throws {
+        func file(_ type: String?, _ bits: Int) -> ([UInt8]) -> Data {
+            { self.soundFile(kind: type == nil ? "AIFF" : "AIFC", type: type, channels: 2, frames: 11, bits: bits, data: $0) }
+        }
+        for bits in [8, 16, 24, 32] {
+            for type in [nil, "NONE", "twos", "sowt"] as [String?] {
+                try checkBothPlanes(type ?? "AIFF", bits: bits, isLittle: type == "sowt", file: file(type, bits))
+            }
+        }
+        try checkBothPlanes("in24", bits: 24, file: file("in24", 24))
+        try checkBothPlanes("in32", bits: 32, file: file("in32", 32))
+        try checkBothPlanes("raw ", bits: 8, value: { Float(Int($0) - 128) / 128 }, file: file("raw ", 8))
+        for type in ["alaw", "ALAW"] { try checkBothPlanes(type, bits: 8, value: alawSample, file: file(type, 8)) }
+        for type in ["ulaw", "ULAW"] { try checkBothPlanes(type, bits: 8, value: ulawSample, file: file(type, 8)) }
+        for type in ["fl32", "FL32"] { try checkBothPlanes(type, bits: 32, isFloat: true, file: file(type, 32)) }
+        for type in ["fl64", "FL64"] { try checkBothPlanes(type, bits: 64, isFloat: true, file: file(type, 64)) }
+    }
+
+    func testEveryCoreAudioSampleTypeFillsBothPlanesAndChecksEveryFloat() throws {
+        for isLittle in [false, true] {
+            for (isFloat, depths) in [(false, [8, 16, 24, 32]), (true, [32, 64])] {
+                for bits in depths {
+                    let flags = (isFloat ? 1 : 0) + (isLittle ? 2 : 0)
+                    try checkBothPlanes("CAF flags \(flags)", bits: bits, isLittle: isLittle, isFloat: isFloat) {
+                        self.coreAudioFile(flags: flags, channels: 2, bits: bits, data: $0)
+                    }
+                }
+            }
+        }
+    }
+
     func testChunkOrdersMarkersPaddingAndFormSizes() throws {
         let data: [UInt8] = [0x40, 0x00, 0xc0, 0x00]
         let expected: [Float] = [0.5, -0.5]

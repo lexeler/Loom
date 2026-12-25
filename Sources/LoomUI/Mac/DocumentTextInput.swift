@@ -471,7 +471,7 @@ final class LoomAllowFilter {
 private extension NSTextField {
     func joinsLines(_ textView: NSTextView, _ range: NSRange, _ replacement: String?) -> Bool {
         guard cell?.usesSingleLineMode == true, let line = replacement.flatMap(LoomSingleLine.joined) else { return false }
-        textView.insertText(line, replacementRange: range)
+        if !line.isEmpty { textView.insertText(line, replacementRange: range) }
         return true
     }
 }
@@ -1144,6 +1144,10 @@ extension LoomTokenizedView: NSTextViewDelegate {
     public func setString(_ string: String) {
         input.string = string
         textChanged()
+    }
+
+    public func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        replacementString.flatMap(LoomSingleLine.joined)?.isEmpty != true
     }
 
     public func textDidChange(_ notification: Notification) {

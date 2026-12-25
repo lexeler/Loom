@@ -37,6 +37,7 @@ Loom is a declarative UI engine for macOS: documents in a small SwiftUI-like lan
 |---|---|
 | Embed a `LoomView` in an app: host profile, context, theme, images, native controls, scrolling, navigation | [architecture.md](architecture.md) |
 | How lists stay stable: anchoring, height hints, opening at a row | [list-stability.md](list-stability.md) |
+| Checking a screen: rows that jump, with generated data | [screen-check.md](screen-check.md) |
 | Grids: `LazyGrid`, sections, per-cell motion, drag reorder | [grids.md](grids.md) |
 | `async`/`await` in actions, timeouts, cancellation, `await all`/`race` | [async.md](async.md) |
 | Charts with every option | [charts.md](charts.md) |

@@ -313,6 +313,23 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(edit.text, "hello world!")
     }
 
+    func testPastingOnlyLineBreaksPreservesSelectionAndRedo() {
+        var edit = LoomTextEdit("hello world")
+        edit.replace(with: "!")
+        edit.revert()
+        edit.select(6..<11)
+        let before = edit
+
+        for breaks in ["\n", "\r\n\r\n", "\u{85}", "\u{2028}"] {
+            edit.replace(with: edit.pasted(breaks))
+            XCTAssertEqual(edit, before)
+        }
+
+        edit.multiline = true
+        edit.replace(with: edit.pasted("\r\n"))
+        XCTAssertEqual(edit.text, "hello \n")
+    }
+
     func testFilteredMarkPreservesPreeditButEmptyMarkClearsIt() {
         var edit = LoomTextEdit("abc")
         edit.compose(1..<2)

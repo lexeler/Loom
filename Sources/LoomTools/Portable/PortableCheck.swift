@@ -72,12 +72,26 @@ public enum LoomPortableCheck {
     }
 
     public static func walk(_ folder: URL, matching: (URL) -> Bool) -> [URL] {
-        let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        let skipped = ["submodules", "third-party", "node_modules"]
         var urls: [URL] = []
+        #if os(Windows)
+        var folders = [folder]
+        while let next = folders.popLast() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: next.path)) ?? [] where !name.hasPrefix(".") {
+                let url = next.appendingPathComponent(name, isDirectory: false)
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isHiddenKey])
+                if values?.isHidden == true { continue }
+                if matching(url) { urls.append(url) }
+                if values?.isDirectory == true, !skipped.contains(name), (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil { folders.append(url) }
+            }
+        }
+        #else
+        let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [], options: [.skipsHiddenFiles, .skipsPackageDescendants])
         while let url = walker?.nextObject() as? URL {
-            if ["submodules", "third-party", "node_modules"].contains(url.lastPathComponent) { walker?.skipDescendants() }
+            if skipped.contains(url.lastPathComponent) { walker?.skipDescendants() }
             if matching(url) { urls.append(url) }
         }
+        #endif
         return urls.sorted { $0.path < $1.path }
     }
 

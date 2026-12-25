@@ -264,6 +264,7 @@ struct FieldLayout {
     let clip: CGRect
     let textWidth: Double
     let left: Double
+    let hang: Double
     let top: Double
     let align: Align
     let overflow: Double
@@ -276,6 +277,7 @@ struct FieldLayout {
     let prefix: Int
     private let opening: String
     private let hasSuffix: Bool
+    let showsHint: Bool
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
         let inset = Field.inset(e, type), edge = Field.edge(e, type), multiline = Field.multiline(e)
@@ -283,7 +285,8 @@ struct FieldLayout {
         opening = Field.prefix(e)
         prefix = opening.utf8.count
         hasSuffix = !Field.suffix(e).isEmpty
-        let wrapped = Field.wraps(e, empty: edit.text.isEmpty && prefix == 0)
+        showsHint = edit.text.isEmpty && prefix == 0
+        let wrapped = Field.wraps(e, empty: showsHint)
         let plain = CGRect(x: e.rightToLeft ? edge : inset, y: 0, width: max(0, e.frame.width - edge - inset), height: e.frame.height)
         mirrored = e.rightToLeft && !multiline && (e.kind == .searchField || e.kind == .tokenField || e.style.textAlign == .end)
         block = Field.block(e, type, width: plain.width, text: edit.text)
@@ -294,7 +297,9 @@ struct FieldLayout {
         top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height - rounding) / 2
         clip = multiline ? area.insetBy(dx: 0, dy: min(CGFloat(Field.margin), area.height / 2)) : area
         spot = field?.spot
-        textWidth = max(Double(block.size.width), multiline ? 0 : block.x(0, block.end(0)))
+        let end = multiline ? 0 : block.x(0, block.end(0))
+        hang = showsHint ? 0 : max(0, -end)
+        textWidth = max(Double(block.size.width), end) + hang
         left = Double(area.minX) + (mirrored ? max(0, Double(area.width) - textWidth - 1) : 0) - (field?.shift ?? 0)
         align = multiline ? e.style.textAlign : .start
         secure = e.style.secure
@@ -303,13 +308,11 @@ struct FieldLayout {
 
     var sizes: [CGSize] { [area.size, CGSize(width: textWidth, height: Double(block.size.height))] }
 
-    var showsHint: Bool { edit.text.isEmpty && prefix == 0 }
-
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : prefix + edit.bytes(before: offset) }
 
     private func offset(byte: Int) -> Int { secure ? edit.offset(character: byte / 3) : edit.offset(byte: byte - prefix) }
 
-    func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
+    func lead(_ line: Int) -> Double { left + hang + block.lead(line, width: Double(area.width), align: align) }
 
     private func line(_ offset: Int, _ byte: Int, _ place: FieldSpot? = nil) -> Int {
         if let spot = place ?? spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
@@ -343,7 +346,7 @@ struct FieldLayout {
         let line = line(offset, byte, place)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
         let x = showsHint && (mirrored || align == .end) ? Double(area.maxX) - 1 : lead(line) + along(offset, byte, line, place ?? spot)
-        return CGRect(x: !wraps ? x : min(x, max(left, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
+        return CGRect(x: !wraps ? x : max(left, min(x, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
     }
 
     func reach(_ offset: Int) -> ClosedRange<Double> {
@@ -356,7 +359,7 @@ struct FieldLayout {
 
     func rects(_ range: Range<Int>) -> [CGRect] {
         guard !range.isEmpty, !edit.text.isEmpty else { return [] }
-        return block.rects(byte(range.lowerBound), byte(range.upperBound)) { CGPoint(x: lead($0), y: top) }
+        return block.rects(byte(range.lowerBound), byte(range.upperBound), trailing: true) { CGPoint(x: lead($0), y: top) }
     }
 
     func spot(_ p: CGPoint) -> FieldSpot {

@@ -198,24 +198,39 @@ public struct P2SoftBubbleWorld {
                               onImpact: ((Int, Int, Float) -> Void)? = nil) {
         for i in bodies.indices { bodies[i].predict(reduceMotion: reduceMotion) }
         var contacts: [GapContact] = []
+        let bodyCount = bodies.count
+        var boxes = [SIMD4<Float>](repeating: .zero, count: bodyCount)
+        for i in 0..<bodyCount {
+            let c = bodies[i].center, e = bodies[i].extent
+            boxes[i] = SIMD4(c.x, c.y, e.x, e.y)
+        }
+        let obsCount = obstacles.count
         for iteration in 0..<(freeBounds == nil ? 3 : 5) {
-            for i in bodies.indices {
+            for i in 0..<bodyCount {
                 var body = bodies[i]
-                var extent = body.extent
-                for j in (i + 1)..<bodies.count {
-                    let delta = body.center - bodies[j].center
-                    guard Self.overlaps(delta, extent + bodies[j].extent) else { continue }
-                    var other = bodies[j]
-                    if Self.separate(&body, from: &other, delta: delta) {
-                        bodies[j] = other
+                var extent = P2BubbleVector(boxes[i].z, boxes[i].w)
+                if i + 1 < bodyCount {
+                    for j in (i + 1)..<bodyCount {
+                        let ob = boxes[j]
+                        let dx = body.center.x - ob.x
+                        if abs(dx) >= extent.x + ob.z + Self.skin { continue }
+                        let dy = body.center.y - ob.y
+                        if abs(dy) >= extent.y + ob.w + Self.skin { continue }
+                        var other = bodies[j]
+                        if Self.separate(&body, from: &other, delta: P2BubbleVector(dx, dy)) {
+                            bodies[j] = other
+                            let oe = other.extent
+                            boxes[j] = SIMD4(other.center.x, other.center.y, oe.x, oe.y)
+                            extent = body.extent
+                        }
+                    }
+                }
+                if obsCount > 1 {
+                    if fitGap(&body, contacts: &contacts) {
                         extent = body.extent
                     }
                 }
-                if obstacles.count > 1 {
-                    fitGap(&body, contacts: &contacts)
-                    extent = body.extent
-                }
-                for j in obstacles.indices {
+                for j in 0..<obsCount {
                     let obstacle = obstacles[j]
                     guard Self.overlaps(body.center - obstacle.center, obstacle.halfSize + extent) else { continue }
                     let speed = Self.separate(&body, from: obstacle)
@@ -226,20 +241,23 @@ public struct P2SoftBubbleWorld {
                 }
                 if let freeBounds, !body.isHeld, i != returningBody {
                     body.contain(in: freeBounds)
+                    extent = body.extent
                 }
                 bodies[i] = body
+                boxes[i] = SIMD4(body.center.x, body.center.y, extent.x, extent.y)
             }
         }
         for i in bodies.indices { bodies[i].finish() }
     }
 
-    private func fitGap(_ body: inout P2SoftBubble, contacts: inout [GapContact]) {
+    private func fitGap(_ body: inout P2SoftBubble, contacts: inout [GapContact]) -> Bool {
         let minimumAxis = P2SoftBubble.minimumAxisScale(isHeld: body.isHeld)
         let reach = body.radius / minimumAxis
         var gap = gapFit(for: body, at: body.center, minimumAxis: minimumAxis, reach: reach, lead: 0, contacts: &contacts)
         let motion = body.isHeld ? body.target - body.center : body.pushIntent + (body.center - body.previousCenter)
-        let distance = length(motion)
-        if !contacts.isEmpty, distance > 0.1 {
+        let distSq = lengthSquared(motion)
+        if !contacts.isEmpty, distSq > 0.01 {
+            let distance = distSq.squareRoot()
             let direction = motion / distance
             let lead = body.isHeld ? min(reach, distance) : reach
             let probe = body.center + direction * lead
@@ -248,7 +266,11 @@ public struct P2SoftBubbleWorld {
                 gap = ahead
             }
         }
-        if let gap { body.fitGap(axis: gap.axis, strain: gap.strain, scale: gap.scale, offset: gap.offset) }
+        if let gap {
+            body.fitGap(axis: gap.axis, strain: gap.strain, scale: gap.scale, offset: gap.offset)
+            return true
+        }
+        return false
     }
 
     private func gapFit(for body: P2SoftBubble, at point: P2BubbleVector, minimumAxis: Float, reach: Float, lead: Float,
@@ -299,13 +321,17 @@ public struct P2SoftBubbleWorld {
         var support = body.support(normal)
         var separation = dot(delta, normal) - dot(obstacle.interior, normal.absolute) - obstacle.radius - support.distance
         if separation >= skin { return 0 }
-        for direction in [x, y] where direction != initial {
-            let candidate = body.support(direction)
-            let gap = dot(delta, direction) - dot(obstacle.interior, direction.absolute) - obstacle.radius - candidate.distance
+        if x != initial {
+            let candidate = body.support(x)
+            let gap = dot(delta, x) - obstacle.interior.x - obstacle.radius - candidate.distance
             if gap >= skin { return 0 }
-            if gap > separation {
-                (normal, support, separation) = (direction, candidate, gap)
-            }
+            if gap > separation { (normal, support, separation) = (x, candidate, gap) }
+        }
+        if y != initial {
+            let candidate = body.support(y)
+            let gap = dot(delta, y) - obstacle.interior.y - obstacle.radius - candidate.distance
+            if gap >= skin { return 0 }
+            if gap > separation { (normal, support, separation) = (y, candidate, gap) }
         }
         for _ in 0..<3 {
             let tangent = leftPerp(normal)

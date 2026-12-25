@@ -285,10 +285,10 @@ final class TextBlock {
 
     enum Region { case text, link, spoiler }
 
-    func rects(_ from: Int, _ to: Int, for region: Region = .text, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+    func rects(_ from: Int, _ to: Int, for region: Region = .text, trailing: Bool = false, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         rows(from, to).flatMap { line -> [CGRect] in
             let at = origin(line), (above, below) = reach(line, region), y = at.y + CGFloat(baselines[line]) - above
-            return extents(line, from, to).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
+            return extents(line, from, to, trailing: trailing).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
         }
     }
 
@@ -317,11 +317,11 @@ final class TextBlock {
         }
     }
 
-    func extents(_ line: Int, _ from: Int, _ to: Int) -> [ClosedRange<Double>] {
+    func extents(_ line: Int, _ from: Int, _ to: Int, trailing: Bool = false) -> [ClosedRange<Double>] {
         let last = end(line)
         let a = max(from, start(line)), b = min(to, last)
         guard a < b else { return [] }
-        return mirrored[line] ? extents(line, a..<b) : [extent(line, a..<b, lineEnd: last)]
+        return trailing || mirrored[line] ? extents(line, a..<b) : [extent(line, a..<b, lineEnd: last)]
     }
 
     func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {

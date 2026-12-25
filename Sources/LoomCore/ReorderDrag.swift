@@ -16,7 +16,7 @@ public struct ReorderDrag {
     let rowBottom: CGFloat
     public let horizontal: Bool
     public let grid: Bool
-    public let lazy: Bool
+    let lazy: Bool
     public let hold: Bool
     public private(set) var phase = Phase.waiting
     public private(set) var hole: Int
@@ -25,7 +25,7 @@ public struct ReorderDrag {
     public private(set) var origin: CGPoint = .zero
     private var followed = false
 
-    public init(from: Int, range: ClosedRange<Int>, down: CGPoint, row: CGRect, horizontal: Bool, hold: Bool, grid: Bool, lazy: Bool) {
+    init(from: Int, range: ClosedRange<Int>, down: CGPoint, row: CGRect, horizontal: Bool, hold: Bool, grid: Bool, lazy: Bool) {
         self.from = from
         self.range = range
         self.horizontal = horizontal
@@ -59,14 +59,14 @@ public struct ReorderDrag {
         return true
     }
 
-    public mutating func lift(at origin: CGPoint) {
+    mutating func lift(at origin: CGPoint) {
         self.origin = origin
         phase = .dragging
     }
 
-    public mutating func land() { phase = .landing }
+    mutating func land() { phase = .landing }
 
-    public mutating func moveHole(to index: Int) { hole = index }
+    mutating func moveHole(to index: Int) { hole = index }
 
     public func position(at point: CGPoint, from current: CGPoint, contentStart: CGFloat?) -> CGPoint {
         if grid { return CGPoint(x: (origin.x + point.x - down.x).rounded(), y: (origin.y + point.y - down.y).rounded()) }
@@ -84,7 +84,7 @@ public struct ReorderDrag {
         return main < start ? main - start : max(0, main - end)
     }
 
-    public func destination(_ index: Int, isMovable: (Int) -> Bool) -> Int {
+    func destination(_ index: Int, isMovable: (Int) -> Bool) -> Int {
         let target = min(max(index, range.lowerBound), range.upperBound)
         guard lazy else { return target }
         let step = target < hole ? -1 : 1

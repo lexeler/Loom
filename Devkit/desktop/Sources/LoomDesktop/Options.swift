@@ -65,6 +65,9 @@ struct Options {
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
+
+           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--json report.json]
+               (close has no frames of its own yet: the screen is released at the end of every run)
     """ + testUsage + spellUsage
 
     let screen: URL?
@@ -74,6 +77,10 @@ struct Options {
     var question: String?
     var query: String?
     var validate = false
+    var check = false
+    var checkData: [String]?
+    var checkSteps: [String]?
+    var checkKinds: [String]?
     var journal: URL?
     var profile = false
     var top: Int?
@@ -186,6 +193,11 @@ struct Options {
                 isFixture = true
                 continue
             }
+            if argument == "--check" {
+                seenOptions.append(argument)
+                check = true
+                continue
+            }
             if argument == "--watch" {
                 #if os(Linux) || os(Windows)
                 seenOptions.append(argument)
@@ -280,6 +292,9 @@ struct Options {
                 guard let count = Int(value), count > 0 else { throw Failure("--tokens needs a positive integer") }
                 tokens = count
             #endif
+            case "--data": checkData = value.split(separator: ",").map(String.init)
+            case "--steps": checkSteps = value.split(separator: ",").map(String.init)
+            case "--find": checkKinds = value.split(separator: ",").map(String.init)
             case "--mock": mock = URL(fileURLWithPath: value)
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
@@ -399,7 +414,13 @@ struct Options {
         guard contracts == nil else { throw Failure("--contracts requires --previews") }
         guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
         let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
-        if inspect {
+        if check {
+            let allowed = ["--check", "--data", "--steps", "--find", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
+            if let otherOption = seenOptions.first(where: { !allowed.contains($0) }) { throw Failure("--check cannot be combined with \(otherOption)") }
+            guard screen != nil else { throw Failure("--check requires a screen") }
+        } else if checkData != nil || checkSteps != nil || checkKinds != nil {
+            throw Failure("--data, --steps and --find require --check")
+        } else if inspect {
             if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
                 throw Failure("--inspect cannot be combined with \(otherOption)")
             }

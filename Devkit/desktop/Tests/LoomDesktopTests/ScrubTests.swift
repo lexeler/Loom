@@ -131,6 +131,20 @@ final class ScrubTests: XCTestCase {
         }
     }
 
+    func testAHiddenBarThatIsAlsoDisabledOrBusyReportsNothing() throws {
+        for slider in ["lineWidth: 3).linear([\"live\": false]).padding(h: 8)", "knob: 16)"] {
+            for modifier in ["disabled", "busy"] {
+                let screen = try open("Slider(position, min: 0, max: 100, " + slider + ".hidden(gone).busy(gone && !off)", state: "state gone = false")
+                screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
+                screen.show(["gone": .bool(true), "off": .bool(modifier == "disabled")])
+                screen.frame(size, scale: 1, time: 1)
+                _ = take()
+                screen.up(at(100), button: 0, clicks: 1, modifiers: 0)
+                XCTAssertEqual(take(), [], "\(modifier) \(slider)")
+            }
+        }
+    }
+
     func testABarRemovedDuringADragReportsNothing() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)")
         screen.down(at(50), button: 0, clicks: 1, modifiers: 0)

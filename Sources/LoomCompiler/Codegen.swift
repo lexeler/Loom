@@ -1803,8 +1803,8 @@ struct Codegen {
                 props.append(Prop(.scrollBinding, try slotTarget(e, "offset: takes a state binding: ScrollView(offset: $y)", loc, scope)))
                 return
             case (.hscroll, "wheel"):
-                guard case .literal(.string("horizontal")) = e else { throw error("wheel: must be \"horizontal\"", loc) }
-                props.append(Prop(.stripWheel, .constant(true)))
+                guard case let .literal(.string(mode)) = e, mode == "horizontal" || mode == "pass" else { throw error("wheel: must be \"horizontal\" or \"pass\"", loc) }
+                props.append(Prop(.stripWheel, .constant(mode == "pass" ? .string(mode) : .bool(true))))
                 return
             case (.fireTimer, "deadline"):
                 props.append(Prop(.value, try propValue(e, scope)))

@@ -334,6 +334,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphText != nil }
     public var pointerCursor: ((CGPoint) -> NSCursor?)?
     private var stripWheel = LoomStripWheel<NSEvent>()
+    var stripStretch = LoomStripStretch()
+    weak var stretchedStrip: Element?
+    var stopStripFrames: (() -> Void)?
     var bufferedStripEvents: [NSEvent] { stripWheel.buffered }
     var releasedStripEvents: [NSEvent] = []
     private var segmentsWheel = LoomSegmentsWheel<NSEvent>()
@@ -4523,11 +4526,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func scrollWheelPastSegments(_ event: NSEvent, at p: CGPoint) {
         if let strip = stripWheel.target(of: event, releasing: &releasedStripEvents, strip: { horizontalScroll(at: p) }) {
             guard shouldScroll?(event) ?? true else { return }
+            if stretchStrip(strip, with: event) { return }
             let previous = strip.scrollOffset.x
             scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
             if strip.scrollOffset.x != previous { refreshHover(scrolled: strip) }
             return
         }
+        releaseStretchedStrip()
         if !releasedStripEvents.isEmpty {
             let events = releasedStripEvents
             releasedStripEvents.removeAll()
@@ -5668,6 +5673,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func scroll(_ e: Element, byX dx: CGFloat) {
+        if e === stretchedStrip { endStripStretch() }
         if e.moveStrip(by: dx) { applyScroll(e) }
     }
 

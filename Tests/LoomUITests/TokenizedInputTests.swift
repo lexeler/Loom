@@ -50,6 +50,19 @@ final class TokenizedInputTests: XCTestCase {
         }
     }
 
+    func testOnlyLineBreaksLeaveTheTextAsItIs() {
+        let (window, field) = make()
+        defer { window.close() }
+        field.setString("hello world")
+        field.input.setSelectedRange(NSRange(location: 6, length: 5))
+        for breaks in ["\n", "\r\n", "\n\n"] {
+            field.input.insertText(breaks, replacementRange: field.input.selectedRange())
+            XCTAssertEqual(field.query, "hello world")
+        }
+        field.input.insertText("a\nb", replacementRange: field.input.selectedRange())
+        XCTAssertEqual(field.query, "hello a b")
+    }
+
     func testEmptyFieldShowsThePlaceholderAndKeepsTheMinimumHeight() {
         let (_, v) = make()
         XCTAssertEqual(v.frame.height, 30)

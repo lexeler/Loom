@@ -243,6 +243,7 @@ dependencies = [
  "gif",
  "image",
  "moxcms",
+ "png",
  "safer-ffi",
  "tempfile",
  "tlottie",

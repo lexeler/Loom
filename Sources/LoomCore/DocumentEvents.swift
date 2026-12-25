@@ -63,7 +63,7 @@ public extension DocumentEventHost {
         let arguments: [Value]
         switch input {
         case let .scroll(dx, dy, phase, precise, momentum):
-            arguments = [.string("scroll"), .double(dx), .double(dy), .string(phase.rawValue), .bool(precise), .bool(over), .bool(momentum)]
+            arguments = [.string("scroll"), .double(runtime.root.rightToLeft ? -dx : dx), .double(dy), .string(phase.rawValue), .bool(precise), .bool(over), .bool(momentum)]
         case .primary, .context:
             let kind = if case .primary(control: false) = input { "press" } else { "menu" }
             arguments = [.string(kind), .double(0), .double(0), .string(""), .bool(false), .bool(over), .bool(false)]

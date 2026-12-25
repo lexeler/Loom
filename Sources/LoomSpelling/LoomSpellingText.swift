@@ -24,6 +24,22 @@ public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
         }
     }
 
+    public init?(tag: String) {
+        let parts = tag.lowercased().split { $0 == "-" || $0 == "_" }
+        guard let language = parts.first else { return nil }
+        if parts.contains("latn") || parts.contains("latin") {
+            self = .latin
+        } else if parts.contains("cyrl") {
+            self = .cyrillic
+        } else if parts.contains("arab") {
+            self = .arabic
+        } else if parts.contains("mong") {
+            return nil
+        } else {
+            self.init(language: String(language))
+        }
+    }
+
     public init?(language: String) {
         switch language.lowercased() {
         case "el": self = .greek

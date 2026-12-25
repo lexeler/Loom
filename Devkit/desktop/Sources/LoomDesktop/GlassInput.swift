@@ -52,6 +52,10 @@ extension Screen {
         pressingGlass = nil
         if let e = segmenting {
             segmenting = nil
+            guard fieldIsVisible(e), !e.style.disabled, !isBusy(e) else {
+                painter.glassControl(e)?.cancel()
+                return true
+            }
             if let control = painter.glassControl(e), let at = local(p, in: e), let index = control.release(at) {
                 pick(e, index)
             }

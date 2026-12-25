@@ -30,7 +30,7 @@ swift build -c release --product loomc
 | `LoomNavigation` | A generic navigation stack of screens |
 | `LoomTools` | Editor, gallery, developer commands, agent tools |
 | `Loom2D`, `Loom3D`, `Loom3DPhysics`, `LoomGame`, `LoomGLTF`, `LoomAudio` | Physics, 3D, games, glTF import and audio plugins |
-| `LoomSpelling` | Spelling check and corrections with Hunspell dictionaries, in Swift without a C library |
+| `LoomSpelling` | Spelling check and corrections with Hunspell dictionaries, in Swift without a C library, or with a spell checker of the system |
 | `LoomModelPayload`, `LoomAudioPayload`, `LoomWireBytes` | Model and audio payload formats with checked decoders |
 | `LoomAssetCore`, `LoomAssetServer`, `LoomCMSVerifierServer`, `LoomAssetClient`, `LoomAssetWire`, `LoomServiceSandbox` | Parsing plugin archives, metadata and signatures in a sandboxed helper process, and the client that checks its replies |
 | `loomc` | The command line: compile, check, test, shot, tree, profile, run, docs, agent tools, fuzz |

@@ -1,3 +1,4 @@
+use super::activation;
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -214,6 +215,10 @@ impl Item {
 
     fn secondary_activate(&self, _x: i32, _y: i32) {
         send(SECONDARY, 0);
+    }
+
+    fn provide_xdg_activation_token(&self, token: &str) {
+        activation::clicked(token);
     }
 
     fn context_menu(&self, _x: i32, _y: i32) {}

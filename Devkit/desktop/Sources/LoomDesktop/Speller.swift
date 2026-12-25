@@ -6,31 +6,47 @@ import LoomSpelling
 enum Speller {
     static let mostLanguages = 3
 
-    static func check(_ text: String, environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [String] {
+    static var system: SpellingHost? {
+        #if os(Windows)
+        return .windows
+        #else
+        return nil
+        #endif
+    }
+
+    static func check(_ text: String, environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, system: SpellingHost? = system) throws -> [String] {
         guard !LoomSpellingWord.words(in: text).isEmpty else { return [] }
         let folders = folders(environment, home: home), files = dictionaries(in: folders), languages = languages(environment)
-        var used: [String] = [], broken: [String] = []
-        let checker = LoomSpellingChecker { script, done in
-            done(choose(from: files, for: script, languages: languages).compactMap { file in
+        let service = system.map { SystemSpelling($0, turns: .atOnce, environment: environment) }
+        var used: [String] = [], broken: [String] = [], served: [LoomSpellingScript] = []
+        let checker = LoomSpellingChecker(service: service) { script, done in
+            let made = choose(from: files, for: script, languages: languages).compactMap { file -> LoomSpellingDictionary? in
                 guard let made = read(file) else {
                     broken.append(file.path)
                     return nil
                 }
                 used.append(file.lastPathComponent)
                 return made
-            })
+            }
+            if made.isEmpty { served.append(script) }
+            done(made)
         }
         let letters = Array(text.utf16), wrong = checker.misspellings(in: text).map { String(decoding: letters[$0], as: UTF16.self) }
         if !broken.isEmpty { throw Failure("cannot read the dictionary " + broken.joined(separator: ", ")) }
-        if used.isEmpty { throw Failure("no dictionary for this text in " + folders.map(\.path).joined(separator: ", ")) }
+        if service?.hasFailed == true { throw Failure("the spell checker of the system does not answer") }
+        used += served.flatMap { service?.languages?.chosen($0) ?? [] }
+        if used.isEmpty {
+            throw Failure("no dictionary for this text" + (folders.isEmpty ? "" : " in " + folders.map(\.path).joined(separator: ", ")) + (service == nil ? "" : ", and the system has no spell checker for it"))
+        }
         if Log.verbose { Log.warn("dictionaries: " + used.joined(separator: ", ")) }
         return wrong.map { word in
-            let guesses = checker.suggestions(for: word)
+            var guesses: [String] = []
+            checker.suggestions(for: word) { guesses = $0 }
             return guesses.isEmpty ? word : word + ": " + guesses.joined(separator: ", ")
         }
     }
 
-    static func make(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, inBackground: Bool = true) -> LoomSpellingChecker {
+    static func make(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, inBackground: Bool = true, system: SpellingHost? = system) -> LoomSpellingChecker {
         let personal = personalFile(environment, home: home)
         let learned = (try? Data(contentsOf: personal)).map { String(decoding: $0, as: UTF8.self) }?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces.union(["\u{FEFF}"])) } ?? []
         func load(_ script: LoomSpellingScript) -> [LoomSpellingDictionary] {
@@ -48,7 +64,8 @@ enum Speller {
                 loom_host_signal()
             }
         }
-        return LoomSpellingChecker(learned: learned, keep: { keep($0, in: personal) }, work: { perform(.userInitiated, $0, $1) }) { script, done in
+        let service = system.map { SystemSpelling($0, turns: inBackground ? .background() : .atOnce, environment: environment) }
+        return LoomSpellingChecker(learned: learned, keep: { keep($0, in: personal) }, work: { perform(.userInitiated, $0, $1) }, service: service) { script, done in
             perform(.utility, { load(script) }, done)
         }
     }
@@ -106,11 +123,12 @@ enum Speller {
         return result
     }
 
-    static func languages(_ environment: [String: String]) -> [String] {
+    static func languages(_ environment: [String: String], system: [String] = []) -> [String] {
         var names = (environment["LANGUAGE"] ?? "").split(separator: ":").map(String.init)
         names += ["LC_ALL", "LC_MESSAGES", "LANG"].compactMap { environment[$0] }
+        names += system
         #if os(Windows)
-        names += Locale.preferredLanguages
+        if system.isEmpty { names += Locale.preferredLanguages }
         #endif
         var result: [String] = []
         for name in names {
@@ -120,23 +138,23 @@ enum Speller {
         return result
     }
 
-    static func choose(from files: [String: URL], for script: LoomSpellingScript, languages: [String]) -> [URL] {
+    static func choose<File>(from files: [String: File], for script: LoomSpellingScript, languages: [String]) -> [File] {
         func language(_ key: String) -> String { String(key.prefix { $0 != "_" && $0 != "-" }).lowercased() }
-        func best(_ wanted: String) -> URL? {
+        func best(_ wanted: String) -> File? {
             if let file = files[wanted] { return file }
             let own = language(wanted)
-            let near = files.keys.filter { language($0) == own }.sorted()
+            let near = files.keys.filter { language($0) == own && LoomSpellingScript(tag: $0) == script }.sorted()
             return (near.first { $0.lowercased() == own || $0.lowercased() == own + "_" + own } ?? near.first).flatMap { files[$0] }
         }
-        var chosen: [URL] = [], used: Set<String> = []
-        let own = languages.filter { LoomSpellingScript(language: language($0)) == script }
+        var chosen: [File] = [], used: Set<String> = []
+        let own = languages.filter { LoomSpellingScript(tag: $0) == script }
         if let first = own.first(where: { language($0) != "en" }), best(first) == nil { return [] }
         for wanted in own where used.insert(language(wanted)).inserted {
             if let file = best(wanted) { chosen.append(file) }
         }
         if script == .latin, !chosen.isEmpty, !used.contains("en"), let english = best("en_US") { chosen = chosen.prefix(mostLanguages - 1) + [english] }
         if chosen.isEmpty {
-            let others = script == .latin ? ["en_US"] : Set(files.keys.map(language)).filter { LoomSpellingScript(language: $0) == script }.sorted()
+            let others = script == .latin ? ["en_US"] : Set(files.keys.filter { LoomSpellingScript(tag: $0) == script }.map(language)).sorted()
             chosen = others.compactMap(best)
         }
         return Array(chosen.prefix(mostLanguages))
