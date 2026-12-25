@@ -52,6 +52,7 @@ Loom is a declarative UI engine for macOS: documents in a small SwiftUI-like lan
 | Game loop, tilemaps, sprites, controllers, pathfinding | [game-core.md](game-core.md) |
 | Sound effects, music, audio payloads | [audio.md](audio.md) |
 | `loomc` commands and flags | [tools/cli.md](tools/cli.md) |
+| Loom in VS Code, Zed and Neovim | [tools/lsp.md](tools/lsp.md) |
 | The developer window and the Demo gallery | [tools/editor.md](tools/editor.md), [tools/demo.md](tools/demo.md) |
 
 ## What a host provides
