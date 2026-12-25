@@ -560,6 +560,8 @@ struct SVGBuilder {
     var isMissingSize = false
     var maskedElement: XMLElement?
     var patternWindows: Set<Int32> = []
+    var filteredElement: XMLElement?
+    var readFilters: [ObjectIdentifier: SVGFilter?] = [:]
     var expandsPaints = true
     var hasExpandedPaints = false
     var copiedPoints = 0
@@ -736,7 +738,6 @@ struct SVGBuilder {
         }
         if let v = p[.strokeDashoffset], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
         if let v = p[.visibility], let visible = SVGBuilder.visibilities[SVGBuilder.keyword(v)] { s.visible = visible }
-        if p[.filter].map({ $0.trimmed().lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
         if let value = p[.markerStart] ?? p[.marker], !Self.isInherit(value) { s.markers.start = reference(value, kind: "marker") }
         if let value = p[.markerMid] ?? p[.marker], !Self.isInherit(value) { s.markers.mid = reference(value, kind: "marker") }
         if let value = p[.markerEnd] ?? p[.marker], !Self.isInherit(value) { s.markers.end = reference(value, kind: "marker") }
@@ -1264,12 +1265,11 @@ struct SVGBuilder {
         guard steps <= CompileWork.limit else { throw SVGError(message: "more than \(CompileWork.limit) steps to read the attributes") }
     }
 
-    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "marker", "mask", "pattern", "symbol", "stop", "style"]
+    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "filter", "marker", "mask", "pattern", "symbol", "stop", "style"]
     static let unsupported: [String: String] = [
         "script": "scripts are never run and are ignored",
         "foreignObject": "foreignObject is not supported and is ignored",
         "image": "images are not supported and are ignored",
-        "filter": "filters are not supported and are ignored",
         "text": "text is not supported; convert it to paths",
         "animate": "SVG animations are ignored; animate with Loom modifiers",
         "animateTransform": "SVG animations are ignored; animate with Loom modifiers",
@@ -1295,16 +1295,25 @@ struct SVGBuilder {
         let style = inherit(parentStyle, p, isRoot: isRoot)
         fontSize = style.fontSize
         if !p.others.isEmpty { warnAboutStyle(p, isRoot: isRoot) }
-        var local = (isRoot ? rootTransform(p) : transform(p)).concatenating(extra), pending = pending
-        if let mask = p[.mask], maskedElement !== e, let target = maskReference(mask) {
+        let isFiltered = filteredElement === e
+        if isFiltered {
+            filteredElement = nil
+            if e.name == "use" { (p[.x], p[.y]) = (nil, nil) }
+        }
+        var local = isFiltered ? .identity : (isRoot ? rootTransform(p) : transform(p)).concatenating(extra), pending = pending
+        if let mask = p[.mask], maskedElement !== e, !isFiltered, let target = maskReference(mask) {
             let space = local.concatenating(pending)
             return try drawMasked(e, by: target, space) { try $0.element(e, isRoot: isRoot, style: parentStyle, pending: pending, extra: extra) }
         }
-        let opacity = SVGBuilder.fraction(p[.opacity] ?? "1") ?? 1
-        let clip = try clipReference(p[.clipPath]), outer = outerClips[clip] ?? []
+        let opacity = isFiltered ? 1 : SVGBuilder.fraction(p[.opacity] ?? "1") ?? 1
+        let clip = isFiltered ? -1 : try clipReference(p[.clipPath]), outer = outerClips[clip] ?? []
         let clipsToBox = (outer + [clip]).contains { $0 >= 0 && !c.clips[Int($0)].userSpace }
         if clipsToBox { boxClipDepth += 1 }
         defer { if clipsToBox { boxClipDepth -= 1 } }
+        if let raw = p[.filter], !isFiltered, let filters = usableFilters(raw, current: style.color) {
+            let place = (e.name == "use" ? usePlacement(p).concatenating(local) : local).concatenating(pending)
+            return try drawFiltered(e, filters, isRoot: isRoot, style: parentStyle, at: place, opacity: opacity, clips: outer + [clip])
+        }
         let parentViewport = viewport
         defer { viewport = parentViewport }
         var visible: CGRect?
@@ -1471,6 +1480,7 @@ struct SVGBuilder {
             let n = c.nodes[index]
             let t = c.transform(n.transform).concatenating(groups.last?.transform ?? toViewport)
             if n.group {
+                if n.effect >= 0 { return true }
                 groups.append((Int(n.end), t))
                 continue
             }

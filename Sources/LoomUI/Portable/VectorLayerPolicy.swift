@@ -8,6 +8,7 @@ struct VectorLayerPolicy {
     private(set) var gradientPaint = false
 
     init(_ content: VectorContent) {
+        if !content.effects.isEmpty { layerable = false }
         for clip in content.clips where !clip.userSpace { layerable = false }
         for g in content.gradients {
             if g.spread != 0 { layerable = false }

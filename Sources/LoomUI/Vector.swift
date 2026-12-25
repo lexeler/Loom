@@ -160,6 +160,7 @@ enum LoomVectorRender {
         let p: VectorPrepared
         let ctx: CGContext
         let current: CGColor
+        var effects = VectorEffectBudget()
 
         func clip(_ index: Int32, node: Int) {
             guard var m = c.clipTransform(index, of: node, pathBounds: { p.paths[$0]?.boundingBoxOfPath }) else { ctx.clip(to: .zero); return }
@@ -175,6 +176,11 @@ enum LoomVectorRender {
                 ctx.saveGState()
                 ctx.concatenate(c.transform(n.transform))
                 if n.clip >= 0 { clip(n.clip, node: i) }
+                if n.effect >= 0, effect(c.effects[Int(n.effect)], opacity: n.opacity, i + 1, Int(n.end)) {
+                    ctx.restoreGState()
+                    i = Int(n.end)
+                    continue
+                }
                 if n.group {
                     if n.opacity < 1 { ctx.setAlpha(CGFloat(n.opacity)); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
                     range(i + 1, Int(n.end))
@@ -187,6 +193,60 @@ enum LoomVectorRender {
                 ctx.restoreGState()
                 i += 1
             }
+        }
+
+        func painted(_ from: Int, _ to: Int, at place: CGAffineTransform) -> CGRect {
+            var box = CGRect.null, i = from
+            while i < to {
+                let n = c.nodes[i], at = c.transform(n.transform).concatenating(place)
+                var own = CGRect.null
+                if n.group {
+                    own = painted(i + 1, Int(n.end), at: at)
+                    if n.effect >= 0, !own.isNull {
+                        let reach = -CGFloat(c.effects[Int(n.effect)].reach(at: at))
+                        own = own.insetBy(dx: reach, dy: reach)
+                    }
+                } else if let path = p.paths[i] {
+                    let edge = n.stroke.isNone ? 0 : CGFloat(n.strokeWidth) / 2 * max(1.5, n.join == 0 ? CGFloat(n.miter) : 1)
+                    own = path.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge).applying(at)
+                }
+                box = box.union(own)
+                i = n.group ? Int(n.end) : i + 1
+            }
+            return box
+        }
+
+        mutating func effect(_ effect: VectorEffect, opacity: Float, _ from: Int, _ to: Int) -> Bool {
+            let place = ctx.userSpaceToDeviceSpaceTransform, reach = -CGFloat(effect.reach(at: place))
+            let shown = ctx.boundingBoxOfClipPath.applying(place).insetBy(dx: reach, dy: reach)
+            let content = painted(from, to, at: place).insetBy(dx: reach, dy: reach).intersection(shown)
+            guard !content.isEmpty else { return true }
+            let area = content.integral
+            guard area.width > 0, area.height > 0, area.width <= 16_384, area.height <= 16_384 else { return false }
+            let width = Int(area.width), height = Int(area.height)
+            guard effects.spend(effect, width: width, height: height), let layer = LoomBitmap(width: width, height: height, space: LoomRasterSpace.sRGB) else { return false }
+            layer.context.translateBy(x: -area.minX, y: -area.minY)
+            layer.context.concatenate(place)
+            var inner = Drawer(c: c, p: p, ctx: layer.context, current: current, effects: effects)
+            inner.range(from, to)
+            effects = inner.effects
+            guard let plain = layer.makeImage(), let data = plain.dataProvider?.data as Data?, data.count >= plain.bytesPerRow * height else { return false }
+            var bgra: [UInt8] = []
+            bgra.reserveCapacity(width * height * 4)
+            for row in 0..<height { bgra += data[(data.startIndex + row * plain.bytesPerRow)..<(data.startIndex + row * plain.bytesPerRow + width * 4)] }
+            guard var pixels = VectorEffectPixels(bgra: bgra, width: width, height: height) else { return false }
+            bgra = []
+            pixels.apply(effect, at: CGAffineTransform(a: place.a, b: -place.b, c: place.c, d: -place.d, tx: 0, ty: 0))
+            guard let provider = CGDataProvider(data: Data(pixels.bgra) as CFData),
+                  let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,
+                                      bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return false }
+            ctx.saveGState()
+            ctx.concatenate(place.inverted())
+            ctx.setAlpha(CGFloat(opacity))
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: area)
+            ctx.restoreGState()
+            return true
         }
 
         func shape(_ n: VectorNode, _ path: CGPath) {

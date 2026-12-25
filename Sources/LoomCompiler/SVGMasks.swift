@@ -8,6 +8,7 @@ private struct SVGLeaf {
     let transform: CGAffineTransform
     let opacity: Float
     let clips: [(index: Int32, transform: CGAffineTransform)]
+    let hasEffect: Bool
 }
 
 private struct SVGMaskValue {
@@ -111,6 +112,18 @@ extension SVGBuilder {
         return boxes
     }
 
+    func contentBox(from start: Int) throws -> (outline: CGRect, painted: CGRect) {
+        let content = try leaves(from: start)
+        guard let first = outlineBoxes(Array(content.prefix(1)), .identity).first else { return (.zero, .zero) }
+        let outline = outlineBoxes(content, .identity).reduce(first) { $0.union($1) }
+        let edge = content.map { leaf -> CGFloat in
+            guard !leaf.node.stroke.isNone else { return 0 }
+            let scale = max(hypot(leaf.transform.a, leaf.transform.b), hypot(leaf.transform.c, leaf.transform.d))
+            return CGFloat(leaf.node.strokeWidth) / 2 * scale
+        }.max() ?? 0
+        return (outline, outline.insetBy(dx: -edge, dy: -edge))
+    }
+
     mutating func maskMode(_ e: XMLElement) -> String? {
         if e.attrs.others["mask-mode"] != nil { warn("mask-mode is only read from the style attribute") }
         guard e.attrs.others["mask-mode"] == nil, let modes = props(e)["mask-mode"]?.split(separator: ",").map({ SVGBuilder.keyword(String($0)) }),
@@ -137,7 +150,7 @@ extension SVGBuilder {
     }
 
     private func leaves(from start: Int) throws -> [SVGLeaf] {
-        var groups: [(end: Int, transform: CGAffineTransform, opacity: Float, clips: [(index: Int32, transform: CGAffineTransform)])] = [], out: [SVGLeaf] = []
+        var groups: [(end: Int, transform: CGAffineTransform, opacity: Float, clips: [(index: Int32, transform: CGAffineTransform)], hasEffect: Bool)] = [], out: [SVGLeaf] = []
         for index in start..<c.nodes.count {
             while let last = groups.last, last.end <= index { groups.removeLast() }
             let node = c.nodes[index], transform = c.transform(node.transform).concatenating(groups.last?.transform ?? .identity)
@@ -145,7 +158,8 @@ extension SVGBuilder {
             var clips = groups.last?.clips ?? []
             if node.clip >= 0 { clips.append((node.clip, transform)) }
             guard !node.group || groups.count < limits.maxDepth else { throw SVGError(message: "drawing nested too deeply") }
-            if node.group { groups.append((Int(node.end), transform, opacity, clips)) } else { out.append(SVGLeaf(node: node, index: index, transform: transform, opacity: opacity, clips: clips)) }
+            let hasEffect = node.effect >= 0 || groups.last?.hasEffect ?? false
+            if node.group { groups.append((Int(node.end), transform, opacity, clips, hasEffect)) } else { out.append(SVGLeaf(node: node, index: index, transform: transform, opacity: opacity, clips: clips, hasEffect: hasEffect)) }
         }
         return out
     }
@@ -153,7 +167,7 @@ extension SVGBuilder {
     private mutating func cover(from start: Int, _ content: [SVGLeaf], with shapes: [SVGLeaf], _ value: SVGMaskValue, in region: CGRect, _ space: CGAffineTransform) throws -> Bool? {
         var parts: [SVGLeaf] = [], holes: [VectorNode] = [], amount = 0.0
         for shape in shapes {
-            guard shape.node.stroke.isNone, shape.clips.allSatisfy({ c.clips[Int($0.index)].userSpace }) else { return nil }
+            guard shape.node.stroke.isNone, !shape.hasEffect, shape.clips.allSatisfy({ c.clips[Int($0.index)].userSpace }) else { return nil }
             let light: Double, opacity: Double
             switch shape.node.fill {
             case .none: continue
@@ -239,7 +253,7 @@ extension SVGBuilder {
     }
 
     private mutating func fade(from start: Int, _ content: [SVGLeaf], along gradient: VectorGradient, of shape: SVGLeaf, _ value: SVGMaskValue) throws -> Bool? {
-        guard content.count == 1, let drawn = content.first, drawn.node.fill.isNone != drawn.node.stroke.isNone,
+        guard content.count == 1, let drawn = content.first, !drawn.hasEffect, drawn.node.fill.isNone != drawn.node.stroke.isNone,
               case let .color(color) = drawn.node.fill.isNone ? drawn.node.stroke : drawn.node.fill,
               abs(drawn.transform.a * drawn.transform.d - drawn.transform.b * drawn.transform.c) > 1e-12 else { return nil }
         var faded = gradient, placement = c.transform(gradient.transform)

@@ -34,6 +34,123 @@ final class VectorPictureTests: XCTestCase {
         return try Data(contentsOf: file)
     }
 
+    func testBlurAndShadowsArePainted() throws {
+        func painted(_ body: String) throws -> (Int, Int) -> [UInt8] {
+            XCTAssertTrue(try needsPicture(body), body)
+            let vector = try LoomSVG.compile("<svg viewBox='0 0 40 40'>\(body)</svg>").vector
+            let bgra = try XCTUnwrap(vector.pixels(width: 80, height: 80, current: Ink(0, 0, 0, 1)), body)
+            return { x, y in Array(bgra[(y * 80 + x) * 4..<(y * 80 + x) * 4 + 4]) }
+        }
+        let square = "<rect x='10' y='10' width='20' height='20' fill='red'"
+        let blurred = try painted("\(square) filter='blur(2px)'/>")
+        XCTAssertEqual(blurred(40, 40), [0, 0, 255, 255])
+        XCTAssertEqual(Double(blurred(19, 40)[3]) + Double(blurred(20, 40)[3]), 255, accuracy: 4)
+        XCTAssertEqual(Double(blurred(23, 40)[3]), 206, accuracy: 6)
+        XCTAssertEqual(blurred(5, 40), [0, 0, 0, 0])
+        let dropped = try painted("\(square) filter='drop-shadow(5px 3px 0 blue)'/>")
+        XCTAssertEqual(dropped(58, 58), [0, 0, 255, 255])
+        XCTAssertEqual(dropped(65, 60), [255, 0, 0, 255])
+        XCTAssertEqual(dropped(65, 24), [0, 0, 0, 0])
+        XCTAssertEqual(dropped(72, 40), [0, 0, 0, 0])
+        let faded = try painted("<clipPath id='c'><rect width='32' height='40'/></clipPath><g opacity='.5' clip-path='url(#c)' filter='drop-shadow(5px 0 0 blue)'>\(square)/></g>")
+        XCTAssertEqual(faded(40, 40), [0, 0, 128, 128])
+        XCTAssertEqual(faded(62, 40), [128, 0, 0, 128])
+        XCTAssertEqual(faded(66, 40), [0, 0, 0, 0])
+    }
+
+    func testWhatLiesOutsideOfTheFrameIsBlurredIntoIt() throws {
+        let filter = "<filter id='f' filterUnits='userSpaceOnUse' x='-50' y='-50' width='200' height='200'><feGaussianBlur stdDeviation='3'/></filter>"
+        let vector = try LoomSVG.compile("<svg viewBox='10 10 20 20'>\(filter)<rect x='-20' y='-20' width='80' height='80' fill='red' filter='url(#f)'/></svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 40, height: 40, current: Ink(0, 0, 0, 1)))
+        XCTAssertEqual(bgra.count, 40 * 40 * 4)
+        for (x, y) in [(0, 0), (39, 0), (20, 20), (0, 39), (39, 39)] {
+            XCTAssertEqual(Array(bgra[(y * 40 + x) * 4..<(y * 40 + x) * 4 + 4]), [0, 0, 255, 255], "\(x) \(y)")
+        }
+    }
+
+    func testSmallEffectsInALargePicturePayForTheirGroups() throws {
+        let shapes = (0..<80).map { "<rect x='\($0 * 24 + 10)' y='10' width='4' height='4' fill='red' filter='blur(2px)'/>" }.joined()
+        let vector = try LoomSVG.compile("<svg viewBox='0 0 2000 2000'>\(shapes)</svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 2000, height: 2000, current: Ink(0, 0, 0, 1)))
+        let soft = (0..<80).filter { bgra[(12 * 2000 + $0 * 24 + 12) * 4 + 3] < 255 }
+        XCTAssertEqual(soft, Array(0..<67))
+        XCTAssertTrue((67..<80).allSatisfy { bgra[(12 * 2000 + $0 * 24 + 12) * 4 + 3] == 255 })
+    }
+
+    func testAGroupPastTheLimitIsDrawnWithoutItsEffectAndNotLeftOut() throws {
+        let shape = "<rect x='100' y='100' width='1800' height='1300' fill='red'"
+        func drawn(_ body: String) throws -> [UInt8] {
+            try XCTUnwrap(LoomSVG.compile("<svg viewBox='0 0 2000 1500'>\(body)</svg>").vector.pixels(width: 2000, height: 1500, current: Ink(0, 0, 0, 1)))
+        }
+        let blurred = "\(shape) filter='blur(3px)'/>"
+        let first = try drawn(blurred), both = try drawn(blurred + "\(shape.replacingOccurrences(of: "red", with: "blue")) filter='blur(3px)'/>")
+        func pixel(_ bgra: [UInt8], _ x: Int, _ y: Int) -> [UInt8] { Array(bgra[(y * 2000 + x) * 4..<(y * 2000 + x) * 4 + 4]) }
+        XCTAssertNotEqual(pixel(first, 100, 700)[3], 255)
+        XCTAssertEqual(pixel(both, 1000, 700), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(both, 100, 700), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(both, 99, 700), pixel(first, 99, 700))
+    }
+
+    func testTheMarginLeavesRoomForTheEffect() {
+        XCTAssertEqual(PictureFrame.margin(1024, around: CGSize(width: 40, height: 40)), 64)
+        XCTAssertEqual(PictureFrame.margin(130.2, around: CGSize(width: 192, height: 177)), 131)
+        XCTAssertEqual(PictureFrame.margin(0, around: CGSize(width: 40, height: 40)), 0)
+        XCTAssertEqual(PictureFrame.margin(9, around: CGSize(width: 2900, height: 2900)), 0)
+        for (width, height) in [(1500, 1500), (1700, 1700), (2000, 2000), (4000, 900), (4096, 10), (2048, 2047)] {
+            let margin = PictureFrame.margin(1024, around: CGSize(width: width, height: height))
+            XCTAssertGreaterThanOrEqual(margin, 0)
+            XCTAssertLessThanOrEqual((width + 2 * margin) * (height + 2 * margin), max(VectorEffectBudget.largestGroup, width * height))
+            if width * height > VectorEffectBudget.largestGroup { XCTAssertEqual(margin, 0) }
+            XCTAssertLessThanOrEqual(max(width, height) + 2 * margin, 4096)
+        }
+    }
+
+    func testABlurInsideOfABlurReachesTheFrame() throws {
+        let wide = "<rect x='-80' y='-80' width='260' height='260' fill='red'"
+        XCTAssertEqual(try shot("<g filter='blur(6px)'>\(wide) filter='blur(8px)'/></g>"), try shot("\(wide)/>"))
+    }
+
+    func testAPictureKeepsTheAspectRatioOfItsDrawing() throws {
+        func filled(_ ratio: String) throws -> [Bool] {
+            let vector = try LoomSVG.compile("<svg width='40' height='20' viewBox='0 0 10 10' preserveAspectRatio='\(ratio)'><rect width='10' height='10' fill='red'/></svg>").vector
+            let bgra = try XCTUnwrap(vector.pixels(width: 40, height: 20, current: Ink(0, 0, 0, 1)))
+            return [5, 20, 35].map { bgra[(10 * 40 + $0) * 4 + 3] == 255 }
+        }
+        XCTAssertEqual(try filled("xMidYMid"), [false, true, false])
+        XCTAssertEqual(try filled("xMinYMid"), [true, false, false])
+        XCTAssertEqual(try filled("none"), [true, true, true])
+    }
+
+    func testAShadowOfAStretchedShapeIsNotCut() throws {
+        let vector = try LoomSVG.compile("<svg viewBox='0 0 100 100'><g transform='scale(4 .25)'><rect x='2' y='40' width='5' height='40' fill='red' filter='drop-shadow(10px 0 0 blue)'/></g></svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 100, height: 100, current: Ink(0, 0, 0, 1)))
+        let shades = [18, 38, 49, 66, 70].map { Array(bgra[(15 * 100 + $0) * 4..<(15 * 100 + $0) * 4 + 4]) }
+        XCTAssertEqual(shades, [[0, 0, 255, 255], [0, 0, 0, 0], [255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]])
+    }
+
+    func testExtremeTransformsAroundAnEffectAreDrawn() throws {
+        for transform in ["scale(1e30)", "scale(1e-30)", "scale(0)", "matrix(1e30 -1e30 1e30 1e30 1e30 -1e30)"] {
+            let nested = String(repeating: "<g transform='\(transform)'>", count: 14)
+            let shape = "<rect width='9' height='9' filter='drop-shadow(1e5px -1e5px 1e4px red) blur(9px)'/>"
+            let vector = try LoomSVG.compile("<svg viewBox='0 0 20 20'>\(nested)\(shape)\(String(repeating: "</g>", count: 14))</svg>").vector
+            XCTAssertEqual(vector.pixels(width: 20, height: 20, current: Ink(0, 0, 0, 1))?.count, 1600, transform)
+        }
+    }
+
+    func testAViewBlursWhatLiesOutsideOfItsFrame() throws {
+        let wide = "<rect x='-60' y='-60' width='220' height='220' fill='red'"
+        XCTAssertEqual(try shot("\(wide) filter='blur(8px)'/>"), try shot("\(wide)/>"))
+        let near = "<rect x='20' y='20' width='60' height='60' fill='red'"
+        XCTAssertNotEqual(try shot("\(near) filter='blur(8px)'/>"), try shot("\(near)/>"))
+    }
+
+    func testTheViewBoxOfAPictureCanStartAnywhere() throws {
+        let vector = try LoomSVG.compile("<svg viewBox='30 20 10 10'><rect x='30' y='20' width='5' height='5' fill='red'/></svg>").vector
+        let bgra = try XCTUnwrap(vector.pixels(width: 20, height: 20, current: Ink(0, 0, 0, 1)))
+        XCTAssertEqual(Array(bgra[0..<4]), [0, 0, 255, 255])
+        XCTAssertEqual(Array(bgra[(15 * 20 + 15) * 4..<(15 * 20 + 15) * 4 + 4]), [0, 0, 0, 0])
+    }
+
     func testPlainDrawingsArePaintedDirectly() throws {
         for body in ["<circle cx='50' cy='50' r='40' fill='red' stroke='blue' stroke-width='4'/>",
                      "<rect width='100' height='50' fill='url(#across)'/>",
