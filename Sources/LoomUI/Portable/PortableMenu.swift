@@ -23,6 +23,7 @@ public final class LoomMenuPanel: LoomHostView {
     public var clipsContentHitsToReveal = false
     public var bodyRect: CGRect? { didSet { if bodyRect != oldValue { relayout() } } }
     public var backdropRect: CGRect? { didSet { if backdropRect != oldValue { relayout() } } }
+    private let look: LoomMenuPanelLook
     private let fill = LoomHostView(frame: .zero)
     private let shadow: LoomMenuShadowLayer?
     private let edges: [SimpleLayer]
@@ -31,6 +32,7 @@ public final class LoomMenuPanel: LoomHostView {
 
     public init(content: LoomHostView, backdrop: Backdrop, dark: Bool = false, fill: LoomColor, glassTint: LoomColor? = nil, scale: CGFloat = 2, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, shadow: Shadow? = .menu, glassHostsContent: Bool = true, rasterizesVeil: Bool = true) {
         let look = LoomMenuPanelLook(backdrop, hasGlass: Self.supportsGlass, dark: dark, scale: scale, glassHostsContent: glassHostsContent, rasterizesVeil: rasterizesVeil)
+        self.look = look
         self.content = content
         self.backdrop = look.backdrop
         self.shadow = shadow.map { LoomMenuShadowLayer(radius: $0.radius, opacity: $0.opacity, drop: $0.drop) }
@@ -81,11 +83,18 @@ public final class LoomMenuPanel: LoomHostView {
         }
     }
 
-    public func animateShow(anchor: CGPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) { appear(Self.motion?.show ?? LoomMenuBubble.duration) }
-
-    package func appear(_ seconds: Double = LoomMenuPanel.fadeDuration) {
-        guard seconds > 0 else { return }
-        fade(from: 0, to: 1, .named("easeOut", seconds), completion: nil)
+    public func animateShow(anchor: CGPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) {
+        if let show = Self.motion?.show { return appear(from: 0, in: show) }
+        let pivot = LoomMenuPlacement.appearanceOrigin(anchor: anchor, bounds: bounds, anchorPoint: CGPoint(x: 0.5, y: 0.5), flipped: true)
+        let growth = LoomMenuGrowth(LoomMenuBubble(fromScale: fromScale, restingRadius: cornerRadius, size: bounds.size), about: pivot, look: look)
+        func play(_ layer: SimpleLayer?, _ values: [String: [Double]?]) {
+            let frames = LoomKeyframes(values: values.compactMapValues { $0 }, times: growth.fractions, duration: LoomMenuBubble.duration)
+            layer?.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: frames.duration, maximumRepeats: 1), completion: nil)
+        }
+        play(layer, ["x": growth.transforms.map { Double($0.m41) }, "y": growth.transforms.map { Double($0.m42) }, "scale": growth.transforms.map { Double($0.m11) },
+                     "opacity": growth.opacities])
+        for part in [materialView?.layer, fill.layer, content.layer, edges.first] { play(part, ["cornerRadius": growth.radii()]) }
+        play(edges.last, ["cornerRadius": growth.radii(of: look.hairline)])
     }
 }
 
@@ -124,6 +133,11 @@ extension LoomAnimationTiming {
 }
 
 extension LoomHostView {
+    func appear(from start: Double = LoomMenuBubble.fadeStart, in seconds: Double = LoomMenuBubble.fadeDuration) {
+        guard seconds > 0 else { return }
+        fade(from: start, to: 1, .named("easeOut", seconds), completion: nil)
+    }
+
     func leave(after seconds: Double, _ completion: @escaping () -> Void) {
         fade(from: Double(shownOpacity), to: 0, .named("linear", seconds)) { [self] _ in
             removeFromSuperview()
@@ -199,7 +213,13 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     package func moveTopPanel(to frame: CGRect) { topPanel?.frame = convertFromScreen(frame) }
 
     package func showTopPanel(menu: CGRect, frame: CGRect, cursor: CGPoint) {
-        topPanel?.fade(from: 0.1, to: 1, .named("easeOut", LoomTopPanelGrowth.seconds), completion: nil)
+        guard let topPanel else { return }
+        let growth = LoomTopPanelGrowth(menu: menu, frame: frame, cursor: cursor, bounds: topPanel.bounds, anchorPoint: CGPoint(x: 0.5, y: 0.5), flipped: true)
+        topPanel.appear()
+        topPanel.layer?.play(for: LoomTopPanelGrowth.seconds, holds: false) {
+            let shown = growth.transform(at: $0)
+            return LoomLayerKeyframes.Pose(offset: CGPoint(x: shown.m41, y: shown.m42), scale: CGSize(width: shown.m11, height: shown.m22))
+        }
     }
 
     private func hit(_ event: LoomInputEvent) -> LoomHostView? {

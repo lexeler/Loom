@@ -414,14 +414,18 @@ void loom_access_run(LoomAccessRun run);
 void loom_access_character(uint8_t bytes, bool starts_word, float x, float width);
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
+void loom_host_drawing(void);
+double loom_host_refresh(void);
 bool loom_host_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
 void loom_host_hide(void);
+void loom_host_stay_in_tray(bool wanted);
 void loom_host_attention(void);
 void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
+void loom_host_link(double seconds);
 void loom_host_shield(bool wanted);
 #ifndef __ANDROID__
 typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
@@ -434,6 +438,9 @@ static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
 }
 #endif
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+bool loom_assistive_screen_reader(void);
+bool loom_assistive_observe(void (*_Nonnull changed)(void));
+void loom_assistive_stop(void);
 typedef struct { uint8_t bytes[16]; } LoomLocalAddress;
 LoomLocalAddress loom_local_address(void);
 typedef struct { uint32_t width, height, rotation; bool bt601, full; int64_t time; } LoomCameraFrame;
@@ -451,6 +458,11 @@ typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomSoundBytes;
 bool loom_sound_audible(void);
 void loom_sound_volume(uint32_t id, float volume);
 void loom_sound_stop(uint32_t id);
+bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
+                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
+void loom_shortcuts_stop(uint32_t id);
+uint32_t loom_shortcuts_scan_code(uint32_t key);
+bool loom_shortcuts_key_down(uint32_t key);
 #ifdef _WIN32
 uint32_t loom_sound_open(float volume);
 bool loom_sound_holds(uint32_t id);
@@ -546,11 +558,6 @@ static inline bool loom_copy_picture(uint8_t *_Nonnull data, size_t length) {
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
-bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
-                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
-void loom_shortcuts_stop(uint32_t id);
-uint32_t loom_shortcuts_scan_code(uint32_t key);
-bool loom_shortcuts_key_down(uint32_t key);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
 void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
 void loom_displays_observe(void (*_Nonnull changed)(void));
@@ -597,9 +604,6 @@ bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
 void loom_time_zone(void (*_Nonnull found)(const char *_Nonnull name));
-bool loom_assistive_screen_reader(void);
-bool loom_assistive_observe(void (*_Nonnull changed)(void));
-void loom_assistive_stop(void);
 bool loom_assistive_announce(uint64_t window, const char *_Nonnull text);
 bool loom_file_preview_observe(void (*_Nonnull changed)(bool visible));
 void loom_file_preview_stop(void);
@@ -786,7 +790,7 @@ typedef struct {
 typedef struct {
     double red, green, blue;
     uint32_t color_scheme;
-    bool has_accent, reduced_motion;
+    bool has_accent, reduced_motion, high_contrast;
 } LoomPortalAppearance;
 bool loom_portal_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text),
                          void (*_Nonnull located)(const char *_Nonnull session, LoomLocation place));

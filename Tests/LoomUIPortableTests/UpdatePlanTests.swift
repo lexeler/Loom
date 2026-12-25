@@ -45,12 +45,14 @@ final class UpdatePlanTests: XCTestCase {
         held.animationCurve = curve
         var later = UpdateResult()
         later.removed = [runtime.root]
+        later.formerChildren = [(runtime.root, [])]
         later.animation = 0.2
         XCTAssertFalse(text.isEmpty)
         held.needsLayout = false
         held.merge(later)
         XCTAssertEqual(held.changed.map(ObjectIdentifier.init), text.map(ObjectIdentifier.init))
         XCTAssertEqual(held.removed.count, 1)
+        XCTAssertEqual(held.formerChildren.count, 1)
         XCTAssertEqual(held.animation, 0.4)
         XCTAssertEqual(held.animationCurve, curve)
         XCTAssertFalse(held.needsLayout)

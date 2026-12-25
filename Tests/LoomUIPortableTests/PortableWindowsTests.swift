@@ -399,6 +399,41 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(points.count, 3)
     }
 
+    func testHoverEndsOnceOnExitOrMovingToAnotherWindow() {
+        let view = LoomHostView(frame: CGRect(x: 10, y: 10, width: 20, height: 20))
+        window.root.addSubview(view)
+        let other = Window(size: window.frame.size)
+        let point = CGPoint(x: 15, y: 15)
+        var points: [CGPoint?] = [], left = 0
+        let monitor = view.trackHover(moved: { points.append($0) }, exited: { left += 1 })
+        defer { monitor.cancel() }
+        _ = window.send(HostEvent(.entered, in: window, at: point))
+        _ = other.send(HostEvent(.exited, in: other, at: point))
+        XCTAssertEqual(points, [CGPoint(x: 5, y: 5)])
+        _ = window.send(HostEvent(.exited, in: window, at: point))
+        _ = window.send(HostEvent(.exited, in: window, at: point))
+        XCTAssertEqual(left, 1)
+        _ = window.send(HostEvent(.moved, in: window, at: point))
+        _ = other.send(HostEvent(.moved, in: other, at: point))
+        _ = other.send(HostEvent(.moved, in: other, at: point))
+        XCTAssertEqual(points, [CGPoint(x: 5, y: 5), nil, CGPoint(x: 5, y: 5), nil])
+        XCTAssertEqual(left, 2)
+    }
+
+    func testHoverCallbackCanMoveThePointerOutsideBeforeItReturns() {
+        let view = LoomHostView(frame: CGRect(x: 10, y: 10, width: 20, height: 20))
+        window.root.addSubview(view)
+        var left = 0
+        let monitor = view.trackHover(moved: { [window] point in
+            if point != nil { _ = window.send(HostEvent(.moved, in: window, at: .zero)) }
+        }, exited: { left += 1 })
+        defer { monitor.cancel() }
+        _ = window.send(HostEvent(.moved, in: window, at: CGPoint(x: 15, y: 15)))
+        XCTAssertEqual(left, 1)
+        _ = window.send(HostEvent(.moved, in: window, at: .zero))
+        XCTAssertEqual(left, 1)
+    }
+
     func testAForwardedEventAnswersLikeItsSource() {
         let source = HostEvent(.keyDown, in: window, at: CGPoint(x: 3, y: 4), key: 36, characters: "\r", modifiers: .shift), event = LoomForwardedEvent(source)
         XCTAssertEqual(event.eventKind, .keyDown)

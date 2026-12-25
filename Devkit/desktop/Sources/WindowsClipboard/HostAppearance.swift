@@ -1,5 +1,6 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
+import HostInput
 import PlatformServices
 import PlatformWindows
 

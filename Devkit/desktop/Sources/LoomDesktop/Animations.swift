@@ -723,6 +723,7 @@ final class Animations {
         var kept: (rest: Rest, look: KeptLook)?
         var stamp: UInt32?
         var lent = false
+        var lands = false
         var played: Rest?
         var shownOpacity: Double?
         var arrival: Int?
@@ -961,6 +962,12 @@ final class Animations {
     }
     func slides(_ e: Element) -> Bool { motions[ObjectIdentifier(e)]?.center.running == true }
 
+    func land(_ e: Element) {
+        left[ObjectIdentifier(e)] = nil
+        guard let motion = motions[ObjectIdentifier(e)] else { return }
+        (motion.lands, motion.rest, motion.played) = (true, nil, nil)
+    }
+
     func forget(_ e: Element) {
         if motions.removeValue(forKey: ObjectIdentifier(e))?.paint == paint { painted -= 1 }
         left[ObjectIdentifier(e)] = nil
@@ -1103,8 +1110,9 @@ final class Animations {
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time, host: host, ends: ends) == true
             return (Moving(output), playing || motion.settling != nil || running)
         }
-        guard let motion = known.motion ?? left(e, model()) else {
+        guard let motion = known.motion ?? left(e, model()), !motion.lands else {
             let look = model(), made = track(e, look)
+            if known.motion?.lands == true { made.stamp = rest.stamp }
             return present(made, look, running: made.running)
         }
         keep(motion)

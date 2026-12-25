@@ -20,6 +20,18 @@ struct Ink: Hashable {
 
     init(rgba: UInt32) { self.init(rgb: rgba >> 8, Double(rgba & 0xff) / 255) }
 
+    init?(_ color: LoomColor) {
+        #if canImport(CoreGraphics)
+        let color = LoomColorSpace(name: LoomColorSpace.sRGB).flatMap { color.converted(to: $0, intent: .defaultIntent, options: nil) } ?? color
+        #endif
+        guard let parts = color.components else { return nil }
+        switch parts.count {
+        case 2: self.init(Double(parts[0]), Double(parts[0]), Double(parts[0]), Double(parts[1]))
+        case 4: self.init(Double(parts[0]), Double(parts[1]), Double(parts[2]), Double(parts[3]))
+        default: return nil
+        }
+    }
+
     static let clear = Ink(0, 0, 0, 0)
 
     var packed: UInt32 {
@@ -115,6 +127,7 @@ struct Palette {
     private(set) var colors: [String: Ink]
     private(set) var fonts = LoomThemeFonts.styles
     let isDark: Bool
+    var wallpaper: () -> (mode: LoomWallpaperMode?, phase: Int) = { (nil, 0) }
 
     private static let base: [String: (UInt32, UInt32)] = [
         "text": (0x000000, 0xffffff), "secondary": (0x8e8e93, 0x8e8e93), "muted": (0x6e6e73, 0x98989d), "accent": (0x2481cc, 0x3e88f7), "accentText": (0xffffff, 0xffffff),

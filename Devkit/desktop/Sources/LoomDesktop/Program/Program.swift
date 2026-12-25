@@ -183,7 +183,7 @@ public enum LoomDesktopProgram {
                 Desktop.followMainQueue()
             }
             if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
-                Desktop.installSpeller(inBackground: options.shot == nil)
+                Desktop.installSpeller(Speller.make(inBackground: options.shot == nil))
             }
             #endif
             let screen: Screen

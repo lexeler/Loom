@@ -81,9 +81,80 @@ final class LoomMountedLayer {
     }
 }
 
+@_spi(LoomDesktop) public final class LoomMountedEmoji {
+    fileprivate private(set) weak var element: Element?
+    fileprivate let plane = LoomPlaneLayer.make()
+    fileprivate let emoji = LoomInlineEmoji()
+    fileprivate var turn = 0
+    public var drawn: [Int: AnyObject] = [:]
+
+    public var pictures: [(image: LoomPixelImage?, frame: CGRect)?] { emoji.layers.map { $0.isKnown ? $0.layer.inlinePicture : nil } }
+
+    fileprivate init(_ element: Element, in view: LoomView) {
+        self.element = element
+        plane.keeper = view
+        plane.shownIn = view.isShown ? view : nil
+    }
+
+    deinit { emoji.removeAll() }
+}
+
+private extension SimpleLayer {
+    var inlinePicture: (image: LoomPixelImage?, frame: CGRect) {
+        guard !isHidden, shownOpacity > 0 else { return (nil, frame) }
+        let isPlain = shownOpacity == 1 && sublayers?.isEmpty != false && mask == nil && !needsFlattening && !masksToBounds && paintedFill == nil && borderWidth == 0
+            && shownCornerRadius == 0 && contentsTint == nil && placedTransform.isIdentity
+        if isPlain { return (paintedPicture?.image, paintedPicture?.frame.offsetBy(dx: shownFrame.minX, dy: shownFrame.minY) ?? frame) }
+        let whole = flattened(scale: contentsScale, visible: frame)
+        return (whole?.image, whole?.frame ?? frame)
+    }
+}
+
+@_spi(LoomDesktop) extension LoomView {
+    public func mountEmoji(_ items: [(rect: CGRect, id: String, spoiler: Bool)], of element: Element, at origin: CGPoint, tint: LoomColor?) -> LoomMountedEmoji {
+        let id = ObjectIdentifier(element), known = mountedEmoji[id].flatMap { $0.element === element ? $0 : nil }
+        let mounted = known ?? LoomMountedEmoji(element, in: self)
+        mountedEmoji[id] = mounted
+        mounted.turn = emojiTurn
+        mounted.plane.contentsScale = themeScale
+        mounted.plane.frame = rect(of: element)
+        let pictures = theme.images.map { images in { LoomImageNames.isWatched($0) ? nil : images($0) } }
+        if mounted.emoji.update(items, at: origin, in: mounted.plane, revealed: false, tint: tint ?? theme.color(element.effectiveForeground, default: "text"),
+                                images: images, themed: pictures, host: self) { syncPlayback(of: mounted) }
+        return mounted
+    }
+
+    public func keepEmoji(_ mounted: LoomMountedEmoji) { mounted.turn = emojiTurn }
+
+    public func didDrawEmoji() {
+        guard !mountedEmoji.isEmpty else { return }
+        emojiTurn += 1
+        for (id, mounted) in mountedEmoji where mounted.element == nil || emojiTurn - mounted.turn > Self.keptEmojiTurns { mountedEmoji[id] = nil }
+        syncEmojiPlayback()
+    }
+}
+
 extension LoomView {
     @_spi(LoomDesktop) public var hostedLayersInPlace: [(element: Element, view: LoomLayerView)] {
         mountedLayers.lazy.filter { $0.isCurrent && $0.view.superview === self }.map { ($0.element, $0.view) }
+    }
+
+    private static let keptEmojiTurns = 120
+
+    private func syncEmojiPlayback() { mountedEmoji.values.forEach { syncPlayback(of: $0) } }
+
+    private func syncPlayback(of mounted: LoomMountedEmoji) {
+        guard mounted.emoji.hasMedia, let element = mounted.element else { return }
+        let origin = rect(of: element).origin
+        mounted.emoji.updatePlayback(visible: mounted.turn >= emojiTurn - 1 ? viewport(playing: element) : nil) { $0.offsetBy(dx: origin.x, dy: origin.y) }
+    }
+
+    private func viewport(playing element: Element) -> CGRect? {
+        guard playsHostedLayers, playbackActive else { return nil }
+        if documentLayer != nil { return bounds }
+        let viewport = visibleRect
+        guard window?.isVisible == true, !viewport.isEmpty, !isInactiveForPause(element), LoomHostedPlayback.shows(element, in: viewport, rect: { rect(of: $0) }) else { return nil }
+        return viewport
     }
 
     func unmountHostedLayers() {
@@ -142,11 +213,13 @@ extension LoomView {
 
     func syncHostedLayers() {
         for mounted in mountedLayers where mounted.isCurrent { mounted.view.syncHost() }
+        for mounted in mountedEmoji.values { mounted.plane.shownIn = isShown ? self : nil }
         syncHostedPlayback()
     }
 
     func syncHostedPlayback() {
         syncNativePlayback()
+        syncEmojiPlayback()
         let viewport = visibleRect
         var starts = hostedPace.starts(in: viewport, at: LoomHostMotion.now()), waits = false
         for mounted in mountedLayers where mounted.isCurrent {

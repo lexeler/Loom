@@ -35,10 +35,11 @@ extension LoomGlassSpecPolicy {
 
 extension Painter {
     func surface(_ backdrop: Value, _ c: Canvas, _ bounds: CGRect, _ own: Radii) {
-        guard GlassPanel.covers(backdrop) else {
+        let plate = Backdrop(backdrop, palette)?.plate
+        guard plate == nil, GlassPanel.covers(backdrop) else {
             var radii = own
             if radii.isZero, let radius = (backdrop.fields?["radius"] ?? backdrop.fields?["cornerRadius"])?.asDouble { radii = Radii(radius).clamped(bounds.size) }
-            return c.fill(bounds, radii, palette.ink(.token("elevatedBackground"), "card").faded(0.9))
+            return c.fill(bounds, radii, plate ?? palette.ink(.token("elevatedBackground"), "card").faded(0.9))
         }
         let panel = panel(backdrop), radii = panel.radii(own, in: bounds.size)
         if panel.spec.shadow { c.shadow(bounds, radii, dx: 0, dy: 1, blur: 6, Ink(0, 0, 0, 0.12)) }

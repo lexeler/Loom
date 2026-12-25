@@ -1243,6 +1243,7 @@ package struct LoomLazyRowMove {
 public struct UpdateResult {
     public var changed: [Element] = []
     public var removed: [Element] = []
+    public var formerChildren: [(parent: Element, children: [Element])] = []
     public var needsLayout = false
     public var animation: Double = 0
     public var animationCurve: LoomCurve?
@@ -6578,9 +6579,15 @@ public final class LoomRuntime {
             resources.removed(e)
             if !resources.isActive { lazyRowResources = nil }
         }
+        if let parent = e.parent, !parent.isLazy { noteFormerChildren(of: parent) }
         e.parent = nil
         notePendingRemoved(e)
         return count
+    }
+
+    private func noteFormerChildren(of parent: Element) {
+        guard pending.formerChildren.last?.parent !== parent else { return }
+        pending.formerChildren.append((parent, parent.children))
     }
 
     private func update(_ e: Element, changed: SlotSet, localsChanged: Bool, force: Bool = false) {

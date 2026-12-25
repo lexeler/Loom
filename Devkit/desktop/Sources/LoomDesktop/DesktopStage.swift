@@ -11,6 +11,8 @@ extension Palette {
     init(_ theme: LoomTheme) throws {
         try self.init(file: nil, name: theme.isDark ? "Night" : "Day")
         adopt(theme.colors.compactMapValues(Ink.init), fonts: theme.fontSizes)
+        lazy var current = theme.currentWallpaper
+        wallpaper = { current }
     }
 }
 
@@ -27,12 +29,11 @@ private extension SwipeIcon {
 }
 
 extension Ink {
-    init?(_ color: LoomColor) {
-        guard let parts = LoomTheme.srgbComponents(color) else { return nil }
-        self.init(parts[0], parts[1], parts[2], parts[3])
-    }
-
     var text: String { "#" + String(UInt64(packed) + 0x1_0000_0000, radix: 16).dropFirst() }
+}
+
+extension LoomPixelImage {
+    var packedPixels: [UInt8] { LoomBitmap.packedRows(self) ?? [] }
 }
 
 extension Images {
@@ -285,6 +286,11 @@ extension Screen: LoomViewSurface {
     func isScrollTouched(_ element: Element) -> Bool { Self.touchedScroll === element }
     func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
     func skipNextAppearances() { painter.transitions.quiet = true }
+    func finishMotion(of element: Element) {
+        painter.animations.land(element)
+        painter.transitions.drop(element)
+        loom_host_redraw()
+    }
     func shownOpacity(of element: Element) -> Double { painter.animations.shownOpacity(of: element) ?? Look.opacity(element) }
     func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
 
@@ -513,6 +519,15 @@ extension Screen: LoomViewSurface {
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
         }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
+        painter.mountEmoji = { [weak self] items, element, origin, ink in
+            guard let view = self?.hostingView else { return nil }
+            let emoji = view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) })
+            return { [weak view, weak emoji] in
+                guard let view, let emoji else { return [] }
+                view.keepEmoji(emoji)
+                return DesktopStage.pictures(of: emoji)
+            }
+        }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
             view.loomRuntime(self.runtime, emitted: name, args: arguments)
@@ -662,6 +677,17 @@ final class DesktopStage: LoomWindowSystem {
         }
 
         deinit { loom_image_close(id) }
+    }
+
+    fileprivate static func pictures(of emoji: LoomMountedEmoji) -> [InlineEmoji.Picture?] {
+        emoji.pictures.enumerated().map { index, shown in
+            guard let shown else { return nil }
+            guard let image = shown.image else { return InlineEmoji.Picture(id: 0, frame: shown.frame) }
+            let picture = emoji.drawn[index] as? Picture ?? Picture()
+            emoji.drawn[index] = picture
+            picture.show(image)
+            return InlineEmoji.Picture(id: picture.id, frame: shown.frame)
+        }
     }
 
     private struct Asked: Hashable {
@@ -842,6 +868,7 @@ final class DesktopStage: LoomWindowSystem {
     private var painted: [String: UInt32] = [:]
     private weak var hoveredPane: PaintedPane?
     private weak var pressedPane: PaintedPane?
+    private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
     private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed])]] = [:]
     private var shown: Value?
@@ -987,6 +1014,7 @@ final class DesktopStage: LoomWindowSystem {
         defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
         host = RenderWindows.current
+        window.frameScreen = RenderWindows.current.frameScreen
         SimpleLayer.screenScale = CGFloat(scale)
         follow(size)
         let input = LoomPortableInput.shared
@@ -1047,7 +1075,7 @@ final class DesktopStage: LoomWindowSystem {
                 view.updateIfPending()
                 if view.paintsDocument, let surface = view.surface as? Screen {
                     surface.passesThroughNonInteractive = view.passesThroughUnpainted || view.passesThroughNonInteractive
-                    if surface.isReached == nil { surface.isReached = { [weak view] point in view.map { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) != nil } != false } }
+                    if surface.isReached == nil { surface.isReached = { [weak view] point in view.map { $0.reachedHit(at: $0.convert(point, to: nil)) != nil } != false } }
                     surface.routesKeys = view.routesKeys
                     surface.routesShortcutKeys = view.routesShortcutKeys
                     surface.isAccessibilityHidden = view.hidesElementsFromAccessibility
@@ -1357,6 +1385,12 @@ final class DesktopStage: LoomWindowSystem {
         #endif
     }
 
+    func changesModifiers(to modifiers: UInt32) {
+        let event = Input(.modifiersChanged, in: window, at: window.mouseLocationOutsideOfEventStream)
+        event.eventModifiers = Screen.flags(modifiers & ~16)
+        _ = window.send(event)
+    }
+
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, entersPane(back: modifiers & 1 != 0) { return true }
@@ -1400,8 +1434,10 @@ final class DesktopStage: LoomWindowSystem {
         offersInput && LoomPortableInput.shared.offer(Self.pinch(in: window, at: p, by: magnification, phase) { _ in })
     }
 
+    private var isCovered: Bool { RenderWindows.current.screen !== screen || screen.painter.menu != nil || screen.painter.hostMenu != nil }
+
     private func pane(at p: CGPoint) -> PaintedPane? {
-        guard !panes.isEmpty, RenderWindows.current.screen === screen, screen.painter.menu == nil, screen.painter.hostMenu == nil else { return nil }
+        guard !panes.isEmpty, !isCovered else { return nil }
         return window.root.hitTest(p) as? PaintedPane
     }
 
@@ -1534,6 +1570,17 @@ final class DesktopStage: LoomWindowSystem {
         return event
     }
 
+    func drawn(_ p: CGPoint, held: Bool) -> CGPoint {
+        if !held {
+            pointed = window.root.hitTest(p).map { hit in sequence(first: hit, next: \.superview).first { $0 is LoomView || $0 is LoomPresentationHost } ?? hit }
+        }
+        guard !isCovered, let pointed else { return p }
+        return sequence(first: pointed, next: \.superview).filter { $0.shownScale != CGSize(width: 1, height: 1) }.reduce(p) { p, view in
+            let at = view.convert(p, from: nil), shown = view.shownFrame, scaled = CGPoint(x: shown.minX + at.x * view.shownScale.width, y: shown.minY + at.y * view.shownScale.height)
+            return view.superview?.convert(view.centerTurn?.apply(scaled, around: CGPoint(x: shown.midX, y: shown.midY)) ?? scaled, to: nil) ?? p
+        }
+    }
+
     func settlePress() {
         if window.isPressingText { _ = window.send(Input(.primaryUp, in: window, at: window.mouseLocationOutsideOfEventStream)) }
     }
@@ -1619,11 +1666,16 @@ final class DesktopStage: LoomWindowSystem {
     }
 }
 #else
+extension LoomPixelImage {
+    var packedPixels: [UInt8] { [] }
+}
+
 final class DesktopStage {
     var screen: Screen? { nil }
     var embeddedScreens: [Screen] { [] }
     func holder(of _: String) -> Screen? { nil }
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
+    func changesModifiers(to _: UInt32) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
     func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
     func forgetOfferedKey() {}
@@ -1632,6 +1684,7 @@ final class DesktopStage {
     func offersPinch(_: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }
+    func drawn(_ p: CGPoint, held _: Bool) -> CGPoint { p }
     func publishText(on _: Screen) -> Bool { false }
     func caret(_: UInt32, _: Range<Int>? = nil) -> CGRect? { nil }
     func takesText(_: UInt32, session _: UInt32, range _: Range<Int>? = nil, text _: String, selected _: Range<Int>? = nil) -> Bool { false }

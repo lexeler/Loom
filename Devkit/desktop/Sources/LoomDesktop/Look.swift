@@ -85,6 +85,7 @@ final class Look {
     var traced: TracedPath?
     let path: LoomTextPathSpec?
     var pathText: TextAlongPath?
+    var tiles: (generation: UInt64, draw: HostedText.Tiles)?
     var outline: PathShape?
 
     func isShown(cutting: Bool) -> Bool { !skipped || cutting && cuts }

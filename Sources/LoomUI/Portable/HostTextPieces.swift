@@ -63,15 +63,30 @@ public struct LoomHostTextPiece {
     public let baseline: CGFloat
 }
 
+public enum LoomHostTextStep {
+    case fill(CGRect, LoomColor)
+    case letters([LoomHostTextPiece])
+}
+
+public extension LoomHostTextLayout {
+    var steps: [LoomHostTextStep] {
+        var steps: [LoomHostTextStep] = []
+        plan.walk(fill: { steps.append(.fill($0.rect, $0.color)) }, letters: { steps.append(.letters(pieces(in: $0))) })
+        return steps
+    }
+
+    var pieces: [LoomHostTextPiece] { pieces(in: 0 ..< plan.lines) }
+}
+
 #if canImport(CoreText)
 public extension LoomHostTextLayout {
-    var pieces: [LoomHostTextPiece] {
-        zip(lines, origins).flatMap { line, origin in
+    private func pieces(in shown: Range<Int>) -> [LoomHostTextPiece] {
+        zip(lines[shown], origins[shown]).flatMap { line, origin in
             line.glyphRuns.flatMap { run -> [LoomHostTextPiece] in
                 guard let style = Self.style(run.attributes, font: run.font) else { return [] }
                 let font = style.font, glyphs = run.glyphs, isMark = run.isToken, end = NSMaxRange(run.characterRange)
-                let shown = isMark ? [glyphs[...]] : glyphs.split { glyph in spoilers.contains { NSLocationInRange(glyph.index, $0.range) } }
-                return shown.compactMap { part in
+                let parts = isMark ? [glyphs[...]] : glyphs.split { glyph in spoilers.contains { NSLocationInRange(glyph.index, $0.range) } }
+                return parts.compactMap { part in
                     guard let minX = part.map(\.x).min(), let maxX = part.map({ $0.x + $0.advance }).max(), let first = part.map(\.index).min(), let last = part.map(\.index).max() else { return nil }
                     let next = glyphs.lazy.map(\.index).filter { $0 > last }.min() ?? end, range = NSRange(location: first, length: next - first)
                     guard isMark || next <= string.length else { return nil }
@@ -112,8 +127,8 @@ public extension LoomHostTextLayout {
         !glyph.isToken && NSMaxRange(glyph.range) <= string.length && string.substring(with: glyph.range).allSatisfy(\.isWhitespace)
     }
 
-    var pieces: [LoomHostTextPiece] {
-        zip(lines, origins).flatMap { line, origin -> [LoomHostTextPiece] in
+    private func pieces(in shown: Range<Int>) -> [LoomHostTextPiece] {
+        zip(lines[shown], origins[shown]).flatMap { line, origin -> [LoomHostTextPiece] in
             var runs: [(first: LoomClusterLine.Glyphs, range: NSRange, minX: CGFloat, maxX: CGFloat)] = []
             for glyph in line.glyphs where glyph.style.attachment == nil && (glyph.isToken || !spoilers.contains { NSLocationInRange(glyph.range.location, $0.range) }) {
                 if let last = runs.last, last.first.isToken == glyph.isToken, last.first.isRightToLeft == glyph.isRightToLeft, last.first.style.draws(like: glyph.style),

@@ -353,11 +353,20 @@ extension Access: LoomAccessibilityReader {
 
 extension Screen {
     func describe(at time: Double) -> Double? {
+        #if os(Android)
         guard loom_access_active() else { return nil }
-        let busy = busyNodes(at: time), nodes = accessNodes() + busy.nodes
+        let said: (nodes: [Access.Node], next: Double?) = ([], nil)
+        #else
+        guard loom_access_active() else {
+            Desktop.window.announcements.clear()
+            return nil
+        }
+        let said = Desktop.window.announcements.nodes(at: time, on: self)
+        #endif
+        let busy = busyNodes(at: time), nodes = accessNodes() + busy.nodes + said.nodes
         described = Dictionary(nodes.map { (Described(id: $0.id, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
         for node in nodes { node.send() }
-        return busy.next.map { max(0, $0 - time) }
+        return [busy.next, said.next].compactMap { $0 }.min().map { max(0, $0 - time) }
     }
 
     func perform(_ id: UInt64, part: UInt32, action: UInt32, value: Double, text: String) {

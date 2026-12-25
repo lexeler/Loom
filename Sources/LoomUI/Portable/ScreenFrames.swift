@@ -55,6 +55,7 @@ public final class LoomScreenFrames {
     public private(set) var frameTime: Double = 0
     private(set) var frameGrid: MetalGlassSegmentedLens.FrameGrid?
     public var vsyncPeriod: Double { frameGrid?.period ?? 0 }
+    var givesPassedTime = LoomPlatformScreens.givesPassedTime
     var hostTime: () -> Double = { LoomHostClock.now }
 
     var modelTime: Double {
@@ -125,6 +126,8 @@ public final class LoomScreenFrames {
             linkScreen = screen
         }
         if let link {
+            timer?.cancel()
+            timer = nil
             link.setRate(rate >= screenRate ? nil : .steady(Float(rate)))
             return
         }
@@ -174,18 +177,21 @@ public final class LoomScreenFrames {
         deliver(now: hostTime(), period: timerRate > 0 ? 1 / timerRate : 1.0 / 60)
     }
 
-    func deliver(now: Double, period: Double) {
+    func deliver(now time: Double, period: Double) {
+        let now = givesPassedTime ? max(time, frameTime) : time
         deliveredFrames += 1
         frameTime = now
         delivering = true
         let due = active.filter { link in
-            !(link.last > 0 && link.interval > 0 && now - link.last < link.interval * 0.9)
+            guard link.last > 0 else { return true }
+            return (link.interval <= 0 || now - link.last >= link.interval * 0.9) && (!givesPassedTime || now > link.last)
         }
         let batched = due.count > 1
         if batched { LoomLayerTransaction.begin() }
         for link in due where link.isActive {
+            let passed = link.last > 0 ? min(now - link.last, link.interval + 0.1) : link.interval > 0 ? link.interval : vsyncPeriod > 0 ? vsyncPeriod : period
             link.last = now
-            link.tick(link.interval > 0 ? link.interval : period)
+            link.tick(givesPassedTime ? passed : link.interval > 0 ? link.interval : period)
         }
         if batched { LoomLayerTransaction.commit() }
         delivering = false

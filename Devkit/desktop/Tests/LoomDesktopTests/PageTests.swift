@@ -379,6 +379,49 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(look(page, "edge"), .bool(true))
     }
 
+    func testTheBarFollowsTheSelectedListInAPager() throws {
+        let page = try open("""
+        state tab = 0
+        Pager(selection: $tab) {
+            ScrollView { Rect().fillWidth().frame(height: 1000).id("first") }
+            ScrollView {
+                List(spacing: 0) {
+                    for i in range(0, 25) key i { Rect().fillWidth().frame(height: 40).id("row \\(i)") }
+                }
+            }
+            Rect().fillWidth().fillHeight()
+        }.fillWidth().fillHeight()
+        """)
+        for _ in 0..<4 { pan(-75) }
+        XCTAssertEqual(page.content.elementFrame("first")?.minY, 50)
+        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 50)
+        _ = lift()
+        rest()
+        XCTAssertEqual(page.content.runtime.value(of: "tab"), .int(1))
+        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 50)
+        pan(0, -20)
+        draw()
+        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 30)
+        XCTAssertEqual(look(page, "edge"), .bool(true))
+        _ = lift()
+        func switchTo(_ index: Int) {
+            page.content.change(0) { $0.set("tab", .int(index)) }
+            draw()
+            rest()
+        }
+        switchTo(2)
+        XCTAssertEqual(page.content.placement.apply(.zero).y, 64)
+        XCTAssertEqual(look(page, "edge"), .bool(false))
+        switchTo(1)
+        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 30)
+        try press("end")
+        rest()
+        XCTAssertEqual(page.content.elementFrame("row 24")?.maxY, size.height)
+        switchTo(2)
+        switchTo(1)
+        XCTAssertEqual(page.content.elementFrame("row 24")?.maxY, size.height)
+    }
+
     func testASwipeFollowsTheFingersAndGoesBack() throws {
         let page = try open("Rect().fillWidth().fillHeight()")
         for dx: Float in [4, 0, 30, 60, 60] { pan(dx) }

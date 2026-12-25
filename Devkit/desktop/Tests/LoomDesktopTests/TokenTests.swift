@@ -756,6 +756,21 @@ final class TokenTests: XCTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testTheScrollSkinLeavesTheTokenFieldBarAlone() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = nil
+        let screen = try open(Self.plain, people: 40, named: false), field = try element(screen, "t")
+        let plain = try XCTUnwrap(ScrollBar.Track(field))
+        LoomScrollIndicator.style = .init(width: 14, radius: 1, inset: 9, day: .black, night: .white, top: 10, bottom: 10, hoverWidth: 18, hold: 3, fade: 2)
+        let styled = try XCTUnwrap(ScrollBar.Track(field))
+        XCTAssertNil(styled.style)
+        XCTAssertEqual(styled.knob, plain.knob)
+        XCTAssertEqual(styled.rect(expanded: true), plain.rect(expanded: true))
+        XCTAssertEqual(styled.knob.width, 6)
+        XCTAssertEqual(styled.rect(expanded: true).width, 8)
+    }
+
     func testADisabledFieldHasNoBar() throws {
         let screen = try open(Self.plain + ".disabled(true)", people: 40, named: false), element = try element(screen, "t")
         XCTAssertGreaterThan(element.maxScrollOffset, 0)

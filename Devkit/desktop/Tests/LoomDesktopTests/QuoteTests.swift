@@ -161,10 +161,12 @@ final class QuoteTests: XCTestCase {
         let spans = [\(code), \(span("\\nafter"))]
         VStack {
             Text(spans: spans).font(size: 13)
-            Image("probe").frame(width: text.measure(spans, ["size": 13], 200)[0], height: text.measure(spans, ["size": 13], 200)[1])
+            Image("probe").frame(width: text.measure(spans, ["size": 13, "rendered": true], 200)[0], height: text.measure(spans, ["size": 13, "rendered": true], 200)[1])
+            Image("letters").frame(width: text.measure(spans, 13, 200)[0], height: text.measure(spans, 13, 200)[1])
         }
         """).pictures
         let measured = try XCTUnwrap(pictures["probe"]?.size), plain = try layout(span("site\\nafter")).size
+        XCTAssertEqual(pictures["letters"]?.size, plain)
         XCTAssertEqual(measured, try layout(code + ", " + span("\\nafter")).size)
         XCTAssertGreaterThan(measured.width, plain.width)
         XCTAssertGreaterThan(measured.height, plain.height + TextQuoteMetrics.headerSpace)

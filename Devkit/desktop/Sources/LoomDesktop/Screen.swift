@@ -20,6 +20,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var prepare: (LoomRuntime) -> Void = { _ in }
         var diagnostics: LoomDiagnostics?
         var profiler: LoomProfiler?
+        var keepsSizeSlots = false
     }
 
     struct Parts {
@@ -288,16 +289,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (origin, models, probe) = (parts.origin, parts.models, parts.probe)
         (theme, chosenTheme, self.images, environment, clock) = (parts.theme, parts.chosenTheme, images, parts.environment, parts.clock)
         shade = parts.background ?? document.meta["background"]?.asString
-        tooltips = Tooltips(clock)
-        type = Typesetter(palette: theme, images: images)
+        (tooltips, type) = (Tooltips(clock), Typesetter(palette: theme, images: images))
+        if probe?.keepsSizeSlots == true { publishedSize = size }
         painter = Painter(type: type, images: images, clock: clock, document: document)
         environment.type = type
         environment.sizes = { images.size($0) }
         environment.symbols = { images.drawsSymbol($0) }
         painter.nativeControls = parts.nativeControls
         painter.isFixture = parts.isFixture
-        painter.changingNodes = document.contentTransitionNodes
-        painter.swappingNodes = document.containerTransitionNodes
+        (painter.changingNodes, painter.swappingNodes) = (document.contentTransitionNodes, document.containerTransitionNodes)
         dress(nil)
     }
 
@@ -720,6 +720,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if LOOM_PORTABLE
         sound?.didRender()
         tiltsMoved()
+        hostingView?.didDrawEmoji()
         #endif
         if painter.flights == nil || rootScreen === self { finishPictures() }
         for screen in painter.flights != nil && rootScreen === self ? documents : [self] { screen.sendTimerEvents() }
@@ -812,14 +813,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         keepElements()
         session.engine.scale = CGFloat(scale)
         let viewport = CGSize(width: room.width, height: shown ? size.height : room.height)
-        var root = layout(in: viewport)
-        let list = topList(root)
-        if let list, !list.hasStyleContentInsets, list.contentInsetTop != inset {
-            list.contentInsetTop = inset
-            list.invalidateLayout()
-            root = layout(in: viewport)
-        }
-        return (root, list)
+        let root = layout(in: viewport)
+        let (list, changed) = session.insetTopLists(by: inset) { window($0).apply(.zero).y < 1 }
+        return (changed && list != nil ? layout(in: viewport) : root, list)
     }
 
     func openMenus(under button: CGRect, _ handler: () -> Void) {
@@ -827,12 +823,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (menuPoint, menuButton) = (placement.inverse?.apply(corner) ?? corner, button)
         defer { menuButton = nil }
         handler()
-    }
-
-    private func topList(_ e: Element) -> Element? {
-        if e.style.hidden { return nil }
-        if e.kind == .scroll { return window(e).apply(.zero).y < 1 ? e : nil }
-        return e.children.lazy.filter(e.hostsChosenAlternative).compactMap(topList).first
     }
 
     private func keepElements() {
@@ -1145,12 +1135,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
-        if e.kind == .media, let layer = raised[Painter.source(e)] {
-            guard !passed.contains(where: { $0 === layer.screen }) else { return false }
-            return layer.presented.map { $0.isForeground && $0.takes(p) } ?? layer.screen.takesAboveNatives(layer.screen.local(p))
-        }
-        if e.kind == .media, let child = lifted[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
-        guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }), child.isReached?(p) != false else { return false }
+        guard e.kind == .media else { return false }
+        let source = Painter.source(e), layer = raised[source]
+        if layer?.presented == nil, let child = layer?.screen ?? lifted[source] ?? nested[source], child.isReached?(child.local(p)) == false { return false }
+        if let layer { return !passed.contains { $0 === layer.screen } && (layer.presented.map { $0.isForeground && $0.takes(p) } ?? layer.screen.takesAboveNatives(layer.screen.local(p))) }
+        if let child = lifted[source] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
+        guard let child = nested[source], !passed.contains(where: { $0 === child }) else { return false }
         return !child.passesThroughNonInteractive || child.hit(child.local(p), Self.interactive) != nil || child.child(child.local(p)) != nil
     }
 

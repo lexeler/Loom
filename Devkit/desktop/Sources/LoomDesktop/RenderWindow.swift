@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import LoomCore
 
 struct RenderedField {
     var session: UInt32
@@ -20,6 +21,7 @@ protocol LoomRenderWindow: AnyObject {
     var isOccluded: Bool { get }
     var isFullScreen: Bool? { get }
     var pointer: PointerCapture { get }
+    var frameScreen: LoomFrameScreen? { get }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T
     func retitle(_ title: String)
@@ -43,6 +45,7 @@ extension LoomRenderWindow {
     var isOccluded: Bool { loom_window_hidden(id) }
     var isFullScreen: Bool? { nil }
     var pointer: PointerCapture { .system }
+    var frameScreen: LoomFrameScreen? { nil }
 
     func redraw() { CLoomHost.loom_host_redraw() }
     func wake(after seconds: Double) { loom_host_wake(seconds) }

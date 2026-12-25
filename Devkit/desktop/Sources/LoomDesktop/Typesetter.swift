@@ -424,8 +424,8 @@ final class TextBlock {
         }
     }
 
-    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Mark) -> Void) {
-        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
+    func forEachImageRect(_ marks: [Mark], concealed: Bool = false, origin: (Int) -> CGPoint, draw: (String, CGRect, Mark) -> Void) {
+        Mark.imageFragments(marks, concealed: concealed, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
             if let cut = layout.cuts[line], cut.lowerBound <= bytes.lowerBound, bytes.upperBound <= cut.upperBound { return }
             let extent = extent(line, bytes), at = origin(line)
             if mark.isEmoji {
@@ -840,17 +840,29 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight, secret: secret)
     }
 
-    func laid(_ source: Value, style s: Style, lineFont: FontSpec? = nil, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
+    func laid(_ source: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
         let spans: Value
         if case let .string(text) = source { spans = .spans(LoomParsedSpans(plain: text)) } else { spans = source }
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
         guard !rich.string.isEmpty else { return nil }
         let content = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1)
-        guard !content.spans.isEmpty else { return nil }
-        let base = palette.face(lineFont ?? s.font)
-        let made = block(Key(spans: content.spans, quotes: content.quotes, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
+        return laid(content.spans, quotes: content.quotes, base: palette.face(s.font), style: s, maxWidth: maxWidth, lineLimit: lineLimit)
+    }
+
+    func shaped(_ source: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
+        guard case let .list(items) = source else { return laid(source, style: s, maxWidth: maxWidth, lineLimit: lineLimit) }
+        let spans = items.compactMap { item -> Span? in
+            guard let text = item.fields?["text"]?.asString, !text.isEmpty, let style = LoomTextMeasure.rendererStyle(item) else { return nil }
+            return Span(text: text, face: palette.face(style.font), kern: Double(style.kerning))
+        }
+        return spans.first.flatMap { laid(spans, base: $0.face, style: s, maxWidth: maxWidth, lineLimit: lineLimit) }
+    }
+
+    private func laid(_ spans: [Span], quotes: [Quoted] = [], base: Face, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
+        guard !spans.isEmpty else { return nil }
+        let made = block(Key(spans: spans, quotes: quotes, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: Truncation(s.truncation), base: base, natural: s.naturalTextAlignment))
-        return LaidText(block: made, spans: content.spans, base: base) { Double(self.split(content.spans).breaker.drawnWidth) }
+        return LaidText(block: made, spans: spans, base: base) { Double(self.split(spans).breaker.drawnWidth) }
     }
 
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {

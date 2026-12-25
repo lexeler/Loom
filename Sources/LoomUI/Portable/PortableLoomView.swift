@@ -346,6 +346,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var images: LoomImageSource? {
         didSet {
             guard images !== oldValue else { return }
+            mountedEmoji = [:]
             imageSourceChanged = true
             needsLayout = true
         }
@@ -373,6 +374,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         case indexed([ObjectIdentifier: Int])
     }
     private var hostedLayerLookup = HostedLayerLookup.unused
+    var mountedEmoji: [ObjectIdentifier: LoomMountedEmoji] = [:]
+    var emojiTurn = 0
     weak var documentLayer: SimpleLayer?
     private(set) var slots: LoomNativeSlotRegistry?
     private var mountedHierarchy = (0, 0)
@@ -646,6 +649,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func applyTheme(previous: LoomTheme) {
+        if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
         dropRenderedText()
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
@@ -721,6 +725,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             if runtime.readsImageSizes { runtime.refreshEnvironment() }
         }
         applyScrollInsets()
+        let paused = scrolling.pause()
         rebaseHeldRows()
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
         surface.session.hostRules = hostRules
@@ -730,6 +735,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         settleLayout()
         scrolling.held.removeAll(where: \.once)
         insetScrollers()
+        scrolling.resume(paused, now: LoomHostMotion.now())
         let laidOut = LoomHostClock.now
         metrics.lastFlush = (flushed - started) * 1000
         metrics.lastLayout = (laidOut - flushed) * 1000
@@ -882,6 +888,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         attachPlugins()
         rebuildSlots()
         unmountHostedLayers()
+        mountedEmoji = [:]
         if playbackActive { runtime.activateSources() }
         if committed { updateNow() }
     }
@@ -1475,6 +1482,29 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { onEmit?(name, args) }
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { enqueue() }
+}
+
+extension LoomHostView {
+    @_spi(LoomDesktop) public func reachedHit(at point: CGPoint) -> LoomHostView? {
+        guard let hit = hitTest(superview?.convert(point, from: nil) ?? point) else { return nil }
+        let isOwner = (self as? LoomPresentationHost)?.presented?.view === hit
+        var child = self
+        while let holder = child.superview {
+            guard holder.userInteractionEnabled else { return nil }
+            if let view = holder as? LoomView, !view.leaves(hit, to: child, at: point, isOwner: isOwner) { return nil }
+            if let view = (holder as? LoomPresentationHost)?.presented?.view, !view.acceptsNativeHit(child, hit, in: holder) { return nil }
+            child = holder
+        }
+        return hit
+    }
+}
+
+private extension LoomView {
+    func leaves(_ hit: LoomHostView, to child: LoomHostView, at point: CGPoint, isOwner: Bool) -> Bool {
+        let local = convert(point, from: nil)
+        let routed = { [self] in routeHit(at: local, overflowing: { nil }, native: { (isOwner || acceptsNativeHit(child, hit, in: self)) && !liesUnderAnElement(hit, at: local) ? hit : nil }) }
+        return (hostHitTest.map { $0(superview?.convert(point, from: nil) ?? point, routed) } ?? routed()) === hit
+    }
 }
 
 final class LoomStillPoses: LoomPaintedHitHost {

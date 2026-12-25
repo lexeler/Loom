@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus {
     private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
 
     private static let lock = NSLock()
@@ -21,6 +21,8 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var losses: [UInt32: () -> Void] = [:]
     private var readers: [UInt32: (PortalAppearanceSnapshot?) -> Void] = [:]
     private var observers: [UInt32: (PortalAppearanceSignal) -> Void] = [:]
+    private var contrastObservers: [UInt32: () -> Void] = [:]
+    private var hasHighContrast = false
     private var networkReaders: [UInt32: (PortalNetworkStatus?) -> Void] = [:]
     private var networkObservers: [UInt32: () -> Void] = [:]
     private var bindings: Listeners<PortalShortcutResponse> = [:]
@@ -187,6 +189,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         }
         guard let id else { return reply(nil) }
         loom_portal_appearance(id) { id, found, appearance in
+            HostPortalBus.connected?.follow(contrast: found && appearance.high_contrast)
             HostPortalBus.connected?.finish(id, found ? PortalAppearanceSnapshot(appearance) : nil)
         }
     }
@@ -255,6 +258,25 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             defer { shortcuts = [] }
             return shortcuts
         }
+    }
+
+    var highContrast: Bool { lock.withLock { hasHighContrast } }
+
+    func observeContrast(_ handler: @escaping () -> Void) -> PlatformObservation {
+        let id = lock.withLock {
+            let id = nextID()
+            contrastObservers[id] = handler
+            return id
+        }
+        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.contrastObservers[id] = nil } }
+    }
+
+    private func follow(contrast: Bool) {
+        let handlers = lock.withLock {
+            defer { hasHighContrast = contrast }
+            return contrast == hasHighContrast ? [] : Array(contrastObservers.values)
+        }
+        handlers.forEach { $0() }
     }
 
     private func finish(_ id: UInt32, _ snapshot: PortalAppearanceSnapshot?) {

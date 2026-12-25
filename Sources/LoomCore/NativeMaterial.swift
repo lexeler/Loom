@@ -1,5 +1,17 @@
 import Foundation
 
+public enum LoomMaterialRule {
+    public static let standardTintAlpha: CGFloat = 0.2
+
+    public static func isDark(_ appearance: String?, themeDark: Bool) -> Bool {
+        switch appearance {
+        case "dark": return true
+        case "light": return false
+        default: return themeDark
+        }
+    }
+}
+
 package enum LoomNativeMaterial: Equatable {
     case blur(withinWindow: Bool)
     case glass(cornerRadius: CGFloat)
