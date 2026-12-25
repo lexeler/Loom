@@ -2795,6 +2795,27 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(taken, kinds.map { $0 != .exited })
     }
 
+    func testAWindowHearsWhenAModifierGoesDownAndUp() throws {
+        try show(LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app))
+        var heard: [LoomModifierFlags] = [], handled: [LoomModifierFlags] = []
+        let monitor = LoomPortableInput.shared.monitor([.modifiersChanged]) { event in
+            heard.append(event.eventModifiers)
+            return false
+        }
+        defer { monitor.cancel() }
+        window.router.setPointer(.modifiersChanged, with: self, priority: .low) { event in
+            handled.append(event.eventModifiers)
+            return .invoked
+        }
+        XCTAssertFalse(stage.takesMouse(3, CGPoint(x: 30, y: 10), button: 0))
+        let pointer = LoomPortableInput.shared.pointer
+        for mask: UInt32 in [18, 19, 18, 0, 4, 0] { key(1, 0, mask) }
+        XCTAssertEqual(heard, [.control, [.control, .shift], .control, [], .option, []])
+        XCTAssertEqual(handled, heard)
+        XCTAssertEqual(LoomPortableInput.shared.pointer, pointer)
+        XCTAssertEqual(LoomPortableInput.shared.modifiers, [])
+    }
+
     func testAHostHearsThePointerOverAPaneInsideItsView() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = Sheet(frame: CGRect(x: 10, y: 20, width: 50, height: 50))
         let views = try (0..<2).map { _ in LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: window.root.bounds, trust: .app) }

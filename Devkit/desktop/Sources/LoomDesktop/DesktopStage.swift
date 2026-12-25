@@ -995,6 +995,12 @@ final class DesktopStage: LoomWindowSystem {
         #endif
     }
 
+    func changesModifiers(to modifiers: UInt32) {
+        let event = Input(.modifiersChanged, in: window, at: window.mouseLocationOutsideOfEventStream)
+        event.eventModifiers = Screen.flags(modifiers & ~16)
+        _ = window.send(event)
+    }
+
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         if name == "tab", modifiers & 14 == 0, !isTyping, entersPane(back: modifiers & 1 != 0) { return true }
         guard let code = LoomKeyNames.code(of: name) else { return false }
@@ -1190,6 +1196,7 @@ final class DesktopStage {
     var embeddedScreens: [Screen] { [] }
     func holder(of _: String) -> Screen? { nil }
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
+    func changesModifiers(to _: UInt32) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }
