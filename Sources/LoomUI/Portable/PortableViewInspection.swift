@@ -82,7 +82,7 @@ public extension LoomView {
         return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
     }
 
-    func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) }
+    func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.hiddenPage == nil }
 
     func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
         RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)

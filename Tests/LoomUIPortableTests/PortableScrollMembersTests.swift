@@ -75,6 +75,25 @@ final class PortableScrollMembersTests: XCTestCase {
         XCTAssertTrue(view.pagerBlocksSwipeBack, "a swipe on the second page goes back to the first one, not out of the screen")
     }
 
+    func testOnlyTheShownPageIsRenderedAndHoldsTheSwipeBack() throws {
+        let view = try show("""
+        state page = 0
+        Pager(selection: $page) {
+            Rect().frame(width: 100, height: 100).id("first")
+            Pager(selection: 1) { Rect(); Rect().id("inner") }.frame(width: 100, height: 100)
+        }.frame(width: 100, height: 100)
+        """)
+        let first = try XCTUnwrap(view.element(id: "first")), inner = try XCTUnwrap(view.element(id: "inner"))
+        XCTAssertTrue(view.isRendered(first))
+        XCTAssertFalse(view.isRendered(inner))
+        XCTAssertFalse(view.pagerBlocksSwipeBack)
+        view.runtime.set("page", 1)
+        view.updateNow()
+        XCTAssertTrue(view.isRendered(inner))
+        XCTAssertFalse(view.isRendered(first))
+        XCTAssertTrue(view.pagerBlocksSwipeBack)
+    }
+
     func testAWheelDoesNotTurnPastTheFirstPageOrWithoutPages() throws {
         let view = try show(Self.pages), toPrevious: CGFloat = LoomView.isScrollInverted ? 1 : -1
         _ = view.pagerWheel(wheel(0, .began, at: 0))
