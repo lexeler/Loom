@@ -8,12 +8,15 @@ final class FilmProgram: PlatformServicing, PlatformMediaDecoding {
         private let timescale: Int32
         private let queue = DispatchQueue(label: "film-program-pictures")
 
-        init(_ configuration: PlatformH264EncoderConfiguration) { timescale = configuration.timescale }
+        private let onPicture: () -> Void
+
+        init(_ configuration: PlatformH264EncoderConfiguration, _ onPicture: @escaping () -> Void) { (timescale, self.onPicture) = (configuration.timescale, onPicture) }
 
         func prepareBuffer(from sampleBuffer: AnyObject) -> PlatformVideoBuffer? { sampleBuffer as? LinuxVideoSample }
 
         func encode(_ buffer: PlatformVideoBuffer, completion: @escaping (PlatformH264Output) -> Void) -> Bool {
             guard let sample = buffer as? LinuxVideoSample else { return false }
+            onPicture()
             let time = Int64((sample.time.seconds * Double(timescale)).rounded())
             queue.async {
                 completion(.frame(PlatformH264Frame(data: Data(sample.frame.planes), decoderConfiguration: Self.configuration, presentationTime: time, duration: nil, isKeyFrame: true)))
@@ -97,8 +100,9 @@ final class FilmProgram: PlatformServicing, PlatformMediaDecoding {
     let base = Platform.headless()
     var encodes = true
     var edits = true
+    var onPicture: () -> Void = {}
 
-    func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { encodes ? Pictures(configuration) : nil }
+    func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { encodes ? Pictures(configuration, onPicture) : nil }
     func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { Sounds() }
 
     var mediaEditing: PlatformMediaEditing? {

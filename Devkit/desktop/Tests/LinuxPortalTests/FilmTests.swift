@@ -114,19 +114,23 @@ final class FilmTests: XCTestCase {
         Story(try XCTUnwrap(platform.makeStoryCamera()), try XCTUnwrap(platform.cameraVideoRecorder(queue: queue)))
     }
 
+    private func patiently(_ write: () -> PlatformMovieAnswer) -> PlatformMovieAnswer {
+        var answer = write()
+        while answer == .skipped {
+            Thread.sleep(forTimeInterval: 0.002)
+            answer = write()
+        }
+        return answer
+    }
+
     private func film(_ name: String, levels: Range<Int>, loudAt: Int, turn: PlatformVideoFrame.Turn = .none) throws -> URL {
         let url = folder.appendingPathComponent(name), first = try frame(UInt8(levels.lowerBound), turn: turn)
         let writer = try XCTUnwrap(HostFilms(base: program).open(url, PlatformMovieFormat(first, soundRate: 48_000)))
         for (index, level) in levels.enumerated() {
             let picture = try frame(UInt8(level), turn: turn), time = try XCTUnwrap(PlatformVideoTime(ticks: Int64(index), timescale: 30))
-            var answer = writer.append(picture, at: time)
-            while answer == .skipped {
-                Thread.sleep(forTimeInterval: 0.002)
-                answer = writer.append(picture, at: time)
-            }
-            XCTAssertEqual(answer, .written)
+            XCTAssertEqual(patiently { writer.append(picture, at: time) }, .written)
             let samples = (index * 1600 ..< (index + 1) * 1600).flatMap { sample -> [UInt8] in sample == loudAt ? [0, 64] : [0, 0] }
-            XCTAssertEqual(writer.append(sound: samples), .written)
+            XCTAssertEqual(patiently { writer.append(sound: samples) }, .written)
         }
         let done = expectation(description: name)
         writer.finish(at: try XCTUnwrap(PlatformVideoTime(ticks: Int64(levels.count), timescale: 30))) {
@@ -222,6 +226,27 @@ final class FilmTests: XCTestCase {
             done.fulfill()
         }.cancel()
         wait(for: [done], timeout: 60)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+
+    func testAJoinCancelledWhileItWritesLeavesNoFile() throws {
+        let parts = [String](repeating: try film("a.mp4", levels: 20 ..< 50, loudAt: 0).path, count: 4), output = folder.appendingPathComponent("cancelled.mp4")
+        let movies = try XCTUnwrap(platform().videoMessageMovies), done = expectation(description: "answered"), isKnown = DispatchSemaphore(value: 0)
+        var joining: PlatformObservation?, pictures = 0
+        program.onPicture = {
+            pictures += 1
+            guard pictures == 60 else { return }
+            isKnown.wait()
+            XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+            joining?.cancel()
+        }
+        joining = movies.join(parts, range: nil, to: output.path) {
+            XCTAssertNil($0)
+            done.fulfill()
+        }
+        isKnown.signal()
+        wait(for: [done], timeout: 60)
+        XCTAssertLessThan(pictures, 120)
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
 
