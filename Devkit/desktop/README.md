@@ -471,6 +471,17 @@ python3 Tests/ime/check.py caret out/linux/trace.log out/linux/caret.png 1.5 car
 
 The first line needs no window or input method. The Linux run starts its own headless sway with fcitx5 and mozc, so install `sway grim fcitx5 fcitx5-mozc fonts-noto-cjk`. The Windows run needs the Japanese language with MS-IME and an unlocked desktop at the given DPI. It sends real keys and clicks, so leave the desktop alone until it ends. Both write a trace, screenshots and the peak memory. `caret` fails when the rectangle given to the system is more than one logical pixel from the painted caret.
 
+Hosted editors are another path: `Tests/ime/hosted.py` types with real input methods into two `LoomTypesetEditor`s in a window of `LoomHostProgram` (`Tests/ime/hosted/main.swift`). It runs IBus and Fcitx 5 on a private Xvfb and Fcitx 5 in a headless sway, with Pinyin, Mozc and Hangul, builds what it needs, names every missing package, prints one line per case and exits with status 1 when a case fails. With Fcitx 5 on X11 the text is composed in the field only with the option Use On The Spot Style of its XIM addon, which is off by default; the script turns it on. IBus is not run under sway: the window takes text through `zwp_text_input_v3`, which IBus reaches only through a desktop such as GNOME.
+
+```sh
+sudo apt-get install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+    mesa-vulkan-drivers fonts-noto-cjk dbus libglib2.0-bin xvfb xdotool x11-utils imagemagick sway grim \
+    ibus ibus-libpinyin ibus-mozc ibus-hangul fcitx5 fcitx5-chinese-addons fcitx5-mozc fcitx5-hangul
+python3 Tests/ime/hosted.py
+```
+
+`--desktop`, `--im`, `--engine` and `--case` choose a part of it, and `--out` keeps the logs and screenshots.
+
 ## Screen readers
 
 While assistive technology is connected, every frame describes the screen to it: roles, labels, values and actions, by the rules in [accessibility](../../Sources/LoomCompiler/Docs/accessibility.md). Without it the tree is not built. The text of a secure field is never described, except for the digits of a `CodeField`, which are read cell by cell like in LoomUI.
