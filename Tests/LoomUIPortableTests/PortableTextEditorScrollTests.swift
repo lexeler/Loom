@@ -61,7 +61,7 @@ final class PortableTextEditorScrollTests: XCTestCase {
         type(lines())
         XCTAssertEqual(scroll.offset.y, document.frame.height - 60, accuracy: 4)
         XCTAssertTrue(shows(end))
-        key("up", .command)
+        key("home", .command)
         XCTAssertTrue(shows(0))
         for _ in 1 ..< 20 {
             key("down")
@@ -70,7 +70,7 @@ final class PortableTextEditorScrollTests: XCTestCase {
         XCTAssertGreaterThan(scroll.offset.y, 100)
         editor.select(NSRange(location: 0, length: 0))
         XCTAssertTrue(shows(0))
-        key("down", [.command, .shift])
+        key("end", [.command, .shift])
         XCTAssertTrue(shows(end))
         type("\nnew")
         type("\n")
@@ -139,7 +139,7 @@ final class PortableTextEditorScrollTests: XCTestCase {
         editor.interfaceRightToLeft = true
         type(lines("שורה"))
         XCTAssertTrue(shows(end))
-        key("up", .command)
+        key("home", .command)
         XCTAssertTrue(shows(0))
     }
 
