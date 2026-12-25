@@ -73,8 +73,8 @@ final class VectorPictureTests: XCTestCase {
         let vector = try LoomSVG.compile("<svg viewBox='0 0 2000 2000'>\(shapes)</svg>").vector
         let bgra = try XCTUnwrap(vector.pixels(width: 2000, height: 2000, current: Ink(0, 0, 0, 1)))
         let soft = (0..<80).filter { bgra[(12 * 2000 + $0 * 24 + 12) * 4 + 3] < 255 }
-        XCTAssertEqual(soft, Array(0..<67))
-        XCTAssertTrue((67..<80).allSatisfy { bgra[(12 * 2000 + $0 * 24 + 12) * 4 + 3] == 255 })
+        XCTAssertEqual(soft, Array(0..<66))
+        XCTAssertTrue((66..<80).allSatisfy { bgra[(12 * 2000 + $0 * 24 + 12) * 4 + 3] == 255 })
     }
 
     func testAGroupPastTheLimitIsDrawnWithoutItsEffectAndNotLeftOut() throws {
