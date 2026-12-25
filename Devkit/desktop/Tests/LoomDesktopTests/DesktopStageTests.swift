@@ -2318,6 +2318,7 @@ final class DesktopStageTests: XCTestCase {
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
         let typed = try typedEditor(), editor = typed.editor
         var session = typed.session
+        defer { editor.detach() }
         for (kind, text) in [(UInt32(1), "ni"), (1, "nih"), (0, "one "), (1, "hao"), (1, ""), (1, "ma")] {
             XCTAssertTrue(stage.takesText(kind, session: session, range: nil, text: text, selected: nil), text)
             settle()
@@ -2337,6 +2338,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testWhatTheInputMethodTypesIsPublishedBeforeTheNextFrame() throws {
         let (editor, session) = try typedEditor()
+        defer { editor.detach() }
         var published: [String] = []
         stage.onFieldSync = { published.append("\($0.string) \($0.markedRange.length)") }
         XCTAssertTrue(stage.takesText(1, session: session, range: nil, text: "ni hao", selected: nil))
