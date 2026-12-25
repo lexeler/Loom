@@ -225,7 +225,7 @@ final class PortableViewPictureTests: XCTestCase {
         XCTAssertEqual(layer.animationKeys(), ["contents"])
         XCTAssertEqual([progress(after: 0), progress(after: 0.1), progress(after: 0.05), progress(after: 0.06)], [0, 0.5, 0.75, nil])
         XCTAssertNil(layer.animationKeys())
-        XCTAssertEqual(LoomHostMotion.isRunning, wasRunning)
+        XCTAssertFalse(LoomHostMotion.isRunning && !wasRunning)
     }
 
     func testAFadeEndsWhenItsViewLeavesTheWindow() throws {

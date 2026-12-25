@@ -88,9 +88,10 @@ public final class LoomSearchField {
     private var focusObservation: NSObjectProtocol?
     private var changing = false
     private var placeholderSize = CGSize.zero
+    private let frame: CGRect
 
     public init(frame: CGRect, style: Style, editorOnly: Bool = true) {
-        self.style = style
+        (self.style, self.frame) = (style, frame)
         editor = Editor(LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false))
         editor.view.backgroundToken = "clear"
         editor.view.onUpdate = { [weak self] _ in self?.textChanged() }
@@ -103,7 +104,8 @@ public final class LoomSearchField {
 
     public func makeLoomPresentation(document: Document) -> LoomView {
         if let presentation { return presentation }
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), images: images, trust: .app, rendersInitially: false)
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["width": .double(Double(frame.width)), "height": .double(Double(frame.height))],
+                            frame: frame, images: images, trust: .app, rendersInitially: false)
         presentation = view
         (view.backgroundToken, view.acceptsFocus) = ("clear", false)
         view.media = { [weak self] element, _ in element.style.image == "search.editor" ? self?.editor : nil }

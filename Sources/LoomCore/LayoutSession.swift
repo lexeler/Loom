@@ -112,6 +112,7 @@ public final class LoomLayoutSession {
         let anchors = stableAnchors(among: visible, in: viewport).filter { restore($0, in: viewport, keepsNewOffset: true) }
         if visibleRowsOnly {
             settleVisibleRows(in: viewport, holding: anchors, except: kept)
+            for rows in runtime.lazyForEaches { rows.renderedRange = rows.isConcealed ? 0..<0 : RowWindow(rows, in: viewport)?.shownRows ?? 0..<0 }
             recordPlacedRows(in: viewport)
         }
         announce(result, rowsChanged: rowsChanged, since: before)
@@ -591,6 +592,11 @@ struct RowWindow {
         mirroredExtent = horizontal && list.rightToLeft ? list.frame.width - 2 * leading : nil
         length = distorted ? .infinity : horizontal ? frame.width : frame.height
         if distorted { top = 0 } else if let mirroredExtent { top = mirroredExtent - offset + origin + translation - length } else { top = offset - origin - translation }
+    }
+
+    var shownRows: Range<Int> {
+        let first = firstBuiltRow(from: top)
+        return first..<max(first, rows.rowOffsets.lowerBound(of: top + length))
     }
 
     var mirroredWidth: CGFloat { mirroredExtent == nil ? 0 : scroll?.frame.width ?? 0 }

@@ -137,6 +137,25 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(updates, 0)
     }
 
+    func testAListKnowsWhichOfItsRowsAreShown() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state hidden = false
+        ScrollView { VStack(spacing: 0) { Rect().frame(height: 40); List(spacing: 0) { for item in range(400) key item { Rect().frame(height: 20).fillWidth() } }.hidden(hidden); List(spacing: 0) { for item in range(3) key item { Rect().frame(height: 20).fillWidth() } } } }.fillWidth().fillHeight()
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 200, height: 100), scroll = try first(.scroll, session.layout(in: size))
+        func shown() -> [Range<Int>] { session.runtime.lazyForEaches.map(\.renderedRange) }
+        XCTAssertEqual(shown(), [0..<3, 0..<0])
+        scroll.scrollOffset.y = 1_050
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown(), [50..<56, 0..<0])
+        scroll.scrollOffset.y = 8_000
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown(), [398..<400, 0..<3])
+        session.runtime.set("hidden", .bool(true))
+        _ = session.layout(in: size)
+        XCTAssertEqual(shown().first, 0..<0)
+    }
+
     func testOnlyAnUpdateOfTheRowsIsAChangeOfAList() throws {
         let session = LoomLayoutSession(document: try LoomCompiler.compile("""
         state count = 400

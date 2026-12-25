@@ -185,6 +185,7 @@ final class PortableHostPartsTests: XCTestCase {
         field.isLeftOriented = false
         let document = try LoomCompiler.compile("state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")")
         let presentation = field.makeLoomPresentation(document: document)
+        XCTAssertEqual(presentation.frame, CGRect(x: 0, y: 0, width: 200, height: 30))
         presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
         window.root.addSubview(presentation)
         presentation.updateNow()
