@@ -27,13 +27,13 @@ enum RenderedInspection {
         return out
     }
 
-    static func hit(in root: Element, at point: CGPoint, frame: (Element) -> CGRect, where match: (Element) -> Bool) -> Element? {
+    static func hit(in root: Element, at point: CGPoint, frame: (Element) -> CGRect, isRendered: (Element) -> Bool = \.rendered, where match: (Element) -> Bool) -> Element? {
         func visit(_ element: Element) -> Element? {
             if element.style.hidden { return nil }
             for child in element.children.reversed() {
                 if let hit = visit(child) { return hit }
             }
-            guard !element.kind.isTransparent, element.rendered || element === root, match(element) else { return nil }
+            guard !element.kind.isTransparent, element === root || isRendered(element), match(element) else { return nil }
             return frame(element).contains(point) ? element : nil
         }
         return visit(root)

@@ -3093,10 +3093,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         runtime.set(slot: slot, .string(e.flatMap(LoomFocusTraversal.fieldId) ?? ""))
     }
 
-    func isShown(_ e: Element) -> Bool {
-        let path = Array(sequence(first: e) { $0.parent })
-        return path.last === runtime.root && !path.contains { $0.style.hidden } && !e.isInactiveAlternative
-    }
+    func isShown(_ e: Element) -> Bool { e.isShown(in: runtime.root) }
 
     static func nextSession() -> UInt32 {
         sessions = sessions == .max ? 1 : sessions + 1

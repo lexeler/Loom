@@ -1044,6 +1044,16 @@ public final class Element {
         return child.kind.isTransparent && child.layoutChildren.contains { $0 === chosen }
     }
 
+    public func isShown(in root: Element) -> Bool {
+        guard !style.hidden else { return false }
+        var child = self
+        while let next = child.parent {
+            guard !next.style.hidden, next.hostsChosenAlternative(child) else { return false }
+            child = next
+        }
+        return child === root
+    }
+
     public var isInactiveAlternative: Bool {
         var child = self
         var p = parent
