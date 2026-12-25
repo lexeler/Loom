@@ -368,7 +368,7 @@ struct FieldLayout {
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {
         guard !edit.text.isEmpty else { return FieldSpot(offset: 0, line: 0) }
-        let local = x - lead(line), found = block.byte(line, local)
+        let local = (wraps && isRightToLeft(line) ? min(x, Double(area.maxX)) : x) - lead(line), found = block.byte(line, local)
         let byte = secure ? found : min(found, content(line)?.upperBound ?? found)
         let offset = secure ? offset(byte: byte) : edit.character(at: offset(byte: byte))
         let glyph = FieldSpot(offset: offset, line: line, isAtGlyph: true)
