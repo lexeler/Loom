@@ -42,6 +42,7 @@ final class RowRecording {
     var age = 0
     var pictures: [Picture] = []
     var notes: [Images.Note] = []
+    var emoji: [(pictures: () -> [InlineEmoji.Picture?], shown: [InlineEmoji.Picture?])] = []
     var blocks: [TextBlock] = []
     var wait = 1
     var resumes = 0
@@ -129,6 +130,7 @@ extension Painter {
         let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
         guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
+        for emoji in row.emoji where emoji.pictures() != emoji.shown { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
                 if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { return false }
@@ -155,14 +157,14 @@ extension Painter {
     }
 
     func postpone(_ row: RowRecording) {
-        (row.setting, row.pictures, row.notes, row.blocks) = (nil, [], [], [])
+        (row.setting, row.pictures, row.notes, row.emoji, row.blocks) = (nil, [], [], [], [])
         row.resumes = turn + row.wait
         row.wait = min(32, row.wait * 2)
     }
 
     func record(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area, _ paint: () -> Void) {
         let before = (spoils, culls)
-        (row.setting, row.age, row.pictures) = (nil, 0, [])
+        (row.setting, row.age, row.pictures, row.emoji) = (nil, 0, [], [])
         recording = row
         images.recorded = []
         type.recorded = []

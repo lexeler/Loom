@@ -18,6 +18,36 @@ final class ShaderMachineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try cost(identity + "a.x = determinant(m);") - made, 100)
     }
 
+    func testConstantVectorsStayTheSameWhileTheirCopiesChange() throws {
+        let m = try machine("""
+        static float4 mixed(float2 p) {
+            float4 v = float4(1, 2, 3, 4);
+            v.x = v.w;
+            v.w = p.y;
+            v.yz = v.zy * float2(2, 0.5);
+            return v;
+        }
+        LOOM_FILL(s) {
+            float4 sum = 0;
+            for (int i = 0; i < 3; i++) {
+                float3 step = float3(0.5);
+                step.y += position.x;
+                step.x = step.y;
+                sum += float4(step, 1) + mixed(position.yx);
+            }
+            return half4(sum);
+        }
+        """)
+        m.set(.position, lanes: SIMD4(0, 1, 2, 3), SIMD4(repeating: 9))
+        for _ in 0 ..< 2 {
+            let made = m.run(SIMDMask(repeating: true))
+            XCTAssertEqual(made.x, SIMD4(13.5, 16.5, 19.5, 22.5))
+            XCTAssertEqual(made.y, SIMD4(19.5, 22.5, 25.5, 28.5))
+            XCTAssertEqual(made.z, SIMD4(repeating: 4.5))
+            XCTAssertEqual(made.w, SIMD4(3, 6, 9, 12))
+        }
+    }
+
     func testTheDeterminantOfFourColumns() throws {
         let m = try machine("LOOM_FILL(s) { return half4(determinant(float4x4(u.args[0], u.args[1], u.args[2], u.args[3]))); }")
         for (columns, expected) in [([[1, 2, 3, 4], [5, 6, 7, 8], [2, 6, 4, 8], [3, 1, 1, 2]], 72), ([[2, 0, 0, 0], [0, 3, 0, 0], [0, 0, 4, 0], [0, 0, 0, 5]], 120), ([[0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], -1)] as [([[Float]], Float)] {

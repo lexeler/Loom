@@ -26,7 +26,12 @@ public struct LoomScroller {
 
     private var end: CGFloat { content - visible }
 
-    public static func strength(after age: Double) -> Double { max(0, min(1, (hold + fade - age) / fade)) }
+    public static func strength(after age: Double) -> Double { strength(after: age, hold: hold, fade: fade) }
+
+    public static func strength(after age: Double, hold: Double, fade: Double) -> Double {
+        guard fade > 0 else { return age < hold ? 1 : 0 }
+        return max(0, min(1, (hold + fade - age) / fade))
+    }
 
     public func length(at offset: CGFloat) -> CGFloat {
         let full = min(track, max(Self.shortest, track * visible / content))

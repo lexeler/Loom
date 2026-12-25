@@ -103,11 +103,10 @@ public enum LoomScreenBuild {
         let files = moduleFiles(root: moduleRoot(from: base))
         let svg = LoomSVG.fileResolver(base: base)
         var inputs = [Input(path: input.path, text: source)]
-        var texts = [source]
+        var families: [String] = []
         let modules: LoomModuleResolver = { path, importer in
             let module = try files(path, importer)
             inputs.append(Input(path: module.id, text: module.text))
-            texts.append(module.text)
             return module
         }
         let resources: (String) -> String? = { name in
@@ -117,9 +116,9 @@ public enum LoomScreenBuild {
         }
         var document: Document
         do {
-            document = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache)
+            document = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache, usedFamilies: { families = $0 })
         } catch let error as CompileError where error.isViewlessModule {
-            return Compiled(binary: nil, inputs: inputs, preludeFamilies: prelude.families(referencing: texts).map(\.name))
+            return Compiled(binary: nil, inputs: inputs, preludeFamilies: families)
         } catch let error as CompileError {
             throw Failure(description: "\(error.file ?? file.path):\(error.line):\(error.column): error: \(error.message)")
         } catch {
@@ -138,7 +137,7 @@ public enum LoomScreenBuild {
         } catch {
             throw Failure(description: "\(file.path): error: does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)")
         }
-        return Compiled(binary: data, inputs: inputs, preludeFamilies: prelude.families(referencing: texts).map(\.name),
+        return Compiled(binary: data, inputs: inputs, preludeFamilies: families,
                         header: LoomScreenHeader(id: file.deletingPathExtension().lastPathComponent, meta: document.meta))
     }
 
@@ -204,8 +203,7 @@ public enum LoomScreenBuild {
 
     static let preludeInputPrefix = "prelude:"
 
-    static func preludeInputs(_ source: String) -> [String: Input]? {
-        guard let bundle = LoomPreludeBundle(source) else { return nil }
+    static func preludeInputs(_ bundle: LoomPreludeBundle) -> [String: Input] {
         var inputs = [preludeInputPrefix: Input(path: preludeInputPrefix, text: bundle.core)]
         for family in bundle.families {
             inputs[preludeInputPrefix + family.name] = Input(path: preludeInputPrefix + family.name, text: family.text)
@@ -214,10 +212,10 @@ public enum LoomScreenBuild {
     }
 
     public static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude text: String, libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
-        guard let inputs = preludeInputs(text) else {
+        guard let bundle = LoomPreludeBundle(text) else {
             return buildFolder(source: source, output: output, cache: cache, identity: identity + ":" + digest(text), prelude: { try LoomCompiler.PreparedPrelude(text) }, libraries: libraries, log: log)
         }
-        return buildFolder(source: source, output: output, cache: cache, identity: identity + ":families", prelude: { try LoomCompiler.PreparedPrelude(text) }, preludeInputs: inputs, libraries: libraries, log: log)
+        return buildFolder(source: source, output: output, cache: cache, identity: identity + ":families", prelude: { try LoomCompiler.PreparedPrelude(bundle) }, preludeInputs: preludeInputs(bundle), libraries: libraries, log: log)
     }
 
     public static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude: () throws -> LoomCompiler.PreparedPrelude, libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {

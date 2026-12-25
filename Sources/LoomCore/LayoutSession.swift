@@ -79,6 +79,7 @@ public final class LoomLayoutSession {
 
     public func size(maxWidth: CGFloat) -> CGSize {
         prepareLayout()
+        asked = nextCurve
         _ = update()
         while visibleRowsOnly, realizeFirstRows() { _ = update() }
         return engine.rootSize(runtime.root, in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
@@ -251,7 +252,7 @@ public final class LoomLayoutSession {
             if !shown.isEmpty { willMoveRows?(shown) }
         }
         if result.animation > asked?.duration ?? 0 { asked = LoomUpdateChange.curve(result.animationCurve, duration: result.animation) }
-        flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: nil, structuralDuration: structuralAnimation).duration)
+        flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation).duration)
         return result
     }
 

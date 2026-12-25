@@ -415,6 +415,7 @@ public enum PropKey: UInt16, CaseIterable {
     case rowHeight = 290
     case contentType = 291
     case rowPin = 292
+    case scrollPath = 293
 
     static let byName: [String: PropKey] = {
         var r: [String: PropKey] = [:]
@@ -477,7 +478,7 @@ public enum PropKey: UInt16, CaseIterable {
             return false
         case .onAppear, .onDisappear:
             return false
-        case .flightSource, .flightTarget, .onFlight, .rowPin:
+        case .flightSource, .flightTarget, .onFlight, .rowPin, .scrollPath:
             return false
         case .symbol:
             return false
@@ -928,6 +929,8 @@ public struct Document: Hashable {
     package var hasAppearanceHandlers: Bool { uses(.onAppear, .onDisappear) }
 
     package var hasRowPins: Bool { uses(.rowPin) }
+
+    package var hasScrollPaths: Bool { uses(.scrollPath) }
 
     public var hasFlightTargets: Bool { uses(.flightTarget) }
 

@@ -9,6 +9,9 @@ import XCTest
 final class PortableHostedLayerTests: XCTestCase {
     private final class Sticker: LoomHostedArtwork {
         var spaces: [LoomColorSpace] = []
+        var events: [String] = []
+        override func hostChanged() { events.append(attachedHost == nil ? "detach" : "attach") }
+        override func playbackChanged() { events.append(isPlayable ? "play" : "pause") }
         override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { spaces.append(colorSpace) }
     }
 
@@ -87,12 +90,17 @@ final class PortableHostedLayerTests: XCTestCase {
         #endif
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
         let sticker = Sticker(), host = LoomHostView(frame: .zero)
+        XCTAssertIdentical(sticker.colorSpace, LoomRasterSpace.sRGB)
         sticker.update(view.runtime.root, size: CGSize(width: 8, height: 8), scale: 2, space: wide, theme: .light)
         XCTAssertEqual(sticker.colorSpace, wide)
         XCTAssertEqual(sticker.spaces, [wide])
         XCTAssertNil(sticker.host)
         sticker.attached(to: host)
         XCTAssertIdentical(sticker.host, host)
+        sticker.setPlayable(true)
+        sticker.setPlayable(false)
+        sticker.attached(to: nil)
+        XCTAssertEqual(sticker.events, ["attach", "play", "pause", "detach"])
         XCTAssertIdentical(sticker.layer.appKitLayer, sticker.layer)
         XCTAssertNil(view.runtime.root.appKitLayer)
         XCTAssertFalse(view.runtime.root.isMounted)
@@ -391,6 +399,39 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertNil(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.insetBy(dx: 0, dy: 3)))
     }
 
+    func testAScaleMovesAHostedLayerWithoutArrangingItAgain() throws {
+        let picture = Picture()
+        try XCTUnwrap(picture.nativeContent as? SimpleLayer).backgroundColor = red
+        window.backingScaleFactor = 1
+        let view = try hosting("state zoom = 1.0\nMedia(\"sticker\").frame(width: 40, height: 40).scale(zoom).anchor(.topLeading)", picture)
+        let hosted = try XCTUnwrap(view.subviews.first as? LoomLayerView), arranged = picture.scales.count
+        view.runtime.set("zoom", .double(0.5))
+        view.updateNow()
+        XCTAssertEqual(hosted.frame, CGRect(x: 0, y: 0, width: 20, height: 20))
+        XCTAssertEqual(hosted.contentScale, CGSize(width: 0.5, height: 0.5))
+        XCTAssertEqual(picture.nativeContent.bounds.size, CGSize(width: 40, height: 40))
+        view.moveHostedLayers()
+        XCTAssertLessThanOrEqual(picture.scales.count, arranged + 1)
+        XCTAssertFalse(view.slotsLag)
+        let grid = try XCTUnwrap(LoomPixelGrid(view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1)))
+        XCTAssertEqual([grid.bytes(10, 10), grid.bytes(18, 18), grid.bytes(22, 10), grid.bytes(10, 22)].map { [Int($0.z), Int($0.x)] }, [[255, 0], [255, 0], [0, 255], [0, 255]])
+        view.runtime.set("zoom", .double(0))
+        view.updateNow()
+        XCTAssertEqual(hosted.contentScale, .zero)
+    }
+
+    func testAPosedLayerKnowsItsFrameAndWhatShowsOfIt() {
+        let still = LoomPosedLayer(size: CGSize(width: 40, height: 20), toView: CGAffineTransform(translationX: 10, y: 5))
+        XCTAssertEqual(still.frame, CGRect(x: 10, y: 5, width: 40, height: 20))
+        XCTAssertEqual(still.scale, CGSize(width: 1, height: 1))
+        XCTAssertEqual(still.visible(in: CGRect(x: 0, y: 0, width: 100, height: 50)), CGRect(x: -10, y: -5, width: 100, height: 50))
+        let halved = LoomPosedLayer(size: still.size, toView: CGAffineTransform(scaleX: 0.5, y: 0.25))
+        XCTAssertEqual(halved.frame, CGRect(x: 0, y: 0, width: 20, height: 5))
+        XCTAssertEqual(halved.visible(in: CGRect(x: 0, y: 0, width: 100, height: 50)), CGRect(x: 0, y: 0, width: 200, height: 200))
+        XCTAssertTrue(LoomPosedLayer(size: still.size, toView: CGAffineTransform(scaleX: 0, y: 1)).visible(in: still.frame).isNull)
+        XCTAssertEqual(LoomPosedLayer().scale, CGSize(width: 1, height: 1))
+    }
+
     func testAShrunkPictureFollowsTheMinificationFilter() throws {
         let columns = (0 ..< 64).flatMap { index -> [UInt8] in index % 2 == 0 ? [0, 0, 0, 255] : [255, 255, 255, 255] }
         let picture = try XCTUnwrap(LoomBitmap.image(columns, width: 8, height: 8, bytesPerRow: 32, space: LoomRasterSpace.sRGB))
@@ -563,7 +604,7 @@ final class PortableHostedLayerTests: XCTestCase {
         layer.borderColor = blue
         XCTAssertEqual(try pixel(layer, 38, 1), [0, 0, 255, 255])
         let ring = try XCTUnwrap(LoomPixelGrid(try XCTUnwrap(layer.paintedBorder?.image))), last = ring.width - 1
-        XCTAssertEqual([ring.bytes(0, 0).w, ring.bytes(last, 0).w, ring.bytes(0, last).w, ring.bytes(last, last).w], [0, 255, 255, 0])
+        XCTAssertEqual([ring.bytes(0, 0).w, ring.bytes(last, 0).w, ring.bytes(0, last).w, ring.bytes(last, last).w, ring.bytes(last / 6, last / 6).w, ring.bytes(last / 2, last / 2).w], [0, 255, 255, 0, 255, 0])
     }
 
     func testAGradientRunsBetweenItsPoints() throws {

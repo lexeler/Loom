@@ -8,6 +8,7 @@ final class LoomCardFlip {
     static let minimumScale: CGFloat = CGFloat(LoomCardFlipCurve.minimumScale)
     static let maximumShade: CGFloat = CGFloat(LoomCardFlipCurve.maximumShade)
     private static var key = 0
+    private static var hasFlips = false
 
     static func continuousCorners(_ layer: CALayer) -> Bool {
         if #available(macOS 10.15, *) { return layer.cornerCurve == .continuous }
@@ -48,7 +49,8 @@ final class LoomCardFlip {
     }
 
     static func running(on layer: CALayer) -> LoomCardFlip? {
-        objc_getAssociatedObject(layer, &key) as? LoomCardFlip
+        guard hasFlips else { return nil }
+        return objc_getAssociatedObject(layer, &key) as? LoomCardFlip
     }
 
     static func finish(on layer: CALayer) {
@@ -65,6 +67,7 @@ final class LoomCardFlip {
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
         flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius, continuousCorners: continuousCorners)
+        hasFlips = true
         objc_setAssociatedObject(host, &key, flip, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return flip
     }

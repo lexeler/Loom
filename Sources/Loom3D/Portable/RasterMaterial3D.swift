@@ -5,6 +5,7 @@ struct RasterMaterial3D {
     let node: ObjectIdentifier
     let slot: Int
     let arguments: [SIMD4<Float>]
+    var inputs: RasterMaterialInputs3D?
     let model: (F3, F3, F3)
     let eye: F3
     let localEye: F3
@@ -25,7 +26,10 @@ struct RasterMaterial3D {
 
     func work(step: Int) -> Double { cost * blocks[step.trailingZeroBitCount] }
 
+    static func reset(_ machine: LoomShaderMachine) { machine.sampler = { _, _, _ in .zero } }
+
     func bind(_ machine: LoomShaderMachine) {
+        if let inputs { machine.sampler = inputs.sample } else { Self.reset(machine) }
         let (x, y, z) = model
         machine.set(.camera, SIMD4(eye, 1))
         machine.set(.light, light)
@@ -140,6 +144,10 @@ final class RasterMaterialLane3D {
         for i in bound.indices { bound[i] = -1 }
         blocks.begin(width: width, isCoarse: isCoarse)
         (runs, last) = (0, (.max, .max))
+    }
+
+    func dropInputs() {
+        for case let machine? in machines { RasterMaterial3D.reset(machine) }
     }
 
     func hold(_ ids: [SIMD4<UInt32>], top: Int) { (self.ids, self.top) = (ids, top) }
@@ -307,6 +315,8 @@ final class RasterMaterials3D {
     }
 
     func settle(_ materials: inout [RasterMaterial3D]) {
+        machines.forEach(RasterMaterial3D.reset)
+        lanes.forEach { $0.dropInputs() }
         let before = share, order = materials.indices.map { (at: $0, least: materials[$0].work(step: RasterLane3D.bandHeight)) }.sorted { $0.least > $1.least }
         for (at, least) in order { materials[at].isPlain = !(least <= Self.work) || plain.contains(materials[at].node) }
         var sum = order.reduce(0) { materials[$1.at].isPlain ? $0 : $0 + $1.least }

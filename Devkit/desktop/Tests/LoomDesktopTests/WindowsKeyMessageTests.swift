@@ -55,5 +55,23 @@ final class WindowsKeyMessageTests: XCTestCase {
         XCTAssertEqual(done, 1)
         XCTAssertEqual(pressed, expected)
     }
+
+    func testTheRunLoopTakesNoMessageThatComesDuringItsTurn() {
+        for kind in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_KEYDOWN, WM_CHAR].map({ UINT($0) }) {
+            for turn in [WindowsPlatform.drain, {}] {
+                var message = MSG(), came = false
+                RunLoop.main.perform { came = PostMessageW(self.window, kind, 1, 0) }
+                RunLoopAlarm.attend(turn)
+                XCTAssertTrue(came, "\(kind)")
+                XCTAssertTrue(PeekMessageW(&message, window, kind, kind, UINT(PM_REMOVE)), "\(kind)")
+            }
+        }
+    }
+
+    func testTheRunLoopLeavesNothingInTheQueue() {
+        for _ in 0 ..< 8 { RunLoopAlarm.attend(WindowsPlatform.drain) }
+        var message = MSG()
+        XCTAssertFalse(PeekMessageW(&message, HWND(bitPattern: -1), 0, 0, UINT(PM_NOREMOVE)), "\(message.message)")
+    }
 }
 #endif

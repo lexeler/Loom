@@ -116,9 +116,9 @@ final class FirstListChangeTests: XCTestCase {
 
     private static let long = Model(items: (1...9).map { item($0, "row \($0)", on: $0 % 2 == 1) }, made: 20)
 
-    private func document(_ body: String, _ layout: Layout) throws -> Document {
+    private func document(_ body: String, _ layout: Layout, items: String = "items") throws -> Document {
         let header = layout == .headers ? "if i % 3 == 0 { Text(\"head \" + str(item.id)).sticky() }" : ""
-        let loop = "for item, i in items key item.id { VStack { \(header); \(body) } }"
+        let loop = "for item, i in \(items) key item.id { VStack { \(header); \(body) } }"
         return try LoomCompiler.compile("""
         state items = []
         state tint = "a"
@@ -240,6 +240,43 @@ final class FirstListChangeTests: XCTestCase {
                     guard body.contains("+ shade") || body.contains("Text(shade)") else { continue }
                     XCTAssertGreaterThan(try walkedLists(runtime), 0, "\(layout), \(body), \(name)")
                 }
+            }
+        }
+    }
+
+    func testAChangedRecordMovingByKeySkipsUnchangedFields() throws {
+        for layout in Layout.allCases {
+            func evaluations(_ labels: String, sorted: Bool) throws -> Int {
+                let document = try document("""
+                VStack {
+                    let label = item.name + "!"
+                    Text(label)
+                    Text(shade)
+                    Text(str(i))
+                    Text(item[other == 1 ? "note" : "name"])
+                    for tag in item.tags { Text(tag).onTap { picked = [item.name, i, shade, tag, label] } }
+                    \(labels)
+                }
+                """, layout, items: sorted ? "sortBy(items, row => row.name)" : "items")
+                let runtime = open(document, Self.long, layout)
+                var model = Self.long
+                model.items[1] = Self.item(2, "edited", on: false)
+                let before = runtime.stats.evaluations
+                if sorted {
+                    apply([.patch(key: .int(2), fields: ["name": "edited", "note": "nedited"], at: 1)], to: runtime, model, layout)
+                } else {
+                    model.items.swapAt(0, 1)
+                    model.tint = "b"
+                    model.other = 1
+                    change(runtime, from: Self.long, to: model, layout)
+                }
+                let count = runtime.stats.evaluations - before
+                _ = check(runtime, document, model, layout, "\(layout), sorted: \(sorted)")
+                return count
+            }
+            let stable = (0..<12).map { "Text(str(item.id + \($0)))" }.joined(separator: "\n")
+            for sorted in [false, true] {
+                XCTAssertEqual(try evaluations(stable, sorted: sorted), try evaluations("", sorted: sorted), "\(layout), sorted: \(sorted)")
             }
         }
     }

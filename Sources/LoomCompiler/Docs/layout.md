@@ -202,6 +202,20 @@ A visual shift that does not affect layout. Taps, hover, menus, drags, tooltips 
 
 `zIndex(n)` draws the view above (positive) or below (negative) its siblings without changing layout: a lifted row, `.scale(1.035).shadow(…).zIndex(lifting ? 1 : 0)`, or a container whose drop-down must cover the views after it (the `overlays` topic).
 
+### scrollPath
+
+After a flick the render server moves the rows, while a view placed from the offset waits for the next update and trembles against them. `.scrollPath(offset:, at:, x:, y:, scale:, opacity:)` names its place at some offsets, and a fling then moves it on the rows' own track:
+
+    state y = 0
+    ZStack(alignment: .topLeading) {
+        ScrollView(offset: $y) { List { for i in range(100) { Text(str(i)).frame(height: 40) } } }
+        Text("Title").offset(y: max(8, 90 - y)).scrollPath(offset: y, at: [-1000, 82], y: [1090, 8])
+    }
+
+- It moves nothing by itself: keep the offset, scale and opacity, and give `offset:` the value they are computed from.
+- `at` rises; every other list has as many items. Between two stops the way is straight, outside them the view rests, so start below zero for the stretch at the top.
+- `x` and `y` are where the top left corner is drawn, after the scale.
+
 ## Right to left
 
 In a right-to-left interface (the host sets the view's `userInterfaceLayoutDirection`, or a scenario's `"direction": "rtl"`) the horizontal axis mirrors. Write documents in leading and trailing terms; the engine flips them. Glyphs never mirror. A left-to-right interface lays out exactly as before, at the same speed.

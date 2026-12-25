@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 
 struct InstancePixels {
     let width: Int
@@ -32,19 +33,20 @@ struct InstanceTexture {
         self.init(width: pixels.width, height: pixels.height, bgra: pixels.bgra, columns: columns, rows: rows, linear: linear)
     }
 
-    private func texel(_ x: Int, _ y: Int) -> SIMD4<Float> {
-        let i = (min(height - 1, max(0, y)) * width + min(width - 1, max(0, x))) * 4
-        return SIMD4(Float(bgra[i + 2]), Float(bgra[i + 1]), Float(bgra[i]), Float(bgra[i + 3])) / 255
+    @inline(__always)
+    private func texel(_ i: Int) -> SIMD4<Float> {
+        SIMD4(Float(bgra[i + 2]), Float(bgra[i + 1]), Float(bgra[i]), Float(bgra[i + 3])) / 255
     }
 
     func sample(_ uv: SIMD2<Float>) -> SIMD4<Float> {
         guard uv.x.isFinite, uv.y.isFinite else { return .zero }
         let x = min(1, max(0, uv.x)) * Float(width), y = min(1, max(0, uv.y)) * Float(height)
-        if !linear { return texel(Int(x), Int(y)) }
-        let i = Int((x - 0.5).rounded(.down)), j = Int((y - 0.5).rounded(.down))
+        if !linear { return texel((min(height - 1, Int(y)) * width + min(width - 1, Int(x))) * 4) }
+        let i = x < 0.5 ? -1 : Int(x - 0.5), j = y < 0.5 ? -1 : Int(y - 0.5)
         let fx = x - 0.5 - Float(i), fy = y - 0.5 - Float(j)
-        let a = texel(i, j) * (1 - fx) + texel(i + 1, j) * fx
-        let b = texel(i, j + 1) * (1 - fx) + texel(i + 1, j + 1) * fx
+        let left = max(0, i) * 4, right = min(width - 1, i + 1) * 4, top = max(0, j) * width * 4, bottom = min(height - 1, j + 1) * width * 4
+        let a = texel(top + left) * (1 - fx) + texel(top + right) * fx
+        let b = texel(bottom + left) * (1 - fx) + texel(bottom + right) * fx
         return a * (1 - fy) + b * fy
     }
 }
@@ -57,6 +59,7 @@ struct InstanceQuad {
     let index: Int
     let cell: Float
     var cellRect = SIMD4<Float>(0, 0, 1, 1)
+    var cellBox = SIMD4<Float>.zero
     let args: SIMD4<Float>
 
     func box(width: Int, height: Int, scale: SIMD2<Float>) -> (x: Range<Int>, y: Range<Int>)? {
@@ -73,11 +76,12 @@ struct InstanceQuad {
 }
 
 extension InstanceQuad {
-    init?(_ instance: LoomShaderInstanceSpec, values v: [Float], index: Int, grid: LoomShaderInstanceGrid?) {
-        guard v.count == LoomShaderInstanceSpec.fieldCount, v.allSatisfy(\.isFinite) else { return nil }
-        self.init(center: SIMD2(v[0], v[1]), size: SIMD2(v[2], v[3]) * v[4], angle: v[5] * .pi / 180, opacity: max(0, min(1, v[6])),
-                  index: index, cell: Float(instance.cell), cellRect: (instance.glyph == nil ? grid?.rect(at: instance.cell) : nil) ?? SIMD4(0, 0, 1, 1),
-                  args: SIMD4(v[7], v[8], v[9], v[10]))
+    init?(_ packed: [Float], at index: Int) {
+        let start = index * LoomShaderInstanceSpec.floatsPerInstance
+        let v = Array(packed[start ..< start + LoomShaderInstanceSpec.floatsPerInstance])
+        guard v.allSatisfy(\.isFinite) else { return nil }
+        self.init(center: SIMD2(v[0], v[1]), size: SIMD2(v[2], v[3]) * v[4], angle: v[5], opacity: v[6], index: index, cell: v[7],
+                  cellRect: SIMD4(v[8], v[9], v[10], v[11]), cellBox: SIMD4(v[16], v[17], v[18], v[19]), args: SIMD4(v[12], v[13], v[14], v[15]))
     }
 }
 
@@ -135,39 +139,57 @@ final class InstanceRaster {
             fragment.set(.instanceIndex, SIMD4(Float(quad.index), 0, 0, 0))
             fragment.set(.instanceArgs, quad.args)
             fragment.set(.instanceCellRect, rect)
-            fragment.set(.instanceCellBox, .zero)
+            fragment.set(.instanceCellBox, quad.cellBox)
         }
+        var color: [SIMD4<Float>] = []
+        swap(&color, &self.color)
+        defer { swap(&color, &self.color) }
+        let texture = texture, tint = tint, scale = scale
         for y in area.y {
-            for x in area.x {
-                let point = SIMD2((Float(x) + 0.5) / scale.x, (Float(y) + 0.5) / scale.y), d = point - center
-                let uv = SIMD2(d.x * c + d.y * s, d.y * c - d.x * s) / size + 0.5
-                guard uv.x >= 0, uv.x < 1, uv.y >= 0, uv.y < 1 else { continue }
-                let cellUV = SIMD2(rect.x + uv.x * rect.z, rect.y + uv.y * rect.w)
-                let v: SIMD4<Float>
+            let py = (Float(y) + 0.5) / scale.y, dy = py - center.y, row = y * width
+            for x in stride(from: area.x.lowerBound, to: area.x.upperBound, by: 4) {
+                let columns = SIMD4<Int32>(0, 1, 2, 3) &+ Int32(x), px = (SIMD4<Float>(columns) + 0.5) / scale.x, dx = px - center.x
+                let u = (dx * c + dy * s) / size.x + 0.5, v = (dy * c - dx * s) / size.y + 0.5
+                let inside = (u .>= 0) .& (u .< 1) .& (v .>= 0) .& (v .< 1) .& (columns .< Int32(area.x.upperBound))
+                guard any(inside) else { continue }
+                let cellU = rect.x + u * rect.z, cellV = rect.y + v * rect.w
                 if let fragment {
-                    fragment.set(.position, SIMD4(point.x, point.y, 0, 0))
-                    fragment.set(.instanceUV, SIMD4(uv.x, uv.y, 0, 0))
-                    fragment.set(.instanceCellUV, SIMD4(cellUV.x, cellUV.y, 0, 0))
-                    v = fragment.run()
+                    fragment.set(.position, lanes: px, SIMD4(repeating: py))
+                    fragment.set(.instanceUV, lanes: u, v)
+                    fragment.set(.instanceCellUV, lanes: cellU, cellV)
+                    let made = fragment.run(inside)
+                    for i in 0 ..< 4 where inside[i] { Self.blend(SIMD4(made.x[i], made.y[i], made.z[i], made.w[i]), over: &color[row + x + i]) }
                 } else if let texture {
-                    let texel = texture.sample(cellUV)
-                    v = (tint.w > 0 ? tint * texel.w : texel) * opacity
-                } else { continue }
-                guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.w.isFinite else { continue }
-                let src = v.clamped(lowerBound: .zero, upperBound: .one), at = y * width + x
-                color[at] = (src + color[at] * (1 - src.w)).clamped(lowerBound: .zero, upperBound: .one)
+                    for i in 0 ..< 4 where inside[i] {
+                        let texel = texture.sample(SIMD2(cellU[i], cellV[i]))
+                        Self.blend((tint.w > 0 ? tint * texel.w : texel) * opacity, over: &color[row + x + i])
+                    }
+                }
             }
         }
     }
 
-    static func bgra(_ color: [SIMD4<Float>]) -> [UInt8] {
+    @inline(__always)
+    private static func blend(_ v: SIMD4<Float>, over color: inout SIMD4<Float>) {
+        guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.w.isFinite else { return }
+        let source = unit(v)
+        color = unit(source + color * (1 - source.w))
+    }
+
+    @inline(__always)
+    private static func unit(_ v: SIMD4<Float>) -> SIMD4<Float> {
+        let positive = SIMD4<Float>.zero.replacing(with: v, where: v .> 0)
+        return SIMD4<Float>.one.replacing(with: positive, where: positive .< 1)
+    }
+
+    static func bgra(_ color: [SIMD4<Float>], covers: Bool = true) -> [UInt8] {
         func byte(_ v: Float) -> UInt8 { UInt8(min(max(v, 0), 1) * 255 + 0.5) }
         var result = [UInt8](repeating: 0, count: color.count * 4)
-        for (at, v) in color.enumerated() {
-            let a = min(v.w, 1)
-            result[at * 4] = byte(min(v.z, a))
-            result[at * 4 + 1] = byte(min(v.y, a))
-            result[at * 4 + 2] = byte(min(v.x, a))
+        for (at, v) in color.enumerated() where v != .zero {
+            let a = min(v.w, 1), most = covers ? a : 1
+            result[at * 4] = byte(min(v.z, most))
+            result[at * 4 + 1] = byte(min(v.y, most))
+            result[at * 4 + 2] = byte(min(v.x, most))
             result[at * 4 + 3] = byte(a)
         }
         return result

@@ -61,6 +61,7 @@ extension Desktop {
         Screen.dragBoard = dragBoard(named: "Apple CFPasteboard drag")
         #if os(Linux)
         HostWebViews.makePane = { WebPane() }
+        LinuxPlatform.speak = { Desktop.announce($0) }
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #elseif os(Windows)

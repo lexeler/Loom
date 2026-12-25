@@ -136,6 +136,50 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes[3].value, "12")
     }
 
+    func testRowReadsOnlyTheSelectedPage() throws {
+        let screen = try open("""
+        state page = 0
+        HStack {
+            Text("Alerts")
+            Pager(selection: $page) {
+                for name, i in ["Home", "Work"] key name {
+                    Group {
+                        VStack {
+                            Text(name).accessibilityHelp("Edit \\(name)")
+                            Toggle(value: i == 1)
+                        }
+                    }.accessibility(role: "sensitive")
+                }
+            }
+        }.onTap { emit("edit") }
+        """)
+        XCTAssertEqual(screen.accessNodes(readsSensitive: false).first?.value, "")
+        let home = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first)
+        XCTAssertEqual(home.value, "Home")
+        XCTAssertEqual(home.help, "Edit Home")
+        XCTAssertEqual(home.on, false)
+        screen.change(0) { $0.set("page", .int(1)) }
+        screen.frame(size, scale: 1, time: 1)
+        let work = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first)
+        XCTAssertEqual(work.value, "Work")
+        XCTAssertEqual(work.help, "Edit Work")
+        XCTAssertEqual(work.on, true)
+    }
+
+    func testInactiveTextDoesNotHideThePagerLabel() throws {
+        let screen = try open("""
+        state page = 0
+        Pager(selection: $page) {
+            Image("photo")
+            Text("Caption")
+        }.accessibilityLabel("Photo")
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Photo"])
+        screen.change(0) { $0.set("page", .int(1)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Caption"])
+    }
+
     func testPagerDoesNotOfferOrEditAnInactiveField() throws {
         let screen = try open("""
         state page = 0

@@ -102,6 +102,46 @@ Image(name).holdsFirst().frame(width: 40, height: 40)
 
 The check samples the rendered picture on a grid inside each fully visible item. A flat neutral or transparent frame between two identical samples with enough contrast counts as blank. A partial flash between sample points or a low-contrast change can go undetected. Give siblings distinct ids if they share the same path.
 
+## needless-drawing
+
+A window draws a frame when a view asks for it or changes. `needless-drawing` reports a view that keeps the window drawing although nothing is to be seen: 15 frames in a row in which the view asked for the next one or changed its style, and each of them looks like the one before, pixel by pixel.
+
+It says nothing when:
+
+- anything in the window moves, so that the frames differ,
+- the screen scrolls, changes its size or its rows.
+
+Wrong, the spinner turns on while nobody sees it:
+
+```loom
+state loading = false
+VStack {
+    Text("Messages")
+    Rect().fill("accent").frame(width: 20, height: 20)
+        .keyframes(rotation: [0, 360], duration: 1, repeat: true)
+        .opacity(loading ? 1 : 0)
+}
+```
+
+```
+messages.loom:4: needless-drawing: asks for a new frame 15 times in a row although the picture stays the same (vstack/rect, data mock, step open, frame 16)
+```
+
+Right, it is there only while something loads:
+
+```loom
+state loading = false
+VStack {
+    Text("Messages")
+    if loading {
+        Rect().fill("accent").frame(width: 20, height: 20)
+            .keyframes(rotation: [0, 360], duration: 1, repeat: true)
+    }
+}
+```
+
+A value that runs faster than what it shows has the same effect. With `state seconds` counting up 60 times a second, `.frame(width: 120 + seconds / 100000)` draws in every tick and `.frame(width: 120 + floor(seconds))` once a second.
+
 ## The report
 
 Each finding is one line of text, `file:line: kind: message (element, data, step, frame)`. One finding is kept for each kind and line of the document: the first, in the order of the data and the steps. `--json` writes the runs and the findings:

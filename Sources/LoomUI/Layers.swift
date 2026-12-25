@@ -51,6 +51,38 @@ class LoomMotionLayer: CALayer {
     final private(set) var modelMasksToBounds = false
     final private(set) var modelZPosition: CGFloat = 0
     final private(set) var modelHasSublayerTransform = false
+    final private(set) var modelHasTransform = false
+    final private(set) var modelBorderWidth: CGFloat = 0
+    final private(set) var modelIsDoubleSided = true
+
+    override var borderWidth: CGFloat {
+        get { super.borderWidth }
+        set {
+            super.borderWidth = newValue
+            modelBorderWidth = newValue
+        }
+    }
+
+    override var isDoubleSided: Bool {
+        get { super.isDoubleSided }
+        set {
+            super.isDoubleSided = newValue
+            modelIsDoubleSided = newValue
+        }
+    }
+
+    override var transform: CATransform3D {
+        get { super.transform }
+        set {
+            super.transform = newValue
+            modelHasTransform = !CATransform3DIsIdentity(newValue)
+        }
+    }
+
+    override func setAffineTransform(_ m: CGAffineTransform) {
+        super.setAffineTransform(m)
+        modelHasTransform = !m.isIdentity
+    }
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
@@ -209,8 +241,36 @@ class LoomLayer: LoomMotionLayer {
     var hostedScrollID: ObjectIdentifier?
     var playingHostIndex: Int?
     static var geometryGeneration = 0
+    static let animBitPosition: UInt8 = 1 << 0
+    static let animBitBounds: UInt8 = 1 << 1
+    static let animBitBoundsSize: UInt8 = 1 << 2
+    static let animBitBoundsOrigin: UInt8 = 1 << 3
+    static let animBitTransform: UInt8 = 1 << 4
+    static let animBitCornerRadius: UInt8 = 1 << 5
+    static let animBitOther: UInt8 = 1 << 6
+    static let animBitGeometryMask: UInt8 = animBitPosition | animBitBounds | animBitBoundsSize | animBitBoundsOrigin
+    final var trackedAnimBits: UInt8 = 0
+    final var absorbedBackground = false
+
+    @inline(__always)
+    static func animBit(forKey key: String) -> UInt8 {
+        switch key {
+        case "position": return animBitPosition
+        case "bounds": return animBitBounds
+        case "bounds.size": return animBitBoundsSize
+        case "bounds.origin": return animBitBoundsOrigin
+        case "transform": return animBitTransform
+        case "cornerRadius": return animBitCornerRadius
+        default: return 0
+        }
+    }
+
     var hasEffectSublayers = false
     var hasRipples = false
+    final var carriesNoEffects: Bool {
+        !hasEffectSublayers && !hasFilters && !modelHasMask && !shapedCorners && !modelCornerContinuous
+            && modelMaskedCorners == LoomCornerRadii.all && modelIsDoubleSided && drawnBox == nil
+    }
     var mayMove = false
     var hasFilters = false
     var pressTransform: CATransform3D?
@@ -260,13 +320,22 @@ class LoomLayer: LoomMotionLayer {
     var canHaveNativeDescendants: Bool { true }
 
     override func added(_ anim: CAAnimation, forKey key: String?) {
-        guard let key else { return }
+        guard let key else {
+            trackedAnimBits |= LoomLayer.animBitOther
+            return
+        }
+        let bit = LoomLayer.animBit(forKey: key)
+        trackedAnimBits |= bit != 0 ? bit : LoomLayer.animBitOther
         if modelHasMask { animatedImageMask?.follow(anim, forKey: key) }
         guard owner != nil, canHaveNativeDescendants else { return }
-        noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
+        if let hub = followHub, hub.tracksStamps {
+            noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
+        }
     }
 
     override func removeAnimation(forKey key: String) {
+        let bit = LoomLayer.animBit(forKey: key)
+        if bit != 0 { trackedAnimBits &= ~bit }
         let followed = forgetFollowable(forKey: key)
         super.removeAnimation(forKey: key)
         animatedImageMask?.removeAnimation(forKey: key)
@@ -274,6 +343,7 @@ class LoomLayer: LoomMotionLayer {
     }
 
     override func removeAllAnimations() {
+        trackedAnimBits = 0
         let followed = forgetAllFollowable()
         super.removeAllAnimations()
         animatedImageMask?.removeAllAnimations()
@@ -1096,23 +1166,7 @@ final class TextLayer: LoomLayer {
     }
 
     weak var renderer: Renderer?
-    private struct EmojiKey: Equatable {
-        var id: String
-        var size: CGSize
-        var scale: CGFloat?
-        var tint: CGColor?
-    }
-    private struct EmojiSlot {
-        var layer: CALayer
-        var key: EmojiKey?
-        var request: LoomImageRequest?
-        var media: LoomInlineMedia?
-        var playable = false
-        var concealed = false
-        var generation: UInt32 = 0
-    }
-    private var emoji: [EmojiSlot] = []
-    private var emojiBounds = CGRect.null
+    private var emoji: LoomInlineEmoji?
 
     override func commonInit() {
         super.commonInit()
@@ -1249,7 +1303,7 @@ final class TextLayer: LoomLayer {
     func beginLetters() -> LoomLetters? {
         if let l = letters { return l }
         endMorph()
-        guard let box, bounds.width > 0, bounds.height > 0, !hasTiles, selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil else { return nil }
+        guard let box, bounds.width > 0, bounds.height > 0, !hasTiles, selection == nil, !holdsEmoji, dust.isEmpty, revealing == nil, roll == nil, shader == nil else { return nil }
         showsWhole()
         guard let l = LoomLetters(box: box, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align, space: rasterSpace) else { return nil }
         CATransaction.begin()
@@ -1395,7 +1449,7 @@ final class TextLayer: LoomLayer {
     }
 
     func speculation() -> (size: CGSize, scale: CGFloat, space: CGColorSpace)? {
-        guard let box, glyphs == nil, live == nil, contents != nil || shownContents == nil, shader == nil, selection == nil, box.spoilers.isEmpty, box.emojis.isEmpty, emoji.isEmpty, dust.isEmpty, bounds.width > 0, bounds.height > 0 else { return nil }
+        guard let box, glyphs == nil, live == nil, contents != nil || shownContents == nil, shader == nil, selection == nil, box.spoilers.isEmpty, box.emojis.isEmpty, !holdsEmoji, dust.isEmpty, bounds.width > 0, bounds.height > 0 else { return nil }
         return (bounds.size, contentsScale, rasterSpace)
     }
 
@@ -1559,15 +1613,9 @@ final class TextLayer: LoomLayer {
         if !transition.isEmpty, configured, newBox?.string != box?.string {
             if transition == "stream" {
                 updateStream(from: box, to: newBox, inset: style.padding, align: style.textAlign)
-            } else if transition == "pushNumeric" {
-                if !TextLayer.reducesMotion(), let previous = TextLayer.numericValue(box?.string),
-                   let next = TextLayer.numericValue(newBox?.string), next != previous {
-                    let push = TextLayer.contentTransition(next > previous ? "push" : "pushUp")
-                    push.duration = 0.2
-                    add(push, forKey: kCATransition)
-                }
-            } else if transition != "textMorph" || !startMorph(from: box, to: newBox, color: c, inset: style.padding, align: style.textAlign) {
-                add(TextLayer.contentTransition(transition), forKey: kCATransition)
+            } else if transition != "textMorph" || !startMorph(from: box, to: newBox, color: c, inset: style.padding, align: style.textAlign),
+                      let swap = LoomContentTransition.text(transition, from: (box?.string ?? "") as String, to: (newBox?.string ?? "") as String, reducesMotion: TextLayer.reducesMotion()) {
+                add(CATransition(swap), forKey: kCATransition)
             }
             syncOnce = true
         }
@@ -1803,7 +1851,7 @@ final class TextLayer: LoomLayer {
         let drawn = morph?.drawn
         dropMorph()
         guard let old, let new, let shown, !hasTiles, !TextLayer.reducesMotion(), superlayer != nil, bounds.width > 0, bounds.height > 0,
-              selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil, letters == nil, glyphs == nil, !revealed else { return false }
+              selection == nil, !holdsEmoji, dust.isEmpty, revealing == nil, roll == nil, shader == nil, letters == nil, glyphs == nil, !revealed else { return false }
         let moving = animation(forKey: "position") != nil
         let shift = moving ? CGPoint.zero : CGPoint(x: shown.origin.x - frame.minX, y: shown.origin.y - frame.minY)
         let from = TextMorph.Side(box: old, color: color, bounds: CGRect(origin: .zero, size: shown.size), inset: inset, align: align)
@@ -1865,9 +1913,7 @@ final class TextLayer: LoomLayer {
         guard !TextLayer.reducesMotion(), let old, let new, let shown, let parent = superlayer, mask == nil,
               !hasTiles, selection == nil, roll == nil, shader == nil, letters == nil, !revealed else { return }
         if interrupted == nil, LoomStreamedText.isNumericUpdate(old.string as String, new.string as String) {
-            let fade = TextLayer.contentTransition("fade")
-            fade.duration = 0.14
-            add(fade, forKey: kCATransition)
+            if let fade = LoomContentTransition.text("stream", from: old.string as String, to: new.string as String, reducesMotion: false) { add(CATransition(fade), forKey: kCATransition) }
             return
         }
         guard TextStream.supports(old), TextStream.supports(new) else { return }
@@ -1915,34 +1961,6 @@ final class TextLayer: LoomLayer {
         syncOnce = true
         refresh()
         CATransaction.commit()
-    }
-
-    private static func numericValue(_ string: NSString?) -> Double? {
-        guard let string else { return nil }
-        let text = (string as String).trimmingCharacters(in: .whitespacesAndNewlines)
-        let digits = text.unicodeScalars.compactMap { scalar in
-            scalar.properties.numericType == .decimal ? scalar.properties.numericValue : nil
-        }
-        guard !digits.isEmpty else { return nil }
-        let value = digits.reduce(0) { $0 * 10 + $1 }
-        return text.hasPrefix("-") || text.hasPrefix("−") ? -value : value
-    }
-
-    static func contentTransition(_ name: String) -> CATransition {
-        let t = CATransition()
-        t.duration = 0.22
-        t.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        switch name {
-        case "pushUp":
-            t.type = .push
-            t.subtype = .fromBottom
-        case "push", "pushDown":
-            t.type = .push
-            t.subtype = .fromTop
-        default:
-            t.type = .fade
-        }
-        return t
     }
 
     private var syncOnce = false
@@ -2109,13 +2127,13 @@ final class TextLayer: LoomLayer {
         }
         let scale = contentsScale
         if let g = glyphs, g.contentsScale != scale { g.contentsScale = scale }
-        if !box.emojis.isEmpty || !emoji.isEmpty { updateEmoji(box) }
+        if !box.emojis.isEmpty || emoji != nil { updateEmoji(box) }
         let liveSelection = rasterSelection != nil && box.key.host == nil && box.spoilers.isEmpty
             && TextRasterizer.bitmapSize(size, scale: scale, outset: box.outset) == nil && usesLiveBacking(box)
         if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty || box.hostDecoration?.clipsGlyphsToSelection == true {
             applyGravity(0)
             if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, rasterSelection == nil, !revealed,
-               revealing == nil, glyphs == nil, shader == nil, roll == nil, emoji.isEmpty {
+               revealing == nil, glyphs == nil, shader == nil, roll == nil, !holdsEmoji {
                 generation += 1
                 renderedKey = nil
                 dropTiles()
@@ -2249,161 +2267,28 @@ final class TextLayer: LoomLayer {
             removeEmoji()
             return
         }
-        let o = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
-        let items = box.emojiRects()
-        let tint = box.hostInlineMediaTint ?? color
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if emoji.isEmpty { renderer?.emojiLayers.add(self) }
-        while emoji.count > items.count { removeSlot(emoji.removeLast()) }
-        var needsPlaybackCheck = false
-        emojiBounds = .null
-        for (i, item) in items.enumerated() {
-            let frame = item.rect.offsetBy(dx: o.x, dy: o.y)
-            emojiBounds = emojiBounds.union(frame)
-            let isNew = i == emoji.count
-            let firstMedia = isNew ? renderer?.images?.inlineMedia(item.id, size: frame.size, tint: tint) : nil
-            if isNew {
-                let l = firstMedia?.layer ?? CALayer()
-                if firstMedia == nil { l.contentsGravity = .resize }
-                addSublayer(l)
-                emoji.append(EmojiSlot(layer: l))
-            }
-            defer {
-                let concealed = item.spoiler && !revealed
-                if emoji[i].concealed != concealed {
-                    emoji[i].concealed = concealed
-                    emoji[i].layer.opacity = concealed ? 0 : 1
-                    if concealed, emoji[i].playable {
-                        emoji[i].playable = false
-                        emoji[i].media?.setPlayable(false)
-                    } else if !concealed, emoji[i].media != nil {
-                        needsPlaybackCheck = true
-                    }
-                }
-            }
-            let l = emoji[i].layer
-            if l.frame != frame { l.frame = frame }
-            if l.contentsScale != contentsScale { l.contentsScale = contentsScale }
-            let hosted = emoji[i].media != nil
-            var key = EmojiKey(id: item.id, size: frame.size, scale: hosted ? nil : contentsScale, tint: hosted ? tint : nil)
-            guard emoji[i].key != key else { continue }
-            emoji[i].generation &+= 1
-            emoji[i].request?.cancel()
-            emoji[i].request = nil
-            if let old = emoji[i].media {
-                if emoji[i].playable { old.setPlayable(false) }
-                old.hosted(in: nil)
-                emoji[i].playable = false
-            }
-            if let media = isNew ? firstMedia : renderer?.images?.inlineMedia(item.id, size: frame.size, tint: tint) {
-                let m = media.layer
-                if !isNew {
-                    m.contentsScale = contentsScale
-                    m.frame = frame
-                    replaceSublayer(l, with: m)
-                }
-                media.hosted(in: renderer?.mediaOwnerView?.appKitView)
-                key.scale = nil
-                key.tint = tint
-                emoji[i] = EmojiSlot(layer: m, key: key, media: media)
-                needsPlaybackCheck = true
-                continue
-            }
-            var target = l
-            if emoji[i].media != nil {
-                target = CALayer()
-                target.contentsGravity = .resize
-                target.frame = frame
-                target.contentsScale = contentsScale
-                replaceSublayer(l, with: target)
-                emoji[i].media = nil
-                emoji[i].layer = target
-                emoji[i].concealed = false
-                key.scale = contentsScale
-                key.tint = nil
-            }
-            if item.id.contains(":"), let themed = renderer?.theme.images?(item.id) {
-                target.contents = themed
-                emoji[i].key = key
-                continue
-            }
-            let name = "emoji:" + item.id
-            var request: LoomImageRequest?
-            if let source = renderer?.images, source.handles(name) {
-                if emoji[i].key?.id != item.id { target.contents = nil }
-                let generation = emoji[i].generation
-                var loading = true
-                request = source.loadImage(name, size: frame.size, scale: contentsScale) { [weak self, weak target] image, _ in
-                    guard !loading, LoomFrameCommit.queuesHostWork || LoomFrameCommit.waitsForFrame() else {
-                        self?.setEmojiImage(image, on: target, at: i, generation: generation)
-                        return
-                    }
-                    LoomFrameCommit.perform { [weak self, weak target] in
-                        self?.setEmojiImage(image, on: target, at: i, generation: generation)
-                    }
-                }
-                loading = false
-            } else {
-                target.contents = nil
-            }
-            emoji[i].key = key
-            emoji[i].request = request
-        }
-        CATransaction.commit()
-        if needsPlaybackCheck {
+        if self.emoji == nil { renderer?.emojiLayers.add(self) }
+        let emoji = self.emoji ?? LoomInlineEmoji()
+        self.emoji = emoji
+        if emoji.update(box.emojiRects(), at: TextLayer.origin(box, bounds: bounds, inset: inset, align: align), in: self, revealed: revealed, tint: box.hostInlineMediaTint ?? color,
+                        images: renderer?.images, themed: renderer?.theme.images, host: renderer?.mediaOwnerView) {
             renderer?.inlineMediaLayers.add(self)
             renderer?.inlineMediaAdded()
         }
     }
 
-    private func setEmojiImage(_ image: CGImage?, on target: CALayer?, at index: Int, generation: UInt32) {
-        guard let target, emoji.indices.contains(index), emoji[index].layer === target, emoji[index].generation == generation else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        target.contents = image
-        CATransaction.commit()
-    }
+    private var holdsEmoji: Bool { emoji?.isEmpty == false }
+    var hasInlineMedia: Bool { emoji?.hasMedia == true }
 
-    var hasInlineMedia: Bool { emoji.contains { $0.media != nil } }
-
-    func updateInlinePlayback(visible: CGRect?, in root: CALayer) {
-        let shared = sharedEmojiVisibility(visible, in: root)
-        for i in emoji.indices {
-            if let shared, shared == emoji[i].playable { continue }
-            guard let media = emoji[i].media, !emoji[i].concealed else { continue }
-            let playable = shared ?? visible.map { convert(emoji[i].layer.frame, to: root).intersects($0) } ?? false
-            guard playable != emoji[i].playable else { continue }
-            emoji[i].playable = playable
-            media.setPlayable(playable)
-        }
-    }
-
-    private func sharedEmojiVisibility(_ visible: CGRect?, in root: CALayer) -> Bool? {
-        guard let visible else { return false }
-        let rect = convert(emojiBounds, to: root).insetBy(dx: -0.01, dy: -0.01)
-        if visible.contains(rect) { return true }
-        return rect.intersects(visible) ? nil : false
-    }
+    func updateInlinePlayback(visible: CGRect?, in root: CALayer) { emoji?.updatePlayback(visible: visible) { convert($0, to: root) } }
 
     func dropEmoji() { removeEmoji() }
 
-    func rehostEmoji(in view: LoomHost?) {
-        for slot in emoji { slot.media?.hosted(in: view?.appKitView) }
-    }
-
-    private func removeSlot(_ slot: EmojiSlot) {
-        slot.request?.cancel()
-        if let media = slot.media {
-            if slot.playable { media.setPlayable(false) }
-            media.hosted(in: nil)
-        }
-        slot.layer.retireFromSuperlayer()
-    }
+    func rehostEmoji(in view: LoomHost?) { emoji?.rehost(in: view) }
 
     private func removeEmoji() {
-        for e in emoji { removeSlot(e) }
-        emoji = []
+        emoji?.removeAll()
+        emoji = nil
     }
 
     private func removeDust() {
@@ -2417,7 +2302,7 @@ final class TextLayer: LoomLayer {
         if let revealing {
             revealing.removeFromSuperlayer()
             self.revealing = nil
-            for slot in emoji { slot.layer.removeAnimation(forKey: TextLayer.emojiRevealKey) }
+            emoji?.layers.forEach { $0.layer.removeAnimation(forKey: TextLayer.emojiRevealKey) }
         }
         removeDust()
     }
@@ -2451,20 +2336,13 @@ final class TextLayer: LoomLayer {
             d.opacity = 0
             SpoilerDust.fade(d, from: from, to: 0, duration: SpoilerDust.hideDuration, curve: .easeOut)
         }
-        if emoji.contains(where: { $0.concealed }) {
+        if let emoji, emoji.hasConcealed {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(0)
             fade.toValue = Float(1)
             fade.duration = SpoilerDust.revealDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            var needsPlaybackCheck = false
-            for i in emoji.indices where emoji[i].concealed {
-                emoji[i].concealed = false
-                emoji[i].layer.opacity = 1
-                emoji[i].layer.add(fade, forKey: TextLayer.emojiRevealKey)
-                if emoji[i].media != nil { needsPlaybackCheck = true }
-            }
-            if needsPlaybackCheck { renderer?.inlineMediaAdded() }
+            if emoji.reveal({ $0.add(fade, forKey: TextLayer.emojiRevealKey) }) { renderer?.inlineMediaAdded() }
         }
         addSublayer(overlay)
         revealing = overlay
@@ -2839,11 +2717,11 @@ final class ImageLayer: LoomLayer {
         let mode = e.style.contentMode
         let gravity: CALayerContentsGravity = transforms ? .resize : ImageLayer.ordinaryGravity(mode)
         if appliedGravity != gravity { contentsGravity = gravity }
-        if !transforms, ImageLayer.clips(mode), !masksToBounds { masksToBounds = true }
+        if !transforms, ImageLayer.clips(mode), !modelMasksToBounds { masksToBounds = true }
         let options = transforms ? ImageLayer.options(e) : LoomImageOptions()
         bakesTransforms = transforms
         if transforms {
-            if cornerRadius != 0 { cornerRadius = 0 }
+            if modelCornerRadius != 0 { cornerRadius = 0 }
             let morphology = surface?.morphology?.filters
             if hasFilters || (filters != nil && morphology == nil) { filters = morphology }
             hasFilters = false
@@ -3977,7 +3855,7 @@ final class ScrollLayer: LoomLayer {
 
     override func configure(_ e: Element, theme: LoomTheme) {
         let style = LoomScrollIndicator.style
-        indicator.backgroundColor = (theme.isDark ? style?.night : style?.day) ?? LoomTheme.faded(theme.color(nil, default: "secondary"), to: 0.6)
+        indicator.backgroundColor = LoomScrollIndicator.color(dark: theme.isDark, style: style) ?? LoomTheme.faded(theme.color(nil, default: "secondary"), to: 0.6)
         if !indicatorExpanded, indicator.cornerRadius != restingRadius { indicator.cornerRadius = restingRadius }
     }
 
@@ -4010,7 +3888,8 @@ final class ScrollLayer: LoomLayer {
     private(set) var indicatorExpanded = false
 
     private var restingRadius: CGFloat {
-        LoomScrollIndicator.style.map { min($0.radius, $0.width / 2) } ?? ScrollLayer.knobWidth / 2
+        let style = LoomScrollIndicator.style
+        return LoomScrollIndicator.radius(width: LoomScrollIndicator.width(expanded: false, style: style), expanded: false, style: style)
     }
 
     func setIndicatorExpanded(_ expanded: Bool) {
@@ -4040,9 +3919,7 @@ final class ScrollLayer: LoomLayer {
     var chromeInsets = NSEdgeInsets()
 
     var trackInsets: (top: CGFloat, bottom: CGFloat) {
-        let style = LoomScrollIndicator.style
-        return (style?.top.map { max(scrollerInsets.top, chromeInsets.top) + $0 } ?? scrollerInsets.top,
-                style?.bottom.map { max(scrollerInsets.bottom, chromeInsets.bottom) + $0 } ?? scrollerInsets.bottom)
+        LoomScrollIndicator.trackInsets(scroller: (scrollerInsets.top, scrollerInsets.bottom), chrome: (chromeInsets.top, chromeInsets.bottom), style: LoomScrollIndicator.style)
     }
 
     func scroller(contentSize: CGSize) -> LoomScroller {
@@ -4057,8 +3934,8 @@ final class ScrollLayer: LoomLayer {
         let ih = (scroller.length(at: offset) * s).rounded() / s
         let y = (scroller.position(at: offset, length: ih) * s).rounded() / s
         let style = LoomScrollIndicator.style
-        let w = indicatorExpanded ? style?.hoverWidth ?? max(ScrollLayer.expandedKnobWidth, style?.width ?? 0) : style?.width ?? ScrollLayer.knobWidth
-        return CGRect(x: bounds.width - (style?.inset ?? ScrollLayer.knobInset) - w, y: y, width: w, height: ih)
+        let w = LoomScrollIndicator.width(expanded: indicatorExpanded, style: style)
+        return CGRect(x: bounds.width - LoomScrollIndicator.inset(style: style) - w, y: y, width: w, height: ih)
     }
 
     func showIndicator() {
@@ -4324,7 +4201,7 @@ final class ScrollLayer: LoomLayer {
 
     func flashIndicator() {
         guard indicatorScrollable else { return }
-        let hold = LoomScrollIndicator.style?.hold ?? ScrollLayer.indicatorHold
+        let hold = LoomScrollIndicator.holdTime(style: LoomScrollIndicator.style)
         indicatorHideAt = ScrollLayer.indicatorClock() + hold
         stopIndicatorFade()
         if indicator.opacity != 1 { indicator.opacity = 1 }
@@ -4378,7 +4255,7 @@ final class ScrollLayer: LoomLayer {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1
         fade.toValue = 0
-        fade.duration = LoomScrollIndicator.style?.fade ?? ScrollLayer.indicatorFade
+        fade.duration = LoomScrollIndicator.fadeTime(style: LoomScrollIndicator.style)
         fade.isRemovedOnCompletion = true
         indicator.add(fade, forKey: "flash")
         indicatorFading = true
@@ -4386,37 +4263,6 @@ final class ScrollLayer: LoomLayer {
 
     static let indicatorHold: CFTimeInterval = LoomScroller.hold
     static let indicatorFade: CFTimeInterval = LoomScroller.fade
-}
-
-public enum LoomScrollIndicator {
-    public struct Style: Equatable {
-        public var width: CGFloat
-        public var radius: CGFloat
-        public var inset: CGFloat
-        public var day: CGColor?
-        public var night: CGColor?
-        public var top: CGFloat?
-        public var bottom: CGFloat?
-        public var hoverWidth: CGFloat?
-        public var hold: CFTimeInterval?
-        public var fade: CFTimeInterval?
-
-        public init(width: CGFloat, radius: CGFloat, inset: CGFloat, day: CGColor?, night: CGColor?,
-                    top: CGFloat? = nil, bottom: CGFloat? = nil, hoverWidth: CGFloat? = nil, hold: CFTimeInterval? = nil, fade: CFTimeInterval? = nil) {
-            self.width = width
-            self.radius = radius
-            self.inset = inset
-            self.day = day
-            self.night = night
-            self.top = top
-            self.bottom = bottom
-            self.hoverWidth = hoverWidth
-            self.hold = hold
-            self.fade = fade
-        }
-    }
-
-    public static var style: Style?
 }
 
 final class LetterLayer: CALayer {
@@ -4523,4 +4369,28 @@ open class LoomDocumentLayer: CALayer {
     }
 
     public override class func defaultAction(forKey event: String) -> CAAction? { NSNull() }
+}
+
+extension CATransition {
+    convenience init(_ transition: LoomContentTransition) {
+        self.init()
+        duration = transition.duration
+        if transition.easesOut { timingFunction = CAMediaTimingFunction(name: .easeOut) }
+        switch transition.move {
+        case .fade: type = .fade
+        case let .push(edge): (type, subtype) = (.push, edge.subtype)
+        case let .moveIn(edge): (type, subtype) = (.moveIn, edge.subtype)
+        }
+    }
+}
+
+private extension LoomSwapMove.Edge {
+    var subtype: CATransitionSubtype {
+        switch self {
+        case .left: return .fromLeft
+        case .right: return .fromRight
+        case .top: return .fromBottom
+        case .bottom: return .fromTop
+        }
+    }
 }

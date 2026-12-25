@@ -82,7 +82,17 @@ public final class LoomContextInk {
 
     @discardableResult
     public func draw(in context: LoomDrawingContext, dirtyRect: CGRect, flipped: Bool = true) -> Bool {
-        inkBackend?.draw(scene, in: context, dirtyRect: dirtyRect) ?? false
+        inkBackend?.draw(scene, in: context, dirtyRect: dirtyRect) == true || (context as? LoomBitmapContext)?.draw(self, dirtyRect: dirtyRect) == true
+    }
+
+    func picture(in visible: CGRect, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
+        let whole = CGRect(origin: .zero, size: size), shared = whole.intersection(visible)
+        guard scale > 0, !shared.isNull, !shared.isEmpty else { return nil }
+        guard let backend = LoomPictureBackends.current as? LoomContextPictureBackend else { return renderedImage(scale: scale).map { ($0, whole) } }
+        let left = (shared.minX * scale).rounded(.down), top = (shared.minY * scale).rounded(.down)
+        let right = (shared.maxX * scale).rounded(.up), bottom = (shared.maxY * scale).rounded(.up)
+        let region = CGRect(x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale)
+        return backend.image(of: scene, region: region, scale: scale).map { ($0, region) }
     }
 }
 #endif

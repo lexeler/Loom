@@ -183,26 +183,6 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertNil(load.image)
     }
 
-    func testSpoilerDustFillsItsWord() {
-        let dust = SpoilerDust.make()
-        SpoilerDust.update(dust, rect: CGRect(x: 1, y: 2, width: 40, height: 12), color: .white)
-        XCTAssertEqual(dust.frame, CGRect(x: 1, y: 2, width: 40, height: 12))
-        let first = dust.picture
-        XCTAssertNotNil(first)
-        SpoilerDust.update(dust, rect: CGRect(x: 1, y: 2, width: 40, height: 12), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
-        XCTAssertTrue(dust.picture === first)
-        XCTAssertEqual(dust.contentsTint, LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
-    }
-
-    func testSpoilerDustOfALowerWordLiesInTheLowerPartOfThePicture() throws {
-        let dust = SpoilerDust.make()
-        SpoilerDust.update(dust, rect: CGRect(x: 0, y: 0, width: 40, height: 40), color: .white, wordRects: [CGRect(x: 4, y: 28, width: 30, height: 10)], birthRate: 100)
-        let picture = try XCTUnwrap(dust.picture.flatMap { LoomPixelGrid($0) }), row = picture.bytesPerRow
-        func ink(_ rows: Range<Int>) -> Bool { picture.pixels[(rows.lowerBound * row) ..< (rows.upperBound * row)].contains { $0 > 0 } }
-        XCTAssertFalse(ink(0 ..< picture.height * 27 / 40))
-        XCTAssertTrue(ink(picture.height * 28 / 40 ..< picture.height * 38 / 40))
-    }
-
     func testAnEventGoesOnToTheResponderTheHostChose() throws {
         let lower = try view("Rect()"), upper = try view("Rect()")
         var heard: [String] = []

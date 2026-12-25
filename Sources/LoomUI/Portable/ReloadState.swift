@@ -53,6 +53,20 @@ import LoomCore
     }
 }
 
+extension LoomReloadState {
+    func hold(in view: LoomView, updateImmediately: Bool) {
+        if let row { view.setScrollPosition(LoomView.LoomScrollPosition(key: row.key, offset: row.offset), updateImmediately: updateImmediately) }
+    }
+
+    func restore(in view: LoomView) {
+        if row != nil { view.setScrollPosition(nil) }
+        restoreScrolls(in: view.runtime) { scroll, offset in
+            view.scroll(scroll, byX: offset.x - scroll.scrollOffset.x)
+            if scroll.kind == .scroll { view.scroll(scroll, by: offset.y - scroll.scrollOffset.y) }
+        }
+    }
+}
+
 private extension Element {
     func scroll(where matches: (Element) -> Bool) -> Element? {
         if kind == .scroll, matches(self) { return self }

@@ -92,13 +92,7 @@ enum LoomMaterialTemplates {
 
     static func isFull(_ material: Int) -> Bool { LoomMaterialTemplatePlan.isFull(material: material, menuRaw: menuRaw, selectionRaw: selectionRaw) }
 
-    static func isDark(_ appearance: String?, themeDark: Bool) -> Bool {
-        switch appearance {
-        case "dark": return true
-        case "light": return false
-        default: return themeDark
-        }
-    }
+    static func isDark(_ appearance: String?, themeDark: Bool) -> Bool { LoomMaterialRule.isDark(appearance, themeDark: themeDark) }
 
     static func isInactiveWindow(isKey: Bool, isMain: Bool, appActive: Bool, canBecomeKey: Bool) -> Bool {
         !(isKey || (isMain && appActive) || !canBecomeKey)

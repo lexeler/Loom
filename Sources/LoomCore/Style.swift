@@ -645,6 +645,7 @@ final class RareBox: StyleValueBox {
     var flightSource: String = ""
     var flightTarget: Value = .null
     var rowPin: Value = .null
+    var scrollPath: Value = .null
     var onFlight: Int32? = nil
     var embedState: Value = .null
     var symbol: Value = .null
@@ -1721,6 +1722,11 @@ public struct Style: Hashable {
         get { rare?.v.rowPin ?? .null }
         set { mutateRare { $0.rowPin = newValue } }
     }
+
+    public var scrollPath: Value {
+        get { rare?.v.scrollPath ?? .null }
+        set { mutateRare { $0.scrollPath = newValue } }
+    }
     public var onFlight: Int32? {
         get { rare?.v.onFlight }
         set { mutateRare { $0.onFlight = newValue } }
@@ -2070,7 +2076,7 @@ public struct Style: Hashable {
     public var needsLayer: Bool {
         if background != nil || opacity < 1 || clip { return true }
         guard let b = rare else { return false }
-        if flightTargetId != nil || b.v.rowPin != .null { return true }
+        if flightTargetId != nil || b.v.rowPin != .null || b.v.scrollPath != .null { return true }
         if b.v.borderWidth > 0 || b.v.shadow > 0 || b.v.scale != 1 || b.v.scaleX != 1 || b.v.scaleY != 1 || b.v.rotation != 0 || b.v.offsetX != 0 || b.v.offsetY != 0 || b.v.animation > 0 { return true }
         if let i = b.v.interact, i.v.pressColor != nil || i.v.hoverColor != nil || i.v.ripple != nil || i.v.pressScale != 1 { return true }
         if let m = b.v.motion, m.v.colorCurve != nil || (!m.v.transition.isEmpty && m.v.transition != "none") || m.v.keyframes != nil || !m.v.matchedGeometry.isEmpty || m.v.zIndex != 0 { return true }
@@ -2601,6 +2607,7 @@ public struct Style: Hashable {
         case .flightSource: flightSource = v.text
         case .flightTarget: flightTarget = v
         case .rowPin: rowPin = v
+        case .scrollPath: scrollPath = v
         case .embedState: embedState = v
         case .symbol: symbol = v
         case .changeOf, .onChangeOf: break

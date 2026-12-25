@@ -376,6 +376,31 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(window.root.subviews.count, 0)
     }
 
+    func testIgnoringMouseEventsSkipsMonitorsAndTheHostUntilReenabled() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let point = CGPoint(x: 5, y: 5)
+        var presses = 0
+        view.onHostPrimaryPointer = { _, _ in presses += 1; return true }
+        var seen: [LoomEventKind] = []
+        let monitor = LoomView.input.monitor([.primaryDown, .moved, .scroll, .keyDown]) { event in
+            seen.append(event.eventKind)
+            return event.eventKind != .primaryDown
+        }
+        defer { monitor.cancel() }
+        window.ignoresMouseEvents = true
+        for kind in [LoomEventKind.primaryDown, .moved, .scroll] {
+            XCTAssertFalse(window.send(HostEvent(kind, in: window, at: point)))
+        }
+        XCTAssertEqual(presses, 0)
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 36)))
+        XCTAssertEqual(seen, [.keyDown])
+        window.ignoresMouseEvents = false
+        XCTAssertTrue(window.send(HostEvent(.primaryDown, in: window, at: point)))
+        XCTAssertEqual(presses, 1)
+        XCTAssertEqual(seen, [.keyDown, .primaryDown])
+    }
+
     func testAPictureLayerReportsItsSizeOnce() throws {
         var sizes: [CGSize] = []
         let layer = LoomPictureLayer { sizes.append($0) }

@@ -60,7 +60,7 @@ struct Options {
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
 
-           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--pictures new-directory] [--json report.json]
+           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump,needless-drawing] [--pictures new-directory] [--json report.json]
                (close has no frames of its own yet: the screen is released at the end of every run)
     """ + testUsage + spellUsage
 

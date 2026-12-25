@@ -26,12 +26,17 @@ public extension LoomView {
     }
 
     var userInterfaceLayoutDirection: LoomInterfaceDirection {
-        get { layoutEngine.rightToLeft ? .rightToLeft : .leftToRight }
+        get { explicitLayoutDirection ?? (LoomView.interfaceRightToLeft ? .rightToLeft : .leftToRight) }
         set {
             explicitLayoutDirection = newValue
-            if turnLayout(rightToLeft: newValue == .rightToLeft) { updateNow() }
+            applyLayoutDirection()
         }
     }
+
+    internal func applyLayoutDirection() {
+        if turnLayout(rightToLeft: isRightToLeftLayout), committed { updateNow() }
+    }
+
     var isRevealActive: Bool { surface.holdsSwipedRow }
     var isReordering: Bool { surface.isReordering }
     var allowsRevealDirection: ((CGFloat) -> Bool)? {
@@ -105,7 +110,7 @@ public extension LoomView {
 
     internal func rebaseHeldRows() {
         for index in scrolling.held.indices {
-            guard let scroll = scrolling.held[index].scroll, let offset = scrolling.held[index].row.settledOffset(in: scroll, restingAt: restingScrollOffset(of: scroll), of: runtime) else { continue }
+            guard let scroll = scrolling.held[index].scroll, let offset = scrolling.held[index].row.settledOffset(in: scroll, of: runtime) else { continue }
             scrolling.held[index].row.offset = offset
         }
     }
@@ -113,11 +118,11 @@ public extension LoomView {
     internal func placeHeldRows() -> Bool {
         var moved = false
         for index in scrolling.held.indices {
-            guard let scroll = scrolling.held[index].scroll, let place = scrolling.held[index].row.place(in: scroll, restingAt: restingScrollOffset(of: scroll), of: runtime) else { continue }
+            guard let scroll = scrolling.held[index].scroll, let place = scrolling.held[index].row.place(in: scroll, of: runtime) else { continue }
             scrolling.held[index].row.index = place.index
             guard let target = place.target else { continue }
-            scroll.scrollOffset.y = scrolling.rest(scroll, at: target)
-            scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
+            scroll.scrollOffset.y = target
+            scroll.sticksToBottom = target >= scroll.maxScrollOffset - 0.5
             moved = true
         }
         return moved

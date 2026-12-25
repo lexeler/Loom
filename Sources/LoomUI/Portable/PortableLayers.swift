@@ -513,6 +513,7 @@ open class SimpleLayer: LoomHostLayer {
 
 public final class LoomLayerView: LoomHostView {
     public let hosted: SimpleLayer
+    public internal(set) var contentScale = CGSize(width: 1, height: 1)
 
     public init(_ layer: SimpleLayer) {
         hosted = layer
@@ -572,7 +573,7 @@ public final class LoomLayerHost {
                 layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true,
                 hostTextRegistry: LoomHostText? = nil) {
         view = LoomView(document: document, context: context, initialState: initialState, frame: CGRect(origin: .zero, size: size), images: images, trust: trust,
-                        startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry)
+                        startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry, layoutDirection: .leftToRight)
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         view.passesThroughUnpainted = true

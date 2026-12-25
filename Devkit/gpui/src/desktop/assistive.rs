@@ -1,11 +1,9 @@
-use loom_win32_shell::assistive::{AssistiveWatch, announce, screen_reader_is_running};
 use safer_ffi::prelude::*;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 type Changed = extern "C" fn();
 
 static CALLBACK: Mutex<Option<Changed>> = Mutex::new(None);
-static WATCH: Mutex<Option<AssistiveWatch>> = Mutex::new(None);
 
 fn lock<T>(mutex: &'static Mutex<T>) -> MutexGuard<'static, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -24,35 +22,73 @@ pub fn notify_access_changed() {
 
 #[ffi_export]
 pub fn loom_assistive_screen_reader() -> bool {
-    screen_reader_is_running() || super::access::is_active()
+    system::screen_reader()
 }
 
 #[ffi_export]
 pub fn loom_assistive_observe(changed: extern "C" fn()) -> bool {
-    let previous = lock(&WATCH).take();
-    drop(previous);
+    system::stop();
     *lock(&CALLBACK) = Some(changed);
-    let Some(watch) = AssistiveWatch::start(emit_change) else {
+    let started = system::start();
+    if !started {
         *lock(&CALLBACK) = None;
-        return false;
-    };
-    *lock(&WATCH) = Some(watch);
-    true
+    }
+    started
 }
 
 #[ffi_export]
 pub fn loom_assistive_stop() {
     *lock(&CALLBACK) = None;
-    let previous = lock(&WATCH).take();
-    drop(previous);
+    system::stop();
 }
 
+#[cfg(target_os = "windows")]
 #[ffi_export]
 pub fn loom_assistive_announce(window: u64, text: char_p::Ref<'_>) -> bool {
-    announce(window, text.to_str())
+    loom_win32_shell::assistive::announce(window, text.to_str())
 }
 
-#[cfg(test)]
+#[cfg(target_os = "windows")]
+mod system {
+    use loom_win32_shell::assistive::{AssistiveWatch, screen_reader_is_running};
+    use std::sync::Mutex;
+
+    static WATCH: Mutex<Option<AssistiveWatch>> = Mutex::new(None);
+
+    pub fn screen_reader() -> bool {
+        screen_reader_is_running() || crate::desktop::access::is_active()
+    }
+
+    pub fn start() -> bool {
+        let watch = AssistiveWatch::start(super::emit_change);
+        let started = watch.is_some();
+        *super::lock(&WATCH) = watch;
+        started
+    }
+
+    pub fn stop() {
+        let previous = super::lock(&WATCH).take();
+        drop(previous);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod system {
+    use crate::desktop::screen_reader;
+
+    pub fn screen_reader() -> bool {
+        screen_reader::is_running()
+    }
+
+    pub fn start() -> bool {
+        screen_reader::watch();
+        true
+    }
+
+    pub fn stop() {}
+}
+
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

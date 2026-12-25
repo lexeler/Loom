@@ -29,10 +29,10 @@ Exact timings, curves and formulas for matching transitions, content transitions
 
 ### Content transition details
 
-`contentTransition("push")` pushes changed `Text` in from the top for 0.22 s ease-out via Core Animation on the text layer. `"pushUp"` comes from the bottom and `"fade"` cross-fades. New text renders synchronously. Initial and unchanged text don't animate.
+`contentTransition("push")` pushes changed `Text` in from the bottom for 0.22 s ease-out via Core Animation on the text layer. `"pushUp"` comes from the top and `"fade"` cross-fades. New text renders synchronously. Initial and unchanged text don't animate.
 A push travels the `Text` height including padding (a 12 pt medium label is 15 pt). Empty replacement text has no height, so the old text holds, then fades out.
 - On a container, `contentTransition(name)` animates a swap of its children (an `if`/`else` branch, a child whose `.id` changes) with a Core Animation `CATransition` on the container's layer: the removed children go at once instead of fading.
-  Names: `"fade"`, `"pushFromLeft"`, `"pushFromRight"`, `"moveInFromTop"`, and `"flip"`, a card flip: the old children are snapshotted and turn away about y while the new ones turn in, perspective 650, both faces culled at their back and clipped to the container's corner radius, the container scaling to 0.9 and a #003a80 shade rising to 0.55 at the half,
+  Names: `"fade"`, `"pushFromLeft"`, `"pushFromRight"`, `"moveInFromTop"` (from the bottom, over the old children), and `"flip"`, a card flip: the old children are snapshotted and turn away about y while the new ones turn in, perspective 650, both faces culled at their back and clipped to the container's corner radius, the container scaling to 0.9 and a #003a80 shade rising to 0.55 at the half,
   0.4 s easeOut (add `hardEdges()` to the container for aliased card edges). The default timing is 0.18 s easeOut, or the container's `animation(duration:)`. The push draws outside the container, so clip a parent, not the container itself: `ZStack { ZStack { … }.contentTransition(dir) }.clip()`.
 
 `contentTransition("textMorph")` compares old and new `Text` by words, then by letters within changed words (a corrected typo, added word or reflowed paragraph).

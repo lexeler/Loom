@@ -69,7 +69,7 @@ enum ScreenCheck {
                         values.state = state
                         settings.size = size
                         settings.scale = scale
-                        let fixture = Screen.Fixture(document: document, scenario: values, registry: registry, libraries: { $0 }, prepare: { _ in })
+                        let fixture = Screen.Fixture(document: document, scenario: values, registry: registry, libraries: { $0 }, prepare: { _ in }, moves: job.variant == nil)
                         let screen = try Screen(settings, fixture: fixture)
                         if job.variant?.long == true { screen.environment.strings = screen.environment.strings.mapValues(ScreenPictureSet.Variant.longer) }
                         return (screen, rows)

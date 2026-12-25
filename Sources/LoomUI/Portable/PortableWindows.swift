@@ -13,6 +13,7 @@ public protocol LoomWindowPresenter: AnyObject {
 }
 
 open class LoomPresentedWindow: LoomViewWindow {
+    public static let willCloseNotification = Notification.Name("LoomPresentedWindowWillClose")
     public static weak var presenter: LoomWindowPresenter?
 
     public var name = "Window"
@@ -48,6 +49,7 @@ open class LoomPresentedWindow: LoomViewWindow {
     open func close() {
         guard closeInterceptor?() != true else { return }
         willClose()
+        NotificationCenter.default.post(name: Self.willCloseNotification, object: self)
         show(false)
     }
 

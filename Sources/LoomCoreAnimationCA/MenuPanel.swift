@@ -76,7 +76,7 @@ internal enum LoomMenuLayerAnimation {
 
     static func fade() -> CABasicAnimation {
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.1
+        fade.fromValue = LoomMenuBubble.fadeStart
         fade.toValue = 1
         fade.duration = LoomMenuBubble.fadeDuration
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -153,9 +153,9 @@ internal enum LoomMenuLayerAnimation {
         CATransaction.setDisableActions(true)
         layer.add(fade(), forKey: "opacity")
         let spring = CASpringAnimation(keyPath: "transform")
-        spring.mass = 5
-        spring.stiffness = 900
-        spring.damping = 88
+        spring.mass = LoomTopPanelGrowth.spring.mass
+        spring.stiffness = LoomTopPanelGrowth.spring.stiffness
+        spring.damping = LoomTopPanelGrowth.spring.damping
         spring.duration = spring.settlingDuration
         spring.timingFunction = CAMediaTimingFunction(name: .linear)
         spring.speed = Float(spring.duration / LoomTopPanelGrowth.seconds)

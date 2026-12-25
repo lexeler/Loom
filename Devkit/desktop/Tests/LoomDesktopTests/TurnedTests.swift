@@ -146,6 +146,10 @@ final class TurnedTests: XCTestCase {
     func testTheMapOfADisplacedBackdropIsNeverSeen() throws {
         let views = "ZStack { Rect().fill(\"#ff0000\").frame(width: 160, height: 120) ZStack { Rect().fill(\"#00ff00\").frame(width: 80, height: 60) }.backdrop(material: \"displacement\", displacement: 20) }"
         XCTAssertEqual(try color(views, 80, 60), [255, 0, 0])
+        let map = "Rect().fill(\"#00ff00\").frame(width: 80, height: 60)"
+        for part in ["for n in [1, 2] key n { \(map) }", "for n in [1, 2] key n { if n > 1 { \(map) } }"] {
+            XCTAssertEqual(try color(views.replacingOccurrences(of: map, with: part), 80, 60), [255, 0, 0], part)
+        }
     }
 
     func testAGlassPanelInAViewWithDepthShowsTheWindow() throws {

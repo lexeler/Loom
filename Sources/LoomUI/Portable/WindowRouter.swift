@@ -47,7 +47,15 @@ extension LoomViewWindow: LoomRoutedWindow {
         }
     }
 
-    public func send(_ event: LoomInputEvent) -> Bool { LoomPortableInput.shared.deliver(event, to: route) }
+    public func send(_ event: LoomInputEvent) -> Bool {
+        if (self as? LoomPresentedWindow)?.ignoresMouseEvents == true {
+            switch event.eventKind {
+            case .keyDown, .keyUp, .modifiersChanged, .other: break
+            default: return false
+            }
+        }
+        return LoomPortableInput.shared.deliver(event, to: route)
+    }
 
     public func announce(_ event: LoomInputEvent) -> Bool {
         LoomPortableInput.shared.deliver(event) {
@@ -65,6 +73,7 @@ extension LoomViewWindow: LoomRoutedWindow {
     private func route(_ event: LoomInputEvent) -> Bool {
         guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true }
         guard event.eventKind != .keyUp else { return false }
+        guard event.eventKind != .modifiersChanged else { return router.pointer(event, blocksSwipe: { false }) }
         mouseLocationOutsideOfEventStream = event.locationInWindow
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }

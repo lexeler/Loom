@@ -49,7 +49,7 @@ public final class LoomPortableInput: LoomInputHost {
     public func onAccessibilityChange(_ action: @escaping () -> Void) -> LoomEventMonitor { observe(Self.accessibilityDidChange, action) }
     public func onDeactivation(_ action: @escaping () -> Void) -> LoomEventMonitor { observe(Self.didDeactivate, action) }
     public func onKeyLoss(of window: LoomHostWindow, _ action: @escaping () -> Void) -> LoomEventMonitor { observe(LoomViewWindow.didResignKeyNotification, of: window, action) }
-    public func hasModal(over window: LoomHostWindow) -> Bool { LoomDocumentModal.presented.contains { $0.presentingWindow === window } }
+    public func hasModal(over window: LoomHostWindow) -> Bool { LoomDocumentModal.presented.contains { $0.presentingWindow === window } || (window as? LoomViewWindow).map(LoomModalView.hasModals) == true }
     public func capturePointer(in window: LoomHostWindow, lost: @escaping () -> Void) -> LoomEventMonitor { onKeyLoss(of: window, lost) }
 
     public func monitor(_ kinds: Set<LoomEventKind>, _ consumes: @escaping (LoomInputEvent) -> Bool) -> LoomEventMonitor {
@@ -78,7 +78,7 @@ public final class LoomPortableInput: LoomInputHost {
 
     private func isConsumed(_ event: LoomInputEvent) -> Bool {
         (modifiers, eventTime) = (event.eventModifiers, event.timestamp)
-        if event.eventKind != .keyDown, event.eventKind != .keyUp, let window = event.eventWindow { pointer = window.convertPoint(toScreen: event.locationInWindow) }
+        if ![.keyDown, .keyUp, .modifiersChanged].contains(event.eventKind), let window = event.eventWindow { pointer = window.convertPoint(toScreen: event.locationInWindow) }
         monitors.removeAll { $0.monitor?.isActive != true }
         for case let monitor? in monitors.map(\.monitor).reversed() where monitor.isActive && monitor.kinds.contains(event.eventKind) {
             if monitor.consumes(event) { return true }

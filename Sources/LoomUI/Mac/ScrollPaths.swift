@@ -1,0 +1,100 @@
+import Foundation
+import LoomCore
+
+final class LoomScrollPaths: LoomViewPlugin {
+    private static let keys = ["position", "transform", "opacity"].map { (path: $0, key: "loom.scrollPath." + $0) }
+
+    private struct Installed {
+        weak var layer: CALayer?
+        let track: LoomScrollPath.Track
+        let stepped: Bool
+        let transform: CATransform3D
+        let size: CGSize
+    }
+
+    private weak var view: LoomView?
+    private var elements: [(element: Element, path: LoomScrollPath)] = []
+    private var installed: [ObjectIdentifier: Installed] = [:]
+
+    init(view: LoomView) { self.view = view }
+
+    var blocksScrollFastPath: Bool { false }
+
+    func detach(_ view: LoomView) { stopAll() }
+
+    func didRender(_ view: LoomView) {
+        elements.removeAll(keepingCapacity: true)
+        func note(_ element: Element) {
+            if element.rendered, let path = LoomScrollPath(element.style.scrollPath) { elements.append((element, path)) }
+        }
+        note(view.runtime.root)
+        view.runtime.root.forEachDescendant(note)
+        follow()
+    }
+
+    func didScroll(_ view: LoomView, _ scroll: Element) { follow() }
+
+    func follow() {
+        guard let view, !elements.isEmpty, let scroll = view.firstScroll(), let glide = view.glidePath(of: scroll) else { return stopAll() }
+        let stepped = (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
+        LoomLayerTransaction.still {
+            var live: Set<ObjectIdentifier> = []
+            for (element, path) in elements {
+                guard let own = element.renderObject as? CALayer,
+                      let track = path.track(times: glide.times, offsets: glide.offsets, origin: scroll.scrollOffset.y, stepped: stepped) else { continue }
+                install(track, on: own, stepped: stepped, content: glide.content, scales: true)
+                live.insert(ObjectIdentifier(own))
+                for hosted in view.hostedLayers(in: element) {
+                    install(track, on: hosted, stepped: stepped, content: glide.content, scales: false)
+                    live.insert(ObjectIdentifier(hosted))
+                }
+            }
+            for id in installed.keys where !live.contains(id) { stop(id) }
+        }
+    }
+
+    private func install(_ track: LoomScrollPath.Track, on layer: CALayer, stepped: Bool, content: CALayer, scales: Bool) {
+        let id = ObjectIdentifier(layer)
+        if let old = installed[id], old.layer === layer, old.track == track, old.stepped == stepped, old.size == layer.bounds.size,
+           CATransform3DEqualToTransform(old.transform, layer.transform), layer.animation(forKey: LoomScrollPaths.keys[0].key) != nil { return }
+        installed[id] = Installed(layer: layer, track: track, stepped: stepped, transform: layer.transform, size: layer.bounds.size)
+        let begin = layer.convertTime(track.times[0], from: content)
+        let span = max(track.times[track.times.count - 1] - track.times[0], stepped ? 0 : 1.0 / 240) + (stepped ? LoomGlidePlan.hold : 0)
+        let times = (track.times.map { ($0 - track.times[0]) / span } + (stepped ? [1] : [])).map { NSNumber(value: $0) }
+        let corner = CGPoint(x: -layer.bounds.width * layer.anchorPoint.x, y: -layer.bounds.height * layer.anchorPoint.y)
+        let transform = layer.transform
+        let values: [[Any]?] = [
+            track.moves.map { NSValue(point: $0) },
+            scales ? track.scales?.map { scale in
+                let grown = CATransform3DTranslate(transform, corner.x, corner.y, 0)
+                return NSValue(caTransform3D: CATransform3DTranslate(CATransform3DScale(grown, scale, scale, 1), -corner.x, -corner.y, 0))
+            } : nil,
+            track.opacities?.map { NSNumber(value: Double($0)) },
+        ]
+        for ((path, key), values) in zip(LoomScrollPaths.keys, values) {
+            guard let values else {
+                layer.removeAnimation(forKey: key)
+                continue
+            }
+            let animation = CAKeyframeAnimation(keyPath: path)
+            animation.values = values
+            animation.keyTimes = times
+            animation.calculationMode = stepped ? .discrete : .linear
+            animation.isAdditive = path == "position"
+            animation.beginTime = begin
+            animation.duration = span
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: key)
+        }
+    }
+
+    private func stop(_ id: ObjectIdentifier) {
+        guard let layer = installed.removeValue(forKey: id)?.layer else { return }
+        for (_, key) in LoomScrollPaths.keys { layer.removeAnimation(forKey: key) }
+    }
+
+    private func stopAll() {
+        for id in Array(installed.keys) { stop(id) }
+    }
+}

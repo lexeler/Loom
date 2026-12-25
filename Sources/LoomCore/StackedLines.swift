@@ -28,6 +28,7 @@ public final class LoomEstimatedTextShaper: LoomTextShaper {
 
     private static func advance(_ character: Character, font: LoomFont) -> CGFloat {
         guard let scalar = character.unicodeScalars.first, !character.isNewline else { return 0 }
+        if scalar.properties.isDefaultIgnorableCodePoint, character.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) { return 0 }
         if scalar.properties.isEmojiPresentation || isWide(scalar.value) { return font.pointSize }
         if font.isMonospaced { return font.pointSize * 0.62 }
         if character.isWhitespace { return font.pointSize * 0.28 }

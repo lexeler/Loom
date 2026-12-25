@@ -2,18 +2,18 @@
 import Foundation
 import PlatformServices
 
-final class HostObservers {
+public final class HostObservers {
     private let lock = NSLock()
     private let start: () -> Void
     private let stop: () -> Void
     private var lastID = 0
     private var handlers: [Int: () -> Void] = [:]
 
-    init(start: @escaping () -> Void = {}, stop: @escaping () -> Void = {}) {
+    public init(start: @escaping () -> Void = {}, stop: @escaping () -> Void = {}) {
         (self.start, self.stop) = (start, stop)
     }
 
-    func add(_ handler: @escaping () -> Void) -> PlatformObservation {
+    public func add(_ handler: @escaping () -> Void) -> PlatformObservation {
         let id = lock.withLock { () -> Int in
             if handlers.isEmpty { start() }
             lastID += 1
@@ -28,7 +28,7 @@ final class HostObservers {
         }
     }
 
-    func notify() {
+    public func notify() {
         for handler in lock.withLock({ Array(handlers.values) }) { handler() }
     }
 }

@@ -45,6 +45,9 @@ public final class LoomHostProgram {
     public static let arguments: Set<String> = ["--size", "--min-size", "--place", "--scale", "--verbose", "--glass", "--shot", "--element", "--tree", "--click", "--tap", "--menu", "--hover", "--scroll", "--type", "--key",
                                                 "--key-down", "--key-up", "--preedit", "--commit", "--drag", "--drop", "--select", "--swipe", "--pinch", "--wait", "--mouse-down", "--mouse-drag", "--mouse-up"]
     public let size: CGSize
+    public var staysInTray = false {
+        didSet { loom_host_stay_in_tray(staysInTray) }
+    }
     private let options: Options
 
     /// `identity` is who the program is on Windows (see `HostIdentity`); without one it is LoomDesktop.

@@ -143,7 +143,6 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "pasted")
     }
 
-    #if !canImport(ObjectiveC)
     func testAnAppThatChangesTheTextItselfKeepsItsUndoSteps() {
         func write(_ text: String, before: String) {
             editor.registerUndo { write(before, before: text) }
@@ -164,7 +163,6 @@ final class PortableTextEditorTests: XCTestCase {
         key("z", main)
         XCTAssertEqual(editor.string, "two")
     }
-    #endif
 
     func testAnAppMeasuresAndFindsTextInTheEditor() throws {
         editor.insert("one two\nthree", replacing: NSRange(location: NSNotFound, length: 0))

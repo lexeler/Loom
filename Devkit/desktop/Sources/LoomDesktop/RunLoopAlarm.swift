@@ -69,7 +69,7 @@ enum RunLoopAlarm {
 
     private static var next: Double? {
         guard !keysWait else { return Date.timeIntervalSinceReferenceDate }
-        return RunLoop.main.limitDate(forMode: .default).flatMap { $0 < .distantFuture ? $0.timeIntervalSinceReferenceDate : nil }
+        return WindowsPlatform.leavingMessages { RunLoop.main.limitDate(forMode: .default) }.flatMap { $0 < .distantFuture ? $0.timeIntervalSinceReferenceDate : nil }
     }
     #endif
 

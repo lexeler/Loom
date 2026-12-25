@@ -31,37 +31,7 @@ public extension LoomNativeSlot {
 extension LoomViewSlot: LoomNativeHostProvider {}
 extension LoomHostedControl: LoomNativeHostSlot {}
 
-open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider, LoomAttachedContent {
-    public let nativeContent: LoomHostLayer
-    public let playsMedia: Bool
-    public let playbackVisibleAncestorID: String?
-    public private(set) weak var attachedHost: LoomHost?
-    public private(set) var isPlayable = false
-    public private(set) var colorSpace = CGColorSpaceCreateDeviceRGB()
-
-    public init(_ layer: LoomHostLayer = SimpleLayer(), playsMedia: Bool = true, visibleAncestor: String? = nil) {
-        (nativeContent, self.playsMedia, playbackVisibleAncestorID) = (layer, playsMedia, visibleAncestor)
-    }
-
-    open func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) {}
-    open func hostChanged() {}
-    open func playbackChanged() {}
-
-    public func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {
-        colorSpace = space
-        arrange(element, size: size, scale: scale, theme: theme)
-    }
-
-    public func attached(to host: LoomHost?) {
-        attachedHost = host
-        hostChanged()
-    }
-
-    public func setPlayable(_ playable: Bool) {
-        isPlayable = playable
-        playbackChanged()
-    }
-
+extension LoomHostedArtwork {
     public func containsPointer(exposed: Bool = true) -> Bool {
         guard let host, let window = host.window, let root = host.layer, layer.superlayer != nil else { return false }
         let location = window.mouseLocationOutsideOfEventStream, point = host.convert(location, from: nil)

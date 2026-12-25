@@ -75,7 +75,7 @@ public extension LoomBlendingGlassRole {
             s.shadow != 0 || s.shadowStyle != .null || hasShadowKeyframes ||
             s.rasterize != .null || s.particles != .null || s.replicate != .null || (!mergesPaths && !s.pathData.isEmpty) ||
             s.aboveNatives || s.belowNatives || isRaised() ||
-            s.physics != .null || s.body != .null || s.rowPin != .null ||
+            s.physics != .null || s.body != .null || s.rowPin != .null || s.scrollPath != .null ||
             e.kind.isScroll || e.kind == .list || e.kind == .hlist || s.pager || e.kind == .particles
         let paintsBetweenMembers: Bool
         switch e.kind {

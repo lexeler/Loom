@@ -46,6 +46,38 @@ final class PortableCommandLineTests: XCTestCase {
         return report
     }
 
+    #if os(Linux) || os(Windows)
+    func testTheProgramReadsTheDeepestScreensAndRefusesDeeperOnes() throws {
+        #if os(Windows)
+        let name = "loomc.exe"
+        #else
+        let name = "loomc"
+        #endif
+        let program = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent(name)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: program.path), "loomc isn't built")
+        let folder = try makeDirectory()
+        func check(_ opening: String, _ depth: Int) throws -> (ending: Process.TerminationReason, status: Int32, output: String) {
+            let screen = folder.appendingPathComponent("deep.loom"), process = Process(), output = Pipe()
+            try Data((String(repeating: opening + " { ", count: depth) + "Text(\"x\")" + String(repeating: " }", count: depth)).utf8).write(to: screen)
+            process.executableURL = program
+            process.arguments = ["check", screen.path]
+            process.currentDirectoryURL = folder
+            process.standardOutput = output
+            process.standardError = output
+            try process.run()
+            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return (process.terminationReason, process.terminationStatus, text)
+        }
+        for opening in ["VStack", "if true"] {
+            let deepest = try check(opening, 124), deeper = try check(opening, 5_000)
+            XCTAssertEqual(deepest.status, 0, "\(opening) \(deepest.output)")
+            XCTAssertEqual(deeper.ending, .exit, opening)
+            XCTAssertTrue(deeper.output.contains("nesting deeper than 128 levels"), "\(opening) \(deeper.output)")
+        }
+    }
+    #endif
+
     func testContractCatalogAndComponentSelection() throws {
         let folder = try makeDirectory()
         try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)

@@ -194,13 +194,13 @@ enum LoomLayerRaster {
         return canvas.image().map { ($0, CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
     }
 
-    static func composed(_ hosted: [(layer: SimpleLayer, frame: CGRect, opacity: Float)], over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage? {
+    static func composed(_ hosted: [(layer: SimpleLayer, frame: CGRect, scale: CGSize, opacity: Float)], over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage? {
         let bounds = CGRect(x: 0, y: 0, width: document.width, height: document.height)
         guard var canvas = LoomLayerCanvas(covering: bounds) else { return nil }
         draw(document, in: bounds, into: &canvas, .identity, nearest: true, tint: nil, clip: nil)
         let device = LoomTransform(scaleX: scale, y: scale)
         for item in hosted {
-            let shift = LoomTransform(translationX: item.frame.minX, y: item.frame.minY)
+            let shift = LoomTransform(scaleX: item.scale.width, y: item.scale.height).concatenating(LoomTransform(translationX: item.frame.minX, y: item.frame.minY))
             let place = placement(item.layer).concatenating(shift).concatenating(device)
             render(item.layer, into: &canvas, place, opacity: item.opacity, depth: 0)
         }
@@ -620,7 +620,8 @@ enum LoomLayerRaster {
         guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
         let ink = premultiplied(look.color), outer = Round(bounds, radius: look.radius, corners: look.corners, device)
         let inner = Round(bounds.insetBy(dx: look.width, dy: look.width), radius: max(0, look.radius - look.width), corners: look.corners, device)
-        paint(&canvas, bounds, device) { _, point in ink * (outer.coverage(point) * (1 - inner.coverage(point).x)) }
+        let edge = max(look.radius, look.width) + 1 / scale, hollow = bounds.insetBy(dx: edge, dy: edge)
+        paint(&canvas, bounds, device) { _, point in hollow.contains(point) ? .zero : ink * (outer.coverage(point) * (1 - inner.coverage(point).x)) }
         return canvas.image()
     }
 

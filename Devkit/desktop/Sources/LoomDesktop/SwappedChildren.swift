@@ -10,31 +10,30 @@ final class SwappedChildren {
 
     private var link: ElementLink
     private var turn = 0
-    private var shown: [(element: Element, origin: CGPoint)] = []
+    private(set) var shown: (children: [(element: Element, origin: CGPoint)], look: LaidLook)?
     private(set) var old: [Old] = []
-    private(set) var entered: [Element] = []
+    private(set) var look: LaidLook?
     private(set) var swap: LoomChildSwap?
 
     init(_ e: Element) { link = e.link }
 
-    func follow(_ e: Element, turn: Int, at time: Double) {
+    func follow(_ e: Element, _ look: LaidLook, turn: Int, at time: Double) {
         guard turn != self.turn || link !== e.link else { return }
         let follows = turn == self.turn + 1 && link === e.link
         self.turn = turn
         if link !== e.link { link = e.link }
-        if !follows || swap?.isRunning(at: time) == false { (swap, old, entered) = (nil, [], []) }
+        if !follows || swap?.isRunning(at: time) == false { (swap, old, self.look) = (nil, [], nil) }
         var children: [Element] = []
         Self.gather(e, into: &children)
-        if follows {
-            let present = Set(children.map(ObjectIdentifier.init)), before = shown.map { Old(element: $0.element, origin: $0.origin, isGone: !present.contains(ObjectIdentifier($0.element))) }
+        if follows, let shown {
+            let present = Set(children.map(ObjectIdentifier.init)), before = shown.children.map { Old(element: $0.element, origin: $0.origin, isGone: !present.contains(ObjectIdentifier($0.element))) }
             if before.contains(where: \.isGone) {
-                let known = Set(shown.map { ObjectIdentifier($0.element) })
                 swap = LoomChildSwap(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft, interruptsFlip: swap?.flips == true, at: time)
                 old = swap == nil ? [] : before.filter { Self.isStill($0.element) }
-                entered = children.filter { !known.contains(ObjectIdentifier($0)) }
+                self.look = swap == nil ? nil : shown.look
             }
         }
-        shown = children.map { ($0, $0.layerFrame.origin) }
+        shown = (children.map { ($0, $0.layerFrame.origin) }, look)
     }
 
     private static func gather(_ e: Element, into children: inout [Element]) {
