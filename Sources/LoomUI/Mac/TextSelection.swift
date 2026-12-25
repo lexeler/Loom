@@ -50,9 +50,8 @@ extension LoomView {
     }
 
     public var selectedText: String? {
-        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element),
-              range.upperBound <= box.string.length else { return nil }
-        return box.string.substring(with: range)
+        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element) else { return nil }
+        return LoomShownTextSelection.copy(in: box.string, utf16: range)
     }
 
     public var selectedSpans: LoomRichText? {

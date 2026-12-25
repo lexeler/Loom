@@ -3926,7 +3926,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func documentID(_ e: Element, _ handler: String) -> String? {
-        handles(handler) && [.textField, .searchField].contains(e.kind) ? LoomFocusTraversal.fieldId(e) : nil
+        handles(handler) && ([.textField, .searchField].contains(e.kind) || handler == "fieldKey" && KeyEntry.holds(e)) ? LoomFocusTraversal.fieldId(e) : nil
     }
 
     private func offersKey(_ name: String, in field: Element?, send: Bool = false, modifiers: UInt32) -> Bool {

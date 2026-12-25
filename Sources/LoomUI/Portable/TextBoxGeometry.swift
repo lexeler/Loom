@@ -56,13 +56,13 @@ extension TextBox {
     func wordRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
         let index = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
         guard index != -1, index < string.length else { return nil }
-        return links.first(where: { NSLocationInRange(index, $0.range) })?.range ?? TextUnits.word(in: string, at: index).map(string.rangeOfComposedCharacterSequences)
+        return links.first(where: { NSLocationInRange(index, $0.range) })?.range ?? LoomShownTextSelection.word(in: string, atUTF16: index).map(string.rangeOfComposedCharacterSequences)
     }
 
     func paragraphRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
         let index = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
         guard index != -1, string.length > 0 else { return nil }
-        return TextUnits.paragraph(in: string, at: index)
+        return LoomShownTextSelection.paragraph(in: string as String, atUTF16: index)
     }
 
     func visualSpans(_ range: NSRange, in line: LoomShapedLine) -> [ClosedRange<CGFloat>] {

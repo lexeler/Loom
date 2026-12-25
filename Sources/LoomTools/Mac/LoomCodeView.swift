@@ -7,10 +7,9 @@ struct EditorPalette {
     let text, keyword, view, string, number, comment, enumCase, binding, symbol: NSColor
 
     static func current(dark: Bool) -> EditorPalette {
-        func c(_ hex: UInt32) -> NSColor { EditorDesign.color(hex) }
-        return dark
-            ? EditorPalette(text: c(0xE5E9F0), keyword: c(0xF472B6), view: c(0x67D8FF), string: c(0xFF8E7A), number: c(0xE9D27B), comment: c(0x707D8F), enumCase: c(0xC099FF), binding: c(0xFFB463), symbol: c(0x8E9BB0))
-            : EditorPalette(text: c(0x1B1F27), keyword: c(0xA626A4), view: c(0x0E6BA8), string: c(0xC43326), number: c(0x175CD3), comment: c(0x7B8794), enumCase: c(0x6D28D9), binding: c(0xB45309), symbol: c(0x52606D))
+        func c(_ kind: LoomCodeToken.Kind) -> NSColor { LoomCodeEditorView.color(kind, dark: dark) }
+        return EditorPalette(text: EditorDesign.color(CodeColors.text(dark: dark)), keyword: c(.keyword), view: c(.view), string: c(.string), number: c(.number),
+                             comment: c(.comment), enumCase: c(.enumCase), binding: c(.binding), symbol: c(.symbol))
     }
 
     func color(_ kind: LoomToken.Kind) -> NSColor {
@@ -1108,30 +1107,8 @@ final class LineNumberRuler: NSRulerView {
 }
 
 public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
-    public enum Language {
-        case loom
-        case json
-        case plain
-
-        var syntax: CodeTyping.Syntax {
-            switch self {
-            case .loom: return .loom
-            case .json: return .json
-            case .plain: return .plain
-            }
-        }
-    }
-
     public var onChange: ((String) -> Void)?
     public var onSave: (() -> Void)?
-    public var completion = LoomCompletionData() {
-        didSet {
-            completionScope = nil
-            libraryNames = Set(completion.libraries.map(\.name))
-            highlight()
-        }
-    }
-    public var jsonCompletions: [LoomCompletionItem] = []
     public var fallbackUndoManager: UndoManager? {
         get { codeView.fallbackUndo }
         set { codeView.fallbackUndo = newValue }
@@ -1139,12 +1116,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     private let textUndo = UndoManager()
     public private(set) var language: Language = .loom {
         didSet {
-            if language != .loom { completionScope = nil }
+            if language != .loom { completionSource.forgetScope() }
             codeView.usesLoomCompletions = language == .loom
         }
     }
-    private var completionScope: LoomCompletionScope?
-    private var libraryNames: Set<String> = []
+    var completionSource = CodeCompletionSource()
 
     private let scroll = NSScrollView()
     private let codeView: LoomCodeTextView
@@ -1185,15 +1161,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { completionScope = nil }
-    }
-
-    private var indexedCompletion: LoomCompletionData {
-        guard window != nil else { return completion }
-        if completionScope == nil { completionScope = LoomCompletionScope() }
-        var data = completion
-        data.indexScope = completionScope
-        return data
+        if window == nil { completionSource.forgetScope() }
     }
 
     public var text: String { codeView.string }
@@ -1240,9 +1208,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         set { ruler.changedLines = newValue }
     }
 
-    public static func changedLines(from old: String, to new: String) -> Set<Int> {
-        CodeLineChanges.lines(from: old, to: new)
-    }
+    func completionChanged() { highlight() }
 
     public func insert(_ template: String, importing library: String? = nil) {
         guard codeView.isEditable else { return }
@@ -1328,54 +1294,22 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         codeView.onSave = { [weak self] in self?.onSave?() }
     }
 
-    public func completions(_ text: String, cursor: Int) -> (range: NSRange, items: [LoomCompletionItem]) {
-        switch language {
-        case .loom:
-            let result = LoomCompletion.complete(text, cursor: cursor, data: indexedCompletion)
-            return (result.range, result.items)
-        case .json:
-            return CodeJSONCompletion.complete(text, cursor: cursor, items: jsonCompletions)
-        case .plain:
-            return (NSRange(location: cursor, length: 0), [])
-        }
-    }
-
-    public static func classify(_ text: String, language: Language, libraries: Set<String> = []) -> [LoomCodeToken] {
-        LoomCodeToken.classify(text, syntax: language.syntax, libraries: libraries)
-    }
-
-    static func color(_ kind: LoomCodeToken.Kind, dark: Bool) -> NSColor {
-        let palette = EditorPalette.current(dark: dark)
-        func c(_ hex: UInt32) -> NSColor { EditorDesign.color(hex) }
-        switch kind {
-        case .keyword, .literal: return palette.keyword
-        case .view: return palette.view
-        case .string, .interpolation: return palette.string
-        case .number: return palette.number
-        case .comment: return palette.comment
-        case .symbol: return palette.symbol
-        case .enumCase: return palette.enumCase
-        case .binding: return palette.binding
-        case .library: return dark ? c(0x5DD8FF) : c(0x0B4F79)
-        case .member: return dark ? c(0x67B7A4) : c(0x326D74)
-        case .state, .key: return dark ? c(0xA167E6) : c(0x6C36A9)
-        }
-    }
+    static func color(_ kind: LoomCodeToken.Kind, dark: Bool) -> NSColor { EditorDesign.color(CodeColors.token(kind, dark: dark)) }
 
     public func tokens() -> [LoomCodeToken] {
-        Self.classify(codeView.string, language: language, libraries: libraryNames)
+        Self.classify(codeView.string, language: language, libraries: completionSource.libraryNames)
     }
 
     private func highlight() {
         codeView.rebuildLineIndex()
         guard let storage = codeView.textStorage else { return highlighting.discardEdits() }
-        apply(highlighting.repaintAll(storage.string, length: storage.length, syntax: language.syntax, libraries: libraryNames), to: storage)
+        apply(highlighting.repaintAll(storage.string, length: storage.length, syntax: language.syntax, libraries: completionSource.libraryNames), to: storage)
         codeView.updateBracketMatch()
     }
 
     private func highlightEdit() -> Bool {
         guard let storage = codeView.textStorage,
-              let repaint = highlighting.repaintEdit(codeView.string, length: storage.length, syntax: language.syntax, libraries: libraryNames) else { return false }
+              let repaint = highlighting.repaintEdit(codeView.string, length: storage.length, syntax: language.syntax, libraries: completionSource.libraryNames) else { return false }
         codeView.rebuildLineIndex()
         apply(repaint, to: storage)
         return true

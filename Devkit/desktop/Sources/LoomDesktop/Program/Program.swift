@@ -121,8 +121,9 @@ public enum LoomDesktopProgram {
                     if let file = options.report {
                         let encoder = JSONEncoder()
                         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                        try encoder.encode(report).write(to: file)
+                        try encoder.encode(report).write(to: file, options: options.checkPictures == nil ? [] : .withoutOverwriting)
                     }
+                    if let entries = report.pictures, let folder = options.checkPictures { print("Saved \(entries.count) pictures in \(folder.path)") }
                     for run in report.runs { Log.warn("\(run.data): \(run.rows) rows, \(run.frames) frames, \(String(format: "%.1f", run.seconds)) s") }
                     exit(report.findings.isEmpty ? 0 : 1)
                 } catch {

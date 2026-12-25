@@ -94,6 +94,7 @@ struct SoundTrack {
             for packet in packets where try collect({ decoder.decode(bytes, packet, into: &$0) }) { break }
         case .vorbis(var decoder):
             guard end - skipped <= longest else { throw LoomAudioPayloadError.limitExceeded }
+            reserve(decoder.header.sizes[1] / 2)
             for packet in packets where try collect({ try decoder.decode(bytes, packet, into: &$0) }) { break }
         }
         let frames = min(planes[0].count, end - skipped)

@@ -30,6 +30,11 @@ fn truncations_and_bit_flips() {
         ("plane.tgs", 64),
         ("sample.webm", 5),
         ("sample.mp4", 5),
+        ("hevc.mov", 8),
+        ("av1.mp4", 8),
+        ("grid.heic", 32),
+        ("turned.heic", 32),
+        ("sample.avif", 32),
     ] {
         let mut data = std::fs::read(format!("fixtures/{file}")).unwrap();
         assert!(Media::open(&data[..12]).is_none());

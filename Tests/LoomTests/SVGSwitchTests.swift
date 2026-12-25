@@ -48,4 +48,26 @@ final class SVGSwitchTests: XCTestCase {
         XCTAssertEqual(try LoomSVG.compile("<svg viewBox='0 0 10 10'>\(clip)</svg>").vector.content.clipNodes.count, 1)
         XCTAssertEqual(try LoomSVG.compile("<svg viewBox='0 0 10 10' systemLanguage='ru'>\(red)</svg>").vector.content.nodes.count, 0)
     }
+
+    func testLanguageOfAnElementIsReadOnce() throws {
+        for drawn in ["<rect id='a' width='4' height='4' systemLanguage='ru, en'/>", "<symbol id='a' systemLanguage='ru, en'>\(red)</symbol><use href='#a'/>"] {
+            try assertDrawnTwice(drawn) { $0.ids["a"]?.attrs["systemLanguage"] = "ru" }
+        }
+    }
+
+    func testSwitchChoosesItsChildOnce() throws {
+        try assertDrawnTwice("<switch id='a'>\(red)</switch>") { $0.ids["a"]?.children = [] }
+    }
+
+    private func assertDrawnTwice(_ body: String, change: (SVGBuilder) -> Void) throws {
+        var reader = XMLReader(bytes: Array("<svg>\(body)</svg>".utf8), maxElements: 9, maxDepth: 9, maxBytes: 999)
+        let root = try reader.parse(), drawn = try XCTUnwrap(root.children.last)
+        var builder = SVGBuilder(limits: .app)
+        builder.collectIds(root)
+        for count in 1...2 {
+            try builder.element(drawn, style: SVGStyle(), pending: .identity)
+            XCTAssertEqual(builder.c.nodes.filter { !$0.group }.count, count, body)
+            change(builder)
+        }
+    }
 }

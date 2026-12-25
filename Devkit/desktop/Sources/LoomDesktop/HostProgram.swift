@@ -18,7 +18,7 @@ extension Desktop {
         #endif
         pause = { seconds in
             let end = Date().addingTimeInterval(seconds)
-            while Date() < end { _ = RunLoop.main.run(mode: .default, before: end) }
+            while Date() < end { _ = RunLoop.main.run(mode: .default, before: min(end, Date().addingTimeInterval(0.02))) }
         }
     }
 }

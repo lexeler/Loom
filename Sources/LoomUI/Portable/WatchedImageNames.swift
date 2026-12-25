@@ -18,12 +18,27 @@ public enum LoomImageNames {
         watched[name] = count > 1 ? count - 1 : nil
         if count <= 1 { drop(name) }
     }
+
+    public static func invalidate(_ names: Set<String>) {
+        guard !names.isEmpty else { return }
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { invalidate(names) }
+            return
+        }
+        refresh(names)
+    }
+
+    public static func forget(_ names: Set<String>) {
+        guard !names.isEmpty else { return }
+        letGo(names)
+    }
 }
 
 #if LOOM_PORTABLE
 extension LoomImageNames {
-    static func drop(_ name: String) {}
-    public static func invalidate(_ names: Set<String>) {}
-    public static func forget(_ names: Set<String>) {}
+    public static var refresh: (Set<String>) -> Void = { _ in }
+    public static var letGo: (Set<String>) -> Void = { _ in }
+
+    static func drop(_ name: String) { letGo([name]) }
 }
 #endif
