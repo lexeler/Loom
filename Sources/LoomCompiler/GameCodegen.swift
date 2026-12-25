@@ -11,7 +11,7 @@ extension Codegen {
     static let spriteViewLabels: Set<String> = ["clip", "flip", "speed", "playing", "scale"]
     static let pixelsLabels: Set<String> = ["palette", "size", "data"]
     static let spritesheetLabels: Set<String> = ["aseprite", "image", "frame", "columns", "margin", "spacing", "clips"]
-    static let spriteClipLabels: Set<String> = ["frames", "fps", "loop", "next", "events"]
+    static let spriteClipLabels: Set<String> = ["frames", "fps", "holds", "loop", "next", "events"]
     static let tilemapLabels: Set<String> = ["tiled", "tileset", "tile", "columns", "margin", "spacing", "legend", "collision", "triggers", "markers", "layers", "data", "collides"]
     static let tileCollisionNames: [String: LoomTileCollision] = ["solid": .solid, "oneWay": .oneWay, "slopeRight": .slopeRight, "slopeLeft": .slopeLeft, "none": .none]
 
@@ -197,7 +197,19 @@ extension Codegen {
                 if let next, !r.keys.contains(next) { throw error("clip \(name) next: \(next) is not a clip of this sheet", loc) }
                 let fps = clip["fps"]?.asDouble ?? 10
                 guard fps.isFinite, fps >= 0, fps <= 240 else { throw error("clip \(name) fps: is 0…240", loc) }
-                clips.append(LoomSpriteClip(name: name, frames: frames, fps: Float(fps), loop: clip["loop"]?.isTruthy ?? true, next: next, events: events.sorted { $0.frame < $1.frame }))
+                var holds: [Double] = []
+                if let value = clip["holds"] {
+                    guard let l = value.asList, l.count == frames.count else {
+                        throw error("clip \(name) holds: is one duration in seconds for each of its \(frames.count) frames", loc)
+                    }
+                    holds = try l.map { item in
+                        guard let h = item.asDouble, h.isFinite, h > 0, h <= LoomSpriteClip.maxHold else {
+                            throw error("clip \(name) holds: are durations above 0 and at most \(Int(LoomSpriteClip.maxHold)) seconds", loc)
+                        }
+                        return h
+                    }
+                }
+                clips.append(LoomSpriteClip(name: name, frames: frames, fps: Float(fps), holds: holds, loop: clip["loop"]?.isTruthy ?? true, next: next, events: events.sorted { $0.frame < $1.frame }))
             }
         }
         guard clips.count <= LoomSpriteSheet.maxClips else { throw error("at most \(LoomSpriteSheet.maxClips) clips per sheet", loc) }

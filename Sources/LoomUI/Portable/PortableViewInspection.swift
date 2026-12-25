@@ -22,6 +22,8 @@ extension LoomView: LoomFocusObserver {
             documentTextInput?.unmark()
             hostedTextSelection?.clear()
             clearTextSelection()
+            if pointerLocked { releasePointerLock() }
+            hideInputCaptureHint()
         }
         onKeyboardFocus?(focused)
     }
@@ -151,7 +153,9 @@ public extension LoomView {
 
     func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
 
-    func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
+    func renderedFrame(_ element: Element) -> CGRect {
+        RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
+    }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         RenderedInspection.elements(in: runtime.root, limit: limit, where: match)

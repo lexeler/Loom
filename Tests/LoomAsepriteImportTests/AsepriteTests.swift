@@ -562,6 +562,38 @@ final class LoomAsepriteCompositorTests: XCTestCase {
         XCTAssertEqual(build.sheet.clips.count, 1)
     }
 
+    func testClipsCarryTheDurationOfEveryFrame() throws {
+        func held(tags: (Int, [UInt8])?) throws -> LoomSpriteSheet {
+            let b = AsepriteBuilder()
+            b.header(frames: 2, width: 2, height: 2, depth: 32)
+            let first = AsepriteBuilder()
+            first.chunk(0x2004, layerChunk("a"))
+            first.chunk(0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: [UInt8(255), 0, 0, 255], count: 4).flatMap { $0 }))
+            if let tags { first.chunk(tags.0, tags.1) }
+            let second = AsepriteBuilder()
+            second.chunk(0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: [UInt8(0), 255, 0, 255], count: 4).flatMap { $0 }))
+            b.bytes += b.frame(first.bytes, duration: 100, chunkCount: tags == nil ? 2 : 3)
+            b.bytes += b.frame(second.bytes, duration: 250, chunkCount: 1)
+            return try LoomAseprite.parse(b.build()).makeSpriteSheet(named: "hero", columns: 2).sheet
+        }
+        let run = try XCTUnwrap(try held(tags: (0x2018, tagChunk([(name: "run", from: 0, to: 1, direction: 0)]))).clips.first)
+        XCTAssertEqual(run.name, "run")
+        XCTAssertEqual(run.frames, [0, 1])
+        XCTAssertEqual(run.holds, [0.1, 0.25])
+        XCTAssertEqual(run.fps, 1000.0 / 175.0, accuracy: 0.001)
+        XCTAssertTrue(run.loop)
+
+        let twice = try XCTUnwrap(try held(tags: (0x2018, tagChunk([(name: "twice", from: 0, to: 1, direction: 0)], repeats: 2))).clips.first)
+        XCTAssertEqual(twice.frames, [0, 1, 0, 1])
+        XCTAssertEqual(twice.holds, [0.1, 0.25, 0.1, 0.25])
+        XCTAssertFalse(twice.loop)
+
+        let plain = try XCTUnwrap(try held(tags: nil).clips.first)
+        XCTAssertEqual(plain.name, "default")
+        XCTAssertEqual(plain.frames, [0, 1])
+        XCTAssertEqual(plain.holds, [0.1, 0.25])
+    }
+
     func testRefusesFramesThatCompositeBeyondTheLimit() throws {
         let b = AsepriteBuilder()
         b.header(frames: 5, width: 4096, height: 4096, depth: 8)
@@ -615,6 +647,97 @@ final class LoomAsepriteCompositorTests: XCTestCase {
 }
 
 final class LoomAsepriteLimitsTests: XCTestCase {
+    func testBlendsEveryModeOfOpaqueLayers() throws {
+        let below: [UInt8] = [251, 255, 146], above: [UInt8] = [5, 153, 91]
+        let expected: [(Int, [UInt8])] = [
+            (0, [5, 153, 91]), (1, [5, 153, 52]), (2, [251, 255, 185]), (3, [247, 255, 115]),
+            (4, [5, 153, 91]), (5, [251, 255, 146]), (6, [255, 255, 227]), (7, [51, 255, 0]),
+            (8, [10, 255, 104]), (9, [247, 255, 128]), (10, [246, 102, 55]), (11, [246, 102, 133]),
+            (12, [217, 255, 239]), (13, [251, 255, 146]), (14, [217, 255, 239]), (15, [111, 115, 6]),
+            (16, [255, 255, 237]), (17, [246, 102, 55]), (18, [255, 255, 255]),
+        ]
+        for (mode, color) in expected {
+            let bytes = file([layer("below"), layer("above", blend: mode),
+                              (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: below + [255], count: 4).flatMap { $0 })),
+                              (0x2005, rawCel(layer: 1, width: 2, height: 2, pixels: Array(repeating: above + [255], count: 4).flatMap { $0 }))])
+            XCTAssertEqual(try pixels(bytes)[0], color + [255], "blend mode \(mode)")
+        }
+    }
+
+    func testTheColorModesOfAGrayPictureAreNormalAsInAseprite() throws {
+        func gray(_ mode: Int) throws -> [UInt8] {
+            try pixels(file(depth: 16, [layer("below"), layer("above", blend: mode),
+                                        (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: [200, 255], count: 4).flatMap { $0 })),
+                                        (0x2005, rawCel(layer: 1, width: 2, height: 2, pixels: Array(repeating: [100, 255], count: 4).flatMap { $0 }))]))[0]
+        }
+        for mode in 12 ... 15 { XCTAssertEqual(try gray(mode), [100, 100, 100, 255], "blend mode \(mode)") }
+        XCTAssertEqual(try gray(1), [78, 78, 78, 255])
+    }
+
+    func testBlendModesAtTheirEnds() throws {
+        let cases: [(Int, [UInt8], [UInt8], [UInt8])] = [
+            (6, [0, 0, 0], [255, 255, 255], [0, 0, 0]),
+            (7, [255, 255, 255], [0, 0, 0], [255, 255, 255]),
+            (18, [0, 0, 0], [0, 0, 0], [0, 0, 0]),
+            (18, [204, 204, 204], [51, 51, 51], [255, 255, 255]),
+            (16, [204, 204, 204], [102, 102, 102], [255, 255, 255]),
+            (17, [51, 51, 51], [204, 204, 204], [0, 0, 0]),
+        ]
+        for (mode, below, above, color) in cases {
+            let bytes = file([layer("below"), layer("above", blend: mode),
+                              (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: below + [255], count: 4).flatMap { $0 })),
+                              (0x2005, rawCel(layer: 1, width: 2, height: 2, pixels: Array(repeating: above + [255], count: 4).flatMap { $0 }))])
+            XCTAssertEqual(try pixels(bytes)[0], color + [255], "blend mode \(mode) of \(below) and \(above)")
+        }
+    }
+
+    func testBlendFoldsIntoATranslucentBackdrop() throws {
+        let bytes = file(flags: 1, [layer("below", opacity: 128), layer("above", blend: 1),
+                          (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: [204, 102, 51, 255], count: 4).flatMap { $0 })),
+                          (0x2005, rawCel(layer: 1, width: 2, height: 2, pixels: Array(repeating: [102, 204, 153, 255], count: 4).flatMap { $0 }))])
+        XCTAssertEqual(try pixels(bytes)[0], [92, 143, 92, 255])
+    }
+
+    func testBlendUsesTheAlphaOfTheCel() throws {
+        func blended(celOpacity: Int, layerOpacity: Int) throws -> [UInt8] {
+            let bytes = file(flags: 1, [layer("below"), layer("above", blend: 1, opacity: layerOpacity),
+                              (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: [204, 102, 51, 255], count: 4).flatMap { $0 })),
+                              (0x2005, rawCel(layer: 1, opacity: celOpacity, width: 2, height: 2, pixels: Array(repeating: [102, 204, 153, 255], count: 4).flatMap { $0 }))])
+            return try pixels(bytes)[0]
+        }
+        XCTAssertEqual(try blended(celOpacity: 255, layerOpacity: 255), [82, 82, 31, 255])
+        XCTAssertEqual(try blended(celOpacity: 128, layerOpacity: 255), [143, 92, 41, 255])
+        XCTAssertEqual(try blended(celOpacity: 255, layerOpacity: 128), [143, 92, 41, 255])
+    }
+
+    func testBlendsThePictureOfAGroup() throws {
+        let below: [UInt8] = [251, 255, 146], above: [UInt8] = [5, 153, 91]
+        let bytes = file(flags: 3, [layer("below"), layer("group", group: true, blend: 1), layer("above", level: 1),
+                          (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: below + [255], count: 4).flatMap { $0 })),
+                          (0x2005, rawCel(layer: 2, width: 2, height: 2, pixels: Array(repeating: above + [255], count: 4).flatMap { $0 }))])
+        XCTAssertEqual(try pixels(bytes)[0], [5, 153, 52, 255])
+        let plain = file(flags: 3, [layer("below"), layer("group", group: true), layer("above", level: 1),
+                          (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: below + [255], count: 4).flatMap { $0 })),
+                          (0x2005, rawCel(layer: 2, width: 2, height: 2, pixels: Array(repeating: above + [255], count: 4).flatMap { $0 }))])
+        XCTAssertEqual(try pixels(plain)[0], above + [255])
+    }
+
+    func testABlendModeInsideANormalGroupBlendsWithTheGroupAlone() throws {
+        let below: [UInt8] = [128, 64, 32], above: [UInt8] = [255, 0, 255]
+        func stack(flags: Int) throws -> [UInt8] {
+            try pixels(file(flags: flags, [layer("below"), layer("group", group: true), layer("mul", level: 1, blend: 1),
+                              (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: below + [255], count: 4).flatMap { $0 })),
+                              (0x2005, rawCel(layer: 2, width: 2, height: 2, pixels: Array(repeating: above + [255], count: 4).flatMap { $0 }))]))[0]
+        }
+        XCTAssertEqual(try stack(flags: 3), [255, 0, 255, 255])
+        XCTAssertEqual(try stack(flags: 1), [128, 0, 32, 255])
+    }
+
+    func testRefusesAnUnknownBlendMode() {
+        XCTAssertThrowsError(try pixels(file([layer("a", blend: 19), (0x2005, redCel)])))
+        XCTAssertThrowsError(try pixels(file([layer("a", blend: 60), (0x2005, redCel)])))
+    }
+
     private func file(depth: Int = 32, side: Int = 2, frames: Int = 1, flags: Int = 0, transparentIndex: Int = 0, _ chunks: [(Int, [UInt8])]) -> [UInt8] {
         let b = AsepriteBuilder()
         b.header(frames: frames, width: side, height: side, depth: depth, transparentIndex: transparentIndex, flags: flags)
@@ -701,7 +824,74 @@ final class LoomAsepriteLimitsTests: XCTestCase {
             XCTAssertEqual(try Array(pixels(bytes)[0 ... 1]), [shown, red])
         }
         XCTAssertEqual(try pixels(file([layer("reference", flags: 65), (0x2005, redCel)]))[0], [0, 0, 0, 0])
-        XCTAssertThrowsError(try pixels(file([layer("a", blend: 1), (0x2005, redCel)])))
+        XCTAssertEqual(try pixels(file([layer("a", blend: 1), (0x2005, redCel)]))[0], red)
+    }
+
+    private func cel(_ layer: Int, _ color: [UInt8], zIndex: Int = 0) -> (Int, [UInt8]) {
+        var bytes = rawCel(layer: layer, width: 2, height: 2, pixels: [color, color, color, color].flatMap { $0 })
+        bytes[9] = UInt8(zIndex)
+        return (0x2005, bytes)
+    }
+
+    func testATranslucentGroupIsDrawnAsOnePicture() throws {
+        let green: [UInt8] = [0, 255, 0, 255], blue: [UInt8] = [0, 0, 255, 255], half = Float(128) / 255
+        func stack(flags: Int, opacity: Int = 128, inner: Int = 255, shown: Int = 1) throws -> [UInt8] {
+            try pixels(file(flags: flags, [
+                layer("below"), layer("group", flags: shown, group: true, opacity: opacity), layer("a", level: 1),
+                layer("inner", group: true, level: 1, opacity: inner), layer("b", level: 2), cel(0, green), cel(2, red), cel(4, blue),
+            ]))[0]
+        }
+        XCTAssertEqual(try stack(flags: 3), normalBlend(blue, over: green, opacity: half))
+        let inside = normalBlend(blue, over: red, opacity: half)
+        XCTAssertEqual(try stack(flags: 3, inner: 128), normalBlend(inside, over: green, opacity: half))
+        XCTAssertEqual(try stack(flags: 3, opacity: 255, inner: 128), inside)
+        XCTAssertEqual(try stack(flags: 3, opacity: 0), green)
+        XCTAssertEqual(try stack(flags: 3, shown: 0), green)
+        for flags in [0, 1, 2] {
+            for opacity in [0, 128] { XCTAssertEqual(try stack(flags: flags, opacity: opacity), blue, "flags \(flags), opacity \(opacity)") }
+        }
+    }
+
+    func testAZIndexStaysInsideAGroupThatIsAPicture() throws {
+        let blue: [UInt8] = [0, 0, 255, 255], green: [UInt8] = [0, 255, 0, 255]
+        func top(flags: Int, after: Int = 255) throws -> [UInt8] {
+            try pixels(file(flags: flags, [
+                layer("group", group: true), layer("a", level: 1), layer("b", level: 1), layer("after", opacity: after),
+                cel(1, red, zIndex: 5), cel(2, blue), cel(3, green),
+            ]))[0]
+        }
+        XCTAssertEqual(try top(flags: 3), green)
+        XCTAssertEqual(try top(flags: 3, after: 0), red)
+        XCTAssertEqual(try top(flags: 1), red)
+    }
+
+    func testAGroupTakesItsBlendModeOnlyWhereItIsAPicture() throws {
+        func build(flags: Int, blend: Int = 1, _ chunks: [(Int, [UInt8])]) throws -> [UInt8] {
+            try pixels(file(flags: flags, [layer("group", group: true, blend: blend), layer("a", level: 1)] + chunks))[0]
+        }
+        XCTAssertEqual(try build(flags: 1, [cel(1, red)]), red)
+        XCTAssertEqual(try build(flags: 3, []), [0, 0, 0, 0])
+        XCTAssertEqual(try build(flags: 3, [cel(1, red)]), red)
+        XCTAssertEqual(try build(flags: 1, blend: 19, [cel(1, red)]), red)
+        XCTAssertThrowsError(try build(flags: 3, blend: 19, [cel(1, red)])) { XCTAssertTrue("\($0)".contains("blend mode 19"), "\($0)") }
+    }
+
+    func testRefusesTooManyTranslucentGroupsOnALargeCanvas() throws {
+        func groups(_ count: Int, opacity: Int) -> [UInt8] {
+            let nested = (0 ..< count).map { layer("g", group: true, level: $0, opacity: opacity) }
+            return file(side: 4096, flags: 3, nested + [layer("a", level: count), cel(count, red)])
+        }
+        XCTAssertThrowsError(try LoomAseprite.parse(groups(5, opacity: 254)).compositedFrames()) { XCTAssertTrue("\($0)".contains("cover more"), "\($0)") }
+        XCTAssertNoThrow(try LoomAseprite.parse(groups(5, opacity: 255)).compositedFrames())
+    }
+
+    func testAFileWithoutTagsPlaysAllItsFrames() throws {
+        func clips(_ frames: Int) throws -> [LoomSpriteClip] {
+            try LoomAseprite.parse(file(frames: frames, [layer("a"), (0x2005, redCel)])).makeSpriteSheet(named: "a").sheet.clips
+        }
+        XCTAssertEqual(try clips(1), [LoomSpriteClip(name: "default", frames: [0], fps: 0)])
+        XCTAssertEqual(try clips(3), [LoomSpriteClip(name: "default", frames: [0, 1, 2], fps: 10)])
+        XCTAssertEqual(try clips(300).map(\.frames.count), [LoomSpriteSheet.maxFramesPerClip])
     }
 
     func testTheTransparentIndexIsClearExceptInABackground() throws {

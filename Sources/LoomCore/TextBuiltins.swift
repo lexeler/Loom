@@ -227,6 +227,47 @@ public enum LoomText {
         return (String(decoding: bytes, as: UTF8.self), changed)
     }
 
+    static func capitalized(_ text: String) -> String? {
+        var bytes = Array(text.utf8)
+        var startsWord = true
+        var i = 0
+        while i < bytes.count {
+            let lead = bytes[i]
+            switch lead {
+            case 0x20, 0x0A, 0x30 ... 0x39, 0x5F:
+                startsWord = true
+            case 0x41 ... 0x5A:
+                if !startsWord { bytes[i] = lead + 0x20 }
+                startsWord = false
+            case 0x61 ... 0x7A:
+                if startsWord { bytes[i] = lead - 0x20 }
+                startsWord = false
+            case 0x21, 0x2C, 0x2E, 0x3A, 0x3B, 0x3F:
+                guard i + 1 == bytes.count || bytes[i + 1] == 0x20 || bytes[i + 1] == 0x0A else { return nil }
+            case 0xD0, 0xD1:
+                let next = bytes[i + 1]
+                guard lead == 0xD0 || next < 0xA0 else { return nil }
+                let letter = Int(lead & 1) << 6 | Int(next & 0x3F)
+                let cased = startsWord ? capital(letter) : small(letter)
+                bytes[i] = 0xD0 | UInt8(cased >> 6)
+                bytes[i + 1] = 0x80 | UInt8(cased & 0x3F)
+                startsWord = false
+                i += 1
+            default: return nil
+            }
+            i += 1
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func capital(_ letter: Int) -> Int {
+        letter < 0x30 ? letter : letter < 0x50 ? letter - 0x20 : letter - 0x50
+    }
+
+    private static func small(_ letter: Int) -> Int {
+        letter < 0x10 ? letter + 0x50 : letter < 0x30 ? letter + 0x20 : letter
+    }
+
     static func upper(_ value: Value) -> Value {
         guard case let .string(text) = value else { return VM.string(value.text.uppercased()) }
         if keeps(text, from: 97) { return same(value, text) }

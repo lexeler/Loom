@@ -870,7 +870,7 @@ extension Painter {
     private func paintMenuIcon(_ name: String, in rect: CGRect, tint: Ink, on canvas: Canvas) {
         if !name.hasPrefix("lottie:") {
             if art?(name, canvas, rect) == true || hosted(name, canvas, rect, Radii(), mode: "fit", tint: tint) { return }
-            if images.art(name) == nil, !name.hasPrefix("icon.") {
+            if images.art(name) == nil, !images.awaits(name), !name.hasPrefix("icon.") {
                 return draw("lottie:" + name, canvas, rect, Radii(), mode: "fit", current: tint, tint: tint)
             }
         }
@@ -1026,6 +1026,7 @@ extension Screen {
             closeEditMenus()
             cancelTabs()
         }
+        if let menu = painter.menu, menu.owner.map(contains) != true { closeEditMenus() }
         guard let menu = painter.hostMenu, left && !menu.staysInBackground || menu.opener.map(contains) != true else { return }
         menu.finish(nil)
     }
@@ -1036,11 +1037,9 @@ extension Screen {
     }
 
     func closeEditMenus() {
-        if painter.menu != nil {
-            painter.menu = nil
-            loom_host_redraw()
-        }
-        nestedScreens.forEach { $0.closeEditMenus() }
+        guard painter.menu != nil else { return }
+        painter.menu = nil
+        loom_host_redraw()
     }
 
     private func contains(_ screen: Screen) -> Bool { screen === self || nestedScreens.contains { $0.contains(screen) } }

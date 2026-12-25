@@ -267,6 +267,10 @@ bool loom_image_push(uint32_t id, uint32_t width, uint32_t height, LoomImageByte
 static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
     return loom_image_push(id, width, height, (LoomImageBytes){rgba, length});
 }
+bool loom_image_push_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, LoomImageBytes bgra);
+static inline bool loom_image_show_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, const uint8_t *_Nonnull bgra, size_t length) {
+    return loom_image_push_rows(id, width, height, stride, (LoomImageBytes){bgra, length});
+}
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id);
 uint32_t loom_image_stamp(uint32_t id);
@@ -368,6 +372,8 @@ typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
 void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_limit_window(uint32_t id, float width, float height);
+void loom_host_cover_title_bar(uint32_t id, float x, float y);
+void loom_host_move_window(uint32_t clicks);
 void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
 bool loom_host_capture(const char *_Nonnull path, float width, float height, float scale,
@@ -416,6 +422,16 @@ void loom_host_attention(void);
 void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
 void loom_host_shield(bool wanted);
+#ifndef __ANDROID__
+typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
+bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
+void loom_audio_pause(void);
+bool loom_audio_playing(void);
+void loom_audio_push(LoomAudioSamples samples);
+static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
+    if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
+}
+#endif
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 typedef struct { uint8_t bytes[16]; } LoomLocalAddress;
 LoomLocalAddress loom_local_address(void);
@@ -429,14 +445,6 @@ uint32_t loom_camera_run(uint32_t id, uint32_t node, bool direct, bool (*_Nonnul
 bool loom_camera_read(LoomMaskBuffer pixels);
 static inline bool loom_camera_copy(uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_camera_read((LoomMaskBuffer){data, length});
-}
-typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
-bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
-void loom_audio_pause(void);
-bool loom_audio_playing(void);
-void loom_audio_push(LoomAudioSamples samples);
-static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
-    if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
 }
 typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomSoundBytes;
 bool loom_sound_audible(void);
@@ -470,6 +478,7 @@ static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, s
 
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
+bool loom_host_asks(void);
 #if defined(__linux__) && !defined(__ANDROID__)
 bool loom_host_watch_main_queue(void);
 bool loom_host_main_queue_waits(void);
@@ -653,27 +662,6 @@ static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t 
 }
 void loom_web_close(uint32_t id);
 void loom_web_clear_cache(const char *_Nonnull folder);
-typedef struct { uint32_t width, height, rate, rate_base, key_interval, bit_rate; } LoomH264Format;
-typedef struct { uint32_t input_rate, input_channels, rate, channels, bit_rate, priming; } LoomAacFormat;
-typedef struct { size_t length; int64_t time; bool key; } LoomEncodedPacket;
-typedef struct { const float *_Nonnull data; size_t length; } LoomSoundSamples;
-uint32_t loom_h264_open(LoomH264Format format);
-uint32_t loom_aac_open(LoomAacFormat format);
-bool loom_h264_write(uint32_t id, LoomClipboardBytes planes, int64_t time);
-bool loom_aac_write(uint32_t id, LoomSoundSamples samples);
-bool loom_encoder_finish(uint32_t id);
-LoomEncodedPacket loom_encoder_next(uint32_t id);
-bool loom_encoder_read(uint32_t id, LoomClipboardBuffer bytes);
-void loom_encoder_close(uint32_t id);
-static inline bool loom_h264_planes(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time) {
-    return length > 0 && loom_h264_write(id, (LoomClipboardBytes){data, length}, time);
-}
-static inline bool loom_aac_samples(uint32_t id, const float *_Nonnull data, size_t length) {
-    return length > 0 && loom_aac_write(id, (LoomSoundSamples){data, length});
-}
-static inline bool loom_encoder_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_encoder_read(id, (LoomClipboardBuffer){data, length});
-}
 typedef struct { float x, y, width, height; } LoomTextPlace;
 typedef struct { double angle; bool read; } LoomTextPage;
 void loom_text_languages(void (*_Nonnull found)(const char *_Nonnull language));

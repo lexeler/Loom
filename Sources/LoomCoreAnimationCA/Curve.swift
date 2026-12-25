@@ -55,6 +55,10 @@ package enum LoomCellAnimations {
         animation.fromValue = from
         return animation
     }
+
+    package static func additiveMove(_ key: String, from: Any?, curve: LoomCurve) -> CAAnimation {
+        curve.animation(keyPath: key, from: from, to: NSValue(point: .zero), additive: true)
+    }
 }
 
 public enum LoomWallpaperFrame {

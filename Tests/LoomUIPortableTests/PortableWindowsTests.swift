@@ -66,7 +66,7 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(second.frame, CGRect(x: 0, y: 0, width: 320, height: 240))
     }
 
-    func testAPopoverSurfaceGivesTheViewBackAsItWas() {
+    func testAPopoverSurfaceGivesTheViewBackAsItWas() throws {
         let view = LoomHostView(frame: CGRect(x: 1, y: 2, width: 3, height: 4))
         (view.cornerRadius, view.masksToBounds, view.autoresizingMask) = (2, false, .width)
         let surface = LoomPopoverSurface(view, in: window.root, frame: CGRect(x: 10, y: 10, width: 50, height: 40), corner: 8, background: .white)
@@ -74,10 +74,14 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(view.frame, CGRect(x: 10, y: 10, width: 50, height: 40))
         XCTAssertEqual(view.cornerRadius, 8)
         XCTAssertEqual(view.backgroundColor, .white)
+        surface.move(to: CGRect(x: 20, y: 30, width: 60, height: 40), corner: 8)
+        let shade = try XCTUnwrap(window.root.subviews.first as? LoomLayerView)
+        XCTAssertTrue(shade.hosted is LoomMenuShadowLayer && shade.isEventLess)
+        XCTAssertEqual([shade.frame, view.frame], [CGRect](repeating: CGRect(x: 20, y: 30, width: 60, height: 40), count: 2))
         surface.appear(.classic, from: .zero, of: window.root) { _ in }
         XCTAssertEqual(view.alphaValue, 1)
         surface.remove()
-        XCTAssertNil(view.superview)
+        XCTAssertTrue(view.superview == nil && window.root.subviews.isEmpty)
         XCTAssertEqual(view.frame, CGRect(x: 1, y: 2, width: 3, height: 4))
         XCTAssertEqual(view.cornerRadius, 2)
         XCTAssertFalse(view.masksToBounds)

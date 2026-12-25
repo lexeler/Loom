@@ -7,6 +7,7 @@ type Word = [u8; 4];
 const SIDE: usize = 16;
 const OPAQUE: u32 = u32::from_ne_bytes([0, 0, 0, 255]);
 const MOST_ROWS: u32 = 256;
+const SHARE_BITS: u32 = 40;
 
 pub(super) struct Packed {
     pixels: Vec<Word>,
@@ -51,30 +52,49 @@ pub(super) fn step((width, height): (u32, u32), side: u32) -> u32 {
 pub(super) fn shrunk<const N: usize>(bytes: &[u8], width: u32, step: u32) -> Vec<u8> {
     let (across, step) = (width as usize * N, step as usize);
     let mut sums = vec![0_u16; across];
-    let mut means = vec![0_u8; across];
-    let mut pixels = Vec::with_capacity(bytes.len().div_ceil(N * step));
+    let mut means = if (2..=4).contains(&step) {
+        vec![0_u8; across]
+    } else {
+        Vec::new()
+    };
+    let out_width = (width as usize).div_ceil(step);
+    let out_height = bytes.len().div_ceil(across * step);
+    let mut pixels = Vec::with_capacity(out_width * out_height);
     for rows in bytes.chunks(across * step) {
         add_rows(rows, across, &mut sums);
         let down = rows.len() / across;
-        match step {
-            2 => average_all::<N, 2>(&sums, &mut means),
-            3 => average_all::<N, 3>(&sums, &mut means),
-            4 => average_all::<N, 4>(&sums, &mut means),
-            _ => {}
-        }
         let is_averaged = down == step && (2..=4).contains(&step);
-        let whole = if is_averaged { across / (step * N) } else { 0 };
-        pixels.extend(means.chunks_exact(step * N).take(whole).map(
-            |mean| match mean.first_chunk() {
-                Some(next) if N == 3 => (u32::from_ne_bytes(*next) | OPAQUE).to_ne_bytes(),
-                _ => word(mean.as_chunks::<N>().0.first().unwrap_or(&[0; N])),
-            },
-        ));
-        pixels.extend(
-            sums[whole * step * N..]
-                .chunks(step * N)
-                .map(|column| average::<N>(column, down)),
-        );
+        if is_averaged {
+            match step {
+                2 => average_all::<N, 2>(&sums, &mut means),
+                3 => average_all::<N, 3>(&sums, &mut means),
+                4 => average_all::<N, 4>(&sums, &mut means),
+                _ => {}
+            }
+            let whole = across / (step * N);
+            pixels.extend(means.chunks_exact(step * N).take(whole).map(|mean| {
+                match mean.first_chunk() {
+                    Some(next) if N == 3 => (u32::from_ne_bytes(*next) | OPAQUE).to_ne_bytes(),
+                    _ => word(mean.as_chunks::<N>().0.first().unwrap_or(&[0; N])),
+                }
+            }));
+            pixels.extend(
+                sums[whole * step * N..]
+                    .chunks(step * N)
+                    .map(|column| average::<N>(column, down)),
+            );
+        } else {
+            let full_count = (step * down) as u32;
+            let share = share_of(full_count);
+            let mut columns = sums.chunks_exact(step * N);
+            for column in columns.by_ref() {
+                pixels.push(average_full::<N>(column, full_count, share));
+            }
+            let tail = columns.remainder();
+            if !tail.is_empty() {
+                pixels.push(average::<N>(tail, down));
+            }
+        }
     }
     pixels.into_flattened()
 }
@@ -118,6 +138,24 @@ fn average_all<const N: usize, const STEP: usize>(sums: &[u16], means: &mut [u8]
         let total = parts.iter().fold(count / 2, |total, part| total + part[at]);
         *mean = ((u32::from(total) * share) >> 16) as u8;
     }
+}
+
+fn average_full<const N: usize>(column: &[u16], count: u32, share: u64) -> Word {
+    let mut total = [count / 2; N];
+    for pixel in column.as_chunks::<N>().0 {
+        for (total, sum) in total.iter_mut().zip(pixel) {
+            *total += u32::from(*sum);
+        }
+    }
+    word(&total.map(|total| part_of(total, share)))
+}
+
+fn share_of(count: u32) -> u64 {
+    (1_u64 << SHARE_BITS).div_ceil(u64::from(count))
+}
+
+fn part_of(total: u32, share: u64) -> u8 {
+    ((u64::from(total) * share) >> SHARE_BITS) as u8
 }
 
 fn average<const N: usize>(column: &[u16], down: usize) -> Word {
@@ -333,6 +371,25 @@ mod tests {
     }
 
     #[test]
+    fn a_share_divides_like_a_division_for_every_size_of_a_block() {
+        for step in 1..=MOST_ROWS {
+            for down in 1..=step {
+                let (count, share) = (step * down, share_of(step * down));
+                let largest = u32::from(u8::MAX) * count + count / 2;
+                for level in 0..=u32::from(u8::MAX) {
+                    for total in [level * count, (level * count + count - 1).min(largest)] {
+                        assert_eq!(
+                            u32::from(part_of(total, share)),
+                            total / count,
+                            "{total} / {count}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_orientation_equals_the_image_crate() {
         for width in [1, 2, 5, 15, 16, 17, 31, 32, 33, 50] {
             for height in [1, 3, 15, 16, 17, 32, 35] {
@@ -450,5 +507,16 @@ mod tests {
         }
         assert_eq!(step((800, 600), u32::MAX), 1);
         assert_eq!(step((8192, 1), 0), 256);
+    }
+
+    #[test]
+    fn shrunk_reserves_only_the_output_pixels() {
+        let input = vec![42u8; 256 * 256 * 3];
+        for step in [1, 2, 3, 4, 16, 256] {
+            let out = shrunk::<3>(&input, 256, step);
+            let expected = 256usize.div_ceil(step as usize).pow(2) * 4;
+            assert_eq!(out.len(), expected, "{step}");
+            assert_eq!(out.capacity(), expected, "{step}");
+        }
     }
 }

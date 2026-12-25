@@ -328,6 +328,7 @@ final class LoomLensLayers {
         metal?.remove()
     }
 
+    var isMetal: Bool { runtime == nil }
     var hasSurface: Bool { LoomLensLayoutPlan.hasSurface(hasSurfaceObject: surface != nil, hasMetal: metal != nil, progress: stage.state?.progress ?? 0) }
     var currentFrame: CGRect? { stage.state?.frame }
     var currentProgress: CGFloat? { stage.state?.progress }

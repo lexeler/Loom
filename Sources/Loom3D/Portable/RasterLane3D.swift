@@ -19,8 +19,12 @@ struct RasterVertex3D {
     init(clip: F4, world: F3, normal: F3, color: F4, uv: SIMD2<Float> = .zero, half: SIMD2<Float>) {
         (self.clip, self.world, self.normal, self.color, self.uv) = (clip, world, normal, color, uv)
         let w = clip.w
-        guard (clip * 0).sum() == 0, (world * 0).sum() == 0, (normal * 0).sum() == 0 else {
+        guard (clip * 0 + F4(world * 0, 0) + F4(normal * 0, 0)).sum() == 0 else {
             code = Self.invalid
+            return
+        }
+        if abs(clip.x) <= w, abs(clip.y) <= w, clip.z >= 0, clip.z <= w {
+            project(half)
             return
         }
         if clip.x < -w { code |= Self.left }
@@ -41,8 +45,15 @@ struct RasterVertex3D {
             return
         }
         let inverse = 1 / clip.w
-        screen = SIMD4(((clip.x * inverse + 1) * half.x * Self.subpixels).rounded() / Self.subpixels,
-                       ((1 - clip.y * inverse) * half.y * Self.subpixels).rounded() / Self.subpixels, clip.z * inverse, inverse)
+        screen = SIMD4(Self.nearest((clip.x * inverse + 1) * half.x * Self.subpixels) / Self.subpixels,
+                       Self.nearest((1 - clip.y * inverse) * half.y * Self.subpixels) / Self.subpixels, clip.z * inverse, inverse)
+    }
+
+    @inline(__always)
+    static func nearest(_ value: Float) -> Float {
+        guard abs(value) < 0x1p23 else { return value.rounded() }
+        let whole = Float(Int32(value)), rest = value - whole
+        return rest >= 0.5 ? whole + 1 : rest <= -0.5 ? whole - 1 : whole
     }
 
     func mixed(_ other: RasterVertex3D, _ share: Float) -> RasterVertex3D {
@@ -64,6 +75,7 @@ struct RasterEdge3D {
     var start = 0.0
     var slope = 0.0
 
+    @inline(__always)
     init(_ a: SIMD2<Double>, _ b: SIMD2<Double>) {
         let across = a.y - b.y, down = b.x - a.x, offset = b.y * a.x - b.x * a.y
         if across == 0 {
@@ -71,8 +83,15 @@ struct RasterEdge3D {
             (start, slope) = (offset, down)
         } else {
             side = across > 0 ? .left : .right
-            (start, slope) = (-offset / across, -down / across)
+            let line = SIMD2(-offset, -down) / across
+            (start, slope) = (line.x, line.y)
         }
+    }
+
+    @inline(__always)
+    static func whole(_ value: Double) -> Int {
+        let whole = Int(value)
+        return Double(whole) < value ? whole + 1 : whole
     }
 }
 

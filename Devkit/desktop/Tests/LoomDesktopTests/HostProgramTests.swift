@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import CLoomHost
 import Foundation
@@ -35,6 +35,25 @@ final class HostProgramTests: XCTestCase {
         XCTAssertEqual(arrived, 3)
     }
 
+    func testWorkThatGoesBackAndForthEndsWithinOneWait() {
+        let pause = Desktop.pause
+        defer { Desktop.pause = pause }
+        Desktop.followMainQueue()
+        var turns = 0
+        func turn() {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.03) {
+                DispatchQueue.main.async {
+                    turns += 1
+                    if turns < 5 { turn() }
+                }
+            }
+        }
+        turn()
+        Desktop.pause?(1)
+        XCTAssertEqual(turns, 5)
+    }
+
+    #if !os(macOS)
     func testARunLoopTimerRingsTheHostWithoutOtherWork() {
         let ring = RunLoopAlarm.ring, capturing = GlassHost.capturing, rung = DispatchSemaphore(value: 0)
         RunLoopAlarm.ring = { rung.signal() }
@@ -54,6 +73,7 @@ final class HostProgramTests: XCTestCase {
         XCTAssertEqual(fired, 1)
         XCTAssertFalse(timer.isValid)
     }
+    #endif
 
     #if os(Linux)
     func testAWatchedMainQueueStillWakesTheRunLoop() {

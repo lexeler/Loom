@@ -315,7 +315,7 @@ final class ParticlesTests: XCTestCase {
         XCTAssertEqual(particles.sparks.count, 6)
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testSpriteBurstMovesInScreenCoordinatesAndStopsAtItsLastDeath() throws {
         let screen = try open(#"engine: "spritekit", count: 2, birthRate: 2, lifetime: 1, velocity: 20, xAcceleration: 8, yAcceleration: 4, spin: 180"#)
         let particles = try step(screen, 0.5)

@@ -26,6 +26,11 @@ struct TextEditorParagraphStyle: Equatable {
 protocol TextEditorInlineItem: AnyObject {
     var text: String { get }
     var box: InlineAttachmentBox { get }
+    func box(in fields: [NSAttributedString.Key: Any]) -> InlineAttachmentBox
+}
+
+extension TextEditorInlineItem {
+    func box(in _: [NSAttributedString.Key: Any]) -> InlineAttachmentBox { box }
 }
 
 #if LOOM_PORTABLE

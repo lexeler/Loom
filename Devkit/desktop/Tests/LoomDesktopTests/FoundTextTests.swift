@@ -3,7 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import XCTest
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomNavigation
 @testable import LoomUI
 #endif
@@ -170,7 +170,7 @@ final class FoundTextTests: XCTestCase {
         XCTAssertTrue(screen.painter.found.isEmpty)
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private final class Pictures: LoomImageSource {
         var asked = 0
         func handles(_ name: String) -> Bool { name == "photo" }
@@ -235,7 +235,7 @@ final class FoundTextTests: XCTestCase {
         } } }
         """, images: images)
         XCTAssertGreaterThan(images.asked, 0)
-        let asked = images.asked, picture = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255])
+        let asked = images.asked, picture = LoomPixelImage.made(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255])
         let search = try finished(view, "needle", LoomTextFindProjection(image: { $0 == "photo" ? picture : nil }))
         XCTAssertEqual(search.status, .complete)
         XCTAssertEqual(search.matches.count, 60)

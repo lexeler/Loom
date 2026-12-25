@@ -3,7 +3,7 @@ import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import Loom2D
 #endif
 
@@ -576,7 +576,7 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(list.painter.particleOverlays.isEmpty)
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testThePointerAsksForAFrameOnlyWhenItChangesTheTargetInTheAir() throws {
         let target = Self.target.replacingOccurrences(of: ".fill(\"#0000ff\")", with: ".fill(\"#0000ff\").hoverColor(\"#00ff00\")")
         let runs = try [true, false].map { flies in

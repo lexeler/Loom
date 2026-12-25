@@ -26,6 +26,63 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(edit[3..<900], "b")
     }
 
+    func testWordsAreTheSameFromEveryOffset() {
+        let parts = ["go", " ", "\n", "й", "и\u{306}", "'", ".", ",", "7", "_", "👍🏽", family, "🇷🇺", "\u{301}", "\u{5D0}", "\"", "\u{915}\u{94D}", "\u{937}", "\r\n", "\t"]
+        for step in [3, 7, 9, 11, 13, 17] {
+            let edit = LoomTextEdit((0..<40).map { parts[($0 * step + $0 / 7) % parts.count] }.joined(), multiline: true)
+            let characters = Array(edit.text)
+            func kind(_ at: Int) -> Int {
+                characters[at].isNewline ? 0 : LoomTextEdit.isWord(characters, at) ? 1 : characters[at].isWhitespace ? 2 : 3
+            }
+            for offset in 0...edit.length {
+                let snapped = edit.snapped(offset), first = edit.characters(before: offset)
+                var right = first, left = edit.character(at: offset) < snapped ? first + 1 : first
+                for letters in [false, true] {
+                    while right < characters.count, LoomTextEdit.isWord(characters, right) == letters { right += 1 }
+                    while left > 0, LoomTextEdit.isWord(characters, left - 1) == letters { left -= 1 }
+                }
+                XCTAssertEqual(edit.word(from: offset, forward: true), edit.offset(character: right))
+                XCTAssertEqual(edit.word(from: offset, forward: false), edit.offset(character: left))
+                var start = first
+                if start == characters.count || kind(start) == 0 { start -= 1 }
+                guard start >= 0, kind(start) != 0 else {
+                    XCTAssertEqual(edit.word(at: offset), snapped..<snapped)
+                    continue
+                }
+                let found = kind(start)
+                var end = start + 1
+                while start > 0, kind(start - 1) == found { start -= 1 }
+                while end < characters.count, kind(end) == found { end += 1 }
+                XCTAssertEqual(edit.word(at: offset), edit.offset(character: start)..<edit.offset(character: end))
+            }
+        }
+    }
+
+    func testTheLimitCountsCharactersAndNotUnits() {
+        var edit = LoomTextEdit("\(family)\(family)", limit: 4)
+        edit.replace(with: "abc")
+        XCTAssertEqual(edit.text, "\(family)\(family)ab")
+        edit.replace(with: "\u{301}")
+        XCTAssertEqual(edit.text, "\(family)\(family)ab\u{301}")
+        edit.replace(0..<8, with: "xy")
+        XCTAssertEqual(edit.text, "x\(family)ab\u{301}")
+        XCTAssertEqual(edit.caret, 1)
+        edit.replace(0..<1, with: "")
+        edit.replace(edit.length..<edit.length, with: "c")
+        XCTAssertEqual(edit.text, "\(family)ab\u{301}c")
+    }
+
+    func testAnEquivalentSpellingIsAnotherText() {
+        var edit = LoomTextEdit("e\u{301}\u{323}")
+        edit.replace(0..<3, with: "e\u{323}\u{301}")
+        XCTAssertEqual(edit.undoDepth, 1)
+        edit.reset("e\u{323}\u{301}")
+        XCTAssertEqual(edit.undoDepth, 1)
+        edit.reset("e\u{301}\u{323}")
+        XCTAssertEqual(Array(edit.text.unicodeScalars), ["e", "\u{301}", "\u{323}"])
+        XCTAssertEqual(edit.undoDepth, 0)
+    }
+
     func testMovementKeepsCharactersWhole() {
         let edit = LoomTextEdit("e\u{301}\(family)x")
         XCTAssertEqual(edit.length, 11)

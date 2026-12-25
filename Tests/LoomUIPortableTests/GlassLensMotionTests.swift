@@ -188,14 +188,58 @@ final class GlassLensMotionTests: XCTestCase {
         XCTAssertEqual(springs.frame(at: 12, grid: nil).midX, next.midX, accuracy: 0.01)
         XCTAssertTrue(springs.isSettled(at: 13))
     }
+
+    func testALensWithoutAFrameGridStartsEachMoveWhenItCame() {
+        var springs = LoomGlassLensSprings(followsTabs: true)
+        let next = rest.offsetBy(dx: 90, dy: 0), hold = 5 + GlassLensMotion.tabHold
+        springs.place(rest, progress: 0)
+        springs.move(to: next.insetBy(dx: -8, dy: -8), progress: 1, receipt: 5)
+        springs.move(to: next, progress: 0, receipt: 5.05)
+        springs.start(until: 4.9)
+        XCTAssertEqual(springs.frame(at: 4.9, grid: nil), rest)
+        springs.start(until: hold - 0.01)
+        XCTAssertEqual(springs.progress(at: hold - 0.01, grid: nil), 1, accuracy: 0.05)
+        XCTAssertFalse(springs.isSettled(at: 20), "the drop is still waiting")
+        springs.start(until: 6)
+        XCTAssertLessThan(springs.progress(at: 6, grid: nil), 0.01, "the drop starts at its own time, not at the next frame")
+        XCTAssertTrue(springs.isSettled(at: 9))
+    }
+
+    func testAMovingTabLensIsSquashedUntilItStops() {
+        var springs = LoomGlassLensSprings(followsTabs: true)
+        let rest = CGRect(x: 0, y: 4, width: 98, height: 40), next = rest.offsetBy(dx: 196, dy: 0).insetBy(dx: -8, dy: -8)
+        func shown(_ time: Double) -> (plain: CGRect, shown: CGRect) {
+            springs.start(until: time)
+            let plain = springs.frame(at: time, grid: nil)
+            return (plain, springs.flexed(plain, at: time, grid: nil))
+        }
+        springs.place(rest, progress: 0)
+        springs.move(to: rest.insetBy(dx: -8, dy: -8), progress: 1, receipt: 0)
+        springs.move(to: next, progress: 1, receipt: 0.3)
+        var squashed = 0.0
+        for frame in 0 ... 30 {
+            let (plain, shown) = shown(0.3 + Double(frame) / 60)
+            squashed = max(squashed, abs(Double(shown.width / plain.width) - 1))
+        }
+        XCTAssertGreaterThan(squashed, 0.02)
+        XCTAssertFalse(springs.isSettled(at: 0.8))
+        for frame in 31 ... 240 { _ = shown(0.3 + Double(frame) / 60) }
+        XCTAssertTrue(springs.isSettled(at: 4.4))
+        XCTAssertEqual(shown(4.4).shown, next)
+        springs.move(to: rest, progress: 1, receipt: 4.5)
+        for frame in 0 ... 6 { _ = shown(4.5 + Double(frame) / 60) }
+        springs.place(rest, progress: 0)
+        XCTAssertTrue(springs.isSettled(at: 4.6), "a placed lens has no shape left from its last move")
+        XCTAssertEqual(shown(4.6).shown, rest)
+    }
 }
 
 final class TabGroupStretchTests: XCTestCase {
-    func testABarThatCanReorderStretchesOnlyWhereAskedAndNeverWithoutTheOption() {
+    func testABarThatCanReorderStretchesOnlyUnderAGlassLensAndNeverWithoutTheOption() {
         for elastic in [false, true] {
             for asked in [false, true] {
                 var state = LoomTabGroupState(elastic: elastic)
-                state.stretchesUntilReorder = asked
+                state.hasGlassLens = asked
                 state.apply(.init(.record(["reorder": .bool(true)])), .init())
                 XCTAssertEqual(state.stretches, elastic && asked)
                 state.apply(.init(.record(["reorder": .bool(false)])), .init())
@@ -249,6 +293,9 @@ final class TabGroupStretchTests: XCTestCase {
         XCTAssertTrue(tabLens(optics: 0, progress: 0).icons(canvas: [402, 250], scale: 1).isEmpty)
         XCTAssertEqual(tabLens(optics: 0.125, progress: 0).iconOpacity, 0.5)
         XCTAssertEqual(tabLens(optics: 0.4, progress: 0).iconOpacity, 1)
+        let rising = tabLens(optics: 0.5, progress: 0.25)
+        XCTAssertEqual(rising.magnification, 1.04)
+        XCTAssertEqual([rising.innerShadow.drop, rising.innerShadow.blur, rising.innerShadow.opacity], [3.5, 1.5, 0.03])
     }
 
     func testStretchedTabLensKeepsItsOwnValues() throws {
