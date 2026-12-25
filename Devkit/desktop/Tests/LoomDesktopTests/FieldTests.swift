@@ -1444,9 +1444,9 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.label), menu.rows.map { $0.command.title })
         XCTAssertEqual(nodes.map(\.role), menu.rows.map { _ in .menuItem })
         XCTAssertEqual(nodes.filter(\.enabled).map(\.label), ["Cut", "Copy", "Paste", "Delete", "Select All"])
-        XCTAssertEqual(nodes.first?.frame, menu.rows.first?.frame.offsetBy(dx: 100, dy: 50))
+        XCTAssertEqual(nodes.first?.frame, menu.rows.first?.frame)
         XCTAssertTrue(child.takes("down", modifiers: 0))
-        XCTAssertEqual(child.accessNodes().filter(\.focused).map(\.label), ["Cut"])
+        XCTAssertEqual(window.accessNodes().filter(\.focused).map(\.label), ["Cut"])
         child.perform(page, .edit, value: .nan, text: "x")
         XCTAssertEqual(field.edit.text, "one two")
         for label in ["Undo", "Select All"] {

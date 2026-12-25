@@ -81,6 +81,7 @@ extension Screen: LoomViewSurface {
         }
         images.wear(request.context.theme)
         images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        painter.presentedElements = { [weak self] in self?.hostingView?.presentedElements ?? [] }
         painter.hostsContent = { [weak self] element in self?.hostingView?.hostsContent(of: element) == true }
         hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
         images.hostSize = { [weak self] name in
@@ -101,6 +102,50 @@ extension Screen: LoomViewSurface {
     func focusInput(_ element: Element) -> Bool { !element.style.disabled && focus(element, selectAll: false) }
 
     func releasePointerLock() { PointerLock.end(on: self) }
+    var holdsPointer: Bool { PointerLock.holds(self) }
+    var showsInputCaptureHint: Bool { PointerLock.shownHint(on: self, at: clock.now) != nil }
+
+    func hideInputCaptureHint() {
+        guard captureHintStart != nil else { return }
+        captureHintStart = nil
+        loom_host_redraw()
+    }
+
+    func takesGameKey(_ name: String, down: Bool, isRepeat: Bool) -> Bool {
+        loom_host_redraw()
+        return down ? operate(name) || playKey(name, modifiers: isRepeat ? 32 : 0) != nil : releaseKey(name)
+    }
+
+    private func swipeHandler(at p: CGPoint) -> Element? { hit(p) { $0.style.onSwipe != nil && !$0.style.disabled }?.element }
+
+    func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
+        LoomPointerLockPolicy.gestureCaptureAction(
+            kind: kind, containsPoint: true, hasScrollHandlers: runtime.scrollHandlers, hasScrollHandlerAtPoint: scrollHandler(at: p) != nil,
+            hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: magnified(at: p) != nil, hasRotateAtPoint: false
+        ) != .none
+    }
+
+    func deliverGesture(_ event: LoomInputEvent, at p: CGPoint) {
+        guard event.eventKind == .scroll else {
+            if event.eventKind == .magnify { _ = magnify(event, at: p) }
+            return
+        }
+        guard event.eventPhase.isDisjoint(with: [.ended, .cancelled]) else {
+            painter.swipes.lift(cancelled: event.eventPhase.contains(.cancelled))
+            return endScrollRoute(event.eventPhase)
+        }
+        let precise = event.hasPreciseScrollingDeltas, unit = precise ? 1 : Self.wheelLineHeight
+        let dx = Double(event.scrollingDeltaX) * unit, dy = Double(event.scrollingDeltaY) * unit
+        endGlide()
+        if let e = scrollAction(at: p, dx: dx, dy: dy, precise: precise) {
+            glideOwner = GlideOwner(e, .action)
+            for child in sequence(first: self, next: \.parent) { child.parent?.glideOwner = GlideOwner(screen: child) }
+        } else if precise, painter.swipes.tracks {
+            painter.swipes.move(by: CGFloat(dx))
+        } else if precise, abs(dx) > abs(dy), let e = swipeHandler(at: p) {
+            painter.swipes.beginView(e, by: CGFloat(dx))
+        }
+    }
 
     func showInputCaptureHint() {
         captureHintStart = clock.now
@@ -177,7 +222,7 @@ extension Screen: LoomViewSurface {
             var canvas = canvas
             background.map { canvas.fill(bounds, $0) }
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
-            if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area) } }
+            if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area, raised: painter.isPresented(element)) } }
         }
     }
 
@@ -220,7 +265,8 @@ extension Screen: LoomViewSurface {
     }
 
     var observesLiveScroll: Bool { hostingView?.observesLiveScroll == true }
-    func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started) }
+    func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started, gesture: liveScrollIsGesture) }
+    func isScrollTouched(_ element: Element) -> Bool { Self.touchedScroll === element }
     func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
     func skipNextAppearances() { painter.transitions.quiet = true }
     func shownOpacity(of element: Element) -> Double { painter.animations.shownOpacity(of: element) ?? Look.opacity(element) }
@@ -413,6 +459,7 @@ extension Screen: LoomViewSurface {
         hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
+        isWithheld = { [weak self] in self?.hostingView?.isWithheldFromAccessibility(readsSensitive: $0) == true }
         accessHost = { [weak self] in
             guard let view = self?.hostingView, let detached = sequence(first: view as LoomHostView, next: \.superview).first(where: { ($0 as? LoomView)?.hostAccessibilityParent != nil }) else { return (false, nil) }
             let host = detached.accessibilityParent()
@@ -486,7 +533,7 @@ final class DesktopStage: LoomWindowSystem {
         var magnification: CGFloat = 0
         let rotation: Float = 0
         var keyCode: UInt16 = 0
-        let isARepeat = false
+        var isARepeat = false
         var characters: String?
         var charactersIgnoringModifiers: String? { characters }
         var onReach: ((LoomHostView) -> Void)?
@@ -594,6 +641,7 @@ final class DesktopStage: LoomWindowSystem {
         var turn = 0.0
         var raises = false
         var lifts = false
+        var presented: RaisedLayer.Presented?
         var mirror = CGPoint(x: 1, y: 1)
         var mask: LoomShownMask?
         var members: [Placed] = []
@@ -671,6 +719,7 @@ final class DesktopStage: LoomWindowSystem {
     private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
+    private var menuPresses: Set<UInt32> = []
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private var session: UInt32 = 0
@@ -821,7 +870,7 @@ final class DesktopStage: LoomWindowSystem {
         hosted = [:]
         order = []
         (screen.raised, screen.lifted) = ([:], [:])
-        let raising = Set(all.compactMap { item in item.raises ? item.document.map(ObjectIdentifier.init) : nil })
+        let raising = Set(all.compactMap { item in item.raises && item.presented == nil ? item.document.map(ObjectIdentifier.init) : nil })
         let lifting = Set(all.compactMap { item in item.lifts ? item.document.map(ObjectIdentifier.init) : nil })
         var drawn: [String: Picture] = [:]
         painted = [:]
@@ -856,7 +905,7 @@ final class DesktopStage: LoomWindowSystem {
             }
             if item.raises || item.lifts {
                 if let view = item.document, view.paintsDocument, let surface = view.surface as? Screen {
-                    if item.lifts { screen.lifted[id] = surface } else { screen.raised[id] = surface }
+                    if item.lifts { screen.lifted[id] = surface } else { screen.raised[id] = RaisedLayer(screen: surface, presented: item.presented) }
                     raises = true
                 }
             } else if let view = item.document {
@@ -941,7 +990,7 @@ final class DesktopStage: LoomWindowSystem {
         let radius = view.shownCornerRadius > 0 ? view.shownCornerRadius * min(scale.width, scale.height) : radius
         let own = frame.intersection(clip), standing = (view as? LoomView).map { putInPlace($0) } ?? []
         let subviews = standing.isEmpty ? view.paintedSubviews : view.paintedSubviews.filter { !standing.contains(ObjectIdentifier($0)) }
-        var raisedDocument: Placed?, liftedDocument: Placed?
+        var raisedDocument: Placed?, liftedDocument: Placed?, raisedLevel: CGFloat = 1
         defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
             if view.preventsCapture { screen.isShielded = true }
@@ -961,6 +1010,16 @@ final class DesktopStage: LoomWindowSystem {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
+        if let host = view as? LoomPresentationHost, let (document, element) = host.presented, scale.width > 0, scale.height > 0, inner.width > 0, inner.height > 0 {
+            let origin = CGPoint(x: (frame.minX - inner.minX) / scale.width, y: (frame.minY - inner.minY) / scale.height), parts = Painter.RaisedParts()
+            func layer(_ isForeground: Bool) -> Placed {
+                let presented = RaisedLayer.Presented(element: element, origin: origin, isForeground: isForeground, parts: parts, takes: { [weak host] in host?.takesForeground(at: $0) == true })
+                return Placed(id: Self.id(view) + (isForeground ? ".foreground" : ".presented"), fill: .clear, document: document, frame: inner, scale: scale, clip: inner, radius: inner == frame ? radius : 0, corners: corners, opacity: opacity, raises: true, presented: presented)
+            }
+            placed.append(layer(false))
+            if document.runtime.document.uses(.aboveNatives) { raisedDocument = layer(true) }
+        }
+        if let document = raisedDocument?.document, raisedDocument?.presented == nil { raisedLevel = document.contentLayer.zPosition }
         if let container = view as? LoomNativeContainerView { return collect(contentOf: container, in: frame, scale: scale, clip: inner, radius: radius, corners: corners, opacity: opacity, into: &placed) }
         if let document = view as? LoomView, scale.width > 0, scale.height > 0 {
             let near = inner.offsetBy(dx: -frame.minX, dy: -frame.minY)
@@ -973,7 +1032,7 @@ final class DesktopStage: LoomWindowSystem {
                 placed.append(lifted)
                 liftedDocument = nil
             }
-            if let raised = raisedDocument, let document = raised.document, (child.layer?.zPosition ?? 0) > document.contentLayer.zPosition {
+            if let raised = raisedDocument, (child.layer?.zPosition ?? 0) > raisedLevel {
                 placed.append(raised)
                 raisedDocument = nil
             }
@@ -1132,13 +1191,46 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, entersPane(back: modifiers & 1 != 0) { return true }
-        guard let code = LoomKeyNames.code(of: name) else { return false }
-        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
+        return window.send(event)
+    }
+
+    private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32) -> Input? {
+        guard let code = LoomKeyNames.code(of: name) else { return nil }
+        let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
         event.eventModifiers = Screen.flags(name == "tab" ? modifiers & ~16 : modifiers)
-        return window.send(event)
+        return event
+    }
+
+    private var offersInput: Bool { window.focusTarget is LoomView && !isTyping && Desktop.screen === screen && Desktop.card == nil && !screen.showsMenu }
+
+    func offersKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard modifiers & 30 == 0, offersInput, let event = key(.keyDown, name, modifiers: modifiers) else { return false }
+        event.isARepeat = modifiers & 32 != 0
+        offeredKey = event
+        return LoomPortableInput.shared.offer(event)
+    }
+
+    func forgetOfferedKey() { offeredKey = nil }
+
+    func offersKeyUp(_ name: String) -> Bool {
+        guard window.focusTarget is LoomView, let event = key(.keyUp, name, modifiers: 0) else { return false }
+        return LoomPortableInput.shared.offer(event)
+    }
+
+    func offersWheel(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
+        guard offersInput else { return false }
+        let event = wheel([], p, dx: dx / Screen.wheelLineHeight, dy: dy / Screen.wheelLineHeight)
+        event.hasPreciseScrollingDeltas = false
+        return LoomPortableInput.shared.offer(event)
+    }
+
+    func offersPinch(_ p: CGPoint, by magnification: Double, _ phase: Screen.Pinch) -> Bool {
+        offersInput && LoomPortableInput.shared.offer(Self.pinch(in: window, at: p, by: magnification, phase) { _ in })
     }
 
     private func pane(at p: CGPoint) -> PaintedPane? {
@@ -1179,6 +1271,8 @@ final class DesktopStage: LoomWindowSystem {
             "textX": .double(Double(caret.minX)), "textY": .double(Double(caret.minY)), "textHeight": .double(Double(caret.height)),
         ]
     }
+
+    private var offeredKey: Input?
 
     private var typing: (pane: PaintedPane, text: PaneText)? {
         guard screen.painter.menu == nil, screen.painter.hostMenu == nil, let pane = window.focusTarget as? PaintedPane, pane.window === window, let text = pane.text else { return nil }
@@ -1239,9 +1333,18 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        let showsMenu = screen.showsMenu
+        switch kind {
+        case 1 where showsMenu:
+            menuPresses.insert(button)
+            return false
+        case 1: menuPresses.remove(button)
+        case 2 where menuPresses.remove(button) != nil: return false
+        default: break
+        }
         if kind == 1 || !window.isPressingText, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
-        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3
+        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
 
     func handling(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32, _ body: () -> Void) {
@@ -1269,6 +1372,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
+        guard !screen.showsMenu else { return false }
         let began = !scrolling
         scrolling = true
         cancelRest()
@@ -1291,6 +1395,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func endScroll(_ phase: LoomEventPhase) -> Bool {
+        Screen.touchedScroll = nil
         guard scrolling else { return false }
         (scrolling, gesture) = (false, [])
         cancelRest()
@@ -1327,6 +1432,11 @@ final class DesktopStage {
     func holder(of _: String) -> Screen? { nil }
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
+    func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
+    func forgetOfferedKey() {}
+    func offersKeyUp(_: String) -> Bool { false }
+    func offersWheel(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
+    func offersPinch(_: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }
     func publishText(on _: Screen) -> Bool { false }

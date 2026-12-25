@@ -466,10 +466,9 @@ final class ChildScreenTests: XCTestCase {
         let far = CGPoint(x: 100, y: 200)
         XCTAssertTrue(page.child(far) === below)
         press(CGPoint(x: 20, y: 55), button: 1)
-        XCTAssertNotNil(above.painter.menu)
-        XCTAssertTrue(page.child(far) === above)
+        XCTAssertNotNil(above.openMenu)
         press(CGPoint(x: 195, y: 295))
-        XCTAssertNil(above.painter.menu)
+        XCTAssertNil(above.openMenu)
         XCTAssertTrue(page.child(far) === below)
     }
 }

@@ -71,14 +71,6 @@ public final class WindowsPlatform: PlatformServicing {
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
     public func makeVideoEditSession(url: URL) -> PlatformVideoEditSession? { HostVideoEditSession(url) }
     public func makeVideoFileExport(_ request: PlatformVideoFileExportRequest) -> PlatformVideoFileExport? { HostVideoFileExport(request) }
-
-    public func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? {
-        WindowsAACEncoder(configuration: configuration, open: HostAACSession.init)
-    }
-
-    public func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? {
-        WindowsH264Encoder(configuration: configuration, open: HostH264Session.init)
-    }
     #endif
     public let location: PlatformLocation
     public let userVerification: PlatformUserVerification
@@ -195,6 +187,8 @@ public final class WindowsPlatform: PlatformServicing {
 
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
     public func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
+    public func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { base.makeAACEncoder(configuration) }
+    public func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { base.makeH264Encoder(configuration) }
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
 
     public static func copy(_ text: String) -> Bool {

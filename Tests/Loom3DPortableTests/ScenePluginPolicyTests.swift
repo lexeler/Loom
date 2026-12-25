@@ -55,4 +55,12 @@ final class ScenePluginPolicyTests: XCTestCase {
         XCTAssertFalse(ScenePluginPolicy.relaysDrawables(ticking: true, clockFps: 60), "at 60 fps or less the last drawable is free well before the next frame")
         XCTAssertFalse(ScenePluginPolicy.relaysDrawables(ticking: false, clockFps: 0), "one-off renders keep the synchronous path")
     }
+
+    func testAPictureIsStretchedOnlyByASmallChangeOfSize() {
+        XCTAssertTrue(ScenePluginPolicy.stretchesPicture(width: 640, height: 400, from: (600, 400)), "a window that is resized")
+        XCTAssertTrue(ScenePluginPolicy.stretchesPicture(width: 900, height: 400, from: (600, 400)), "one side only")
+        XCTAssertTrue(ScenePluginPolicy.stretchesPicture(width: 64, height: 64, from: (0, 0)))
+        XCTAssertFalse(ScenePluginPolicy.stretchesPicture(width: 240, height: 240, from: (96, 96)), "a canvas that jumps keeps the old picture unscaled")
+        XCTAssertFalse(ScenePluginPolicy.stretchesPicture(width: 64, height: 64, from: (220, 220)))
+    }
 }

@@ -61,16 +61,16 @@ extension LoomAsepriteDocument {
             let layer = layers[item.layer]
             let source = item.cel.flatMap { resolvedCel($0, chain: 0) }
             guard source != nil || item.cel == nil && tree.draws(item.layer, cels) else { continue }
-            guard layer.blendMode == 0 else {
-                throw LoomAsepriteError("aseprite layer \(layer.name) has a blend mode other than Normal, merge it down first")
+            guard let mode = LoomAsepriteBlendMode(rawValue: layer.blendMode, isGray: depth == 16) else {
+                throw LoomAsepriteError("aseprite layer \(layer.name) has blend mode \(layer.blendMode), which this reader doesn't know")
             }
             if let cel = item.cel, let source {
                 guard depth != 8 || !palette.isEmpty else { throw LoomAsepriteError("aseprite indexed sprite is missing its palette chunk") }
-                draw(source, placedAs: cel, colors: layer.isBackground ? colors.background : colors.clear, into: &canvas)
-            } else if layer.opacity == 255 {
+                draw(source, placedAs: cel, colors: layer.isBackground ? colors.background : colors.clear, mode: mode, into: &canvas)
+            } else if !tree.needsPicture[item.layer] {
                 try compose(tree.children[item.layer], of: tree, cels: cels, colors: colors, into: &canvas)
             } else {
-                var picture = [UInt32](repeating: 0, count: canvas.count), blender = Blender(opacity: Float(layer.opacity) / 255)
+                var picture = [UInt32](repeating: 0, count: canvas.count), blender = Blender(opacity: Float(layer.opacity) / 255, mode: mode)
                 try compose(tree.children[item.layer], of: tree, cels: cels, colors: colors, into: &picture)
                 for i in picture.indices where picture[i] != 0 { canvas[i] = blender.draw(picture[i], over: canvas[i]) }
             }
@@ -86,7 +86,7 @@ extension LoomAsepriteDocument {
                 var group = tree.group[cel.layer]
                 while let layer = group, !isCounted[layer] {
                     isCounted[layer] = true
-                    if layers[layer].opacity != 255 { drawn += width * height }
+                    if tree.needsPicture[layer] { drawn += width * height }
                     group = tree.group[layer]
                 }
             }
@@ -103,11 +103,11 @@ extension LoomAsepriteDocument {
         return cel
     }
 
-    private func draw(_ source: Cel, placedAs cel: Cel, colors: [UInt32], into canvas: inout [UInt32]) {
+    private func draw(_ source: Cel, placedAs cel: Cel, colors: [UInt32], mode: LoomAsepriteBlendMode, into canvas: inout [UInt32]) {
         let columns = max(0, -cel.x) ..< max(0, -cel.x, min(source.width, width - cel.x))
         let rows = max(0, -cel.y) ..< max(0, -cel.y, min(source.height, height - cel.y))
         let opacity = Float(cel.opacity) / 255.0 * Float(layers[cel.layer].opacity) / 255.0
-        var blender = Blender(opacity: opacity)
+        var blender = Blender(opacity: opacity, mode: mode)
         let pixels = source.pixels
         switch depth {
         case 32:
@@ -164,6 +164,7 @@ private struct LayerTree {
     private(set) var top: [Int] = []
     private(set) var children: [[Int]]
     private(set) var group: [Int?]
+    private(set) var needsPicture: [Bool] = []
 
     init(_ document: LoomAsepriteDocument) {
         let layers = document.layers
@@ -181,6 +182,11 @@ private struct LayerTree {
             }
             parents.append(index)
         }
+        needsPicture = [Bool](repeating: false, count: layers.count)
+        for index in layers.indices.reversed() where layers[index].kind == .group {
+            needsPicture[index] = layers[index].opacity != 255 || layers[index].blendMode != 0
+                || children[index].contains { layers[$0].kind == .group ? needsPicture[$0] : layers[$0].blendMode != 0 }
+        }
     }
 
     func draws(_ layer: Int, _ cels: [[LoomAsepriteDocument.Cel]]) -> Bool {
@@ -190,19 +196,21 @@ private struct LayerTree {
 
 private struct Blender {
     private let opacity: Float
+    private let mode: LoomAsepriteBlendMode
     private let isOpaque: Bool
     private var source: UInt32 = 0
     private var backdrop: UInt32 = 0
     private var blended: UInt32 = 0
 
-    init(opacity: Float) {
+    init(opacity: Float, mode: LoomAsepriteBlendMode) {
         self.opacity = opacity
+        self.mode = mode
         isOpaque = opacity == 1
     }
 
     @inline(__always)
     mutating func draw(_ color: UInt32, over pixel: UInt32) -> UInt32 {
-        if isOpaque, color & 0xFF == 0xFF || pixel & 0xFF == 0 { return color }
+        if isOpaque, pixel & 0xFF == 0 || mode == .normal && color & 0xFF == 0xFF { return color }
         if color != source || pixel != backdrop {
             source = color
             backdrop = pixel
@@ -217,10 +225,25 @@ private struct Blender {
         let alpha = sourceAlpha + backdropAlpha * (1 - sourceAlpha)
         guard alpha > 0 else { return pixel }
         var result = UInt32(alpha * 255.0 + 0.5)
-        for shift in [UInt32(8), 16, 24] {
-            let s = Float((color >> shift) & 0xFF), d = Float((pixel >> shift) & 0xFF)
-            result |= UInt32((s * sourceAlpha + d * backdropAlpha * (1 - sourceAlpha)) / alpha + 0.5) << shift
+        guard mode != .normal else {
+            for shift in [UInt32(8), 16, 24] {
+                let s = Float((color >> shift) & 0xFF), d = Float((pixel >> shift) & 0xFF)
+                result |= UInt32((s * sourceAlpha + d * backdropAlpha * (1 - sourceAlpha)) / alpha + 0.5) << shift
+            }
+            return result
         }
+        let source = LoomAsepriteColor(r: Float((color >> 24) & 0xFF) / 255, g: Float((color >> 16) & 0xFF) / 255, b: Float((color >> 8) & 0xFF) / 255)
+        let back = LoomAsepriteColor(r: Float((pixel >> 24) & 0xFF) / 255, g: Float((pixel >> 16) & 0xFF) / 255, b: Float((pixel >> 8) & 0xFF) / 255)
+        let mixed = mode.mix(backdrop: back, source: source)
+        let sourceShare = sourceAlpha * (1 - backdropAlpha) / alpha
+        let blendShare = sourceAlpha * backdropAlpha / alpha
+        let backdropShare = backdropAlpha * (1 - sourceAlpha) / alpha
+        func mixedByte(_ own: Float, _ blend: Float, _ behind: Float) -> UInt32 {
+            UInt32(min(1, max(0, own * sourceShare + blend * blendShare + behind * backdropShare)) * 255.0 + 0.5)
+        }
+        result |= mixedByte(source.r, mixed.r, back.r) << 24
+        result |= mixedByte(source.g, mixed.g, back.g) << 16
+        result |= mixedByte(source.b, mixed.b, back.b) << 8
         return result
     }
 }
@@ -321,13 +344,22 @@ extension LoomAsepriteDocument {
                 name = "\(name)\(counter)"
             }
             used.insert(name)
-            clips.append(LoomSpriteClip(name: name, frames: sequence, fps: Self.fps(durations[tag.from ... tag.to]), loop: tag.repeatCount == 0))
+            clips.append(LoomSpriteClip(name: name, frames: sequence, fps: Self.fps(durations[tag.from ... tag.to]), holds: Self.holds(sequence, durations), loop: tag.repeatCount == 0))
         }
         if clips.isEmpty {
             let played = durations.prefix(LoomSpriteSheet.maxFramesPerClip)
-            clips = [LoomSpriteClip(name: "default", frames: played.indices.map(Int32.init), fps: played.count > 1 ? Self.fps(played) : 0)]
+            let sequence = played.indices.map(Int32.init)
+            clips = [LoomSpriteClip(name: "default", frames: sequence, fps: played.count > 1 ? Self.fps(played) : 0, holds: Self.holds(sequence, Array(played)))]
         }
         return clips
+    }
+
+    private static func holds(_ frames: [Int32], _ durations: [Int]) -> [Double] {
+        let seconds = frames.map { frame -> Double in
+            let index = Int(frame)
+            return Double(max(1, durations.indices.contains(index) ? durations[index] : 100)) / 1000
+        }
+        return seconds.count > 1 && seconds.contains { $0 != seconds[0] } ? seconds : []
     }
 
     private static func fps(_ durations: ArraySlice<Int>) -> Float {

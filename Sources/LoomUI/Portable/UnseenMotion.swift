@@ -5,9 +5,9 @@ enum LoomUnseenMotion {
     static let moves = ["position", "bounds", "transform", "cornerRadius"]
     private static let harmless = Set(moves + ["appear", "appearOpacity"])
 
-    static func staysOutside(_ shown: CGRect, reaching reach: CGRect, running keys: [String]?, now: () -> CGRect?) -> Bool {
+    static func staysOutside(_ shown: CGRect, reaching reach: CGRect, running keys: @autoclosure () -> [String]?, now: () -> CGRect?) -> Bool {
         guard !overlap(reach, shown) else { return false }
-        guard let keys else { return true }
+        guard let keys = keys() else { return true }
         guard keys.allSatisfy(harmless.contains), let now = now() else { return false }
         return !overlap(reach.union(now), shown)
     }

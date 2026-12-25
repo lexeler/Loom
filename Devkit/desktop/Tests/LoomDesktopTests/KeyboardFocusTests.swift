@@ -426,7 +426,7 @@ final class KeyboardFocusTests: XCTestCase {
         let caret = try XCTUnwrap(child.caret(session, 3..<3))
         XCTAssertGreaterThan(caret.minX, 130)
         XCTAssertEqual(menu.frame.minX, caret.minX, accuracy: 0.01)
-        XCTAssertEqual(menu.frame.minY, caret.maxY - 20, accuracy: 0.01)
+        XCTAssertEqual(menu.frame.minY, caret.maxY, accuracy: 0.01)
         child.key("down", modifiers: 0)
         let selected = try XCTUnwrap(child.openMenu?.selected)
         try menuKey(window)
