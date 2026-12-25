@@ -11,6 +11,9 @@ final class RowMotionTests: XCTestCase {
         "3. A row the plan fades in gets an opacity animation from 0 when its entry directive asks for it",
         "4. A removed row in the plan's fadeOut leaves a snapshot ghost that fades out above the rows and is gone after the motion",
         "5. slideViewport slides the view's layer additively and copies the running slide onto every follower, with the same start, including followers added while it runs",
+        "6. A view hosted in a row slides from the place it was shown at to its new one, along both axes, and fades in with its row",
+        "7. The parts of a reshaping row that changes its size slide up or down from the places they were shown at, on the policy's duration and curve; a new part goes with its row, a part that moves itself is left alone",
+        "8. A row that gets a new height is clipped from the height it was shown at; its running fade, clip and slides of parts go on through a change that does not ask for new ones",
     ]
 
     private let policySource = """
@@ -23,8 +26,40 @@ final class RowMotionTests: XCTestCase {
     Spacer()
     """
 
-    private func policy() throws -> LoomRowMotion.Policy {
-        LoomRowMotion.Policy(document: try LoomCompiler.compile(policySource))
+    private func policy(clips: String = "false") throws -> LoomRowMotion.Policy {
+        LoomRowMotion.Policy(document: try LoomCompiler.compile(policySource.replacingOccurrences(of: "bits => false", with: "bits => \(clips)")))
+    }
+
+    private func makeMessage() throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state head = 0
+        state lines = 1
+        state width = 200
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 10, height: head)
+            VStack(alignment: .leading, spacing: 0) {
+                Rect().frame(width: 60, height: 20).id("text")
+                if lines > 1 { Rect().frame(width: 60, height: 30).id("more") }
+                Rect().frame(width: 20, height: 10).id("time")
+                Rect().frame(width: 20, height: 10).animation(0.25).id("mark")
+            }.frame(width: width).background("#3366ff").id("r1")
+            Spacer()
+        }.fillWidth().fillHeight()
+        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        view.structuralAnimation = 0
+        view.updateNow()
+        return view
+    }
+
+    private func layer(_ id: String, in view: LoomView) throws -> CALayer {
+        try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer, id)
+    }
+
+    private func change(_ state: [String: Int], in view: LoomView, _ motion: LoomRowMotion, _ plan: LoomRowMotionPlan, reshaping: Set<AnyHashable> = []) {
+        motion.begin(view: view, reshaping: reshaping, rows: { self.rows(view) })
+        for (name, value) in state { view.runtime.set(name, .int(value)) }
+        view.updateNow()
+        motion.end(plan, view: view, rows: { self.rows(view) })
     }
 
     private func makeList(_ rows: [Int]) throws -> LoomView {
@@ -107,6 +142,83 @@ final class RowMotionTests: XCTestCase {
             XCTAssertNil(layer.animation(forKey: LoomRowMotion.positionKey))
         }
         XCTAssertFalse(motion.isActive)
+    }
+
+    func testAHostedViewSlidesFromItsPlaceAndFadesInWithItsRow() throws {
+        let view = try makeList([]), root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: try policy())
+        motion.scheduleRestore = { _, work in work() }
+        let known = CALayer(), added = CALayer(), entering = CALayer()
+        func row(at top: CGFloat, hosting hosted: [(layer: CALayer, left: CGFloat)]) -> LoomRowMotion.Target {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (layer, left) in hosted {
+                root.addSublayer(layer)
+                layer.frame = CGRect(x: left, y: top, width: 40, height: 40)
+            }
+            CATransaction.commit()
+            return LoomRowMotion.Target(layers: [], frame: CGRect(x: 0, y: top, width: 200, height: 40), isLayerless: true, natives: hosted.map(\.layer))
+        }
+        motion.begin(view: view, targets: { _, _ in [1: row(at: 0, hosting: [(known, 10)])] })
+        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [0]), view: view, targets: { _, _ in
+            [0: row(at: 0, hosting: [(entering, 10)]), 1: row(at: 40, hosting: [(known, 30), (added, 80)])]
+        })
+
+        for (layer, start) in [(known, CGPoint(x: -20, y: -40)), (added, CGPoint(x: 0, y: -40))] {
+            let slide = try XCTUnwrap(layer.animation(forKey: LoomRowMotion.positionKey) as? CABasicAnimation)
+            XCTAssertTrue(slide.isAdditive)
+            XCTAssertEqual((slide.fromValue as? NSValue)?.pointValue, start)
+            XCTAssertNil(layer.animation(forKey: LoomRowMotion.fadeKey))
+        }
+        let fade = try XCTUnwrap(entering.animation(forKey: LoomRowMotion.fadeKey) as? CABasicAnimation)
+        XCTAssertEqual((fade.fromValue as? NSNumber)?.floatValue, 0)
+        XCTAssertEqual((fade.toValue as? NSNumber)?.floatValue, 1)
+        XCTAssertNil(entering.animation(forKey: LoomRowMotion.positionKey))
+    }
+
+    func testThePartsOfARowThatChangesItsHeightSlideFromWhereTheyWere() throws {
+        LoomLayerPresentation.evaluatesAnimations = true
+        defer { LoomLayerPresentation.evaluatesAnimations = false }
+        let view = try makeMessage(), root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: try policy()), plan = LoomRowMotionPlan(slides: true, resizes: true)
+        motion.scheduleRestore = { _, work in work() }
+        func slide(_ id: String) throws -> CABasicAnimation? { try layer(id, in: view).animation(forKey: LoomRowMotion.innerKey) as? CABasicAnimation }
+        func top(_ id: String, shown: Bool = true) throws -> CGFloat { try XCTUnwrap(LoomRowMotion.frame(of: try layer(id, in: view), presented: shown, in: root)).minY }
+        let start = try top("time")
+
+        change(["lines": 2], in: view, motion, plan, reshaping: [1])
+        let time = try XCTUnwrap(slide("time"))
+        XCTAssertTrue(time.isAdditive)
+        XCTAssertEqual(time.duration, 0.3)
+        XCTAssertEqual(time.timingFunction, CAMediaTimingFunction(name: .linear))
+        XCTAssertEqual(try top("time"), start, accuracy: 0.5)
+        XCTAssertEqual(abs(try top("time", shown: false) - start), 30, accuracy: 0.5)
+        XCTAssertNotNil(try layer("mark", in: view).animation(forKey: "position"))
+        for id in ["text", "more", "mark"] { XCTAssertNil(try slide(id), id) }
+
+        change(["head": 10], in: view, motion, plan, reshaping: [1])
+        XCTAssertEqual(try top("time"), start, accuracy: 0.5)
+        XCTAssertIdentical(try slide("time"), time)
+        change(["lines": 1], in: view, motion, plan, reshaping: [1])
+        XCTAssertEqual(try top("time"), start, accuracy: 0.5)
+        XCTAssertNil(try slide("time"))
+        change(["lines": 2], in: view, motion, plan)
+        XCTAssertNil(try slide("time"))
+    }
+
+    func testARunningFadeAndClipOfARowGoOnInTheNextChange() throws {
+        let view = try makeMessage(), motion = LoomRowMotion(policy: try policy(clips: "true")), row = try layer("r1", in: view)
+        motion.scheduleRestore = { _, work in work() }
+        change(["width": 150], in: view, motion, LoomRowMotionPlan(slides: true, resizes: true))
+        XCTAssertNil(row.mask)
+        change(["lines": 2], in: view, motion, LoomRowMotionPlan(slides: true, resizes: true, fadeIn: [1]))
+        let fade = try XCTUnwrap(row.animation(forKey: LoomRowMotion.fadeKey)), mask = try XCTUnwrap(row.mask), clip = try XCTUnwrap(mask.animation(forKey: LoomRowMotion.clipKey))
+        let bounds = try XCTUnwrap((clip as? CAAnimationGroup)?.animations?.first as? CABasicAnimation)
+        XCTAssertEqual([bounds.fromValue, bounds.toValue].map { ($0 as? NSValue)?.rectValue.height }, [40, 70])
+
+        change(["head": 10], in: view, motion, LoomRowMotionPlan(slides: true))
+        XCTAssertNotNil(row.animation(forKey: LoomRowMotion.positionKey))
+        XCTAssertIdentical(row.animation(forKey: LoomRowMotion.fadeKey), fade)
+        XCTAssertIdentical(row.mask, mask)
+        XCTAssertIdentical(mask.animation(forKey: LoomRowMotion.clipKey), clip)
     }
 
     func testARemovedRowFadesOutAsAGhost() throws {

@@ -79,15 +79,15 @@ public final class LoomSurfaceGradientSpaces {
 public extension LoomView {
     func setGradientSpace(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> LoomColor) {
         gradientSpaces.set(name, offset: offset, color: color)
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: window)
     }
 
     func setGradientSpaceOffset(_ name: String, _ offset: CGFloat) {
-        if gradientSpaces.move(name, offset: offset) { LoomHostMotion.requestFrame() }
+        if gradientSpaces.move(name, offset: offset) { LoomHostMotion.requestFrame(in: window) }
     }
 
     func removeGradientSpace(_ name: String) {
-        if gradientSpaces.remove(name) { LoomHostMotion.requestFrame() }
+        if gradientSpaces.remove(name) { LoomHostMotion.requestFrame(in: window) }
     }
 }
 #endif

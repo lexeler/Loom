@@ -26,6 +26,15 @@ final class ScreenFramesTests: XCTestCase {
         withExtendedLifetime((thirty, screen)) {}
     }
 
+    @MainActor func testALimitedLinkReportsItsNominalDurationAtARateItDoesNotDivide() {
+        let frames = idleFrames()
+        var steps: [Double] = []
+        let link = frames.link(maxFps: 60) { steps.append($0) }
+        for frame in 1...144 { frames.deliver(timestamp: Double(frame - 1) / 144, target: Double(frame) / 144, refresh: 1.0 / 144) }
+        XCTAssertEqual(steps, Array(repeating: 1.0 / 60, count: 48))
+        withExtendedLifetime(link) {}
+    }
+
     @MainActor func testPausedInvalidatedAndReleasedLinksStopTicking() {
         let frames = idleFrames()
         var ticks = [0, 0, 0]

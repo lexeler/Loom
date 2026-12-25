@@ -75,5 +75,10 @@ final class MenuPanelLookTests: XCTestCase {
         XCTAssertEqual(growth(cursor: 150, flipped: false).from, .scale(0.2, about: CGPoint(x: -50, y: -20)))
         XCTAssertEqual(growth(cursor: 150, flipped: true).from, .scale(0.2, about: CGPoint(x: -50, y: 20)))
         XCTAssertEqual(growth(cursor: 900, flipped: false).to, .scale(1, about: CGPoint(x: 100, y: -20)))
+        let spring = LoomSpringCurve(omega: 41.0177, damping: 0.655913)
+        for time in [0, 0.02, 0.05, 0.1, 0.2] {
+            let shown = growth(cursor: 150, flipped: true).transform(at: time), left = 0.8 * CGFloat(spring.remaining(at: time))
+            for (number, wanted) in [(shown.m11, 1 - left), (shown.m22, 1 - left), (shown.m41, -50 * left), (shown.m42, 20 * left)] { XCTAssertEqual(number, wanted, accuracy: 1e-4) }
+        }
     }
 }

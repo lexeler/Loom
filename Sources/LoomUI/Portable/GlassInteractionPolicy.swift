@@ -41,7 +41,6 @@ public enum LoomGlassPressMotion: Equatable {
 }
 
 enum LoomGlassTouchAction: Equatable {
-    case external(LoomGlassStretch?, LoomGlassPressMotion)
     case missingLayer(release: Bool)
     case metal
     case apply(LoomGlassStretch?, LoomGlassPressMotion)
@@ -54,16 +53,14 @@ enum LoomGlassTouchPolicy {
         animated ? (tracking ? .liftOn : .liftOff) : .immediate
     }
 
-    static func decide(start: CGPoint, point: CGPoint, tracking: Bool, animated: Bool, hasExternal: Bool,
+    static func decide(start: CGPoint, point: CGPoint, tracking: Bool, animated: Bool,
                        hasLayer: Bool, metalUsable: @autoclosure () -> Bool, hasMetalGlass: @autoclosure () -> Bool,
-                       isInteractive: @autoclosure () -> Bool, elementSize: @autoclosure () -> CGSize,
-                       layerSize: @autoclosure () -> CGSize) -> LoomGlassTouchAction {
+                       isInteractive: @autoclosure () -> Bool, layerSize: @autoclosure () -> CGSize) -> LoomGlassTouchAction {
         func stretch(_ size: CGSize) -> LoomGlassStretch {
             let delta = LoomGlassTouchPlan.delta(from: start, to: point, tracking: tracking)
             return LoomGlassTouchPlan.stretch(size: size, tracking: tracking, delta: delta)
         }
         let motion = Self.motion(animated: animated, tracking: tracking)
-        if hasExternal { return .external(tracking ? stretch(elementSize()) : nil, motion) }
         guard hasLayer else { return .missingLayer(release: !tracking) }
         let metal = metalUsable()
         let interactive = (metal || tracking) && isInteractive()

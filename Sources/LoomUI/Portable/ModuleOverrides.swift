@@ -85,11 +85,6 @@ extension LoomScreenResolver {
         }
     }
 
-    public func screenModuleResolver(id: String, substitute: (id: String, text: String)? = nil) -> LoomModuleResolver? {
-        let folder = LoomScreenResolver.sources?.url(of: id)?.deletingLastPathComponent()
-        return moduleResolver(folder: folder, active: activeModuleOverrides(), substitute: substitute)
-    }
-
     func moduleOverridden(id: String, bundled: Document) -> (Document, LoomScreenOrigin)? {
         guard !isLocked(id), let catalog = LoomScreenResolver.sources, catalog.hasModules else { return nil }
         let active = activeModuleOverrides()

@@ -4,17 +4,10 @@ import LoomCore
 import LoomGeometry
 
 extension Affine {
-    var isUniform: Bool {
-        let across = hypot(a, b), down = hypot(c, d)
-        return across > 0 && abs(across - down) <= across * 1e-4 && abs(a * c + b * d) <= across * down * 1e-4
-    }
+    var isUniform: Bool { LoomVectorGeometry.uniformScale(a: a, b: b, c: c, d: d) != nil }
 
     fileprivate var linear: CGAffineTransform { CGAffineTransform(a: a, b: b, c: c, d: d, tx: 0, ty: 0) }
     fileprivate var matrix: LoomMatrix { LoomMatrix(a: Float(a), b: Float(b), c: Float(c), d: Float(d), tx: Float(tx), ty: Float(ty)) }
-}
-
-extension VectorNode {
-    var isStroked: Bool { !stroke.isNone && strokeWidth > 0 }
 }
 
 extension VectorContent {
@@ -81,7 +74,7 @@ extension VectorContent {
         guard n.isStroked else { return 0 }
         let join = stroke?.join(n) ?? UInt32(n.join)
         let width = stroke?.lineWidth.map { $0 * (stroke?.unit ?? 1) } ?? Double(n.strokeWidth) * t.magnitude
-        return width * max(join == 0 ? Double(n.miter) : 1, 1.5) / 2
+        return LoomVectorGeometry.strokeReach(width: width, miterLimit: Double(n.miter), mitered: join == 0)
     }
 
     fileprivate func paintedArea(_ index: Int, at t: Affine, stroke: VectorStroke?) -> CGRect {
@@ -137,10 +130,7 @@ extension VectorContent {
     }
 
     func placement(_ g: VectorGradient, on n: VectorNode) -> Affine? {
-        let own = affine(g.transform)
-        if g.userSpace { return own }
-        guard let box = box(n), !box.isEmpty else { return nil }
-        return own.then(.scale(Double(box.width), Double(box.height))).then(.translation(Double(box.minX), Double(box.minY)))
+        gradientTransform(g) { box(n) }.map { Affine($0) }
     }
 }
 

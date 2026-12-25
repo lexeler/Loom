@@ -8,7 +8,7 @@ mod audio;
 mod camera;
 #[cfg(target_os = "windows")]
 mod appearance;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod assistive;
 #[cfg(target_os = "windows")]
 mod capabilities;
@@ -30,6 +30,7 @@ mod drops;
 mod badge;
 mod blur;
 mod field;
+mod frame;
 #[cfg(any(target_os = "windows", test))]
 mod file_name;
 #[cfg(target_os = "linux")]
@@ -113,7 +114,7 @@ mod shader_texture;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod shortcuts;
 mod silhouette;
 #[cfg(target_os = "linux")]
@@ -130,6 +131,9 @@ mod speech;
 mod spelling;
 mod stage;
 mod stages;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod still;
+mod stay;
 mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;

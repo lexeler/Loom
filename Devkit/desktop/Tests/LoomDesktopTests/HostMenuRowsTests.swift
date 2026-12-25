@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import LoomCompiler
 import LoomCore
 import XCTest
 
@@ -497,6 +498,17 @@ final class HostMenuRowsTests: HostMenuTestCase {
         screen.up(rightPoint, button: 0, clicks: 1, modifiers: 0)
         XCTAssertNotNil(screen.hostMenu)
         XCTAssertEqual(delivered().suffix(2), ["slide vol 100 false", "slide vol 100 true"])
+    }
+
+    func testOnlyAnEmojiOfAReactionIsWrittenAsText() throws {
+        func texts(_ reaction: String) throws -> Int {
+            let screen = try Screen(document: LoomCompiler.compile("Media(\"chat-reaction-emoji:\(reaction)\").frame(width: 16, height: 16)"), title: "", size: size, state: [:])
+            screen.type.recorded = []
+            screen.frame(size, scale: 1, time: 0)
+            return try XCTUnwrap(screen.type.recorded).count
+        }
+        for emoji in ["🔥", "👍🏽", "❤️", "👩‍💻"] { XCTAssertEqual(try texts(emoji), 1, emoji) }
+        for name in ["bubble.12.sticker.16.0.👍.", "chathost:e:12:loop", ""] { XCTAssertEqual(try texts(name), 0, name) }
     }
 
     func testHostOnlySliderAndStripIconsAndMediaDrawThroughPainter() throws {

@@ -17,11 +17,7 @@ extension LoomDrawerCurvePlan {
 
 public extension LoomDrawerMotion {
     func move(_ host: LoomHost, to frame: CGRect) {
-        guard let view = host.hostView else { return }
-        let from = view.shownFrame.origin
-        view.frame = frame
-        guard duration > 0, from != frame.origin else { return }
-        view.slide(from: CGPoint(x: from.x - frame.minX, y: from.y - frame.minY), .named("easeOut", duration), completion: nil)
+        host.hostView?.place(in: frame, .named("easeOut", duration))
     }
 }
 

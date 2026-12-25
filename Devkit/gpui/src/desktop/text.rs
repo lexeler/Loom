@@ -1051,9 +1051,14 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
     }
 }
 
+const HANGUL_FILLER: char = '\u{3164}';
+const WORD_JOINER: &str = "\u{2060}";
+
 fn clean_line(text: &str) -> Cow<'_, str> {
-    if text.bytes().any(|b| matches!(b, b'\n' | b'\r')) {
-        Cow::Owned(text.replace(['\n', '\r'], " "))
+    let has_filler = text.contains(HANGUL_FILLER);
+    if has_filler || text.bytes().any(|b| matches!(b, b'\n' | b'\r')) {
+        let line = text.replace(['\n', '\r'], " ");
+        Cow::Owned(if has_filler { line.replace(HANGUL_FILLER, WORD_JOINER) } else { line })
     } else {
         Cow::Borrowed(text)
     }
@@ -1784,7 +1789,7 @@ impl Block {
             for run in part.runs(layout) {
                 for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
                     let emoji = glyphs[0].is_emoji;
-                    let side = raster_size(size, zooms, if emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
+                    let side = raster_size(size, zooms, emoji, device);
                     if side != letters.line.font_size {
                         letters.paint(window, cx);
                         letters.line.font_size = side;
@@ -1877,7 +1882,7 @@ impl Segment {
     fn paint_glyph(&self, font: FontId, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         let device = window.scale_factor();
         let style = self.style(glyph.index);
-        let side = raster_size(style.size * scale, zooms, if glyph.is_emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
+        let side = raster_size(style.size * scale, zooms, glyph.is_emoji, device);
         let at = self.glyph_spot(glyph, x, baseline, scale, side, device);
         let color = ink.unwrap_or(style.color).opacity(opacity);
         let result = if !glyph.is_emoji {
@@ -1920,8 +1925,8 @@ pub fn device_spot([x, y]: [f32; 2], size: Pixels, is_emoji: bool, device: f32) 
     ([steps.div_euclid(i32::from(SUBPIXEL_VARIANTS_X)), whole(y)], steps.rem_euclid(i32::from(SUBPIXEL_VARIANTS_X)) as u8)
 }
 
-fn raster_size(size: f32, zooms: bool, steps: f32, device: f32) -> Pixels {
-    let steps = device * steps;
+pub fn raster_size(size: f32, zooms: bool, is_emoji: bool, device: f32) -> Pixels {
+    let steps = device * if is_emoji { EMOJI_STEPS } else { RASTER_STEPS };
     px(if zooms { (size * steps).round().max(1.) / steps } else { size })
 }
 
@@ -2854,15 +2859,15 @@ pub mod tests {
             let mut sizes = vec![];
             for step in 0..=300 {
                 let exact = 14. * (1. - step as f32 / 10_000.);
-                assert_eq!(raster_size(exact, false, RASTER_STEPS, device), px(exact));
-                let size = raster_size(exact, true, RASTER_STEPS, device);
+                assert_eq!(raster_size(exact, false, false, device), px(exact));
+                let size = raster_size(exact, true, false, device);
                 assert!((f32::from(size) - exact).abs() * device < 0.1251, "{size} instead of {exact} at {device}");
                 sizes.push(size);
             }
             sizes.dedup();
             assert!(sizes.len() < 6, "{} sizes at {device}", sizes.len());
         }
-        assert!(raster_size(0.001, true, RASTER_STEPS, 1.) > px(0.));
+        assert!(raster_size(0.001, true, false, 1.) > px(0.));
     }
 
     #[test]
@@ -3870,6 +3875,21 @@ pub mod tests {
             }
             check(&text.iter().collect::<String>());
         }
+        reset();
+    }
+
+    #[test]
+    fn a_hangul_filler_takes_no_room() {
+        install(bundled());
+        let shape = |text: &std::ffi::CStr| -> (f32, u32) {
+            let count = loom_text_shape(text.into(), c".SystemUIFont".into(), 20., 400., 0, 0.);
+            (0..count).map(|index| loom_text_cluster(index)).fold((0., 0), |(advance, length), cluster| (advance + cluster.advance, length + cluster.length))
+        };
+        assert_eq!(shape(c"\u{3164}"), (0., 1));
+        assert_eq!(shape(c"n\u{3164}n"), (shape(c"nn").0, 3));
+        assert!(shape(c"\u{1100}\u{1161}").0 > 0.);
+        assert!(matches!(clean_line("한국 👨‍👩‍👧 \u{2060}"), Cow::Borrowed(_)));
+        assert_eq!(clean_line("a\n\u{3164}"), "a \u{2060}");
         reset();
     }
 

@@ -70,7 +70,7 @@ pub fn loom_pattern_paint(
     let picture = STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
-        if media.handle == 0 {
+        if media.handle == 0 && media.pixels.is_none() {
             media.expects = [f32::INFINITY; 2];
             return None;
         }
@@ -102,7 +102,7 @@ pub fn loom_pattern_paint(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::exclusive;
+    use super::super::{reset, still::loom_image_from, tests::exclusive};
     use super::*;
 
     fn bytes(image: &EffectImage) -> &[u8] {
@@ -140,6 +140,16 @@ mod tests {
         media.retire_texture();
         assert!(media.texture.is_none());
         assert!(Media::default().texture().is_none());
+    }
+
+    #[test]
+    fn a_picture_made_from_pixels_is_painted_as_a_pattern() {
+        let _guard = exclusive();
+        reset();
+        let id = loom_image_from((&[0u8, 0, 0, 255][..]).into(), 1);
+        assert!(loom_pattern_paint(id, 1, false, 0., 0., 4., 4., 0., 0., 4., 4., 1, 0., 0., 0., 0., 1.));
+        reset();
+        stage::reset();
     }
 
     #[test]

@@ -40,4 +40,14 @@ final class OpacityFollowTests: XCTestCase {
         XCTAssertNil(LoomOpacityFollow.next(1, shown: 1, held: &held))
         XCTAssertNil(held)
     }
+
+    func testOnlyTheInnermostMovingLevelIsLeftOutOfTheOthers() {
+        var levels = LoomFollowedLevels()
+        XCTAssertFalse(levels.add(0.5))
+        XCTAssertTrue(levels.add(0.25, moves: true))
+        XCTAssertFalse(levels.add(0.5, moves: true))
+        XCTAssertEqual(levels.still, 0.25)
+        XCTAssertEqual(levels.rest, 0.0625)
+        XCTAssertEqual(LoomFollowedLevels().rest, 1)
+    }
 }

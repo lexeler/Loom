@@ -4,16 +4,6 @@ public enum LoomContentsGravity: UInt8, Equatable, Sendable {
     case resize, aspect, fill, center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
 }
 
-public struct LoomContentsSpill: Equatable, Sendable {
-    public var bounds: CGRect
-    public var area: CGRect?
-
-    public init(bounds: CGRect, area: CGRect?) {
-        self.bounds = bounds
-        self.area = area
-    }
-}
-
 public enum LoomContentsOverflow {
     public static func placed(_ size: CGSize, gravity: LoomContentsGravity, in bounds: CGRect) -> CGRect {
         var size = size
@@ -53,32 +43,5 @@ public enum LoomContentsOverflow {
     public static func clips(masksToBounds: Bool, cornerRadius: CGFloat, bounds: CGRect, clip: CGRect) -> Bool {
         let covers = clip.minX >= bounds.minX && clip.minY >= bounds.minY && clip.maxX <= bounds.maxX && clip.maxY <= bounds.maxY
         return masksToBounds && (cornerRadius > 0 || !covers)
-    }
-}
-
-public final class LoomContentsSpillCache {
-    private var entries: [UInt64: LoomContentsSpill] = [:]
-    public private(set) var hits = 0
-    public private(set) var misses = 0
-
-    public init() {}
-
-    public func spill(for id: UInt64, bounds: CGRect, measure: () -> CGRect?) -> LoomContentsSpill {
-        if let known = entries[id], known.bounds == bounds {
-            hits += 1
-            return known
-        }
-        misses += 1
-        let spill = LoomContentsSpill(bounds: bounds, area: measure())
-        entries[id] = spill
-        return spill
-    }
-
-    public func invalidate(_ id: UInt64) {
-        entries[id] = nil
-    }
-
-    public func invalidateAll() {
-        entries.removeAll(keepingCapacity: true)
     }
 }

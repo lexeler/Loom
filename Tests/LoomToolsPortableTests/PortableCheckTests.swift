@@ -86,6 +86,26 @@ final class PortableCheckTests: XCTestCase {
         XCTAssertEqual((payload["issues"] as? [[String: Any]])?.count, 0)
     }
 
+    #if !os(Windows)
+    func testCheckReadsAFolderThatIsALink() throws {
+        let folder = try makeDirectory()
+        _ = try write("screens/card.loom", "Text(\"a\")\n", in: folder)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: folder.appendingPathComponent("screens"))
+        for path in ["linked", "linked/"] {
+            let result = LoomPortableCommandLine.run(["loomc", "check", path], currentDirectory: folder)
+            XCTAssertEqual(result.exitCode, 0, result.stdout + result.stderr)
+            XCTAssertTrue(result.stdout.hasPrefix("Checked 1/1 files"), result.stdout)
+        }
+    }
+
+    func testTestFilesAreFoundInAFolderThatIsALink() throws {
+        let folder = try makeDirectory()
+        _ = try write("screens/card.test.loom", "", in: folder)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: folder.appendingPathComponent("screens"))
+        XCTAssertEqual(try LoomTestReport.testFiles(folder.appendingPathComponent("linked")).map(\.lastPathComponent), ["card.test.loom"])
+    }
+    #endif
+
     func testCheckBrokenScreenSkipsMockSidecarAndIncludesExcerpt() throws {
         let folder = try makeDirectory()
         _ = try write("broken.loom", "VStack { Text( }\n", in: folder)

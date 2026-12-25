@@ -69,6 +69,13 @@ public enum LoomFocusTraversal {
         return false
     }
 
+    static func speaksChild(_ child: Element, in parent: Element) -> Bool {
+        let owner = parent.kind.isTransparent ? parent.layoutParent : parent
+        guard let owner, owner.isPager else { return parent.hostsChosenAlternative(child) }
+        guard let page = selectedChild(of: owner) else { return false }
+        return child === page || child.kind.isTransparent && page.isDescendant(of: child)
+    }
+
     public static func speaks(_ focused: Element?, inside row: Element, readsSensitive: @autoclosure () -> Bool) -> Bool {
         guard let focused, focused !== row else { return false }
         for e in sequence(first: focused, next: \.parent) {

@@ -339,7 +339,12 @@ final class GPUIMirror {
     private func mask(of state: GPUILayerState) -> GPUILayerState? {
         guard state.needsMask else { return state.mask }
         state.needsMask = false
-        let layer = state.layer.mask
+        let layer: CALayer?
+        if let loom = state.layer as? LoomLayer {
+            layer = loom.modelHasMask ? loom.mask : nil
+        } else {
+            layer = state.layer.mask
+        }
         guard state.mask?.layer !== layer else { return state.mask }
         if let old = state.mask { drop(old, from: state) }
         state.mask = layer.map { self.state(for: $0, parent: state) }
@@ -396,6 +401,9 @@ final class GPUIMirror {
                 isContainer = Self.classes.isGlassContainer { delegate.isKind(of: $0) }
                 glassContainers[key] = isContainer
             }
+        }
+        if let motion = layer as? LoomMotionLayer {
+            return (motion.modelHasBackgroundFilters ? .material : .plain, isContainer)
         }
         return (layer.backgroundFilters?.isEmpty ?? true ? .plain : .material, isContainer)
     }

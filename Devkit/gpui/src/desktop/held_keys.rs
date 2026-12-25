@@ -9,15 +9,20 @@ struct Held {
 }
 
 #[derive(Default)]
-pub struct Kept(Vec<Held>);
+pub struct Kept {
+    keys: Vec<Held>,
+    modifiers: u32,
+}
 
 pub fn swap(kept: &mut Kept) {
-    HELD.with_borrow_mut(|held| std::mem::swap(held, &mut kept.0));
+    HELD.with_borrow_mut(|held| std::mem::swap(held, &mut kept.keys));
+    kept.modifiers = MODIFIERS.replace(kept.modifiers);
 }
 
 thread_local! {
     static RELEASED: Cell<Option<extern "C" fn(char_p::Raw)>> = const { Cell::new(None) };
     static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
+    static MODIFIERS: Cell<u32> = const { Cell::new(0) };
 }
 
 fn is_character(key: &str) -> bool {
@@ -58,8 +63,13 @@ pub fn release_all() -> bool {
     report(HELD.take())
 }
 
+pub fn change_modifiers(modifiers: u32) -> bool {
+    MODIFIERS.replace(modifiers) != modifiers
+}
+
 pub fn forget() {
     HELD.take();
+    MODIFIERS.take();
 }
 
 #[ffi_export]
@@ -71,16 +81,21 @@ pub fn loom_host_on_key_up(released: extern "C" fn(char_p::Raw)) {
 mod tests {
     use super::*;
     use crate::desktop::{media, window};
-    use gpui::{KeyUpEvent, Keystroke, PlatformInput, TestAppContext, VisualTestContext, px, size};
+    use gpui::{KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, PlatformInput, TestAppContext, VisualTestContext, px, size};
 
     thread_local! {
         static REPORTS: Cell<usize> = const { Cell::new(0) };
+        static MASKS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
     extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
     extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
-    extern "C" fn key(_: u32, _: u32, _: u32) {}
+    extern "C" fn key(kind: u32, _: u32, modifiers: u32) {
+        if kind == 1 {
+            MASKS.with_borrow_mut(|masks| masks.push(modifiers));
+        }
+    }
     extern "C" fn count(_: char_p::Raw) {
         REPORTS.set(REPORTS.get() + 1);
     }
@@ -90,6 +105,7 @@ mod tests {
         window::install_hooks(frame, mouse, scroll, key);
         loom_host_on_key_up(count);
         REPORTS.take();
+        MASKS.take();
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), window::screen_view);
         let mut visual = VisualTestContext::from_window(handle.into(), &cx);
@@ -164,6 +180,39 @@ mod tests {
             assert_eq!((REPORTS.take(), names().len()), (2, 0));
             down(visual, "right", true);
             assert_eq!(up(visual, "right"), 0);
+        });
+    }
+
+    fn hold(visual: &mut VisualTestContext, modifiers: Modifiers) -> Vec<u32> {
+        let event = ModifiersChangedEvent { modifiers, capslock: Default::default() };
+        visual.update(|window, cx| window.dispatch_event(PlatformInput::ModifiersChanged(event), cx));
+        MASKS.take()
+    }
+
+    #[test]
+    fn a_change_of_the_modifiers_is_told_once() {
+        with_window(|visual| {
+            let shift = Modifiers { shift: true, ..Modifiers::default() };
+            assert_eq!(hold(visual, shift), [1]);
+            assert_eq!(hold(visual, shift), Vec::<u32>::new());
+            assert_eq!(hold(visual, Modifiers { alt: true, ..shift }), [5]);
+            down(visual, "shift-left", false);
+            assert_eq!(hold(visual, Modifiers::default()), [0]);
+        });
+    }
+
+    #[test]
+    fn a_window_that_loses_focus_lets_the_modifiers_go() {
+        with_window(|visual| {
+            let control = Modifiers { control: true, ..Modifiers::default() };
+            assert_eq!(hold(visual, control).len(), 1);
+            visual.deactivate_window();
+            visual.run_until_parked();
+            assert_eq!(MASKS.take(), [0]);
+            assert_eq!(hold(visual, Modifiers::default()), Vec::<u32>::new());
+            visual.update(|window, _| window.activate_window());
+            visual.run_until_parked();
+            assert_eq!(hold(visual, control).len(), 1);
         });
     }
 }

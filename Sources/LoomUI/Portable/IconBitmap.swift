@@ -21,15 +21,13 @@ public struct LoomIconBitmap {
     public var bytes: Int { LoomIconImagePlan.bitmapBytes(bytesPerRow: image.bytesPerRow, height: image.height) }
 
     func paint<T: LoomIconPaintTarget>(on target: T, rect: CGRect, tint: LoomColor?) {
-        guard LoomIconDrawPlan.shouldDraw(rect: rect) else { return }
-        let fill = tint ?? color
-        let mode = LoomIconDrawPlan.paintMode(isMask: isMask, hasFill: fill != nil)
-        guard let fill else {
+        guard rect.width > 0, rect.height > 0 else { return }
+        guard let fill = tint ?? color else {
             target.draw(image, in: rect)
             return
         }
         target.save()
-        if mode == .mask {
+        if isMask {
             target.clip(rect, mask: image)
         } else {
             target.beginLayer()
@@ -37,7 +35,7 @@ public struct LoomIconBitmap {
             target.sourceIn()
         }
         target.fill(rect, color: fill)
-        if mode == .tintedLayer { target.endLayer() }
+        if !isMask { target.endLayer() }
         target.restore()
     }
 }

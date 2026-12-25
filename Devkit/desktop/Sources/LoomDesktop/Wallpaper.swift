@@ -5,24 +5,17 @@ struct Wallpaper {
     let inks: [Ink]
     let phase: Int
     let duration: Double
-    let rotation: Double
+    let rotation: CGFloat
     let canvas: Value?
     let pattern: WallpaperPattern?
 
     init?(_ value: Value, _ palette: Palette) {
-        guard case let .record(g) = value, g["type"]?.text == "wallpaper" else { return nil }
-        let name = g["pattern"]?.text ?? ""
-        switch g["colors"] {
-        case let .list(items)?:
-            guard !items.isEmpty || !name.isEmpty else { return nil }
-            inks = items.map { palette.ink(ColorRef($0), "clear").opaque(1) }
-        case nil, .null?: inks = [palette.ink(.token("card"), "background").opaque(1)]
-        default: return nil
-        }
-        pattern = g["colors"]?.asList == nil || name.isEmpty ? nil : WallpaperPattern(name, g, colors: inks.count, dark: palette.isDark)
-        phase = g["phase"]?.asInt ?? 0
+        guard case let .record(g) = value, let plan = LoomWallpaperPlan(g, isDark: palette.isDark, theme: palette.wallpaper) else { return nil }
+        inks = (plan.themeColors?.compactMap { Ink($0) } ?? plan.items.map { palette.ink(ColorRef($0), plan.fallback) }).map { $0.opaque(1) }
+        pattern = WallpaperPattern(plan)
+        phase = plan.phase
         duration = g["duration"]?.asDouble ?? 0.5
-        rotation = g["rotation"]?.asDouble ?? 0
+        rotation = plan.rotation
         canvas = g["canvas"]
     }
 
@@ -33,29 +26,19 @@ struct WallpaperPattern {
     static let blend = Blend("softLightBlendMode")
 
     let name: String
-    let size: CGSize?
-    let blends: Bool
-    let opacity: Double
-    let tiled: Bool
-    let fromBottom: Bool
+    let picture: LoomPixelImage?
+    let args: LoomWallpaperPatternArgs
 
-    init(_ name: String, _ fields: LoomRecord, colors: Int, dark: Bool) {
-        self.name = name
-        if let sides = fields["patternSize"]?.asList, sides.count == 2 {
-            size = CGSize(width: sides[0].asDouble ?? 0, height: sides[1].asDouble ?? 0)
-        } else {
-            size = nil
-        }
-        let inverted = fields["invert"].flatMap { $0 == .null ? nil : $0.isTruthy } ?? dark
-        blends = colors > 1 && !inverted
-        opacity = blends ? min(1, abs(fields["intensity"]?.asDouble ?? 50) / 100) : 1
-        tiled = colors > 1
-        fromBottom = colors > 0
+    init?(_ plan: LoomWallpaperPlan) {
+        guard plan.themePicture != nil || !plan.patternName.isEmpty else { return nil }
+        (name, picture, args) = (plan.patternName, plan.themePicture, plan.pattern)
     }
 
+    var blends: Bool { args.blend }
+
     func tiles(_ picture: CGSize, in frame: CGRect) -> [CGRect] {
-        LoomWallpaperLayout.tileRects(bounds: frame.size, image: size ?? picture, tiled: tiled).map { tile in
-            let y = fromBottom ? frame.height - tile.maxY : tile.minY
+        LoomWallpaperLayout.tileRects(bounds: frame.size, image: args.size ?? picture, tiled: args.tiled).map { tile in
+            let y = args.fromBottom ? frame.height - tile.maxY : tile.minY
             return CGRect(x: frame.minX + tile.minX, y: frame.minY + y, width: tile.width, height: tile.height)
         }
     }
@@ -189,7 +172,7 @@ extension Painter {
         case 0: return
         case 1: c.fill(visible, radii, inks[0])
         case 2:
-            let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: CGFloat(wallpaper.rotation))
+            let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: wallpaper.rotation)
             func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * frame.width, y: p.y * frame.height) }
             let end = Self.stretched(point(from), point(to), frame.size)
             c.fill(visible, radii, nil, gradient: Self.linear(point(from), end, [(0, inks[1]), (1, inks[0])], visible.size))
@@ -210,7 +193,7 @@ extension Painter {
         guard pattern.blends else {
             c.clipping(bounds, radii) { clipped in
                 for tile in tiles {
-                    if images.hostHandles(pattern.name), let id { _ = clipped.image(id, tile, picture: tile, Radii(), time: time, tint: nil) } else {
+                    if pattern.picture != nil || images.hostHandles(pattern.name), let id { _ = clipped.image(id, tile, picture: tile, Radii(), time: time, tint: nil) } else {
                         draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil)
                     }
                 }
@@ -221,13 +204,18 @@ extension Painter {
             Log.note("no blending for the vector pattern \(pattern.name)")
             return
         }
-        c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity)
+        c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: min(1, Double(pattern.args.opacity)))
     }
 
     private func picture(of pattern: WallpaperPattern, in frame: CGSize) -> (id: UInt32?, size: CGSize)? {
+        if let image = pattern.picture {
+            if themePattern?.image !== image || themePattern?.picture.exists == false { themePattern = OwnedDerivedImage(image.packedPixels, width: UInt32(image.width)).map { (image, $0, turn) } }
+            themePattern?.turn = turn
+            return themePattern.map { ($0.picture.id, image.pixelSize) }
+        }
         if images.hostHandles(pattern.name) {
             spoil()
-            guard let shown = images.host?(pattern.name, pattern.size ?? frame) else { return nil }
+            guard let shown = images.host?(pattern.name, pattern.args.size ?? frame) else { return nil }
             if let next = shown.next { expect(next) }
             return (shown.id, shown.size)
         }

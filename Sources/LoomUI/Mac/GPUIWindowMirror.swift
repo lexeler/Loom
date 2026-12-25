@@ -66,6 +66,7 @@ final class GPUIWindowMirror: GPUIWindowBackend {
     private(set) var handle: NSNumber?
     private var geometry: GPUIWindowGeometry?
     private var isShown = false
+    private var stillFrames = 0
     private var log = GPUIFrameLog()
     var submitSeconds = 0.0
     var showsFrames: Bool { handle != nil }
@@ -97,6 +98,7 @@ final class GPUIWindowMirror: GPUIWindowBackend {
         }
         if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
         handle = nil
+        stillFrames = 0
         surfaceLayer.drawableSize = CGSize(width: 1, height: 1)
     }
 
@@ -110,6 +112,7 @@ final class GPUIWindowMirror: GPUIWindowBackend {
         if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
         handle = nil
         isShown = false
+        stillFrames = 0
         mirror.reset()
     }
 
@@ -139,6 +142,7 @@ final class GPUIWindowMirror: GPUIWindowBackend {
         let frame = mirror.frame(root: root, size: root.bounds.size, scale: geometry.scale, time: time)
         let changed = !isShown || !frame.isUnchanged
         if changed {
+            stillFrames = 0
             let started = CACurrentMediaTime()
             let accepted = LoomGPUIRenderer.succeeds(["submit", handle, frame.parts])
             submitSeconds = CACurrentMediaTime() - started
@@ -148,6 +152,13 @@ final class GPUIWindowMirror: GPUIWindowBackend {
                 return .refused
             }
             isShown = true
+        } else {
+            stillFrames += 1
+            if stillFrames == 2 {
+                _ = LoomGPUIRenderer.call(["idle", handle, false])
+            } else if stillFrames == 18 {
+                _ = LoomGPUIRenderer.call(["idle", handle, true])
+            }
         }
         if GPUIFrameLog.enabled { log.add(mirror.statistics, mirror.resources, submit: submitSeconds, bytes: frame.byteCount, surface: handle) }
         mask.apply(frame.natives, to: root, in: edit)
@@ -186,6 +197,7 @@ final class GPUIWindowMirror: GPUIWindowBackend {
         }
         geometry = next
         isShown = false
+        stillFrames = 0
         return nil
     }
 }

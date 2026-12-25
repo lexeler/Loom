@@ -6,17 +6,18 @@ struct TextEditorMarks<Value: Equatable> {
     mutating func set(_ value: Value, in range: NSRange) {
         guard range.length > 0 else { return }
         clear(range)
-        insert((range, value), at: runs.firstIndex { $0.range.location > range.location } ?? runs.count)
+        insert((range, value), at: runs.partitioned { $0.range.location <= range.location })
     }
 
     mutating func clear(_ range: NSRange) {
         guard range.length > 0 else { return }
-        runs = runs.flatMap { run -> [(range: NSRange, value: Value)] in
-            guard NSIntersectionRange(run.range, range).length > 0 else { return [run] }
+        let first = runs.partitioned { NSMaxRange($0.range) <= range.location }, end = runs.partitioned { $0.range.location < NSMaxRange(range) }
+        guard first < end else { return }
+        runs.replaceSubrange(first..<end, with: runs[first..<end].flatMap { run -> [(range: NSRange, value: Value)] in
             let head = NSRange(location: run.range.location, length: max(0, range.location - run.range.location))
             let tail = NSRange(location: NSMaxRange(range), length: max(0, NSMaxRange(run.range) - NSMaxRange(range)))
             return [head, tail].filter { $0.length > 0 }.map { ($0, run.value) }
-        }
+        })
     }
 
     mutating func edit(_ range: NSRange, length: Int) {

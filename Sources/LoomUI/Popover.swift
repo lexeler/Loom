@@ -30,7 +30,7 @@ extension LoomView {
     }
 }
 
-final class LoomPopoverAnchor {
+final class LoomPopoverAnchor: ModalAnchor {
     weak var source: LoomView?
     let id: String
     let edge: LoomPopoverEdge

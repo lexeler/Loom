@@ -21,8 +21,8 @@ public final class LoomModalTransition {
         }
 
         private static func preset(_ name: String) -> Spring {
-            let pair = NavigationLayout.metrics[name]!.asList!
-            return Spring(omega: pair[0].asFiniteDouble!, damping: pair[1].asFiniteDouble!)
+            let spring = ModalMotion.Spring(named: name)
+            return Spring(omega: spring.omega, damping: spring.damping)
         }
 
         public static var openPosition: Spring { preset("openPosition") }
@@ -64,13 +64,6 @@ public final class LoomModalTransition {
         public func value(at time: Double) -> CGFloat { motion.value(at: time) }
         func velocity(at time: Double) -> CGFloat { motion.velocity(at: time) }
         public var settlingTime: Double { motion.settlingTime }
-    }
-
-    private static func springs(opening: Bool) -> ModalMotion.Springs {
-        if opening {
-            return (Spring.openPosition.motion, Spring.openWidth.motion, Spring.openHeight.motion)
-        }
-        return (Spring.closePosition.motion, Spring.closeWidth.motion, Spring.closeHeight.motion)
     }
 
     public static func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
@@ -151,14 +144,14 @@ public final class LoomModalTransition {
         let contentSize = ModalMotion.contentSize(views.contentSize ?? modal.size)
         let reveal = views.attach(controlLayer, prepare: landingLayer == nil ? settings.prepareViews : nil)
         views.holdContent(contentSize)
-        animate(ModalMotion(control: control, modal: modal, opening: state.opening, startingFrame: startingFrame, springs: Self.springs(opening: state.opening)),
+        animate(ModalMotion(control: control, modal: modal, opening: state.opening, startingFrame: startingFrame, springs: ModalMotion.springs(opening: state.opening)),
                 contentSize: contentSize)
         reveal()
         views.hideModal()
     }
 
     public func retarget(to modal: CGRect, contentSize: CGSize) {
-        guard let next = state.retargeted(to: modal, springs: Self.springs(opening: true), elapsed: segmentElapsed) else { return }
+        guard let next = state.retargeted(to: modal, springs: ModalMotion.springs(opening: true), elapsed: segmentElapsed) else { return }
         let size = ModalMotion.contentSize(views.contentSize == nil ? modal.size : contentSize)
         views.resize(to: modal, contentSize: size)
         animate(next, contentSize: size)

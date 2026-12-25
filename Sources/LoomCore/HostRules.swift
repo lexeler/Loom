@@ -5,6 +5,7 @@ public struct LoomHostRules {
     public var rowKeep: CGFloat?
     public var buildsRowsAheadLater = false
     public var rigidRows = false
+    public var suppressesRowMotion = false
     public var fadesOffscreenMoves = false
     public var moveBackdrop: String?
     public var fractionalFrameIDs: Set<String> = []
@@ -24,11 +25,12 @@ extension Element {
     var drawnParts: [Element] { kind.isTransparent ? children.flatMap(\.drawnParts) : [self] }
 }
 
-struct LoomNotedListMoves {
-    struct Noted {
-        let move: LoomListMove
-        let scroll: Element
+package struct LoomNotedListMoves {
+    private struct Noted {
+        let row: LoomLazyRowMove
+        let place: (move: LoomListMove, scroll: Element)?
         let parts: [(element: Element, frame: CGRect)]
+        let isDrawn: Bool
     }
 
     private struct Key: Hashable {
@@ -36,43 +38,60 @@ struct LoomNotedListMoves {
         let row: Value
     }
 
-    private(set) var noted: [Noted] = []
+    private var noted: [Noted] = []
     private var known: Set<Key> = []
 
-    mutating func note(_ moves: [LoomLazyRowMove]) -> [Element] {
+    package init() {}
+
+    @discardableResult
+    package mutating func note(_ moves: [LoomLazyRowMove], isDrawn: (Element) -> Bool = { _ in true }) -> [Element] {
         var shown: [Element] = []
         for move in moves where known.insert(Key(list: ObjectIdentifier(move.list), row: move.key)).inserted {
-            guard let (scroll, top) = move.list.verticalListPlace else { continue }
-            let made = LoomListMove(move, in: scroll, top: top)
+            let place = move.list.verticalListPlace.map { (move: LoomListMove(move, in: $0.scroll, top: $0.top), scroll: $0.scroll) }
             let parts = move.row?.drawnParts.map { (element: $0, frame: $0.frame) } ?? []
-            noted.append(Noted(move: made, scroll: scroll, parts: parts))
-            if made.oldY < scroll.frame.height, made.oldY + made.oldHeight > 0 { shown += parts.map(\.element) }
+            noted.append(Noted(row: move, place: place, parts: parts, isDrawn: move.row.map(isDrawn) ?? false))
+            if let (made, scroll) = place, made.oldY < scroll.frame.height, made.oldY + made.oldHeight > 0 { shown += parts.map(\.element) }
         }
         return shown
     }
 
-    private func shows(_ row: Element, _ entry: Noted, in runtime: LoomRuntime) -> Bool {
-        row.parent === entry.move.list && runtime.rowKey(of: row) == entry.move.key
+    private func crossfade(_ entry: Noted, in runtime: LoomRuntime, whenSeenThroughout: Bool) -> LoomListRowCrossfade? {
+        let rows = entry.row.list
+        guard let (move, old) = entry.place, let (scroll, top) = rows.verticalListPlace, scroll === old,
+              let index = runtime.lazyIndex(of: move.key, in: rows, hint: move.oldRow?.locals.last?.asInt),
+              let travel = move.travel(to: index, in: scroll, top: top), travel.crossfades(whenSeenThroughout: whenSeenThroughout) else { return nil }
+        return LoomListRowCrossfade(outgoing: move.oldRow, incoming: travel.endsOnScreen ? rows.lazyRows?[index] : nil,
+                                    visibleOrigin: travel.startsOnScreen, scrollShift: scroll.scrollOffset.y - move.oldScrollOffset)
+    }
+
+    package func crossfades(in runtime: LoomRuntime, whenSeenThroughout: Bool) -> [LoomListRowCrossfade] {
+        noted.compactMap { crossfade($0, in: runtime, whenSeenThroughout: whenSeenThroughout) }
     }
 
     func fades(in runtime: LoomRuntime) -> [LoomListFade] {
         noted.compactMap { entry in
-            let rows = entry.move.list
-            guard let host = rows.layoutParent, let (scroll, top) = rows.verticalListPlace, scroll === entry.scroll,
-                  let index = runtime.lazyIndex(of: entry.move.key, in: rows, hint: entry.move.oldRow?.locals.last?.asInt),
-                  let travel = entry.move.travel(to: index, in: scroll, top: top), travel.crossfades(whenSeenThroughout: false) else { return nil }
-            let shift = scroll.scrollOffset.y - entry.move.oldScrollOffset
-            let leaving = travel.startsOnScreen ? entry.parts.map { (element: $0.element, frame: $0.frame.offsetBy(dx: 0, dy: shift)) } : []
-            let coming = travel.endsOnScreen ? rows.lazyRows?[index]?.drawnParts ?? [] : []
-            return LoomListFade(host: host, leaving: leaving, coming: coming)
+            guard let host = entry.row.list.layoutParent, let fade = crossfade(entry, in: runtime, whenSeenThroughout: false) else { return nil }
+            let leaving = fade.visibleOrigin ? entry.parts.map { (element: $0.element, frame: $0.frame.offsetBy(dx: 0, dy: fade.scrollShift)) } : []
+            return LoomListFade(host: host, leaving: leaving, coming: fade.incoming?.drawnParts ?? [])
         }
     }
 
-    func rows(in runtime: LoomRuntime) -> [Element] {
+    package func entrances(in runtime: LoomRuntime) -> [(row: Element, shift: CGFloat)] {
+        noted.compactMap { entry in
+            let rows = entry.row.list
+            guard !entry.isDrawn, let move = entry.place?.move, let (scroll, top) = rows.verticalListPlace,
+                  let row = rows.children.first(where: { runtime.rowKey(of: $0) == move.key }), let index = row.locals.last?.asInt,
+                  move.travel(to: index, in: scroll, top: top)?.endsOnScreen == true else { return nil }
+            let y = top + rows.rowOffsets[index] - scroll.scrollOffset.y
+            return (row, min(max(-rows.rowHeightList[index], move.oldY), scroll.frame.height) - y)
+        }
+    }
+
+    package func rows(in runtime: LoomRuntime) -> [Element] {
         noted.flatMap { entry in
-            let list = entry.move.list
-            let row = entry.move.oldRow.flatMap { shows($0, entry, in: runtime) ? $0 : nil } ?? list.children.first { runtime.rowKey(of: $0) == entry.move.key }
-            return row?.drawnParts ?? []
+            let (list, key) = (entry.row.list, entry.row.key)
+            let stays = entry.row.row.flatMap { $0.parent === list && runtime.rowKey(of: $0) == key ? $0 : nil }
+            return (stays ?? list.children.first { runtime.rowKey(of: $0) == key })?.drawnParts ?? []
         }
     }
 }

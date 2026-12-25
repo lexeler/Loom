@@ -23,6 +23,13 @@ enum LoomHostedPlace: Equatable {
     }
 }
 
+struct LoomHostedStamp: Equatable {
+    let style: UInt32
+    let theme: Int
+    let size: CGSize
+    var listRow: ObjectIdentifier? = nil
+}
+
 struct LoomHostedRefresh {
     let isStale: Bool
     let resizeOnly: Bool
@@ -77,6 +84,8 @@ struct LoomHostedEntrance {
         guard created, isCommitted, !isSuppressed, !isQuiet, !holdsStill else { return false }
         return !wasAdopted() && isShown() && !wasLive() && !isShared()
     }
+
+    func leaves(isShown: @autoclosure () -> Bool) -> Bool { isCommitted && !isQuiet && !holdsStill && isShown() }
 }
 
 enum LoomHostedField {

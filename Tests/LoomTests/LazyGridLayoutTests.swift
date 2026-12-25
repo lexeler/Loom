@@ -1138,4 +1138,188 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(grid.gridCellRect(500)?.height, 24)
         XCTAssertEqual(grid.gridCellRect(501)?.height, 120)
     }
+
+    func testAspectGridColumnChangeResetsStaleUnrealizedRowHeightsAndEstimate() throws {
+        let gridSource = """
+        state items = []
+        state columns = 6
+        ScrollView {
+            LazyGrid(columns: columns, spacing: 2) {
+                for item in items key item.id {
+                    if item.head {
+                        Rect().frame(height: 24).section()
+                    } else {
+                        Rect().frame(width: "100%").aspect(1)
+                    }
+                }
+            }
+        }
+        """
+        let doc = try LoomCompiler.compile(gridSource)
+        let items = (0..<300).map { cell($0, head: $0 % 40 == 0) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let rows = try forEach(rt)
+        let size = CGSize(width: 320, height: 480)
+
+        for i in 0..<60 { _ = rt.realize(rows, row: i) }
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        let sixColHeight = rows.estimatedRowHeight
+        XCTAssertGreaterThan(sixColHeight, 45)
+
+        for i in 0..<30 { rt.unrealize(rows, row: i) }
+        rt.set("columns", .int(14))
+        for i in 30..<90 where !rows.isLazyRowRealized(i) { _ = rt.realize(rows, row: i) }
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        let fourteenColHeight = rows.estimatedRowHeight
+        XCTAssertLessThan(fourteenColHeight, 25)
+        for i in 1..<30 where i % 40 != 0 {
+            XCTAssertEqual(rows.rowHeights[i], 0, "unrealized cell \(i) cleared stale height")
+        }
+
+        let fresh14 = LoomRuntime(document: doc, initialState: ["items": .list(items), "columns": .int(14)])
+        let fresh14Rows = try forEach(fresh14)
+        for i in 30..<90 { _ = fresh14.realize(fresh14Rows, row: i) }
+        _ = fresh14.flush()
+        LayoutEngine(measurer: FixedMeasurer()).layout(fresh14.root, in: size)
+        XCTAssertEqual(rows.rowOffsets, fresh14Rows.rowOffsets)
+        XCTAssertEqual(rows.totalHeight, fresh14Rows.totalHeight)
+
+        for i in 60..<90 { rt.unrealize(rows, row: i) }
+        rt.set("columns", .int(6))
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(rows.estimatedRowHeight, sixColHeight)
+        for i in 60..<90 where i % 40 != 0 {
+            XCTAssertEqual(rows.rowHeights[i], 0)
+        }
+    }
+
+    func testIdealBoxMeasureCacheReusesMarginBadgeAcrossSizeChanges() throws {
+        let badgeSource = """
+        state w = 200
+        state h = 200
+        ZStack(align: .bottomTrailing) {
+            Rect().fill("#3366cc").frame(width: "100%").aspect(1)
+            Rect().fill("#222222").frame(width: "50%", height: "50%")
+            Rect().fill("#444444").fillWidth().fillHeight()
+            HStack(spacing: 3) {
+                Rect().fill("#ffffff").frame(width: 8, height: 8)
+                Text("0:44").font(size: 11)
+            }.padding(h: 4, v: 2).margin(5).id("badge")
+        }.frame(width: w, height: h)
+        """
+        let doc = try LoomCompiler.compile(badgeSource)
+        let rt = LoomRuntime(document: doc)
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let rootSize = CGSize(width: 300, height: 300)
+        engine.layout(rt.root, in: rootSize)
+        let badge = try XCTUnwrap(LayoutEngine.descendant(of: rt.root, id: "badge"))
+        let badgeBefore = badge.frame.size
+
+        func collectFrames(_ e: Element, _ out: inout [CGRect]) {
+            out.append(e.frame)
+            for c in e.children { collectFrames(c, &out) }
+        }
+
+        let dims: [(CGFloat, CGFloat)] = [(160, 160), (120, 90), (220, 140), (95, 180), (40, 20), (180, 180)]
+        for (idx, (w, h)) in dims.enumerated() {
+            rt.set("w", .double(Double(w)))
+            rt.set("h", .double(Double(h)))
+            _ = rt.flush()
+            let measuresBefore = engine.measureCount
+            engine.layout(rt.root, in: rootSize)
+            if idx < 4 {
+                XCTAssertEqual(badge.frame.size, badgeBefore)
+                XCTAssertLessThanOrEqual(engine.measureCount - measuresBefore, 6)
+            }
+            var live: [CGRect] = []
+            collectFrames(rt.root, &live)
+            let fresh = LoomRuntime(document: doc, initialState: ["w": .double(Double(w)), "h": .double(Double(h))])
+            LayoutEngine(measurer: FixedMeasurer()).layout(fresh.root, in: rootSize)
+            var cold: [CGRect] = []
+            collectFrames(fresh.root, &cold)
+            XCTAssertEqual(live, cold, "step \(idx) (\(w)x\(h))")
+        }
+    }
+
+    func testParkedLazyRowsSurviveNonStructuralStateChangeAndDiscardOnStructuralChange() throws {
+        let source = """
+        state items = []
+        state columns = 4
+        state suffix = "a"
+        state extra = false
+        state changes = 0
+        ScrollView {
+            LazyGrid(columns: columns, spacing: 2) {
+                for it in items key it.id {
+                    VStack {
+                        Text("\\(it.id)-\\(suffix)").onChange(of: suffix) { changes += 1 }
+                        if extra { Rect().frame(height: 6) }
+                    }.frame(height: 30)
+                }
+            }
+        }
+        """
+        let doc = try LoomCompiler.compile(source)
+        let items = (0..<20).map { cell($0) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let rows = try forEach(rt)
+        let first = try XCTUnwrap(rt.realize(rows, row: 0))
+        _ = rt.realize(rows, row: 1)
+        _ = rt.flush()
+        rt.unrealize(rows, row: 0)
+
+        rt.set("columns", .int(8))
+        rt.set("suffix", .string("b"))
+        _ = rt.flush()
+        let rebound = try XCTUnwrap(rt.realize(rows, row: 5))
+        _ = rt.flush()
+        XCTAssertTrue(rebound === first)
+        XCTAssertEqual(rebound.children.first?.children.first?.style.text, "5-b")
+        XCTAssertEqual(rt.value(of: "changes"), .int(1))
+
+        rt.unrealize(rows, row: 5)
+        rt.set("extra", .bool(true))
+        _ = rt.flush()
+        let rebuilt = try XCTUnwrap(rt.realize(rows, row: 6))
+        _ = rt.flush()
+        XCTAssertFalse(rebuilt === first)
+        var rectCount = 0
+        rebuilt.forEachDescendant { if $0.kind == .rect { rectCount += 1 } }
+        XCTAssertEqual(rectCount, 1)
+
+        final class Env: LoomEnvironment {
+            var lang = "en"
+            func localized(_ key: String) -> String { "\(key)-\(lang)" }
+            func imageSize(_ name: String) -> CGSize? { nil }
+        }
+        let envSource = """
+        state items = []
+        state columns = 4
+        ScrollView {
+            LazyGrid(columns: columns, spacing: 2) {
+                for it in items key it.id {
+                    Text(l10n("photo"))
+                }
+            }
+        }
+        """
+        let env = Env()
+        let envRt = LoomRuntime(document: try LoomCompiler.compile(envSource), initialState: ["items": .list(items)], trust: .app)
+        envRt.environment = env
+        let envRows = try forEach(envRt)
+        _ = envRt.realize(envRows, row: 0)
+        _ = envRt.flush()
+        envRt.unrealize(envRows, row: 0)
+        envRt.set("columns", .int(6))
+        _ = envRt.flush()
+        env.lang = "de"
+        envRt.refreshEnvironment()
+        _ = envRt.flush()
+        let localized = try XCTUnwrap(envRt.realize(envRows, row: 3))
+        XCTAssertEqual(localized.children.first?.style.text, "photo-de")
+    }
 }

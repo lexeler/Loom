@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 
 final class ShaderGlyphAtlasPlanTests: XCTestCase {
     private typealias Plan = LoomGlyphAtlasPlan<String, String>

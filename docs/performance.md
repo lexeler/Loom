@@ -50,6 +50,10 @@ The compiler follows direct wrapper calls from known pure functions. Each wrappe
 
 The inliner reuses the expanded size of a function body at the same remaining depth during one compilation. Argument substitutions are still counted at each call site. The recursive size estimate walks arguments, list items, string parts and record fields directly to keep closure frames off the stack when compiling nested expressions on dispatch workers.
 
+The compiler keeps the names of a scope in a short list. Each name carries a mark made from its length and its first and last byte, and a scope whose names have no such mark answers without comparing text, so a lookup that climbs through many scopes hashes no string. Names outside ASCII are always compared as text, because one name can be written with different bytes. A scope with more than eight names also keeps an index.
+
+The words of a document and its modules are read once to choose the prelude families and functions it needs. Each family has a filter of the names it declares; a word that the filter does not know is passed over before it becomes a string. A folder build splits the prelude into families once and records the families that each compile used.
+
 After the compiler emits a theme warning, repeated component expansions reuse the diagnostic decision for the same source location and token. Distinct tokens and source locations still produce their own warnings.
 
 Building the documentation search index reuses the stem of recurring ASCII words across its sections. The temporary cache holds up to 4,096 words of at most 64 bytes and is released after each index build.

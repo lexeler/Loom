@@ -1,5 +1,5 @@
 import XCTest
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 
 final class ShaderInstancePackingTests: XCTestCase {
     private let values: [Float] = [10, 20, 0, 0, 2, 180, 0.5, 1, 2, 3, 4]

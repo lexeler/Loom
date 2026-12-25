@@ -115,4 +115,54 @@ public extension LoomHostedKeyframes {
         LoomLayerRuns.of(layer).add(run, forKey: key)
     }
 }
+
+extension LoomNativeMotion {
+    private static let exitKeys = ["loom.retire", "loom.retireScale", "loom.retireSlide"]
+    private static let exitEnd = "loom.retired"
+
+    private static func play(_ keyPath: String, _ pace: LoomHostedMotion.Pace, for duration: Double, from: Any, to: Any, on layer: SimpleLayer, key: String, stays: Bool = false) {
+        layer.apply(pace.curve(over: duration), keyPath: keyPath, from: from, to: to, key: key, removeOnCompletion: !stays, additive: keyPath == "position")
+    }
+
+    private static func scaled(_ factor: CGFloat, in layer: SimpleLayer, pivot: CGPoint? = nil) -> LoomTransform3D {
+        let c = LoomHostedMotion.center(of: layer.bounds.size, anchor: layer.anchorPoint, pivot: pivot), scale = min(100, max(0, factor))
+        return LoomTransform3D.identity.translatedBy(x: c.x, y: c.y, z: 0).scaledBy(x: scale, y: scale, z: 1).translatedBy(x: -c.x, y: -c.y, z: 0)
+    }
+
+    private static func isFlipped(_ view: LoomHostView) -> Bool { view.superview?.isFlipped ?? true }
+
+    func appear(_ view: LoomHostView, springPivot: () -> CGPoint?) {
+        guard let motion = LoomHostedMotion(entering: enter, of: owner, size: view.bounds.size, flipped: Self.isFlipped(view)), let layer = view.layer else { return }
+        let duration = bounded(motion.duration)
+        if let slide = motion.slide { Self.play("position", slide.pace, for: duration, from: slide.offset, to: CGPoint.zero, on: layer, key: "loom.appear") }
+        if let scale = motion.scale {
+            let from = Self.scaled(scale.factor, in: layer, pivot: scale.aroundPivot ? springPivot() : nil)
+            Self.play("transform", scale.pace, for: duration, from: from, to: layer.affineTransform, on: layer, key: "loom.appear")
+        }
+        if let fade = motion.fade { Self.play("opacity", .timing(fade.timing), for: bounded(fade.duration), from: 0, to: layer.opacity, on: layer, key: "loom.appearOpacity") }
+    }
+
+    func leave(_ view: LoomHostView, completion: @escaping () -> Void) {
+        guard let exit, let layer = view.layer else { return completion() }
+        let motion = LoomHostedMotion(leaving: exit, of: owner, size: view.bounds.size, flipped: Self.isFlipped(view))
+        let duration = bounded(motion.duration), fading = bounded(motion.fade?.duration ?? 0)
+        if let slide = motion.slide { Self.play("position", slide.pace, for: duration, from: CGPoint.zero, to: slide.offset, on: layer, key: "loom.retireSlide", stays: true) }
+        if let fade = motion.fade { Self.play("opacity", .timing(fade.timing), for: fading, from: layer.shownOpacity, to: 0, on: layer, key: "loom.retire", stays: true) }
+        if let scale = motion.scale {
+            Self.play("transform", scale.pace, for: duration, from: layer.affineTransform, to: Self.scaled(scale.factor, in: layer), on: layer, key: "loom.retireScale", stays: true)
+        }
+        var end = LoomLayerRun(LoomRunProperty.expiry, values: [], begin: LoomHostMotion.now(), duration: max(duration, fading))
+        end.completion = { [weak layer] _ in
+            for key in Self.exitKeys { layer?.removeAnimation(forKey: key) }
+            completion()
+        }
+        LoomLayerRuns.of(layer).add(end, forKey: Self.exitEnd)
+    }
+
+    static func move(_ view: LoomHostView, to frame: CGRect, curve: LoomCurve?) { LoomViewSlot(view).move(to: frame, curve: curve) }
+
+    static func stay(_ view: LoomHostView) {
+        if view.wantsLayer { view.layer?.removeAnimation(forKey: exitEnd) }
+    }
+}
 #endif

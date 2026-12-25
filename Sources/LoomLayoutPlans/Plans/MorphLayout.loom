@@ -1,0 +1,12 @@
+state look = nil
+
+ZStack(alignment: .topLeading) {
+    if look != nil {
+        Rect().fill("clear").frame(width: look.rect[2], height: look.rect[3])
+            .cornerRadius(topLeading: look.corners[0], topTrailing: look.corners[1], bottomLeading: look.corners[2], bottomTrailing: look.corners[3])
+            .border(look.ink, width: look.line)
+            .shadow(color: "black", radius: look.blur, x: 0, y: 0, opacity: look.shadow)
+            .margin(leading: look.rect[0], top: look.rect[1])
+            .id("morph.box")
+    }
+}.fillWidth().fillHeight().layoutDirection(.leftToRight)

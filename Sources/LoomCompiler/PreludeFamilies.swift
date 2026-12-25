@@ -36,7 +36,7 @@ extension LoomCompiler {
         var functions: [String: PureFunction] = [:]
         var functionTypes: [String: FunctionTypes] = [:]
         var funcBindings: [String: [PureBinding]] = [:]
-        var references: [Lazy<[String: Lazy<[String]>]>] = []
+        var references: [Lazy<PreludeDefinitions>] = []
         var shaders: [(name: String, source: String, loc: Location)] = []
         var typesAreChecked = false
 
@@ -51,7 +51,7 @@ extension LoomCompiler {
             let stack = VMStack()
             for (name, value, loc) in file.state where file.constantNames.contains(name) { parts.constants.add(name, value, loc, stack: stack) }
             parts.typesAreChecked = (try? Codegen(file: file, includesSourceMap: false).validateDeclarations()) != nil
-            parts.references = [Lazy { LoomPreludeChanges.definitions(in: source).mapValues { text in Lazy { LoomPreludeNames.words(in: text) } } }]
+            parts.references = [Lazy { [names = file.functions.map(\.name)] in PreludeDefinitions(source, functions: names) }]
             parts.shaders = file.shaders
             guard !file.functions.isEmpty else { return parts }
             parts.functions = Dictionary(file.functions.map { ($0.name, $0) }) { first, _ in first }
@@ -76,16 +76,20 @@ extension LoomCompiler {
             funcBindings.merge(family.funcBindings) { _, later in later }
         }
 
-        func functions(reachableFrom words: Set<String>) -> [PureFunction] {
+        func functions(reachableFrom texts: [LoomWordScan]) -> [PureFunction] {
             guard !functions.isEmpty else { return [] }
             let tables = references.reversed().map(\.value)
-            var reached = words
-            var queue = Array(reached)
-            while let name = queue.popLast() {
-                guard let table = tables.first(where: { $0[name] != nil }) else { continue }
-                for word in table[name]?.value ?? [] where reached.insert(word).inserted { queue.append(word) }
+            let filter = tables.reduce(into: LoomWordFilter([])) { $0.formUnion($1.filter) }
+            var reached = Set<String>()
+            var queue: [String] = []
+            func reach(_ words: [LoomWord]) {
+                for word in words where filter.mayContain(word) && reached.insert(word.text).inserted { queue.append(word.text) }
             }
-            return functions.values.filter { reached.contains($0.name) }.sorted { $0.loc.offset < $1.loc.offset }
+            for text in texts { reach(text.words(in: filter)) }
+            while let name = queue.popLast() {
+                if let words = tables.lazy.compactMap({ $0.words[name] }).first { reach(words.value) }
+            }
+            return reached.compactMap { functions[$0] }.sorted { $0.loc.offset < $1.loc.offset }
         }
     }
 
@@ -140,6 +144,16 @@ final class Lazy<Value> {
         let value = make()
         made = value
         return value
+    }
+}
+
+struct PreludeDefinitions {
+    let words: [String: Lazy<[LoomWord]>]
+    let filter: LoomWordFilter
+
+    init(_ source: String, functions: some Sequence<String>) {
+        words = LoomPreludeChanges.definitions(in: source).mapValues { text in Lazy { LoomWordScan(text).words() } }
+        filter = LoomWordFilter(Array(words.keys) + functions)
     }
 }
 
@@ -204,6 +218,7 @@ final class PreludeSectionCache {
 final class PreludeFamilyIndex {
     let families: [PreludeSection]
     let owner: [String: Int]
+    private let filter: LoomWordFilter
     let required: [Int]
     static let maximumCombinations = 8
 
@@ -220,6 +235,7 @@ final class PreludeFamilyIndex {
             for name in family.declared { owner[name] = index }
         }
         self.owner = owner
+        filter = LoomWordFilter(owner.keys)
         required = Set(core.words.value.compactMap { owner[$0] }).sorted()
     }
 
@@ -268,10 +284,12 @@ final class PreludeFamilyIndex {
         return parts
     }
 
-    func needed(naming words: Set<String>, including appended: Set<Int> = []) -> [Int] {
+    func needed(naming texts: [LoomWordScan], including appended: Set<Int> = []) -> [Int] {
         var needed = appended
         needed.formUnion(required)
-        for word in words { if let family = owner[word] { needed.insert(family) } }
+        for text in texts {
+            for word in text.words(in: filter) { if let family = owner[word.text] { needed.insert(family) } }
+        }
         var queue = Array(needed)
         while let next = queue.popLast() {
             for dependency in dependencies(of: next) where needed.insert(dependency).inserted {

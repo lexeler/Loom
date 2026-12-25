@@ -33,78 +33,22 @@ public enum Builtin: UInt8, CaseIterable {
 
     public var isInternal: Bool { self == .entries }
 
-    public static func named(_ name: String) -> Builtin? {
-        switch name {
-        case "count", "len": return .count
-        case "str", "string": return .str
-        case "upper": return .upper
-        case "lower": return .lower
-        case "min": return .min
-        case "max": return .max
-        case "abs": return .abs
-        case "round": return .round
-        case "floor": return .floor
-        case "ceil": return .ceil
-        case "fixed": return .fixed
-        case "contains": return .contains
-        case "join": return .join
-        case "l10n", "tr": return .l10n
-        case "plural": return .plural
-        case "range": return .range
-        case "first": return .first
-        case "last": return .last
-        case "sum": return .sum
-        case "sort", "sorted": return .sort
-        case "reverse", "reversed": return .reverse
-        case "slice": return .slice
-        case "filterEq", "where": return .filterEq
-        case "keys": return .keys
-        case "trim": return .trim
-        case "isEmpty": return .isEmpty
-        case "hex": return .hex
-        case "compact": return .compact
-        case "utf16", "length": return .utf16
-        case "color", "colour": return .color
-        case "hsl", "hsla": return .hsl
-        case "substring", "substr": return .substring
-        case "padStart": return .padStart
-        case "padEnd": return .padEnd
-        case "sin": return .sin
-        case "cos": return .cos
-        case "tan": return .tan
-        case "atan2": return .atan2
-        case "pow": return .pow
-        case "sqrt": return .sqrt
-        case "random": return .random
-        case "$mergeRecord": return .mergeRecord
-        case "$removeAt": return .removeAt
-        case "$entries": return .entries
-        default: return standardNames[name]
-        }
-    }
+    private static let names = Dictionary(uniqueKeysWithValues: allCases.filter { !$0.isInternal }.map { (String(describing: $0), $0) })
+        .merging([
+            "len": .count, "string": .str, "tr": .l10n, "sorted": .sort, "reversed": .reverse, "where": .filterEq, "length": .utf16,
+            "colour": .color, "hsla": .hsl, "substr": .substring, "$mergeRecord": .mergeRecord, "$removeAt": .removeAt, "$entries": .entries,
+        ]) { $1 }
+
+    public static func named(_ name: String) -> Builtin? { names[name] }
 }
 
 public enum EachOp: UInt8, CaseIterable {
     case map, filter, sum, sortBy, any, all, count, find, findIndex, minBy, maxBy, reduce, groupBy
 
-    public static func named(_ name: String) -> EachOp? {
-        switch name {
-        case "map": return .map
-        case "filter": return .filter
-        case "sum": return .sum
-        case "sortBy": return .sortBy
-        case "any": return .any
-        case "all": return .all
-        case "count", "len": return .count
-        case "first", "find": return .find
-        case "findIndex": return .findIndex
-        case "minBy": return .minBy
-        case "maxBy": return .maxBy
-        case "reduce": return .reduce
-        case "groupBy": return .groupBy
-        default: return nil
-        }
-    }
+    private static let names = Dictionary(uniqueKeysWithValues: allCases.map { (String(describing: $0), $0) })
+        .merging(["len": .count, "first": .find]) { $1 }
+
+    public static func named(_ name: String) -> EachOp? { names[name] }
 
     public var frame: Int { self == .reduce ? 3 : 2 }
 }

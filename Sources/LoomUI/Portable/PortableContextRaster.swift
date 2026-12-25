@@ -355,19 +355,8 @@ final class LoomContextInkRaster {
     }
 
     func draw(_ ink: LoomContextInk, dirtyRect: CGRect) {
-        let scale = unit, whole = CGRect(origin: .zero, size: ink.size)
-        guard scale > 0 else { return }
-        let shared = whole.intersection(dirtyRect).intersection(LoomLayerRaster.box(state.box, state.transform.inverted()))
-        guard !shared.isNull, !shared.isEmpty else { return }
-        let left = (shared.minX * scale).rounded(.down), top = (shared.minY * scale).rounded(.down)
-        let right = (shared.maxX * scale).rounded(.up), bottom = (shared.maxY * scale).rounded(.up)
-        let region = CGRect(x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale)
-        if let backend = LoomPictureBackends.current as? LoomContextPictureBackend {
-            guard let image = backend.image(of: ink.scene, region: region, scale: scale) else { return }
-            composite(image, in: region)
-        } else if let image = ink.renderedImage(scale: scale) {
-            composite(image, in: whole)
-        }
+        guard unit > 0, let picture = ink.picture(in: dirtyRect.intersection(LoomLayerRaster.box(state.box, state.transform.inverted())), scale: unit) else { return }
+        composite(picture.image, in: picture.frame)
     }
 }
 #endif

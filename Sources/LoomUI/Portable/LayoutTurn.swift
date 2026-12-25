@@ -1,7 +1,28 @@
 import LoomCore
+import LoomNavigation
 
 extension LoomView {
     static let environmentDirectionSlot = "env.rtl"
+    private static var liveViews = LoomWeakSet<LoomView>()
+    static var liveSplits = LoomWeakSet<LoomSplit>()
+    static var liveSections = LoomWeakSet<LoomSections>()
+
+    public static var interfaceRightToLeft: Bool { LoomNavigationStage.rightToLeft }
+
+    public static func setInterfaceRightToLeft(_ on: Bool) {
+        guard LoomNavigationStage.rightToLeft != on else { return }
+        LoomNavigationStage.rightToLeft = on
+        for view in liveViews.live { view.applyLayoutDirection() }
+        for split in liveSplits.live { split.needsLayout = true }
+        for section in liveSections.live { section.view.needsLayout = true }
+    }
+
+    func registerLayoutDirection() {
+        LoomView.liveViews.insert(self)
+        guard isRightToLeftLayout else { return }
+        layoutEngine.rightToLeft = true
+        syncEnvironmentDirection()
+    }
 
     func syncEnvironmentDirection() {
         guard layoutEngine.rightToLeft || runtime.value(of: LoomView.environmentDirectionSlot) == .bool(true) else { return }

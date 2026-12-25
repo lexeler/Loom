@@ -63,7 +63,7 @@ final class PointerTilts {
     }
 
     func tilt(_ e: Element, _ palette: Palette, _ generation: Int) -> Tilt? {
-        guard !nodes.isEmpty, nodes.contains(e.node), case let .record(fields) = e.style.pointerTransform, let reference = Self.reference(e, fields["reference"]?.asString) else { return nil }
+        guard !nodes.isEmpty, nodes.contains(e.node), case let .record(fields) = e.style.pointerTransform, let reference = LoomPointerTransformSpec.reference(in: e.style.pointerTransform, from: e) else { return nil }
         let binding = bind(e, to: reference)
         if binding.value != e.style.pointerTransform || binding.generation != generation {
             let (rest, controls) = LoomPointerTransformControls.split(e.style.pointerTransform)
@@ -113,15 +113,8 @@ final class PointerTilts {
         moved = true
     }
 
-    private static func reference(_ e: Element, _ id: String?) -> Element? {
-        guard let id else { return e }
-        var node: Element? = e
-        while let x = node, x.style.id != id { node = x.parent }
-        return node
-    }
-
     private static func colors(_ value: Value?, _ palette: Palette) -> [Ink] {
-        guard let items = value?.asList, items.count <= 4096 else { return [] }
+        guard let items = value?.asList, LoomPointerTransformsPlan.validColorListCount(items.count) else { return [] }
         let inks = items.compactMap { ColorRef($0).flatMap { palette.ink($0) } }
         return inks.count == items.count ? inks : []
     }

@@ -38,7 +38,7 @@ final class NavigationHostTests: XCTestCase {
     state trailingWidth = 0
     state blurEnabled = false
     state barLeading = 0
-    HStack { Rect().frame(width: 40, height: 40).onTap { emit("navigationBack") }.id("back") }.frame(height: 50)
+    HStack { Rect().frame(width: 40, height: 40).onTap { emit("navigationBack") }.id("back") Spacer() }.frame(height: 50)
     """
     private static let list = """
     state picked = ""
@@ -108,6 +108,21 @@ final class NavigationHostTests: XCTestCase {
         XCTAssertEqual(bar.frame.height, root.barHeight)
         guard case let .record(content)? = bar.runtime.value(of: "bar") else { return XCTFail("no bar content") }
         XCTAssertEqual(content["title"]?.asString, "Chats")
+    }
+
+    func testOpenPagesAndTheirBarsTurnWithTheInterface() throws {
+        defer { LoomView.setInterfaceRightToLeft(false) }
+        let next = try open("first")
+        settle()
+        XCTAssertEqual(try center(of: "back", in: XCTUnwrap(next.navigationBarSurface)).x, 20)
+        LoomView.setInterfaceRightToLeft(true)
+        XCTAssertEqual(try center(of: "back", in: XCTUnwrap(next.navigationBarSurface)).x, 380)
+        XCTAssertEqual(next.document.userInterfaceLayoutDirection, .rightToLeft)
+        XCTAssertEqual(root.document.userInterfaceLayoutDirection, .rightToLeft)
+        navigation.back()
+        settle()
+        XCTAssertTrue(navigation.controller === root)
+        XCTAssertEqual(root.view.frame.minX, 0)
     }
 
     func testAPushedScreenSlidesInAndItsBarGoesBack() throws {

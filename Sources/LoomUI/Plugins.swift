@@ -87,8 +87,9 @@ extension LoomView {
             hitTransforms = false
         }
         let document = runtime.document
-        guard !LoomPlugins.factories.isEmpty || document.hasRowPins else { return }
+        guard !LoomPlugins.factories.isEmpty || document.hasRowPins || document.hasScrollPaths else { return }
         if document.hasRowPins { plugins.append(LoomRowPins(view: self)) }
+        if document.hasScrollPaths { plugins.append(LoomScrollPaths(view: self)) }
         for f in LoomPlugins.factories {
             if let p = f(self, document) { plugins.append(p) }
         }

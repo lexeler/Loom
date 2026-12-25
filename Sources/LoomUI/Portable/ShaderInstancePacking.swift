@@ -2,23 +2,31 @@ import LoomCore
 
 typealias LoomShaderInstance = LoomShaderInstanceSpec
 
-struct LoomAtlasCell: Equatable {
-    var uv: [Float]
-    var size: (Float, Float)
-    var offset: (Float, Float)
+@_spi(LoomDesktop) public struct LoomAtlasCell: Equatable {
+    public var uv: [Float]
+    public var size: (Float, Float)
+    public var offset: (Float, Float)
 
-    static func == (a: LoomAtlasCell, b: LoomAtlasCell) -> Bool {
+    public static func == (a: LoomAtlasCell, b: LoomAtlasCell) -> Bool {
         a.uv == b.uv && a.size == b.size && a.offset == b.offset
     }
 }
 
-class LoomShaderAtlas {
-    final var columns = 1
-    final var rows = 1
-    final var glyphCells: [String: LoomAtlasCell] = [:]
-    final var orderedCells: [LoomAtlasCell] = []
+@_spi(LoomDesktop) public class LoomShaderAtlas {
+    public final var columns = 1
+    public final var rows = 1
+    public final var glyphCells: [String: LoomAtlasCell] = [:]
+    public final var orderedCells: [LoomAtlasCell] = []
 
-    final func cell(index: Int, glyph: String?) -> LoomAtlasCell? {
+    public init() {}
+
+    public convenience init(_ grid: LoomShaderInstanceGrid) {
+        self.init()
+        columns = grid.columns
+        rows = grid.rows
+    }
+
+    public final func cell(index: Int, glyph: String?) -> LoomAtlasCell? {
         if let glyph { return glyphCells[glyph] }
         if !orderedCells.isEmpty { return index < orderedCells.count ? orderedCells[index] : nil }
         guard columns > 1 || rows > 1, let grid = LoomShaderInstanceGrid(columns: columns, rows: rows) else { return nil }
@@ -27,8 +35,8 @@ class LoomShaderAtlas {
     }
 }
 
-extension LoomShaderInstance {
-    static func pack(_ instances: [LoomShaderInstance], shown: [[Float]], atlas: LoomShaderAtlas?) -> [Float] {
+@_spi(LoomDesktop) extension LoomShaderInstanceSpec {
+    public static func pack(_ instances: [LoomShaderInstanceSpec], shown: [[Float]], atlas: LoomShaderAtlas?) -> [Float] {
         var out = [Float]()
         out.reserveCapacity(instances.count * floatsPerInstance)
         for (i, instance) in instances.enumerated() {

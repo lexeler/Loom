@@ -26,11 +26,14 @@ struct CodeCompletionSource {
         didSet {
             scope = nil
             libraryNames = Set(data.libraries.map(\.name))
+            if !data.cachesDocumentSymbols { data.enableDocumentSymbolCaching() }
         }
     }
     var jsonItems: [LoomCompletionItem] = []
     private(set) var libraryNames: Set<String> = []
     private var scope: LoomCompletionScope?
+
+    init() { data.enableDocumentSymbolCaching() }
 
     mutating func forgetScope() { scope = nil }
 

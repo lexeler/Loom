@@ -189,7 +189,7 @@ final class ChartRendererTests: XCTestCase {
         chart.hover(at: CGPoint(x: 220, y: 120))
         let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
         let before = try XCTUnwrap(tip.contents) as AnyObject
-        XCTAssertEqual(chart.click(at: CGPoint(x: 220, y: 120)), .internalHandled)
+        guard case .openPie = chart.click(at: CGPoint(x: 220, y: 120)) else { return XCTFail("Expected a pie") }
         let replacement = try XCTUnwrap(sample.series.asList).reversed()
         view.runtime.set("series", .list(Array(replacement)))
         view.updateNow()
@@ -692,7 +692,7 @@ final class ChartRendererTests: XCTestCase {
         let previewElement = try XCTUnwrap(view.element(id: "preview"))
         let preview = try XCTUnwrap(previewElement.renderObject as? ChartPreviewLayer)
         XCTAssertEqual(chartLayer.effectiveType, .percent)
-        XCTAssertEqual(chartLayer.click(at: CGPoint(x: 220, y: 120)), .internalHandled)
+        guard case .openPie = chartLayer.click(at: CGPoint(x: 220, y: 120)) else { return XCTFail("Expected a pie") }
         XCTAssertEqual(chartLayer.effectiveType, .pie)
         XCTAssertTrue(chartLayer.isEffectivelyZoomed)
         XCTAssertTrue(preview.isPieZoomed)
@@ -702,7 +702,7 @@ final class ChartRendererTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(chartLayer.effectiveRange, nextPage)
         XCTAssertEqual(view.runtime.value(of: "selection"), [0.2, 0.9])
-        XCTAssertEqual(chartLayer.click(at: CGPoint(x: 40, y: 20)), .internalHandled)
+        XCTAssertEqual(chartLayer.click(at: CGPoint(x: 40, y: 20)), .closePie)
         XCTAssertEqual(chartLayer.effectiveType, .percent)
         XCTAssertFalse(chartLayer.isEffectivelyZoomed)
         XCTAssertFalse(preview.isPieZoomed)

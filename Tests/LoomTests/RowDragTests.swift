@@ -67,4 +67,17 @@ final class RowDragTests: XCTestCase {
         drag.finish(emit: false)
         XCTAssertEqual(runtime.value(of: "moved"), .string(""))
     }
+
+    func testANewOrderBetweenTheDropAndTheLandingTakesTheMoveBack() throws {
+        for (ids, moved) in [(["d", "c", "b", "a"], ""), (["b", "c", "d"], ""), (["x", "a", "b", "c", "d"], ""), (self.ids, "0 2")] {
+            let (runtime, loop) = try open(), drag = try lift(runtime, loop)
+            drag.land()
+            update(runtime, ids, count: 0)
+            drag.finish(emit: true)
+            XCTAssertEqual(runtime.value(of: "moved"), .string(moved), ids.joined())
+            update(runtime, ids, count: 1)
+            XCTAssertNil(loop.displayOrder)
+            XCTAssertEqual(loop.children.map(\.key.text), ids)
+        }
+    }
 }

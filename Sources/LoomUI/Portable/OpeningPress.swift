@@ -47,6 +47,10 @@ final class LoomOpeningPress {
         return nil
     }
 
+    static var isHeld: Bool { tracking != nil }
+
+    static func cancel() { tracking?.finish(at: nil) }
+
     static func event(for source: LoomOpeningPressSource) -> LoomInputEvent? {
         guard let press = tracking, press.source === source, press.window === source.openingPressWindow else { return nil }
         return press.event
@@ -110,3 +114,34 @@ final class LoomOpeningPress {
         if let point { release?(point, dragged) }
     }
 }
+
+extension LoomView: LoomOpeningPressSource {
+    var openingPressWindow: LoomHostWindow? { window }
+    var openingPressInput: LoomInputHost { LoomView.input }
+}
+
+public extension LoomView {
+    var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
+
+    static func protectOpeningPress(in window: LoomHostWindow?) { LoomOpeningPress.current(in: window)?.protect() }
+}
+
+#if LOOM_PORTABLE
+extension LoomView {
+    func openingPressDidPresent() { surface.openingPressDidPresent() }
+
+    func openingPressDidFinish(at screenPoint: CGPoint?) {
+        surface.openingPressDidFinish(at: screenPoint.flatMap { point in window.map { convert($0.convertPoint(fromScreen: point), from: nil) } })
+    }
+}
+
+@_spi(LoomDesktop) extension LoomView {
+    public func tapOnPress(_ activate: () -> Void) {
+        guard let event = LoomPortableInput.shared.currentEvent, event.eventKind == .primaryDown else { return activate() }
+        LoomOpeningPress.dispatch(event, from: self, activate: activate)
+    }
+
+    public static var holdsOpeningPress: Bool { LoomOpeningPress.isHeld }
+    public static func cancelOpeningPress() { LoomOpeningPress.cancel() }
+}
+#endif

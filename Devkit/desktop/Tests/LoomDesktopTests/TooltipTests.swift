@@ -35,6 +35,38 @@ final class TooltipTests: XCTestCase {
         XCTAssertNil(screen.tooltip)
     }
 
+    func testAShownTooltipStaysWhereItAppeared() throws {
+        let screen = try buttons(), start = CGPoint(x: 20, y: 20)
+        screen.move(start, held: false)
+        screen.frame(size, scale: 1, time: 1.1)
+        XCTAssertEqual(screen.tooltip?.at, start)
+        screen.move(CGPoint(x: 150, y: 40), held: false)
+        screen.frame(size, scale: 1, time: 1.2)
+        XCTAssertEqual(screen.tooltip?.text, "First")
+        XCTAssertEqual(screen.tooltip?.at, start)
+        screen.move(CGPoint(x: 150, y: 70), held: false)
+        XCTAssertEqual(screen.tooltip?.text, "Second")
+        XCTAssertEqual(screen.tooltip?.at, CGPoint(x: 150, y: 70))
+        screen.move(CGPoint(x: 150, y: 150), held: false)
+        XCTAssertNil(screen.tooltip)
+    }
+
+    func testAViewThatMovesAwayFromThePointerTakesItsTooltip() throws {
+        let screen = try open("""
+        state down = 0
+        on move() { down = 100 }
+        VStack(spacing: 0) { Rect().frame(width: 200, height: down); Rect().frame(width: 200, height: 50).tooltip("First"); Spacer() }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        screen.move(CGPoint(x: 20, y: 20), held: false)
+        screen.frame(size, scale: 1, time: 1.1)
+        XCTAssertEqual(screen.tooltip?.text, "First")
+        screen.send("move")
+        screen.frame(size, scale: 1, time: 1.2)
+        screen.frame(size, scale: 1, time: 1.3)
+        XCTAssertNil(screen.tooltip)
+    }
+
     func testAPressHidesATooltipUntilThePointerLeaves() throws {
         let screen = try buttons(), p = CGPoint(x: 20, y: 20)
         screen.move(p, held: false)

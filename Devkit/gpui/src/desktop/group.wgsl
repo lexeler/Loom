@@ -40,6 +40,11 @@ fn kept(image: texture_2d<f32>, pos: vec4f) -> vec4f {
     return top + kept(first, pos) * (1.0 - top.a);
 }
 
+@fragment fn cross_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let top = mix(kept(second, pos), drawn(pos), P.look.x);
+    return top + kept(first, pos) * (1.0 - top.a);
+}
+
 @fragment fn erase_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return kept(first, pos) * (1.0 - drawn(pos).a);
 }

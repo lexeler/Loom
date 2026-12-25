@@ -152,7 +152,7 @@ public class LoomTextEditor: NSObject {
     func writeCopy(_ text: NSAttributedString) -> Bool { false }
     func pasteIsHandled() -> Bool { false }
     func pastedText(rich: Bool) -> NSAttributedString? { nil }
-    func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool) -> [LoomTextCheckingSession.CheckResult] { [] }
+    func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool, typingAt caret: Int?) -> [LoomTextCheckingSession.CheckResult] { [] }
     func substitutions(_ kinds: LoomTextCheckingSession.SubstitutionKinds, in range: NSRange) -> [LoomTextCheckingSession.SubstitutionCandidate] { [] }
     func showMisspelling(_ word: String) {}
     func performHostAction(_ name: String, sender: Any?) -> Bool { false }
@@ -234,9 +234,9 @@ public class LoomTextEditor: NSObject {
     }
 
     public var accessibility: LoomEditorAccessibility {
-        let range = selection
-        return LoomEditorAccessibility(label: label, placeholder: nil, value: string, selection: range,
-                                       selectedText: characters.substring(with: range), lines: accessibilityLines())
+        let range = selection, lines = accessibilityLines()
+        return LoomEditorAccessibility(label: label, placeholder: nil, value: string, selection: range, selectedText: characters.substring(with: range), lines: lines,
+                                       caret: head, caretIsUpstream: caretIsUpstream, rightToLeft: rightToLeftRanges(in: lines))
     }
 
     public func setAccessibilityLabel(_ label: String?) {

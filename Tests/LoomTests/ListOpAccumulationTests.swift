@@ -3,6 +3,30 @@ import XCTest
 @testable import LoomCore
 
 final class ListOpAccumulationTests: XCTestCase {
+    func testPatchesToDifferentFieldsFollowTheSameRowAcrossAMove() throws {
+        for container in ["VStack", "List"] {
+            let document = try LoomCompiler.compile("""
+                state rows = [["id": 1, "a": "x", "b": "y"], ["id": 2, "a": "c", "b": "d"]]
+                \(container) { for row in rows key row.id { Text(row.a) Text(row.b) } }
+                """)
+            for move in [false, true] {
+                let runtime = LoomRuntime(document: document, trust: .app)
+                _ = runtime.flush()
+                if let list = runtime.lazyForEaches.first {
+                    for i in 0..<2 { runtime.realize(list, row: i) }
+                }
+                var ops: [LoomListOp] = [.patch(key: .int(1), fields: ["a": "first"])]
+                if move { ops.append(.move(key: .int(1), to: 1)) }
+                ops.append(.patch(key: .int(1), fields: ["b": "second"]))
+                XCTAssertTrue(runtime.applyListOps("rows", ops))
+                _ = runtime.flush()
+                var texts: [String] = []
+                runtime.root.forEachDescendant { if $0.kind == .text { texts.append($0.style.text) } }
+                XCTAssertEqual(texts, move ? ["c", "d", "first", "second"] : ["first", "second", "c", "d"], container)
+            }
+        }
+    }
+
     func testHostUpdatesAndStructuralOperationsShareOneFlush() throws {
         let document = try LoomCompiler.compile("""
             state rows = [["id": 1, "title": "one"], ["id": 2, "title": "two"], ["id": 3, "title": "three"]]

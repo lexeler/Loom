@@ -172,6 +172,7 @@ public final class LoomMagnifyView: LoomHostView {
 private final class LoomFrameGlide: LoomHostMotionPlayer {
     private static let duration = 0.25
     private weak var view: LoomHostView?
+    var movesIn: LoomHostWindow? { view?.window }
     private let from: CGRect
     let to: CGRect
     private let done: () -> Void

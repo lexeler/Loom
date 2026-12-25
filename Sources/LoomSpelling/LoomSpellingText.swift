@@ -72,6 +72,10 @@ public struct LoomSpellingWord: Equatable, Sendable {
     public let script: LoomSpellingScript
     let parts: [LoomSpellingWord]
 
+    public static func typed(at caret: Int, in words: [LoomSpellingWord]) -> LoomSpellingWord? {
+        words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound }
+    }
+
     public static func words(in text: String) -> [LoomSpellingWord] {
         let letters = Array(text.utf16)
         return words(in: letters, 0 ..< letters.count)

@@ -306,7 +306,6 @@ final class CharacterRig3D {
     var probe: ((_ x: Float, _ z: Float, _ top: Float, _ bottom: Float) -> GroundHit?)?
     private(set) var active = false
     var footsteps: [F3] = []
-    private(set) var lastSolveCost = 0
 
     init(spec: RigSpec) { self.spec = spec }
 

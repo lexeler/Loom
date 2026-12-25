@@ -1,6 +1,7 @@
-#if LOOM_PORTABLE
 import Foundation
 import LoomCore
+
+#if LOOM_PORTABLE
 import LoomNavigation
 
 public protocol LoomAttachedContent: AnyObject {
@@ -19,6 +20,9 @@ public extension Element {
     var appKitLayer: SimpleLayer? { renderObject as? SimpleLayer }
     var isMounted: Bool { (renderObject as? LoomHostLayer)?.appKitLayer?.superlayer != nil }
 }
+#else
+import LoomCoreAnimationCA
+#endif
 
 open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider, LoomAttachedContent {
     public let nativeContent: LoomHostLayer
@@ -26,7 +30,11 @@ open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider, LoomAttachedCo
     public let playbackVisibleAncestorID: String?
     public private(set) weak var attachedHost: LoomHost?
     public private(set) var isPlayable = false
+    #if LOOM_PORTABLE
     public private(set) var colorSpace = LoomRasterSpace.sRGB
+    #else
+    public private(set) var colorSpace = CGColorSpaceCreateDeviceRGB()
+    #endif
 
     public init(_ layer: LoomHostLayer = SimpleLayer(), playsMedia: Bool = true, visibleAncestor: String? = nil) {
         (nativeContent, self.playsMedia, playbackVisibleAncestorID) = (layer, playsMedia, visibleAncestor)
@@ -51,4 +59,3 @@ open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider, LoomAttachedCo
         playbackChanged()
     }
 }
-#endif

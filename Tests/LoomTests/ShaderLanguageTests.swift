@@ -354,6 +354,64 @@ final class ShaderLanguageTests: XCTestCase {
         XCTAssertLessThan(accepted, 3000)
     }
 
+    func testSharedEmitterCoversAllTargetEdgeCases() throws {
+        let program = LoomShaderProgram(
+            kind: .fill,
+            globals: [.float, .init(.float, 1, columns: 1, count: 2)],
+            globalValues: [[.float(1e-5)], [.float(2.0), .float(3.25)]],
+            functions: [
+                LoomShaderFunction(
+                    parameters: 1,
+                    locals: [.int, .bool, .init(.float, 1, columns: 1, count: 3)],
+                    returns: .int,
+                    body: [
+                        .assign(1, [], .bool(true)),
+                        .assign(2, [.index(.uint(1))], .float(4.0)),
+                        .assign(2, [.index(.local(0))], .float(5.0)),
+                        .branch(.local(1), [.result(nil)], []),
+                        .result(.binary(.divide, .int(Int32.min), .local(0))),
+                    ]
+                ),
+                LoomShaderFunction(
+                    parameters: 0,
+                    locals: [.float4, .matrix(2), .vector(.int, 2)],
+                    returns: .float4,
+                    body: [
+                        .assign(1, [], .construct(.matrix(2), [.float(1.0)])),
+                        .assign(1, [.index(.int(0)), .swizzle([1, 0])], .construct(.float2, [.float(2.0), .float(3.0)])),
+                        .assign(2, [], .binary(.shiftLeft, .construct(.vector(.int, 2), [.int(1), .int(2)]), .construct(.vector(.int, 2), [.int(3), .int(4)]))),
+                        .assign(0, [.swizzle([0])], .intrinsic(.radians, [.intrinsic(.degrees, [.intrinsic(.rsqrt, [.intrinsic(.round, [.intrinsic(.fmod, [.intrinsic(.mod, [.float(1.5), .float(0.5)]), .float(0.25)])])])])])),
+                        .assign(0, [.swizzle([1])], .convert(.float, .call(0, [.int(Int32.min)]))),
+                        .assign(0, [.swizzle([2])], .intrinsic(.dfdx, [.intrinsic(.dfdy, [.input(.scale)])])),
+                        .assign(0, [.swizzle([3])], .swizzle(.sample(.input0, .input(.position), .float(1.0)), [0])),
+                        .result(.local(0)),
+                    ]
+                ),
+            ]
+        )
+        let metal = program.metalSource(name: "edge")
+        XCTAssertTrue(metal.contains("constant float ls_edge_g0 = 1e-05f;"), metal)
+        XCTAssertTrue(metal.contains("constant float ls_edge_g1[2] = {2.0f, 3.25f};"), metal)
+        XCTAssertTrue(metal.contains("select(v0, int(1), v0 == int(0))"), metal)
+        XCTAssertTrue(metal.contains("(-2147483647 - 1)"), metal)
+        XCTAssertTrue(metal.contains("clamp(int(v0), 0, 2)"), metal)
+        XCTAssertTrue(metal.contains("v1[0].yx = float2(2.0f, 3.0f);"), metal)
+        XCTAssertTrue(metal.contains("0.017453292f"), metal)
+        XCTAssertTrue(metal.contains("57.29578f"), metal)
+        XCTAssertTrue(metal.contains("float4(inputs.sample0(position, 1.0f)).x"), metal)
+        let wgsl = program.wgslSource()
+        XCTAssertTrue(wgsl.contains("const lg0: f32 = 1e-05f;"), wgsl)
+        XCTAssertTrue(wgsl.contains("var<private> lg1: array<f32, 2> = array<f32, 2>(2.0f, 3.25f);"), wgsl)
+        XCTAssertTrue(wgsl.contains("i32(-2147483648)"), wgsl)
+        XCTAssertTrue(wgsl.contains("clamp(i32(v0), 0i, 2i)"), wgsl)
+        XCTAssertTrue(wgsl.contains("mat2x2<f32>(1.0f, 0.0f, 0.0f, 1.0f)"), wgsl)
+        XCTAssertTrue(wgsl.contains("let lt1 = vec2<f32>(2.0f, 3.0f);"), wgsl)
+        XCTAssertTrue(wgsl.contains("(vec2<u32>(vec2<i32>(3i, 4i)) & vec2<u32>(31u))"), wgsl)
+        XCTAssertTrue(wgsl.contains("inverseSqrt("), wgsl)
+        XCTAssertTrue(wgsl.contains("dpdx(dpdy(u.scale))"), wgsl)
+        XCTAssertTrue(wgsl.contains("textureSampleLevel(loom_first, loom_sampler0, loom_position, 1.0f).x"), wgsl)
+    }
+
     #if os(macOS)
     func testGeneratedMetalCompiles() throws {
         var shaders: [LoomShaderInfo] = []
