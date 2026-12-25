@@ -16,7 +16,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 const MAX_CLIP_FRAMES: usize = 18_000;
-const MAX_TIMELINE: usize = 2 << 20;
+const MAX_TIMELINE: usize = 3 << 20;
 const MAX_SKIP: usize = 60;
 const MIN_SHOWN: usize = 16;
 const MAX_REORDERED: usize = 16;
@@ -189,6 +189,8 @@ impl Input {
         let mut command = self.input(None);
         let copies = if pictures.is_empty() { 2 } else { 3 };
         command.args([
+            "-filter_complex_threads",
+            "1",
             "-filter_complex",
             &format!(
                 "[0:v:0]{SCALED},split={copies}[wide][tall]{pictures};\
@@ -252,7 +254,6 @@ impl Input {
 
     fn timeline(&self, packets: Option<Vec<(i64, u64)>>, shown: &Timeline) -> Option<Timeline> {
         packets
-            .or_else(|| packet_times(&self.packets()?))
             .and_then(|times| packet_timeline(&times, shown))
             .or_else(|| timeline(&self.decoded()?, MAX_CLIP_FRAMES))
     }
