@@ -116,7 +116,7 @@ extension Canvas {
 }
 
 extension Element {
-    fileprivate var leadInLayer: CGPoint {
+    var leadInLayer: CGPoint {
         var lead = CGPoint.zero, above = layoutParent
         while let parent = above, !parent.needsLayer {
             lead.x += parent.frame.minX
@@ -124,6 +124,15 @@ extension Element {
             above = parent.layoutParent
         }
         return lead
+    }
+}
+
+extension Painter {
+    func turnsExactly(_ e: Element, _ look: Look, _ shown: Moving?) -> Bool {
+        look.turnsExactly && look.children == nil && shown?.rectMask == nil && shown?.revealMask == nil && shown?.shadow == nil && (shown?.blur ?? 0) == 0 && e.children.allSatisfy { child in
+            let look = self.look(child)
+            return look.skipped || turnsExactly(child, look, nil)
+        }
     }
 }
 

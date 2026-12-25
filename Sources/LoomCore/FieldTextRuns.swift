@@ -98,6 +98,11 @@ public struct LoomFieldTextRuns: Equatable, Sendable {
         return Position(run: index, character: character)
     }
 
+    public func offsets(in run: Int) -> [Int] {
+        guard runs.indices.contains(run) else { return [] }
+        return runs[run].units.reduce(into: [runs[run].offset]) { $0.append($0[$0.count - 1] + Int($1)) }
+    }
+
     public func offset(of position: Position) -> (offset: Int, line: Int)? {
         guard runs.indices.contains(position.run) else { return nil }
         let run = runs[position.run]

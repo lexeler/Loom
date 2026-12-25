@@ -29,6 +29,21 @@ class LoomCheck(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_linked_folder_runs_its_tests(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            (root / "widget").mkdir()
+            (root / "widget" / "counter.test.loom").touch()
+            (root / "linked").symlink_to(root / "widget", target_is_directory=True)
+            log = root / "commands"
+            loomc = root / "loomc"
+            loomc.write_text('#!/bin/sh\necho "$1 $2" >> "$LOOM_TEST_LOG"\n', encoding="utf-8")
+            loomc.chmod(0o755)
+            environment = {**os.environ, "LOOMC": str(loomc), "LOOM_TEST_LOG": str(log)}
+            subprocess.run(["bash", str(SCRIPT), "linked"], cwd=root, env=environment, check=True)
+            self.assertEqual(log.read_text().splitlines(),
+                             [f"{command} {root / 'widget'}" for command in ("check", "test")])
+
     def test_relative_paths_given_to_loomc(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work).resolve()

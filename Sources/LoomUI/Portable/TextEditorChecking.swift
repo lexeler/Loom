@@ -34,7 +34,7 @@ extension LoomTextEditor {
         lines.clearFlags(in: paragraphs)
         guard isContinuousSpellCheckingEnabled || isGrammarCheckingEnabled else { return }
         let caret = skippingCaretWord && selection.length == 0 ? selection.location : nil
-        let results = checkingResults(in: paragraphs, spelling: isContinuousSpellCheckingEnabled, grammar: isGrammarCheckingEnabled)
+        let results = checkingResults(in: paragraphs, spelling: isContinuousSpellCheckingEnabled, grammar: isGrammarCheckingEnabled, typingAt: caret)
         for flag in textChecking.classifyResults(results, activeCaret: caret, textLength: length) {
             lines.flag(flag.range, flag.mark)
         }
@@ -107,7 +107,7 @@ extension LoomTextEditor {
 
     func selectNextMisspelling() -> Bool {
         guard length > 0 else { return false }
-        let ranges = checkingResults(in: NSRange(location: 0, length: length), spelling: true, grammar: false).compactMap { result -> NSRange? in
+        let ranges = checkingResults(in: NSRange(location: 0, length: length), spelling: true, grammar: false, typingAt: nil).compactMap { result -> NSRange? in
             guard case let .spelling(range) = result else { return nil }
             return range
         }

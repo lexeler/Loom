@@ -114,13 +114,29 @@ public enum LoomLocaleFormatters {
         guard components["numbers"] != nil else { return Locale(identifier: name) }
         return Locale(identifier: NSLocale.localeIdentifier(fromComponents: components))
         #else
-        guard let numbers = Locale.Components(identifier: name).numberingSystem?.identifier else { return Locale(identifier: name) }
+        guard isLocaleName(name) else { return Locale(identifier: "und") }
+        guard let numbers = Locale.Components(identifier: name).numberingSystem?.identifier else {
+            let namesDigits = name.lowercased().split { "-_@=".contains($0) }.contains { $0 == "nu" || $0 == "numbers" }
+            return Locale(identifier: namesDigits ? "und" : name)
+        }
         guard numberingSystems.contains(numbers) else { return nil }
         return Locale(identifier: Locale.identifier(.icu, from: name))
         #endif
     }
 
     #if !canImport(Darwin)
+    private static func isLocaleName(_ name: String) -> Bool {
+        func tags(_ text: Substring) -> [Substring] { text.split(omittingEmptySubsequences: false) { $0 == "-" || $0 == "_" } }
+        func isPlain(_ tag: Substring) -> Bool { tag.utf8.count <= 8 && !tag.contains { "=.@".contains($0) } }
+        let halves = name.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+        let base = halves[0].split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false), names = tags(base[0])
+        guard names[0].utf8.count >= 2, names.allSatisfy(isPlain) else { return false }
+        guard base.count == 1 || !base[1].contains("_") && tags(base[1]).count <= 2 && tags(base[1]).allSatisfy({ !$0.isEmpty && isPlain($0) }) else { return false }
+        guard halves.count > 1 else { return true }
+        let keyword = halves[1].split(separator: "=", omittingEmptySubsequences: false)
+        return keyword.count == 2 && keyword.allSatisfy { !$0.isEmpty && !$0.contains("@") && !$0.contains(".") }
+    }
+
     private static let numberingSystems = Set(Locale.NumberingSystem.availableNumberingSystems.map(\.identifier)).union(["native", "traditional", "finance"])
     #endif
 

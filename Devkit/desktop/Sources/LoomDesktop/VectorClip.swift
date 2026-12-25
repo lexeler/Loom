@@ -1,44 +1,6 @@
 import Foundation
 import LoomCore
 
-private struct ClipExtent {
-    var low = Double.infinity
-    var high = -Double.infinity
-
-    mutating func include(_ value: Double) {
-        low = min(low, value)
-        high = max(high, value)
-    }
-
-    mutating func quad(_ p: Double, _ q: Double, _ r: Double) {
-        let a = p - 2 * q + r
-        guard a != 0 else { return }
-        let t = (p - q) / a
-        if t > 0, t < 1 { include(p + t * (2 * (q - p) + t * a)) }
-    }
-
-    mutating func cubic(_ p: Double, _ q: Double, _ r: Double, _ s: Double) {
-        let a = s - p + 3 * (q - r), b = p - 2 * q + r, c = q - p
-        func value(_ t: Double) -> Double {
-            p + t * (3 * c + t * (3 * b + t * a))
-        }
-        if a == 0 {
-            guard b != 0 else { return }
-            let t = -c / (2 * b)
-            if t > 0, t < 1 { include(value(t)) }
-        } else {
-            let d = b * b - a * c
-            guard d >= 0 else { return }
-            let root = d.squareRoot()
-            let k = b < 0 ? -b + root : -b - root
-            guard k != 0 else { return }
-            let t = k / a, u = c / k
-            if t > 0, t < 1 { include(value(t)) }
-            if u > 0, u < 1 { include(value(u)) }
-        }
-    }
-}
-
 extension VectorContent {
     func fitsViewport(_ viewport: CGRect, at placement: Affine) -> Bool {
         func fits(_ from: Int, _ to: Int, at parent: Affine) -> Bool {
@@ -68,43 +30,7 @@ extension VectorContent {
     }
 
     func pathBounds(_ n: VectorNode, at transform: Affine, moves: Bool = false) -> CGRect {
-        var x = ClipExtent(), y = ClipExtent()
-        var last = (x: 0.0, y: 0.0), start = last
-        steps(n) { verb, p in
-            func point(_ i: Int) -> (x: Double, y: Double) { transform.apply(p[i].x, p[i].y) }
-            let end: (x: Double, y: Double)
-            switch verb {
-            case .move:
-                start = point(0)
-                last = start
-                if moves {
-                    x.include(start.x)
-                    y.include(start.y)
-                }
-                return
-            case .line: end = point(0)
-            case .quad:
-                let a = point(0)
-                end = point(1)
-                x.quad(last.x, a.x, end.x)
-                y.quad(last.y, a.y, end.y)
-            case .cubic:
-                let a = point(0), b = point(1)
-                end = point(2)
-                x.cubic(last.x, a.x, b.x, end.x)
-                y.cubic(last.y, a.y, b.y, end.y)
-            case .close:
-                last = start
-                return
-            }
-            x.include(last.x)
-            y.include(last.y)
-            x.include(end.x)
-            y.include(end.y)
-            last = end
-        }
-        guard x.low <= x.high else { return .null }
-        return CGRect(x: x.low, y: y.low, width: x.high - x.low, height: y.high - y.low)
+        pathBounds(n, at: transform.cg, moves: moves)
     }
 
     func coversClip(_ n: VectorNode, at transform: Affine, area: CGRect) -> Bool {
@@ -162,28 +88,9 @@ extension VectorContent {
         return (painted, opacity)
     }
 
-    private func objectBounds(_ index: Int, at transform: Affine = Affine()) -> CGRect {
-        let n = nodes[index]
-        if !n.group { return pathBounds(n, at: transform) }
-        var bounds = CGRect.null
-        var child = index + 1
-        while child < Int(n.end) {
-            let at = affine(nodes[child].transform).then(transform)
-            bounds = bounds.union(objectBounds(child, at: at))
-            child = Int(nodes[child].end)
-        }
-        return bounds
-    }
-
     func placedClip(_ clip: VectorClip, for index: Int, at target: Affine) -> (area: CGRect, transform: Affine)? {
-        var placement = affine(clip.transform)
-        if !clip.userSpace {
-            let bounds = objectBounds(index)
-            guard !bounds.isEmpty else { return nil }
-            placement = placement.then(.scale(Double(bounds.width), Double(bounds.height)))
-                .then(.translation(Double(bounds.minX), Double(bounds.minY)))
-        }
-        placement = placement.then(target)
+        guard let placed = unitTransform(userSpace: clip.userSpace, transform: clip.transform, box: { objectBounds(index) }) else { return nil }
+        let placement = Affine(placed).then(target)
         var area = CGRect.null
         for outline in clipNodes[Int(clip.start)..<Int(clip.end)] {
             let at = affine(outline.transform).then(placement)

@@ -33,7 +33,10 @@ final class CodegenDispatchTests: XCTestCase {
             "length": .utf16,
             "colour": .color,
             "hsla": .hsl,
-            "substr": .substring
+            "substr": .substring,
+            "$mergeRecord": .mergeRecord,
+            "$removeAt": .removeAt,
+            "$entries": .entries
         ]
         let caseNames = Set(Builtin.allCases.map { String(describing: $0) })
         for alias in aliases.keys {
@@ -46,12 +49,19 @@ final class CodegenDispatchTests: XCTestCase {
         for (alias, expected) in aliases {
             XCTAssertEqual(Builtin.named(alias), expected, alias)
         }
-        for (name, expected) in Builtin.standardNames {
-            XCTAssertEqual(Builtin.named(name), expected, name)
-        }
-        for missing in ["", "entries", "unknown", "COUNT", "len ", "colorEffect", "text", "onChange", "fooBar"] {
+        for missing in ["", "entries", "unknown", "COUNT", "len ", "colorEffect", "text", "onChange", "fooBar", "$count", "isInternal"] {
             XCTAssertNil(Builtin.named(missing), missing)
         }
+    }
+
+    func testEachOpNamedMatchesAllCasesAliasesAndMisses() {
+        let names: [String: EachOp] = [
+            "map": .map, "filter": .filter, "sum": .sum, "sortBy": .sortBy, "any": .any, "all": .all, "count": .count, "len": .count,
+            "find": .find, "first": .find, "findIndex": .findIndex, "minBy": .minBy, "maxBy": .maxBy, "reduce": .reduce, "groupBy": .groupBy
+        ]
+        XCTAssertEqual(Set(names.values), Set(EachOp.allCases))
+        for (name, expected) in names { XCTAssertEqual(EachOp.named(name), expected, name) }
+        for missing in ["", "last", "sort", "min", "MAP", "map ", "length"] { XCTAssertNil(EachOp.named(missing), missing) }
     }
 
     func testOnChangeWithAndWithoutOfLabelDispatchDistinctly() throws {

@@ -75,10 +75,33 @@ struct LoomServerText {
         let from = units.index(units.startIndex, offsetBy: start), to = units.index(from, offsetBy: end - start)
         if let first = from.samePosition(in: text.unicodeScalars), let last = to.samePosition(in: text.unicodeScalars) {
             text.unicodeScalars.replaceSubrange(first..<last, with: new.unicodeScalars)
+            if updateIndex(start: start, end: end, replacement: new) { return true }
         } else {
             text = String(decoding: Array(units[..<from]) + Array(new.utf16) + Array(units[to...]), as: UTF16.self)
         }
         index()
+        return true
+    }
+
+    private mutating func updateIndex(start: Int, end: Int, replacement: String) -> Bool {
+        var low = 0, high = lineStarts.count
+        while low + 1 < high {
+            let middle = (low + high) / 2
+            if lineStarts[middle] <= start { low = middle } else { high = middle }
+        }
+        guard start >= lineStarts[low], end <= lineEnds[low],
+              !replacement.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D }) else { return false }
+        let delta = replacement.utf16.count - (end - start)
+        guard lineEnds[low] - lineStarts[low] + delta > 0 else { return false }
+
+        count += delta
+        lineEnds[low] += delta
+        if delta != 0 {
+            for line in (low + 1)..<lineStarts.count {
+                lineStarts[line] += delta
+                lineEnds[line] += delta
+            }
+        }
         return true
     }
 

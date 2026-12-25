@@ -12,10 +12,12 @@ final class ThemeColorsTests: XCTestCase {
         return [color.red, color.green, color.blue]
     }
 
-    private func assertMix(_ from: [Double], _ to: [Double], _ fraction: Double, _ expected: [Double], line: UInt = #line) {
-        let mixed = ColorRef.mixedHSBComponents(from, to, fraction)
-        XCTAssertEqual(mixed.count, 4, line: line)
-        for (value, wanted) in zip(mixed, expected) { XCTAssertEqual(value, wanted, accuracy: 1e-12, "\(mixed)", line: line) }
+    private func assertClose(_ got: SIMD4<Double>, _ wanted: SIMD4<Double>, line: UInt = #line) {
+        for index in 0 ..< 4 { XCTAssertEqual(got[index], wanted[index], accuracy: 1e-12, "\(got)", line: line) }
+    }
+
+    private func assertMix(_ from: SIMD4<Double>, _ to: SIMD4<Double>, _ fraction: Double, _ expected: SIMD4<Double>, line: UInt = #line) {
+        assertClose(ColorRef.mixedHSBComponents(from, to, fraction), expected, line: line)
     }
 
     func testHuesStartAtRedAndStayBelowOne() {
@@ -52,7 +54,7 @@ final class ThemeColorsTests: XCTestCase {
     }
 
     func testMixesTakeTheShorterWayAroundTheWheel() {
-        let red = [1.0, 0, 0, 1], yellow = [1.0, 1, 0, 1], cyan = [0.0, 1, 1, 1], blue = [0.0, 0, 1, 1]
+        let red = SIMD4(1.0, 0, 0, 1), yellow = SIMD4(1.0, 1, 0, 1), cyan = SIMD4(0.0, 1, 1, 1), blue = SIMD4(0.0, 0, 1, 1)
         assertMix(red, yellow, 0.5, [1, 0.5, 0, 1])
         assertMix(red, blue, 0.5, [1, 0, 1, 1])
         assertMix(blue, red, 0.5, [1, 0, 1, 1])
@@ -61,11 +63,34 @@ final class ThemeColorsTests: XCTestCase {
     }
 
     func testMixesKeepTheirEndsAndFadeTheAlpha() {
-        let ink = [0.2, 0.4, 0.8, 0.2], paper = [0.9, 0.3, 0.6, 0.6]
+        let ink = SIMD4(0.2, 0.4, 0.8, 0.2), paper = SIMD4(0.9, 0.3, 0.6, 0.6)
         assertMix(ink, paper, 0, ink)
         assertMix(ink, paper, 1, paper)
         assertMix([1, 0, 0, 0.2], [1, 0, 0, 0.6], 0.25, [1, 0, 0, 0.3])
         assertMix([0.5, 0.5, 0.5, 1], [0, 0, 1, 1], 0.5, [0.75, 0.375, 0.75, 1])
+    }
+
+    func testAShadeScalesTheStrongestChannelAndKeepsTheAlpha() {
+        assertClose(ColorRef.scaledBrightness([0.2, 0.4, 0.8, 0.75], 0.5), [0.1, 0.2, 0.4, 0.75])
+        assertClose(ColorRef.scaledBrightness([0.2, 0.4, 0.8, 0.75], 1.5), [0.25, 0.5, 1, 0.75])
+        assertClose(ColorRef.scaledBrightness([0, 0, 0, 0.5], 1.5), [0, 0, 0, 0.5])
+        XCTAssertEqual(ColorRef.shaded(.rgba(0xff80_0040), 0.5), .rgba(0x8040_0040))
+        XCTAssertEqual(ColorRef.shaded(.rgba(0x4080_ffcc), 2), .rgba(0x4080_ffcc))
+        XCTAssertEqual(ColorRef.shaded(.rgba(0x0000_0033), 4), .rgba(0x0000_0033))
+    }
+
+    func testAMixCountsEachColourByItsAlpha() {
+        assertClose(ColorRef.mixedComponents([1, 0, 0, 1], [0, 0, 1, 1], 0.25), [0.75, 0, 0.25, 1])
+        assertClose(ColorRef.mixedComponents([0, 0, 0, 1], [1, 0.5, 0, 0.5], 0.5), [1.0 / 3, 0.5 / 3, 0, 0.75])
+        assertClose(ColorRef.mixedComponents([0.2, 0.4, 0.8, 1], [0, 0, 0, 0], 0.5), [0.2, 0.4, 0.8, 0.5])
+        assertClose(ColorRef.mixedComponents([1, 0, 0, 0], [0, 0, 1, 0], 0.5), .zero)
+        XCTAssertEqual(ColorRef.mixed(.rgba(0x0000_00ff), .rgba(0xffff_ff33), 0.25), .rgba(0x1010_10cc))
+        XCTAssertEqual(ColorRef.mixed(.rgba(0xff00_0000), .rgba(0x0000_ff00), 0.5), .rgba(0))
+    }
+
+    func testAColourKeepsItsBytes() {
+        for value: UInt32 in [0, 0x0102_0304, 0x7f80_81fe, 0xffff_ffff] { XCTAssertEqual(ColorRef.packed(ColorRef.components(value)), value) }
+        XCTAssertEqual(ColorRef.packed([-1, 0.5, 2, 1]), 0x0080_ffff)
     }
 
     func testShadedTokensNameTheirBaseAndFactor() {

@@ -60,10 +60,10 @@ extension ColorRef {
         return nil
     }
 
-    public static func mixedHSBComponents(_ a: [Double], _ b: [Double], _ t: Double) -> [Double] {
-        let from = LoomHSBColor(red: a[0], green: a[1], blue: a[2]), to = LoomHSBColor(red: b[0], green: b[1], blue: b[2])
+    public static func mixedHSBComponents(_ a: SIMD4<Double>, _ b: SIMD4<Double>, _ t: Double) -> SIMD4<Double> {
+        let from = LoomHSBColor(red: a.x, green: a.y, blue: a.z), to = LoomHSBColor(red: b.x, green: b.y, blue: b.z)
         let mixed = from.mixed(with: to, by: t).rgb
-        return [mixed.red, mixed.green, mixed.blue, a[3] + (b[3] - a[3]) * t]
+        return SIMD4(mixed.red, mixed.green, mixed.blue, a.w + (b.w - a.w) * t)
     }
 
     public static func tokenOverrides(in layers: [Value?]) -> [(token: String, color: ColorRef)] {

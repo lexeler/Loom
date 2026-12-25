@@ -85,9 +85,7 @@ struct TextQuote {
     var headerHeight: CGFloat = 0
     var link: String?
 
-    var headerFrame: CGRect? {
-        header == nil ? nil : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: TextQuoteMetrics.headerBar)
-    }
+    var headerFrame: CGRect? { TextQuoteMetrics.headerFrame(in: frame, hasHeader: header != nil) }
 }
 
 public struct LoomHostTextLayout {
@@ -209,6 +207,11 @@ public struct LoomHostTextLayout {
         let extraCost = lineFillCost + self.spoilers.count * MemoryLayout<(NSRange, CGRect)>.stride + self.emojis.count * (MemoryLayout<(NSRange, String, CGRect)>.stride + 32)
             + (self.decoration?.cost ?? 0)
         self.estimatedCost = string.utf16.count * 2 + glyphCount * 24 + 512 + fillCount * MemoryLayout<(CGRect, LoomColor)>.stride + extraCost
+    }
+
+    @_spi(LoomDesktop) public var emojiRects: [(rect: CGRect, id: String, spoiler: Bool)] {
+        let covers = spoilers.map(\.rect)
+        return emojis.map { ($0.rect, $0.id, LoomInlineEmoji.isConcealed($0.rect, by: covers)) }
     }
 
     public func embeddedRect(for range: NSRange) -> CGRect? {

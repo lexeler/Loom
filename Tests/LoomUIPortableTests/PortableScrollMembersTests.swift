@@ -228,7 +228,7 @@ final class PortableMenuPanelTests: XCTestCase {
         XCTAssertEqual([rim.frame, hairline.frame], [menu.bounds, menu.bounds.insetBy(dx: -0.5, dy: -0.5)])
         XCTAssertEqual([rim.borderWidth, hairline.borderWidth], [1, 0.5])
         XCTAssertEqual([rim.cornerRadius, hairline.cornerRadius], [12, 12.5])
-        XCTAssertEqual([rim.borderColor, hairline.borderColor], [LoomColor(red: 1, green: 1, blue: 1, alpha: 0.5), LoomColor(red: 0, green: 0, blue: 0, alpha: 0.2)])
+        XCTAssertEqual([rim.borderColor, hairline.borderColor], [LoomColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: 0.5), LoomColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: 0.2)])
         XCTAssertTrue([rim, hairline].allSatisfy { $0.paintedBorder != nil })
         menu.bodyRect = CGRect(x: 40, y: 0, width: 160, height: 100)
         menu.backdropRect = CGRect(x: 60, y: 10, width: 100, height: 40)

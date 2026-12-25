@@ -49,7 +49,7 @@ final class PortableNavigationTests: XCTestCase {
         let modal = CGRect(x: 0, y: 0, width: 300, height: 400)
         let spring = ModalMotion.Spring(omega: 20, damping: 1)
         let motion = ModalMotion(control: control, modal: modal, opening: true, springs: (spring, spring, spring))
-        let frames = motion.morphFrames(count: 2, contentSize: modal.size, contentAnchor: CGPoint(x: 0.25, y: 0.5),
+        let frames = motion.morphFrames(at: [0, 1], contentSize: modal.size, contentAnchor: CGPoint(x: 0.25, y: 0.5),
                                         hasControl: true, controlCornerRadius: 8, cornerRadius: 18,
                                         backgroundAlpha: 0.5, borderWidth: 1) { fraction, rect in
             XCTAssertEqual(rect, fraction == 0 ? control : modal)

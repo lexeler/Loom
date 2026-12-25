@@ -1931,6 +1931,48 @@ final class GPUIMirrorTests: XCTestCase {
         return result
     }
 
+    func testLoomLayerCachedModelPropertiesMatchPlainCALayer() throws {
+        func recordLayer(_ make: () -> CALayer) throws -> [GPUIItem] {
+            let host = CALayer()
+            host.bounds = rect(0, 0, 200, 200)
+            host.isGeometryFlipped = true
+            let child = make()
+            child.anchorPoint = CGPoint(x: 0.25, y: 0.75)
+            child.bounds = rect(0, 0, 80, 60)
+            child.position = CGPoint(x: 50, y: 60)
+            child.zPosition = 3
+            child.opacity = 0.75
+            child.cornerRadius = 12
+            child.masksToBounds = true
+            child.backgroundColor = CGColor(srgbRed: 0.2, green: 0.5, blue: 0.8, alpha: 1)
+            child.contents = try image(16, 8)
+            child.contentsGravity = .resizeAspectFill
+            child.shadowOpacity = 0.4
+            child.shadowRadius = 4
+            child.shadowColor = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+            var perspective = CATransform3DIdentity
+            perspective.m34 = -1 / 500
+            child.sublayerTransform = perspective
+            let inner = make()
+            inner.bounds = rect(0, 0, 20, 20)
+            inner.position = CGPoint(x: 20, y: 20)
+            inner.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+            child.addSublayer(inner)
+            host.addSublayer(child)
+            let localMirror = GPUIMirror()
+            localMirror.hook = nil
+            let sink = GPUIRecordingSink()
+            _ = localMirror.frame(root: host, size: host.bounds.size, scale: 2, time: 0, sink: sink)
+            return sink.items
+        }
+        let plain = try recordLayer { CALayer() }
+        let loom = try recordLayer { LoomLayer() }
+        XCTAssertEqual(loom.count, plain.count)
+        XCTAssertEqual(loom.compactMap { if case let .quad(q) = $0 { return q } else { return nil } },
+                       plain.compactMap { if case let .quad(q) = $0 { return q } else { return nil } })
+        LoomCaches.purge()
+    }
+
     private struct Seeded: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

@@ -80,3 +80,36 @@ final class LazyRowResources {
         ending = []
     }
 }
+
+package final class LoomLazyRowRetirement<Request> {
+    private var depth = 0
+    private var resuming = false
+    private var waiting: [Request] = []
+
+    package init() {}
+
+    package var isRetiring: Bool { depth > 0 }
+
+    package func retire(_ removed: [Element], from runtime: LoomRuntime) {
+        depth += 1
+        runtime.finishLazyRowRemovals(removed)
+        depth -= 1
+    }
+
+    package func holds(_ request: Request) -> Bool {
+        guard isRetiring else { return false }
+        waiting.append(request)
+        return true
+    }
+
+    package func resume(_ perform: (Request) -> Void) {
+        guard !isRetiring, !resuming, !waiting.isEmpty else { return }
+        resuming = true
+        defer { resuming = false }
+        while !waiting.isEmpty {
+            let requests = waiting
+            waiting = []
+            requests.forEach(perform)
+        }
+    }
+}

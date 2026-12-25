@@ -62,6 +62,11 @@ final class ComponentSlots {
 
 extension Codegen {
     mutating func expandSlot(_ name: String, arguments: [ExprAST], fallback: [ViewAST]?, scope: Scope, loc: Location?) throws -> [Int32] {
+        let (body, inner) = try slotBody(name, arguments, fallback, scope, loc)
+        return try views(body, inner)
+    }
+
+    private mutating func slotBody(_ name: String, _ arguments: [ExprAST], _ fallback: [ViewAST]?, _ scope: Scope, _ loc: Location?) throws -> ([ViewAST], Scope) {
         if loc != nil, !scope.inComponent {
             throw error("slot \(name) must be inside a component", loc)
         }
@@ -70,7 +75,7 @@ extension Codegen {
                 guard let call = scope.callInScope else { throw error("missing slot \(name)", loc) }
                 throw Self.located(error("missing slot \(name) for \(call.name)", call.loc), in: call.module, of: modules)
             }
-            return try views(fallback, scope)
+            return (fallback, scope)
         }
         do { try countExpansion("slot \(name)", binding.loc) } catch let error as CompileError {
             throw Self.located(error, in: slots.scope.module, of: modules)
@@ -80,7 +85,7 @@ extension Codegen {
             throw Self.located(error("slot \(name) takes \(arguments.count) parameters", binding.loc), in: slots.scope.module, of: modules)
         }
         guard !arguments.isEmpty || slots.scope.localCount != scope.localCount else {
-            return try views(binding.body, slots.scope)
+            return (binding.body, slots.scope)
         }
         work.add(arguments.count)
         let inner = Scope(parent: slots.scope)
@@ -88,6 +93,6 @@ extension Codegen {
         for (parameter, argument) in zip(binding.parameters, arguments) {
             inner.params[parameter] = (argument, scope)
         }
-        return try views(binding.body, inner)
+        return (binding.body, inner)
     }
 }

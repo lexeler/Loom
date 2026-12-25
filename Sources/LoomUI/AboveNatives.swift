@@ -117,20 +117,22 @@ extension Renderer {
     }
 
     private func raisedTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> (CALayer, CALayer?)? {
-        guard let space = LoomRaisedSpace(of: e, raisesInLists: raisedScrollHost != nil && liftsOverMedia && followsMedia) else { return nil }
+        guard let space = LoomRaisedSpace.aboveNatives(e, inScrolls: raisedScrollHost != nil, liftsOverMedia: liftsOverMedia && followsMedia, scrollsDown: Renderer.scrollsDown) else { return nil }
         guard case let .scroll(x) = space else {
             guard existing?.inScroll != true, let top = existing?.layer.superlayer ?? raisedHost?() else { return nil }
             return (top, nil)
         }
-        guard let host = raisedScrollHost, let s = x.renderObject as? ScrollLayer, !s.horizontal else { return nil }
+        guard let host = raisedScrollHost, let s = x.renderObject as? ScrollLayer else { return nil }
         if let a = existing, a.inScroll, a.space === s.content, let top = a.layer.superlayer { return (top, s.content) }
         guard let top = host(x) else { return nil }
         return (top, s.content)
     }
 
     static func raisingScroll(_ e: Element) -> Element? {
-        LoomRaisedSpace.overMedia(e) { ($0.renderObject as? ScrollLayer)?.horizontal == false }
+        LoomRaisedSpace.overMedia(e, scrollsDown: scrollsDown)
     }
+
+    private static func scrollsDown(_ e: Element) -> Bool { (e.renderObject as? ScrollLayer)?.horizontal == false }
 
     func markOverMedia(_ media: Element) {
         overMedia.markContent(over: media) { Renderer.raisingScroll(media) != nil }

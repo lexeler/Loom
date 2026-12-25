@@ -470,11 +470,6 @@ final class SegmentsLayer: LoomLayer {
         updateLayout(.immediate)
     }
 
-    func scrollSegments(to offset: CGFloat) {
-        state.layout.bounds = bounds
-        perform(state.scroll(to: offset))
-    }
-
     private func setSelection(position: CGFloat, animated: Bool) {
         let movement = state.select(position, animated: animated, now: LoomHostClock.now, reduceMotion: LoomSelectionLens.reduceMotion())
         if movement.transition == .immediate { stage.selection.removeAllAnimations() }

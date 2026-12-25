@@ -10,6 +10,9 @@ const P3: &[u8] = include_bytes!("../../fixtures/p3.heic");
 const AVIF: &[u8] = include_bytes!("../../fixtures/sample.avif");
 const LARGE: &[u8] = include_bytes!("../../fixtures/large.avif");
 
+const ALPHA: &[u8] = include_bytes!("../../fixtures/alpha.avif");
+const MASK: &[u8] = include_bytes!("../../fixtures/mask.heic");
+
 const ORANGE: [u8; 3] = [230, 120, 60];
 const GREEN: [u8; 3] = [40, 140, 70];
 const BLUE: [u8; 3] = [51, 76, 204];
@@ -137,6 +140,71 @@ fn an_avif_photo_is_shown() {
     assert_color(&picture, 72, 16, GREEN);
     assert_color(&picture, 24, 48, BLUE);
     assert_color(&picture, 72, 48, GRAY);
+}
+
+#[test]
+fn an_avif_mask_is_applied_to_each_color_once() {
+    let picture = shown(ALPHA);
+    assert_eq!(picture.dimensions(), (96, 64));
+    for (x, _, pixel) in picture.enumerate_pixels() {
+        let band = (x / 24) as u8;
+        let [r, g, b, a] = pixel.0;
+        assert_eq!(a, band * 85);
+        for (value, step) in [(r, 20), (g, 30), (b, 40)] {
+            assert!(value.abs_diff(step * band) <= 2 && value <= a);
+        }
+    }
+}
+
+#[test]
+fn a_separate_grid_is_cropped_and_turned_with_its_premultiplied_picture() {
+    let picture = shown(MASK);
+    assert_eq!(picture.dimensions(), (64, 112));
+    for (_, y, pixel) in picture.enumerate_pixels() {
+        let alpha = if y < 56 { 128 } else { 64 };
+        assert_eq!(pixel[3], alpha);
+        assert!(pixel.0[..3].iter().all(|v| v.abs_diff(alpha / 2) <= 1));
+    }
+}
+
+#[test]
+fn other_auxiliary_pictures_are_not_opacity() {
+    let mut other = ALPHA.to_vec();
+    let name = find(ALPHA, b"auxiliary:alpha");
+    other[name + 10..name + 15].copy_from_slice(b"depth");
+    assert!(shown(&other).pixels().all(|pixel| pixel[3] == 255));
+    let mut unrelated = ALPHA.to_vec();
+    unrelated[find(ALPHA, b"auxl") + 9] = 3;
+    assert!(shown(&unrelated).pixels().all(|pixel| pixel[3] == 255));
+}
+
+#[test]
+fn an_incomplete_or_mismatched_mask_is_refused() {
+    for (at, value) in [
+        (find(MASK, b"prem") + 9, 3),
+        (find(MASK, b"dimg") + 11, 5),
+        (find(MASK, b"auxl") + 7, 2),
+        (find(MASK, b"auxC") + 4, 1),
+        (MASK.len() - 3, 127),
+    ] {
+        let mut bad = MASK.to_vec();
+        bad[at] = value;
+        assert!(matches!(Picture::read(&bad), Err(reason) if reason == DAMAGED), "{at}");
+    }
+    let mut broken = ALPHA.to_vec();
+    let data = find(ALPHA, b"mdat") + 4;
+    broken[data..data + 20].fill(0);
+    assert_eq!(refusal(&broken), "its AV1 picture wasn't decoded");
+    let mut duplicate = MASK.to_vec();
+    let at = find(MASK, b"prem");
+    let original = find(MASK, b"auxl");
+    duplicate[at..at + 10].copy_from_slice(&MASK[original..original + 10]);
+    assert_eq!(refusal(&duplicate), DAMAGED);
+    let mut missing = MASK.to_vec();
+    let (file, _) = Container::parse(MASK).unwrap();
+    let (start, length) = file.places[&3].extents[0];
+    missing[start as usize + 4..(start + length) as usize].fill(0);
+    assert_eq!(refusal(&missing), "its HEVC picture wasn't decoded");
 }
 
 #[test]
@@ -406,7 +474,7 @@ fn other_kinds_of_pictures_say_why_they_are_not_shown() {
 
 #[test]
 fn every_cut_and_changed_byte_of_a_container_is_read_safely() {
-    for data in [TURNED, P3, AVIF, &Made::new(2, 2).file()] {
+    for data in [TURNED, P3, AVIF, ALPHA, MASK, &Made::new(2, 2).file()] {
         for length in 0..data.len() {
             let cut = &data[..length];
             if is_picture(cut) {

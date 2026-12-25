@@ -44,6 +44,29 @@ final class ModalSourceHoldTests: XCTestCase {
         }
     }
 
+    func testTheLastOfSeveralHoldsRestoresTheSource() {
+        for (effect, first) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+            let source = Source(effect: effect), holds = [ModalSourceHold<Source>(), ModalSourceHold<Source>()]
+            holds.forEach { $0.hold(source) }
+            holds[first].release()
+            holds[first].release()
+            XCTAssertEqual([source.isHidden, source.heldOpacity == 0], [effect, !effect])
+            XCTAssertEqual(source.changes, [true])
+            holds[1 - first].release()
+            XCTAssertFalse(source.isHidden)
+            XCTAssertEqual(source.heldOpacity, 0.7)
+            XCTAssertEqual(source.changes, [true, false])
+        }
+    }
+
+    func testHoldingAgainLetsGoOfTheSourceBefore() {
+        let first = Source(), second = Source(), hold = ModalSourceHold<Source>()
+        [first, first, second].forEach(hold.hold)
+        XCTAssertEqual([first.heldOpacity, second.heldOpacity], [0.7, 0])
+        hold.release()
+        XCTAssertEqual(second.heldOpacity, 0.7)
+    }
+
     func testReleasingTwiceRestoresOnce() {
         let source = Source(), hold = ModalSourceHold<Source>()
         hold.release()

@@ -38,4 +38,14 @@ struct LoomKeyframePlayback: Equatable {
         timeOffset = frames.offset > 0 ? frames.offset : 0
         begin = frames.since.map { .hostTime($0, delay: delay, fillsBefore: true) } ?? (delay > 0 ? .afterCommit(delay: delay) : .atOnce)
     }
+
+    func clock(of frames: LoomKeyframes, from now: Double) -> LoomKeyframeClock {
+        var played = frames
+        (played.duration, played.repeatCount, played.autoreverse, played.offset) = (duration, repeatCount, autoreverses, timeOffset)
+        switch begin {
+        case .atOnce, .held: return LoomKeyframeClock(played, start: now)
+        case let .hostTime(time, delay, _): return LoomKeyframeClock(played, start: time + delay)
+        case let .afterCommit(delay): return LoomKeyframeClock(played, start: now + delay)
+        }
+    }
 }

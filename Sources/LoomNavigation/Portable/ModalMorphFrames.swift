@@ -3,11 +3,11 @@ import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
 
-struct ModalMorphCorners<T> {
-    var bottomLeft: T
-    var bottomRight: T
-    var topRight: T
-    var topLeft: T
+package struct ModalMorphCorners<T> {
+    package var bottomLeft: T
+    package var bottomRight: T
+    package var topRight: T
+    package var topLeft: T
 }
 
 extension ModalMorphCorners: Equatable where T: Equatable {}
@@ -21,7 +21,7 @@ extension ModalMorphCorners where T == Bool {
     }
 }
 
-struct ModalMorphStyle {
+package struct ModalMorphStyle {
     let cornerRadius: CGFloat
     let controlCornerRadius: CGFloat
     let controlCorners: ModalMorphCorners<Bool>
@@ -53,25 +53,25 @@ struct ModalMorphLanding {
     }
 }
 
-struct ModalMorphFrame {
+package struct ModalMorphFrame {
     let fraction: Double
-    let rect: CGRect
-    let radius: CGFloat
-    let radii: ModalMorphCorners<CGFloat>
-    let shadowOpacity: CGFloat
-    let borderWidth: CGFloat
-    let backgroundOpacity: CGFloat
+    package let rect: CGRect
+    package let radius: CGFloat
+    package let radii: ModalMorphCorners<CGFloat>
+    package let shadowOpacity: CGFloat
+    package let borderWidth: CGFloat
+    package let backgroundOpacity: CGFloat
     let dimOpacity: CGFloat
     let controlSize: CGSize
-    let controlOpacity: CGFloat
-    let contentPosition: CGPoint
-    let contentScale: CGFloat
-    let contentOpacity: CGFloat
-    let landingOffset: CGPoint?
+    package let controlOpacity: CGFloat
+    package let contentPosition: CGPoint
+    package let contentScale: CGFloat
+    package let contentOpacity: CGFloat
+    package let landingOffset: CGPoint?
 
     var bounds: CGRect { CGRect(origin: .zero, size: rect.size) }
-    var controlPosition: CGPoint { CGPoint(x: rect.width / 2, y: rect.height / 2) }
-    var controlBounds: CGRect { CGRect(origin: .zero, size: controlSize) }
+    package var controlPosition: CGPoint { CGPoint(x: rect.width / 2, y: rect.height / 2) }
+    package var controlBounds: CGRect { CGRect(origin: .zero, size: controlSize) }
 
     func position(anchor: CGPoint) -> CGPoint {
         CGPoint(x: rect.minX + anchor.x * rect.width, y: rect.minY + anchor.y * rect.height)
@@ -79,11 +79,22 @@ struct ModalMorphFrame {
 }
 
 extension ModalMotion {
+    static func springs(opening: Bool) -> Springs {
+        let phase = opening ? "open" : "close"
+        return (Spring(named: phase + "Position"), Spring(named: phase + "Width"), Spring(named: phase + "Height"))
+    }
+
     func morph(from control: CGRect, count: Int, style: ModalMorphStyle, contentSize: CGSize, contentAnchor: CGPoint,
                landing: ModalMorphLanding? = nil, centerInLanding: (CGPoint) -> CGPoint = { $0 }) -> [ModalMorphFrame] {
+        morph(from: control, at: (0 ..< count).map { Double($0) / Double(count - 1) }, style: style, contentSize: contentSize, contentAnchor: contentAnchor,
+              landing: landing, centerInLanding: centerInLanding)
+    }
+
+    func morph(from control: CGRect, at fractions: [Double], style: ModalMorphStyle, contentSize: CGSize, contentAnchor: CGPoint,
+               landing: ModalMorphLanding? = nil, centerInLanding: (CGPoint) -> CGPoint = { $0 }) -> [ModalMorphFrame] {
         var places: [(fraction: Double, rect: CGRect, offset: CGPoint?)] = []
-        places.reserveCapacity(count)
-        let values = morphFrames(count: count, contentSize: contentSize, contentAnchor: contentAnchor, hasControl: style.hasControl,
+        places.reserveCapacity(fractions.count)
+        let values = morphFrames(at: fractions, contentSize: contentSize, contentAnchor: contentAnchor, hasControl: style.hasControl,
                                  controlCornerRadius: style.controlCornerRadius, cornerRadius: style.cornerRadius,
                                  backgroundAlpha: style.backgroundAlpha, borderWidth: style.borderWidth) { fraction, rect in
             let offset = landing.map { $0.offset(center: centerInLanding(CGPoint(x: rect.midX, y: rect.midY))) }
@@ -122,5 +133,12 @@ extension ModalMotion {
         guard abs(transform.b) < 0.001, abs(transform.c) < 0.001, transform.a > 0, transform.d > 0,
               abs(displayed.x - center.x) < 1, abs(displayed.y - center.y) < 1 else { return bounds }
         return bounds.insetBy(dx: bounds.width * (1 - transform.a) / 2, dy: bounds.height * (1 - transform.d) / 2)
+    }
+}
+
+extension ModalMotion.Spring {
+    init(named name: String) {
+        let pair = NavigationLayout.metrics[name]!.asList!
+        self.init(omega: pair[0].asFiniteDouble!, damping: pair[1].asFiniteDouble!)
     }
 }

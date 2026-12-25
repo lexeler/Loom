@@ -1,6 +1,6 @@
 import LoomCore
 
-enum LoomRaisedSpace {
+@_spi(LoomDesktop) public enum LoomRaisedSpace {
     case root
     case scroll(Element)
 
@@ -28,6 +28,17 @@ enum LoomRaisedSpace {
             guard !inList else { return nil }
             self = .root
         }
+    }
+
+    public var host: Element? {
+        guard case let .scroll(x) = self else { return nil }
+        return x
+    }
+
+    static func aboveNatives(_ e: Element, inScrolls: Bool, liftsOverMedia: Bool, scrollsDown: (Element) -> Bool) -> LoomRaisedSpace? {
+        guard let space = LoomRaisedSpace(of: e, raisesInLists: inScrolls && liftsOverMedia) else { return nil }
+        guard let scroll = space.host else { return space }
+        return inScrolls && scrollsDown(scroll) ? space : nil
     }
 
     static func overMedia(_ e: Element, scrollsDown: (Element) -> Bool) -> Element? {

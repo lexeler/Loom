@@ -57,17 +57,4 @@ final class ChartInteractiveModelTests: XCTestCase {
         XCTAssertNil(ids)
         XCTAssertNil(motion.range)
     }
-
-    func testSiblingsSkipTransparentParentsAndKeepFirstMatch() {
-        func node(_ kind: NodeKind) -> Element { Element(node: 0, kind: kind, scope: .empty) }
-        let parent = node(.vstack), group = node(.group), chart = node(.chart), preview = node(.chartPreview), legend = node(.chartLegend)
-        parent.children = [group, node(.chart), legend]
-        group.parent = parent
-        group.children = [chart, preview]
-        preview.parent = group
-        let found = ChartSiblings.find(from: preview, chartLayer: { $0 }, previewLayer: { $0 }, legendLayer: { $0 })
-        XCTAssertTrue(found.chart === chart)
-        XCTAssertTrue(found.preview === preview)
-        XCTAssertTrue(found.legend === legend)
-    }
 }

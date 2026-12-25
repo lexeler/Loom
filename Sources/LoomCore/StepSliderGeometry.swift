@@ -134,7 +134,7 @@ public struct LoomStepSliderGeometry: Equatable {
         return CGRect(x: first - 20, y: thumbCenterY - 16, width: last - first + 40, height: 32)
     }
 
-    package var stepRects: [CGRect] {
+    public var stepRects: [CGRect] {
         let y = focusY(20)
         return (0..<count).map { CGRect(x: center($0) - 10, y: y, width: 20, height: 20) }
     }

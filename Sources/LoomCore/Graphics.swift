@@ -137,4 +137,8 @@ public extension LoomColor {
         #endif
         return LoomColor(red: red, green: green, blue: blue, alpha: alpha)
     }
+
+    package static func loomSRGB(_ c: SIMD4<Double>) -> LoomColor {
+        loomSRGB(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
+    }
 }

@@ -15,6 +15,8 @@ final class RowMotionRuntimePlanTests: XCTestCase {
         XCTAssertTrue(LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: false, isFirst: false))
         XCTAssertTrue(LoomRowMotionRuntimePlan.shouldHoldInner(reshaped: true, entering: false, hasInner: true))
         XCTAssertFalse(LoomRowMotionRuntimePlan.shouldHoldInner(reshaped: true, entering: true, hasInner: true))
+        XCTAssertFalse(LoomRowMotionRuntimePlan.shouldHoldInner(reshaped: false, entering: false, hasInner: true))
+        XCTAssertFalse(LoomRowMotionRuntimePlan.shouldHoldInner(reshaped: true, entering: false, hasInner: false))
         XCTAssertTrue(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: true, hasFading: false, rescaling: false))
         XCTAssertTrue(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: false, hasFading: true, rescaling: false))
         XCTAssertFalse(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: true, hasFading: true, rescaling: true))

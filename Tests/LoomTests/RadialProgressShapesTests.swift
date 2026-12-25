@@ -44,6 +44,11 @@ final class RadialProgressShapesTests: XCTestCase {
         XCTAssertEqual(RadialProgressGlyphGeometry.iconFrame(diameter: 20, size: CGSize(width: 24, height: 20), offset: .zero), CGRect(x: -2, y: 0, width: 24, height: 20))
     }
 
+    func testTheRingStandsOnAWholePixel() {
+        XCTAssertEqual(RadialProgressGlyphGeometry.ringCenter(diameter: 21, scale: 1), LoomPoint(x: 10.5, y: 10))
+        XCTAssertEqual(RadialProgressGlyphGeometry.ringCenter(diameter: 21, scale: 2), LoomPoint(x: 10.5, y: 10.5))
+    }
+
     func testArrowKeepsItsHeadOnTheStemAxis() {
         let arrow = RadialProgressGlyphGeometry.arrow(diameter: 50)
         assertEqual(arrow.stem.from, 25, 17)

@@ -164,8 +164,8 @@ final class ParameterEmissionTests: XCTestCase {
             component.params["a\(index)"] = (.list(Array(repeating: .ident("flag", place), count: 500)), Scope(parent: nil))
             for _ in 0..<2 { _ = try codegen.exprRef(.ident("a\(index)", place), component) }
         }
-        XCTAssertGreaterThan(component.emittedParams.count, 4)
-        XCTAssertLessThanOrEqual(component.emittedParams.values.reduce(0) { $0 + $1.code.count }, 4096)
+        XCTAssertGreaterThan(component.emittedParams.entries.count, 4)
+        XCTAssertLessThanOrEqual(component.emittedParams.entries.map(\.value).reduce(0) { $0 + $1.code.count }, 4096)
         XCTAssertEqual(codegen.exprs.count, 1)
     }
 

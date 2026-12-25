@@ -77,12 +77,12 @@ final class ChartPreviewTests: XCTestCase {
     func testTheMiniatureOfAPieShowsTheDaysAroundItAndThenAllAgain() throws {
         let screen = try open("percent", count: 30, scale: 1), preview = try preview(screen)
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).plane.type, .percent)
-        preview.show(ChartPieZoom(around: 10, in: preview.state.data))
+        preview.showPie(ChartPieZoom(around: 10, in: preview.state.data))
         let days = try XCTUnwrap(preview.state.pieData).count, zoomed = try XCTUnwrap(preview.miniature(small))
         XCTAssertEqual(zoomed.plane.type, .stackedBars)
         XCTAssertEqual(zoomed.plane.data.count, days)
         XCTAssertLessThan(days, 30)
-        preview.show(nil)
+        preview.showPie(nil)
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).plane.type, .percent)
         XCTAssertEqual(try XCTUnwrap(preview.miniature(small)).plane.data.count, 30)
     }

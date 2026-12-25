@@ -27,7 +27,14 @@ extension Images {
 
     func systemSymbol(_ name: String, points: Double, weight: Double, scale: Double = 1, fillsPixels: Bool = false) -> SystemSymbol? {
         guard Self.isSymbol(name), name.utf8.count <= 128, !holds(name) else { return nil }
-        let look = SystemSymbol.Look(name: name, points: max(1, (points * 2).rounded() / 2), weight: weight, scale: scale, fillsPixels: fillsPixels)
+        return systemSymbol(SystemSymbol.Look(name: name, points: max(1, (points * 2).rounded() / 2), weight: weight, scale: scale, fillsPixels: fillsPixels))
+    }
+
+    func hasSystemSymbol(_ name: String) -> Bool {
+        Self.isSymbol(name) && name.utf8.count <= 128 && systemSymbol(SystemSymbol.Look(name: name, points: 16, weight: 400, scale: 1)) != nil
+    }
+
+    private func systemSymbol(_ look: SystemSymbol.Look) -> SystemSymbol? {
         if let known = symbols[look] { return known }
         if symbols.count >= SystemSymbol.limit {
             symbols.values.forEach { if let symbol = $0 { loom_image_symbol_close(symbol.id) } }

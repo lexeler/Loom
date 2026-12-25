@@ -23,7 +23,7 @@ enum BoxEdge {
 
     static func hasStrokeBorder(_ e: Element) -> Bool {
         let s = e.style
-        guard e.kind != .segments, s.pathData.isEmpty, s.borderSides == .null, s.borderWidth > 0 else { return false }
+        guard e.kind != .segments, s.pathData.isEmpty, s.borderSides.isNull, s.borderWidth > 0 else { return false }
         if LoomStrokeDash(s.dash) != nil { return true }
         guard e.kind != .circle, let corners = LoomCornerGeometry(s.corners, fallback: s.cornerRadius) else { return false }
         let curve = s.corners.fields?["curve"]?.asString
@@ -87,7 +87,7 @@ final class BoxLook {
     init?(_ e: Element, _ ink: Ink?, _ shadow: BoxShadow?, _ palette: Palette) {
         let s = e.style
         #if os(Android)
-        guard s.gradient == .null else { return nil }
+        guard s.gradient.isNull else { return nil }
         #else
         let type = s.gradient.fields?["type"]?.text
         guard type != "wallpaper", type != "shimmer", s.gradient.fields?["space"] == nil else { return nil }
@@ -108,7 +108,7 @@ final class BoxLook {
     }
 
     private func gradient(_ bounds: CGRect, _ palette: Palette) -> Gradient? {
-        guard colors != .null else { return nil }
+        guard !colors.isNull else { return nil }
         if let gradient, gradient.size == bounds.size { return gradient.value }
         let made = Painter.gradient(colors, bounds, palette)
         gradient = (bounds.size, made)

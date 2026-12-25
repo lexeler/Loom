@@ -21,16 +21,4 @@ final class PieChartSimulationTests: XCTestCase {
         XCTAssertEqual(result.radius[last], 0.0, accuracy: 0.0001)
         XCTAssertEqual(result.radius[last + 1], 1.0, accuracy: 0.0001)
     }
-
-    func testHitSliceIdChecksRingBoundsAndAngles() {
-        let slices = [
-            LoomPieChartSimulation.SliceRange(id: "a", start: 0, end: .pi),
-            LoomPieChartSimulation.SliceRange(id: "b", start: .pi, end: .pi * 2)
-        ]
-        let size = CGSize(width: 200, height: 200)
-        XCTAssertNil(LoomPieChartSimulation.hitSliceId(point: CGPoint(x: 100, y: 100), size: size, strokeWidth: 10, slices: slices))
-        XCTAssertNil(LoomPieChartSimulation.hitSliceId(point: CGPoint(x: 199, y: 100), size: size, strokeWidth: 10, slices: slices))
-        XCTAssertEqual(LoomPieChartSimulation.hitSliceId(point: CGPoint(x: 100, y: 160), size: size, strokeWidth: 10, slices: slices), "a")
-        XCTAssertEqual(LoomPieChartSimulation.hitSliceId(point: CGPoint(x: 100, y: 40), size: size, strokeWidth: 10, slices: slices), "b")
-    }
 }

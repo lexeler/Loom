@@ -15,6 +15,7 @@ public struct LoomFontWeight: Hashable, Comparable, Sendable {
     public static let bold = LoomFontWeight(rawValue: 0.4)
     public static let heavy = LoomFontWeight(rawValue: 0.56)
     public static let black = LoomFontWeight(rawValue: 0.62)
+    public static let boldItalic = semibold
 
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }

@@ -1,6 +1,7 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+import LoomGeometry
 import XCTest
 
 final class SpinnerTests: XCTestCase {
@@ -42,9 +43,25 @@ final class SpinnerTests: XCTestCase {
         XCTAssertEqual(DesktopSpinner.colorRef(try spinner("VStack { Spinner().tint(.red) }")), .token("red"))
     }
 
-    func testAVisibleSpinnerSchedulesTwentyFiveFramesPerSecond() throws {
-        let screen = try Screen(document: LoomCompiler.compile("Spinner().frame(width: 20, height: 20)"), title: "", size: CGSize(width: 100, height: 100), state: [:])
+    private func wake(_ source: String) throws -> Double? {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
         screen.frame(CGSize(width: 100, height: 100), scale: 1, time: 0.025)
-        XCTAssertEqual(try XCTUnwrap(screen.painter.wake), 0.015, accuracy: 0.0001)
+        return screen.painter.wake
+    }
+
+    func testTheHostTurnsAVisibleSpinnerWithoutTheScreen() throws {
+        XCTAssertNil(try wake("Spinner().frame(width: 20, height: 20)"))
+    }
+
+    func testASpinnerThatIsPartOfAPictureSchedulesTwentyFiveFramesPerSecond() throws {
+        XCTAssertEqual(try XCTUnwrap(try wake("Spinner().frame(width: 20, height: 20).blur(3)")), 0.015, accuracy: 0.0001)
+    }
+
+    func testEveryFinTakesTheColorsOfTheSharedDrawingInTurn() {
+        for phase in 0..<12 {
+            for (fin, segment) in DesktopSpinner.segments(in: CGRect(x: 0, y: 0, width: 20, height: 20), at: (Double(phase) + 0.5) * 0.04).enumerated() {
+                XCTAssertEqual(segment.alpha, Double(max(SpinnerDrawing.alpha(at: 12 - fin, phase: phase), SpinnerDrawing.stoppedAlpha)))
+            }
+        }
     }
 }

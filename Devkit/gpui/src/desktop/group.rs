@@ -19,6 +19,7 @@ pub enum Group {
     Keep { clears: bool },
     Mask,
     Over(f32),
+    Cross(f32),
     Erase,
     Outside,
     Mix(Blend, f32),
@@ -32,7 +33,7 @@ impl Group {
     pub fn reads(self) -> usize {
         match self {
             Self::Keep { .. } => 0,
-            Self::Mask => 2,
+            Self::Mask | Self::Cross(_) => 2,
             Self::Over(_) | Self::Erase | Self::Outside | Self::Mix(..) => 1,
         }
     }
@@ -42,6 +43,7 @@ impl Group {
             Self::Keep { .. } => "keep_frag",
             Self::Mask => "mask_frag",
             Self::Over(_) => "over_frag",
+            Self::Cross(_) => "cross_frag",
             Self::Erase => "erase_frag",
             Self::Outside => "outside_frag",
             Self::Mix(..) => "mix_frag",
@@ -114,7 +116,7 @@ impl Group {
         let [x, y, w, h] = [area.origin.x, area.origin.y, area.size.width, area.size.height].map(ScaledPixels::as_f32);
         let (shader, params) = match self {
             Self::Mix(blend, opacity) => (MIX, blend.over(area.map(|v| v.as_f32()), opacity)),
-            Self::Over(opacity) => (SHADER, vec![x, y, w, h, opacity, 0., 0., 0.]),
+            Self::Over(opacity) | Self::Cross(opacity) => (SHADER, vec![x, y, w, h, opacity, 0., 0., 0.]),
             _ => (SHADER, vec![x, y, w, h, 1., 0., 0., 0.]),
         };
         let vertex = if shader.label == MIX.label { "blend_vert" } else { "group_vert" };

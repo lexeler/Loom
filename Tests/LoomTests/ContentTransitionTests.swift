@@ -9,17 +9,18 @@ final class ContentTransitionTests: XCTestCase {
     }
 
     func testTextKindsUseTheRendererDirectionsAndDurations() throws {
-        for name in ["fade", "textMorph", "fadeWithDefaultTiming", "numeric"] {
-            let fade = try XCTUnwrap(text(name))
-            XCTAssertEqual(fade.entersFrom, 0, name)
-            XCTAssertEqual(fade.timing.duration, 0.22, name)
+        for name in ["fade", "textMorph", "fadeWithDefaultTiming", "numeric", "push", "pushDown", "pushUp"] {
+            let swap = try XCTUnwrap(text(name))
+            XCTAssertEqual(swap.move, name == "pushUp" ? .push(from: .top) : name.hasPrefix("push") ? .push(from: .bottom) : .fade, name)
+            XCTAssertEqual(swap.duration, 0.22, name)
+            XCTAssertTrue(swap.easesOut, name)
         }
-        XCTAssertEqual(text("push")?.entersFrom, -1)
-        XCTAssertEqual(text("pushUp")?.entersFrom, 1)
-        XCTAssertEqual(text("pushNumeric")?.entersFrom, -1)
-        XCTAssertEqual(text("pushNumeric")?.timing.duration, 0.2)
-        XCTAssertEqual(text("pushNumeric", "1,000", "999")?.entersFrom, 1)
-        XCTAssertEqual(text("pushNumeric", "-3", "\u{2212}4")?.entersFrom, 1)
+        XCTAssertEqual(text("stream")?.move, .fade)
+        XCTAssertEqual(text("stream")?.duration, 0.14)
+        XCTAssertEqual(text("pushNumeric")?.move, .push(from: .bottom))
+        XCTAssertEqual(text("pushNumeric")?.duration, 0.2)
+        XCTAssertEqual(text("pushNumeric", "1,000", "999")?.move, .push(from: .top))
+        XCTAssertEqual(text("pushNumeric", "-3", "\u{2212}4")?.move, .push(from: .top))
         XCTAssertNil(text("pushNumeric", "one", "two"))
         XCTAssertNil(text("pushNumeric", "05", "5"))
         XCTAssertNil(text(""))
@@ -28,17 +29,17 @@ final class ContentTransitionTests: XCTestCase {
 
     func testPushNumericReadsTheSignBehindADirectionMark() {
         for mark in ["\u{200E}", "\u{200F}", "\u{061C}"] {
-            XCTAssertEqual(text("pushNumeric", "\(mark)-6", "\(mark)-5")?.entersFrom, -1, mark)
-            XCTAssertEqual(text("pushNumeric", "\(mark)-5", "\(mark)-6")?.entersFrom, 1, mark)
-            XCTAssertEqual(text("pushNumeric", "\(mark)\u{2212}\u{6F5}", "\u{6F1}")?.entersFrom, -1, mark)
-            XCTAssertEqual(text("pushNumeric", "\(mark)-3", "3")?.entersFrom, -1, mark)
-            XCTAssertEqual(text("pushNumeric", "3", "\(mark)-3")?.entersFrom, 1, mark)
-            XCTAssertEqual(text("pushNumeric", "\(mark)5", "\(mark)6")?.entersFrom, -1, mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)-6", "\(mark)-5")?.move, .push(from: .bottom), mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)-5", "\(mark)-6")?.move, .push(from: .top), mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)\u{2212}\u{6F5}", "\u{6F1}")?.move, .push(from: .bottom), mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)-3", "3")?.move, .push(from: .bottom), mark)
+            XCTAssertEqual(text("pushNumeric", "3", "\(mark)-3")?.move, .push(from: .top), mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)5", "\(mark)6")?.move, .push(from: .bottom), mark)
         }
     }
 
-    func testReducedMotionKeepsOnlyFades() {
-        for name in ["push", "pushDown", "pushUp", "fade", "textMorph"] { XCTAssertEqual(text(name, reduced: true)?.entersFrom, 0, name) }
+    func testReducedMotionLeavesTheChoiceToTheDocument() {
+        for name in ["push", "pushDown", "pushUp", "fade", "textMorph"] { XCTAssertEqual(text(name, reduced: true), text(name), name) }
         XCTAssertNil(text("pushNumeric", reduced: true))
         XCTAssertNil(text("stream", reduced: true))
     }
@@ -47,8 +48,9 @@ final class ContentTransitionTests: XCTestCase {
         func image(_ old: LoomContentTransition.Picture, _ new: LoomContentTransition.Picture, hosted: Bool = false, seconds: Double = 0.3) -> LoomContentTransition? {
             LoomContentTransition.image(seconds, from: old, to: new, hosted: hosted)
         }
-        XCTAssertEqual(image(.plain, .plain)?.timing, LoomAnimationTiming(kind: .timing("linear"), duration: 0.3, delay: 0))
-        XCTAssertEqual(image(.none, .plain)?.timing.kind, .timing("easeOut"))
+        XCTAssertEqual(image(.plain, .plain)?.duration, 0.3)
+        XCTAssertEqual(image(.plain, .plain)?.easesOut, false)
+        XCTAssertEqual(image(.none, .plain)?.easesOut, true)
         XCTAssertNotNil(image(.plain, .none))
         XCTAssertNil(image(.hosted, .hosted))
         XCTAssertNotNil(image(.hosted, .hosted, hosted: true))
@@ -56,32 +58,13 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(image(.plain, .plain, seconds: 0))
     }
 
-    func testAnInterruptedSwapContinuesFromWhatIsShown() throws {
-        let push = try XCTUnwrap(text("push"))
-        var swap = LoomContentSwap<String>()
-        XCTAssertFalse(swap.isRunning(at: 5))
-        XCTAssertEqual(swap.entering(at: 5), .rest)
-        swap.replace("a", with: push, at: 5)
-        XCTAssertEqual(swap.entering(at: 5), LoomContentPose(offset: -1, opacity: 0))
-        XCTAssertEqual(swap.leaving(at: 5).map(\.pose), [.rest])
-        let entering = swap.entering(at: 5.1), leaving = swap.leaving(at: 5.1)
-        XCTAssertEqual(entering.opacity + leaving[0].pose.opacity, 1, accuracy: 1e-9)
-        swap.replace("b", with: push, at: 5.1)
-        let shown = swap.leaving(at: 5.1)
-        XCTAssertEqual(shown.map(\.content), ["a", "b"])
-        XCTAssertEqual(shown.map(\.pose), [leaving[0].pose, entering])
-        XCTAssertEqual(swap.entering(at: 5.1).opacity, 0)
-        XCTAssertTrue(swap.isRunning(at: 5.31))
-        XCTAssertFalse(swap.isRunning(at: 5.33))
-        XCTAssertTrue(swap.leaving(at: 5.33).isEmpty)
-        XCTAssertEqual(swap.entering(at: 5.33), .rest)
-    }
-
-    func testConstantChangesKeepABoundedNumberOfLayers() throws {
-        let fade = try XCTUnwrap(text("fade"))
-        var swap = LoomContentSwap<Int>()
-        for i in 0..<200 { swap.replace(i, with: fade, at: Double(i) / 120) }
-        XCTAssertLessThanOrEqual(swap.leaving(at: 199.0 / 120).count, LoomContentSwap<Int>.maxLeaving)
+    func testASwapRunsAlongItsCurve() throws {
+        let push = LoomContentSwap(from: "a", try XCTUnwrap(text("push")), at: 5), picture = LoomContentSwap(from: "a", try XCTUnwrap(LoomContentTransition.image(0.4, from: .plain, to: .plain, hosted: false)), at: 5)
+        XCTAssertEqual([push.progress(at: 5), push.progress(at: 5.22), picture.progress(at: 5), picture.progress(at: 5.4)], [0, 1, 0, 1])
+        XCTAssertEqual(push.progress(at: 5.11), LoomAnimationTiming(kind: .timing("easeOut"), duration: 0.22, delay: 0).progress(at: 0.11), accuracy: 1e-9)
+        XCTAssertEqual(picture.progress(at: 5.1), 0.25, accuracy: 1e-9)
+        XCTAssertTrue(push.isRunning(at: 5.21))
+        XCTAssertFalse(push.isRunning(at: 5.23))
     }
 
     func testLeavingTextStaysInPlaceUnlessItsRowMoved() {

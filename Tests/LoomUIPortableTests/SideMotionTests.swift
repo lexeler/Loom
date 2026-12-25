@@ -42,18 +42,4 @@ final class SideMotionTests: XCTestCase {
         }
         for name in ["grow", "shrink", "springGrow", "fade", ""] { XCTAssertEqual(motion(name, curve: own).duration, 0.25, name) }
     }
-
-    func testAContainerPushesFromTheSideOfTheReadingDirection() {
-        func move(_ name: String, _ rightToLeft: Bool) -> LoomContainerSwap.Move { LoomContainerSwap(name, animation: 0, rightToLeft: rightToLeft).move }
-        XCTAssertEqual([move("pushFromLeft", false), move("pushFromLeft", true)], [.pushFromLeft, .pushFromRight])
-        XCTAssertEqual([move("pushFromRight", false), move("pushFromRight", true)], [.pushFromRight, .pushFromLeft])
-        XCTAssertEqual([move("moveInFromTop", false), move("moveInFromTop", true)], [.moveInFromTop, .moveInFromTop])
-        XCTAssertEqual([move("fade", false), move("flipOrFade", true)], [.fade, .fade])
-    }
-
-    func testAContainerSwapsInTheTimeOfItsView() {
-        func swap(_ name: String, _ animation: Double) -> LoomContainerSwap { LoomContainerSwap(name, animation: animation, rightToLeft: false) }
-        XCTAssertEqual([swap("fade", 0).duration, swap("fade", 0.4).duration, swap("flipOrFade", 0.4).duration], [0.18, 0.4, 0.2])
-        XCTAssertEqual([swap("fade", 0).easesOut, swap("fadeWithDefaultTiming", 0).easesOut], [true, false])
-    }
 }

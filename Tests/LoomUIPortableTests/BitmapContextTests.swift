@@ -57,6 +57,55 @@ final class BitmapContextTests: XCTestCase {
         XCTAssertTrue(apart.boundingBoxOfClipPath.isNull)
     }
 
+    func testARoundPathCutsTheCornersOfTheClip() throws {
+        let round = LoomShapePath(roundedRect: page, cornerWidth: 2, cornerHeight: 2, transform: nil)
+        let circle = try XCTUnwrap(LoomShapeCoverage(.roundedRect(page, 2), transform: .identity))
+        let exact = LoomShapeCoverage.joined([circle], evenOdd: false, width: 8, height: 4)
+        let rows = try filled { context in
+            context.addPath(round)
+            context.clip()
+            XCTAssertEqual(context.boundingBoxOfClipPath, page)
+        }
+        for (alpha, part) in zip(rows.joined(), exact) { XCTAssertEqual(Double(alpha) / 255, Double(part), accuracy: 0.04) }
+        XCTAssertLessThan(rows[0][0], 140)
+    }
+
+    func testTheRuleDecidesAboutAPathInsideAPath() throws {
+        var frame = LoomShapePath(roundedRect: page, cornerWidth: 0, cornerHeight: 0, transform: nil)
+        frame.add(rect: CGRect(x: 2, y: 1, width: 4, height: 2))
+        XCTAssertEqual(try filled { $0.addPath(frame); $0.clip() }[1], full(1, 1, 1, 1, 1, 1, 1, 1))
+        XCTAssertEqual(try filled { $0.addPath(frame); $0.clip(using: .evenOdd) }[1], full(1, 1, 0, 0, 0, 0, 1, 1))
+    }
+
+    func testALayerIsLaidOverThePageAsOnePicture() throws {
+        let context = try context(1)
+        context.saveGState()
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 1))
+        context.clip(to: CGRect(x: 0, y: 0, width: 5.5, height: 1))
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.fill(page)
+        context.saveGState()
+        context.setBlendMode(.destinationIn)
+        context.setFillColor(LoomColor(red: 0, green: 0, blue: 0, alpha: 0.5))
+        context.fill(page)
+        context.endTransparencyLayer()
+        context.fill(CGRect(x: 4, y: 0, width: 1, height: 1))
+        XCTAssertEqual(try alphas(context), [[255, 255, 128, 128, 255, 64, 0, 0]])
+        context.restoreGState()
+        context.fill(CGRect(x: 7, y: 0, width: 1, height: 1))
+        XCTAssertEqual(try alphas(context), [[255, 255, 128, 128, 255, 64, 0, 255]])
+        context.endTransparencyLayer()
+        XCTAssertEqual(try alphas(context), [[255, 255, 128, 128, 255, 64, 0, 255]])
+    }
+
+    func testTheTransformOfTheContextIsTheOneItsUserMade() throws {
+        let context = try context()
+        XCTAssertEqual(context.ctm, .identity)
+        context.translateBy(x: 0, y: 4)
+        context.scaleBy(x: 2, y: -2)
+        XCTAssertEqual(context.ctm, CGAffineTransform(a: 2, b: 0, c: 0, d: -2, tx: 0, ty: 4))
+    }
+
     func testFillsAndClipsDropThePathThatWasBegun() throws {
         let rest = full(1, 1, 1, 1, 1, 1, 1, 1)
         for drop in [{ $0.fill(CGRect(x: 7, y: 0, width: 1, height: 1)) }, { $0.clip(to: CGRect(x: 0, y: 0, width: 8, height: 1)) }] as [(LoomDrawingContext) -> Void] {
@@ -214,6 +263,46 @@ final class BitmapContextTests: XCTestCase {
         XCTAssertEqual(try colors(context)[0][1], blue)
         context.draw(image, in: wide)
         XCTAssertNotEqual(try colors(context)[0][3], blue)
+    }
+
+    func testARoundedClipCutsTheCornersAndHoldsInsideAnotherClip() throws {
+        let cut = try filled { $0.clip(to: CGRect(x: 1, y: 0, width: 4, height: 4), cornerRadius: 2) }
+        XCTAssertEqual(cut, cut.reversed())
+        XCTAssertEqual(cut.map { [$0[0], $0[2], $0[3], $0[5]] }[1], full(0, 1, 1, 0))
+        XCTAssertEqual(cut[0][1], cut[0][4])
+        XCTAssertTrue((1 ..< cut[1][1]).contains(cut[0][1]))
+        XCTAssertEqual(try filled { $0.clip(to: CGRect(x: 1, y: 0, width: 4, height: 4), cornerRadius: 200) }, cut)
+        XCTAssertEqual(try filled { $0.clip(to: CGRect(x: 1, y: 0, width: 4, height: 4), cornerRadius: 0) }[0], full(0, 1, 1, 1, 1, 0, 0, 0))
+        let inner = try filled { $0.clip(to: CGRect(x: 1, y: 0, width: 4, height: 4), cornerRadius: 2); $0.clip(to: CGRect(x: 0, y: 0, width: 2, height: 4)) }
+        XCTAssertEqual(inner, cut.map { Array($0[0 ..< 2]) + full(0, 0, 0, 0, 0, 0) })
+    }
+
+    func testAMaskInsideATransparencyLayerLeavesWhatLiesUnderIt() throws {
+        let context = try context(1), half = SIMD4<UInt8>(0, 0, 0, 128), mask = try picture([[half, none, half, half]])
+        context.setFillColor(LoomColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 1))
+        context.transparencyLayer {
+            context.setFillColor(LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 1))
+            context.setBlendMode(.destinationIn)
+            context.translateBy(x: 1, y: 0)
+            context.draw(mask, in: CGRect(x: -1, y: 0, width: 4, height: 1))
+        }
+        XCTAssertEqual(try colors(context)[0][0 ..< 5], [SIMD4(127, 0, 128, 255), blue, SIMD4(0, 0, 128, 128), SIMD4(0, 0, 128, 128), none])
+        context.fill(CGRect(x: 7, y: 0, width: 1, height: 1))
+        XCTAssertEqual(try colors(context)[0][7], blue)
+    }
+
+    func testAClipCutsATransparencyLayerOnce() throws {
+        let row = try filled(1) { context in
+            context.clip(to: CGRect(x: 0, y: 0, width: 2.5, height: 1))
+            context.transparencyLayer { context.fill(page) }
+            context.clip(to: .zero)
+        }
+        XCTAssertEqual(row, [[255, 255, 128, 0, 0, 0, 0, 0]])
+        let scaled = try context()
+        scaled.scaleBy(x: 2, y: -2)
+        XCTAssertEqual(scaled.scale, 2)
     }
 }
 #endif

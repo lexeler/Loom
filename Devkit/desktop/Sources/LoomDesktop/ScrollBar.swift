@@ -6,24 +6,40 @@ final class ScrollBar {
         let element: Element
         let top: CGFloat
         let length: CGFloat
+        let style: LoomScrollIndicator.Style?
         private let scroller: LoomScroller
 
         init?(_ e: Element) {
             guard ScrollBar.scrolls(e), e.style.scrollIndicators else { return nil }
-            let insets = e.shownScrollerInsets, margin: CGFloat = e.kind == .tokenField ? 2 : 0
             element = e
-            top = max(0, insets.top)
-            length = e.frame.height - top - max(0, insets.bottom)
+            style = ScrollBar.style(for: e)
+            let shown = e.shownScrollerInsets, margin: CGFloat = e.kind == .tokenField ? 2 : 0
+            let insets: (top: CGFloat, bottom: CGFloat)
+            if let style {
+                insets = LoomScrollIndicator.trackInsets(scroller: shown, chrome: (e.contentInsetTop, e.contentInsetBottom), style: style)
+            } else {
+                insets = (max(0, shown.top), max(0, shown.bottom))
+            }
+            top = insets.top
+            length = e.frame.height - top - insets.bottom
             scroller = LoomScroller(start: top + margin, track: length - margin * 2, visible: e.frame.height, content: e.contentSize.height)
             guard length > margin * 2, scroller.isNeeded else { return nil }
         }
 
-        var knob: CGRect {
-            let height = scroller.length(at: element.scrollOffset.y), width = element.kind == .tokenField ? 6 : LoomScroller.width
-            return CGRect(x: element.frame.width - LoomScroller.inset - width, y: scroller.position(at: element.scrollOffset.y, length: height), width: width, height: height)
+        var knob: CGRect { rect(expanded: false) }
+
+        func rect(expanded: Bool) -> CGRect {
+            let height = scroller.length(at: element.scrollOffset.y)
+            let width: CGFloat = element.kind == .tokenField ? (expanded ? 8 : 6) : LoomScrollIndicator.width(expanded: expanded, style: style)
+            return CGRect(x: element.frame.width - LoomScrollIndicator.inset(style: style) - width,
+                          y: scroller.position(at: element.scrollOffset.y, length: height), width: width, height: height)
         }
 
-        func contains(_ p: CGPoint) -> Bool { p.x >= element.frame.width - LoomScroller.reach && p.y >= top && p.y < top + length }
+        func contains(_ p: CGPoint) -> Bool {
+            let edge = element.frame.width - LoomScroller.reach
+            let left = style == nil ? edge : min(edge, knob.minX, rect(expanded: true).minX)
+            return p.x >= left && p.y >= top && p.y < top + length
+        }
 
         func offset(at y: CGFloat, grab: CGFloat) -> CGFloat {
             scroller.offset(dragging: y, grab: grab, length: scroller.length(at: element.scrollOffset.y))
@@ -66,6 +82,8 @@ final class ScrollBar {
     }
 
     static func scrolls(_ e: Element) -> Bool { e.kind == .scroll || e.kind == .tokenField && !e.style.disabled }
+
+    static func style(for e: Element) -> LoomScrollIndicator.Style? { e.kind == .scroll ? LoomScrollIndicator.style : nil }
 
     static func covers(_ e: Element) -> Bool {
         let s = e.style

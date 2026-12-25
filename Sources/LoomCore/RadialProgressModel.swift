@@ -76,7 +76,7 @@ public struct RadialProgressModel {
     public static let rotationSpeed = CGFloat.pi
 
     public var innerRadius: CGFloat { RadialProgressGlyphGeometry.ringInnerRadius(diameter: diameter, lineWidth: lineWidth, twist: twist) }
-    public var ringCenter: LoomPoint { LoomPoint(x: diameter / 2, y: (diameter / 2 * scale).rounded(.down) / scale) }
+    public var ringCenter: LoomPoint { RadialProgressGlyphGeometry.ringCenter(diameter: diameter, scale: scale) }
     public var ringRadius: CGFloat { RadialProgressGlyphGeometry.ringPathDiameter(diameter: diameter, lineWidth: lineWidth, twist: twist) / 2 }
 
     public mutating func flowPath() -> RadialProgressFlowPath {

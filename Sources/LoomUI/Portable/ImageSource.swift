@@ -66,6 +66,11 @@ public struct LoomImageOptions: Hashable {
 public protocol LoomInlineMedia: AnyObject {
     func setPlayable(_ playable: Bool)
 }
+
+extension LoomInlineMedia {
+    var inlineLayer: SimpleLayer? { (self as? LoomHostedLayer)?.mountLayer as? SimpleLayer }
+    func enter(_ host: LoomHost?) { (self as? LoomHostedLayer)?.mount(in: host) }
+}
 #endif
 
 public protocol LoomImageSource: AnyObject {

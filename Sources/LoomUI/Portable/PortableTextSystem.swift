@@ -8,16 +8,6 @@ extension TextSystem {
         return (line.height, line.baseline)
     }
 
-    static func attributedLineWidth(_ line: LoomShapedLine) -> CGFloat { LoomTypesetter.lineWidth(line) }
-
-    static func attributedLineContainsRightToLeftRuns(_ line: LoomShapedLine) -> Bool { line.containsRightToLeft }
-
-    static func truncate(_ original: LoomShapedLine, maxWidth: CGFloat, truncation: LoomLineTruncation,
-                         token: () -> LoomShapedLine) -> (line: LoomShapedLine, truncated: Bool, source: LoomShapedLine?) {
-        let result = LoomTypesetter.truncate(original, maxWidth: maxWidth, truncation: truncation, token: token)
-        return (result.line, result.truncated, result.truncated ? original : nil)
-    }
-
     private static func width(_ title: String, font: LoomFont) -> CGFloat {
         ceil(LoomCoreTextBackend.line(title, font: font).metrics.inkWidth)
     }

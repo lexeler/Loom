@@ -42,7 +42,7 @@ extension LoomView {
         controlFocus.map(NotificationCenter.default.removeObserver)
         controlFocus = nil
         guard let window, !nativeKinds.isEmpty, runtime.document.slot(named: FocusPlan.focusedFieldSlot) != nil else { return }
-        controlFocus = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: window, queue: nil) { [weak self] _ in self?.publishFocusedField() }
+        controlFocus = NotificationCenter.default.observe(LoomViewWindow.didChangeFocusNotification, of: window) { [weak self] in self?.publishFocusedField() }
         publishFocusedField()
     }
 

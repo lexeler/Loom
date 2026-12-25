@@ -235,47 +235,15 @@ extension TextBox {
         Self.configureGlyphDrawing(in: ctx, smooth: smoothFonts(at: backingScale))
         drawSelection(selection, in: ctx)
         if !quotes.isEmpty, spoiler != .only { drawQuotes(in: ctx) }
-        if let decoration = hostDecoration {
-            decoration.draw(ctx, spoiler == .only ? .glyphsOnly : .full) {
-                if decoration.clipsGlyphsToSelection {
-                    guard let selection else { return }
-                    let clip = self.selectionRects(selection.range)
-                    guard !clip.isEmpty else { return }
-                    ctx.saveGState()
-                    ctx.clip(to: clip)
-                }
-                self.drawHostGlyphs(in: ctx, color: color, spoiler: spoiler)
-                if decoration.clipsGlyphsToSelection { ctx.restoreGState() }
-            }
-        } else {
-            drawHostGlyphs(in: ctx, color: color, spoiler: spoiler)
-        }
-        ctx.restoreGState()
-    }
-
-    private func drawHostGlyphs(in ctx: CGContext, color: CGColor, spoiler: SpoilerMode) {
-        ctx.saveGState()
-        if !spoilers.isEmpty, spoiler != .shown {
-            let rects = spoilerRects()
-            if spoiler == .only {
-                ctx.clip(to: rects)
-            } else {
-                ctx.addRects(rects)
-                ctx.addRect(hostSpoilerMaskBounds ?? ctx.boundingBoxOfClipPath)
-                ctx.clip(using: .evenOdd)
+        let plan = LoomHostTextPlan(lines: min(lines.count, origins.count), backgroundFills: backgroundFills, lineFills: hostLineFills, fills: fills,
+                                    spoilers: spoilers.isEmpty ? nil : spoilerRects(), spoilerMaskBounds: hostSpoilerMaskBounds, decoration: hostDecoration)
+        plan.draw(in: ctx, spoiler: spoiler, selection: { selection.map { selectionRects($0.range) } ?? [] }) { shown in
+            ctx.setFillColor(color)
+            if shown.lowerBound == 0 { ctx.setStrokeColor(color) }
+            for (line, origin) in zip(lines[shown], origins[shown]) {
+                for run in line.glyphRuns { drawHostRun(run, at: origin, in: ctx) }
             }
         }
-        drawFills(backgroundFills, in: ctx)
-        ctx.setFillColor(color)
-        ctx.setStrokeColor(color)
-        for (index, (line, origin)) in zip(lines, origins).enumerated() {
-            for run in line.glyphRuns { drawHostRun(run, at: origin, in: ctx) }
-            if hostLineFills.indices.contains(index), !hostLineFills[index].isEmpty {
-                drawFills(hostLineFills[index], in: ctx)
-                ctx.setFillColor(color)
-            }
-        }
-        drawFills(fills, in: ctx)
         ctx.restoreGState()
     }
 
@@ -302,13 +270,6 @@ extension TextBox {
             ctx.addPath(LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height)))
         }
         ctx.fillPath()
-    }
-
-    private func drawFills(_ fills: [(rect: CGRect, color: CGColor)], in ctx: CGContext) {
-        for fill in fills {
-            ctx.setFillColor(fill.color)
-            ctx.fill(fill.rect)
-        }
     }
 
     func underlines(_ line: LoomShapedLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [TextPieceSlab]?)] {

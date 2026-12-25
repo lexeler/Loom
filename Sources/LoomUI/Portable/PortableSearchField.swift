@@ -74,7 +74,8 @@ public class LoomSearchField {
     init(unstyled style: Style) { (self.style, frame) = (style, .zero) }
 
     private func makeEditor() -> Editor {
-        let view = LoomView(document: LoomPlans.search, context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField]), trust: .app, rendersInitially: false)
+        let context = LoomUIContext(theme: .light, localize: { [weak self] in self?.presentation?.context.localize($0) ?? $0 }, nativeControls: [.textField])
+        let view = LoomView(document: LoomPlans.search, context: context, trust: .app, rendersInitially: false)
         view.backgroundToken = "clear"
         view.textFieldInset = 3
         view.onUpdate = { [weak self] _ in self?.textChanged() }
@@ -88,8 +89,8 @@ public class LoomSearchField {
 
     public func makeLoomPresentation(document: Document) -> LoomView {
         if let presentation { return presentation }
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["width": .double(Double(frame.width)), "height": .double(Double(frame.height))],
-                            frame: frame, images: images, trust: .app, rendersInitially: false)
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: localizedString),
+                            initialState: ["width": .double(Double(frame.width)), "height": .double(Double(frame.height))], frame: frame, images: images, trust: .app, rendersInitially: false)
         presentation = view
         (view.backgroundToken, view.acceptsFocus) = ("clear", false)
         view.media = { [weak self] element, _ in element.style.image == "search.editor" ? self?.editor : nil }
@@ -133,7 +134,7 @@ public class LoomSearchField {
         focusObservation.map(NotificationCenter.default.removeObserver)
         focusObservation = nil
         guard let window else { return }
-        focusObservation = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: window, queue: nil) { [weak self, weak window] _ in
+        focusObservation = NotificationCenter.default.observe(LoomViewWindow.didChangeFocusNotification, of: window) { [weak self, weak window] in
             guard let self else { return }
             let focused = (window?.focusTarget as? LoomViewInput)?.view === editor.view
             guard focused != isResponder else { return }

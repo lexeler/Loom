@@ -27,14 +27,14 @@ enum LoomGenericRGB {
         blue: (-0.0017621303, -0.0014344937, 1.0031965971)
     )
 
-    static func components(fromSRGB c: [Double]) -> [Double] {
-        let (r, g, b) = fromLinearSRGB.converted(linear(c[0]), linear(c[1]), linear(c[2]))
-        return [pow(r, 1 / gamma), pow(g, 1 / gamma), pow(b, 1 / gamma), c[3]]
+    static func components(fromSRGB c: SIMD4<Double>) -> SIMD4<Double> {
+        let (r, g, b) = fromLinearSRGB.converted(linear(c.x), linear(c.y), linear(c.z))
+        return SIMD4(pow(r, 1 / gamma), pow(g, 1 / gamma), pow(b, 1 / gamma), c.w)
     }
 
-    static func sRGBComponents(_ c: [Double]) -> [Double] {
-        let (r, g, b) = toLinearSRGB.converted(pow(clamped(c[0]), gamma), pow(clamped(c[1]), gamma), pow(clamped(c[2]), gamma))
-        return [encoded(r), encoded(g), encoded(b), c[3]]
+    static func sRGBComponents(_ c: SIMD4<Double>) -> SIMD4<Double> {
+        let (r, g, b) = toLinearSRGB.converted(pow(clamped(c.x), gamma), pow(clamped(c.y), gamma), pow(clamped(c.z), gamma))
+        return SIMD4(encoded(r), encoded(g), encoded(b), c.w)
     }
 
     static func sRGB(gray: Double) -> Double { gray >= 1 ? 1 : encoded(pow(clamped(gray), gamma)) }
@@ -52,14 +52,14 @@ enum LoomGenericRGB {
 private func clamped(_ value: Double) -> Double { max(0, min(1, value)) }
 
 extension ColorRef {
-    public static func blendedComponents(_ from: [Double], _ to: [Double], _ t: Double) -> [Double] {
+    public static func blendedComponents(_ from: SIMD4<Double>, _ to: SIMD4<Double>, _ t: Double) -> SIMD4<Double> {
         if t <= 0 { return from }
         if t >= 1 { return to }
         let a = LoomGenericRGB.components(fromSRGB: from), b = LoomGenericRGB.components(fromSRGB: to)
-        return LoomGenericRGB.sRGBComponents(zip(a, b).map { $0 + ($1 - $0) * t })
+        return LoomGenericRGB.sRGBComponents(a + (b - a) * t)
     }
 
-    public static func blendedHSBComponents(_ from: [Double], _ to: [Double], _ t: Double) -> [Double] {
+    public static func blendedHSBComponents(_ from: SIMD4<Double>, _ to: SIMD4<Double>, _ t: Double) -> SIMD4<Double> {
         if t <= 0 { return from }
         if t >= 1 { return to }
         return LoomGenericRGB.sRGBComponents(mixedHSBComponents(from, to, t))

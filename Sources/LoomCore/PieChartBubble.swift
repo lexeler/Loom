@@ -4,6 +4,7 @@ import LoomGeometry
 public struct PieChartBubble: Equatable {
     public static let cornerRadius: CGFloat = 10
     public static let tint = ColorRef.alpha(.token("card"), 0.8)
+    public static let fade = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
     private static let padding = CGSize(width: 16, height: 10)
     private static let bleed = CGSize(width: 10, height: 5)
 

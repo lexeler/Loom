@@ -7,6 +7,7 @@ pub const NAMESPACE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME: &str = "color-scheme";
 const ACCENT: &str = "accent-color";
 const REDUCED_MOTION: &str = "reduced-motion";
+const CONTRAST: &str = "contrast";
 const BODY_LIMIT: usize = 64 << 10;
 
 #[derive_ReprC]
@@ -19,6 +20,7 @@ pub struct LoomPortalAppearance {
     color_scheme: u32,
     has_accent: bool,
     reduced_motion: bool,
+    high_contrast: bool,
 }
 
 fn number(value: &Value<'_>) -> Option<u32> {
@@ -51,6 +53,7 @@ pub fn read(message: &Message) -> Option<LoomPortalAppearance> {
         color_scheme: value(COLOR_SCHEME).and_then(number).filter(|scheme| *scheme <= 2).unwrap_or(0),
         has_accent: accent.is_some(),
         reduced_motion: value(REDUCED_MOTION).and_then(number) == Some(1),
+        high_contrast: value(CONTRAST).and_then(number) == Some(1),
     })
 }
 
@@ -59,7 +62,7 @@ pub fn changed(message: &Message) -> bool {
     body.data().len() <= BODY_LIMIT
         && body
             .deserialize::<(&str, &str, Value)>()
-            .is_ok_and(|(namespace, key, _)| namespace == NAMESPACE && [COLOR_SCHEME, ACCENT, REDUCED_MOTION].contains(&key))
+            .is_ok_and(|(namespace, key, _)| namespace == NAMESPACE && [COLOR_SCHEME, ACCENT, REDUCED_MOTION, CONTRAST].contains(&key))
 }
 
 #[cfg(test)]
@@ -87,7 +90,7 @@ mod tests {
             ("reduced-motion", Value::from(1u32)),
             ("contrast", Value::from(1u32)),
         ];
-        let expected = LoomPortalAppearance { red: 0.25, green: 0.5, blue: 1., color_scheme: 1, has_accent: true, reduced_motion: true };
+        let expected = LoomPortalAppearance { red: 0.25, green: 0.5, blue: 1., color_scheme: 1, has_accent: true, reduced_motion: true, high_contrast: true };
         assert_eq!(settings(values), Some(expected));
     }
 
@@ -110,6 +113,11 @@ mod tests {
         assert!(!motion(Value::from(0u32)));
         assert!(!motion(Value::from(2u32)));
         assert!(!motion(Value::from(true)));
+        let contrast = |value: Value<'_>| settings([("contrast", value)]).unwrap().high_contrast;
+        assert!(contrast(Value::from(1u32)));
+        assert!(!contrast(Value::from(0u32)));
+        assert!(!contrast(Value::from(2u32)));
+        assert!(!contrast(Value::from(true)));
     }
 
     #[test]
@@ -141,11 +149,11 @@ mod tests {
 
     #[test]
     fn only_used_settings_report_a_change() {
-        for key in ["color-scheme", "accent-color", "reduced-motion"] {
+        for key in ["color-scheme", "accent-color", "reduced-motion", "contrast"] {
             assert!(change(NAMESPACE, key));
             assert!(!change("org.gnome.desktop.interface", key));
         }
-        assert!(!change(NAMESPACE, "contrast"));
+        assert!(!change(NAMESPACE, "text-size"));
         assert!(!changed(&message(&(NAMESPACE, "color-scheme"))));
         assert!(!changed(&message(&(NAMESPACE, "color-scheme", Value::from("a".repeat(BODY_LIMIT))))));
     }

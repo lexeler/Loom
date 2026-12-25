@@ -10,7 +10,20 @@ final class PortableTextTests: XCTestCase {
         }
     }
 
+    private final class DirectionalShaper: LoomTextShaper {
+        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+            let units = Array(text.utf16)
+            return units.indices.map { index in
+                let unit = units[index]
+                let newline = unit == 0x0A || unit == 0x0D
+                return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: newline ? 0 : 10 + style.kern, rightToLeft: (0x0590...0x08FF).contains(unit))
+            }
+        }
+    }
+
     private let font = LoomFont.systemFont(ofSize: 10)
+
+    override func tearDown() { LoomTextShapers.reset() }
 
     private func text(_ string: String, kern: CGFloat = 0) -> LoomClusterText {
         LoomClusterText([.init(string, style: LoomClusterStyle(font: font, kern: kern))], shaper: Shaper())
@@ -54,6 +67,102 @@ final class PortableTextTests: XCTestCase {
         let shape = try XCTUnwrap(LoomStackedLines(text("a\n\nb\n"), maxWidth: 80))
         XCTAssertEqual(shape.lines.reduce(0) { $0 + $1.characterRange.length }, 5)
         XCTAssertEqual(shape.lines.count, 3)
+    }
+
+    func testCompactMixedStylesFittedLastLineAndTokenStyle() throws {
+        let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1), green = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+        let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1), font12 = LoomFont.systemFont(ofSize: 12)
+        let word = LoomClusterText([
+            .init("aaaa ", style: LoomClusterStyle(font: font, color: red)),
+            .init("bbbb ", style: LoomClusterStyle(font: font12, color: blue, kern: 2)),
+            .init("cccc", style: LoomClusterStyle(font: font, color: green)),
+        ], shaper: Shaper())
+        let shape = try XCTUnwrap(LoomStackedLines(word, maxWidth: 80, lineLimit: 2, mode: .compact))
+        XCTAssertEqual(shape.lines.count, 2)
+        XCTAssertTrue(shape.truncated)
+        XCTAssertEqual(shape.size.width, 60)
+        let source = word.string as NSString
+        func shown(_ line: LoomClusterLine) -> String {
+            line.glyphs.map { $0.isToken ? "…" : source.substring(with: $0.range) }.joined()
+        }
+        XCTAssertEqual(shown(shape.lines[0]), "aaaa ")
+        XCTAssertEqual(shown(shape.lines[1]), "bbbb…")
+        XCTAssertEqual(shape.lines[1].metrics.width, 60)
+        let token = try XCTUnwrap(shape.lines[1].glyphs.first(where: { $0.isToken }))
+        XCTAssertEqual(token.style.font.pointSize, 12)
+        XCTAssertEqual(token.style.color, blue)
+        XCTAssertEqual(token.style.kern, 2)
+    }
+
+    func testCompactLastLineFitsExactlyWithoutTruncation() throws {
+        let shape = try XCTUnwrap(LoomStackedLines(text("one two"), maxWidth: 70, lineLimit: 1, mode: .compact))
+        XCTAssertFalse(shape.truncated)
+        XCTAssertEqual(shape.lines.count, 1)
+        XCTAssertEqual(shape.lines[0].characterRange, NSRange(location: 0, length: 7))
+        XCTAssertNil(shape.lines[0].glyphs.first(where: { $0.isToken }))
+        XCTAssertEqual(shape.size.width, 70)
+    }
+
+    func testCompactHardBreakFitsAcrossTheBreak() throws {
+        let source = "ab\ncdef"
+        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))], shaper: DirectionalShaper())
+        let shape = try XCTUnwrap(LoomStackedLines(word, maxWidth: 40, lineLimit: 1, mode: .compact))
+        XCTAssertTrue(shape.truncated)
+        XCTAssertEqual(shape.lines.count, 1)
+        XCTAssertEqual(shape.lines[0].characterRange, NSRange(location: 0, length: 7))
+        XCTAssertEqual(shape.size.width, 40)
+        let shown = shape.lines[0].glyphs.map { $0.isToken ? "…" : (source as NSString).substring(with: $0.range) }.joined()
+        XCTAssertEqual(shown, "ab\nc…")
+    }
+
+    func testWrapsBeforeTruncatingChangesHardBreakLastLine() throws {
+        let source = "ab\ncdefgh"
+        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))], shaper: DirectionalShaper())
+        func shown(_ line: LoomClusterLine) -> String {
+            line.glyphs.map { $0.isToken ? "…" : (source as NSString).substring(with: $0.range) }.joined()
+        }
+        let direct = try XCTUnwrap(LoomStackedLines(word, maxWidth: 40, lineLimit: 1))
+        XCTAssertTrue(direct.truncated)
+        XCTAssertEqual(direct.size.width, 30)
+        XCTAssertEqual(direct.lines[0].characterRange, NSRange(location: 0, length: 2))
+        XCTAssertEqual(shown(direct.lines[0]), "ab…")
+        let wrapped = try XCTUnwrap(LoomStackedLines(word, maxWidth: 40, lineLimit: 1, wrapsBeforeTruncating: true))
+        XCTAssertTrue(wrapped.truncated)
+        XCTAssertEqual(wrapped.size.width, 40)
+        XCTAssertEqual(wrapped.lines[0].characterRange, NSRange(location: 0, length: 9))
+        XCTAssertEqual(shown(wrapped.lines[0]), "ab\nc…")
+        let short = try XCTUnwrap(LoomStackedLines(text("ab"), maxWidth: 40, lineLimit: 1, wrapsBeforeTruncating: true))
+        XCTAssertFalse(short.truncated)
+        XCTAssertEqual(short.lines[0].characterRange, NSRange(location: 0, length: 2))
+    }
+
+    func testNaturalFinalLineWithMixedRunsAlignsByAnyRightToLeftRun() throws {
+        let first = "abcdefghijklmno\n", second = "abcdefghijklmnoשלום"
+        let source = first + second
+        let word = LoomClusterText([
+            .init(first, style: LoomClusterStyle(font: font, kern: 1)),
+            .init(second, style: LoomClusterStyle(font: font)),
+        ], shaper: DirectionalShaper())
+        let natural = try XCTUnwrap(LoomStackedLines(word, maxWidth: 165, alignment: .natural, lineLimit: 2))
+        XCTAssertTrue(natural.truncated)
+        XCTAssertEqual(natural.lines.count, 2)
+        XCTAssertEqual(natural.size.width, 165)
+        XCTAssertEqual(natural.lines[0].metrics.inkWidth, 165)
+        XCTAssertEqual(natural.lines[1].metrics.inkWidth, 160)
+        XCTAssertFalse(natural.lines[1].startsRightToLeft)
+        XCTAssertTrue(natural.lines[1].containsRightToLeft)
+        XCTAssertEqual(try XCTUnwrap(natural.lines[1].cut), 31..<35)
+        let shown = natural.lines[1].glyphs.map { $0.isToken ? "…" : (source as NSString).substring(with: $0.range) }.joined()
+        XCTAssertEqual(shown, "abcdefghijklmno…")
+        XCTAssertEqual(natural.origins.map(\.x), [0, 5])
+        let trailing = try XCTUnwrap(LoomStackedLines(word, maxWidth: 165, alignment: .naturalTrailing, lineLimit: 2))
+        XCTAssertEqual(trailing.origins.map(\.x), [0, 0])
+        let wrapped = try XCTUnwrap(LoomStackedLines(word, maxWidth: 165, alignment: .natural, lineLimit: 2, wrapsBeforeTruncating: true))
+        XCTAssertEqual(wrapped.origins.map(\.x), [0, 0])
+        let wrappedTrailing = try XCTUnwrap(LoomStackedLines(word, maxWidth: 165, alignment: .naturalTrailing, lineLimit: 2, wrapsBeforeTruncating: true))
+        XCTAssertEqual(wrappedTrailing.origins.map(\.x), [0, 5])
+        let compact = try XCTUnwrap(LoomStackedLines(word, maxWidth: 165, alignment: .natural, lineLimit: 2, mode: .compact))
+        XCTAssertEqual(compact.origins.map(\.x), [0, 0])
     }
 
     func testEstimatedShaperCoversEveryUnitAndKnowsDirections() {
@@ -140,6 +249,19 @@ final class PortableTextTests: XCTestCase {
         XCTAssertEqual(label.bridged.attribute(.font, at: 2, effectiveRange: nil) as? LoomFont, bold)
         XCTAssertEqual(label.bridged.attribute(.link, at: 4, effectiveRange: nil) as? String, "d")
         XCTAssertEqual(label.foreground(at: 4), .white)
+    }
+
+    func testRequestWrapsBeforeTruncatingReachesLayout() throws {
+        LoomTextShapers.current = DirectionalShaper()
+        let backend = LoomCoreTextBackend.shared
+        let standard = try XCTUnwrap(backend.coreLayout(LoomTextRequest("ab\ncdefgh", font: FontSpec(size: 10), maxWidth: 40, lineLimit: 1), theme: .light))
+        XCTAssertTrue(standard.truncated)
+        XCTAssertEqual(standard.size.width, 30)
+        var request = LoomTextRequest("ab\ncdefgh", font: FontSpec(size: 10), maxWidth: 40, lineLimit: 1)
+        request.wrapsBeforeTruncating = true
+        let wrapped = try XCTUnwrap(backend.coreLayout(request, theme: .light))
+        XCTAssertTrue(wrapped.truncated)
+        XCTAssertEqual(wrapped.size.width, 40)
     }
     #endif
 }

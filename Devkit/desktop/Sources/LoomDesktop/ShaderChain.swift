@@ -40,14 +40,16 @@ final class ShaderChain {
     private var before: ShaderPicture?
     private var rows: [UInt8] = []
     private(set) var failed = false
+    private(set) var workDone = 0.0
 
-    init(steps: [ShaderStep], width: Int, height: Int, size: CGSize, time: Float, inputs: [BoundInput]) {
+    init(steps: [ShaderStep], width: Int, height: Int, size: CGSize, time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil) {
         self.steps = steps
         self.width = width
         self.height = height
         self.size = size
         self.time = time
         self.inputs = inputs
+        self.before = before
     }
 
     func advance(_ work: inout Double) -> ShaderPicture? {
@@ -58,17 +60,19 @@ final class ShaderChain {
             if let blur = step.blur {
                 before = before?.blurred(blur, width: across, height: down, size: size)
                 work -= step.work * Double(across * down)
+                workDone += step.work * Double(across * down)
                 failed = before == nil
                 index += 1
                 continue
             }
             let done = rows.count / 4 / across, row = max(1, step.work * Double(across))
             let most = min(work, Self.bandWork) / row, count = min(down - done, max(2, Int(most) / 2 * 2))
-            guard let band = step.shader?.picture(width: across, height: down, size: size, arguments: step.arguments, time: time, inputs: inputs, over: before, rows: done..<done + count) else {
+            guard let band = step.shader?.picture(width: across, height: down, size: size, arguments: step.arguments, time: time, inputs: inputs, over: before, rows: done..<done + count, covers: index == steps.count - 1) else {
                 failed = true
                 break
             }
             work -= row * Double(count)
+            workDone += step.shader?.workDone ?? 0
             if count == down {
                 before = band
             } else {
