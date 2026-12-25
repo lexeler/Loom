@@ -11,6 +11,7 @@ final class LoomSceneryLayers {
 
     struct TileKey: Hashable {
         let sheet: String
+        let ink: LoomTileInk
         let part: LoomPixelRect
         let flips: UInt32
         let degrees: Double
@@ -19,13 +20,15 @@ final class LoomSceneryLayers {
     }
 
     static let framesPerSecond = 30.0
-    static let mostImages = 4096
+    static let mostBytes = 128 << 20
     static let longestSide = 1024
+    static let longestChunk = 4096
 
     var hosts: [LoomPluginLayer] = []
     var chunks: [ChunkKey: LoomTilemapLayers.Chunk] = [:]
     var tiles: [Int: [LoomPluginLayer]] = [:]
     var images: [TileKey: CGImage] = [:]
+    var budget = P2PictureBudget<TileKey>(most: LoomSceneryLayers.mostBytes)
     var clock = LoomSceneryClock()
     var isMoving = false
 
@@ -33,12 +36,22 @@ final class LoomSceneryLayers {
 
     func redraw() {
         for key in chunks.keys { chunks[key]?.change = 0 }
+        forgetImages()
+    }
+
+    func finish() {
+        for key in budget.finish() { images[key] = nil }
+    }
+
+    private func forgetImages() {
         images.removeAll()
+        budget.clear()
     }
 
     func clear() {
+        forgetImages()
         for host in hosts { host.removeFromSuperlayer() }
-        (hosts, chunks, tiles, images, isMoving) = ([], [:], [:], [:], false)
+        (hosts, chunks, tiles, isMoving) = ([], [:], [:], false)
     }
 }
 
@@ -78,7 +91,7 @@ extension LoomPhysicsPlugin {
                 for (layer, (image, tile)) in zip(scenery.tiles[n] ?? [], shown) { show(image.image, image.frame, Float(tile.opacity), on: layer) }
             case let .backdrop(backdrop):
                 let sheet = sheets[backdrop.sheet], frames = sheet.map { backdrop.frames(width: $0.width, height: $0.height) } ?? []
-                let image = sheet.flatMap { self.picture(of: $0, key: picture.atlases[backdrop.sheet].key, scenery) }
+                let image = sheet.flatMap { self.picture(of: $0, key: picture.atlases[backdrop.sheet].key, backdrop.ink, scenery) }
                 place(image == nil ? 0 : frames.count, in: n, of: scenery)
                 for (layer, frame) in zip(scenery.tiles[n] ?? [], frames) { if let image { show(image, frame, Float(backdrop.opacity), on: layer) } }
             }
@@ -87,6 +100,7 @@ extension LoomPhysicsPlugin {
             chunk.layer.removeFromSuperlayer()
             scenery.chunks[key]?.attached = false
         }
+        scenery.finish()
         let budget = LoomGame2D.maxChunkImages[view?.trust ?? .untrusted] ?? 48
         if scenery.chunks.count > budget {
             let old = scenery.chunks.filter { !$0.value.attached }.sorted { $0.value.lastSeen < $1.value.lastSeen }
@@ -98,8 +112,7 @@ extension LoomPhysicsPlugin {
 
     private func sheet(_ atlas: LoomGameAtlas) -> LoomGamePixels? {
         if let known = game.sheets[atlas.key] { return known }
-        guard let image = game.atlases[atlas.source], let pixels = Self.pixels(image) else { return nil }
-        let made = atlas.adjusted(pixels)
+        guard let made = game.atlases[atlas.key].flatMap(Self.pixels) else { return nil }
         game.sheets[atlas.key] = made
         return made
     }
@@ -137,7 +150,7 @@ extension LoomPhysicsPlugin {
         if known.change != chunk.change {
             if draws < LoomGame2D.chunkDrawsPerFrame {
                 let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight)
-                known.layer.contents = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, atlases: sheets).flatMap { Self.image($0.bytes, width: $0.width, height: $0.height) }
+                known.layer.contents = picture.pixels(of: chunk, whole, width: min(whole.width, LoomSceneryLayers.longestChunk), height: min(whole.height, LoomSceneryLayers.longestChunk), atlases: sheets).flatMap { Self.image($0.bytes, width: $0.width, height: $0.height) }
                 known.change = chunk.change
                 draws += 1
             } else {
@@ -156,18 +169,20 @@ extension LoomPhysicsPlugin {
         if tile.degrees != 0 {
             (width, height) = tile.pixelSize(scale: (view?.pixelsPerPoint ?? 2) * CGFloat(game.camera?.zoom ?? 1), limit: LoomSceneryLayers.longestSide)
         }
-        let key = LoomSceneryLayers.TileKey(sheet: atlas.key, part: tile.part, flips: tile.flips, degrees: tile.degrees, width: width, height: height), frame = tile.turnedFrame(width: width, height: height)
+        let key = LoomSceneryLayers.TileKey(sheet: atlas.key, ink: tile.ink, part: tile.part, flips: tile.flips, degrees: tile.degrees, width: width, height: height), frame = tile.turnedFrame(width: width, height: height)
+        let box = LoomGamePixels.box(width: width, height: height, degrees: tile.degrees)
+        guard scenery.budget.admits(key, box.width * box.height * 4) else { return nil }
         if let known = scenery.images[key] { return (known, frame) }
-        guard let made = sheet.turned(tile.part, width: width, height: height, flips: tile.flips, degrees: tile.degrees), let image = Self.image(made.bytes, width: made.width, height: made.height) else { return nil }
-        if scenery.images.count >= LoomSceneryLayers.mostImages { scenery.images.removeAll() }
+        guard let made = sheet.turned(tile.part, width: width, height: height, flips: tile.flips, degrees: tile.degrees)?.inked(tile.ink), let image = Self.image(made.bytes, width: made.width, height: made.height) else { return nil }
         scenery.images[key] = image
         return (image, frame)
     }
 
-    private func picture(of sheet: LoomGamePixels, key: String, _ scenery: LoomSceneryLayers) -> CGImage? {
-        let key = LoomSceneryLayers.TileKey(sheet: key, part: LoomPixelRect(x: 0, y: 0, width: sheet.width, height: sheet.height), flips: 0, degrees: 0, width: 0, height: 0)
+    private func picture(of sheet: LoomGamePixels, key: String, _ ink: LoomTileInk, _ scenery: LoomSceneryLayers) -> CGImage? {
+        let key = LoomSceneryLayers.TileKey(sheet: key, ink: ink, part: LoomPixelRect(x: 0, y: 0, width: sheet.width, height: sheet.height), flips: 0, degrees: 0, width: 0, height: 0)
+        guard scenery.budget.admits(key, sheet.width * sheet.height * 4) else { return nil }
         if let known = scenery.images[key] { return known }
-        let image = Self.image(sheet.bytes, width: sheet.width, height: sheet.height)
+        let made = sheet.inked(ink), image = Self.image(made.bytes, width: made.width, height: made.height)
         scenery.images[key] = image
         return image
     }

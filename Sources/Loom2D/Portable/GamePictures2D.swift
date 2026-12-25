@@ -66,6 +66,17 @@ extension LoomGamePixels {
         return LoomGamePixels(width: box.width, height: box.height, bytes: made)
     }
 
+    public func inked(_ ink: LoomTileInk) -> LoomGamePixels {
+        guard ink != .plain else { return self }
+        let factors = ink.factors.map { $0 * ink.opacity }
+        var bytes = bytes
+        for at in stride(from: 0, to: bytes.count, by: 4) {
+            let isHidden = ink.hides(bytes, at: at)
+            for channel in 0..<4 { bytes[at + channel] = isHidden ? 0 : UInt8((Int(bytes[at + channel]) * factors[channel] + 32_512) / 65_025) }
+        }
+        return LoomGamePixels(width: width, height: height, bytes: bytes) ?? self
+    }
+
     public static func box(width: Int, height: Int, degrees: Double) -> (width: Int, height: Int) {
         guard degrees.truncatingRemainder(dividingBy: 180) != 0 else { return (width, height) }
         guard degrees.truncatingRemainder(dividingBy: 90) != 0 else { return (height, width) }
@@ -100,36 +111,59 @@ public struct LoomSceneryClock {
 
 public struct LoomGameAtlas {
     public let key: String
-    let source: String
     public let image: String
     let art: LoomPixelArt?
-    var clear: UInt32?
-    var tint = LoomTilemap.untinted
-
-    init(key: String, image: String, art: LoomPixelArt?) { (self.key, source, self.image, self.art) = (key, key, image, art) }
-
-    init(key: String, image: String, art: LoomPixelArt?, clear: UInt32?, tint: UInt32) {
-        self.key = clear == nil && tint == LoomTilemap.untinted ? key : "\(key) \(clear ?? 0) \(tint)"
-        (source, self.image, self.art, self.clear, self.tint) = (key, image, art, clear, tint)
-    }
 
     public var isDrawnInDocument: Bool { art != nil }
     public func pixels() -> LoomGamePixels? { art.flatMap { LoomGamePixels(width: $0.width, height: $0.height, bytes: $0.premultipliedRGBA()) } }
+}
 
-    public func adjusted(_ pixels: LoomGamePixels) -> LoomGamePixels {
-        guard clear != nil || tint != LoomTilemap.untinted else { return pixels }
-        var bytes = pixels.bytes
-        let clear = clear.map { color in [24, 16, 8].map { UInt8(truncatingIfNeeded: color >> $0) } } ?? []
-        let opacity = Int(tint & 255), tints = [24, 16, 8].map { Int(tint >> $0 & 255) * opacity } + [opacity * 255]
-        for at in stride(from: 0, to: bytes.count, by: 4) {
-            if !clear.isEmpty, bytes[at + 3] == 255, bytes[at..<at + 3].elementsEqual(clear) {
-                for channel in 0..<4 { bytes[at + channel] = 0 }
-            } else if tint != LoomTilemap.untinted {
-                for channel in 0..<4 { bytes[at + channel] = UInt8((Int(bytes[at + channel]) * tints[channel] + 32_512) / 65_025) }
-            }
-        }
-        return LoomGamePixels(width: pixels.width, height: pixels.height, bytes: bytes) ?? pixels
+public struct LoomTileInk: Hashable {
+    static let plain = LoomTileInk(clear: nil, tint: LoomTilemap.untinted)
+
+    let clear: UInt32?
+    let tint: UInt32
+
+    var opacity: Int { Int(tint & 255) }
+    var factors: [Int] { [24, 16, 8].map { Int(tint >> $0 & 255) } + [255] }
+
+    func hides(_ pixels: [UInt8], at start: Int) -> Bool {
+        guard let clear, pixels[start + 3] == 255 else { return false }
+        return UInt32(pixels[start]) << 16 | UInt32(pixels[start + 1]) << 8 | UInt32(pixels[start + 2]) == clear >> 8
     }
+}
+
+struct P2PictureBudget<Key: Hashable> {
+    let most: Int
+    private(set) var bytes = 0
+    private var known: [Key: (bytes: Int, turn: Int)] = [:]
+    private var turn = 0
+
+    init(most: Int) { self.most = most }
+
+    mutating func admits(_ key: Key, _ size: Int) -> Bool {
+        guard known[key] == nil else {
+            known[key]?.turn = turn
+            return true
+        }
+        guard size <= most - bytes else { return false }
+        known[key] = (size, turn)
+        bytes += size
+        return true
+    }
+
+    mutating func finish() -> [Key] {
+        defer { turn += 1 }
+        guard bytes > most / 2 else { return [] }
+        let old = known.filter { $0.value.turn != turn }
+        for (key, picture) in old {
+            known[key] = nil
+            bytes -= picture.bytes
+        }
+        return Array(old.keys)
+    }
+
+    mutating func clear() { (known, bytes) = ([:], 0) }
 }
 
 public struct LoomSpritePicture {
@@ -152,6 +186,7 @@ public struct LoomTilemapPicture {
         public let frame: CGRect
         public let flips: UInt32
         public let opacity: Double
+        public let ink: LoomTileInk
         public let degrees: Double
         let pivot: CGPoint
 
@@ -176,6 +211,7 @@ public struct LoomTilemapPicture {
 
         public let sheet: Int
         public let opacity: Double
+        public let ink: LoomTileInk
         let origin: CGPoint
         let scale: CGFloat
         let visible: CGRect
@@ -213,6 +249,7 @@ public struct LoomTilemapPicture {
     private let map: LoomTilemap
     private let plan: P2MapPlan
     private let columns: Int
+    private var moves = 0
 
     public var chunks: [Chunk] {
         parts.flatMap { part in
@@ -227,7 +264,7 @@ public struct LoomTilemapPicture {
         (chunkWidth, chunkHeight) = (P2TileLayout.chunkTiles * t.map.tileWidth, P2TileLayout.chunkTiles * t.map.tileHeight)
         atlases = t.plan.sheets.map { sheet in
             let key = sheet.tileset.map { t.atlasKeys[$0] } ?? t.pictureKeys[sheet.image] ?? "image:" + sheet.image
-            return LoomGameAtlas(key: key, image: sheet.image, art: arts[key], clear: sheet.clear, tint: sheet.tint)
+            return LoomGameAtlas(key: key, image: sheet.image, art: arts[key])
         }
         let scale = CGFloat(t.scale), local = visible.offsetBy(dx: -t.origin.x, dy: -t.origin.y)
         func moved(_ shift: P2MapPlan.Shift) -> CGPoint {
@@ -261,7 +298,7 @@ public struct LoomTilemapPicture {
                     parts.append(.tiles([]))
                     continue
                 }
-                parts.append(.backdrop(Backdrop(sheet: sheet, opacity: Double(picture.opacity), origin: moved(P2MapPlan.Shift(offset: picture.offset, parallax: picture.parallax)),
+                parts.append(.backdrop(Backdrop(sheet: sheet, opacity: Double(picture.opacity), ink: LoomTileInk(clear: picture.transparentColor, tint: picture.tint), origin: moved(P2MapPlan.Shift(offset: picture.offset, parallax: picture.parallax)),
                                                 scale: scale, visible: local, repeats: (picture.repeatsX, picture.repeatsY))))
             }
         }
@@ -287,12 +324,13 @@ public struct LoomTilemapPicture {
             for x in ordered(columns, map.drawsLeftwards) {
                 let gid = layer.gids[y * layer.width + x]
                 guard gid != 0, plan.animated.contains(gid & LoomTilemap.gidMask) else { continue }
-                guard tiles.count < Self.mostMovingTiles else { return tiles }
+                guard moves < Self.mostMovingTiles else { return tiles }
+                moves += 1
                 let now = shown(gid, at: time)
-                guard let source = plan.source(now, in: map, tint: layer.tint) else { continue }
+                guard let source = plan.source(now, in: map) else { continue }
                 let size = CGSize(width: CGFloat(source.part.width) * scale, height: CGFloat(source.part.height) * scale)
                 let corner = CGPoint(x: place.x + CGFloat(x) * width + CGFloat(source.offset.x) * scale, y: place.y + CGFloat(y + 1) * height - size.height + CGFloat(source.offset.y) * scale)
-                tiles.append(Tile(sheet: source.sheet, part: source.part, frame: CGRect(origin: corner, size: size), flips: now & ~LoomTilemap.gidMask, opacity: Double(layer.opacity), degrees: 0, pivot: .zero))
+                tiles.append(Tile(sheet: source.sheet, part: source.part, frame: CGRect(origin: corner, size: size), flips: now & ~LoomTilemap.gidMask, opacity: Double(layer.opacity), ink: LoomTileInk(clear: source.clear, tint: layer.tint), degrees: 0, pivot: .zero))
             }
         }
         return tiles
@@ -307,11 +345,11 @@ public struct LoomTilemapPicture {
             let pivot = CGPoint(x: place.x + CGFloat(tile.x) * scale, y: place.y + CGFloat(tile.y) * scale), reach = CGFloat(tile.width + tile.height) * scale
             guard pivot.x + reach > visible.minX, pivot.x - reach < visible.maxX, pivot.y + reach > visible.minY, pivot.y - reach < visible.maxY else { return nil }
             let now = shown(tile.gid, at: time)
-            guard let source = plan.source(now, in: map, tint: group.tint), source.part.width > 0, source.part.height > 0 else { return nil }
+            guard let source = plan.source(now, in: map), source.part.width > 0, source.part.height > 0 else { return nil }
             let size = CGSize(width: CGFloat(tile.width) * scale, height: CGFloat(tile.height) * scale)
             let offset = CGPoint(x: CGFloat(source.offset.x) * size.width / CGFloat(source.part.width), y: CGFloat(source.offset.y) * size.height / CGFloat(source.part.height))
             let frame = CGRect(x: pivot.x - CGFloat(tile.anchor.x) * size.width + offset.x, y: pivot.y - CGFloat(tile.anchor.y) * size.height + offset.y, width: size.width, height: size.height)
-            return Tile(sheet: source.sheet, part: source.part, frame: frame, flips: now & ~LoomTilemap.gidMask, opacity: Double(group.opacity), degrees: Double(tile.rotation), pivot: pivot)
+            return Tile(sheet: source.sheet, part: source.part, frame: frame, flips: now & ~LoomTilemap.gidMask, opacity: Double(group.opacity), ink: LoomTileInk(clear: source.clear, tint: group.tint), degrees: Double(tile.rotation), pivot: pivot)
         }
     }
 
@@ -331,11 +369,11 @@ public struct LoomTilemapPicture {
             for y in ordered(rows, map.drawsUpwards) {
                 for x in ordered(cells, map.drawsLeftwards) {
                     let gid = layer.gids[y * layer.width + x]
-                    guard gid != 0, plan.animated.isEmpty || !plan.animated.contains(gid & LoomTilemap.gidMask), let source = plan.source(gid, in: map, tint: layer.tint),
+                    guard gid != 0, plan.animated.isEmpty || !plan.animated.contains(gid & LoomTilemap.gidMask), let source = plan.source(gid, in: map),
                           atlases.indices.contains(source.sheet), let atlas = atlases[source.sheet] else { continue }
                     let part = source.part
                     guard P2Atlas.contains((part.x, part.y, part.width, part.height), width: atlas.width, height: atlas.height) else { continue }
-                    sheet.draw(atlas, part, x: (x - left) * map.tileWidth + source.offset.x, y: (y - top + 1) * map.tileHeight - part.height + source.offset.y, flips: gid, opacity: layer.opacity)
+                    sheet.draw(atlas, part, x: (x - left) * map.tileWidth + source.offset.x, y: (y - top + 1) * map.tileHeight - part.height + source.offset.y, flips: gid, opacity: layer.opacity, ink: LoomTileInk(clear: source.clear, tint: layer.tint))
                 }
             }
         }
@@ -381,14 +419,15 @@ struct P2TileSheet {
         bytes = [UInt8](repeating: 0, count: width * height * 4)
     }
 
-    mutating func draw(_ atlas: LoomGamePixels, _ part: LoomPixelRect, x: Int, y: Int, flips: UInt32, opacity: Float) {
+    mutating func draw(_ atlas: LoomGamePixels, _ part: LoomPixelRect, x: Int, y: Int, flips: UInt32, opacity: Float, ink: LoomTileInk = .plain) {
         let turned = flips & LoomTilemap.flipDiagonal != 0, mirrored = flips & LoomTilemap.flipHorizontal != 0, upsideDown = flips & LoomTilemap.flipVertical != 0
         let tileWidth = turned ? part.height : part.width, tileHeight = turned ? part.width : part.height
         let left = x + (part.width - tileWidth) / 2, top = y + (part.height - tileHeight) / 2
-        let alpha = Int((min(1, max(0, opacity)) * 255).rounded()), columns = across.pixels(left, tileWidth)
+        let isPlain = ink == .plain, factors = isPlain ? [] : ink.factors
+        let alpha = Int((min(1, max(0, opacity)) * Float(ink.opacity)).rounded()), columns = across.pixels(left, tileWidth)
         guard alpha > 0 else { return }
         let pixels = atlas.bytes, start = mirrored ? tileWidth - 1 : 0, step = (turned ? atlas.width : 1) * (mirrored ? -4 : 4)
-        let isCopied = isTexelWide && !turned && !mirrored && alpha == 255
+        let isCopied = isTexelWide && !turned && !mirrored && alpha == 255 && isPlain
         for row in down.pixels(top, tileHeight) {
             let line = down.texels[row] - top, v = upsideDown ? tileHeight - 1 - line : line
             let first = ((part.y + (turned ? start : v)) * atlas.width + part.x + (turned ? v : start)) * 4
@@ -404,7 +443,13 @@ struct P2TileSheet {
             for column in columns {
                 let from = first + (across.texels[column] - left) * step, to = (row * width + column) * 4
                 let below = 255 * 255 - Int(pixels[from + 3]) * alpha
-                if below == 0 {
+                if !isPlain, below < 255 * 255 {
+                    if ink.hides(pixels, at: from) { continue }
+                    for channel in 0..<4 {
+                        let value = (Int(pixels[from + channel]) * factors[channel] + 127) / 255
+                        bytes[to + channel] = UInt8(min(255, (value * alpha * 255 + Int(bytes[to + channel]) * below + 32_512) / 65_025))
+                    }
+                } else if below == 0 {
                     let red = pixels[from], green = pixels[from + 1], blue = pixels[from + 2]
                     bytes[to + 3] = pixels[from + 3]
                     bytes[to] = red

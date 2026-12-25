@@ -75,6 +75,8 @@ struct LoomTiledParser {
     var placed: [LoomPlacedTiles] = []
     var steps: [LoomMapStep] = []
     var pointCount = 0
+    var propertyBytes = 0
+    var images: Set<String> = []
     var width = 0
     var height = 0
     var tileWidth = 0
@@ -185,6 +187,8 @@ struct LoomTiledParser {
                     parsed.y += layerOffset.y
                     pointCount += parsed.points.count
                     guard pointCount <= LoomTilemap.maxPoints else { throw LoomTilemapError("objects have more than \(LoomTilemap.maxPoints) points") }
+                    propertyBytes += parsed.properties.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }
+                    guard propertyBytes <= LoomTiled.maxBytes else { throw LoomTilemapError("the properties of all objects exceed \(LoomTiled.maxBytes) bytes") }
                     objects.append(parsed)
                     if let tile = try placedTile(object, offset: layerOffset) { tiles.append(tile) }
                 }
@@ -262,6 +266,8 @@ struct LoomTiledParser {
             guard tileCount == 0 || id < tileCount else { throw LoomTilemapError("tile id \(id) is outside the tileset (\(tileCount) tiles)") }
             var info = try Self.tileInfo(tile, tileWidth: width, tileHeight: height) ?? LoomTileInfo()
             info.picture = try tilePicture(tile, path: path)
+            if let image = info.picture?.image { images.insert(image) }
+            guard images.count <= LoomTilemap.maxImages else { throw LoomTilemapError("tilesets use more than \(LoomTilemap.maxImages) single pictures") }
             info.frames = try Self.frames(tile)
             if info != LoomTileInfo() { tiles[UInt32(id)] = info }
         }

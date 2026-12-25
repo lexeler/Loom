@@ -8,8 +8,8 @@ final class GamePictures {
     private enum Key: Hashable {
         case sprite(atlas: String, part: LoomPixelRect, flipped: Bool, width: Int, height: Int)
         case tiles(map: ObjectIdentifier, layers: Int, chunk: Int, part: LoomPixelRect)
-        case tile(atlas: String, part: LoomPixelRect, flips: UInt32, degrees: Double, width: Int, height: Int)
-        case backdrop(atlas: String, width: Int, height: Int)
+        case tile(atlas: String, part: LoomPixelRect, flips: UInt32, degrees: Double, ink: LoomTileInk, width: Int, height: Int)
+        case backdrop(atlas: String, ink: LoomTileInk, width: Int, height: Int)
     }
 
     private final class Raster {
@@ -182,12 +182,12 @@ final class GamePictures {
         let (width, height) = tile.pixelSize(scale: scale, limit: scenery < Self.sceneryBytes / 2 ? Self.longestPart : Self.longestPart / 4)
         let box = LoomGamePixels.box(width: width, height: height, degrees: tile.degrees)
         guard let place = place(tile.turnedFrame(width: width, height: height), canvas, visible: visible) else { return }
-        let key = Key.tile(atlas: atlas.key, part: tile.part, flips: tile.flips, degrees: tile.degrees, width: width, height: height)
+        let key = Key.tile(atlas: atlas.key, part: tile.part, flips: tile.flips, degrees: tile.degrees, ink: tile.ink, width: width, height: height)
         let raster = rasters[key] ?? Raster()
         guard admits(raster, box.width * box.height * 4, turn: turn) else { return }
         if rasters[key] == nil {
             drawn += 1
-            raster.show(sheet.turned(tile.part, width: width, height: height, flips: tile.flips, degrees: tile.degrees), width: box.width, height: box.height)
+            raster.show(sheet.turned(tile.part, width: width, height: height, flips: tile.flips, degrees: tile.degrees)?.inked(tile.ink), width: box.width, height: box.height)
             rasters[key] = raster
         }
         raster.turn = turn
@@ -205,11 +205,11 @@ final class GamePictures {
         guard let sheet else { return }
         for frame in backdrop.frames(width: sheet.width, height: sheet.height) {
             guard let place = place(frame, canvas, visible: visible) else { continue }
-            let key = Key.backdrop(atlas: atlas.key, width: place.width, height: place.height), raster = rasters[key] ?? Raster()
+            let key = Key.backdrop(atlas: atlas.key, ink: backdrop.ink, width: place.width, height: place.height), raster = rasters[key] ?? Raster()
             guard admits(raster, place.width * place.height * 4, turn: turn) else { return }
             if rasters[key] == nil {
                 drawn += 1
-                raster.show(sheet.scaled(LoomPixelRect(x: 0, y: 0, width: sheet.width, height: sheet.height), width: place.width, height: place.height), width: place.width, height: place.height)
+                raster.show(sheet.scaled(LoomPixelRect(x: 0, y: 0, width: sheet.width, height: sheet.height), width: place.width, height: place.height)?.inked(backdrop.ink), width: place.width, height: place.height)
                 rasters[key] = raster
             }
             raster.turn = turn
@@ -236,7 +236,7 @@ final class GamePictures {
 
     private func pixels(_ atlas: LoomGameAtlas) -> LoomGamePixels? {
         if let known = atlases[atlas.key] { return known }
-        let made = (atlas.isDrawnInDocument ? atlas.pixels() : pixels(ofImage: atlas.image)).map(atlas.adjusted)
+        let made = atlas.isDrawnInDocument ? atlas.pixels() : pixels(ofImage: atlas.image)
         if let made { atlases[atlas.key] = made }
         return made
     }

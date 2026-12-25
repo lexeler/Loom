@@ -101,8 +101,8 @@ extension LoomTiledParser {
 
     static func colorNumber(_ object: Object, _ key: String) throws -> UInt32? {
         guard let text = try string(object, key), !text.isEmpty else { return nil }
-        let digits = text.hasPrefix("#") ? text.dropFirst() : text[...]
-        guard digits.utf8.count == 6 || digits.utf8.count == 8, digits.allSatisfy(\.isHexDigit), let value = UInt32(digits, radix: 16) else { throw LoomTilemapError("\(key) must be a color such as #ff8000") }
+        let isMarked = text.hasPrefix("#"), digits = isMarked ? text.dropFirst() : text[...]
+        guard isMarked || key == "transparentcolor", digits.utf8.count == 6 || digits.utf8.count == 8, digits.allSatisfy(\.isHexDigit), let value = UInt32(digits, radix: 16) else { throw LoomTilemapError("\(key) must be a color such as #ff8000") }
         return digits.utf8.count == 6 ? value << 8 | 0xFF : value << 8 | value >> 24
     }
 

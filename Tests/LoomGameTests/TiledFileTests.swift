@@ -125,7 +125,7 @@ final class TiledFileTests: XCTestCase {
         rejects("neither columns nor the width of its picture", #"<map orientation="orthogonal" width="1" height="1" tilewidth="2" tileheight="2"><tileset firstgid="1"><image source="a.png"/></tileset></map>"#)
         rejects("infinite maps are not supported", map(layer(#"<data encoding="csv"><chunk x="0" y="0" width="16" height="16">1</chunk></data>"#)))
         rejects("orientation isometric is not supported", map("").replacingOccurrences(of: "orthogonal", with: "isometric"))
-        rejects("must be a color", map(layer(cells, #"tintcolor="red""#)))
+        for color in ["red", "8040c0", "#12345", "#1234567", "#gg0000", "#-12345"] { rejects("must be a color", map(layer(cells, "tintcolor=\"\(color)\""))) }
     }
 
     func testFilesOutsideTheReachOfTheMapAreRefused() {
@@ -143,6 +143,13 @@ final class TiledFileTests: XCTestCase {
         rejects("has more than 262144 elements", "<map>" + String(repeating: "<a/>", count: 262_145))
         rejects("more than 64 attributes", "<map " + (0...64).map { "a\($0)=\"\"" }.joined(separator: " ") + "/>")
         rejects("more than 32 image layers", map(String(repeating: #"<imagelayer><image source="a.png"/></imagelayer>"#, count: 33)))
+        let pictures = (0...1024).map { "<tile id=\"\($0)\"><image source=\"\($0).png\" width=\"1\" height=\"1\"/></tile>" }.joined()
+        rejects("more than 1024 single pictures", map("", sets: "<tileset firstgid=\"1\" tilewidth=\"1\" tileheight=\"1\">\(pictures)</tileset>"))
+        let note = String(repeating: "n", count: 256), notes = (0..<64).map { "<property name=\"\($0)\" value=\"\(note)\"/>" }.joined()
+        let things = "<objectgroup>" + String(repeating: #"<object template="a.tx"/>"#, count: 600) + "</objectgroup>"
+        XCTAssertThrowsError(try LoomTiled.parse(map(things, sets: "")) { _ in "<template><object><properties>\(notes)</properties></object></template>" }) {
+            XCTAssertTrue("\($0)".contains("properties of all objects exceed 8388608 bytes"), "\($0)")
+        }
         let points = String(repeating: "0,0 ", count: 257)
         rejects("more than 256 points", map("<objectgroup><object><polyline points=\"\(points)\"/></object></objectgroup>"))
         let frames = String(repeating: #"<frame tileid="0" duration="9"/>"#, count: 257)

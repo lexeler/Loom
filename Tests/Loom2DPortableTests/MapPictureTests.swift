@@ -63,19 +63,88 @@ final class MapPictureTests: XCTestCase {
         XCTAssertEqual(picture(moved, visible: CGRect(x: 100_000, y: 0, width: 30, height: 20), isFollowed: true).chunks.map(\.part), [1])
     }
 
-    func testTintAndTransparentColorChangeOnlyTheirOwnSheet() throws {
+    func testTintAndTransparentColorChangeOnlyTheirOwnLayer() throws {
         var tinted = map([[1, 2, 3, 0, 0, 0, 0, 0], [0, 0, 0, 3, 0, 0, 0, 0]])
         tinted.layers[1].tint = 0x8080_80FF
         tinted.tilesets[0].transparentColor = 0x00FF_00FF
         let shown = picture(tinted)
         XCTAssertEqual(kinds(shown), ["chunks 1"])
-        XCTAssertEqual(shown.atlases.count, 2)
-        let base = try XCTUnwrap(sheet([red, green, blue])), sheets = shown.atlases.map { $0.adjusted(base) }
-        XCTAssertEqual(Set(shown.atlases.map(\.key)).count, 2)
-        XCTAssertEqual(try colors(shown, sheets), [red, red, none, none, blue, blue, [0, 0, 128, 255], [0, 0, 128, 255]])
-        var half = try XCTUnwrap(shown.atlases.last)
-        (half.clear, half.tint) = (nil, 0xFF00_FF80)
-        XCTAssertEqual(Array(half.adjusted(try XCTUnwrap(sheet([[100, 100, 100, 200]]))).bytes.prefix(4)), [50, 0, 50, 100])
+        XCTAssertEqual(try colors(shown, [sheet([red, green, blue])]), [red, red, none, none, blue, blue, [0, 0, 128, 255], [0, 0, 128, 255]])
+    }
+
+    func testATileIsColoredWhileItIsDrawn() throws {
+        func drawn(_ color: Color, _ ink: LoomTileInk, opacity: Float = 1) throws -> Color {
+            let atlas = try XCTUnwrap(sheet([color])), whole = LoomPixelRect(x: 0, y: 0, width: 2, height: 2)
+            var sheet = try XCTUnwrap(P2TileSheet(whole, width: 2, height: 2))
+            sheet.draw(atlas, whole, x: 0, y: 0, flips: 0, opacity: opacity, ink: ink)
+            let bytes = sheet.bytes, first = Array(bytes.prefix(4))
+            XCTAssertEqual(bytes, (0..<4).flatMap { _ in first })
+            if opacity == 1 { XCTAssertEqual(atlas.inked(ink).bytes, bytes) }
+            return first
+        }
+        let brown: Color = [200, 100, 50, 255]
+        func tint(_ tint: UInt32) -> LoomTileInk { LoomTileInk(clear: nil, tint: tint) }
+        XCTAssertEqual(try drawn(brown, .plain), brown)
+        XCTAssertEqual(try drawn(brown, tint(0x8040_C0FF)), [100, 25, 38, 255])
+        XCTAssertEqual(try drawn(brown, tint(0xFFFF_FF80)), [100, 50, 25, 128])
+        XCTAssertEqual(try drawn(brown, tint(0xFFFF_FF00)), none)
+        XCTAssertEqual(try drawn([100, 100, 100, 200], tint(0xFF00_FF80)), [50, 0, 50, 100])
+        XCTAssertEqual(try drawn(brown, tint(0x00FF_00FF), opacity: 0.5), [0, 50, 0, 128])
+        XCTAssertEqual(try drawn(brown, LoomTileInk(clear: 0xC864_32FF, tint: 0x8040_C0FF)), none)
+        XCTAssertEqual(try drawn([100, 50, 25, 128], LoomTileInk(clear: 0x6432_19FF, tint: LoomTilemap.untinted)), [100, 50, 25, 128])
+    }
+
+    func testColorsOfAMapNeverCopyAPicture() {
+        var colored = map((0..<16).map { _ in [1, 2, 3, 0, 0, 0, 0, 0] })
+        colored.tilesets = (0..<32).map { n in
+            var set = LoomTileset(firstGid: UInt32(3 * n + 1), image: "a", tileWidth: 2, tileHeight: 2, columns: 3, tileCount: 3)
+            set.transparentColor = UInt32(n) << 8 | 0xFF
+            return set
+        }
+        for n in 0..<16 { colored.layers[n].tint = UInt32(n) << 8 | 0xFF }
+        colored.pictures = (0..<32).map { n in
+            var picture = LoomMapPicture(name: "\(n)", image: "a")
+            (picture.tint, picture.transparentColor) = (UInt32(n) << 16 | 0xFF, UInt32(n) << 8 | 0xFF)
+            return picture
+        }
+        colored.placed = (0..<500).map { n in
+            var group = LoomPlacedTiles(name: "\(n)", tiles: [LoomPlacedTile(gid: 1, x: 0, y: 2, width: 2, height: 2)])
+            group.tint = UInt32(n) << 8 | 0xFF
+            return group
+        }
+        colored.steps = (0..<16).map(LoomMapStep.layer) + (0..<32).map(LoomMapStep.picture) + (0..<500).map(LoomMapStep.placed)
+        let shown = picture(colored)
+        XCTAssertEqual(shown.parts.count, 1 + 32 + 500)
+        XCTAssertEqual(Set(shown.atlases.map(\.key)), ["image:a"])
+        XCTAssertEqual(shown.atlases.count, 32 + 1)
+    }
+
+    func testAnimatedTilesAreCountedOverAllLayers() {
+        var busy = map((0..<3).map { _ in [UInt32](repeating: 1, count: 100 * 100) }, width: 100, height: 100)
+        busy.tilesets[0].tiles[0, default: LoomTileInfo()].frames = [LoomTileFrame(tile: 1, milliseconds: 100)]
+        let shown = picture(busy, visible: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let tiles = shown.parts.reduce(0) { count, part in
+            guard case let .tiles(tiles) = part else { return count }
+            return count + tiles.count
+        }
+        XCTAssertEqual(tiles, LoomTilemapPicture.mostMovingTiles)
+    }
+
+    func testABudgetOfPicturesForgetsWhatIsNoLongerShown() {
+        var budget = P2PictureBudget<String>(most: 100)
+        XCTAssertTrue(budget.admits("a", 40) && budget.admits("a", 40) && budget.admits("b", 30))
+        XCTAssertFalse(budget.admits("c", 31))
+        XCTAssertEqual(budget.bytes, 70)
+        XCTAssertEqual(budget.finish(), [])
+        XCTAssertTrue(budget.admits("b", 30))
+        XCTAssertEqual(budget.finish(), ["a"])
+        XCTAssertEqual(budget.bytes, 30)
+        XCTAssertFalse(budget.admits("d", .max))
+        XCTAssertTrue(budget.admits("c", 20))
+        XCTAssertEqual(budget.finish(), [])
+        XCTAssertTrue(budget.admits("d", 50))
+        budget.clear()
+        XCTAssertTrue(budget.admits("e", 100))
     }
 
     func testAnimatedTilesAreDrawnApartAndNameTheNextFrame() throws {

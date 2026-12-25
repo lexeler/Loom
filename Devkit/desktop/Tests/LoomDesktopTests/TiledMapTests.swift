@@ -84,6 +84,12 @@ final class TiledMapTests: XCTestCase {
         XCTAssertEqual(try world(layer("0,1,0,0,0,0,0,0,0,0,0,0") + sky.replacingOccurrences(of: "repeatx='1'", with: "")), try shot(rect("#ff0000", 10, 0, 10, 10) + rect("#ffffff", 10, 0, 5, 5) + rect("#000000", 15, 0, 5, 5)))
     }
 
+    func testImageLayersAndTileObjectsTakeTintAndTransparentColor() throws {
+        let sky = "<imagelayer name='sky' tintcolor='#800080'><image source='sky' trans='000000' width='2' height='1'/></imagelayer>"
+        let things = "<objectgroup name='things' tintcolor='#800080'><object gid='1' x='4' y='8' width='4' height='2'/></objectgroup>"
+        XCTAssertEqual(try world(sky + things), try shot(rect("#800080", 0, 0, 5, 5) + rect("#800000", 20, 30, 20, 10)))
+    }
+
     func testAnimatedTilesFollowTheTimeOfTheGame() throws {
         let map = layer("3,2,0,0,0,0,0,0,0,0,0,0"), green = rect("#00ff00", 10, 0, 10, 10)
         let first = try shot(rect("#0000ff", 0, 0, 10, 10) + green), second = try shot(rect("#ff0000", 0, 0, 10, 10) + green)

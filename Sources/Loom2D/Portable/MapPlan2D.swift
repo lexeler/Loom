@@ -17,8 +17,6 @@ struct P2MapPlan {
     struct Sheet: Hashable {
         let image: String
         let tileset: Int?
-        let clear: UInt32?
-        let tint: UInt32
     }
 
     private(set) var parts: [Part] = []
@@ -35,7 +33,10 @@ struct P2MapPlan {
 
     init(_ map: LoomTilemap, draw: Set<String>?) {
         holdsPictures = map.tilesets.map { $0.tiles.values.contains { $0.picture != nil } }
-        for (k, tileset) in map.tilesets.enumerated() { _ = add(Self.sheet(k, tileset, tint: LoomTilemap.untinted)) }
+        for (k, tileset) in map.tilesets.enumerated() { _ = add(Sheet(image: tileset.image, tileset: k)) }
+        for (k, tileset) in map.tilesets.enumerated() where holdsPictures[k] {
+            for case let picture? in tileset.tiles.values.map(\.picture) where sheets.count < map.tilesets.count + LoomTilemap.maxImages { _ = add(Sheet(image: picture.image, tileset: nil)) }
+        }
         for (k, tileset) in map.tilesets.enumerated() {
             for (id, info) in tileset.tiles where !info.frames.isEmpty && map.tileset(for: tileset.firstGid + id)?.index == k { animated.insert(tileset.firstGid + id) }
         }
@@ -46,7 +47,6 @@ struct P2MapPlan {
             case let .layer(i):
                 let layer = map.layers[i], shift = Shift(offset: layer.offset, parallax: layer.parallax)
                 guard layer.visible, layer.hasValidExtent, isDrawn(layer.name) else { continue }
-                prepare(map, tint: layer.tint)
                 if case let .tiles(known, same)? = parts.last, same == shift {
                     parts[parts.count - 1] = .tiles(known + [i], shift)
                 } else {
@@ -56,11 +56,10 @@ struct P2MapPlan {
             case let .picture(i):
                 let picture = map.pictures[i]
                 guard picture.visible, isDrawn(picture.name) else { continue }
-                _ = add(Sheet(image: picture.image, tileset: nil, clear: picture.transparentColor, tint: picture.tint))
+                _ = add(Sheet(image: picture.image, tileset: nil))
                 parts.append(.picture(i))
             case let .placed(i):
                 guard isDrawn(map.placed[i].name) else { continue }
-                prepare(map, tint: map.placed[i].tint)
                 parts.append(.placed(i))
             }
         }
@@ -68,10 +67,10 @@ struct P2MapPlan {
     }
 
     private func hasOnePicture(_ map: LoomTilemap) -> Bool {
-        guard parts.count <= 1, sheets.count == map.tilesets.count, !sheets.contains(where: { $0.clear != nil || $0.tint != LoomTilemap.untinted }) else { return false }
+        guard parts.count <= 1, sheets.count == map.tilesets.count, !map.tilesets.contains(where: { $0.transparentColor != nil }) else { return false }
         guard animated.isEmpty, !spreads, !map.drawsLeftwards, !map.drawsUpwards else { return false }
-        guard case let .tiles(_, shift)? = parts.first else { return parts.isEmpty }
-        return shift == Shift()
+        guard case let .tiles(layers, shift)? = parts.first else { return parts.isEmpty }
+        return shift == Shift() && layers.allSatisfy { map.layers[$0].tint == LoomTilemap.untinted }
     }
 
     private mutating func measure(_ map: LoomTilemap) {
@@ -92,19 +91,6 @@ struct P2MapPlan {
         }
     }
 
-    private static func sheet(_ k: Int, _ tileset: LoomTileset, tint: UInt32) -> Sheet {
-        Sheet(image: tileset.image, tileset: k, clear: tileset.transparentColor, tint: tint)
-    }
-
-    private mutating func prepare(_ map: LoomTilemap, tint: UInt32) {
-        guard tint != LoomTilemap.untinted || holdsPictures.contains(true) else { return }
-        for (k, tileset) in map.tilesets.enumerated() {
-            _ = add(Self.sheet(k, tileset, tint: tint))
-            guard holdsPictures[k] else { continue }
-            for case let picture? in tileset.tiles.values.map(\.picture) { _ = add(Sheet(image: picture.image, tileset: nil, clear: tileset.transparentColor, tint: tint)) }
-        }
-    }
-
     private mutating func add(_ sheet: Sheet) -> Int {
         if let known = indices[sheet] { return known }
         sheets.append(sheet)
@@ -113,19 +99,18 @@ struct P2MapPlan {
     }
 
     func index(of picture: LoomMapPicture) -> Int? {
-        indices[Sheet(image: picture.image, tileset: nil, clear: picture.transparentColor, tint: picture.tint)]
+        indices[Sheet(image: picture.image, tileset: nil)]
     }
 
-    func source(_ gid: UInt32, in map: LoomTilemap, tint: UInt32) -> (sheet: Int, part: LoomPixelRect, offset: SIMD2<Int>)? {
+    func source(_ gid: UInt32, in map: LoomTilemap) -> (sheet: Int, part: LoomPixelRect, offset: SIMD2<Int>, clear: UInt32?)? {
         guard let (k, local) = map.tileset(for: gid) else { return nil }
         let tileset = map.tilesets[k]
         if holdsPictures[k], let picture = tileset.tiles[local]?.picture {
-            guard let sheet = indices[Sheet(image: picture.image, tileset: nil, clear: tileset.transparentColor, tint: tint)] else { return nil }
-            return (sheet, LoomPixelRect(x: picture.x, y: picture.y, width: picture.width, height: picture.height), tileset.offset)
+            guard let sheet = indices[Sheet(image: picture.image, tileset: nil)] else { return nil }
+            return (sheet, LoomPixelRect(x: picture.x, y: picture.y, width: picture.width, height: picture.height), tileset.offset, tileset.transparentColor)
         }
         let rect = tileset.sourceRect(local: local)
-        guard let sheet = tint == LoomTilemap.untinted ? k : indices[Self.sheet(k, tileset, tint: tint)] else { return nil }
-        return (sheet, LoomPixelRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height), tileset.offset)
+        return (k, LoomPixelRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height), tileset.offset, tileset.transparentColor)
     }
 
     static func frame(_ gid: UInt32, in map: LoomTilemap, at time: Double) -> (gid: UInt32, wait: Double)? {

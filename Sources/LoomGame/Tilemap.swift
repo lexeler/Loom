@@ -226,7 +226,7 @@ public struct LoomTilemap: Equatable {
     public static let flipDiagonal: UInt32 = 0x2000_0000
     public static let gidMask: UInt32 = 0x0FFF_FFFF
     public static let untinted: UInt32 = 0xFFFF_FFFF
-    public static let maxPictures = 32, maxFrames = 256, maxObjectPoints = 256, maxPoints = 1 << 16
+    public static let maxPictures = 32, maxImages = 1024, maxFrames = 256, maxObjectPoints = 256, maxPoints = 1 << 16
     public static let maxSide = 4096, maxCells = 1 << 20, maxLayers = 16, maxTilesets = 32, maxObjects = 4096
 
     public var width: Int, height: Int, tileWidth: Int, tileHeight: Int
