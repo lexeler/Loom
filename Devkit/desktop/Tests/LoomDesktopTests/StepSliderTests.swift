@@ -298,12 +298,18 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual([20, 259, 261, 340, 101, 99].map { press(screen, $0) }, ["2", "1", "0", nil, "1", "2"])
     }
 
-    private func letters(_ screen: Screen) throws -> [[UInt8]] {
-        let picture = try XCTUnwrap(TestPNG.decode(shot(screen))), scale = picture.width / Int(size.width), band = 0..<30 * scale
+    private func inks(_ screen: Screen, in parts: [ClosedRange<Double>]) throws -> [(columns: ClosedRange<Int>, pixels: [[UInt8]])] {
+        let picture = try XCTUnwrap(TestPNG.decode(shot(screen))), band = 0..<30 * (picture.width / Int(size.width))
         func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.rgba[(y * picture.width + x) * 4..<(y * picture.width + x) * 4 + 4]) }
-        let page = pixel(0, 0), columns = (0..<picture.width).filter { x in band.contains { pixel(x, $0) != page } }
-        return try (XCTUnwrap(columns.first)...XCTUnwrap(columns.last)).map { x in band.flatMap { pixel(x, $0) } }
+        let page = pixel(0, 0)
+        return try parts.map { part in
+            let columns = (Int(part.lowerBound * Double(picture.width))..<Int(part.upperBound * Double(picture.width))).filter { x in band.contains { pixel(x, $0) != page } }
+            let shown = try XCTUnwrap(columns.first)...XCTUnwrap(columns.last)
+            return (shown, shown.map { x in band.flatMap { pixel(x, $0) } })
+        }
     }
+
+    private func letters(_ screen: Screen) throws -> [[UInt8]] { try inks(screen, in: [0...1])[0].pixels }
 
     func testRightToLeftStepsKeepTheirTitlesAndPicturesReadable() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -323,6 +329,28 @@ final class StepSliderTests: XCTestCase {
             XCTAssertNotEqual(left, left.reversed(), steps)
             XCTAssertTrue(left == right, steps)
         }
+    }
+
+    func testRightToLeftTitlesKeepTheirDistanceToTheOtherEdge() throws {
+        let steps = #"["Rag", "", "Forever"]"#, halves = [0...0.5, 0.5...1.0]
+        let left = try inks(make(steps), in: halves), right = try inks(make(steps, rightToLeft: true), in: halves)
+        let last = try XCTUnwrap(TestPNG.decode(shot(make(steps)))).width - 1
+        for (title, mirrored) in [(left[0], right[1]), (left[1], right[0])] {
+            XCTAssertEqual(mirrored.columns.lowerBound, last - title.columns.upperBound, accuracy: 2)
+            XCTAssertEqual(mirrored.columns.upperBound, last - title.columns.lowerBound, accuracy: 2)
+            XCTAssertTrue(mirrored.pixels == title.pixels)
+        }
+        XCTAssertGreaterThan(left[1].columns.count, left[0].columns.count + 10)
+    }
+
+    func testALeftToRightPartOfARightToLeftPageKeepsItsSteps() throws {
+        func open(_ modifier: String, rightToLeft: Bool) throws -> Data {
+            let source = ##"VStack { StepSlider(value: 1, steps: ["Rag", "", "Forever"]).padding(h: 14, v: 12).fillWidth() }.fillWidth()"## + modifier
+            return try shot(Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft))
+        }
+        let left = try open("", rightToLeft: false)
+        XCTAssertEqual(try open(".layoutDirection(.leftToRight)", rightToLeft: true), left)
+        XCTAssertNotEqual(try open("", rightToLeft: true), left)
     }
 
     func testScreenReadersHearTheStep() throws {
