@@ -18,6 +18,49 @@ final class ChartTooltipPlanTests: XCTestCase {
         return try XCTUnwrap(ChartTooltip(data: data, type: type, options: options, visible: [true, true], zoomed: false, index: index))
     }
 
+    func testTooltipRetriesFailedImagesAndReusesOnlyTheCurrentProfile() {
+        var previous: TooltipKey<String>?
+        var images: [String?] = []
+        func show(_ space: String, scale: CGFloat = 2, theme: Int = 1, succeeds: Bool = true) {
+            let key = TooltipKey(index: 1, pieSum: 0, type: .line, zoomed: false, options: ChartOptions(),
+                                 visibleMask: [true, true], themeIdentity: theme, scale: scale, space: space)
+            key.update(replacing: &previous, data: data) { content, density, profile -> String? in
+                XCTAssertEqual(content.rows.count, 2)
+                XCTAssertEqual(density, scale)
+                XCTAssertEqual(profile, space)
+                return succeeds ? profile : nil
+            } present: { images.append($0) }
+        }
+        show("sRGB")
+        show("sRGB")
+        show("P3", succeeds: false)
+        XCTAssertNil(previous)
+        XCTAssertEqual(images, ["sRGB", nil])
+        show("P3")
+        show("P3")
+        show("P3", scale: 1)
+        show("P3", scale: 1, theme: 2)
+        XCTAssertEqual(images, ["sRGB", nil, "P3", "P3", "P3"])
+    }
+
+    func testFilteredTooltipClearsOnceWithoutDrawing() {
+        let hidden = TooltipKey(index: 1, pieSum: 0, type: .line, zoomed: false, options: ChartOptions(),
+                                visibleMask: [false, false], themeIdentity: 1, scale: 2, space: "sRGB")
+        var previous: TooltipKey<String>?
+        var clears = 0
+        for _ in 0..<2 {
+            hidden.update(replacing: &previous, data: data) { _, _, _ -> Int? in
+                XCTFail("No visible series")
+                return nil
+            } present: { image in
+                XCTAssertNil(image)
+                clears += 1
+            }
+        }
+        XCTAssertEqual(clears, 1)
+        XCTAssertEqual(previous, hidden)
+    }
+
     func testGlassRowsWithSharesAndAnArrow() throws {
         let drawing = ChartTooltipDrawing(try tooltip(.percent) { $0.zoomToPie = true }, glass: true, textWidth: width)
         XCTAssertEqual(drawing.layout.size, CGSize(width: 151, height: 74))

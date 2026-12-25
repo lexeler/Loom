@@ -1,13 +1,68 @@
 import pathlib
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 
 
-closure = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / "sync-fixtures.py"))["closure"]
+SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "sync-fixtures.py"
+tool = runpy.run_path(str(SCRIPT))
+closure = tool["closure"]
 
 
 class SyncFixturesTests(unittest.TestCase):
+    def test_sync_preserves_sources_inside_generated_asset_folders(self):
+        for asset in ("prelude", "theme", "icons", "media"):
+            with self.subTest(asset=asset), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                generated = root / "assets" / asset
+                generated.mkdir(parents=True)
+                source = root / "inbox.loom"
+                source.write_text(f'import "./assets/{asset}/label.loom"', encoding="utf-8")
+                label = generated / "label.loom"
+                label.write_text('Text("Label")', encoding="utf-8")
+                draft = generated / "draft.loom"
+                draft.write_text('Text("Unpublished")', encoding="utf-8")
+                selected = "label=assets/prelude" if asset == "prelude" else "inbox=."
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(root), str(root), selected],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(draft.read_text(encoding="utf-8"), 'Text("Unpublished")')
+                self.assertEqual(label.read_text(encoding="utf-8"), 'Text("Label")')
+                self.assertIn(str(generated.resolve()), result.stderr)
+                self.assertFalse((root / "fixtures").exists())
+
+    def test_sync_does_not_remove_a_screen_link_under_generated_assets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            generated = root / "work" / "prelude"
+            generated.mkdir(parents=True)
+            screen = root / "inbox.loom"
+            screen.write_text('Text("Inbox")', encoding="utf-8")
+            link = generated / "linked.loom"
+            try:
+                (root / "assets").symlink_to(generated.parent, target_is_directory=True)
+                (root / "source-alias").symlink_to(generated, target_is_directory=True)
+                link.symlink_to(screen)
+            except (NotImplementedError, PermissionError) as error:
+                self.skipTest(str(error))
+            except OSError as error:
+                if getattr(error, "winerror", None) != 1314:
+                    raise
+                self.skipTest(str(error))
+            for name in ("assets/prelude/linked", "source-alias/linked"):
+                with self.subTest(name=name):
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPT), str(root), str(root), f"{name}=."],
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertTrue(link.is_symlink())
+                    self.assertFalse((root / "fixtures").exists())
+
     def test_nested_screens_keep_their_own_mocks(self):
         files = {
             "left/item.loom": 'Text("Left")',
@@ -112,3 +167,19 @@ class SyncFixturesTests(unittest.TestCase):
             screen.write_text(source + '\nimport "./shared.loom"', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "shared.loom"):
                 closure(root, {"sample": "screens"})
+
+    def test_icon_lists_are_found_in_the_app_and_in_the_package(self):
+        entries = '= [\n        ("icon.%s", .%s),\n    ]\n'
+        lists = [entries % name for name in (("direct", "tabContacts"), ("upright", "settingsSecurity"), ("asset", "iconQuote"))]
+        old = "private let loomBaseDirectIcons {}private let loomBaseUprightIcons {}private let loomBaseAssets {}private var bundledIconsTheme".format(*lists)
+        shared = "private static let directIcons {}private static let uprightIcons {}private static let assets {}".format(*lists)
+        app = 'private let loomAppImageSpecs = [("icon.wallet", "Wallet")]\n    let files: [("icon.paper", "Paper")]'
+        for files in ({tool["INSTALL"]: old}, {tool["INSTALL"]: app, tool["IMAGES"]: shared}):
+            with tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                for name, source in files.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(source, encoding="utf-8")
+                source, upright = tool["icon_tables"](root)
+                self.assertEqual([name in source for name in ("icon.direct", "icon.upright", "icon.asset", "icon.wallet", "icon.paper")], [True, True, True, tool["IMAGES"] in files, False])
+                self.assertEqual([name in upright for name in ("icon.direct", "icon.upright", "icon.asset")], [False, True, False])

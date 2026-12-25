@@ -179,10 +179,9 @@ final class TokenTests: XCTestCase {
             screen.focus(on: "t")
             return try XCTUnwrap(screen.caret(XCTUnwrap(session), 0..<0))
         }
-        let plain = try show("VStack { TextField(\"\").id(\"t\").font(size: 13) }")
-        let drop = try caret(plain).midY - field(plain).frame.midY
         for people in [3, 8] {
-            let screen = try open(Self.plain, people: people), caret = try caret(screen), last = frame(screen, people - 1)
+            let screen = try open(Self.plain, people: people), line = screen.type.line("Hg", Face(family: Palette.system, size: 13, weight: 400), Ink(0, 0, 0))
+            let drop = line.baselines[0] - (line.ascent - line.descent) / 2 - Double(line.size.height) / 2, caret = try caret(screen), last = frame(screen, people - 1)
             XCTAssertEqual(caret.minX, last.maxX + 10, accuracy: 0.01)
             XCTAssertEqual(caret.midY, last.midY + drop, accuracy: 0.01)
         }
@@ -287,6 +286,30 @@ final class TokenTests: XCTestCase {
             try command(screen, XCTUnwrap(session))
             XCTAssertEqual(selected(screen), [], "\(index)")
         }
+    }
+
+    func testPastingOnlyLineBreaksKeepsTheSelectedToken() throws {
+        let screen = try open(Self.plain)
+        var time = 0.0, told = 0
+        screen.clock.uptime = { time }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen, body(screen, 1))
+        XCTAssertEqual(selected(screen), ["P2"])
+        let focused = try XCTUnwrap(screen.painter.field), since = focused.since
+        screen.onFieldSync = { _, _ in told += 1 }
+        time = 3
+        for text in ["\n", "\r\n"] {
+            screen.paste(text)
+            screen.edit(4, session: focused.session, range: nil, text: text, selected: nil)
+            XCTAssertEqual(selected(screen), ["P2"])
+            XCTAssertEqual(focused.since, since)
+            XCTAssertEqual(told, 0)
+        }
+        screen.paste("a\r\nb")
+        XCTAssertEqual(selected(screen), [])
+        XCTAssertEqual(focused.edit.text, "a b")
+        XCTAssertGreaterThan(focused.since, since)
+        XCTAssertEqual(told, 1)
     }
 
     func testAClickBesideTheTokensShowsTheText() throws {

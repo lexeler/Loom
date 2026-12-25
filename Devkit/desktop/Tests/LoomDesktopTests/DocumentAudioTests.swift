@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import Loom2D
 @testable import LoomAudio

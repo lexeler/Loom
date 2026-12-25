@@ -53,7 +53,7 @@ public enum Loom2D {
             switch f.kind {
             case .action:
                 LoomStandardLibrary.pluginActions[name] = { args, call in
-                    (call.origin as? LoomPhysicsHost)?.physicsSimulation?.perform(name, args)
+                    (call.renderer as? LoomPhysicsHost)?.physicsSimulation?.perform(name, args)
                 }
             case .pure:
                 LoomStandardLibrary.scopedPluginQueries[name] = { args, origin in
@@ -61,7 +61,7 @@ public enum Loom2D {
                 }
             case .source:
                 LoomStandardLibrary.pluginSources[name] = { args, call, emit in
-                    (call.origin as? LoomPhysicsHost)?.physicsSimulation?.watch(name, args, emit) ?? {}
+                    (call.renderer as? LoomPhysicsHost)?.physicsSimulation?.watch(name, args, emit) ?? {}
                 }
             case .async:
                 break

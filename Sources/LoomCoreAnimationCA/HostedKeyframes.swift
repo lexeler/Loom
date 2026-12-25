@@ -468,8 +468,6 @@ package struct LoomNativeMotion {
         return o
     }
 
-    package static func softFade(from: Float, to: Float) -> CABasicAnimation { opacity(from: from, to: to, LoomHostedMotion.softFade) }
-
     private static func isFlipped(_ view: NSView) -> Bool { view.superview?.isFlipped ?? true }
 
     package func appear(_ view: NSView, springPivot: () -> CGPoint?) {

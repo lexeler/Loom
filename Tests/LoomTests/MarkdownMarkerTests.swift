@@ -91,4 +91,48 @@ final class MarkdownMarkerTests: XCTestCase {
             }
         }
     }
+
+    func testBoldAndLinksKeepTheirPlacesInMixedScripts() {
+        let words = ["bold", "привет", "你好", "🔥 x", "👍🏽", "e\u{301}", "שלום", "“q”", "€ 5", "a\u{0}b", " "]
+        var state: UInt64 = 5
+        func next(_ limit: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        for _ in 0..<2_000 {
+            var source = "", string = "", bold: [NSRange] = [], links: [NSRange] = []
+            for _ in 0..<1 + next(8) {
+                let word = words[next(words.count)]
+                let range = NSRange(location: string.utf16.count, length: word.utf16.count)
+                switch next(4) {
+                case 0:
+                    source += "**\(word)**"
+                    bold.append(range)
+                case 1:
+                    source += "[\(word)](u)"
+                    links.append(range)
+                case 2:
+                    source += "[**\(word)**](u)"
+                    bold.append(range)
+                    links.append(range)
+                default: source += word
+                }
+                source += "."
+                string += word + "."
+            }
+            let parsed = LoomMarkdown.parse(source)
+            XCTAssertEqual(Array(parsed.string.utf8), Array(string.utf8), source)
+            XCTAssertEqual(parsed.bold, bold, source)
+            XCTAssertEqual(parsed.links.map(\.range), links, source)
+        }
+    }
+
+    func testStarsJoinedWithACombiningMarkStayText() {
+        for mark in ["\u{301}", "\u{FE0F}\u{20E3}"] {
+            let parsed = LoomMarkdown.parse("**a** **\(mark)b [c](u) **d**")
+            XCTAssertEqual(Array(parsed.string.utf16), Array("a **\(mark)b c d".utf16))
+            XCTAssertEqual(parsed.bold.map(\.length), [1, 1])
+            XCTAssertEqual(parsed.links.map(\.range.length), [1])
+        }
+    }
 }

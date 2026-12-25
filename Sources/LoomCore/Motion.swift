@@ -545,9 +545,13 @@ public struct LoomSpringCurve: Hashable {
     }
 
     public init(mass: Double, stiffness: Double, damping: Double, settlingIn duration: Double) {
+        self.init(omega: (stiffness / mass).squareRoot() * Self.settling(mass: mass, stiffness: stiffness, damping: damping) / duration,
+                  damping: damping / (2 * (mass * stiffness).squareRoot()))
+    }
+
+    static func settling(mass: Double, stiffness: Double, damping: Double) -> Double {
         let ratio = damping / (2 * (mass * stiffness).squareRoot())
-        let settling = log(1000 * (1 + ratio / (1 - ratio * ratio).squareRoot())) * 2 * mass / damping
-        self.init(omega: (stiffness / mass).squareRoot() * settling / duration, damping: ratio)
+        return log(1000 * (1 + ratio / (1 - ratio * ratio).squareRoot())) * 2 * mass / damping
     }
 
     public func remaining(at time: Double) -> Double {

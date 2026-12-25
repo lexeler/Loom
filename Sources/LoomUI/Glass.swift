@@ -254,7 +254,7 @@ extension Renderer {
         slot.cornerRadius = cornerRadius
         if isNewMember { observeBlendingGlassChange(e, structureChanged: true) }
         if LoomHostedGlassPoolPolicy.shouldQueue(newMember: isNewMember, motionPass: glassMotionPassStart != nil,
-                                                 composing: composer != nil, inGroup: nearestBlendingGlassGroup(e) != nil) {
+                                                 composing: pluginsMoveGlass, inGroup: nearestBlendingGlassGroup(e) != nil) {
             slot.owner = l
             pendingBlendingGlass.append((l, slot, spec))
             return

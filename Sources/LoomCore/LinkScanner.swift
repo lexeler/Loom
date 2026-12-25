@@ -12,6 +12,11 @@ enum LoomLinkScanner {
 
     static let zonesInAnyCase: Set<String> = ["com", "net", "org"]
 
+    private static let shortZones = Set(zones.compactMap { packed(Array($0.utf16)[...]) })
+    private static let shortZonesInAnyCase = Set(zonesInAnyCase.compactMap { packed(Array($0.utf16)[...]) })
+    private static let longZones = zones.map { Array($0.utf16) }.filter { packed($0[...]) == nil }
+    private static let mailto = Array("mailto".utf16)
+
     static func ranges(in units: [UInt16]) -> [NSRange] {
         var found: [NSRange] = []
         forEachWordWithLinkMark(in: units) { scan(units, $0, into: &found) }
@@ -57,7 +62,7 @@ enum LoomLinkScanner {
             } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 58,
                       atom.count >= 6,
                       atom.upperBound - 6 == atom.lowerBound || !isASCIIAlphanumeric(units[atom.upperBound - 7]),
-                      text(units, (atom.upperBound - 6) ..< atom.upperBound) == "mailto" {
+                      mailto.indices.allSatisfy({ lowercase(units[atom.upperBound - 6 + $0]) == mailto[$0] }) {
                 link = mailtoLink(units, at: atom.upperBound, before: word.upperBound)
                 if link == nil {
                     cursor = atom.upperBound + 1
@@ -96,7 +101,9 @@ enum LoomLinkScanner {
         guard schemes.contains(text(units, start ..< atom.upperBound)) else { return nil }
         let host = atom.upperBound + 3
         guard host < word.upperBound, isASCIIAlphanumeric(units[host]) || units[host] == 91 || units[host] >= 0x80 else { return nil }
-        return start ..< tailEnd(units, from: host, before: word.upperBound)
+        let end = tailEnd(units, from: host, before: word.upperBound)
+        guard end > host else { return nil }
+        return start ..< end
     }
 
     private static func mailLink(_ units: [UInt16], at sign: Int, from limit: Int, before end: Int) -> Range<Int>? {
@@ -152,34 +159,59 @@ enum LoomLinkScanner {
     private static func domain(_ units: [UInt16], _ atom: Range<Int>) -> Range<Int>? {
         var end = atom.upperBound
         while units[end - 1] == 45 { end -= 1 }
-        var labels: [ArraySlice<UInt16>] = []
-        for label in units[atom.lowerBound ..< end].split(separator: 46, omittingEmptySubsequences: false) + [[]] {
-            if !label.isEmpty {
-                guard hostScalar(in: units, at: label.startIndex, before: label.endIndex) != nil,
-                      isHostEnd(in: units, at: label.index(before: label.endIndex), after: label.startIndex) else { return nil }
-                labels.append(label)
+        var start = atom.lowerBound, first = start, last = start, count = 0
+        while true {
+            var stop = start
+            while stop < end, units[stop] != 46 { stop += 1 }
+            if stop > start {
+                guard hostScalar(in: units, at: start, before: stop) != nil, isHostEnd(in: units, at: stop - 1, after: start) else { return nil }
+                if count == 0 { first = start }
+                last = stop
+                count += 1
             } else {
-                if labels.count > 1 { return labels[0].startIndex ..< labels[labels.count - 1].endIndex }
-                labels.removeAll()
+                if count > 1 { break }
+                count = 0
             }
+            guard stop < end else { break }
+            start = stop + 1
         }
-        return nil
+        return count > 1 ? first ..< last : nil
     }
 
     private static func isKnown(_ units: [UInt16], _ domain: Range<Int>) -> Bool {
-        let labels = units[domain].split(separator: 46).map { String(decoding: $0, as: UTF16.self) }
-        let zone = labels[labels.count - 1]
-        return zones.contains(zone) || zonesInAnyCase.contains(zone.lowercased()) || (labels.count > 2 && labels[0].lowercased() == "www")
+        var start = domain.upperBound
+        while start > domain.lowerBound, units[start - 1] != 46 { start -= 1 }
+        let zone = units[start ..< domain.upperBound]
+        if zone.allSatisfy({ $0 < 0x80 }) {
+            if let code = packed(zone), shortZones.contains(code) || shortZonesInAnyCase.contains(code | 0x2020_2020_2020_2020 >> UInt64(64 - 8 * zone.count)) { return true }
+        } else if longZones.contains(where: { zone.elementsEqual($0) }) {
+            return true
+        }
+        let head = domain.lowerBound
+        return head + 4 < start && units[head + 3] == 46 && (head ..< head + 3).allSatisfy { lowercase(units[$0]) == 119 }
     }
+
+    private static func packed(_ label: ArraySlice<UInt16>) -> UInt64? {
+        guard label.count <= 8 else { return nil }
+        var code: UInt64 = 0
+        for unit in label {
+            guard unit < 0x80 else { return nil }
+            code = code << 8 | UInt64(unit)
+        }
+        return code
+    }
+
+    @inline(__always)
+    private static func lowercase(_ unit: UInt16) -> UInt16 { unit >= 65 && unit <= 90 ? unit | 32 : unit }
 
     static func hasCompleteLinkTail(_ units: [UInt16], in range: Range<Int>) -> Bool {
         guard !units[range].contains(where: isBreak) else { return false }
         var limit = range.upperBound
         while limit < units.count, openingBracket(for: units[limit]) != nil { limit += 1 }
-        return tailEnd(units, from: range.lowerBound, before: limit) == range.upperBound
+        return tailEnd(units, from: range.lowerBound, before: limit, trimsSentenceMarks: false) == range.upperBound
     }
 
-    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int, mailtoQuery: Bool = false) -> Int {
+    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int, mailtoQuery: Bool = false, trimsSentenceMarks: Bool = true) -> Int {
         var open: [UInt16] = []
         var end = start
         while end < limit {
@@ -198,7 +230,7 @@ enum LoomLinkScanner {
             }
             end += 1
         }
-        while end > start, isTrailing(units[end - 1]) { end -= 1 }
+        while end > start, isTrailing(units[end - 1], trimsSentenceMarks: trimsSentenceMarks) { end -= 1 }
         return end
     }
 
@@ -217,6 +249,11 @@ enum LoomLinkScanner {
         var followsBase = false
         while end < limit {
             let unit = units[end]
+            if isASCIIAlphanumeric(unit), labelScriptClass == 0 || isDigit(unit) {
+                followsBase = true
+                end += 1
+                continue
+            }
             if unit == 46 {
                 labelScriptClass = nil
                 followsBase = false
@@ -296,18 +333,25 @@ enum LoomLinkScanner {
         }
     }
 
-    private static func isTrailing(_ unit: UInt16) -> Bool {
+    private static func isTrailing(_ unit: UInt16, trimsSentenceMarks: Bool) -> Bool {
         switch unit {
         case 33, 39, 40, 44, 46, 58, 59, 63, 91, 123, 0x2019, 0x2026: return true
+        case 0x05C3, 0x060C, 0x061B, 0x061F, 0x06D4, 0x0964, 0x0965, 0x0F0D, 0x104B, 0x1362, 0x1363, 0x17D4: return trimsSentenceMarks
         default: return false
         }
     }
 
     private static func isLinkMark(_ unit: UInt16) -> Bool { unit == 46 || unit == 58 || unit == 64 }
 
+    @inline(__always)
     private static func isBreak(_ unit: UInt16) -> Bool {
+        if unit < 0x7F { return unit <= 32 || unit == 34 || unit == 60 || unit == 62 || unit == 96 }
+        return (unit < 0xBC || unit >= 0x1680) && isRareBreak(unit)
+    }
+
+    private static func isRareBreak(_ unit: UInt16) -> Bool {
         switch unit {
-        case 0 ... 32, 34, 60, 62, 96, 0x7F ... 0xA0, 0xAB, 0xBB, 0x1680, 0x2000 ... 0x200C, 0x200E, 0x200F, 0x201C ... 0x201F, 0x2028 ... 0x202F,
+        case 0x7F ... 0xA0, 0xAB, 0xBB, 0x1680, 0x2000 ... 0x200C, 0x200E, 0x200F, 0x201C ... 0x201F, 0x2028 ... 0x202F,
              0x2039, 0x203A, 0x205F ... 0x2064, 0x2066 ... 0x2069, 0x3000 ... 0x3020, 0xFE30 ... 0xFE4F, 0xFEFF ... 0xFF0F, 0xFF1A ... 0xFF20, 0xFF3B ... 0xFF40, 0xFF5B ... 0xFF65: return true
         default: return false
         }

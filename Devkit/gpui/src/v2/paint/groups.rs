@@ -284,6 +284,7 @@ impl Painter<'_, '_> {
         area: Rect,
         target: (u32, u32),
         m: Transform,
+        order: u32,
     ) -> Result<GpuTexture> {
         let (w, h) = extent(area);
         let size = dimensions(target.0, target.1)?;
@@ -303,9 +304,10 @@ impl Painter<'_, '_> {
             drawn?;
             scene.finish();
             self.cache.rasters += 1;
-            let texture = match self.cache.take(target) {
+            let texture = match self.cache.take_replaced(target, order).or_else(|| self.cache.take(target)) {
                 Some(texture) => texture,
                 None => {
+                    self.cache.make_way(target);
                     self.cache.targets += 1;
                     self.renderer.new_scene_texture(size)?
                 }
@@ -401,9 +403,10 @@ impl Painter<'_, '_> {
             dest.size.height.0,
         ];
         let exact = (self.immediate == 0).then_some(padded);
+        let order = if self.immediate == 0 { self.cache.next_lookup() } else { 0 };
         let cached = self
             .cache
-            .layer_for_lookup(exact, placement, self.level != 0 || self.immediate != 0)
+            .layer_for_lookup(exact, placement, self.level != 0 || self.immediate != 0, order)
             .map(|layer| (layer.content.clone(), layer.mask.clone(), own_uv(layer.size)));
         let masked = item.op == 66;
         let wide = if masked { 2 * sw + 2 * GUTTER } else { sw };
@@ -463,9 +466,9 @@ impl Painter<'_, '_> {
             } else {
                 self.cache.target_size(padded)
             };
-            let content = self.raster(children, area, target, m)?;
+            let content = self.raster(children, area, target, m, order)?;
             let mask = if masked {
-                Some(self.raster(i + 1..item.split, area, target, m)?)
+                Some(self.raster(i + 1..item.split, area, target, m, 0)?)
             } else {
                 None
             };
@@ -477,6 +480,7 @@ impl Painter<'_, '_> {
                     content.clone(),
                     mask.clone(),
                     self.cache.gradient_damage().len() > damage_start,
+                    order,
                 );
             } else {
                 self.cache
@@ -634,7 +638,7 @@ impl Painter<'_, '_> {
         let damage_start = self.cache.gradient_damage().len();
         let texture = match self
             .cache
-            .layer_for_lookup(None, placement, self.level != 0 || self.immediate != 0)
+            .layer_for_lookup(None, placement, self.level != 0 || self.immediate != 0, 0)
         {
             Some(layer) => layer.content.clone(),
             None => {
@@ -660,7 +664,7 @@ impl Painter<'_, '_> {
                     immediate: self.immediate,
                     level: self.level,
                 }
-                .raster(range, raster, extent(raster), matrix)?;
+                .raster(range, raster, extent(raster), matrix, 0)?;
                 let texture = self.renderer.blur(&sharp, sigma)?;
                 self.cache.blurs += 1;
                 if !std::ptr::eq(&*texture, &*sharp) {
@@ -669,7 +673,7 @@ impl Painter<'_, '_> {
                 let size = (texture.width() as u32, texture.height() as u32);
                 let has_gradient = self.cache.gradient_damage().len() > damage_start;
                 self.cache
-                    .store_layer(key, size, false, texture.clone(), None, has_gradient);
+                    .store_layer(key, size, false, texture.clone(), None, has_gradient, 0);
                 texture
             }
         };

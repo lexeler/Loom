@@ -51,6 +51,39 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertEqual(list.lazyRows?.compactMap { $0?.children.first?.frame.minY }, [0, 30, 60, 90, 120, 150])
     }
 
+    func testListEditsChangeTheRowTablesInPlace() throws {
+        let document = try LoomCompiler.compile("state rows = range(200)\nList { for row in rows key row { Text(str(row)).frame(height: 20) } }")
+        let runtime = LoomRuntime(document: document, trust: .app)
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        let engine = LayoutEngine(measurer: FixedMeasurer()), size = CGSize(width: 300, height: 400), reserved = 4_000
+        for index in 0..<20 { runtime.realize(list, row: index) }
+        engine.layout(runtime.root, in: size)
+        list.lazyRows?.reserveCapacity(reserved)
+        list.rowHeights.reserveCapacity(reserved)
+        list.rowOffsets.reserveCapacity(reserved)
+        func assertInPlace(_ name: String) {
+            XCTAssertGreaterThanOrEqual(list.lazyRows?.capacity ?? 0, reserved, "\(name): rows")
+            XCTAssertGreaterThanOrEqual(list.rowHeights.capacity, reserved, "\(name): heights")
+            XCTAssertGreaterThanOrEqual(list.rowOffsets.capacity, reserved, "\(name): offsets")
+        }
+        assertInPlace("before")
+        let edits: [(String, [LoomListOp])] = [
+            ("insertion", [.insert(at: 0, record: .int(1_000))]),
+            ("removal", [.remove(key: .int(3), at: nil)]),
+            ("move", [.move(key: .int(150), to: 0, from: nil)]),
+            ("scattered insertions", (0..<20).map { .insert(at: $0 * 7, record: .int(2_000 + $0)) }),
+            ("scattered removals", (0..<20).map { .remove(key: .int(20 + $0 * 5), at: nil) }),
+        ]
+        for (name, edit) in edits {
+            XCTAssertTrue(runtime.applyListOps("rows", edit), name)
+            _ = runtime.flush()
+            assertInPlace(name)
+            engine.layout(runtime.root, in: size)
+            assertInPlace("\(name), after the layout")
+            XCTAssertEqual(list.lazyRows?.count, runtime.value(of: "rows")?.asList?.count, name)
+        }
+    }
+
     func testRowIDSearchWaitsForBoundRowResourcesBeforeReadingPresentation() throws {
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Row presentation", functions: [
             LoomFunction("ready", ["item"], kind: .pure, access: .public, summary: "Ready")

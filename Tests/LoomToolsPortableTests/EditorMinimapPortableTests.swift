@@ -81,4 +81,93 @@ final class EditorMinimapPortableTests: XCTestCase {
         XCTAssertEqual(layout.scrollOffset(pointY: -10, documentHeight: 1000, visibleHeight: 200), 0, accuracy: 0.0001)
         XCTAssertEqual(layout.scrollOffset(pointY: 200, documentHeight: 1000, visibleHeight: 200), 800, accuracy: 0.0001)
     }
+
+    private struct Row: Equatable {
+        let rect: CGRect
+        let role: EditorMinimap.Role
+    }
+
+    private func referenceRole(_ text: Substring) -> EditorMinimap.Role {
+        if text.hasPrefix("//") { return .comment }
+        if text.first?.isUppercase == true { return .view }
+        if text.hasPrefix("state ") || text.hasPrefix("component ") || text.hasPrefix("func ") || text.hasPrefix("import ") || text.hasPrefix("on ") || text.hasPrefix("if ") || text.hasPrefix("for ") {
+            return .keyword
+        }
+        if text.contains("\"") { return .string }
+        return .normal
+    }
+
+    private func assertReference(_ text: String, width: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        let raster = EditorMinimap.Raster(text: text, boundsWidth: width)
+        let logicalWidth = max(48, Int(width > 0 ? width : 68))
+        var count = 1
+        for unit in text.utf16 where unit == 10 {
+            count += 1
+            if count == 2400 { break }
+        }
+        XCTAssertEqual(raster.lineCount, count, file: file, line: line)
+        XCTAssertEqual(raster.pixelWidth, logicalWidth * 2, file: file, line: line)
+        XCTAssertEqual(raster.logicalHeight, count * 3 + 12, file: file, line: line)
+        XCTAssertEqual(raster.pixelHeight, min((count * 3 + 12) * 2, 4800), file: file, line: line)
+        let utf16 = text.utf16, maxCols = CGFloat(logicalWidth - 14)
+        var start = utf16.startIndex, expected: [Row] = [], actual: [Row] = []
+        for row in 0..<count {
+            let separator = utf16[start...].firstIndex(of: 10)
+            let end = separator ?? utf16.endIndex
+            let units = utf16[start..<end]
+            start = separator.map { utf16.index(after: $0) } ?? end
+            let lineEnd = separator != nil && units.last == 13 ? units.index(before: end) : end
+            let original = units.count <= 4096
+                ? String(decoding: units[..<lineEnd], as: UTF16.self)[...]
+                : text[units.startIndex..<lineEnd]
+            let trimmed = original.drop { $0 == " " || $0 == "\t" }
+            guard !trimmed.isEmpty else { continue }
+            let indent = min(maxCols - 4, CGFloat(original[..<trimmed.startIndex].utf8.count) * 0.65)
+            let span = min(maxCols - indent, max(3, CGFloat(trimmed.count) * 0.65))
+            expected.append(Row(rect: CGRect(x: 7 + indent, y: CGFloat(6 + row * 3), width: span, height: 1.5), role: referenceRole(trimmed)))
+        }
+        raster.forEachRow { actual.append(Row(rect: $0, role: $1)) }
+        XCTAssertEqual(actual, expected, file: file, line: line)
+    }
+
+    func testRowsMatchReferenceAtCopyBoundariesAndUnicode() {
+        let mixed = ["", "  ", "\t\t", "\r", "\u{0}\u{7f}", "state x = 1",
+                     "component a", "func a", "import a", "on a", "if a", "for a",
+                     " Text(\"hello\")", "// \"comment\"", "word \"quote\"",
+                     " \u{301}Text", "\t👩🏽‍💻e\u{301}画", "Äpfel", "🇫🇮", "#️⃣",
+                     "  \u{200f}مرحبا", "🇺🇸🇩🇪", "\rinside\rline"]
+        for n in 4094...4098 {
+            let ascii = " " + String(repeating: "a", count: n - 2) + "\""
+            let unicode = "\t" + String(repeating: "é", count: n - 2) + "\""
+            let source = (mixed + [ascii, unicode, String(repeating: "🧑🏽‍💻", count: 650), ""]).joined(separator: "\r\n")
+            let widths: [CGFloat] = [0, 20, 68, 96.8, 320]
+            for width in widths {
+                assertReference(source, width: width)
+                assertReference(source + "\r", width: width)
+                assertReference(source as NSString as String, width: width)
+            }
+        }
+    }
+
+    func testRowsMatchReferenceOnRealScreenAndEdits() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(contentsOf: root.appendingPathComponent("Devkit/desktop/fixtures/chatlist.list.loom"), encoding: .utf8)
+        assertReference(screen, width: 68)
+        assertReference(screen + "\n" + screen, width: 68)
+        assertReference(screen.replacingOccurrences(of: "\n", with: "\r\n"), width: 68)
+
+        var source = screen, seed: UInt64 = 0x5EED
+        let replacements = ["", " ", "\t", "\n", "\r\n", "//", "state ", "Text", "\"a\"", "👩🏽‍💻", "e\u{301}", " \u{301}", "🇫🇮"]
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        for i in 0..<48 {
+            let offset = next(source.count + 1)
+            let start = source.index(source.startIndex, offsetBy: offset)
+            let end = start == source.endIndex ? start : source.index(after: start)
+            source.replaceSubrange(start..<end, with: replacements[next(replacements.count)])
+            assertReference(source, width: i.isMultiple(of: 2) ? 68 : 100)
+        }
+    }
 }

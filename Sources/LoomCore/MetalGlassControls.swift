@@ -22,14 +22,36 @@ public struct MetalGlassSpring: Hashable, Sendable {
     }
 
     public func settleTime(d0: Double, v0: Double, eps: Double) -> Double {
-        settleTime(eps: eps) { evaluate(d0: d0, v0: v0, tau: $0).d.magnitude }
+        settleTime(eps: eps, from: Self.lastStep(eps: eps, fade: fade(d0: d0, v0: v0))) { evaluate(d0: d0, v0: v0, tau: $0).d.magnitude }
     }
 
     public func settleTime(eps: Double, _ remaining: (Double) -> Double) -> Double {
-        let dt = 0.0005
-        var last = -1
-        for i in 0...10000 where remaining(Double(i) * dt) >= eps { last = i }
-        return Double(last + 1) * dt
+        settleTime(eps: eps, from: Self.stepLimit, remaining)
+    }
+
+    private static let stepLimit = 10000
+    private static let step = 0.0005
+
+    private func settleTime(eps: Double, from limit: Int, _ remaining: (Double) -> Double) -> Double {
+        var last = limit
+        while last >= 0, !(remaining(Double(last) * Self.step) >= eps) { last -= 1 }
+        return Double(last + 1) * Self.step
+    }
+
+    private static func lastStep(eps: Double, fade: (size: Double, rate: Double)) -> Int {
+        let time = log(fade.size * 1.001 / eps) / fade.rate
+        guard eps > 0, fade.rate > 0, time < Double(stepLimit) * step else { return stepLimit }
+        return min(stepLimit, Int(max(0, time) / step) + 2)
+    }
+
+    private func fade(d0: Double, v0: Double) -> (size: Double, rate: Double) {
+        let w0 = omega0, z = dampingFraction
+        if z < 1 - 1e-9 { return (abs(d0) + abs((v0 + z * w0 * d0) / (w0 * (1 - z * z).squareRoot())), z * w0) }
+        if abs(z - 1) <= 1e-9 { return (abs(d0) + abs(v0 + w0 * d0) / w0, w0 / 2) }
+        let s = (z * z - 1).squareRoot()
+        let r1 = -w0 * (z - s), r2 = -w0 * (z + s)
+        let c2 = (v0 - r1 * d0) / (r2 - r1)
+        return (abs(d0 - c2) + abs(c2), -r1)
     }
 
     public var omega0: Double { 2 * .pi / response }
@@ -141,6 +163,8 @@ public struct MetalGlassSpringValue: Hashable, Sendable {
     }
 
     public mutating func end(after age: Double) { endAge = age }
+
+    func settleTime(eps: Double) -> Double { spring.settleTime(d0: startValue - target, v0: startVelocity, eps: eps) }
 
     public func displacement(tau: Double) -> Double {
         direct ? 0 : spring.evaluate(d0: startValue - target, v0: startVelocity, tau: tau).d
@@ -907,10 +931,10 @@ public final class MetalGlassSegmentedLens {
         w.retarget(r.width, spring: s, at: t, quantum: clockQuantum)
         h.retarget(r.height, spring: s, at: t, quantum: clockQuantum)
         guard settleEpsilon > 0 else { return }
-        let xs = x, ws = w, hs = h
         let ex = s != .move ? liftSettleEpsilon : settleEpsilon
-        x.end(after: s.settleTime(eps: ex) { abs(xs.displacement(tau: $0)) })
-        let size = s.settleTime(eps: sizeSettleEpsilon ?? 2 * ex) { max(abs(ws.displacement(tau: $0)), abs(hs.displacement(tau: $0))) }
+        let sizeEpsilon = sizeSettleEpsilon ?? 2 * ex
+        x.end(after: x.settleTime(eps: ex))
+        let size = max(w.settleTime(eps: sizeEpsilon), h.settleTime(eps: sizeEpsilon))
         w.end(after: size)
         h.end(after: size)
     }

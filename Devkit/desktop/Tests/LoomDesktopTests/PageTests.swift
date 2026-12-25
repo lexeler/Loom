@@ -18,7 +18,9 @@ final class PageTests: XCTestCase {
         Log.record = { self.notes.append($0) }
         let retitle = Desktop.retitle
         Desktop.retitle = { self.titles.append($0) }
-        addTeardownBlock { Desktop.retitle = retitle }
+        let lift = Screen.reportsLift
+        Screen.reportsLift = true
+        addTeardownBlock { (Desktop.retitle, Screen.reportsLift) = (retitle, lift) }
         LoomStandardLibrary.reduceMotionOverride = false
         try write("page", """
         title "Chats"
@@ -815,5 +817,223 @@ final class PageTests: XCTestCase {
         XCTAssertTrue(Desktop.screen === first.window)
         XCTAssertFalse(first.isMoving)
         XCTAssertEqual(x(first.content), 0)
+    }
+
+    private func search(_ body: String = "", pass: Bool = false) throws -> Page {
+        try write("prelude", "")
+        try """
+        [{"name": "ui", "summary": "Host", "functions": [{"name": "pass", "summary": "Pass", "kind": "action", "access": "user"}]}]
+        """.write(to: folder.appendingPathComponent("TelegramLibraries.json"), atomically: true, encoding: .utf8)
+        return try open((pass ? "import ui\n" : "") + """
+        title "People"
+        meta search = "searching"
+        meta barButtons = "bar"
+        state searching = false
+        state query = ""
+        state log = []
+        state clicks = 0
+        state bar = [["id": "search", "title": "Search"]]
+        on barButton(id) { searching = !searching }
+        on search(text) { query = text; log = log + [text] }
+        \(body)
+        VStack(spacing: 0) {
+            for name in filter(["Anna", "Boris", "Clara"], n => contains(lower(n), lower(query))) key name { Text(name).frame(height: 60).fillWidth().onTap { clicks = clicks + 1 }.id(name) }
+            Text("Six people were removed").selectable().id("total")
+            Spacer()
+        }.fillWidth()
+        """, options: pass ? ["--prelude", path("prelude")] : [])
+    }
+
+    private func toggleSearch() throws {
+        try tap("navigation.action.search")
+        rest()
+    }
+
+    private func type(_ text: String) {
+        Desktop.screen?.type(text)
+        draw()
+    }
+
+    private var log: Value? { value("log") }
+
+    func testTheSearchOfAPageRunsWhileTheUserTypesAndEscapeEndsIt() throws {
+        let page = try search()
+        XCTAssertFalse(page.window.hasElement("navigation.search"))
+        try toggleSearch()
+        XCTAssertEqual(page.window.elementFrame("navigation.search.band"), CGRect(x: 0, y: 64, width: 480, height: 50))
+        XCTAssertTrue(page.window.editing)
+        XCTAssertEqual(page.window.accessNodes().filter { $0.element.style.id.hasPrefix("navigation.search") }.map(\.label), ["Search", "Close"])
+        XCTAssertEqual(log, .list([]))
+        type("a")
+        type("n")
+        XCTAssertEqual(log, .list([.string("a"), .string("an")]))
+        XCTAssertEqual(["Anna", "Boris", "Clara"].map(page.content.hasElement), [true, false, false])
+        try press("escape")
+        XCTAssertEqual([value("searching"), value("query")], [.bool(false), .string("")])
+        rest()
+        XCTAssertFalse(page.window.hasElement("navigation.search"))
+        XCTAssertFalse(page.window.editing)
+        XCTAssertTrue(page.content.hasElement("Boris"))
+        XCTAssertEqual(Desktop.layers.count, 2)
+        try toggleSearch()
+        XCTAssertEqual(page.window.text("navigation.search"), "")
+        try press("escape")
+        rest()
+        try press("escape")
+        XCTAssertEqual(Desktop.layers.count, 1)
+    }
+
+    func testTheSearchBandSlidesUnderTheBar() throws {
+        let page = try search(), curve = LoomTimingCurve(.named("easeOut"))
+        func offset() -> Double? { page.window.painter.poses["navigation.search.band"]?.y }
+        try tap("navigation.action.search")
+        XCTAssertEqual(offset() ?? 0, -50, accuracy: 0.001)
+        draw(after: 0.1)
+        let half = -50 * (1 - curve.value(at: 0.5))
+        XCTAssertEqual(offset() ?? 0, half, accuracy: 0.001)
+        try tap("navigation.action.search")
+        XCTAssertEqual(offset() ?? 0, half, accuracy: 0.001)
+        draw(after: 0.1)
+        XCTAssertEqual(offset() ?? 0, half - (50 + half) * curve.value(at: 0.5), accuracy: 0.001)
+        draw(after: 0.11)
+        XCTAssertEqual(page.window.painter.poses, [:])
+        XCTAssertFalse(page.window.hasElement("navigation.search"))
+        LoomStandardLibrary.reduceMotionOverride = true
+        try tap("navigation.action.search")
+        XCTAssertTrue(page.window.hasElement("navigation.search"))
+        XCTAssertNil(offset())
+    }
+
+    func testTheEndOfASearchClearsTheQueryOnce() throws {
+        let page = try search()
+        try toggleSearch()
+        type("b")
+        try toggleSearch()
+        XCTAssertEqual(log, .list([.string("b"), .string("")]))
+        try toggleSearch()
+        XCTAssertEqual(page.window.text("navigation.search"), "")
+        try tap("navigation.search.cancel")
+        rest()
+        XCTAssertEqual(value("searching"), .bool(false))
+        XCTAssertEqual(log, .list([.string("b"), .string(""), .string("")]))
+        try toggleSearch()
+        try toggleSearch()
+        XCTAssertEqual(log?.asList?.count, 3)
+    }
+
+    func testSelectedTextKeepsTheKeyboardFromTheSearch() throws {
+        let page = try search()
+        try toggleSearch()
+        XCTAssertTrue(page.window.editing)
+        _ = try capture {
+            self.draw()
+            guard let text = page.content.elementFrame("total") else { return }
+            for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
+            self.draw()
+        }
+        XCTAssertEqual(page.window.selectedText, "Six")
+        XCTAssertFalse(page.window.editing)
+        click(CGPoint(x: 240, y: 600))
+        draw()
+        XCTAssertNil(page.window.selectedText)
+        XCTAssertTrue(page.window.editing)
+    }
+
+    func testTheSearchTakesTheKeyboardWhenItOpens() throws {
+        for selects in [false, true] {
+            let page = try search("on key(name) { if name == \"search\" { searching = !searching } else { ui.pass() } }", pass: true)
+            if selects {
+                _ = try capture {
+                    self.draw()
+                    guard let text = page.content.elementFrame("total") else { return }
+                    for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
+                    self.draw()
+                }
+                XCTAssertEqual(page.window.selectedText, "Six")
+            } else {
+                try press("tab")
+            }
+            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f"))), 18)
+            rest()
+            type("a")
+            XCTAssertTrue(page.window.editing)
+            XCTAssertEqual(value("query"), .string("a"))
+        }
+    }
+
+    func testTheSearchKeepsTheKeyboardOfItsPage() throws {
+        try write("card", "meta presentation = \"modal\"\nstate note = \"\"\nTextField(\"Note\", text: $note).id(\"note\")")
+        let page = try search("on show() { emit(\"open\", \"card\") }")
+        try toggleSearch()
+        click(CGPoint(x: 240, y: 84))
+        XCTAssertEqual(value("clicks"), .int(0))
+        click(CGPoint(x: 240, y: 160))
+        draw()
+        XCTAssertEqual(value("clicks"), .int(1))
+        type("a")
+        XCTAssertEqual(value("query"), .string("a"))
+        page.content.send("show")
+        rest()
+        XCTAssertFalse(page.window.editing)
+        try tap("note")
+        type("x")
+        XCTAssertEqual(value("note"), .string("x"))
+        XCTAssertTrue(Desktop.close())
+        rest()
+        type("n")
+        XCTAssertEqual(value("query"), .string("an"))
+        try press("tab")
+        XCTAssertFalse(page.window.editing)
+        XCTAssertEqual(page.content.focused?.style.id, "Anna")
+        try press("escape")
+        XCTAssertNil(page.content.focused)
+        XCTAssertTrue(page.window.editing)
+        XCTAssertEqual(value("searching"), .bool(true))
+        try tap("navigation.back")
+        XCTAssertFalse(page.window.editing)
+        rest()
+        XCTAssertTrue(Desktop.screen === below)
+    }
+
+    func testThePageTakesKeysOfItsSearchFirst() throws {
+        let page = try search("""
+        meta returnKey = "send"
+        state keys = ""
+        on send() { keys = keys + "sent " }
+        on key(name) { if name == "search" { searching = !searching } else if name == "up" || name == "escape" && query == "ab" { keys = keys + name + " " } else { ui.pass() } }
+        """, pass: true)
+        func control(_ letter: String) throws {
+            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: letter))), 18)
+            rest()
+        }
+        try control("f")
+        XCTAssertTrue(page.window.editing)
+        type("abc")
+        for name in ["up", "backspace", "enter", "escape"] { try press(name) }
+        XCTAssertEqual([value("query"), value("keys")], [.string("ab"), .string("up sent escape ")])
+        try control("f")
+        XCTAssertFalse(page.window.editing)
+        XCTAssertEqual(value("query"), .string(""))
+    }
+
+    func testAPageThatCannotPassKeysLeavesTheEditingKeysToItsSearch() throws {
+        _ = try search("state keys = \"\"\non key(name) { keys = keys + name }")
+        try toggleSearch()
+        type("ab")
+        for name in ["backspace", "left", "down", "escape"] { try press(name) }
+        XCTAssertEqual([value("keys"), value("searching")], [.string("down"), .bool(false)])
+        XCTAssertEqual(log, .list([.string("ab"), .string("a"), .string("")]))
+    }
+
+    func testAPageThatOpensInItsSearchShowsItAtOnce() throws {
+        try write("alone", "title \"Name\"\nmeta search = \"searching\"\nstate searching = true\nstate query = \"\"\non search(text) { query = text }\nSpacer()")
+        try start("alone")
+        let page = try XCTUnwrap(Desktop.layers[0].page)
+        XCTAssertTrue(page.window.editing)
+        XCTAssertEqual(page.window.painter.poses, [:])
+        type("q")
+        XCTAssertEqual(value("query"), .string("q"))
+        try press("escape")
+        XCTAssertEqual(value("searching"), .bool(false))
     }
 }

@@ -5,6 +5,7 @@ import XCTest
 
 final class TabGroupTests: XCTestCase {
     private let size = CGSize(width: 440, height: 100)
+    private let lensEnabled = TabGroup.lensEnabled
     private static let bar = """
     meta tabGroup = "tabs"
     meta tabGroupState = "group"
@@ -36,6 +37,9 @@ final class TabGroupTests: XCTestCase {
         }
     }.fillWidth().fillHeight()
     """
+
+    override func setUp() { TabGroup.lensEnabled = { false } }
+    override func tearDown() { TabGroup.lensEnabled = lensEnabled }
 
     private func open(_ source: String = bar, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)

@@ -119,6 +119,7 @@ final class BelowNativesTests: XCTestCase {
         XCTAssertTrue(Renderer.reaches(drawn, view.content))
         XCTAssertNil(view.belowView)
         XCTAssertTrue(view.renderer.lowered.isEmpty)
+        XCTAssertFalse(view.renderer.hostsLeaveTheirTree)
 
         view.runtime.set("under", .bool(true))
         view.updateNow()
@@ -126,6 +127,7 @@ final class BelowNativesTests: XCTestCase {
         let below = try XCTUnwrap(view.belowView)
         XCTAssertTrue(Renderer.reaches(try layer(view, "backdrop"), below.content))
         XCTAssertEqual(view.renderer.lowered.count, 1)
+        XCTAssertTrue(view.renderer.hostsLeaveTheirTree)
     }
 
     func testADocumentWithoutTheModifierPaysNothing() throws {
@@ -174,6 +176,7 @@ final class BelowNativesTests: XCTestCase {
             view.updateNow()
             XCTAssertEqual(view.renderer.raised.count, above ? 1 : 0)
             XCTAssertEqual(view.renderer.lowered.count, above ? 0 : 1)
+            XCTAssertTrue(view.renderer.hostsLeaveTheirTree)
             let plane = try XCTUnwrap(above ? view.raisedView?.content : view.belowView?.content)
             XCTAssertTrue(Renderer.reaches(try layer(view, "moving"), plane))
         }

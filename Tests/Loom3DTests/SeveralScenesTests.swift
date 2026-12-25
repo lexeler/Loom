@@ -45,6 +45,25 @@ final class SeveralScenesTests: XCTestCase {
         return (view, window, try XCTUnwrap(view.plugin(LoomScenePlugin.self)))
     }
 
+    func testTheScenesOfAViewAskTheLoaderOnceAndShowTheModelWhenItArrives() throws {
+        var asked: [String] = [], answer: ((Data?) -> Void)?
+        Loom3D.modelLoader = { asked.append($0); answer = $1 }
+        defer { Loom3D.modelLoader = nil }
+        let scene = #"Scene3D(camera: .perspective) { Model("loaded.glb").id("hero") }.frame(width: 200, height: 200)"#
+        let (view, window, plugin) = try hosted("HStack { \(scene) \(scene) }")
+        let scenes = [plugin] + plugin.extras
+        XCTAssertEqual(scenes.count, 2)
+        XCTAssertEqual(asked, ["loaded.glb"])
+        for scene in scenes { XCTAssertNil(try XCTUnwrap(scene.scene.node("hero")).modelAsset) }
+        try XCTUnwrap(answer)(DemoCharacter3D.payload().encoded())
+        let arrived = expectation(description: "the model arrives")
+        DispatchQueue.main.async { arrived.fulfill() }
+        wait(for: [arrived], timeout: 5)
+        for scene in scenes { XCTAssertNotNil(try XCTUnwrap(scene.scene.node("hero")).modelAsset) }
+        XCTAssertEqual(asked.count, 1)
+        withExtendedLifetime((view, window)) {}
+    }
+
     func pixels(_ plugin: LoomScenePlugin, _ size: CGSize) throws -> (pixels: [UInt8], width: Int, height: Int)? {
         guard let renderer = plugin.renderer else { return nil }
         let width = Int(size.width * 2), height = Int(size.height * 2)
@@ -101,6 +120,23 @@ final class SeveralScenesTests: XCTestCase {
         XCTAssertEqual(pixel(farmImage, 4, 4).w, 255)
         view.updateNow()
         XCTAssertTrue(farm.extras.first === tool, "a scene keeps its renderer across updates")
+    }
+
+    func testAJumpOfTheSizeKeepsTheOldPictureUnscaled() throws {
+        guard Metal3D.shared() != nil else { throw XCTSkip("Metal unavailable") }
+        let (view, window, plugin) = try hosted("""
+        state side = 96
+        ZStack { Scene3D(shadows: false) { Mesh(.box) }.frame(width: side, height: side) }.frame(width: 400, height: 300)
+        """)
+        defer { window.close() }
+        let layer = try XCTUnwrap(plugin.renderer?.layer)
+        XCTAssertEqual(layer.contentsGravity, .resize)
+        for (side, gravity) in [(240, CALayerContentsGravity.center), (260, .resize), (68, .center)] {
+            view.runtime.set("side", .int(side))
+            view.updateNow()
+            XCTAssertEqual(layer.frame.width, CGFloat(side))
+            XCTAssertEqual(layer.contentsGravity, gravity)
+        }
     }
 
     func testPickingAndHoverGoToTheSceneUnderThePointer() throws {

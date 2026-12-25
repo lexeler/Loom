@@ -135,4 +135,23 @@ final class ParticleReachTests: XCTestCase {
         XCTAssertGreaterThan(inside, 500)
         XCTAssertGreaterThan(outside, 500)
     }
+
+    func testASensorIsTouchedWhenOneOfThePointsWouldBeMovedOutOfIt() {
+        var random = Generator(state: 5)
+        var touched = 0
+        for index in 0..<1_500 {
+            let flat = index % 2 == 0, shape = randomCollider(&random, flat: flat, oneWay: index % 5 == 0)
+            let reach = shape.half + SIMD3(repeating: shape.rounded + 0.5)
+            let place = shape.center + shape.rotation.act(random.vector(1.3, flat: flat) * reach)
+            let body = ParticleBody(kind: .soft, center: place, size: SIMD3(random.between(0.2, 2), random.between(0.2, 2), 1), count: 24, is3D: !flat)
+            let area = ParticleObstacles([shape], radius: body.radius)
+            let expected = body.positions.contains { area.project($0, previous: $0) != $0 }
+            var tracker = ParticleSensorTracker(), entered = false
+            tracker.track(body, sensors: [ParticleSensor(key: 1, name: "area", shape: shape)]) { entered = $1 }
+            XCTAssertEqual(entered, expected, "\(shape) \(place)")
+            if expected { touched += 1 }
+        }
+        XCTAssertGreaterThan(touched, 200)
+        XCTAssertLessThan(touched, 1_300)
+    }
 }

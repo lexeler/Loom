@@ -427,7 +427,7 @@ final class LoomSwipeSession {
 
     private func updateIcons(_ motion: LoomSwipeMotion) {
         for i in buttons.indices where buttons[i].animatedIcon != nil {
-            buttons[i].setIconPlaying(LoomSwipeScene.iconShouldPlay(motion, index: i, layout: layout, playing: buttons[i].iconPlaying))
+            buttons[i].setIconPlaying(motion.playsIcon(i, in: layout, playing: buttons[i].iconPlaying))
         }
     }
 

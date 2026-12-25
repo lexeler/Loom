@@ -7,7 +7,6 @@ final class SegmentStrip {
     var slides = true
     private var state = LoomSegmentsState()
     private var place: Track<Double>?
-    private var options: Value?
     var icons: [LoomSegmentIconStrip] = []
 
     init(_ element: Element) { self.element = element }
@@ -16,15 +15,15 @@ final class SegmentStrip {
     var isHeld: Bool { state.isTracking }
 
     func update(_ e: Element, _ layout: SegmentsLayout, at time: Double) {
-        let changed = options != nil && options != e.style.steps
-        options = e.style.steps
+        let overlaps = e.style.overlapping, (restarts, change) = state.follow(e.style.steps, overlapping: overlaps, index: layout.selected, count: layout.slots.count)
+        perform(change, at: time)
         state.layout = layout.shape
         let shows = state.selectedIndex != nil && slides
         if icons.count > layout.icons.count { icons.removeLast(icons.count - layout.icons.count) }
         while icons.count < layout.icons.count { icons.append(LoomSegmentIconStrip()) }
         for (index, names) in layout.icons.enumerated() { icons[index].update(names, animated: shows, at: time) }
-        if changed { state.dropTracking() }
-        perform(state.apply(index: layout.selected, position: e.style.position, count: layout.slots.count, resets: changed && e.style.overlapping, clears: true), at: time)
+        perform(state.apply(index: layout.selected, position: e.style.position, count: layout.slots.count, resets: restarts,
+                            clears: LoomSegmentSelection.allowsNone(e.style.value, overlapping: overlaps)), at: time)
         _ = state.fitViewport()
     }
 
@@ -78,31 +77,24 @@ struct SegmentsLayout {
     var limit: CGFloat { shape.maximumScrollOffset }
 
     init(_ e: Element, _ type: Typesetter, scrolledBy offset: CGFloat = 0) {
-        let s = e.style, padding = s.padding, options = LoomSegmentOption.read(s.steps), face = Self.face(e, type)
-        let rect = CGRect(x: padding.leading, y: padding.top, width: max(0, e.frame.width - padding.horizontal), height: max(0, e.frame.height - padding.top - padding.bottom))
-        self.rect = rect
+        let s = e.style, options = LoomSegmentOption.read(s.steps), face = Self.face(e, type)
+        rect = CGRect(origin: .zero, size: e.layerFrame.size)
         labels = options.map { type.line($0.title, face, Ink(0, 0, 0)) }
         icons = options.map(\.icons)
         var shape = LoomSegmentsLayout()
-        shape.bounds = CGRect(origin: .zero, size: rect.size)
+        shape.bounds = rect
         shape.labelSizes = Self.sizes(labels, options)
         shape.compact = s.compact
         shape.overlapping = s.overlapping
         shape.elementRightToLeft = e.rightToLeft
         shape.fillsHeight = true
         self.shape = shape
-        slots = shape.slots(scrollOffset: offset).map { $0.offsetBy(dx: rect.minX, dy: rect.minY) }
-        selected = LoomSegmentSelection.exactIndex(of: s.value, count: labels.count)
+        slots = shape.slots(scrollOffset: offset)
+        selected = LoomSegmentSelection.index(of: s.value, count: labels.count, overlapping: s.overlapping)
     }
 
     private static func face(_ e: Element, _ type: Typesetter) -> Face {
-        var font = e.effectiveFont
-        font.style = nil
-        font.monospaced = nil
-        font.digits = nil
-        font.size = e.style.compact ? 13 : 14
-        font.weight = "medium"
-        return type.palette.face(font)
+        type.palette.face(LoomSegmentsGeometry.titleFont(e.effectiveFont, compact: e.style.compact))
     }
 
     private static func sizes(_ labels: [TextBlock], _ options: [LoomSegmentOption]) -> [CGSize] {
@@ -110,25 +102,14 @@ struct SegmentsLayout {
     }
 
     static func measure(_ e: Element, _ type: Typesetter, maxWidth: CGFloat) -> CGSize? {
-        let s = e.style, options = LoomSegmentOption.read(s.steps), face = face(e, type)
+        let options = LoomSegmentOption.read(e.style.steps), face = face(e, type)
         let widths = sizes(options.map { type.line($0.title, face, Ink(0, 0, 0)) }, options).map(\.width)
-        if s.overlapping {
-            let height = s.compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height
-            return CGSize(width: LoomSegmentsGeometry.overlappingFrames(labelWidths: widths, height: height).last?.maxX ?? 0, height: height)
-        }
-        guard s.width == nil, s.maxWidth != .infinity, s.widthPercent == nil else { return nil }
-        return LoomSegmentsGeometry.contentSize(labelWidths: widths, fits: s.fit || options.contains { !$0.icons.isEmpty }, compact: s.compact, maxWidth: maxWidth)
+        return LoomSegmentsGeometry.size(e.style, labelWidths: widths, hasIcons: options.contains { !$0.icons.isEmpty }, maxWidth: maxWidth)
     }
 
     func pill(at place: CGFloat) -> CGRect { shape.pillFrame(at: place, slots: slots) }
 
-    func inner(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - rect.minX, y: p.y - rect.minY) }
-
-    func index(at p: CGPoint) -> Int? {
-        guard rect.contains(p), let last = slots.last else { return nil }
-        guard shape.overlapping || (shape.rightToLeft ? p.x >= last.minX : p.x < last.maxX) else { return nil }
-        return shape.pressedSlot(at: p, slots: slots)
-    }
+    func index(at p: CGPoint) -> Int? { rect.contains(p) ? shape.pressedSlot(at: p, slots: slots) : nil }
 }
 
 extension Element {
@@ -140,7 +121,8 @@ extension Element {
     var glassBackdrop: Value {
         guard kind == .segments else { return style.backdrop }
         let value = segmentBackdrop
-        return value == .null ? .null : LoomSegmentsGeometry.glass(value)
+        let keepsPlate = value == .null && (GlassSetting.active == .flat || !style.pathData.isEmpty)
+        return keepsPlate ? .null : LoomSegmentsGeometry.glass(value)
     }
 }
 
@@ -167,14 +149,15 @@ extension Painter {
     func holdTitles(_ e: Element, at p: CGPoint) {
         let layout = segmentsLayout(e)
         guard layout.index(at: p) != nil else { return }
-        strip(e).press(at: layout.inner(p), time: clock.now)
+        strip(e).press(at: p, time: clock.now)
         loom_host_redraw()
     }
 
     func dragTitles(_ e: Element, to p: CGPoint) {
         let strip = strip(e)
         guard strip.isHeld else { return }
-        strip.drag(to: segmentsLayout(e).inner(p), time: clock.now)
+        _ = segmentsLayout(e)
+        strip.drag(to: p, time: clock.now)
         loom_host_redraw()
     }
 
@@ -182,12 +165,11 @@ extension Painter {
         let strip = strip(e)
         guard strip.isHeld else { return nil }
         defer { loom_host_redraw() }
-        guard let p, !e.style.disabled else {
+        guard let p else {
             strip.cancel(at: clock.now)
             return nil
         }
-        let padding = e.style.padding
-        return strip.release(at: CGPoint(x: p.x - padding.leading, y: p.y - padding.top), time: clock.now)
+        return strip.release(at: p, time: clock.now)
     }
 
     func scrollTitles(_ e: Element, to offset: CGFloat) {
@@ -197,8 +179,8 @@ extension Painter {
     }
 
     func segments(_ e: Element, _ c: Canvas, blurred: Bool) {
-        let s = e.style, layout = segmentsLayout(e)
-        if s.background != nil || (!blurred && e.segmentBackdrop == .null) { c.fill(layout.rect, Radii(Double(layout.rect.height) / 2), palette.ink(s.background, "surface")) }
+        let s = e.style, layout = segmentsLayout(e), backdrop = glassSegments(e) == nil ? e.glassBackdrop : e.segmentBackdrop
+        if s.background != nil || (!blurred && backdrop == .null) { c.fill(layout.rect, Radii(Double(layout.rect.height) / 2), palette.ink(s.background, "surface")) }
         guard layout.limit > 0 else { return titles(e, layout, c) }
         c.clipping(layout.rect, Radii(Double(layout.rect.height) / 2)) { titles(e, layout, $0) }
     }
@@ -212,8 +194,7 @@ extension Painter {
         for (index, (label, slot)) in zip(layout.labels, layout.slots).enumerated() {
             let shape = layout.shape, size = shape.labelSizes[index]
             let frame = shape.labelFrame(size: size, slot: slot, scale: scale), text = shape.textFrame(size: label.size, label: size, scale: scale)
-            let top = layout.rect.minY + frame.minY
-            c.text(label, x: Double(frame.minX + text.minX), y: Double(top + text.minY), width: Double(text.width), align: .start, tint: ink)
+            c.text(label, x: Double(frame.minX + text.minX), y: Double(frame.minY + text.minY), width: Double(text.width), align: .start, tint: ink)
             let (poses, moves) = strip.icons[index].poses(at: clock.now, isReady: { !images.loading($0) }) {
                 shape.iconFrame(at: $0, textWidth: label.size.width, label: size, scale: scale)
             }
@@ -221,7 +202,7 @@ extension Painter {
             for pose in poses where pose.opacity > 0 {
                 var c = c
                 c.alpha *= pose.opacity
-                draw(pose.name, c, pose.frame.offsetBy(dx: frame.minX, dy: top), Radii(), mode: "fit", current: ink, tint: nil)
+                draw(pose.name, c, pose.frame.offsetBy(dx: frame.minX, dy: frame.minY), Radii(), mode: "fit", current: ink, tint: nil)
             }
         }
     }

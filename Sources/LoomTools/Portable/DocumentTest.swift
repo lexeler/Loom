@@ -13,12 +13,12 @@ import LoomCompiler
     func tapProblem(_ element: Element) -> String?
     func tap(_ element: Element, at local: CGPoint?) -> Bool
     func enter(_ text: String, into element: Element) -> Bool
-    func openMenu(of element: Element, at local: CGPoint?) -> Bool
-    func focus(on element: Element)
-    func press(_ key: String) -> Bool
+    func openMenu(of element: Element, at local: CGPoint?) throws -> Bool
+    func focus(on element: Element) throws
+    func press(_ key: String) throws -> Bool
     func scroll(_ element: Element, by distance: Double)
-    func select(_ index: Int, in element: Element) -> Bool
-    func move(_ element: Element, to index: Int) -> String?
+    func select(_ index: Int, in element: Element) throws -> Bool
+    func move(_ element: Element, to index: Int) throws -> String?
 }
 
 @_spi(LoomDesktop) public final class LoomTestState {
@@ -187,17 +187,17 @@ extension LoomTestScreen {
             let element = try existing(id, "open the menu of")
             if let hidden = hiddenReason(element) { throw LoomToolError("cannot open the menu of #\(id): \(hidden)") }
             let location = try coordinates(args)
-            guard openMenu(of: element, at: location) else { throw LoomToolError("cannot open the menu of #\(id): neither it nor a view around it has .onMenu { … }") }
+            guard try openMenu(of: element, at: location) else { throw LoomToolError("cannot open the menu of #\(id): neither it nor a view around it has .onMenu { … }") }
         case "focus":
             try args.validate(1)
             let id = try args.string(0)
             let element = try existing(id, "focus")
             if let hidden = hiddenReason(element) { throw LoomToolError("cannot focus #\(id): \(hidden)") }
-            focus(on: element)
+            try focus(on: element)
         case "key":
             try args.validate(1)
             let key = try args.string(0)
-            guard press(key) else { throw LoomToolError("unsupported key \(key)") }
+            guard try press(key) else { throw LoomToolError("unsupported key \(key)") }
         case "scroll":
             let absolute = args.named["to"]
             try args.validate(absolute == nil ? 1 : 0, ["id", "to"])
@@ -242,7 +242,7 @@ extension LoomTestScreen {
             guard let segment = Int(exactly: index), segment >= 0, titles == 0 || segment < titles else {
                 throw LoomToolError("cannot select in #\(id): index \(args.positional[1].text) is out of range\(titles > 0 ? "; it has \(titles) segments, from 0" : "")")
             }
-            guard select(segment, in: element) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
+            guard try select(segment, in: element) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
         case "move":
             let target = args.named["to"] ?? (args.positional.count == 2 ? args.positional[1] : nil)
             guard args.positional.count == (args.named["to"] == nil ? 2 : 1), Set(args.named.keys).isSubset(of: ["to"]),
@@ -251,7 +251,7 @@ extension LoomTestScreen {
             }
             let id = try args.string(0)
             let found = try existing(id, "move")
-            if let reason = move(found, to: Int(index)) { throw LoomToolError("cannot move #\(id): \(reason)") }
+            if let reason = try move(found, to: Int(index)) { throw LoomToolError("cannot move #\(id): \(reason)") }
         case "handle":
             try args.validate(1, ["args"])
             let name = try args.string(0)

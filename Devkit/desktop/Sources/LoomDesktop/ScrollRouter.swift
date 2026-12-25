@@ -11,6 +11,7 @@ public struct ScrollTarget: Equatable, Sendable {
     public var offset: Double
     public let maxOffset: Double
     var mapsVerticalWheel = false
+    var mirrorsVerticalWheel = false
 
     public init(id: String, axis: ScrollAxis, offset: Double, maxOffset: Double) {
         self.id = id
@@ -146,7 +147,7 @@ public struct ScrollRouter: Equatable, Sendable {
         }
 
         let candidateIndices = matchingIndices.filter { $0 >= startIdx }
-        let horizontalDelta = redirect && safeDY != 0 ? safeDY : safeDX
+        let horizontalDelta = redirect && safeDY != 0 ? strip?.mirrorsVerticalWheel == true ? -safeDY : safeDY : safeDX
         var remaining = axis == .horizontal ? -horizontalDelta : -safeDY
         var steps: [ScrollStep] = []
 

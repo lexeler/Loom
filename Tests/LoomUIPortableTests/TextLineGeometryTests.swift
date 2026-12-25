@@ -59,7 +59,7 @@ final class TextLineGeometryTests: XCTestCase {
     func testDraggingByWordSelectsTheWordsUnderBothPoints() {
         func drag(_ start: CGFloat, _ current: CGFloat, in text: String = "one two three", breaks: [Int]? = nil) -> NSRange {
             geometry(text, breaks: breaks ?? [text.utf16.count]).selectedRange(start: CGPoint(x: start, y: 15), current: CGPoint(x: current, y: 15),
-                                                         word: { TextUnits.word(in: text as NSString, at: $0) ?? NSRange(location: $0, length: 1) })
+                                                         word: { LoomShownTextSelection.word(in: text as NSString, atUTF16: $0) ?? NSRange(location: $0, length: 1) })
         }
         XCTAssertEqual(drag(28, 62), NSRange(location: 0, length: 7))
         XCTAssertEqual(drag(1, 68), NSRange(location: 0, length: 7))
@@ -136,10 +136,10 @@ final class TextLineGeometryTests: XCTestCase {
     }
 
     func testWordsAndParagraphsAroundACharacter() {
-        XCTAssertEqual(TextUnits.word(in: "hello big world", at: 7), NSRange(location: 6, length: 3))
-        XCTAssertEqual(TextUnits.word(in: "hello", at: 4), NSRange(location: 0, length: 5))
-        XCTAssertEqual(TextUnits.paragraph(in: "one\ntwo\nthree", at: 5), NSRange(location: 4, length: 3))
-        XCTAssertEqual(TextUnits.paragraph(in: "one\ntwo\nthree", at: 9), NSRange(location: 8, length: 5))
+        XCTAssertEqual(LoomShownTextSelection.word(in: "hello big world", atUTF16: 7), NSRange(location: 6, length: 3))
+        XCTAssertEqual(LoomShownTextSelection.word(in: "hello", atUTF16: 4), NSRange(location: 0, length: 5))
+        XCTAssertEqual(LoomShownTextSelection.paragraph(in: "one\ntwo\nthree", atUTF16: 5), NSRange(location: 4, length: 3))
+        XCTAssertEqual(LoomShownTextSelection.paragraph(in: "one\ntwo\nthree", atUTF16: 9), NSRange(location: 8, length: 5))
     }
 
     func testAQuoteHeaderAddsItsSpaceAndLinesOfAQuoteShareABox() {

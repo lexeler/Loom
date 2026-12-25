@@ -1,3 +1,6 @@
+import Foundation
+import LoomCore
+
 extension LoomGlassPlacementScanPolicy {
     static func geometry<Animation, Basic>(_ animation: Animation, children: [Animation]?, basic: (Animation) -> Basic?, path: (Basic) -> String?) -> Basic? {
         let child: Animation
@@ -17,8 +20,10 @@ extension LoomGlassPlacementScanPolicy {
 }
 
 enum GlassPressDispatchPolicy {
-    static let spring = LoomGlassPressSpringParameters(mass: 5, stiffness: 900, damping: 88)
-    static let duration = 0.3
+    static let spring = LoomGlassPressSpringParameters(
+        mass: CGFloat(LoomPressFeedback.spring.mass), stiffness: CGFloat(LoomPressFeedback.spring.stiffness), damping: CGFloat(LoomPressFeedback.spring.damping)
+    )
+    static let duration = LoomPressFeedback.springDuration
 
     static func playback(settlingDuration: Double, pressed: Bool) -> (speed: Float, remove: Bool) {
         (Float(settlingDuration / duration), !pressed)

@@ -391,7 +391,6 @@ final class ScenePhysics {
         if character && sd.category != 0 { sd.category = ScenePhysics.characterBit | (layer ?? 0) }
         if vehicle && sd.category != 0 { sd.category = ScenePhysics.vehicleBit | (layer ?? 0) }
         let explicit = character ? "capsule" : r["shape"]?.asString
-        var added = 0
         let parts: [Part]
         if let terrain = n.terrain {
             terrain.colliderScale = Self.worldScale(n.world) * n.size
@@ -415,10 +414,16 @@ final class ScenePhysics {
         }
         if character, let part = parts.first { characters[body] = makeCharacter(half: part.half, offset: part.center, mask: sd.mask, r) }
         if vehicle { vehicles[body] = makeVehicle(r) }
-        for p in parts {
+        func shape(_ p: Part) -> (geometry: P3Geometry, definition: P3ShapeDef) {
             sd.position = p.center
             sd.rotation = p.rotation
-            if world.addShape(body, geometry(p), sd) >= 0 { added += 1 }
+            return (geometry(p), sd)
+        }
+        var added = 0
+        if parts.count > 1 {
+            added = world.addShapes(body, parts.map(shape)).filter { $0 >= 0 }.count
+        } else if let (geometry, definition) = parts.first.map(shape), world.addShape(body, geometry, definition) >= 0 {
+            added = 1
         }
         if added == 0 && n.terrain == nil {
             sd.position = .zero

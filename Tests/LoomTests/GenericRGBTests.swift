@@ -17,6 +17,11 @@ final class GenericRGBTests: XCTestCase {
         for crayon in crayons { assertClose(LoomGenericRGB.sRGBComponents(crayon.generic + [1]), crayon.sRGB + [255]) }
     }
 
+    func testAGrayHasTheShadeThatMacOSGivesIt() {
+        for (gray, shade) in [(0.07, 0.0886), (0.38, 0.4556), (0.68, 0.735), (0.96, 0.968)] { XCTAssertEqual(LoomGenericRGB.sRGB(gray: gray), shade, accuracy: 0.001) }
+        XCTAssertEqual([-1, 0, 1, 2].map(LoomGenericRGB.sRGB), [0, 0, 1, 1])
+    }
+
     func testAColourSurvivesTheWayThereAndBack() {
         for color in [[0.2, 0.5, 0.8, 0.3], [0.9, 0.4, 0.6, 1], [0, 0, 0, 1], [1, 1, 1, 0], [0.01, 0.01, 0.01, 1]] {
             let back = LoomGenericRGB.sRGBComponents(LoomGenericRGB.components(fromSRGB: color))

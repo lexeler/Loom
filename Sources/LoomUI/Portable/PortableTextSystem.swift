@@ -2,13 +2,10 @@
 import Foundation
 import LoomCore
 
-#if !canImport(ObjectiveC)
-func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
-#endif
-
 extension TextSystem {
     static func fieldMetrics(_ font: LoomFont) -> (height: CGFloat, baseline: CGFloat)? {
-        (ceil(font.lineAscent + font.lineDescent), font.lineAscent.rounded())
+        let line = LoomFieldLine(ascent: font.lineAscent, descent: font.lineDescent)
+        return (line.height, line.baseline)
     }
 
     static func attributedLineWidth(_ line: LoomShapedLine) -> CGFloat { LoomTypesetter.lineWidth(line) }

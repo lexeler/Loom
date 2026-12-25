@@ -23,7 +23,7 @@ pub struct Answer {
 
 #[derive(Debug, PartialEq)]
 pub enum Signal {
-    Activated(String, String),
+    Activated(String, String, Option<String>),
     Deactivated(String, String),
     Changed(String, Vec<Shortcut>),
 }
@@ -77,9 +77,12 @@ pub fn signal(member: &str, message: &Message) -> Option<Signal> {
         let shortcuts = shortcuts.iter().map(|(id, details)| shortcut(id, details.get(TRIGGER))).collect();
         return Some(Signal::Changed(session.to_string(), shortcuts));
     }
-    let (session, id, _, _): (ObjectPath, String, u64, HashMap<&str, Value>) = body.deserialize().ok()?;
+    let (session, id, _, mut details): (ObjectPath, String, u64, HashMap<&str, Value>) = body.deserialize().ok()?;
     match member {
-        "Activated" => Some(Signal::Activated(session.to_string(), id)),
+        "Activated" => {
+            let token = details.remove("activation_token").and_then(|token| text(&token));
+            Some(Signal::Activated(session.to_string(), id, token))
+        }
         "Deactivated" => Some(Signal::Deactivated(session.to_string(), id)),
         _ => None,
     }
@@ -152,7 +155,7 @@ mod tests {
     #[test]
     fn presses_and_releases_name_their_session_and_shortcut() {
         let body = (session(), "talk", 7u64, HashMap::from([("activation_token", Value::from("token"))]));
-        assert_eq!(signal("Activated", &message("Activated", &body)), Some(Signal::Activated(SESSION.into(), "talk".into())));
+        assert_eq!(signal("Activated", &message("Activated", &body)), Some(Signal::Activated(SESSION.into(), "talk".into(), Some("token".into()))));
         assert_eq!(signal("Deactivated", &message("Deactivated", &body)), Some(Signal::Deactivated(SESSION.into(), "talk".into())));
         assert_eq!(signal("Paused", &message("Paused", &body)), None);
     }

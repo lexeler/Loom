@@ -113,23 +113,4 @@ public final class LoomNavigationStage: LoomHostView {
         LoomAnimationTiming(kind: timing?.kind ?? curve?.kind ?? LoomStageTiming.navigation(duration: duration), duration: duration, delay: 0)
     }
 }
-
-public extension ContainedViewLayoutTransition {
-    func updateFrame(view: LoomHost, frame: CGRect, completion: ((Bool) -> Void)? = nil) {
-        guard let view = view.hostView, case let .run(completesWithSize) = LoomViewChange.frame(view.frame, to: frame, animated: isAnimated) else {
-            if view.frame != frame { view.frame = frame }
-            completion?(true)
-            return
-        }
-        let shown = view.shownFrame
-        view.frame = frame
-        guard shown.origin != frame.origin else {
-            completion?(true)
-            return
-        }
-        view.slide(from: CGPoint(x: shown.minX - frame.minX, y: shown.minY - frame.minY), LoomAnimationTiming(kind: timingFunction.kind, duration: duration, delay: 0),
-                   completion: completesWithSize ? nil : completion)
-        if completesWithSize { completion?(true) }
-    }
-}
 #endif

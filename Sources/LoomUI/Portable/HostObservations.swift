@@ -12,7 +12,10 @@ final class LoomHostObservations {
         if let token = tokens.removeValue(forKey: name) { NotificationCenter.default.removeObserver(token) }
     }
 
-    deinit {
+    func stopAll() {
         for token in tokens.values { NotificationCenter.default.removeObserver(token) }
+        tokens = [:]
     }
+
+    deinit { stopAll() }
 }

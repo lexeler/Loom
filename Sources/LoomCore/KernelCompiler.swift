@@ -1,14 +1,14 @@
 import Foundation
 
-indirect enum KV {
+enum KV {
     case c(Value)
     case s(Int32)
     case v(Int32)
     case local(Int32)
     case slot(Int32)
     case elem(Int32, Int32)
-    case field(KV, Int32)
-    case indexK(KV, Int32)
+    indirect case field(KV, Int32)
+    indirect case indexK(KV, Int32)
     case tuple([KV])
     case rec(Int32, [KV])
     case range([KV])
@@ -25,6 +25,11 @@ struct KMemo: Hashable {
     var access: UInt8
     var param: Int32
     var scalar: Bool
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(UInt64(UInt32(bitPattern: a)) << 32 | UInt64(UInt32(bitPattern: b)))
+        hasher.combine(UInt64(UInt32(bitPattern: param)) << 32 | UInt64(base) << 16 | UInt64(access) << 8 | (scalar ? 1 : 0))
+    }
 }
 
 struct KArgAtom: Hashable {
@@ -33,6 +38,52 @@ struct KArgAtom: Hashable {
     var b: Int32 = 0
     var access: UInt8 = 0
     var param: Int32 = 0
+}
+
+struct KScopes<Key: Hashable, Element> {
+    private struct Entry {
+        let key: Key
+        let value: Element
+        let outer: Int?
+    }
+
+    private var places: [Key: Int] = [:]
+    private var entries: [Entry] = []
+    private var kept: [Element] = []
+    private var starts: [Int] = []
+
+    private func isCurrent(_ place: Int, _ key: Key) -> Bool { place < 0 || place < entries.count && entries[place].key == key }
+
+    subscript(key: Key) -> Element? {
+        guard let place = places[key], isCurrent(place, key) else { return nil }
+        return place < 0 ? kept[-1 - place] : entries[place].value
+    }
+
+    mutating func insert(_ key: Key, _ value: Element) {
+        let previous = places.updateValue(entries.count, forKey: key)
+        entries.append(Entry(key: key, value: value, outer: previous.flatMap { isCurrent($0, key) ? $0 : nil }))
+    }
+
+    mutating func keep(_ key: Key, _ value: Element) {
+        assert(self[key] == nil)
+        kept.append(value)
+        places[key] = -kept.count
+    }
+
+    mutating func push() { starts.append(entries.count) }
+
+    mutating func clear() {
+        let start = starts.last ?? 0
+        while entries.count > start {
+            let entry = entries.removeLast()
+            if let outer = entry.outer { places[entry.key] = outer }
+        }
+    }
+
+    mutating func pop() {
+        clear()
+        starts.removeLast()
+    }
 }
 
 struct KExprKey: Hashable {
@@ -56,7 +107,7 @@ struct KEnv {
     }
 }
 
-private indirect enum KMerge {
+private enum KMerge {
     case same(KV)
     case scalar(Int32)
     case box(Int32)
@@ -96,11 +147,12 @@ struct KCompiler {
     var literalIndex: [ObjectIdentifier: Int32] = [:]
     var operands: [Int32] = []
     var sInit: [KS] = []
+    var conditions: [KCondition] = []
     var scalarConsts: [KConstant: Int32] = [:]
     var values: Int32 = 0
     var lists: Int32 = 0
-    var memo: [[KMemo: Int32]] = [[:]]
-    var exprMemo: [[KExprKey: (value: KV, cost: Int, operands: Int32, costDelta: Int32)]] = [[:]]
+    var memo = KScopes<KMemo, Int32>()
+    var exprMemo = KScopes<KExprKey, (value: KV, cost: Int, operands: Int32, costDelta: Int32)>()
     var strings: Set<Int32> = []
     var inline: [Int32] = []
     var depth = 0
@@ -152,7 +204,7 @@ struct KCompiler {
             code = prologue
             try relocate(body, by: prologue.count)
             guard code.count <= Kernel.codeLimit else { return nil }
-            return Kernel(code: code, consts: consts, names: names, caches: Int(caches), shapes: literals.map { $0.shape }, operands: operands, callees: [], sInit: sInit,
+            return Kernel(code: code, consts: consts, names: names, caches: Int(caches), shapes: literals.map { $0.shape }, operands: operands, conditions: conditions, callees: [], sInit: sInit,
                           values: Int(values), lists: Int(lists), result: result, baseCost: cost, usesEnvironment: usesEnvironment, columns: Int(columns), memos: Int(memos), memoIndices: memoIndices)
         } catch {
             return nil
@@ -221,26 +273,23 @@ struct KCompiler {
     mutating func hoist(_ k: KMemo, _ i: KI) throws {
         guard prologue.count < Kernel.codeLimit else { throw KFail() }
         prologue.append(i)
-        memo[0][k] = i.d
+        memo.keep(k, i.d)
     }
 
-    func recall(_ k: KMemo) -> Int32? {
-        for level in memo.reversed() { if let r = level[k] { return r } }
-        return nil
-    }
+    func recall(_ k: KMemo) -> Int32? { memo[k] }
 
     mutating func remember(_ k: KMemo, _ r: Int32) {
-        memo[memo.count - 1][k] = r
+        memo.insert(k, r)
     }
 
     mutating func pushScope() {
-        memo.append([:])
-        exprMemo.append([:])
+        memo.push()
+        exprMemo.push()
     }
 
     mutating func popScope() {
-        memo.removeLast()
-        exprMemo.removeLast()
+        memo.pop()
+        exprMemo.pop()
     }
 
     mutating func argAtom(_ k: KV) -> KArgAtom? {
@@ -280,13 +329,12 @@ struct KCompiler {
 
     func recallExpr(_ k: KExprKey) -> (value: KV, cost: Int, operands: Int32, costDelta: Int32)? {
         guard !looping, inPlaceSlot == nil, volatileSlots.isEmpty else { return nil }
-        for level in exprMemo.reversed() { if let r = level[k] { return r } }
-        return nil
+        return exprMemo[k]
     }
 
     mutating func rememberExpr(_ k: KExprKey, _ r: KV, _ c: Int, operands start: Int32 = -1, costDelta: Int32 = -1) {
         guard !looping, inPlaceSlot == nil, volatileSlots.isEmpty, !aggregate(r) else { return }
-        exprMemo[exprMemo.count - 1][k] = (r, Swift.max(0, c), start, costDelta)
+        exprMemo.insert(k, (r, Swift.max(0, c), start, costDelta))
     }
 
     mutating func addCost(_ delta: Int) throws {
@@ -859,10 +907,9 @@ struct KCompiler {
 
     mutating func relocate(_ buffer: [KI], by offset: Int) throws {
         guard code.count + buffer.count <= Kernel.codeLimit else { throw KFail() }
-        for var i in buffer {
-            if i.hasTarget { i.a += Int32(offset) }
-            code.append(i)
-        }
+        let start = code.count
+        code.append(contentsOf: buffer)
+        for place in start..<code.count where code[place].hasTarget { code[place].a += Int32(offset) }
     }
 
     fileprivate mutating func plan(_ a: KV, _ b: KV) throws -> KMerge {
@@ -1064,6 +1111,14 @@ struct KCompiler {
         return .v(d)
     }
 
+    private mutating func takeAddition(_ result: KV, to acc: Int32) -> Int32? {
+        guard case let .v(sum) = result, !strings.contains(sum), code.count >= 2 else { return nil }
+        let add = code[code.count - 2], charge = code[code.count - 1]
+        guard charge.op == .charge, charge.a == sum, add.op == .binV, add.d == sum, add.a == acc, add.c == Int32(BinaryOp.add.rawValue) else { return nil }
+        code.removeLast(2)
+        return add.b
+    }
+
     private mutating func charge(_ result: KV) throws {
         switch result {
         case let .c(v): cost += VM.cost(v)
@@ -1089,18 +1144,30 @@ struct KCompiler {
     }
 
     private mutating func fieldScan(_ op: EachOp, _ body: [Instr], _ base: Int, _ source: KV, _ env: KEnv) throws -> KV? {
-        guard KFieldScan.operations.contains(op), !looping, inPlaceSlot == nil else { return nil }
+        guard op == .map || KFieldScan.operations.contains(op), !looping, inPlaceSlot == nil else { return nil }
         if case .range = source { return nil }
         var rest = body[...]
-        let field: LoomFieldSite
+        var field: LoomFieldSite?
         switch rest.popFirst() {
         case let .localField(local, site)? where Int(local) == base:
             field = site
         case let .local(local)? where Int(local) == base:
-            guard case let .field(site)? = rest.popFirst() else { return nil }
-            field = site
+            if case let .field(site)? = rest.first {
+                field = site
+                rest.removeFirst()
+            }
         default: return nil
         }
+        if let field, op == .map || rest.count < 2 {
+            let test: KFieldScan.Test
+            switch rest.first {
+            case nil: test = op == .map ? .value : .truthy
+            case .unary(.not)? where op != .map && rest.count == 1: test = .falsy
+            default: return nil
+            }
+            return try emitScan(KFieldScan(op: op, test: test, cache: newCache()), source, key: .c(.null), field)
+        }
+        guard op != .map else { return nil }
         let negated: Bool
         switch rest.popLast() {
         case .binary(.eq)?: negated = false
@@ -1125,12 +1192,114 @@ struct KCompiler {
         guard rest.isEmpty, !aggregate(key) else { return nil }
         if let keyField { key = try self.field(key, keyField) }
         guard !aggregate(key) else { return nil }
+        let test: KFieldScan.Test
+        if field == nil {
+            test = negated ? .itemUnequal : .itemEqual
+        } else {
+            test = negated ? .unequal : .equal
+        }
+        return try emitScan(KFieldScan(op: op, test: test, readsKeyField: keyField != nil, cache: field == nil ? 0 : newCache()), source, key: key, field)
+    }
+
+    private mutating func conditionScan(_ op: EachOp, _ body: [Instr], _ base: Int, _ source: KV, _ env: KEnv) throws -> KV? {
+        guard KFieldScan.operations.contains(op), !looping, inPlaceSlot == nil else { return nil }
+        if case .range = source { return nil }
+        guard let parsed = KRowExpression.parse(body, item: base), parsed.leaves <= KCondition.termLimit, parsed.leaves > 1 || parsed.leadsAlone else { return nil }
+        var terms: [KCondition.Term] = []
+        guard try lower(parsed, to: &terms, whenTrue: KCondition.accept, whenFalse: KCondition.reject, isResult: true, env) else { return nil }
+        let list = try loadList(source)
+        let condition = KCondition(op: op, rowCost: KRowExpression.cost(body) + 1, terms: terms)
+        conditions.append(condition)
+        cost += 2
+        if condition.returnsValue {
+            let result = try newV()
+            try emit(KI(op: .scanRowsV, d: result, a: list, b: Int32(conditions.count - 1)))
+            return .v(result)
+        }
+        let result = try newS()
+        try emit(KI(op: .scanRowsS, d: result, a: list, b: Int32(conditions.count - 1)))
+        return .s(result)
+    }
+
+    private mutating func lower(_ expression: KRowExpression, to terms: inout [KCondition.Term], whenTrue: Int32, whenFalse: Int32, isResult: Bool, _ env: KEnv) throws -> Bool {
+        switch expression {
+        case let .not(inner):
+            return try lower(inner, to: &terms, whenTrue: whenFalse, whenFalse: whenTrue, isResult: false, env)
+        case let .both(left, right):
+            let next = Int32(terms.count + left.leaves)
+            return try lower(left, to: &terms, whenTrue: next, whenFalse: whenFalse, isResult: false, env)
+                && lower(right, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, isResult: isResult, env)
+        case let .either(left, right):
+            let next = Int32(terms.count + left.leaves)
+            return try lower(left, to: &terms, whenTrue: whenTrue, whenFalse: next, isResult: isResult, env)
+                && lower(right, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, isResult: isResult, env)
+        case .item, .fixed:
+            return try term(.truthy, expression, nil, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, chargesValue: isResult, env)
+        case let .compare(comparison, left, right):
+            let keyFirst = !left.readsItem
+            guard let test = KCondition.Test(comparison, keyFirst: keyFirst && right.readsItem) else { return false }
+            let (subject, key) = keyFirst && right.readsItem ? (right, left) : (left, right)
+            let negated = comparison == .ne
+            return try term(test, subject, key, to: &terms, whenTrue: negated ? whenFalse : whenTrue, whenFalse: negated ? whenTrue : whenFalse, chargesValue: false, env)
+        case let .contains(collection, needle):
+            guard collection.readsItem != needle.readsItem else { return false }
+            let (test, subject, key): (KCondition.Test, KRowExpression, KRowExpression) = collection.readsItem ? (.holds, collection, needle) : (.within, needle, collection)
+            return try term(test, subject, key, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, chargesValue: false, env)
+        }
+    }
+
+    private mutating func term(_ test: KCondition.Test, _ subject: KRowExpression, _ key: KRowExpression?, to terms: inout [KCondition.Term],
+                               whenTrue: Int32, whenFalse: Int32, chargesValue: Bool, _ env: KEnv) throws -> Bool {
+        var term = KCondition.Term(test: test, subject: .item, chargesValue: chargesValue, whenTrue: whenTrue, whenFalse: whenFalse)
+        var constant = false
+        switch subject {
+        case .item(nil): break
+        case let .item(field?):
+            term.subject = .field
+            term.cache = newCache()
+            _ = newCache()
+            term.name = site(field)
+        case let .fixed(start, field):
+            guard let value = try fixedValue(start, field, env) else { return false }
+            if case .c = value { constant = true }
+            term.subject = .fixed
+            term.fixed = try toBox(value)
+        default: return false
+        }
+        if let key {
+            guard case let .fixed(start, field) = key, let value = try fixedValue(start, field, env) else { return false }
+            if case .c = value, constant { return false }
+            term.key = try toBox(value)
+        } else if constant {
+            return false
+        } else {
+            term.key = try toBox(.c(.null))
+        }
+        terms.append(term)
+        return true
+    }
+
+    private mutating func fixedValue(_ start: Instr, _ field: LoomFieldSite?, _ env: KEnv) throws -> KV? {
+        let value: KV
+        switch start {
+        case let .push(constant): value = .c(constant)
+        case let .slot(slot): value = .slot(slot)
+        case let .local(local): value = env.get(local)
+        default: return nil
+        }
+        let result = try field.map { try self.field(value, $0) } ?? value
+        switch result {
+        case .tuple, .rec, .range: return nil
+        default: return result
+        }
+    }
+
+    private mutating func emitScan(_ scan: KFieldScan, _ source: KV, key: KV, _ field: LoomFieldSite?) throws -> KV {
         let keyOperand = try operand(key)
         let list = try loadList(source)
-        let scan = KFieldScan(op: op, negated: negated, readsKeyField: keyField != nil, cache: newCache())
-        let name = site(field)
+        let name = field.map { site($0) } ?? 0
         cost += 2
-        if op == .find || op == .filter {
+        if scan.returnsValue {
             let result = try newV()
             try emit(KI(op: .scanFieldV, d: result, a: list, b: keyOperand, c: scan.packed, e: name))
             return .v(result)
@@ -1186,6 +1355,7 @@ struct KCompiler {
             }
         }
         if let result = try fieldScan(op, program[Int(f)].code, base, source, env) { return result }
+        if let result = try conditionScan(op, program[Int(f)].code, base, source, env) { return result }
         // sortBy collects the keys like map, then sorts the loaded source list by them (`sortList`), so it needs that list.
         if op == .sortBy, case .range = source { throw KFail() }
         let i = try newS()
@@ -1364,6 +1534,11 @@ struct KCompiler {
                 guard scalarResult || scalarish(r) else { throw KFail() }
                 try emit(KI(op: .smov, d: acc, a: try toScalar(r)))
                 result = .s(acc)
+            } else if let added = takeAddition(r, to: acc) {
+                let nodes = try newS()
+                setup.append(KI(op: .smov, d: nodes, a: try constS(.int(0))))
+                try emit(KI(op: .extendV, d: acc, a: added, b: nodes))
+                result = .v(acc)
             } else {
                 try emit(KI(op: .vmov, d: acc, a: try toBox(r)))
                 result = .v(acc)

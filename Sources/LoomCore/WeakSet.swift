@@ -20,3 +20,19 @@ public struct LoomWeakSet<Member: AnyObject> {
 
     public func contains(_ member: Member) -> Bool { boxes[ObjectIdentifier(member)]?.member === member }
 }
+
+public struct LoomWeakMap<Key: AnyObject, Value> {
+    private var entries: [ObjectIdentifier: (key: () -> Key?, value: Value)] = [:]
+
+    public init() {}
+
+    public subscript(_ key: Key) -> Value? {
+        get { entries[ObjectIdentifier(key)].flatMap { $0.key() === key ? $0.value : nil } }
+        set {
+            entries = entries.filter { $0.value.key() != nil }
+            entries[ObjectIdentifier(key)] = newValue.map { value in ({ [weak key] in key }, value) }
+        }
+    }
+
+    public var values: [Value] { entries.values.compactMap { $0.key() == nil ? nil : $0.value } }
+}

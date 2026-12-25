@@ -180,6 +180,12 @@ final class ScrollActionsTests: XCTestCase {
         XCTAssertEqual(list.scrollOffset.y, moving, accuracy: 1)
     }
 
+    func testAProgrammaticScrollLeavesTheBarHidden() throws {
+        let (screen, list, moving) = try movingList()
+        XCTAssertGreaterThan(moving, 0)
+        XCTAssertEqual(screen.indicator(list), 0)
+    }
+
     func testNavigationKeysInterruptProgrammaticScrolling() throws {
         for key in ["home", "end", "up", "down", "pageup", "pagedown"] {
             let (screen, list, moving) = try movingList()

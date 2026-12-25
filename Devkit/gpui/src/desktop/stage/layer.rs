@@ -12,7 +12,7 @@ const LEAST_SPARED: f32 = 16_384.;
 
 #[derive(Default)]
 pub(super) struct Open {
-    fades: Vec<usize>,
+    pub(super) fades: Vec<usize>,
     rounds: Vec<usize>,
 }
 
@@ -181,8 +181,9 @@ impl Stage {
         if start >= self.frame.items.len() {
             return is_valid;
         }
+        let mixes = self.layers.mixes(start);
         let covered = if is_valid { covered(&self.frame.items[start..]) } else { None };
-        let placing = covered.and_then(|(whole, overlaps)| Some((group(overlaps)?, self.region(whole)?)));
+        let placing = covered.and_then(|(whole, overlaps)| Some((group(overlaps || mixes)?, self.region(whole)?)));
         let Some((group, region)) = placing else {
             self.frame.items.truncate(start);
             self.layers.forget(start);
@@ -197,8 +198,11 @@ impl Stage {
             self.frame.items.push(Item { clip: area, shape, curve: CornerCurve::Circular });
             return true;
         }
-        if !loom_glass_supported() {
-            let is_done = matches!(group, Group::Over(_)) && soft::flatten(self, start, None, &[], opacity);
+        if !self.keeps_groups() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
+            let is_done = match group {
+                Group::Mix(blend, opacity) => soft::mix_below(self, start, region, blend, opacity),
+                _ => soft::flatten(self, start, None, &[], opacity),
+            };
             if !is_done {
                 self.frame.items.truncate(start);
                 self.layers.forget(start);
@@ -275,7 +279,7 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
         if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii, curve, scale)) {
             return;
         }
-        if !loom_glass_supported() {
+        if !s.keeps_groups() {
             return soft::cut_corners(s, start, clip, soft::sides(&radii));
         }
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };

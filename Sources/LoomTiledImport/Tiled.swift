@@ -30,8 +30,9 @@ public enum LoomTiled {
 
     private static func parse(_ data: Data, resources: TiledResources?) throws -> LoomTilemap {
         guard data.count <= maxBytes else { throw LoomTilemapError("map is \(data.count) bytes, limit \(maxBytes)") }
-        let map = try jsonObject(data, name: "map")
-        var parser = LoomTiledParser(resources: resources, remainingBytes: maxBytes - data.count)
+        let cellLists = TiledCellLists(data)
+        let map = try jsonObject(cellLists.text, name: "map")
+        var parser = LoomTiledParser(resources: resources, cellLists: cellLists, remainingBytes: maxBytes - data.count)
         return try parser.parseMap(map)
     }
 
@@ -60,6 +61,7 @@ struct LoomTiledParser {
     typealias Object = [String: Any]
 
     let resources: TiledResources?
+    let cellLists: TiledCellLists
     var remainingBytes: Int
     var width = 0
     var height = 0
@@ -131,7 +133,7 @@ struct LoomTiledParser {
                 let cells = layerWidth * layerHeight
                 guard totalCells + cells <= LoomTilemap.maxCells else { throw LoomTilemapError("tile layers have more than \(LoomTilemap.maxCells) cells in total") }
                 totalCells += cells
-                let gids = try Self.gids(layer, count: cells)
+                let gids = try Self.gids(layer, count: cells, lists: cellLists)
                 layers.append(LoomTileLayer(name: fullName, width: layerWidth, height: layerHeight, gids: gids, visible: layerVisible, opacity: layerOpacity, collides: collides ?? false, offset: layerOffset, parallax: layerParallax))
                 explicitCollides.append(collides != nil)
             case "group":
@@ -401,11 +403,15 @@ struct LoomTiledParser {
         return String(double)
     }
 
-    static func gids(_ layer: Object, count: Int) throws -> [UInt32] {
+    static func gids(_ layer: Object, count: Int, lists: TiledCellLists) throws -> [UInt32] {
         guard let data = layer["data"] else { throw LoomTilemapError("tile layer has no data") }
         let encoding = try string(layer, "encoding") ?? "csv"
         if encoding == "csv" {
-            guard let values = data as? NSArray else { throw LoomTilemapError("tile layer data must be an array") }
+            if let gids = lists.list(data) {
+                guard gids.count == count else { throw LoomTilemapError("tile layer data has \(gids.count) cells, expected \(count)") }
+                return gids
+            }
+            guard let values = data as? [Any] else { throw LoomTilemapError("tile layer data must be an array") }
             guard values.count == count else { throw LoomTilemapError("tile layer data has \(values.count) cells, expected \(count)") }
             var gids = [UInt32](repeating: 0, count: count)
             for (index, value) in values.enumerated() {
@@ -516,9 +522,10 @@ struct LoomTiledParser {
     }
 
     static func array(_ object: Object, _ key: String) throws -> [Any]? {
-        guard let value = object[key], !(value is NSNull) else { return nil }
-        guard let list = value as? [Any] else { throw LoomTilemapError("\(key) must be an array") }
-        return list
+        guard let value = object[key] else { return nil }
+        if let list = value as? [Any] { return list }
+        guard value is NSNull else { throw LoomTilemapError("\(key) must be an array") }
+        return nil
     }
 
     static func bool(_ object: Object, _ key: String) throws -> Bool? {

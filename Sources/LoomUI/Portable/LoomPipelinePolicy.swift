@@ -3,7 +3,7 @@ import LoomCore
 
 enum LoomPipelinePolicy {
     static func usesFractionalFrames(requested: Bool, document: Document) -> Bool {
-        requested || document.meta["pixelSnap"] != nil
+        requested || document.usesFractionalFrames
     }
 
     static func textPreparationPlan(alreadyStarted: Bool, document: Document) -> Bool? {

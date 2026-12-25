@@ -4,6 +4,18 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $element = [System.Windows.Automation.AutomationElement]
 $types = [System.Windows.Automation.ControlType]
 
+Add-Type -Namespace Loom -Name ScreenReader -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint value, ref int result, uint flags);
+[System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint value, System.IntPtr result, uint flags);
+public static bool Get() { int on = 0; SystemParametersInfo(0x46, 0, ref on, 0); return on != 0; }
+public static void Set(bool on) { SystemParametersInfo(0x47, on ? 1u : 0u, System.IntPtr.Zero, 2); }
+'@
+
+function Get-Value($Node) {
+    $pattern = $null
+    if ($Node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { $pattern.Current.Value }
+}
+
 function Wait-For([scriptblock]$Find, [string]$What) {
     for ($try = 0; $try -lt 100; $try++) {
         if ($process.HasExited) { throw "LoomDesktop exited with $($process.ExitCode)" }
@@ -56,6 +68,22 @@ try {
     Assert-State 'state true 70 1 1 https://example.com/rules'
     (Find-Node $types::Edit 'Name').SetFocus()
     $null = Wait-For { (Find-Node $types::Edit 'Name').Current.HasKeyboardFocus } 'the focused field'
+    $below = Find-Node $types::Button 'Below'
+    if (-not $below -or $below.Current.BoundingRectangle.Width -ne 0) { throw 'a button that is scrolled out must be there without a size' }
+    $below.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    $null = Wait-For { (Find-Node $types::Button 'Below').Current.BoundingRectangle.Width -gt 0 } 'the button in sight'
+    $before = [Loom.ScreenReader]::Get()
+    try {
+        foreach ($on in $false, $true, $false) {
+            [Loom.ScreenReader]::Set($on)
+            foreach ($word in 'amber leaf', 'river stone') {
+                $null = Wait-For { [bool](Get-Node | Where-Object { $_.Current.Name -like "*$word*" -or $_.Current.HelpText -like "*$word*" -or (Get-Value $_) -like "*$word*" }) -eq $on } "'$word' with the screen reader flag $on"
+            }
+            "screen reader flag $on"
+        }
+    } finally {
+        [Loom.ScreenReader]::Set($before)
+    }
     'passed'
 } finally {
     if (-not $process.HasExited) { $process.Kill() }

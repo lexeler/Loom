@@ -1,0 +1,12 @@
+[package]
+name = "loom_wayland_window"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+
+[lib]
+crate-type = ["rlib"]

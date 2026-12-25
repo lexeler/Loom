@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 import Foundation
 import LoomCore
 import XCTest
@@ -282,6 +282,47 @@ final class DocumentTests: XCTestCase {
         }
         """)
         XCTAssertEqual(try runFixtures(), "3 passed, 0 failed")
+    }
+
+    func testADisabledRowStillTellsWhyAndADisabledButtonOrSwitchStaysStill() throws {
+        try write("rows.loom", """
+        state on = false
+        VStack {
+            HStack { Text("Row") }.onTap { emit("why") }.disabled(true).id("row")
+            Button("Button") { emit("pressed") }.disabled(true).id("button")
+            Toggle(isOn: $on).disabled(true).id("switch")
+            Text("Plain").disabled(true).id("plain")
+        }
+        """)
+        try write("rows.test.loom", """
+        test "taps" {
+            tap("row")
+            expectEvent("why", count: 1)
+            tap("button")
+            expectEvent("pressed", count: 0)
+            tap("switch")
+            expect(!on)
+            tap("plain")
+            expectEvent("why", count: 1)
+        }
+        """)
+        let summary = try runFixtures()
+        XCTAssertTrue(summary.contains("1 passed, 0 failed"), summary)
+    }
+
+    func testStringsFileGivesEveryScreenItsTexts() throws {
+        for name in ["inbox", "archive"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: false)
+            try write("\(name)/title.loom", #"Text(l10n("Title.\#(name)")).id("title")"#)
+        }
+        try write("inbox/title.test.loom", #"test "inbox" { expect(element("title").text == "Входящие") }"#)
+        try write("archive/title.mock.json", #"{"strings":{"Title.archive":"Old chats"}}"#)
+        try write("archive/title.test.loom", #"test "archive" { expect(element("title").text == "Old chats") }"#)
+        let strings = folder.appendingPathComponent("en.strings")
+        let text = "\"Title.inbox\" = \"Входящие\";\n\"Title.archive\" = \"Archive\";\n"
+        try (Data([0xFF, 0xFE]) + XCTUnwrap(text.data(using: .utf16LittleEndian))).write(to: strings)
+        XCTAssertEqual(try runFixtures(["--strings", strings.path]), "2 passed, 0 failed")
+        XCTAssertTrue(try runFixtures().hasPrefix("1 passed, 1 failed"))
     }
 
     func testFailureLocationsAndContinuationAfterCompilationFails() throws {

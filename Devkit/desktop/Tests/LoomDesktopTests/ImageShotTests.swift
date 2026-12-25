@@ -187,7 +187,7 @@ final class ImageShotTests: XCTestCase {
         XCTAssertNotEqual(try drawn("image: \"theme:red:white\", colorRange: 0.9"), try drawn("image: \"theme:red:white\""))
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testSpriteParticlesUseTheirDeclaredSizeAndRotateBitmapTextures() throws {
         func bitmap(_ spin: Int) throws -> Data {
             try shot("Particles(engine: \"spritekit\", image: \"plate\", size: 40, spin: \(spin), velocity: 0, lifetime: 100, count: 1).frame(width: 60, height: 60)", steps: ["--wait", "1"])
@@ -209,6 +209,27 @@ final class ImageShotTests: XCTestCase {
         let single = try dots("additive", count: 1)
         XCTAssertNotEqual(single, try dots("alpha", count: 1))
         XCTAssertNotEqual(single, try dots("additive", count: 2))
+    }
+
+    func testAddedPicturesMixWithTheWindowBehindATurnedView() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        func mixes(_ mode: String, _ outer: String = "") throws -> Bool {
+            let picture = try XCTUnwrap(TestPNG.decode(shot("""
+            Rect().fill("#0000ff").frame(width: 60, height: 60)
+            ZStack {
+                ZStack {
+                    Particles(engine: "spritekit", image: "plate", renderMode: "\(mode)", size: 32, velocity: 0, lifetime: 100, count: 1).frame(width: 60, height: 60)
+                }.rotation3D(10, axis: "y")
+            }\(outer)
+            """, steps: ["--wait", "0.5"])))
+            return (0..<picture.width * picture.height).contains { index in
+                let color = picture.rgb(index % picture.width, index / picture.width)
+                return color.r > 200 && color.g < 60 && color.b > 200
+            }
+        }
+        XCTAssertTrue(try mixes("additive"))
+        XCTAssertTrue(try mixes("additive", ".scale(x: 0.8, y: 1)"))
+        XCTAssertFalse(try mixes("alpha"))
     }
     #endif
 }

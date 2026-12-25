@@ -20,11 +20,25 @@ final class ParagraphTests: XCTestCase {
 
     private final class RecordingShaper: LoomTextShaper {
         private let fixed = FixedShaper()
+        let findsBreaks: Bool
         private(set) var texts: [String] = []
+
+        init(findsBreaks: Bool = false) {
+            self.findsBreaks = findsBreaks
+        }
 
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             texts.append(text)
             return fixed.clusters(of: text, style: style)
+        }
+
+        func lineBreaks(in text: String) -> [Int]? {
+            guard findsBreaks else { return nil }
+            var location = 0
+            return text.compactMap { character in
+                location += character.utf16.count
+                return character.isWhitespace || location == text.utf16.count ? location : nil
+            }
         }
 
         func taken() -> [String] {
@@ -120,6 +134,12 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(line.pen(flush: 1, width: 10), 0)
     }
 
+    func testTheDrawnWidthCountsTrailingSpacesButNoLineBreaks() {
+        for (text, width) in [("", 0), ("ab", 20), ("ab  ", 40), ("  ", 20), ("ab  \nabc", 40), ("abc\nab  ", 40), ("ab\r\n\n", 20), ("\u{05D0}\u{05D1}  ", 40)] as [(String, CGFloat)] {
+            XCTAssertEqual(content(text).breaker().drawnWidth, width, text.debugDescription)
+        }
+    }
+
     func testCaretsAndHitsFollowRightToLeftRuns() {
         let line = content("ab שלו").breaker().rest(at: 0)
         XCTAssertFalse(line.startsRightToLeft)
@@ -208,6 +228,7 @@ final class ParagraphTests: XCTestCase {
                     XCTAssertEqual(line.metrics, drawn.metrics, note)
                     XCTAssertEqual(line.cut, drawn.cut, note)
                     XCTAssertEqual(line.flowsRightToLeft, drawn.containsRightToLeft, note)
+                    XCTAssertEqual(line.startsRightToLeft, drawn.glyphs.first?.isRightToLeft ?? false, note)
                 }
                 XCTAssertEqual(measurer.length, breaker.length)
                 for width in [5, 35, 72, 1000] as [CGFloat] {
@@ -230,6 +251,44 @@ final class ParagraphTests: XCTestCase {
                     }
                 }
             }
+        }
+    }
+
+    func testALineIsAsWideAsItsGlyphs() {
+        func check(_ line: LoomClusterLine, _ note: String) {
+            let fonts = line.glyphs.map(\.style.font), end = line.glyphs.last.map { $0.x + $0.advance } ?? 0
+            let trailing = line.clusters.reversed().prefix { $0.isWhitespace }.reduce(0) { $0 + $1.advance }
+            XCTAssertEqual(line.metrics, LoomLineMetrics(width: end - (line.glyphs.first?.x ?? 0), trailingWhitespace: trailing, ascent: fonts.map(\.ascender).max() ?? 0,
+                                                         descent: fonts.map { -$0.descender }.max() ?? 0, leading: fonts.map(\.leading).max() ?? 0), note)
+            XCTAssertEqual(line.containsRightToLeft, line.glyphs.contains(where: \.isRightToLeft), note)
+        }
+        let texts = ["", "plain words, 12 apples ", "\u{05D0}\u{05D1} \u{05D2}.  ", "\u{05D0}\u{05D1} plain words here", "\u{05D0} 12 \u{05D1}, 3.5 ", "abc \u{05D0}\u{05D1} 12 \u{05D2} xyz",
+                     "\tone\ttwo \t ", "\u{05D0}\t\u{05D1} \t", "one\n\u{05D0}\u{05D1}\n12"]
+        let styles = [LoomClusterStyle(font: small, kern: 0.1), LoomClusterStyle(font: font, kern: 1.0 / 3), LoomClusterStyle(font: small)]
+        for text in texts {
+            let content = LoomClusterText(styles.map { .init(text, style: $0) }, shaper: shaper), breaker = content.breaker()
+            for width in [5, 35, 72, 1000] as [CGFloat] {
+                var start = 0
+                while start < content.length {
+                    let count = breaker.count(at: start, width: width)
+                    check(breaker.line(at: start, count: count), "\(text) \(start) \(width)")
+                    for truncation in [.end, .middle, .start] as [LoomTextTruncation] {
+                        let line = breaker.lastLine(at: start, count: count, width: width, truncation: truncation) { self.content("\u{2026}").breaker().rest(at: 0) }
+                        check(line.line, "\(text) \(start) \(width) \(truncation)")
+                    }
+                    start += count
+                }
+            }
+        }
+    }
+
+    func testOnlyALineOfMixedDirectionsIsOrderedToMeasureIt() {
+        for (text, ordered) in [("plain words, 12 ", false), ("\u{05D0}\u{05D1} \u{05D2}. ", false), ("one \u{05D0}", true), ("\u{05D0} 12", true), ("\u{05D0} one", true)] {
+            let line = content(text).breaker().rest(at: 0), isRightToLeft = LoomClusterLine.isRightToLeft(line.clusters)
+            let measure = LoomClusterLine.Measure(line.clusters[...], styles: [LoomClusterStyle(font: font)], isRightToLeft: isRightToLeft)
+            XCTAssertEqual(measure.levels.count, ordered ? text.utf16.count : 0, text)
+            XCTAssertEqual(measure.order.count, ordered ? text.utf16.count : 0, text)
+            XCTAssertEqual(measure.metrics, line.metrics, text)
         }
     }
 
@@ -258,6 +317,87 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(part.glyphs.map(\.range.location), [13, 14, 15, 16, 17])
         XCTAssertEqual(part.glyphs.map(\.advance), [10, 10, 10, 10, 10])
         XCTAssertEqual(part.glyphs.map(\.style.face), [1, 1, 1, 0, 0])
+    }
+
+    func testATextThatGrowsShapesOnlyWhatChanged() {
+        let shaper = RecordingShaper(findsBreaks: true), plain = LoomClusterStyle(font: font), bold = LoomClusterStyle(font: small)
+        var spaced = plain, wide = bold, struck = bold
+        spaced.gap = 3
+        wide.kern = 1
+        struck.strikethrough = true
+        func breaker(_ runs: [(String, LoomClusterStyle)], after earlier: LoomClusterBreaker? = nil, by shaper: RecordingShaper) -> LoomClusterBreaker {
+            LoomClusterText(runs.map { .init($0.0, style: $0.1) }, shaper: shaper).breaker(growing: earlier)
+        }
+        let first = breaker([("one ", plain), ("two ", bold), ("thr", plain)], by: shaper)
+        XCTAssertEqual(shaper.taken(), ["one ", "two ", "thr"])
+        for (runs, shaped) in [([("one ", plain), ("two ", bold), ("three", plain), (" four", bold)], ["three", " four"]),
+                               ([("one ", plain), ("two ", struck), ("", plain), ("thr", plain)], []),
+                               ([("one ", plain), ("two ", bold)], []),
+                               ([("one ", plain), ("two ", bold), ("\u{301}", bold)], ["two \u{301}"]),
+                               ([("one ", plain), ("two ", wide), ("thr", plain)], ["two ", "thr"]),
+                               ([("one ", spaced), ("two ", bold), ("thr", plain)], ["one ", "two ", "thr"]),
+                               ([("one ", bold), ("two ", bold), ("thr", plain)], ["one two ", "thr"]),
+                               ([("on\u{435} ", plain), ("two ", bold), ("thr", plain)], ["on\u{435} ", "two ", "thr"]),
+                               ([], [])] as [([(String, LoomClusterStyle)], [String])] {
+            let grown = breaker(runs, after: first, by: shaper)
+            XCTAssertEqual(shaper.taken(), shaped)
+            XCTAssertEqual(grown.length, runs.reduce(0) { $0 + $1.0.utf16.count })
+        }
+        _ = breaker([("one ", plain), ("two ", bold), ("\u{301}", bold), ("x", plain)], after: breaker([("one ", plain), ("two ", bold), ("\u{301}", bold)], by: shaper), by: shaper)
+        XCTAssertEqual(shaper.taken(), ["one ", "two \u{301}", "x"])
+        let composed = breaker([("caf\u{E9}", plain), ("x", bold)], by: shaper)
+        _ = breaker([("cafe\u{301}", plain), ("x", bold)], after: composed, by: shaper)
+        XCTAssertEqual(shaper.taken().map(\.utf16.count), [4, 1, 5, 1])
+        for other in [RecordingShaper(findsBreaks: true), RecordingShaper()] {
+            let second = breaker([("one ", plain), ("two ", bold), ("three", plain)], after: first, by: other)
+            XCTAssertEqual(other.taken(), ["one ", "two ", "three"])
+            _ = breaker([("one ", plain), ("two ", bold), ("three", plain), (" four", bold)], after: second, by: other)
+            XCTAssertEqual(other.taken(), other.findsBreaks ? [" four"] : ["one ", "two ", "three", " four"])
+        }
+    }
+
+    func testATextThatGrowsBreaksLikeANewOne() {
+        let shaper = RecordingShaper(findsBreaks: true)
+        var kerned = LoomClusterStyle(font: font), spaced = kerned, picture = kerned
+        kerned.kern = 1
+        spaced.gap = 4
+        picture.attachment = 20
+        let styles = [LoomClusterStyle(font: font), kerned, spaced, LoomClusterStyle(font: small), picture]
+        let letters = ["a", "b", " ", "1", "-", "\u{301}", "\r", "\n", "\u{1F468}", "\u{200D}", "\u{1F469}", "\u{1F1FA}", "\u{1F1E6}", "\u{1100}", "\u{1161}",
+                       "\u{11A8}", "\u{5D0}", "\u{5B0}", "\u{663}", "\u{65E5}", "\u{A0}", "\u{AD}"]
+        var seed: UInt64 = 7
+        func next(_ below: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33) % below
+        }
+        var runs: [LoomClusterText.Run] = [], earlier: LoomClusterBreaker?
+        for step in 0..<1500 {
+            switch next(runs.isEmpty ? 2 : 16) {
+            case 0, 1: runs.append(.init(letters[next(letters.count)], style: styles[next(styles.count)]))
+            case 2: runs.removeLast()
+            case 3: runs[next(runs.count)] = .init(letters[next(letters.count)], style: styles[next(styles.count)])
+            case 4: if step % 9 == 0 { runs = [] }
+            default: runs[runs.count - 1] = .init(runs[runs.count - 1].text + letters[next(letters.count)], style: styles[next(9) == 0 ? next(styles.count) : 0])
+            }
+            let text = LoomClusterText(runs, shaper: shaper), grown = text.breaker(growing: earlier), new = text.breaker()
+            earlier = next(4) == 0 ? earlier : grown
+            func check(_ line: LoomClusterLine, _ other: LoomClusterLine) {
+                XCTAssertEqual(line.metrics, other.metrics, "\(step) \(runs)")
+                XCTAssertEqual(line.glyphs.map(\.range), other.glyphs.map(\.range), "\(step) \(runs)")
+                XCTAssertEqual(line.glyphs.map(\.x), other.glyphs.map(\.x), "\(step) \(runs)")
+                XCTAssertEqual(line.glyphs.map(\.isRightToLeft), other.glyphs.map(\.isRightToLeft), "\(step) \(runs)")
+            }
+            for width in [25, 90, 1000] as [CGFloat] {
+                var start = 0
+                while start < text.length {
+                    let count = new.count(at: start, width: width)
+                    XCTAssertEqual(grown.count(at: start, width: width), count, "\(step) \(runs)")
+                    check(grown.line(at: start, count: count), new.line(at: start, count: count))
+                    check(grown.rest(at: start), new.rest(at: start))
+                    start += max(1, count)
+                }
+            }
+        }
     }
 
     func testAnEllipsisKeepsItsOwnStyle() {
@@ -447,5 +587,55 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(cut.glyphs.map(\.isToken), [false, false, false, true])
         XCTAssertEqual(cut.cut, 3 ..< 8)
         XCTAssertNil(line.truncated(to: 5, token: token))
+    }
+
+    func testUnchangedBreakLengthSupportsExactFlowReuse() {
+        let shaper = RecordingShaper(findsBreaks: true)
+        var spaced = LoomClusterStyle(font: font)
+        spaced.gap = 4
+        let styles = [LoomClusterStyle(font: font), LoomClusterStyle(font: small), spaced]
+        let pieces = ["Alpha beta gamma ", "привет мир ", "مرحبا بالعالم ", "日本語テキスト ", "🎉👍🏽 words ", "code_token "]
+        var runs: [LoomClusterText.Run] = []
+        var earlierBreaker: LoomClusterBreaker?
+        var previousLines: [LoomClusterBreaker.Measurer.Line] = []
+        var previousWidths: [CGFloat] = []
+        let grid = LoomLineGrid(height: 16, spacing: 2)
+        var reusedSteps = 0
+        for step in 0..<28 {
+            runs.append(.init(pieces[step % pieces.count], style: styles[step % styles.count]))
+            let text = LoomClusterText(runs, shaper: shaper)
+            let grown = text.breaker(growing: earlierBreaker)
+            let fresh = text.breaker()
+            let measurer = LoomClusterBreaker.Measurer(grown)
+            let freshMeasurer = LoomClusterBreaker.Measurer(fresh)
+            var flow = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: 140)
+            if earlierBreaker != nil, grown.unchangedBreakLength > 0, previousLines.count >= 3 {
+                var kept = 0
+                while kept + 1 < previousLines.count, NSMaxRange(previousLines[kept].characterRange) <= grown.unchangedBreakLength {
+                    kept += 1
+                }
+                if kept > 0 {
+                    flow.reuse(previousLines[..<kept], widths: previousWidths, next: previousLines[kept].characterRange.location)
+                    reusedSteps += 1
+                }
+            }
+            flow.wrap(measurer, breakWidth: 140) { start, count, _ in
+                let line = measurer.line(at: start, count: count)
+                return (line, line)
+            }
+            var reference = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: 140)
+            reference.wrap(freshMeasurer, breakWidth: 140) { start, count, _ in
+                let line = freshMeasurer.line(at: start, count: count)
+                return (line, line)
+            }
+            XCTAssertEqual(flow.lines.map(\.characterRange), reference.lines.map(\.characterRange), "step \(step)")
+            XCTAssertEqual(flow.lines.map(\.metrics), reference.lines.map(\.metrics), "step \(step)")
+            XCTAssertEqual(flow.origins, reference.origins, "step \(step)")
+            XCTAssertEqual(flow.size, reference.size, "step \(step)")
+            earlierBreaker = grown
+            previousLines = flow.lines
+            previousWidths = flow.widths
+        }
+        XCTAssertGreaterThan(reusedSteps, 15)
     }
 }

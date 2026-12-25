@@ -17,13 +17,14 @@ extension Codegen {
     mutating func lintValue(_ key: PropKey, _ e: ExprAST, of subject: @autoclosure () -> String, scope: Scope, loc: Location) {
         guard collectsWarnings else { return }
         let subject = subject()
+        lintConstant(Codegen.constantUses[key], e, of: subject, scope: scope, loc: loc)
         for leaf in Codegen.valueLeaves(e) {
             guard let problem = Codegen.valueProblem(key, leaf, of: subject) else { continue }
             reportLostInput(problem, at: loc, scope: scope)
         }
     }
 
-    private static func valueLeaves(_ e: ExprAST) -> [ExprAST] {
+    static func valueLeaves(_ e: ExprAST) -> [ExprAST] {
         switch e {
         case let .ternary(_, a, b), let .binary(.coalesce, a, b): return valueLeaves(a) + valueLeaves(b)
         case .literal, .enumCase, .record, .list: return [e]

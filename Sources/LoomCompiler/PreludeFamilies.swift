@@ -36,7 +36,7 @@ extension LoomCompiler {
         var functions: [String: PureFunction] = [:]
         var functionTypes: [String: FunctionTypes] = [:]
         var funcBindings: [String: [PureBinding]] = [:]
-        var references: [String: Set<String>] = [:]
+        var references: [Lazy<[String: Lazy<[String]>]>] = []
         var shaders: [(name: String, source: String, loc: Location)] = []
         var typesAreChecked = false
 
@@ -51,7 +51,7 @@ extension LoomCompiler {
             let stack = VMStack()
             for (name, value, loc) in file.state where file.constantNames.contains(name) { parts.constants.add(name, value, loc, stack: stack) }
             parts.typesAreChecked = (try? Codegen(file: file, includesSourceMap: false).validateDeclarations()) != nil
-            parts.references = LoomPreludeNames.references(in: source)
+            parts.references = [Lazy { LoomPreludeChanges.definitions(in: source).mapValues { text in Lazy { LoomPreludeNames.words(in: text) } } }]
             parts.shaders = file.shaders
             guard !file.functions.isEmpty else { return parts }
             parts.functions = Dictionary(file.functions.map { ($0.name, $0) }) { first, _ in first }
@@ -65,7 +65,7 @@ extension LoomCompiler {
             constants.add(family.constants)
             typesAreChecked = typesAreChecked && family.typesAreChecked
             types.merge(family.types) { _, later in later }
-            references.merge(family.references) { _, later in later }
+            references += family.references
             for shader in family.shaders {
                 shaders.removeAll { $0.name == shader.name }
                 shaders.append(shader)
@@ -76,15 +76,14 @@ extension LoomCompiler {
             funcBindings.merge(family.funcBindings) { _, later in later }
         }
 
-        func functions(reachableFrom texts: [String]) -> [PureFunction] {
+        func functions(reachableFrom words: Set<String>) -> [PureFunction] {
             guard !functions.isEmpty else { return [] }
-            var reached = Set<String>()
-            var queue: [String] = []
-            for text in texts {
-                LoomPreludeNames.forEachIdentifier(in: text) { if reached.insert($0).inserted { queue.append($0) } }
-            }
+            let tables = references.reversed().map(\.value)
+            var reached = words
+            var queue = Array(reached)
             while let name = queue.popLast() {
-                for word in references[name] ?? [] where reached.insert(word).inserted { queue.append(word) }
+                guard let table = tables.first(where: { $0[name] != nil }) else { continue }
+                for word in table[name]?.value ?? [] where reached.insert(word).inserted { queue.append(word) }
             }
             return functions.values.filter { reached.contains($0.name) }.sorted { $0.loc.offset < $1.loc.offset }
         }
@@ -127,20 +126,38 @@ extension LoomCompiler {
     }
 }
 
+final class Lazy<Value> {
+    private let lock = NSLock()
+    private let make: () -> Value
+    private var made: Value?
+
+    init(_ make: @escaping () -> Value) { self.make = make }
+
+    var value: Value {
+        lock.lock()
+        defer { lock.unlock() }
+        if let made { return made }
+        let value = make()
+        made = value
+        return value
+    }
+}
+
 final class PreludeSection {
     let name: String
     let ordinal: Int
     let text: String
     let declared: [String]
+    let words: Lazy<[String]>
     private let lock = NSLock()
     private var parsed: Result<LoomCompiler.PreludeParts, Error>?
-    private var words: Set<String>?
 
     init(name: String, ordinal: Int, text: String) {
         self.name = name
         self.ordinal = ordinal
         self.text = text
         declared = LoomPreludeNames.declared(in: text)
+        words = Lazy { LoomPreludeNames.words(in: text) }
     }
 
     func parts() throws -> LoomCompiler.PreludeParts {
@@ -150,15 +167,6 @@ final class PreludeSection {
         let result = Result { try LoomCompiler.PreludeParts.parse(text, ordinal: ordinal) }
         parsed = result
         return try result.get()
-    }
-
-    var identifiers: Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        if let words { return words }
-        let found = LoomPreludeNames.identifiers(in: text)
-        words = found
-        return found
     }
 }
 
@@ -197,17 +205,22 @@ final class PreludeFamilyIndex {
     let families: [PreludeSection]
     let owner: [String: Int]
     let required: [Int]
+    static let maximumCombinations = 8
+
+    private let core: PreludeSection
     private let lock = NSLock()
     private var dependencies: [Int: [Int]] = [:]
+    private var combinations: [(families: [Int], parts: LoomCompiler.PreludeParts)] = []
 
     init(core: PreludeSection, families: [PreludeSection]) {
+        self.core = core
         self.families = families
         var owner: [String: Int] = [:]
         for (index, family) in families.enumerated() {
             for name in family.declared { owner[name] = index }
         }
         self.owner = owner
-        required = Set(core.identifiers.compactMap { owner[$0] }).sorted()
+        required = Set(core.words.value.compactMap { owner[$0] }).sorted()
     }
 
     var names: [String] { families.map(\.name) }
@@ -219,7 +232,7 @@ final class PreludeFamilyIndex {
             return known
         }
         lock.unlock()
-        let found = Set(families[index].identifiers.compactMap { owner[$0] }).subtracting([index]).sorted()
+        let found = Set(families[index].words.value.compactMap { owner[$0] }).subtracting([index]).sorted()
         lock.lock()
         dependencies[index] = found
         lock.unlock()
@@ -227,15 +240,38 @@ final class PreludeFamilyIndex {
     }
 
     func collect(_ source: String, into indices: inout Set<Int>) {
-        LoomPreludeNames.forEachIdentifier(in: source) { word in
-            if let index = owner[word] { indices.insert(index) }
-        }
+        indices.formUnion(LoomPreludeNames.words(in: source).compactMap { owner[$0] })
     }
 
-    func needed(referencing texts: [String], including appended: Set<Int> = []) -> [Int] {
+    var keptCombinations: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return combinations.count
+    }
+
+    func combined(_ indices: [Int]) throws -> LoomCompiler.PreludeParts {
+        lock.lock()
+        if let index = combinations.lastIndex(where: { $0.families == indices }) {
+            let known = combinations.remove(at: index)
+            combinations.append(known)
+            lock.unlock()
+            return known.parts
+        }
+        lock.unlock()
+        var parts = try core.parts()
+        for index in indices { parts.add(try families[index].parts()) }
+        lock.lock()
+        defer { lock.unlock() }
+        combinations.removeAll { $0.families == indices }
+        if combinations.count >= Self.maximumCombinations { combinations.removeFirst() }
+        combinations.append((indices, parts))
+        return parts
+    }
+
+    func needed(naming words: Set<String>, including appended: Set<Int> = []) -> [Int] {
         var needed = appended
         needed.formUnion(required)
-        for text in texts { collect(text, into: &needed) }
+        for word in words { if let family = owner[word] { needed.insert(family) } }
         var queue = Array(needed)
         while let next = queue.popLast() {
             for dependency in dependencies(of: next) where needed.insert(dependency).inserted {

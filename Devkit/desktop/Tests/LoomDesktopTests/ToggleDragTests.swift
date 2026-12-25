@@ -41,6 +41,13 @@ final class ToggleDragTests: XCTestCase {
         }
     }
 
+    func testAPaddedSwitchTurnsHalfwayAlongItsOwnTrack() throws {
+        let source = "Toggle(value: false).onChange { emit(\"on\", newValue) }.padding(10).frame(width: 108, height: 68)", size = CGSize(width: 108, height: 68)
+        XCTAssertEqual(drag(try open(source, size: size), from: 40, by: 13), [])
+        XCTAssertEqual(drag(try open(source, size: size), from: 40, by: 16), ["on true"])
+        XCTAssertEqual(drag(try open(source, size: size), from: 4, by: 16), ["on true"])
+    }
+
     func testADragWritesTheBindingBeforeTheTapSeesIt() throws {
         let screen = try open("state on = false\nToggle(isOn: $on).onTap { emit(\"tap\", on) }")
         XCTAssertEqual(drag(screen, from: 10, by: 12), ["tap true"])
@@ -90,6 +97,22 @@ final class ToggleDragTests: XCTestCase {
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(events, [])
         XCTAssertEqual(screen.runtime.value(of: "on"), .bool(false))
+    }
+
+    func testASwitchDisabledDuringADragInsideATappableRowGoesBackAndTheRowIsTapped() throws {
+        let screen = try open("""
+        state locked = false
+        on lock() { locked = true }
+        HStack { Spacer(); Toggle(value: false).disabled(locked).frame(width: 44, height: 24) }.frame(width: 100, height: 24).onTap { emit("row") }
+        """, size: CGSize(width: 100, height: 24))
+        events = []
+        screen.down(CGPoint(x: 66, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 78, y: 12), held: true)
+        _ = screen.runtime.handle("lock", [])
+        screen.frame(CGSize(width: 100, height: 24), scale: 1, time: 0)
+        screen.up(CGPoint(x: 78, y: 12), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["row"])
+        XCTAssertTrue(screen.painter.toggleChoices.isEmpty)
     }
 
     func testAMirroredSwitchTurnsOnTowardsTheLeft() throws {

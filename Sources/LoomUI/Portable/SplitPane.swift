@@ -17,6 +17,7 @@ public protocol LoomSplitPane: AnyObject {
 }
 
 public extension LoomSplitPane {
+    var splitPaneView: LoomPlatformView { splitPaneSlot.view }
     var splitPaneIsLoaded: Bool { true }
     var splitPaneInsets: NSEdgeInsets { NSEdgeInsets() }
     func splitPanePrepare(frame: CGRect) {}
@@ -48,4 +49,19 @@ public final class LoomSplitSlot: LoomHostFramedControl {
     }
 
     public func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+}
+
+public protocol LoomSplitDelegate: AnyObject {
+    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
+    func splitViewIsCanMinimisize() -> Bool
+    func splitViewShouldResize(at point: CGPoint)
+    func splitResizeCursor(at point: CGPoint) -> LoomSplitCursor?
+    func splitViewDidEndResize()
+}
+
+public extension LoomSplitDelegate {
+    func splitViewIsCanMinimisize() -> Bool { false }
+    func splitViewShouldResize(at point: CGPoint) {}
+    func splitResizeCursor(at point: CGPoint) -> LoomSplitCursor? { nil }
+    func splitViewDidEndResize() {}
 }

@@ -87,10 +87,42 @@ final class CompletionCacheTests: XCTestCase {
         let lineCommentAfterBlockQuote = "/* \" */ // VSt"
         XCTAssertTrue(LoomCompletion.complete(lineCommentAfterBlockQuote, cursor: lineCommentAfterBlockQuote.utf16.count, data: data).items.isEmpty)
         let insideRawString = "Text(\"\"\"\nVSt"
-        XCTAssertTrue(LoomCompletion.isInsideString(insideRawString as NSString, insideRawString.utf16.count))
+        XCTAssertTrue(LoomCompletion.isInString(insideRawString, at: insideRawString.utf16.count))
         XCTAssertTrue(LoomCompletion.complete(insideRawString, cursor: insideRawString.utf16.count, data: data).items.isEmpty)
         let afterRawString = "Text(\"\"\"\n\"\"\" )\nVSt"
         XCTAssertTrue(LoomCompletion.complete(afterRawString, cursor: afterRawString.utf16.count, data: data).items.contains { $0.label == "VStack" })
+    }
+
+    func testTheCursorIsFoundInTextOfEveryWidth() {
+        let data = LoomCompletionData()
+        for word in ["a", "é", "e\u{301}", "Привет", "你好", "👩🏽‍💻", "\\\"", "\\👩🏽‍💻"] {
+            let comment = "/* \(word) VStack \" */", call = " Text(", string = "\"\(word)", rest = "\")\r\nVSt"
+            let source = comment + call + string + rest
+            let opened = comment.utf16.count + call.utf16.count
+            for cursor in 0...source.utf16.count {
+                XCTAssertEqual(LoomCompletion.isInString(source, at: cursor), cursor > opened && cursor <= opened + string.utf16.count, "\(word) \(cursor)")
+            }
+            XCTAssertNil(LoomCompletion.documentation(source, at: word.utf16.count + 6, data: data))
+            XCTAssertNotNil(LoomCompletion.documentation(source + "ack", at: source.utf16.count, data: data))
+            XCTAssertTrue(LoomCompletion.complete(source, cursor: comment.utf16.count - 2, data: data).items.isEmpty)
+            XCTAssertTrue(LoomCompletion.complete(source, cursor: source.utf16.count, data: data).items.contains { $0.label == "VStack" })
+        }
+    }
+
+    func testAStringGoesOnAfterItsInterpolation() {
+        for (source, inString) in [(#"Text("a \(f("#, false), (#"Text("a \(f(b)"#, false), (#"Text("a \(f(b))"#, true), (#"Text("a \(f("b")) c"#, true), (#"Text("a \(f(b)) c")"#, false)] {
+            XCTAssertEqual(LoomCompletion.isInString(source, at: source.utf16.count), inString, source)
+        }
+    }
+
+    func testAPreludeThatOnlyLooksTheSameIsReadAgain() {
+        let session = LoomCompletionSession()
+        for name in ["Caf\u{e9}", "Cafe\u{301}", "Caf\u{e9}"] {
+            let data = LoomCompletionData(prelude: "component \(name)() { Text(\"a\") }")
+            let labels = LoomCompletion.complete("Caf", cursor: 3, data: data).items.map { Array($0.label.utf8) }
+            XCTAssertTrue(labels.contains(Array(name.utf8)), name)
+        }
+        withExtendedLifetime(session) {}
     }
 
     func testCompletionWorksBelowAnUnclosedString() {

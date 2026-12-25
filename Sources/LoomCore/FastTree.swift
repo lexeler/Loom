@@ -77,11 +77,12 @@ final class FastTree {
     }
 
     struct ScalarNode {
-        static let constant: UInt8 = 0, slot: UInt8 = 1, local: UInt8 = 2, field: UInt8 = 3, unary: UInt8 = 4, binary: UInt8 = 5, ternary: UInt8 = 6, slotField: UInt8 = 7, shortCircuit: UInt8 = 8
+        static let constant: UInt8 = 0, slot: UInt8 = 1, local: UInt8 = 2, field: UInt8 = 3, unary: UInt8 = 4, binary: UInt8 = 5, ternary: UInt8 = 6, slotField: UInt8 = 7, shortCircuit: UInt8 = 8, call: UInt8 = 9
         var kind: UInt8 = 0
         var tag: UInt8 = 0
         var unary: UnaryOp = .not
         var binary: BinaryOp = .add
+        var builtin: Builtin = .count
         var a: Int32 = 0
         var b: Int32 = 0
         var c: Int32 = 0
@@ -111,13 +112,14 @@ final class FastTree {
     }
 
     enum ScalarCode: UInt8 {
-        case constant, slot, local, field, slotField, unary, binary, branch, take, takeQuiet, jump, decide
+        case constant, slot, local, field, slotField, unary, binary, call, branch, take, takeQuiet, jump, decide
     }
 
     struct ScalarOp {
         var op: ScalarCode = .constant
         var unary: UnaryOp = .not
         var binary: BinaryOp = .add
+        var builtin: Builtin = .count
         var dst: UInt8 = 0
         var a: UInt8 = 0
         var b: UInt8 = 0
@@ -143,6 +145,7 @@ final class FastTree {
     private let nodes: [Node]
     private let kids: [Int32]
     private let registers: Int
+    private var scratch: [Scalar] = []
     private let program: [ScalarOp]
     private let programSteps: Int
     private let fields: [LoomFieldSite]
@@ -240,12 +243,18 @@ final class FastTree {
         }
         guard let parsed = parse(0, code.count, 0) else { return nil }
         var fields: [LoomFieldSite] = []
-        let scalars = scalarCode(nodes, parsed, &fields)
-        let usesEnvironment = nodes.contains { if case .call = $0 { return true } else if case .host = $0 { return true } else { return false } }
+        let scalars = scalarCode(nodes, kids, parsed, &fields)
+        let usesEnvironment = nodes.contains { node in
+            switch node {
+            case let .call(fn, _, _): return scalarArguments(fn) == nil
+            case .host: return true
+            default: return false
+            }
+        }
         return FastTree(nodes: nodes, kids: kids, scalars: scalars, fields: scalars.isEmpty ? [] : fields, root: parsed, usesEnvironment: usesEnvironment)
     }
 
-    private static func scalarCode(_ nodes: [Node], _ root: Int32, _ fields: inout [LoomFieldSite]) -> [ScalarNode] {
+    private static func scalarCode(_ nodes: [Node], _ kids: [Int32], _ root: Int32, _ fields: inout [LoomFieldSite]) -> [ScalarNode] {
         var scalar = [Bool](repeating: false, count: nodes.count)
         var code = [ScalarNode](repeating: ScalarNode(), count: nodes.count)
         for i in 0..<nodes.count {
@@ -298,13 +307,31 @@ final class FastTree {
                 c.c = x
                 c.a = a
                 c.b = b
+            case let .call(fn, first, count):
+                guard count == scalarArguments(fn) else { break }
+                let args = kids[Int(first)..<Int(first + count)]
+                scalar[i] = args.allSatisfy { scalar[Int($0)] }
+                c.kind = ScalarNode.call
+                c.builtin = fn
+                c.a = args[args.startIndex]
+                c.b = count > 1 ? args[args.startIndex + 1] : c.a
+                c.c = count > 2 ? args[args.startIndex + 2] : c.a
             default: break
             }
             code[i] = c
         }
         switch nodes[Int(root)] {
-        case .unary, .binary, .shortCircuit, .ternary: return scalar[Int(root)] ? code : []
+        case .unary, .binary, .shortCircuit, .ternary, .call: return scalar[Int(root)] ? code : []
         default: return []
+        }
+    }
+
+    private static func scalarArguments(_ fn: Builtin) -> Int32? {
+        switch fn {
+        case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .sqrt: return 1
+        case .min, .max, .atan2, .pow: return 2
+        case .clamp: return 3
+        default: return nil
         }
     }
 
@@ -343,6 +370,16 @@ final class FastTree {
                 o.binary = n.binary
                 o.a = UInt8(n.a)
                 o.b = UInt8(n.b)
+                total += 1
+            case ScalarNode.call:
+                emit(n.a)
+                if n.b != n.a { emit(n.b) }
+                if n.c != n.a { emit(n.c) }
+                o.op = .call
+                o.builtin = n.builtin
+                o.a = UInt8(n.a)
+                o.b = UInt8(n.b)
+                o.target = UInt16(n.c)
                 total += 1
             case ScalarNode.shortCircuit:
                 emit(n.a)
@@ -394,9 +431,8 @@ final class FastTree {
     }
 
     @inline(never)
-    private static func run(_ program: [ScalarOp], _ fields: [LoomFieldSite], _ registers: Int, _ result: Int, _ slots: [Value], _ locals: ValueBuffer, _ steps: inout Int) -> Scalar {
+    private static func run(_ program: [ScalarOp], _ fields: [LoomFieldSite], _ r: inout [Scalar], _ result: Int, _ slots: [Value], _ locals: ValueBuffer, _ steps: inout Int) -> Scalar {
         do {
-            var r = [Scalar](repeating: .null, count: Swift.max(registers, 1))
             var s = steps
             var pc = 0
             let end = program.count
@@ -446,6 +482,11 @@ final class FastTree {
                     if case let .int(x) = a, case let .int(y) = b, let q = integers(o.binary, x, y) { v = q } else { v = Scalar(VM.mixed(o.binary, a.value, b.value)) }
                     if case .other = v { return .other }
                     r[Int(o.dst)] = v
+                case .call:
+                    s += 1
+                    let v = call(o.builtin, r[Int(o.a)], r[Int(o.b)], r[Int(o.target)])
+                    if case .other = v { return .other }
+                    r[Int(o.dst)] = v
                 case .branch:
                     s += 1
                     if !r[Int(o.a)].isTruthy { pc = Int(o.target) }
@@ -476,7 +517,11 @@ final class FastTree {
 
     func eval(_ slots: [Value], _ locals: ValueBuffer, _ env: LoomEnvironment?, _ steps: inout Int) -> Value {
         if !program.isEmpty && steps + programSteps <= VM.stepLimit {
-            let v = FastTree.run(program, fields, registers, Int(root), slots, locals, &steps)
+            var r: [Scalar] = []
+            swap(&r, &scratch)
+            if r.count != registers { r = [Scalar](repeating: .null, count: registers) }
+            let v = FastTree.run(program, fields, &r, Int(root), slots, locals, &steps)
+            swap(&r, &scratch)
             if case .other = v {} else { return v.value }
         }
         return usesEnvironment ? FastTree.eval(nodes, kids, root, slots, locals, HostTreeContext(environment: env), &steps) ?? .null : FastTree.eval(nodes, kids, root, slots, locals, PureTreeContext(), &steps) ?? .null
@@ -616,6 +661,16 @@ final class FastTree {
         case .or: return .int(x != 0 ? x : y)
         case .coalesce: return .int(x)
         case .div: return nil
+        }
+    }
+
+    @inline(never)
+    private static func call(_ fn: Builtin, _ a: Scalar, _ b: Scalar, _ c: Scalar) -> Scalar {
+        switch fn {
+        case .min: return Scalar(VM.least(a.value, b.value))
+        case .max: return Scalar(VM.greatest(a.value, b.value))
+        case .clamp: return Scalar(VM.clamp(a.value, b.value, c.value))
+        default: return Scalar(VM.number(fn, a.value, b.value))
         }
     }
 

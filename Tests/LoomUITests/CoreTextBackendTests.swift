@@ -59,15 +59,14 @@ final class CoreTextBackendTests: XCTestCase {
     func testStreamedTailKeepsEveryLineOfAFreshLayout() throws {
         func glyphs(_ box: TextBox) -> [[String]] {
             box.lines.map { line in
-                let range = CTLineGetStringRange(line)
+                let range = line.characterRange
                 let runs = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).map { run -> String in
                     let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: count)
-                    var ids = [CGGlyph](repeating: 0, count: count), places = [CGPoint](repeating: .zero, count: count), indices = [CFIndex](repeating: 0, count: count)
+                    var ids = [CGGlyph](repeating: 0, count: count), places = [CGPoint](repeating: .zero, count: count)
                     CTRunGetGlyphs(run, all, &ids)
                     CTRunGetPositions(run, all, &places)
-                    CTRunGetStringIndices(run, all, &indices)
                     let font = (CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.font] as? NSFont
-                    return "\(font?.fontName ?? "") \(font?.pointSize ?? 0) \(ids) \(places) \(indices)"
+                    return "\(font?.fontName ?? "") \(font?.pointSize ?? 0) \(ids) \(places) \(run.characterRange) \(run.stringIndices)"
                 }
                 return ["\(range.location) \(range.length)"] + runs
             }
@@ -93,6 +92,66 @@ final class CoreTextBackendTests: XCTestCase {
                 XCTAssertEqual(box.origins, fresh.origins)
                 XCTAssertEqual(box.size, fresh.size)
                 previous = box
+            }
+        }
+    }
+
+    func testReadersOfAStreamedTextSeeTheSamePlacesAsInAFreshLayout() throws {
+        func reads(_ box: TextBox) throws -> [(name: String, result: String)] {
+            let length = box.string.length, lines = Array(box.lines.indices)
+            let ranges = stride(from: 0, to: length, by: 29).map { NSRange(location: $0, length: min(37, length - $0)) }
+            let points = lines.flatMap { line in stride(from: CGFloat(-7), to: box.width + 20, by: 53).map { CGPoint(x: $0, y: box.origins[line].y - 4) } }
+            var budget = Int.max, found: [String] = []
+            box.forEachFindGlyph(revealed: true, color: CGColor(gray: 0, alpha: 1), budget: &budget) { found.append("\($0)") }
+            let words = LoomRichText(string: box.string as String, runs: ranges.map { range in
+                var run = LoomRun(location: range.location, length: min(11, range.length))
+                run.color = range.location % 2 == 0 ? .token("accent") : .token("text")
+                return run
+            })
+            let recolored = box.highlighted(box.key, words, font: .systemFont(ofSize: 14), theme: .light)
+            return [
+                ("lines", "\(lines.map(box.lineRange))"),
+                ("hits", "\(points.map { box.findCharacterIndex($0) }) \(points.map { box.findCharacterIndex($0, underPoint: true) })"),
+                ("words", "\(points.map { box.wordRange(at: $0) })"),
+                ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true) })"),
+                ("links", "\(points.map { box.linkHit(at: $0) })"),
+                ("selection", "\(ranges.map { box.selectionRects($0) })"),
+                ("spoilers", "\(box.spoilerRects())"),
+                ("backgrounds", "\(box.backgroundFigures().map(\.figure))"),
+                ("embedded", "\(box.embeddedRects(ranges))"),
+                ("reveal", "\(lines.map { box.revealLine($0) }) \(lines.map { line in ranges.map { box.revealWidth(line, shown: $0).width } })"),
+                ("copies", "\(ranges.map { box.attributed($0) })"),
+                ("find", "\(found)"),
+                ("path", "\(TextPathLetters.pens(box).sorted { ($0.key.line, $0.key.location) < ($1.key.line, $1.key.location) })"),
+                ("morph", "\(TextMorphText(lines: box.lines, origins: box.origins, string: box.string, at: .zero).ranges)"),
+                ("widths", "\(stride(from: box.width, to: box.width + 60, by: 1).map(box.serves))"),
+                ("colours", "\(recolored?.lines.map { $0.glyphRuns.flatMap { $0.parts(of: recolored?.colorRanges ?? []) }.map(\.glyphs) } as Any)"),
+            ]
+        }
+        func pixels(_ box: TextBox) throws -> Data {
+            let image = try XCTUnwrap(TextRasterizer.draw(box, color: LoomTheme.rgb(0x112233), size: CGSize(width: 290, height: box.size.height), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB))
+            return try XCTUnwrap(image.dataProvider?.data as Data?)
+        }
+        let styles: [[String: Value]] = [
+            [:], ["link": .string("https://example.org")], ["background": .string("#20a0ff60")], ["spoiler": .bool(true)], ["code": .bool(true)], ["strike": .bool(true)],
+            ["background": .string("#30d06080"), "pill": .bool(true)], ["underline": .bool(true)], ["color": .string("#d02040")],
+        ]
+        for legacyStrike in [false, true] {
+            let system = TextSystem(theme: .light)
+            system.sharedBoxes = nil
+            var spans: [Value] = [.record(["text": .string("Words keep their places while the answer grows, line after line, until the end. ")])]
+            var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false, legacyStrike: legacyStrike)
+            for step in 0..<60 {
+                spans.append(.record(LoomRecord(styles[step % styles.count].merging(["text": .string("part \(step) office שלום 漢字 👩‍👩‍👧 end ")]) { $1 })))
+                key.spans = .list(spans)
+                let box = try XCTUnwrap(system.layout(key, width: 290, generation: nil))
+                guard step % 15 == 14 else { continue }
+                let cold = TextSystem(theme: .light)
+                cold.sharedBoxes = nil
+                let fresh = try XCTUnwrap(cold.layout(key, width: 290, generation: nil))
+                XCTAssertLessThan(CTLineGetStringRange(try XCTUnwrap(box.lines.last)).location, box.lineRange(box.lines.count - 1).location)
+                for (streamed, expected) in zip(try reads(box), try reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
+                XCTAssertEqual(try pixels(box), try pixels(fresh), "step \(step)")
             }
         }
     }

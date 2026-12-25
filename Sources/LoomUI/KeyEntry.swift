@@ -7,7 +7,7 @@ extension LoomView {
     }
 
     func keyEntry(at p: CGPoint) -> KeyEntryLayer? {
-        guard renderer.keyEntriesCount > 0, let e = hit(runtime.root, p, { $0.kind == .keyEntry })?.0 else { return nil }
+        guard renderer.keyEntriesCount > 0, let e = uncoveredControl(.keyEntry, at: p) else { return nil }
         return e.renderObject as? KeyEntryLayer
     }
 
@@ -34,12 +34,7 @@ extension LoomView {
     }
 
     func keyFieldSubmitted(_ e: Element, _ text: String) {
-        if !e.style.secretField.isEmpty {
-            performSecretSubmit(e, text)
-            return
-        }
-        guard let a = e.style.onTap else { return }
-        runtime.perform(action: a, on: e, arguments: [.string(text)])
+        LoomNativeControlChange.submit(text, of: e, in: runtime, field: secretFields[e.style.secretField])
     }
 
     func moveFocus(from entry: LoomLayer, forward: Bool) {

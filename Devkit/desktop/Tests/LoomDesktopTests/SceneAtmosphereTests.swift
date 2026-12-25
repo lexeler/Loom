@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -28,4 +27,3 @@ final class SceneAtmosphereTests: XCTestCase {
         XCTAssertFalse(scenes.isRunning)
     }
 }
-#endif

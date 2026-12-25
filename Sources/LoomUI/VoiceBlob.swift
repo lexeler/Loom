@@ -78,17 +78,32 @@ final class VoiceBlobShape {
 
     private func play(_ run: VoiceBlobCycles.Run?) {
         guard let run else { return }
-        let paths = run.outlines.map(VoiceBlobShape.path), finish = { [weak self] () -> Void in self?.finish(run.id) }
-        let a = LoomBlobLayers.morph(on: shape, paths: paths, begin: run.continues ? run.begin : nil, duration: run.duration)
-        if SnapshotReplay.time != nil {
-            SnapshotReplay.queue.schedule(at: run.end, finish)
-        } else {
-            a.delegate = LoomAnimationCompletion { finished in
-                if finished, !LoomFrameCommit.inNextFrame(finish) { finish() }
-            }
-        }
+        let paths = run.outlines.map(VoiceBlobShape.path)
         shape.path = paths.last
-        shape.add(a, forKey: VoiceBlobShape.morphKey)
+        shape.add(LoomBlobLayers.morph(on: shape, paths: paths, begin: run.continues ? run.begin : nil, duration: run.duration), forKey: VoiceBlobShape.morphKey)
+        if SnapshotReplay.time != nil {
+            SnapshotReplay.queue.schedule(at: run.end) { [weak self] in self?.finish(run.id) }
+        } else {
+            waitForEnd(of: run.id)
+        }
+    }
+
+    private func waitForEnd(of run: Int) {
+        LoomFrameCommit.after(LoomFrameCommit.timeLeft(on: shape, keys: [VoiceBlobShape.morphKey]) ?? 0, if: { [weak self] in self?.cycles.id == run }) { [weak self] in
+            guard let self, cycles.id == run else { return }
+            if shape.timingTracks(for: [VoiceBlobShape.morphKey]).first?.speed == 0 { return waitForResume(of: run) }
+            if LoomFrameCommit.timeLeft(on: shape, keys: [VoiceBlobShape.morphKey]) != nil { return waitForEnd(of: run) }
+            if LoomLayerWindow.of(shape) != nil { finish(run) }
+        }
+    }
+
+    private func waitForResume(of run: Int) {
+        guard let cycle = shape.animation(forKey: VoiceBlobShape.morphKey)?.copy() as? CAAnimation else { return }
+        let finish = { [weak self] () -> Void in self?.finish(run) }
+        cycle.delegate = LoomAnimationCompletion { finished in
+            if finished, !LoomFrameCommit.inNextFrame(finish) { finish() }
+        }
+        shape.add(cycle, forKey: VoiceBlobShape.morphKey)
     }
 }
 

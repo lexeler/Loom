@@ -24,7 +24,7 @@ public struct LoomComponentInfo: Equatable {
 public enum LoomSyntax {
     public static let keywords: Set<String> = ["import", "state", "let", "var", "func", "return", "component", "shader", "if", "else", "for", "in", "key", "id", "title", "content", "true", "false", "nil", "emit", "withAnimation", "animate", "voxels", "pixels", "tilemap", "spritesheet", "type", "enum", "slot", "from", "after", "every", "debounce", "throttle", "async", "await", "try", "catch", "exclusive", "meta", "requires"]
 
-    static func lexed(_ source: String) -> (tokens: [Token], comments: [(Int, Int)]) {
+    package static func lexed(_ source: String) -> (tokens: [Token], comments: [(Int, Int)]) {
         var lexer = Lexer(source, skipsInvalidCharacters: true)
         var raw: [Token] = []
         var recoveredComments: [(Int, Int)] = []

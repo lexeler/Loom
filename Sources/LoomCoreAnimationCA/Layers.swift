@@ -307,6 +307,54 @@ public final class LoomVariableBlur {
     }
 }
 
+public final class LoomBackdropDisplacement {
+    public static let mapName = "loom.displacementMap"
+    public let layer: CALayer
+    private var amount: CGFloat?
+    private var blur: CGFloat?
+
+    public init?(delegate: CALayerDelegate) {
+        guard let cls = LoomVariableBlur.backdropClass, LoomBackdropDisplacement.filter(amount: 0) != nil else { return nil }
+        layer = cls.init()
+        layer.anchorPoint = .zero
+        layer.delegate = delegate
+    }
+
+    private static func filter(amount: CGFloat) -> NSObject? {
+        guard let filter = LoomVariableBlur.filter("displacementMap") else { return nil }
+        filter.setValue(mapName, forKey: "inputSourceSublayerName")
+        filter.setValue(NSValue(point: CGPoint(x: 0.5, y: 0.5)), forKey: "inputOffset")
+        filter.setValue(amount, forKey: "inputAmount")
+        return filter
+    }
+
+    public func update(on host: CALayer, amount: CGFloat, blur: CGFloat, scale: CGFloat) {
+        LoomLayerTransaction.still {
+            if layer.superlayer !== host { host.addSublayer(layer) }
+            if layer.bounds.size != host.bounds.size { layer.bounds = CGRect(origin: .zero, size: host.bounds.size) }
+            if (layer.value(forKey: "scale") as? CGFloat) != scale { layer.setValue(scale, forKey: "scale") }
+            if layer.rasterizationScale != scale { layer.rasterizationScale = scale }
+            if self.blur != blur {
+                self.blur = blur
+                let gaussian = blur > 0 ? LoomVariableBlur.filter("gaussianBlur") : nil
+                gaussian?.setValue(blur, forKey: "inputRadius")
+                layer.filters = gaussian.map { [$0] }
+            }
+            if self.amount != amount {
+                self.amount = amount
+                host.filters = LoomBackdropDisplacement.filter(amount: amount).map { [$0] }
+            }
+        }
+    }
+
+    public func remove(from host: CALayer) {
+        LoomLayerTransaction.still {
+            layer.removeFromSuperlayer()
+            host.filters = nil
+        }
+    }
+}
+
 private final class Stroke: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
@@ -827,3 +875,81 @@ public class LoomEmitterLayer: CAEmitterLayer {
     package var burstSeconds: Double?
     public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
+
+private let loomDisabledLayerActions: NSDictionary = {
+    let disabled = NSNull()
+    return [
+        "onOrderIn": disabled,
+        "sublayers": disabled,
+        "bounds": disabled,
+        "frame": disabled,
+        "background": disabled,
+        "position": disabled,
+        "contents": disabled,
+        "backgroundColor": disabled,
+        "border": disabled,
+        "shadowOffset": disabled
+    ] as NSDictionary
+}()
+
+public extension CAMediaTimingFunctionName {
+    static let spring = Self(rawValue: "spring")
+}
+
+public extension CALayer {
+    func disableActions() {
+        setValue(loomDisabledLayerActions, forKey: "actions")
+        removeAllAnimations()
+    }
+
+    func animateContents() {
+        let animation = CABasicAnimation(keyPath: "contents")
+        animation.duration = LoomHostedFade.contentsDuration
+        add(animation, forKey: animation.keyPath)
+    }
+
+    func apply(_ curve: LoomCurve, keyPath: String, from: Any? = nil, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        let animation = curve.animation(keyPath: keyPath, from: from ?? (presentation() ?? self).value(forKeyPath: keyPath), to: to, additive: additive)
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = removeOnCompletion
+        animation.delegate = completion.map(LoomAnimationCompletion.init)
+        add(animation, forKey: key ?? keyPath)
+    }
+
+    package func animate(from: Any, to: Any, keyPath: String, timingFunction: CAMediaTimingFunctionName, duration: Double, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
+        apply(LoomCurve(kind: kind, duration: duration, delay: 0), keyPath: keyPath, from: from, to: to, removeOnCompletion: removeOnCompletion, completion: completion)
+    }
+
+    func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: CAMediaTimingFunctionName = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        animate(from: Float(from), to: Float(to), keyPath: "opacity", timingFunction: timingFunction, duration: duration, removeOnCompletion: removeOnCompletion, completion: completion)
+    }
+
+    package func shakeSideways() {
+        shake(0.04, from: CGPoint(x: position.x - 3, y: position.y), to: CGPoint(x: position.x + 3, y: position.y))
+    }
+
+    package func shake(_ duration: Double, from: CGPoint, to: CGPoint) {
+        let motion = CABasicAnimation(keyPath: "position")
+        motion.duration = duration
+        motion.repeatCount = 4
+        motion.autoreverses = true
+        motion.fromValue = NSValue(point: from)
+        motion.toValue = NSValue(point: to)
+        add(motion, forKey: motion.keyPath)
+    }
+}
+
+public func performSublayerRemoval(_ view: CALayer, animated: Bool, duration: Double = 0.2) {
+    if animated {
+        view.animateAlpha(from: CGFloat(view.opacity), to: 0, duration: duration, timingFunction: .easeOut, removeOnCompletion: false) { [weak view] _ in
+            view?.removeFromSuperlayer()
+        }
+    } else {
+        view.removeFromSuperlayer()
+    }
+}
+
+extension CAMediaTimingFunctionName: LoomTransitionCurve {}
+
+public typealias ContainedViewLayoutTransition = LoomLayoutTransition<CAMediaTimingFunctionName>

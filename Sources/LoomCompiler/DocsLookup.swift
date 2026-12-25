@@ -37,7 +37,7 @@ extension LoomDocs {
 
     public static func headingNames(_ heading: String) -> [String] {
         heading.components(separatedBy: ", ").compactMap { part in
-            let name = part.trimmingCharacters(in: CharacterSet(charactersIn: " `."))
+            let name = LoomDocText.trimmed(part, marks: LoomDocText.headingMarks)
             let ident = String(name.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
             let rest = name.dropFirst(ident.count)
             guard !ident.isEmpty, rest.isEmpty || rest.hasPrefix(" (") else { return nil }

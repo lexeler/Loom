@@ -27,26 +27,29 @@ enum RenderedInspection {
         return out
     }
 
-    static func hit(in root: Element, at point: CGPoint, frame: (Element) -> CGRect, where match: (Element) -> Bool) -> Element? {
+    static func hit(in root: Element, at point: CGPoint, frame: (Element) -> CGRect, isRendered: (Element) -> Bool = \.rendered, where match: (Element) -> Bool) -> Element? {
         func visit(_ element: Element) -> Element? {
             if element.style.hidden { return nil }
             for child in element.children.reversed() {
                 if let hit = visit(child) { return hit }
             }
-            guard !element.kind.isTransparent, element.rendered || element === root, match(element) else { return nil }
+            guard !element.kind.isTransparent, element === root || isRendered(element), match(element) else { return nil }
             return frame(element).contains(point) ? element : nil
         }
         return visit(root)
     }
 
-    static func frame(_ element: Element, presentation: (LoomHostLayer) -> CGRect?) -> CGRect {
-        if element.kind.isTransparent {
-            let drawn = element.layoutChildren.reduce(CGRect.null) { union, child in
-                let rect = frame(child, presentation: presentation)
-                return rect.isEmpty ? union : union.union(rect)
-            }
-            if !drawn.isNull { return drawn }
+    static func childBounds(_ element: Element, frame: (Element) -> CGRect) -> CGRect? {
+        guard element.kind.isTransparent else { return nil }
+        let drawn = element.layoutChildren.reduce(CGRect.null) { union, child in
+            let rect = frame(child)
+            return rect.isEmpty ? union : union.union(rect)
         }
+        return drawn.isNull ? nil : drawn
+    }
+
+    static func frame(_ element: Element, presentation: (LoomHostLayer) -> CGRect?) -> CGRect {
+        if let drawn = childBounds(element, frame: { frame($0, presentation: presentation) }) { return drawn }
         if let layer = element.renderObject as? LoomHostLayer, let rect = presentation(layer),
            rect.width.isFinite, rect.height.isFinite, rect.minX.isFinite, rect.minY.isFinite {
             return rect

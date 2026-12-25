@@ -67,6 +67,26 @@ final class VerticalSliderTests: XCTestCase {
         check([7])
     }
 
+    func testArrowsStepFromTheValueLeftByTheWheel() throws {
+        let screen = try open("""
+        HStack(spacing: 0) {
+            Slider(v, step: 0.1, vertical: true)\(frame).onChange { v = newValue; emit("v", newValue) }
+            Spacer()
+        }
+        """, value: 0.5)
+        func press(_ keys: String...) {
+            for key in keys {
+                screen.frame(size, scale: 1, time: 0)
+                screen.key(key, modifiers: 0)
+            }
+        }
+        XCTAssertTrue(screen.scroll(point(80), dx: 0, dy: 3, precise: true))
+        press("tab", "up", "down")
+        screen.change(0) { $0.set("v", .double(0.7)) }
+        press("up", "up", "up", "up")
+        check([0.55, 0.65, 0.55, 0.8, 0.9, 1])
+    }
+
     func testTheWheelMovesTheSliderAndNotThePageUnderIt() throws {
         let screen = try open("""
         ScrollView { VStack(spacing: 0, alignment: .leading) {

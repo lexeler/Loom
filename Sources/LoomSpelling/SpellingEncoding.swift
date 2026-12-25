@@ -16,38 +16,46 @@ enum SpellingEncoding {
         }
     }
 
-    func append(_ bytes: ArraySlice<UInt8>, to letters: inout [UInt16]) {
-        var at = bytes.startIndex
-        while at < bytes.endIndex {
+    func append<Bytes: RandomAccessCollection<UInt8>>(_ bytes: Bytes, _ range: Range<Int>, to letters: inout [UInt16]) where Bytes.Index == Int {
+        if case let .table(first, upper) = self {
+            for at in range {
+                let byte = bytes[at]
+                letters.append(byte < 0x80 ? UInt16(byte) : Int(byte) >= first ? upper[Int(byte) - first] : 0xFFFD)
+            }
+            return
+        }
+        var at = range.lowerBound
+        while at < range.upperBound {
             let byte = bytes[at]
             at += 1
             if byte < 0x80 {
                 letters.append(UInt16(byte))
                 continue
             }
-            switch self {
-            case let .table(first, upper): letters.append(Int(byte) >= first ? upper[Int(byte) - first] : 0xFFFD)
-            case .utf8:
-                let count = byte >= 0xF0 && byte < 0xF5 ? 3 : byte >= 0xE0 ? 2 : 1
-                guard byte >= 0xC2, byte < 0xF5, bytes.endIndex - at >= count, bytes[at ..< at + count].allSatisfy({ $0 & 0xC0 == 0x80 }) else {
-                    letters.append(0xFFFD)
-                    continue
-                }
-                let value = bytes[at ..< at + count].reduce(UInt32(byte) & (0x3F >> UInt32(count))) { $0 << 6 | UInt32($1 & 0x3F) }
-                at += count
-                guard let scalar = Unicode.Scalar(value) else {
-                    letters.append(0xFFFD)
-                    continue
-                }
-                letters.append(contentsOf: UTF16.encode(scalar) ?? .init())
+            if byte >= 0xC2, byte < 0xE0, at < range.upperBound, bytes[at] & 0xC0 == 0x80 {
+                letters.append(UInt16(byte & 0x1F) << 6 | UInt16(bytes[at] & 0x3F))
+                at += 1
+                continue
             }
+            let count = byte >= 0xF0 ? 3 : 2
+            guard byte >= 0xE0, byte < 0xF5, range.upperBound - at >= count, bytes[at ..< at + count].allSatisfy({ $0 & 0xC0 == 0x80 }) else {
+                letters.append(0xFFFD)
+                continue
+            }
+            let value = bytes[at ..< at + count].reduce(UInt32(byte) & (0x3F >> UInt32(count))) { $0 << 6 | UInt32($1 & 0x3F) }
+            at += count
+            guard let scalar = Unicode.Scalar(value) else {
+                letters.append(0xFFFD)
+                continue
+            }
+            letters.append(contentsOf: UTF16.encode(scalar) ?? .init())
         }
     }
 
     func letters(_ bytes: ArraySlice<UInt8>) -> [UInt16] {
         var result: [UInt16] = []
         result.reserveCapacity(bytes.count)
-        append(bytes, to: &result)
+        append(bytes, bytes.indices, to: &result)
         return result
     }
 

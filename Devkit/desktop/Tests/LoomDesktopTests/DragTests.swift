@@ -55,6 +55,36 @@ final class DragTests: XCTestCase {
         XCTAssertEqual(events, ["drag 1 true true"])
     }
 
+    func testTheThresholdOfTheHostDecidesWhenAPressIsADrag() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 50).onTap { emit("tap") }.onDrag { emit("drag", dx, ended) }
+            Rect().frame(width: 200, height: 50).onTap { emit("own") }.onDrag { emit("ownDrag", dx, ended) }.dragThreshold(8)
+            Rect().frame(width: 200, height: 50).onTap { emit("plain") }
+        }
+        """)
+        func press(_ y: CGFloat, by dx: CGFloat) -> [String] { drag(screen, CGPoint(x: 100, y: y), CGPoint(x: 100 + dx, y: y)) }
+        XCTAssertEqual(press(25, by: 1), ["tap"])
+        XCTAssertEqual(press(25, by: 2), ["tap"])
+        XCTAssertEqual(press(25, by: 3), ["drag 3 false", "drag 3 true"])
+        XCTAssertEqual(press(125, by: 2), ["plain"])
+        XCTAssertEqual(press(125, by: 3), [])
+        screen.dragThreshold = 0
+        XCTAssertEqual(press(25, by: 0), ["tap"])
+        XCTAssertEqual(press(25, by: 1), ["drag 1 false", "drag 1 true"])
+        XCTAssertEqual(press(75, by: 7), ["own"])
+        XCTAssertEqual(press(75, by: 8), ["ownDrag 8 false", "ownDrag 8 true"])
+        XCTAssertEqual(press(125, by: 0), ["plain"])
+        XCTAssertEqual(press(125, by: 1), [])
+        events = []
+        screen.down(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.up(CGPoint(x: 101, y: 25), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["drag 1 true"])
+        screen.dragThreshold = 10
+        XCTAssertEqual(press(25, by: 9), ["tap"])
+        XCTAssertEqual(press(25, by: 10), ["drag 10 false", "drag 10 true"])
+    }
+
     func testALongPressWithADelayStartsTheDrag() throws {
         let screen = try open("""
         VStack { Rect().frame(width: 200, height: 200).onTap { emit("tap") }.onLongPress(delay: 0.2) { emit("hold") } }

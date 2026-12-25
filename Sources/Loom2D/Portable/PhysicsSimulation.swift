@@ -50,6 +50,9 @@ public class LoomPhysicsSimulation {
         var steering: Steering?
         var facing: Float = 1
         var walking = false
+        var stamp: UInt32 = 0
+        var isMirrored = false
+        var syncedAt = 0
     }
 
     struct Drive {
@@ -104,6 +107,7 @@ public class LoomPhysicsSimulation {
     var containerSize = CGSize.zero
     var boundsBody: Int32 = -1
     var bodies: [Body] = []
+    private var syncs = 0
     var index: [ObjectIdentifier: Int] = [:]
     var byBody: [Int32: Int] = [:]
     var fields: [LoomPhysicsField] = []
@@ -153,6 +157,7 @@ public class LoomPhysicsSimulation {
     private var tilemapSeen = Set<ObjectIdentifier>()
     weak var owner: LoomPhysicsSimulation?
     var followers: [LoomPhysicsSimulation] = []
+    var lastAnswered = 0
     var assigned: Element?
     var containerOrder: [ObjectIdentifier] = []
     var appliedBudget: LoomEffectBudget?
@@ -351,10 +356,23 @@ public class LoomPhysicsSimulation {
     }
 
     public func pose(of element: Element) -> LoomBodyPose? {
-        if let i = index[ObjectIdentifier(element)] { return pose(bodies[i], alpha: shownAlpha) }
-        if let model = deformable(for: element) { return LoomBodyPose(dx: model.shift.x, dy: model.shift.y, cos: 1, sin: 0) }
-        for w in followers { if let pose = w.pose(of: element) { return pose } }
-        return nil
+        guard let w = world(of: element) else { return nil }
+        if let i = w.index[ObjectIdentifier(element)] { return w.pose(w.bodies[i].id, w.bodies[i].layoutCenter, alpha: w.shownAlpha) }
+        return w.deformable(for: element).map { LoomBodyPose(dx: $0.shift.x, dy: $0.shift.y, cos: 1, sin: 0) }
+    }
+
+    func world(of element: Element) -> LoomPhysicsSimulation? {
+        if followers.isEmpty { return self }
+        if lastAnswered < followers.count, followers[lastAnswered].holds(element) { return followers[lastAnswered] }
+        if holds(element) { return self }
+        guard let i = followers.firstIndex(where: { $0.holds(element) }) else { return nil }
+        lastAnswered = i
+        return followers[i]
+    }
+
+    private func holds(_ element: Element) -> Bool {
+        let key = ObjectIdentifier(element)
+        return index[key] != nil || brokenBodies[key] != nil || deformable(for: element) != nil
     }
 
     public func chainLines(in container: Element) -> [LoomChainLine] {
@@ -363,13 +381,15 @@ public class LoomPhysicsSimulation {
     }
 
     public func isBroken(_ element: Element) -> Bool {
-        brokenBodies[ObjectIdentifier(element)] != nil || followers.contains { $0.isBroken(element) }
+        world(of: element)?.brokenBodies[ObjectIdentifier(element)] != nil
     }
 
-    @inline(__always) func pose(_ b: Body, alpha: Float) -> LoomBodyPose {
-        let xf = world.interpolatedTransform(b.id, alpha: alpha)
+    @inline(__always) func pose(_ b: Body, alpha: Float) -> LoomBodyPose { pose(b.id, b.layoutCenter, alpha: alpha) }
+
+    @inline(__always) func pose(_ body: Int32, _ center: CGPoint, alpha: Float) -> LoomBodyPose {
+        let xf = world.interpolatedTransform(body, alpha: alpha)
         let s = CGFloat(config.scale)
-        return LoomBodyPose(dx: CGFloat(xf.p.x) * s - b.layoutCenter.x, dy: CGFloat(xf.p.y) * s - b.layoutCenter.y, cos: CGFloat(xf.q.x), sin: CGFloat(xf.q.y))
+        return LoomBodyPose(dx: CGFloat(xf.p.x) * s - center.x, dy: CGFloat(xf.p.y) * s - center.y, cos: CGFloat(xf.q.x), sin: CGFloat(xf.q.y))
     }
 
     public func detach() {
@@ -462,49 +482,18 @@ public class LoomPhysicsSimulation {
             wakeExtras()
             rebuildBounds()
         }
-        var seen = Set<ObjectIdentifier>(minimumCapacity: bodies.count)
-        var brokenSeen: [ObjectIdentifier: Value] = [:]
-        var changed = false
-        let collect = usesJoints
-        if collect { anchors.removeAll(keepingCapacity: true) }
-        func walk(_ e: Element, _ origin: CGPoint) {
-            for child in e.children {
-                let o = CGPoint(x: origin.x + child.frame.minX, y: origin.y + child.frame.minY)
-                if usesGame, !child.style.hidden, child.style.body == .null, case let .record(g) = child.style.game, g["kind"]?.asString == "tilemap" {
-                    if syncTilemap(child, origin: o) { tilemapSeen.insert(ObjectIdentifier(child)) }
-                    continue
-                }
-                if child.style.body != .null {
-                    guard !child.style.hidden, case let .record(spec) = child.style.body else { continue }
-                    let key = ObjectIdentifier(child)
-                    let existing = index[key]
-                    if let i = existing, bodies[i].spec == child.style.body, bodies[i].size == child.frame.size {
-                        updateBody(at: i, element: child, origin: origin)
-                    } else {
-                        if takesExtraBody(child, spec: spec, parent: origin, at: o, changed: &changed) { continue }
-                        if brokenBodies[key] == child.style.body {
-                            brokenSeen[key] = child.style.body
-                            hideBrokenBody(child)
-                            continue
-                        }
-                        if let i = existing { remove(at: i) }
-                        guard addBody(child, origin: origin, spec: spec) else { continue }
-                        changed = true
-                    }
-                    seen.insert(key)
-                } else {
-                    if collect, !child.style.id.isEmpty { anchors[child.style.id] = CGPoint(x: o.x + child.frame.width / 2 + child.style.offsetX, y: o.y + child.frame.height / 2 + child.style.offsetY) }
-                    walk(child, o)
-                }
-            }
-        }
-        walk(c, .zero)
+        syncs &+= 1
+        if usesJoints { anchors.removeAll(keepingCapacity: true) }
+        var walk = BodyWalk(known: bodies)
+        syncBodies(in: c, at: .zero, &walk)
         finishElements()
-        brokenBodies = brokenSeen
-        if seen.count != bodies.count {
-            var i = bodies.count - 1
+        brokenBodies = walk.broken
+        var changed = walk.changed
+        if walk.first > 0 || walk.seen > 0 || walk.next < bodies.count {
+            markSeen(&walk)
+            var i = walk.seen == bodies.count ? -1 : bodies.count - 1
             while i >= 0 {
-                if !seen.contains(ObjectIdentifier(bodies[i].element)) { remove(at: i); changed = true }
+                if bodies[i].syncedAt != syncs { remove(at: i); changed = true }
                 i -= 1
             }
         }
@@ -514,6 +503,72 @@ public class LoomPhysicsSimulation {
         finishSync()
         if changed || ((ticking || game.wantsClock) && stopFrames == nil) { startIfNeeded() }
         if stopFrames == nil { restingFrameChanged() }
+    }
+
+    private struct BodyWalk {
+        var known: [Body]
+        var first = 0
+        var next = 0
+        var seen = 0
+        var changed = false
+        var broken: [ObjectIdentifier: Value] = [:]
+    }
+
+    private func markSeen(_ walk: inout BodyWalk) {
+        walk.known = []
+        for i in walk.first..<walk.next { bodies[i].syncedAt = syncs }
+        walk.seen += walk.next - walk.first
+        walk.first = walk.next
+    }
+
+    private func syncBodies(in e: Element, at origin: CGPoint, _ walk: inout BodyWalk) {
+        for child in e.children {
+            let next = walk.next, frame = child.frame
+            if next < walk.known.count, walk.known[next].element === child, walk.known[next].stamp == child.styleStamp,
+               walk.known[next].isMirrored == child.mirroredInParent, walk.known[next].size == frame.size,
+               walk.known[next].layoutCenter == CGPoint(x: origin.x + frame.midX, y: origin.y + frame.midY),
+               walk.known[next].dynamic || isInPlace(walk.known[next].id, walk.known[next].layoutStart) {
+                walk.next += 1
+                continue
+            }
+            let o = CGPoint(x: origin.x + frame.minX, y: origin.y + frame.minY)
+            if usesGame, !child.style.hidden, child.style.body == .null, case let .record(g) = child.style.game, g["kind"]?.asString == "tilemap" {
+                if syncTilemap(child, origin: o) { tilemapSeen.insert(ObjectIdentifier(child)) }
+                continue
+            }
+            if child.style.body != .null {
+                guard !child.style.hidden, case let .record(spec) = child.style.body else { continue }
+                markSeen(&walk)
+                syncBody(child, spec, parent: origin, at: o, &walk)
+                walk.known = bodies
+            } else {
+                if usesJoints, !child.style.id.isEmpty { anchors[child.style.id] = CGPoint(x: o.x + frame.width / 2 + child.style.offsetX, y: o.y + frame.height / 2 + child.style.offsetY) }
+                syncBodies(in: child, at: o, &walk)
+            }
+        }
+    }
+
+    private func syncBody(_ e: Element, _ spec: LoomRecord, parent: CGPoint, at origin: CGPoint, _ walk: inout BodyWalk) {
+        let key = ObjectIdentifier(e), existing = index[key]
+        if let i = existing, bodies[i].spec == e.style.body, bodies[i].size == e.frame.size {
+            updateBody(at: i, element: e, origin: parent)
+            walk.next = i
+        } else {
+            if takesExtraBody(e, spec: spec, parent: parent, at: origin, changed: &walk.changed) { return }
+            if brokenBodies[key] == e.style.body {
+                walk.broken[key] = e.style.body
+                hideBrokenBody(e)
+                return
+            }
+            if let i = existing { remove(at: i) }
+            guard addBody(e, origin: parent, spec: spec) else { return }
+            walk.next = bodies.count - 1
+            walk.changed = true
+        }
+        bodies[walk.next].stamp = e.styleStamp
+        bodies[walk.next].isMirrored = e.mirroredInParent
+        walk.first = walk.next
+        walk.next += 1
     }
 
     func isAttached(_ e: Element, _ root: Element) -> Bool {
@@ -608,6 +663,10 @@ public class LoomPhysicsSimulation {
     func center(of e: Element, origin: CGPoint) -> (layout: CGPoint, start: CGPoint) {
         let layout = CGPoint(x: origin.x + e.frame.midX, y: origin.y + e.frame.midY)
         return (layout, CGPoint(x: layout.x + e.style.offsetX, y: layout.y + e.style.offsetY))
+    }
+
+    private func isInPlace(_ body: Int32, _ start: CGPoint) -> Bool {
+        world.position(body) == V2(Float(start.x), Float(start.y)) / config.scale
     }
 
     private func updateBody(at i: Int, element e: Element, origin: CGPoint) {

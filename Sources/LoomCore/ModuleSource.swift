@@ -1,10 +1,12 @@
 public struct LoomModuleSource {
     public let id: String
     public let text: String
+    public let bytes: [UInt8]?
 
-    public init(id: String, text: String) {
+    public init(id: String, text: String, bytes: [UInt8]? = nil) {
         self.id = id
         self.text = text
+        self.bytes = bytes
     }
 }
 

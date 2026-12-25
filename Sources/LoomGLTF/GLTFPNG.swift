@@ -142,6 +142,28 @@ struct GLTFPNG {
         }
     }
 
+    @inline(__always)
+    private static func abs4(_ value: SIMD4<Int32>) -> SIMD4<Int32> {
+        let sign = value &>> 31
+        return (value ^ sign) &- sign
+    }
+
+    @inline(__always)
+    private static func paeth4(_ left: SIMD4<Int32>, _ above: SIMD4<Int32>, _ corner: SIMD4<Int32>) -> SIMD4<Int32> {
+        let toLeft = abs4(above &- corner)
+        let toAbove = abs4(left &- corner)
+        let toCorner = abs4(left &+ above &- (corner &<< 1))
+        let pickLeft = (toLeft .<= toAbove) .& (toLeft .<= toCorner)
+        let pickAbove = toAbove .<= toCorner
+        return corner.replacing(with: above, where: pickAbove).replacing(with: left, where: pickLeft)
+    }
+
+    @inline(__always)
+    private static func paeth(_ left: Int, _ above: Int, _ corner: Int) -> UInt8 {
+        let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
+        return UInt8(truncatingIfNeeded: toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner))
+    }
+
     private static func unfilter(_ raw: inout [UInt8], at start: Int, count: Int, distance: Int, hasRowAbove: Bool) -> Bool {
         let filter = raw[start], row = start + 1, end = row + count, back = count + 1
         guard filter <= 4 else { return false }
@@ -152,14 +174,60 @@ struct GLTFPNG {
         }
         let head = min(end, row + distance)
         if hasRowAbove, filter > 2 {
-            for index in row..<head { raw[index] = raw[index] &+ (filter == 3 ? raw[index - back] / 2 : raw[index - back]) }
+            for index in row..<head { raw[index] = raw[index] &+ (filter == 3 ? raw[index - back] &>> 1 : raw[index - back]) }
         }
         if filter == 1 || filter == 4 && !hasRowAbove {
             for index in head..<end { raw[index] = raw[index] &+ raw[index - distance] }
         } else if filter == 3 {
-            for index in head..<end {
-                let above = hasRowAbove ? Int(raw[index - back]) : 0
-                raw[index] = raw[index] &+ UInt8(truncatingIfNeeded: (Int(raw[index - distance]) + above) / 2)
+            if hasRowAbove {
+                for index in head..<end {
+                    raw[index] = raw[index] &+ UInt8(truncatingIfNeeded: (Int(raw[index &- distance]) &+ Int(raw[index &- back])) &>> 1)
+                }
+            } else {
+                for index in head..<end {
+                    raw[index] = raw[index] &+ (raw[index &- distance] &>> 1)
+                }
+            }
+        } else if distance == 4, head < end {
+            var left = SIMD4<Int32>(Int32(raw[row]), Int32(raw[row &+ 1]), Int32(raw[row &+ 2]), Int32(raw[row &+ 3]))
+            let cornerStart = row &- back
+            var corner = SIMD4<Int32>(Int32(raw[cornerStart]), Int32(raw[cornerStart &+ 1]), Int32(raw[cornerStart &+ 2]), Int32(raw[cornerStart &+ 3]))
+            var index = head
+            while index &+ 3 < end {
+                let up = index &- back
+                let above = SIMD4<Int32>(Int32(raw[up]), Int32(raw[up &+ 1]), Int32(raw[up &+ 2]), Int32(raw[up &+ 3]))
+                let cur = SIMD4<Int32>(Int32(raw[index]), Int32(raw[index &+ 1]), Int32(raw[index &+ 2]), Int32(raw[index &+ 3]))
+                left = (cur &+ paeth4(left, above, corner)) & 0xFF
+                raw[index] = UInt8(truncatingIfNeeded: left[0])
+                raw[index &+ 1] = UInt8(truncatingIfNeeded: left[1])
+                raw[index &+ 2] = UInt8(truncatingIfNeeded: left[2])
+                raw[index &+ 3] = UInt8(truncatingIfNeeded: left[3])
+                corner = above
+                index &+= 4
+            }
+            while index < end {
+                raw[index] = raw[index] &+ paeth(Int(raw[index &- 4]), Int(raw[index &- back]), Int(raw[index &- 4 &- back]))
+                index &+= 1
+            }
+        } else if distance == 3, head < end {
+            var left = SIMD4<Int32>(Int32(raw[row]), Int32(raw[row &+ 1]), Int32(raw[row &+ 2]), 0)
+            let cornerStart = row &- back
+            var corner = SIMD4<Int32>(Int32(raw[cornerStart]), Int32(raw[cornerStart &+ 1]), Int32(raw[cornerStart &+ 2]), 0)
+            var index = head
+            while index &+ 2 < end {
+                let up = index &- back
+                let above = SIMD4<Int32>(Int32(raw[up]), Int32(raw[up &+ 1]), Int32(raw[up &+ 2]), 0)
+                let cur = SIMD4<Int32>(Int32(raw[index]), Int32(raw[index &+ 1]), Int32(raw[index &+ 2]), 0)
+                left = (cur &+ paeth4(left, above, corner)) & 0xFF
+                raw[index] = UInt8(truncatingIfNeeded: left[0])
+                raw[index &+ 1] = UInt8(truncatingIfNeeded: left[1])
+                raw[index &+ 2] = UInt8(truncatingIfNeeded: left[2])
+                corner = above
+                index &+= 3
+            }
+            while index < end {
+                raw[index] = raw[index] &+ paeth(Int(raw[index &- 3]), Int(raw[index &- back]), Int(raw[index &- 3 &- back]))
+                index &+= 1
             }
         } else {
             for channel in 0..<distance {
@@ -168,9 +236,7 @@ struct GLTFPNG {
                 var left = Int(raw[index - distance]), corner = Int(raw[index - distance - back])
                 while index < end {
                     let above = Int(raw[index - back])
-                    let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
-                    let guess = toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner)
-                    left = Int(raw[index] &+ UInt8(truncatingIfNeeded: guess))
+                    left = Int(raw[index] &+ paeth(left, above, corner))
                     raw[index] = UInt8(truncatingIfNeeded: left)
                     corner = above
                     index += distance
@@ -257,35 +323,73 @@ extension GLTFPNG.Image {
         var pixels = [UInt8](repeating: 0, count: width * 4)
         var current = -1
         let scale = Double(maxDimension) / Double(max(width, height))
-        let columns = Self.shares(width, max(1, Int((Double(width) * scale).rounded())))
-        let rows = Self.shares(height, max(1, Int((Double(height) * scale).rounded())))
-        var result = Self(width: columns.count, height: rows.count, pixels: [])
-        result.pixels.reserveCapacity(columns.count * rows.count * 4)
-        var line = [SIMD4<Float>](repeating: .zero, count: columns.count)
+        let outWidth = max(1, Int((Double(width) * scale).rounded()))
+        let outHeight = max(1, Int((Double(height) * scale).rounded()))
+        let (colStarts, colSources, colWeights) = Self.flatShares(width, outWidth)
+        let rows = Self.shares(height, outHeight)
+        var output = [UInt8](repeating: 0, count: outWidth * outHeight * 4)
+        var line = [SIMD4<Float>](repeating: .zero, count: outWidth)
+        var outOffset = 0
         for row in rows {
-            for index in line.indices { line[index] = .zero }
-            for (y, height) in row {
+            for index in 0..<outWidth { line[index] = .zero }
+            for (y, hWeight) in row {
                 if current != y {
                     draw(y, &pixels, 0)
                     current = y
                 }
-                for (x, column) in columns.enumerated() {
-                    var sum = line[x]
-                    for (source, width) in column {
-                        let pixel = SIMD4(pixels[source * 4], pixels[source * 4 + 1], pixels[source * 4 + 2], pixels[source * 4 + 3])
-                        sum += SIMD4<Float>(pixel) * width * height
+                for x in 0..<outWidth {
+                    var rowSum = SIMD4<Float>.zero
+                    var k = colStarts[x]
+                    let end = colStarts[x &+ 1]
+                    while k < end {
+                        let source = colSources[k]
+                        let pixel = SIMD4<Float>(
+                            Float(pixels[source]),
+                            Float(pixels[source &+ 1]),
+                            Float(pixels[source &+ 2]),
+                            Float(pixels[source &+ 3])
+                        )
+                        rowSum += pixel * colWeights[k]
+                        k &+= 1
                     }
-                    line[x] = sum
+                    line[x] += rowSum * hWeight
                 }
             }
-            for sum in line {
-                for channel in 0..<4 {
-                    let whole = Int(sum[channel]), level = sum[channel] - Float(whole) >= 0.5 ? whole + 1 : whole
-                    result.pixels.append(UInt8(min(255, max(0, level))))
-                }
+            for x in 0..<outWidth {
+                let sum = line[x]
+                let w0 = Int(sum[0]), l0 = sum[0] - Float(w0) >= 0.5 ? w0 &+ 1 : w0
+                let w1 = Int(sum[1]), l1 = sum[1] - Float(w1) >= 0.5 ? w1 &+ 1 : w1
+                let w2 = Int(sum[2]), l2 = sum[2] - Float(w2) >= 0.5 ? w2 &+ 1 : w2
+                let w3 = Int(sum[3]), l3 = sum[3] - Float(w3) >= 0.5 ? w3 &+ 1 : w3
+                output[outOffset] = UInt8(min(255, max(0, l0)))
+                output[outOffset &+ 1] = UInt8(min(255, max(0, l1)))
+                output[outOffset &+ 2] = UInt8(min(255, max(0, l2)))
+                output[outOffset &+ 3] = UInt8(min(255, max(0, l3)))
+                outOffset &+= 4
             }
         }
-        return result
+        return Self(width: outWidth, height: outHeight, pixels: output)
+    }
+
+    private static func flatShares(_ source: Int, _ target: Int) -> ([Int], [Int], [Float]) {
+        let step = Double(source) / Double(target)
+        var starts = [Int](repeating: 0, count: target + 1)
+        var sources: [Int] = []
+        var weights: [Float] = []
+        sources.reserveCapacity(source + target)
+        weights.reserveCapacity(source + target)
+        for index in 0..<target {
+            starts[index] = sources.count
+            let from = Double(index) * step
+            let to = min(Double(source), Double(index + 1) * step)
+            let upper = max(Int(from) + 1, min(source, Int(to.rounded(.up))))
+            for place in Int(from)..<upper {
+                sources.append(place &* 4)
+                weights.append(Float((min(to, Double(place + 1)) - max(from, Double(place))) / step))
+            }
+        }
+        starts[target] = sources.count
+        return (starts, sources, weights)
     }
 
     private static func shares(_ source: Int, _ target: Int) -> [[(Int, Float)]] {

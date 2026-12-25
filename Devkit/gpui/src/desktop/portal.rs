@@ -1,4 +1,4 @@
-use super::parent;
+use super::{activation, parent};
 use location::LoomLocation;
 use safer_ffi::prelude::*;
 use settings::LoomPortalAppearance;
@@ -169,7 +169,10 @@ fn receive(event: Event, located: Located, message: &Message) {
                 }
             }
             (Some(shortcuts::INTERFACE), Some(member)) if genuine && path == PATH => match shortcuts::signal(member, message) {
-                Some(Signal::Activated(session, id)) => {
+                Some(Signal::Activated(session, id, token)) => {
+                    if let Some(token) = token {
+                        activation::clicked(&token);
+                    }
                     emit(event, 8, 0, 0, &id);
                     emit(event, 11, 0, 1, &session);
                 }
@@ -278,7 +281,8 @@ pub fn loom_portal_connect(event: extern "C" fn(u32, u32, u32, char_p::Raw), loc
 
 fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type) -> bool {
     let Some(connection) = portal(|p| p.connection.clone()) else { return false };
-    let options = HashMap::<&str, Value>::new();
+    let token = activation::token();
+    let options: HashMap<&str, Value> = token.iter().map(|token| ("activation_token", Value::from(token.as_str()))).collect();
     connection
         .call_method(Some(SERVICE), PATH, Some(OPEN), member, &(parent::or_window(""), target, options))
         .is_ok_and(|reply| reply.body().deserialize::<OwnedObjectPath>().is_ok())
@@ -299,8 +303,9 @@ pub fn loom_portal_open_file(path: char_p::Ref<'_>, reveal: bool) -> bool {
 pub fn loom_portal_show_items(uris: char_p::Ref<'_>) -> bool {
     let Some(connection) = portal(|p| p.connection.clone()) else { return false };
     let items: Vec<_> = uris.to_str().lines().collect();
+    let token = activation::token().unwrap_or_default();
     connection
-        .call_method(Some(MANAGER), "/org/freedesktop/FileManager1", Some(MANAGER), "ShowItems", &(items, ""))
+        .call_method(Some(MANAGER), "/org/freedesktop/FileManager1", Some(MANAGER), "ShowItems", &(items, token))
         .is_ok()
 }
 

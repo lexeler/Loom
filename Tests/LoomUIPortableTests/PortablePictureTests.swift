@@ -32,6 +32,53 @@ final class PortablePictureTests: XCTestCase {
         XCTAssertEqual(picture.colorAt(CGPoint(x: 20, y: 9)), .clear)
     }
 
+    func testAdjustsPremultipliedBGRAInPaddedRows() throws {
+        var drawing = LoomPictureDrawing(size: CGSize(width: 2, height: 2))
+        drawing.fill(CGRect(x: 0, y: 1, width: 1, height: 1), LoomColor(red: 1, green: 0.5, blue: 0.25, alpha: 0.5))
+        var calls = 0
+        let image = try XCTUnwrap(drawing.image { bytes, width, height, row in
+            calls += 1
+            XCTAssertEqual(width, 2)
+            XCTAssertEqual(height, 2)
+            XCTAssertEqual(row, LoomBitmapPlan.rowBytes(width))
+            XCTAssertEqual(bytes.count, row * height)
+            XCTAssertEqual(Array(bytes.prefix(8)), [32, 64, 128, 128, 0, 0, 0, 0])
+            bytes[row + 4 ..< row + 8] = [255, 0, 0, 255]
+        })
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(try pixel(image, 0, 0), [32, 64, 128, 128])
+        XCTAssertEqual(try pixel(image, 1, 0), [0, 0, 0, 0])
+        XCTAssertEqual(try pixel(image, 1, 1), [255, 0, 0, 255])
+        XCTAssertEqual(try pixel(drawing.image(), 1, 1), [0, 0, 0, 0])
+    }
+
+    func testPackedAdjustmentAndPaddedImageUseTheSameRowOrder() throws {
+        let bytes: [UInt8] = [0, 0, 255, 255, 11, 12, 13, 14, 255, 0, 0, 255, 21, 22, 23, 24]
+        let source = try XCTUnwrap(LoomPixelImage(width: 1, height: 2, bytesPerRow: 8, pixels: bytes))
+        let grid = try XCTUnwrap(LoomPixelGrid(source))
+        XCTAssertEqual(grid.image?.pixels, bytes)
+        var drawing = LoomPictureDrawing(size: CGSize(width: 1, height: 2))
+        drawing.draw(source, in: drawing.bounds)
+        let picture = try XCTUnwrap(LoomSoftwarePicture(drawing, packedRows: true, grid: LoomPixelGrid.init))
+        let output = picture.adjusted { pixels, _, _, row in
+            XCTAssertEqual(row, 4)
+            XCTAssertEqual(pixels, [0, 0, 255, 255, 255, 0, 0, 255])
+            pixels[row] = 128
+        }
+        XCTAssertEqual(try pixel(output.image, 0, 1), [128, 0, 0, 255])
+        XCTAssertEqual(source.pixels, bytes)
+    }
+
+    func testInvalidBuffersAreRejectedWithoutOverflow() {
+        let drawing = LoomPictureDrawing(size: CGSize(width: 2, height: 2))
+        XCTAssertNil(drawing.image { bytes, _, _, _ in bytes.removeLast() })
+        for (width, height, row) in [(0, 1, 4), (1, 0, 4), (1, 1, 0), (2, 1, 4), (1, 2, 4), (Int.max, 1, 4), (1, Int.max, 4), (1, 2, Int.max)] {
+            let bytes: [UInt8] = [0, 0, 0, 0]
+            XCTAssertNil(LoomPixelGrid(width: width, height: height, bytesPerRow: row, pixels: bytes).image)
+            XCTAssertNil(LoomPixelImage(width: width, height: height, bytesPerRow: row, pixels: bytes))
+        }
+    }
+
     func testTintsKeepTheShape() throws {
         let tinted = LoomImageTransform.tinted(try dot(), color: blue, space: deviceColorSpace)
         XCTAssertEqual(try pixel(tinted, 5, 5), [255, 0, 0, 255])

@@ -57,6 +57,12 @@ final class GlassTouchPlanTests: XCTestCase {
         XCTAssertGreaterThan(down.ty, 0)
     }
 
+    func testAStretchScalesAroundTheCenterAndThenMoves() {
+        XCTAssertTrue(LoomGlassStretch.identity.transform.isIdentity)
+        let moved = LoomGlassStretch(scaleX: 1.5, scaleY: 0.5, tx: 7, ty: -3).transform
+        XCTAssertEqual([moved.m11, moved.m22, moved.m33, moved.m41, moved.m42, moved.m12, moved.m21], [1.5, 0.5, 1, 7, -3, 0, 0])
+    }
+
     func testStretchClampsZeroSize() {
         let result = LoomGlassTouchPlan.stretch(size: .zero, tracking: true, delta: .zero)
         XCTAssertEqual(result.scaleX, 5, accuracy: 0.0001)

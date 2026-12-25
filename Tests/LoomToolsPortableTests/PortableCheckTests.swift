@@ -1,6 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
+@_spi(LoomTools) import LoomUI
 @testable import LoomTools
 import XCTest
 
@@ -22,6 +23,47 @@ final class PortableCheckTests: XCTestCase {
     private func parseJSON(_ text: String) throws -> [String: Any] {
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
         return try XCTUnwrap(object as? [String: Any])
+    }
+
+    private let lateRow = """
+    import time
+    state rows = [1, 2]
+    state details = [:]
+    ScrollView {
+        List {
+            for row in rows key row {
+                if details[row] == nil {
+                    Rect().frame(height: 24).onAppear { details[row] = await time.sleep(250) }
+                } else {
+                    Text("Ready").frame(height: 64)
+                }
+            }
+        }
+    }.frame(height: 200)
+    VStack { for item in rows key item { Text(item) } }
+    """
+
+    func testOnlyCheckAndEditorValidationRunPerformanceWarnings() throws {
+        let folder = try makeDirectory()
+        _ = try write("late.loom", lateRow, in: folder)
+        let compiled = LoomPortableCommandLine.run(["loomc", "late.loom", "-o", "late.loomb"], currentDirectory: folder)
+        XCTAssertEqual(compiled.exitCode, 0, compiled.stderr)
+        XCTAssertFalse(compiled.stderr.contains("This list row changes height"), compiled.stderr)
+        XCTAssertTrue(compiled.stderr.contains("This for loop builds every row"), compiled.stderr)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("late.loomb").path))
+        let checked = LoomPortableCommandLine.run(["loomc", "check", "late.loom", "--json"], currentDirectory: folder)
+        XCTAssertEqual(checked.exitCode, 0, checked.stdout + checked.stderr)
+        let issues = try XCTUnwrap(try parseJSON(checked.stdout)["issues"] as? [[String: Any]])
+        XCTAssertEqual(issues.filter { ($0["message"] as? String)?.hasPrefix("This list row changes height") == true && ($0["severity"] as? String) == "warning" }.count, 1)
+        let previous = LoomCompilation.lastWarnings
+        defer { LoomCompilation.lastWarnings = previous }
+        let plain = try LoomCompilation.inProcess(lateRow, prelude: nil, libraries: nil, trust: .app, modules: nil, sourceID: nil, moduleParseCache: nil, shaderError: { _ in nil })
+        XCTAssertFalse(LoomCompilation.lastWarnings.contains { $0.message.hasPrefix("This list row changes height") })
+        let (editor, warnings) = try LoomCompilation.capturingWarnings {
+            try LoomCompilation.inProcess(lateRow, prelude: nil, libraries: nil, trust: .app, modules: nil, sourceID: nil, moduleParseCache: nil, shaderError: { _ in nil })
+        }
+        XCTAssertEqual(plain.document.encoded(), editor.document.encoded())
+        XCTAssertEqual(warnings.filter { $0.message.hasPrefix("This list row changes height") }.count, 1)
     }
 
     func testCheckScaffoldedScreenAndJSONOutput() throws {
@@ -64,6 +106,50 @@ final class PortableCheckTests: XCTestCase {
         XCTAssertNotNil(issues[0]["line"] as? Int)
         XCTAssertEqual(issues[1]["severity"] as? String, "skipped")
         XCTAssertEqual(issues[1]["message"] as? String, "skipped: broken.loom does not compile")
+    }
+
+    func testCheckSkipsMocksOfBrokenScreensOnAnyPathToTheFolder() throws {
+        let root = try makeDirectory()
+        let folder = root.appendingPathComponent("screens")
+        for name in ["first", "second", "sub/third"] {
+            _ = try write("\(name).loom", "VStack { Text( }\n", in: folder)
+            _ = try write("\(name).mock.json", #"{"state":{"x":1}}"#, in: folder)
+        }
+        _ = try write("valid.loom", "Text(\"Hi\")\n", in: folder)
+        _ = try write("valid.mock.json", "{}", in: folder)
+        var paths = [folder.path, folder.path + "/", folder.path + "/sub/..", folder.path + "/./sub/../"]
+        #if !os(Windows)
+        let link = try makeDirectory().appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        paths += [link.path + "/screens", link.path + "/screens/sub/../"]
+        #endif
+
+        for path in paths {
+            let report = try LoomPortableCheck.check(path: URL(fileURLWithPath: path), root: nil, currentDirectory: folder)
+            XCTAssertEqual([report.files, report.checked, report.errors, report.skipped], [8, 2, 3, 3], path)
+            XCTAssertEqual(report.issues.filter { $0.severity == "skipped" }.map(\.message), ["first", "second", "third"].map { "skipped: \($0).loom does not compile" }, path)
+        }
+
+        let screen = URL(fileURLWithPath: folder.path + "/sub/../first.loom")
+        let single = try LoomPortableCheck.check(path: screen, root: nil, currentDirectory: folder)
+        XCTAssertEqual([single.files, single.checked, single.errors, single.skipped], [2, 0, 1, 1])
+    }
+
+    func testCheckReportsTheScreenOfAMockCheckedAlone() throws {
+        let folder = try makeDirectory()
+        let screen = try write("broken.loom", "VStack { Text( }\n", in: folder)
+        let mock = try write("broken.mock.json", #"{"state":{"x":1}}"#, in: folder)
+        let orphan = try write("missing.mock.json", "{}", in: folder)
+
+        let report = try LoomPortableCheck.check(path: mock, root: nil, currentDirectory: folder)
+        XCTAssertEqual([report.files, report.checked, report.errors, report.skipped], [1, 0, 1, 0])
+        XCTAssertEqual(report.issues.first.map { URL(fileURLWithPath: $0.file).standardizedFileURL.path }, screen.standardizedFileURL.path)
+        XCTAssertEqual(report.issues.first?.severity, "error")
+        XCTAssertNotNil(report.issues.first?.line)
+
+        let missing = try LoomPortableCheck.check(path: orphan, root: nil, currentDirectory: folder)
+        XCTAssertEqual([missing.files, missing.checked, missing.errors, missing.skipped], [1, 0, 1, 0])
+        XCTAssertEqual(missing.issues.map(\.file), [orphan.path])
     }
 
     func testCheckValidatesTestCommandsAndMockScenarios() throws {
@@ -192,6 +278,34 @@ final class PortableCheckTests: XCTestCase {
         XCTAssertEqual(issues[0]["line"] as? Int, 1)
     }
 
+    func testCheckOfAFolderReadsAllItsFoldersExceptHiddenAndForeignOnes() throws {
+        let folder = try makeDirectory()
+        let own = ["a/one.loom", "m/deep/two.loom", "z/three.loom"]
+        for name in own + [".build/copy.loom", "a/._one.loom", "m/node_modules/foreign.loom", "node_modules/foreign.loom", "submodules/foreign.loom"] {
+            _ = try write(name, "Text(\"screen\")\n", in: folder)
+        }
+        #if os(Windows)
+        var hidden = try write("a/hidden.loom", "Text(\"screen\")\n", in: folder), attributes = URLResourceValues()
+        attributes.isHidden = true
+        try hidden.setResourceValues(attributes)
+        let link = Process()
+        link.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ComSpec"] ?? "C:/Windows/System32/cmd.exe")
+        link.arguments = ["/c", "mklink", "/J", "up", ".."]
+        link.currentDirectoryURL = folder.appendingPathComponent("a")
+        link.standardOutput = FileHandle.nullDevice
+        try link.run()
+        link.waitUntilExit()
+        XCTAssertEqual(link.terminationStatus, 0)
+        #endif
+        let files = try LoomPortableCheck.checkFiles(folder, root: nil, currentDirectory: folder)
+        XCTAssertEqual(files.map { $0.pathComponents.drop { $0 != folder.lastPathComponent }.dropFirst().joined(separator: "/") }, own)
+
+        _ = try write("a/broken.loom", "VStack { Text( }\n", in: folder)
+        let result = LoomPortableCommandLine.run(["loomc", "check", folder.path], currentDirectory: folder)
+        XCTAssertEqual(result.exitCode, 1, result.stdout + result.stderr)
+        XCTAssertTrue(result.stdout.hasPrefix("Checked 3/4 files, 1 errors"), result.stdout)
+    }
+
     func testCheckRejectsBadArgumentsAndUnknownOptions() throws {
         let folder = try makeDirectory()
         let unknown = LoomPortableCommandLine.run(["loomc", "check", "--bogus"], currentDirectory: folder)
@@ -207,5 +321,26 @@ final class PortableCheckTests: XCTestCase {
         let missing = LoomPortableCommandLine.run(["loomc", "check", "nope.loom"], currentDirectory: folder)
         XCTAssertEqual(missing.exitCode, 1)
         XCTAssertTrue(missing.stderr.contains("screen or path not found"))
+    }
+
+    func testCheckReportsUnsizedPictureAndAcceptsSizedOne() throws {
+        let folder = try makeDirectory()
+        _ = try write("bad.loom", "VStack {\n    Image(\"photo:1\")\n}\n", in: folder)
+        _ = try write("good.loom", "VStack {\n    Image(\"photo:1\").frame(width: 120, height: 90)\n}\n", in: folder)
+
+        let bad = LoomPortableCommandLine.run(["loomc", "check", "bad.loom", "--json"], currentDirectory: folder)
+        XCTAssertEqual(bad.exitCode, 0, bad.stdout + bad.stderr)
+        let badPayload = try parseJSON(bad.stdout)
+        let badIssues = try XCTUnwrap(badPayload["issues"] as? [[String: Any]])
+        XCTAssertEqual(badIssues.count, 1)
+        XCTAssertEqual(badIssues[0]["severity"] as? String, "warning")
+        XCTAssertEqual(badIssues[0]["line"] as? Int, 2)
+        XCTAssertTrue((badIssues[0]["message"] as? String)?.hasPrefix("a picture without a size or a placeholder") == true)
+
+        let good = LoomPortableCommandLine.run(["loomc", "check", "good.loom", "--json"], currentDirectory: folder)
+        XCTAssertEqual(good.exitCode, 0, good.stdout + good.stderr)
+        let goodPayload = try parseJSON(good.stdout)
+        let goodIssues = try XCTUnwrap(goodPayload["issues"] as? [[String: Any]])
+        XCTAssertTrue(goodIssues.isEmpty, "\(goodIssues)")
     }
 }

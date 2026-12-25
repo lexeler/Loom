@@ -30,6 +30,13 @@ public enum LoomGPUIFlatScenePlan {
         return (left, top, width, height)
     }
 
+    static func canCacheDrawnFill(_ rect: CGRect, scale: CGFloat) -> Bool {
+        guard scale > 0, !rect.isEmpty,
+              let width = Int(exactly: ceil(rect.maxX * scale) - floor(rect.minX * scale)),
+              let height = Int(exactly: ceil(rect.maxY * scale) - floor(rect.minY * scale)) else { return false }
+        return LoomBitmapPlan(width: width, height: height)?.reusesSurface == true
+    }
+
     public static func shouldIncludeGroup(opacity: Double) -> Bool {
         opacity > 0
     }

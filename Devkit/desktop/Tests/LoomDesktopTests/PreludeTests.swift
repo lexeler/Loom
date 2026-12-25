@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
@@ -142,5 +143,59 @@ final class PreludeTests: XCTestCase {
             "[{\"name\":\"a\",\"summary\":\"\",\"functions\":[{\(function),\"parameters\":[1]}]}]", "[{\"name\":\"a\",\"summary\":\"\",\"functions\":[{\(function)}",
         ]
         for source in libraries { assertSameMistake([Declaration].self, source) { try declared(source) } }
+    }
+
+    func testScreensShareOnePreparedPreludeUntilItChanges() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("families"), withIntermediateDirectories: true)
+        func write(_ name: String, _ text: String) throws -> URL {
+            let file = folder.appendingPathComponent(name)
+            try Data(text.utf8).write(to: file)
+            return file
+        }
+        let core = try write("prelude.loom", "let gap = 4\nfunc double(x) = x * 2\ncomponent Title(text) { Text(text).padding(gap) }")
+        _ = try write("families/bars.loom", "component Bar() { Title(text: \"bar\") }")
+        _ = try write("families/cards.loom", "let inset = 9\ncomponent Card() { HStack { Bar(); Title(text: \"card\").padding(inset) } }")
+        _ = try write("families/glows.loom", #"""
+        shader glow """
+        LOOM_FILL(glow) { return half4(half3(loom_arg(u, 0, 0.5)), 1); }
+        """
+        component Glow() { MetalView("glow", args: [0.25]).frame(width: 40, height: 40) }
+        """#)
+        let pages = ["bar": "Bar()", "card": "VStack { Card(); Bar() }", "core": "Title(text: str(double(gap)))", "glow": "Glow()", "plain": "Text(\"plain\")"]
+        let files = try Dictionary(uniqueKeysWithValues: pages.map { ($0, try write($0 + ".loom", $1)) })
+        let prelude = try Prelude.cached(core)
+        for name in ["bar", "card", "core", "glow", "plain", "bar", "core", "glow"] {
+            let page = try XCTUnwrap(files[name]), source = try XCTUnwrap(pages[name])
+            XCTAssertEqual(try Screen.compile(page, prelude: prelude).encoded(), try LoomCompiler.compile(source, prelude: prelude.text).encoded(), name)
+        }
+        XCTAssertTrue(try Prelude.cached(core, refresh: true).source === prelude.source)
+        let bar = try XCTUnwrap(files["bar"]), old = try Screen.compile(bar, prelude: prelude).encoded()
+
+        _ = try write("families/bars.loom", "component Bar() { Title(text: ) }")
+        let broken = try Prelude.cached(core, refresh: true)
+        for _ in 0..<2 {
+            XCTAssertThrowsError(try Screen.compile(bar, prelude: broken)) { XCTAssertEqual(($0 as? CompileError)?.line, 1) }
+        }
+        _ = try write("families/bars.loom", "component Bar() { Title(text: \"new\") }")
+        let fixed = try Prelude.cached(core, refresh: true), new = try Screen.compile(bar, prelude: fixed).encoded()
+        XCTAssertEqual(new, try LoomCompiler.compile("Bar()", prelude: fixed.text).encoded())
+        XCTAssertNotEqual(new, old)
+    }
+
+    func testScreenWithoutAPreludeCompilesLikeItsSourceAlone() throws {
+        let page = FileManager.default.temporaryDirectory.appendingPathComponent("page.loom"), prelude = try Prelude(nil)
+        let source = "state count = 1\ncomponent Row(title) { Text(title).padding(4) }\nVStack { Row(title: \"a\"); Text(\"\\(count)\") }"
+        XCTAssertEqual(try Screen.compile(page, prelude: prelude, source: source).encoded(), try LoomCompiler.compile(source).encoded())
+        func problem(_ compile: () throws -> Document) -> String? {
+            do { _ = try compile() } catch { return (error as? CompileError)?.description }
+            return nil
+        }
+        for broken in ["VStack {\n    Row(title: \"a\")\n}", "VStack {\n    Text(\"a\"\n}", "Text(missing)"] {
+            let alone = problem { try LoomCompiler.compile(broken) }
+            XCTAssertNotNil(alone, broken)
+            XCTAssertEqual(problem { try Screen.compile(page, prelude: prelude, source: broken) }, alone, broken)
+        }
     }
 }

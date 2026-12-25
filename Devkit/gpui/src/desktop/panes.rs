@@ -1,5 +1,5 @@
 use super::{access, drops, field, group, held_keys, media, pinch, place, pointer, shader, stage, surface, window};
-use gpui::{AnyWindowHandle, App, Window};
+use gpui::{AnyWindowHandle, App, DisplayId, Window};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -92,7 +92,10 @@ pub fn windows() -> Vec<AnyWindowHandle> {
 
 pub fn opened(id: u32, window: &Window) {
     #[cfg(target_os = "windows")]
-    super::window_handle::opened(id, window);
+    {
+        super::window_handle::opened(id, window);
+        super::shield::cover();
+    }
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     let pane = Pane { id, window: window.window_handle(), active: false, visible: true, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
@@ -180,6 +183,11 @@ pub fn enter_front() {
     select(FRONT.get());
 }
 
+pub fn front_display(cx: &mut App) -> Option<DisplayId> {
+    let front = OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == FRONT.get()).map(|pane| pane.window))?;
+    front.update(cx, |_, window, cx| window.display(cx).map(|display| display.id())).ok().flatten()
+}
+
 pub fn report(window: &Window) -> (bool, bool) {
     let (handle, active, visible) = (window.window_handle(), window.is_window_active(), window.is_visible());
     OPEN.with_borrow_mut(|open| {
@@ -193,6 +201,11 @@ pub fn report(window: &Window) -> (bool, bool) {
     })
 }
 
+#[ffi_export]
+pub fn loom_window_hidden(id: u32) -> bool {
+    OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id && !pane.visible))
+}
+
 pub fn shield(wanted: bool) -> bool {
     OPEN.with_borrow_mut(|open| {
         if let Some(pane) = open.iter_mut().find(|pane| pane.id == CURRENT.get()) {
@@ -204,6 +217,14 @@ pub fn shield(wanted: bool) -> bool {
 
 pub fn share_requests() {
     KEPT.with_borrow_mut(|kept| kept.values_mut().for_each(|kept| window::share(&mut kept.window)));
+}
+
+#[ffi_export]
+pub fn loom_host_asks() -> bool {
+    let current = CURRENT.get();
+    OPEN.with_borrow(|open| {
+        open.iter().any(|pane| if pane.id == current { window::asks() } else { KEPT.with_borrow(|kept| kept.get(&pane.id).is_some_and(|kept| kept.window.waits())) })
+    })
 }
 
 pub fn settle_others(cx: &mut App) {
@@ -377,6 +398,44 @@ mod tests {
     }
 
     #[test]
+    fn only_an_open_window_out_of_sight_is_hidden() {
+        two(|cx, first, _| {
+            assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false; 3]);
+            OPEN.with_borrow_mut(|open| open[1].visible = false);
+            assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
+            cx.update_window(first, |_, window, _| report(window)).unwrap();
+            assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
+        });
+    }
+
+    #[test]
+    fn a_photo_does_not_shrink_under_a_window_that_still_shows_it() {
+        use media::tests::{Photo, is_reading, kept, leave, paint_scaled, wait_until};
+        two(|cx, _, second| {
+            let photo = Photo::new("two-windows", 800, 600);
+            let id = photo.open();
+            loom_host_select_window(0);
+            wait_until(|| paint_scaled(id, 100., 1.));
+            assert_eq!(kept(id), Some((100, 75)));
+            loom_host_select_window(1);
+            assert!(paint_scaled(id, 350., 2.));
+            wait_until(|| kept(id) == Some((800, 600)));
+            loom_host_select_window(0);
+            assert!(paint_scaled(id, 100., 1.));
+            leave();
+            assert!(!is_reading(id));
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            loom_host_select_window(0);
+            leave();
+            assert!(is_reading(id));
+            wait_until(|| !is_reading(id));
+            assert_eq!(kept(id), Some((100, 75)));
+            media::reset();
+        });
+    }
+
+    #[test]
     fn text_goes_to_the_field_of_its_window() {
         two(|cx, first, second| {
             loom_host_select_window(0);
@@ -480,6 +539,29 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_new_window_opens_on_the_screen_of_the_front_window() {
+        two(|cx, first, second| {
+            let screens = [DisplayId::new(1), DisplayId::new(2)];
+            cx.platform().simulate_display_added(screens[1], None);
+            cx.platform().window(second).unwrap().simulate_move_to_display(screens[1]);
+            for (front, screen) in [(second, screens[1]), (first, screens[0])] {
+                cx.update_window(front, |_, window, _| window.activate_window()).unwrap();
+                cx.run_until_parked();
+                loom_host_open_window(7, c"Late".into(), 200., 100.);
+                cx.update(window::open_asked);
+                cx.run_until_parked();
+                let late = OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == 7).map(|pane| pane.window)).unwrap();
+                let shown = cx.update_window(late, |_, window, cx| window.display(cx).map(|shown| shown.id())).unwrap();
+                assert_eq!(shown, Some(screen));
+                loom_host_close_window(7);
+                cx.update(close_asked);
+                cx.run_until_parked();
+            }
+        });
+    }
+
     #[test]
     fn a_window_that_fails_to_open_is_reported() {
         two(|_, _, _| {
@@ -502,6 +584,24 @@ mod tests {
             assert_eq!(current(), 1);
             cx.update_window(second, |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
             assert!(GOT.take().contains(&Got::Frame(1, 300.)));
+        });
+    }
+
+    #[test]
+    fn a_request_made_outside_an_event_is_noticed_in_any_open_window() {
+        two(|cx, first, _| {
+            cx.run_until_parked();
+            cx.update_window(first, |_, window, cx| window::settle(window, cx)).unwrap();
+            assert!(!loom_host_asks());
+            for id in [0, 1] {
+                let old = loom_host_select_window(id);
+                window::loom_host_redraw();
+                loom_host_select_window(old);
+                assert!(loom_host_asks());
+                cx.update_window(first, |_, window, cx| window::settle(window, cx)).unwrap();
+                cx.run_until_parked();
+            }
+            assert!(!loom_host_asks());
         });
     }
 

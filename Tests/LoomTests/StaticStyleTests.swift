@@ -319,6 +319,53 @@ final class StaticStyleTests: XCTestCase {
         XCTAssertEqual(grown[1].storedStyle.opacity, 0.5)
     }
 
+    func testMovingOneElementKeepsItsSharedStyle() throws {
+        let document = try Document(data: LoomCompiler.compile("""
+        state moved = null
+        state shown = null
+        state tall = null
+        VStack {
+            for row in range(3) {
+                Rect().border("#123456", 2).shadow(radius: 3).frame(width: 40, height: 40)
+                    .offset(x: row == 1 ? moved : 0, y: row == 1 ? moved : 0)
+                    .scale(row == 1 ? moved : 1).rotation(row == 1 ? moved : 0).opacity(row == 1 ? shown : 1)
+            }
+            for row in range(3) {
+                Rect().border("#123456", 2).frame(width: 40, height: 40).scale(x: row == 1 ? moved : 1, y: row == 1 ? tall : 1)
+            }
+        }
+        """).encoded())
+        let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
+        let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
+        func rects(_ runtime: LoomRuntime) -> [Element] { runtime.root.children.flatMap(\.children).flatMap(\.children) }
+        let still = rects(runtime)[2].storedStyle, stillStretched = rects(runtime)[5].storedStyle
+        let values: [(Value, CGFloat?)] = [
+            (.double(0.25), 0.25), (.int(3), 3), (.null, nil), (.double(.nan), nil), (.int(3), 3), (.double(.infinity), nil), (.string("2"), 2), (.double(-0.5), -0.5),
+        ]
+        for ((value, number), (tall, height)) in zip(values, values.reversed()) {
+            for target in [reference, runtime] {
+                target.set("moved", value)
+                target.set("shown", value)
+                target.set("tall", tall)
+                _ = target.flush()
+            }
+            let shown = rects(runtime)[1].storedStyle
+            XCTAssertEqual(shown.offsetX, number ?? 0, "\(value)")
+            XCTAssertEqual(shown.offsetY, number ?? 0, "\(value)")
+            XCTAssertEqual(shown.scale, number ?? 1, "\(value)")
+            XCTAssertEqual(shown.rotation, number ?? 0, "\(value)")
+            XCTAssertEqual(shown.opacity, number ?? 1, "\(value)")
+            XCTAssertEqual(shown.borderWidth, 2)
+            XCTAssertEqual(shown, rects(reference)[1].storedStyle, "\(value)")
+            XCTAssertEqual(rects(runtime)[2].storedStyle, still, "\(value)")
+            let stretched = rects(runtime)[4].storedStyle
+            XCTAssertEqual(stretched.scaleX, number ?? 1, "\(value)")
+            XCTAssertEqual(stretched.scaleY, height ?? 1, "\(tall)")
+            XCTAssertEqual(stretched, rects(reference)[4].storedStyle, "\(value) \(tall)")
+            XCTAssertEqual(rects(runtime)[5].storedStyle, stillStretched, "\(value)")
+        }
+    }
+
     func testOpenCloseReleasesSharedStyles() {
         let document = LoomBenchStyleFixture.document(unique: false)
         var boxes: [() -> RareBox?] = []

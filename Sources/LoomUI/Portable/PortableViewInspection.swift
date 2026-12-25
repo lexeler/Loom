@@ -17,7 +17,16 @@ public final class LoomViewInput: LoomFocusObserver {
 }
 
 extension LoomView: LoomFocusObserver {
-    public func focusChanged(_ focused: Bool) { onKeyboardFocus?(focused) }
+    public func focusChanged(_ focused: Bool) {
+        if !focused {
+            documentTextInput?.unmark()
+            hostedTextSelection?.clear()
+            clearTextSelection()
+            if pointerLocked { releasePointerLock() }
+            hideInputCaptureHint()
+        }
+        onKeyboardFocus?(focused)
+    }
 }
 
 public extension LoomHostView {
@@ -25,7 +34,8 @@ public extension LoomHostView {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return .zero }
         var rect = bounds, view = self
         while let parent = view.superview {
-            rect = rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY)
+            rect = view.placed(rect)
+            if let viewport = view.viewport { rect = rect.intersection(viewport) }
             if parent.masksToBounds { rect = rect.intersection(parent.bounds) }
             guard !rect.isNull else { return .zero }
             view = parent
@@ -38,8 +48,29 @@ public extension LoomHostView {
     var inLiveResize: Bool { isLiveResizing }
 }
 
+@_spi(LoomDesktop) extension LoomView {
+    public func raises(_ element: Element) -> Bool {
+        switch LoomRaisedSpace(of: element, raisesInLists: aboveNativesInScrolls && liftsContentOverMedia && mediaFollowsScroll) {
+        case .root?: return true
+        case .scroll?: return aboveNativesInScrolls
+        case nil: return false
+        }
+    }
+
+    public var accessibilityRow: Element? {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
+        return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
+    }
+
+    public func leavesOutAccessibilityRow() -> (Element) -> Bool {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), !policy.includes || policy.model == nil else { return { _ in false } }
+        return { [weak self] in $0.style.id == policy.id && self?.wantsAccessibilityRowProxy($0) == true }
+    }
+}
+
 public extension LoomView {
-    private var focusedInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    internal var focusedOwnInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    internal var focusedInput: Element? { focusedOwnInput ?? focusedControl }
     private var inputs: [Element] { elements(where: LoomInputLookup.isInput, limit: .max) }
 
     var focusedFieldId: String? { focusedInput.flatMap(LoomFocusTraversal.fieldId) }
@@ -60,21 +91,20 @@ public extension LoomView {
         return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
     }
 
-    func textInputResponder(id: String) -> LoomFocusTarget? {
-        updateIfPending()
-        return element(id: id).flatMap(LoomInputLookup.input).map { LoomViewInput($0, in: self) }
-    }
+    func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
 
     func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
+        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
     }
+
+    func elementActivated(_ element: Element) { activeElement = element }
 
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {
-            guard focusedInput !== element else { return }
-            window.makeFirstResponder(LoomViewInput(element, in: self))
-        } else if focusedInput != nil {
+            guard focusedOwnInput !== element else { return }
+            window.makeFirstResponder(focusTarget(of: element))
+        } else if focusedOwnInput != nil {
             window.makeFirstResponder(nil)
         }
     }
@@ -86,6 +116,18 @@ extension LoomView: LoomFrameDriver {
         LoomHostMotion.play(frames)
         return { LoomHostMotion.stop(frames) }
     }
+}
+
+extension LoomView: LoomControlTimelineHost {
+    var reducesControlMotion: Bool { LoomPortableInput.shared.reducesMotion }
+    var animationLocalTime: Double { LoomHostMotion.now() }
+    func animationLocalTime(at hostTime: Double) -> Double { hostTime }
+}
+
+public enum LoomShaders {
+    public static var isAvailable: Bool { LoomView.makeSurface != nil }
+    public static func register(bundle: Bundle) {}
+    public static func compileError(_ document: Document) -> (message: String, line: Int, column: Int)? { nil }
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
@@ -120,14 +162,11 @@ public extension LoomView {
 
     func startSources() { runtime.activateSources() }
 
-    func layoutSubtreeIfNeeded() {
-        updateIfPending()
-        for case let view as LoomView in subviews { view.layoutSubtreeIfNeeded() }
+    func absoluteFrame(_ element: Element) -> CGRect { hosted.posedFrame(of: element) }
+
+    func renderedFrame(_ element: Element) -> CGRect {
+        RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
     }
-
-    func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
-
-    func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
@@ -135,12 +174,12 @@ public extension LoomView {
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
 
-    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point) { $0.isInteractive(nativeKinds: context.nativeControls) } }
+    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }
 
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
         if interactiveElement(at: point) != nil { return true }
-        guard let hit = hitTest(CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)) else { return false }
+        guard let hit = hitTest(placed(point)) else { return false }
         return hit !== self
     }
 
@@ -150,39 +189,91 @@ public extension LoomView {
         return (id, entry.generation, entry.layout)
     }
 
-    func hideFromAccessibility() { isAccessibilityHidden = true }
-
-    func scrollWheel(with event: LoomInputEvent) { _ = surface.scroll(event, at: convert(event.locationInWindow, from: nil)) }
+    func hideFromAccessibility() {
+        isAccessibilityHidden = true
+        hostAccessibilityIsElement = { false }
+        hostAccessibilityChildren = { _ in [] }
+    }
+    var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
-        updateIfPending()
-        return surface.snapshot(scale: scale)
+        snapshot(scale: scale, region: nil)
     }
 
-    @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {
-        LoomElementReach(element, in: bounds) { self.renderedFrame($0) }.isVisible
+    func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
+        snapshot(scale: window?.backingScaleFactor ?? SimpleLayer.screenScale, region: region)
     }
 
-    func interactionView(id: String) -> LoomHostView? {
+    private func snapshot(scale requested: CGFloat, region: CGRect?) -> LoomPixelImage? {
         updateIfPending()
-        interactionViews = interactionViews.filter { $0.value.superview === self }
-        guard let element = element(id: id) else { return nil }
-        let view = interactionViews[id] ?? LoomHostView(frame: .zero)
-        view.isEventLess = true
-        view.frame = renderedFrame(element)
-        if view.superview == nil { addSubview(view) }
-        interactionViews[id] = view
-        return view
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
+              let document = surface.snapshot(scale: pixels.scale) else { return nil }
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
+        let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
+        let whole = drawingHostedLayers(over: base, scale: pixels.scale)
+        guard let region, region != bounds else { return whole }
+        let scale = pixels.scale
+        return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
+    }
+
+    @_spi(LoomTools) func snapshotPNG(scale: CGFloat) -> Data? {
+        guard let image = snapshotImage(scale: scale).flatMap({ LoomPixelGrid($0) }) else { return nil }
+        var pixels: [UInt8] = []
+        pixels.reserveCapacity(image.width * image.height * 4)
+        for row in 0 ..< image.height {
+            for start in stride(from: row * image.bytesPerRow, to: row * image.bytesPerRow + image.width * 4, by: 4) {
+                let alpha = image.pixels[start + 3], divisor = max(1, Int(alpha))
+                for channel in stride(from: 2, through: 0, by: -1) { pixels.append(UInt8(min(255, (Int(image.pixels[start + channel]) * 255 + divisor / 2) / divisor))) }
+                pixels.append(alpha)
+            }
+        }
+        return LoomPortablePNG.encodeRGBA(width: image.width, height: image.height, pixels: pixels).map { Data($0) }
+    }
+
+    @_spi(LoomTools) static func withSoftwareSnapshot<T>(_ body: () throws -> T) rethrows -> T { try body() }
+
+    func renderedImage(of rect: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        updateIfPending()
+        return LoomElementPicturePlan.fits(rect.size, scale: scale) ? surface.picture(in: rect, scale: scale) : nil
+    }
+
+    func tokenRect(_ e: Element, token id: Int64) -> CGRect? {
+        updateIfPending()
+        guard sequence(first: e, next: \.parent).contains(where: { $0 === runtime.root }) else { return nil }
+        let origin = rect(of: e).origin
+        return surface.tokenRect(e, token: id)?.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    func interactionView(id: String) -> LoomHostView? { interactionView(id: id, capturesSnapshot: true) }
+
+    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? {
+        updateIfPending()
+        if let proxy = interactionProxies[id], proxy.superview !== self {
+            proxy.detach()
+            interactionProxies[id] = nil
+        }
+        return interactionProxy(id: id, capturesSnapshot: capturesSnapshot)
     }
 
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
         switch event.eventKind {
-        case .primaryDown, .primaryDragged, .primaryUp: return onHostPrimaryPointer?(event, point) == true
+        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
-        case .scroll: return onHostScrollWheel?(event) == true
+        case .scroll: return onHostScrollWheel?(event) == true || shouldScroll?(event) == false
         default: return false
         }
+    }
+
+    internal func surfaceTakes(_ event: LoomInputEvent) -> Bool {
+        updateIfPending()
+        return surface.deliver(event, at: convert(event.locationInWindow, from: nil))
+    }
+
+    internal func takesFirstPress(_ event: LoomInputEvent) -> Bool {
+        guard let firstMouse else { return true }
+        let keyed: Set<NodeKind> = [.timePicker, .codeField, .keyEntry]
+        return deepestElement(at: convert(event.locationInWindow, from: nil)) { keyed.contains($0.kind) } != nil || firstMouse(event)
     }
 
     func showInputCaptureHint() { surface.showInputCaptureHint() }
@@ -193,14 +284,22 @@ public extension LoomView {
     func focusField(id: String) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(LoomViewInput(input, in: self))
+        return window.makeFirstResponder(inputTarget(of: input))
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {
-        LoomInputLookup.first(in: runtime.root) { LoomViewInput($0, in: self) }
+        LoomInputLookup.first(in: runtime.root) { inputTarget(of: $0) }
     }
 
-    func passEvent() { eventPassed = true }
+    internal func focusTarget(of element: Element) -> LoomViewInput {
+        if let current = window?.focusTarget as? LoomViewInput, current.view === self, current.element === element { return current }
+        return LoomViewInput(element, in: self)
+    }
+
+    func passEvent() {
+        eventPassed = true
+        surface.passEvent()
+    }
 
     @discardableResult
     func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
@@ -210,6 +309,27 @@ public extension LoomView {
         let taken = handle(name, arguments, directInput: directInput) && !eventPassed
         eventPassed = outer
         return taken
+    }
+}
+
+extension LoomView: LoomInteractionHost {
+    var interactionRoot: Element { runtime.root }
+    var interactionBounds: CGRect { bounds }
+    func interactionElement(_ id: String) -> Element? { element(id: id) }
+    func interactionFrame(_ element: Element) -> CGRect { renderedFrame(element) }
+    func interactionRadius(_ element: Element) -> CGFloat { (element.renderObject as? SimpleLayer)?.cornerRadius ?? 0 }
+    func interactionDidChange() {
+        dropRenderedText()
+        LoomHostMotion.requestFrame()
+    }
+    func concealElement(_ element: Element, _ hidden: Bool) { surface.conceal(element, hidden) }
+
+    func makeInteractionProxy(_ id: String) -> LoomInteractionView {
+        LoomInteractionView(host: self, elementId: id)
+    }
+
+    func attachInteractionProxy(_ proxy: LoomInteractionView) {
+        if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
     }
 }
 #endif

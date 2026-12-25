@@ -22,7 +22,7 @@ extension Screen {
                   LoomLazyAnchor.isAttached(target, in: source.runtime) else { return nil }
             let viewport = CGRect(origin: .zero, size: source.viewport)
             let visible = LoomElementReach(target, in: viewport) { element in
-                source.window(element).bounds(CGRect(origin: .zero, size: element.frame.size))
+                source.layer(element).bounds(CGRect(origin: .zero, size: element.layerFrame.size))
             }.visibleFrame
             guard !visible.isEmpty else { return nil }
             frame = frame.intersection(source.placement.bounds(visible))

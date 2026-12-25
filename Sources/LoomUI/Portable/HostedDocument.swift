@@ -25,6 +25,38 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
         return r
     }
 
+    func posedFrame(of element: Element) -> CGRect { posed(element.frame, of: element) }
+
+    func posedLayerFrame(of element: Element) -> CGRect { posed(Self.layerFrame(of: element), of: element) }
+
+    func posedLayerFrame(of element: Element, in root: Element) -> CGRect {
+        posed(Self.layerFrame(of: element), of: element, in: root).offsetBy(dx: -root.frame.minX, dy: -root.frame.minY)
+    }
+
+    func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }
+
+    private static func layerFrame(of element: Element) -> CGRect { element.insetsLayer ? element.frame.inset(by: element.style.padding) : element.frame }
+
+    func posedPoint(_ local: CGPoint, in element: Element) -> CGPoint {
+        posed(CGRect(x: element.frame.minX + local.x, y: element.frame.minY + local.y, width: 0, height: 0), of: element).origin
+    }
+
+    private func posed(_ frame: CGRect, of element: Element, in root: Element? = nil) -> CGRect {
+        lifted(Poses.pose(element).map(frame.applying) ?? frame, above: element, in: root)
+    }
+
+    private func lifted(_ frame: CGRect, above element: Element, in root: Element? = nil) -> CGRect {
+        var r = frame, p = element === root ? nil : element.parent
+        while let x = p {
+            p = x === root ? nil : x.parent
+            if x.kind.isTransparent { continue }
+            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
+            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
+            if let t = Poses.pose(x) { r = r.applying(t) }
+        }
+        return r
+    }
+
     func hit(_ point: CGPoint, where match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
         hit(runtime.root, point, match)
     }
@@ -69,7 +101,7 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
             return nil
         }
         var p = p
-        if e.hitFlags & Poses.hitPosed != 0 {
+        if Poses.isPosed(e) {
             guard let q = Poses.unpose(e, p) else { return nil }
             p = q
         }

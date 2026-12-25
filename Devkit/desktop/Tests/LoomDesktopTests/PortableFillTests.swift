@@ -42,6 +42,25 @@ final class PortableFillTests: XCTestCase {
         XCTAssertEqual(px(23, 5), [0, 0, 0, 0], "an instance placed with no opacity is not drawn")
     }
 
+    func testPlacedInstancesKeepDrawingOutsideTheRecordBudget() throws {
+        let source = """
+        shader stackItem \"\"\"
+        LOOM_INSTANCE(stackItem) { return half4(half3(instance.args.rgb), 1); }
+        \"\"\"
+        shader stackPlace \"\"\"
+        LOOM_PLACE(stackPlace) {
+            float last = instance.index == 16.0 ? 1.0 : 0.0;
+            return float4x4(float4(64, 64, 128, 0), float4(last, 0, 1 - last, 1), float4(0), float4(1, 0, 0, 0));
+        }
+        \"\"\"
+        MetalView("stackItem", instances: 17, place: "stackPlace").frame(width: 128, height: 128).id("fill")
+        """
+        let (painter, element, _) = try stage(.untrusted, source)
+        let picture = try XCTUnwrap(painter.portableFills.placed("stackItem", place: "stackPlace", count: 17, for: element, size: CGSize(width: 128, height: 128),
+                                                                magnitude: 1, arguments: ShaderArguments([], painter.palette), time: 0, moving: false, turn: 1))
+        XCTAssertEqual(Array(picture.bgra.prefix(4)), [0, 0, 255, 255])
+    }
+
     private func stage(_ trust: LoomTrust, _ source: String = halves) throws -> (Painter, Element, LoomLayoutSession) {
         let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
         let session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: trust), measurer: type)

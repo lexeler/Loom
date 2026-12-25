@@ -2,6 +2,17 @@ import XCTest
 @testable import LoomUI
 
 final class GPUIFlatScenePlanTests: XCTestCase {
+    func testDrawnFillBudgetIncludesAlignmentAndScale() {
+        let height = CGFloat(LoomBitmapPlan.ownedLimit / 64 - 1)
+        let rect = CGRect(x: 0, y: 0, width: 16, height: height)
+        XCTAssertTrue(LoomGPUIFlatScenePlan.canCacheDrawnFill(rect, scale: 1))
+        XCTAssertFalse(LoomGPUIFlatScenePlan.canCacheDrawnFill(rect.offsetBy(dx: 0.25, dy: 0), scale: 1))
+        XCTAssertFalse(LoomGPUIFlatScenePlan.canCacheDrawnFill(rect, scale: 2))
+        XCTAssertFalse(LoomGPUIFlatScenePlan.canCacheDrawnFill(.zero, scale: 2))
+        XCTAssertFalse(LoomGPUIFlatScenePlan.canCacheDrawnFill(.infinite, scale: 2))
+        XCTAssertFalse(LoomGPUIFlatScenePlan.canCacheDrawnFill(rect, scale: .nan))
+    }
+
     func testFillAndStrokeRadii() {
         XCTAssertTrue(LoomGPUIFlatScenePlan.canDrawFill(ellipse: false, width: 20, height: 10))
         XCTAssertTrue(LoomGPUIFlatScenePlan.canDrawFill(ellipse: true, width: 20, height: 20))

@@ -274,5 +274,7 @@ final class MultilineTextFieldTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
         try paste("one\ntwo", into: "note")
         XCTAssertEqual(view.runtime.value(of: "note"), .string("one\ntwo"))
+        try paste("\r\n", into: "name")
+        XCTAssertEqual(view.runtime.value(of: "name"), .string("Anna Maria"))
     }
 }

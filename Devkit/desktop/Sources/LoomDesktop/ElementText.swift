@@ -21,7 +21,9 @@ final class ElementText {
 
     static func measured(_ e: Element) -> TextBlock? { (e.textLayout as? ElementText)?.measured ?? e.textLayout as? TextBlock }
 
-    func serves(_ e: Element, generation: Int) -> Bool { stamp == e.styleStamp && self.generation == generation }
+    func serves(_ e: Element, generation: Int) -> Bool {
+        stamp == e.styleStamp && self.generation == generation && key.indentsFromRight == e.style.indentsFromRight
+    }
 
     func block(width: CGFloat, make: () -> TextBlock) -> TextBlock {
         if let known = blocks.first(where: { $0.width == width || $0.block.layout.serves(width) }) { return known.block }
@@ -34,7 +36,8 @@ final class ElementText {
 
 extension Typesetter.Key {
     init(_ s: ElementStyle, _ content: Typesetter.Content, width: Double = .infinity) {
-        self.init(spans: content.spans, quotes: content.quotes, width: width, limit: s.lineLimit, truncation: Typesetter.Truncation(s.truncation), indent: Double(s.firstLineIndent),
-                  lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, smooth: s.smoothFonts, secret: content.secret)
+        let isCounter = !s.counter.isEmpty
+        self.init(spans: content.spans, quotes: content.quotes, width: isCounter ? .infinity : width, limit: isCounter ? 1 : s.lineLimit, truncation: Typesetter.Truncation(s.truncation),
+                  indent: Double(s.firstLineIndent), indentsFromRight: s.indentsFromRight, lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, smooth: s.smoothFonts, secret: content.secret)
     }
 }

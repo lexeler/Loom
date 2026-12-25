@@ -1,6 +1,15 @@
 import Foundation
 import LoomCore
 
+struct LoomPaintedCell {
+    let position: CGPoint
+    let bounds: CGRect
+
+    func cornerRadius(_ radius: CGFloat) -> CGFloat {
+        min(radius, min(bounds.width, bounds.height) / 2)
+    }
+}
+
 enum LoomLayoutMove: Equatable {
     case settled
     case curve

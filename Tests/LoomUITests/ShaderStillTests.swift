@@ -4,7 +4,7 @@ import Metal
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class ShaderStillTests: XCTestCase {
     func testAdmission() throws {
@@ -117,6 +117,41 @@ final class ShaderStillTests: XCTestCase {
         XCTAssertNotEqual(sharp, soft)
         XCTAssertEqual(soft[3], 255)
         window.close()
+    }
+
+    @MainActor func testPicturesHoldRunningShadersAndEffectsThatWaitForTheirCapture() throws {
+        guard LoomShaders.isAvailable, LoomShaders.shared.pipeline("gradient") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
+        func open(_ animated: Bool) throws -> LoomView {
+            let document = try LoomCompiler.compile(##"""
+            VStack(spacing: 0) {
+                MetalView("gradient", "#FF0000", "#0000FF", 0, animated: \##(animated)).frame(width: 32, height: 16).cornerRadius(6)
+                Rect().fill("#00FF00").frame(width: 32, height: 16).colorEffect("identity", animated: \##(animated))
+                MetalView("quad", "#0000FF", animated: \##(animated), instances: [["key": 0, "x": 8, "y": 8, "width": 8, "height": 8]]).frame(width: 32, height: 16)
+                HStack(spacing: 0) { Rect().fill("#FF0000").frame(width: 16, height: 16); Rect().fill("#0000FF").frame(width: 16, height: 16) }
+                    .layerEffect("identity", passes: [["blur": 2]], animated: \##(animated))
+            }
+            """##, trust: .app)
+            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 32, height: 64))
+            view.updateNow()
+            return view
+        }
+        let still = try open(false)
+        let waiting = pixels(try XCTUnwrap(still.snapshotImage(scale: 1)))
+        settle()
+        let settled = pixels(try XCTUnwrap(still.snapshotImage(scale: 1)))
+        XCTAssertEqual(waiting, settled)
+        for (x, y, color) in [(16, 24, [0, 255, 0, 255]), (8, 40, [0, 0, 255, 255])] {
+            let shown = settled[(y * 32 + x) * 4 ..< (y * 32 + x + 1) * 4]
+            XCTAssertLessThanOrEqual(zip(shown, color).map { abs(Int($0) - $1) }.max() ?? 255, 4, "\(Array(shown)) at \(x), \(y)")
+        }
+
+        let running = try open(true)
+        let first = pixels(try XCTUnwrap(running.snapshotImage(scale: 1)))
+        XCTAssertLessThanOrEqual(zip(first, settled).map { abs(Int($0) - Int($1)) }.max() ?? 255, 2)
+        settle()
+        XCTAssertLessThanOrEqual(zip(pixels(try XCTUnwrap(running.snapshotImage(scale: 1))), settled).map { abs(Int($0) - Int($1)) }.max() ?? 255, 2)
+        func stills(_ layer: CALayer) -> Int { (layer is LoomShaderStillLayer ? 1 : 0) + (layer.sublayers ?? []).reduce(0) { $0 + stills($1) } }
+        XCTAssertEqual(stills(running.content), 0)
     }
 
     func testCacheKeepsImagesInUseAndBoundsIdleOnes() throws {

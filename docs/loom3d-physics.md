@@ -51,7 +51,7 @@ let xf = world.interpolatedTransform(box, alpha: 0.5)
 
 `Loom3DPhysics` is a standalone SwiftPM target. It uses `LoomWorkers` for parallel work and `LoomSIMD` for math. On Linux and Windows, `LoomSIMD` uses `LoomPortableSIMD`. Run `swift build --target Loom3DPhysics` and `swift test --filter Loom3DPhysicsTests` without the Metal renderer.
 
-- **Shapes** (`P3Geometry`): `sphere`, `box`, `capsule` (along local Y), `hull(points:)` (convex hull of up to `limits.maxHullPoints` points, built once at creation; the hull has 3…64 vertices and at most 128 faces), `mesh(vertices:indices:)` and `heightfield` (static bodies only; exactly `rows × columns` samples, at most 2²¹, where a height that is not finite or exceeds 10¹² in magnitude becomes 0). A body can have several shapes, each with a local position and rotation. Mass, centre of mass and the full inertia tensor come from the shapes (hulls are integrated over tetrahedra).
+- **Shapes** (`P3Geometry`): `sphere`, `box`, `capsule` (along local Y), `hull(points:)` (convex hull of up to `limits.maxHullPoints` points, built once at creation; the hull has 3…64 vertices and at most 128 faces), `mesh(vertices:indices:)` and `heightfield` (static bodies only; exactly `rows × columns` samples, at most 2²¹, where a height that is not finite or exceeds 10¹² in magnitude becomes 0). A body can have several shapes, each with a local position and rotation. `addShapes` adds several in one call and works out the mass once, with the same result as one `addShape` after another. Mass, centre of mass and the full inertia tensor come from the shapes (hulls are integrated over tetrahedra).
 - **Joints** (`P3JointDef`): `ball`; `hinge` with limit, motor and spring; `fixed`; `slider` with limit, motor and spring; `distance`, which is rigid, a spring (`enableSpring`, `hertz`, `dampingRatio`) or a rope with min and max (`enableLimit`). Anchors and axes can be given in world space (`worldAnchor`, `worldAnchorB`, `worldAxis`) or in body space. Read-back: `hingeAngle`, `sliderTranslation`, `setMotorSpeed`.
 - **Queries**: `rayCastClosest` (exact for every shape), `shapeCast` (sphere, box or capsule swept along a translation, by conservative advancement on GJK distance) and `overlap`.
 - **Events**: `beginContactEvents` / `endContactEvents` (shapes with `enableEvents`; point, normal and approach speed) and `sensorBeginEventsList` / `sensorEndEventsList` (`isSensor` shapes), each an array of `P3ContactEvent` for the last step. All four are capped at `limits.maxEventsPerStep`.
@@ -60,6 +60,8 @@ let xf = world.interpolatedTransform(box, alpha: 0.5)
 
 Each world tracks the most recently prepared box hull and reuses it for matching local half-extents. The shared hull describes geometry. Each shape owns its transform, material and body reference.
 
+A convex hull of more than 12 points is first walked face by face (`HullWrap.swift`), four points at a time. Only points close to one of those faces, or almost on one line, are then tried as the three points of a side, in the order in which every triple would be tried, so the hull is the same to the last bit. If the walk doesn't close, as with nearly flat points, every triple is tried.
+
 ## Step
 
 `step(dt, substeps:)` (substeps default 4, clamped to 1…16; a `dt` outside 10⁻⁷…1 s only clears the event lists) runs these stages, in this order:
@@ -67,8 +69,8 @@ Each world tracks the most recently prepared box hull and reuses it for matching
 1. **Pairs.** Only moved proxies query the trees. New pairs go into an open-addressing pair map. Above 256 moved proxies the queries run in parallel, and contacts are created serially in proxy order.
 2. **Collide.** Every contact gets a new manifold of up to 4 points, in parallel above 256 contacts with one scratch arena per worker, while one worker rebuilds the enlarged part of the dynamic tree. A tight AABB test (inflated by the speculative distance) runs before the narrowphase. Begin and end touching, events and destroyed pairs are then applied serially in a fixed order.
 3. **Solve** (soft step). See [Solver](#solver).
-4. **Finalize.** Positions and rotations are written back from the solver's deltas. Sleep timers are updated. A body that left its fat box enlarges its tree leaf, or is marked fast for continuous collision.
-5. **Continuous.** Fast bodies are swept against static shapes (and bullets against dynamic ones too) by conservative advancement on GJK distance. A hit moves the body back to the time of impact.
+4. **Finalize.** Positions and rotations are written back from the solver's deltas. Sleep timers are updated. A body whose tight box, enlarged by the 2 cm speculative distance, no longer fits in its fat box enlarges its tree leaf, so anything near enough for a contact has its pair in the next step. A body that moved too far in the step is marked fast for continuous collision instead.
+5. **Continuous.** Fast bodies are swept against static shapes (and bullets against dynamic ones too) by conservative advancement on GJK distance. A shape that already touches the obstacle at the start is swept again at 0.7 of its size around its middle, then at 0.7 of that and so on down to a fiftieth, so that a body held at one corner can't swing through a thin wall. A sphere around the centre of mass can't swing and is left out. A hit moves the body back to the time of impact, and its fat box is tested in the same way, so that the next step has a contact at the surface.
 6. **Sleep.** Union-find islands over touching contacts and joints. An island sleeps when every body in it has been slower than 0.05 m/s for 0.5 s. A running motor keeps its island awake, and so does a moving kinematic body that touches it or is joined to it. A kinematic body that starts to move, or any body that `setTransform` moves, wakes the bodies that touch it or are joined to it.
 
 A step with nothing awake returns after the pair update.
@@ -118,6 +120,7 @@ Barrier cost grows with machine load, so small worlds stay on one thread. Parall
 ## Memory
 
 - Every buffer is a `P3Buffer`: a contiguous arena that doubles when a count first passes its capacity and is then reused by every step. There are no classes, ARC traffic or existentials in the step; per-worker narrowphase scratch arenas (`P3Scratch`) are allocated once per world.
+- A world that reaches 512 contacts keeps a list of the contacts of every body (`P3ContactEnds`) until it has fewer than 256. Removing a body, `visitTouching` and a joint between two bodies then go through that list instead of all contacts, in the same order. A body that has more than 1/16 of all contacts, and every smaller world, still scans them all.
 - Steps make no allocations once the world has reached its peak contact count (`testNoAllocationsOnceWarm`, with 1 and 4 workers, joints and every shape).
 
 ## Trust budgets and watchdog
@@ -172,7 +175,7 @@ The table reports avg, median, p95 and max ms, M instructions per step (whole pr
 - **continuous collision:** no tunnelling through a 10 cm wall or a single triangle at 250–300 m/s;
 - **events and sleep:** contact and sensor events; islands sleep and wake, including when a heightfield tile changes;
 - **allocations:** none once warm;
-- **robustness:** limits and the watchdog; random world operations with extreme values stay in bounds and every refused create reports a reason (`AdmissionFuzzTests`); destroying a body keeps contacts consistent; the hull builder's mass matches a box.
+- **robustness:** limits and the watchdog; random world operations with extreme values stay in bounds and every refused create reports a reason (`AdmissionFuzzTests`); destroying a body keeps contacts consistent; the hull builder's mass matches a box, and its hulls match the ones found by trying every triple (`HullBuildTests`).
 
 `swift test --filter 'Physics3DFlowTests|Scene3DPhysicsLeakTests'` covers the document side: compile, fall and settle with events and a stopped clock, actions and queries, element removal, static and kinematic following, hinge motors and joints waiting for their target, compounds, trust caps, determinism and leaks.
 

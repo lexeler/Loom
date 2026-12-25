@@ -1,7 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
-import LoomUI
+@_spi(LoomTools) import LoomUI
 
 extension LoomCompilation {
     private static let editorPreludeCache = LoomCompiler.PreludeCache()
@@ -9,7 +9,7 @@ extension LoomCompilation {
     static func inProcess(_ source: String, prelude: String?, libraries: LoomLibraries?, trust: LoomTrust, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, shaderError: (Document) -> (message: String, line: Int, column: Int)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         do {
             var warnings: [Failure] = []
-            let (document, map) = try LoomCompiler.compileWithSourceMap(source, prelude: prelude, preludeCache: editorPreludeCache, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID, moduleParseCache: moduleParseCache, warnings: { warnings.append(Failure(message: $0.message, line: $0.line, column: $0.column)) })
+            let (document, map) = try LoomCompiler.compileWithSourceMap(source, prelude: prelude, preludeCache: editorPreludeCache, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID, moduleParseCache: moduleParseCache, performanceChecks: requestsPerformanceChecks, warnings: { warnings.append(Failure(message: $0.message, line: $0.line, column: $0.column)) })
             lastWarnings = warnings
             if trust == .app, let e = shaderError(document) { throw Failure(message: e.message, line: e.line, column: e.column) }
             var checked = try Document(data: document.encoded())

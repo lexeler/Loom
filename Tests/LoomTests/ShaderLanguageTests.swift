@@ -7,11 +7,14 @@ final class ShaderLanguageTests: XCTestCase {
     static let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     static func builtInCorpus() throws -> [(name: String, source: String)] {
-        let text = try String(contentsOf: packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8)
+        builtInCorpus(try String(contentsOf: packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8))
+    }
+
+    static func builtInCorpus(_ text: String) -> [(name: String, source: String)] {
         var chunks: [String] = []
         var current = ""
         var depth = 0
-        for line in text.components(separatedBy: "\n") {
+        for line in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             if depth == 0, current.isEmpty, line.hasPrefix("#") || line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             current += line + "\n"
             depth += line.filter { $0 == "{" }.count - line.filter { $0 == "}" }.count
@@ -34,6 +37,16 @@ final class ShaderLanguageTests: XCTestCase {
         }
     }
 
+    func testBuiltInCorpusReadsLFAndCRLFIdentically() throws {
+        let text = try String(contentsOf: Self.packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8)
+        let lf = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let expected = Self.builtInCorpus(lf)
+        let actual = Self.builtInCorpus(lf.replacingOccurrences(of: "\n", with: "\r\n"))
+        XCTAssertGreaterThanOrEqual(expected.count, 16)
+        XCTAssertEqual(actual.map(\.name), expected.map(\.name))
+        XCTAssertEqual(actual.map(\.source), expected.map(\.source))
+    }
+
     func testBuiltInShadersAreInsideTheSubset() throws {
         let corpus = try Self.builtInCorpus()
         XCTAssertGreaterThanOrEqual(corpus.count, 16)
@@ -52,7 +65,7 @@ final class ShaderLanguageTests: XCTestCase {
                 failures.append("\(name): \(error)")
             }
         }
-        XCTAssertEqual(failures, ["loom_blob: 26:25: a for loop counts with constants: for (int i = 0; i < 8; i++); for a bound known only at run time, loop to a constant maximum and break"])
+        XCTAssertEqual(failures, [])
     }
 
     func testWGSLFixturesAreCurrent() throws {
@@ -77,12 +90,27 @@ final class ShaderLanguageTests: XCTestCase {
             return float4x4(float4(center, 6.0 + u.args[0].x, a), float4(1, 0.5, 0, 1), float4(0), float4(fract(a), 0, 0, 0));
         }
         """)
-        for (name, source) in try Self.builtInCorpus() + [material, place] {
+        let search = ("open_search", """
+        LOOM_FILL(open_search) {
+            uint2 cell = uint2(position) % 7u + 1u;
+            float3 light = float3(float2(cell), u.time);
+            int reach = int(ceil(u.args[0].x));
+            for (int turn = 0; turn < 12 && any(light < 0.1 || light > 1.0); turn++) { light *= 0.85; }
+            float total = 0;
+            for (int i = -reach; i <= reach; i++) {
+                if (i == 0) { continue; }
+                total += 1.0 / float(i * i);
+            }
+            light = select(light, 1.0 - light, light >= 0.5);
+            return half4(half3(light * total), all(!(light < 0.0)) ? 1.0h : 0.0h);
+        }
+        """)
+        for (name, source) in try Self.builtInCorpus() + [material, place, search] {
             guard let program = try? LoomShaderLanguage.compile(source, name: name) else { continue }
             let file = dir.appendingPathComponent("\(name).wgsl")
             expected.insert(file.lastPathComponent)
             if update { try program.wgslSource().write(to: file, atomically: true, encoding: .utf8) }
-            XCTAssertEqual(try? String(contentsOf: file, encoding: .utf8), program.wgslSource(), "\(name): run with LOOM_UPDATE_SHADER_FIXTURES=1")
+            XCTAssertEqual(try? String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n"), program.wgslSource(), "\(name): run with LOOM_UPDATE_SHADER_FIXTURES=1")
         }
         let present = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".wgsl") })
         XCTAssertEqual(present, expected)
@@ -119,7 +147,14 @@ final class ShaderLanguageTests: XCTestCase {
             ("LOOM_FILL(s) { device float *p; return half4(1); }", "unknown type device"),
             ("LOOM_FILL(s) { float a = 1; float *p = &a; return half4(1); }", "pointers"),
             ("LOOM_FILL(s) { float a = 0; while (a < 1) { a += 0.1; } return half4(a); }", "while loops"),
-            ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < int(u.time); i++) { a += 1; } return half4(a); }", "counts with constants"),
+            ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < 9; a += 1) { a += 1; } return half4(a); }", "moves it by a constant"),
+            ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < 9; i += int(u.time)) { a += 1; } return half4(a); }", "moves it by a constant"),
+            ("LOOM_FILL(s) { float a = 0; int n = int(u.time); for (int i = 0; i < n; i++) { for (int j = 0; j < n; j++) { a += 1; } } return half4(a); }", "give this one a smaller bound"),
+            ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < min(int(u.time), 5000); i++) { a += 1; } return half4(a); }", "can run 5000"),
+            ("LOOM_FILL(s) { return half4(any(position)); }", "any takes a bool vector"),
+            ("LOOM_FILL(s) { return half4(any(position < float3(1))); }", "does not apply to float2 and float3"),
+            ("LOOM_FILL(s) { if (position < 1) { return half4(1); } return half4(0); }", "a condition is a bool; got bool2"),
+            ("LOOM_FILL(s) { return half4(select(position, position, position.xyx < 1).x); }", "a bool2 for float2"),
             ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < 2000; i++) { a += 1; } return half4(a); }", "at most 1024"),
             ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < 1000; i++) { for (int j = 0; j < 1000; j++) { a += 1; } } return half4(a); }", "nested for loops"),
             ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < 8; i--) { a += 1; } return half4(a); }", "never ends"),
@@ -186,6 +221,42 @@ final class ShaderLanguageTests: XCTestCase {
         }
     }
 
+    func testOpenLoopsKeepTheSmallestLimitTheirBoundGives() throws {
+        let cases = [
+            ("for (int i = 0; i < n; i++)", 1024),
+            ("for (int i = -n; i <= n; i++)", 1024),
+            ("for (int i = 0; i < 12 && a < 3; i++)", 12),
+            ("for (int i = 0; a < 3 && i < 12 && i <= 5; i++)", 6),
+            ("for (int i = 0; i < (n > 3 ? 24 : 7); i += 5)", 5),
+            ("for (int i = 0; min(n, 32) > i; i++)", 32),
+            ("for (int i = 9; i > max(n, 2); i--)", 7),
+            ("for (int i = 9; i >= clamp(n, 1, 4); i--)", 9),
+            ("for (uint i = 0; i < uint(n); i++)", 1024),
+            ("for (uint i = 0; i < min(uint(n), 9u); i++)", 1024),
+            ("int r = n > 4 ? -1 : 4; for (int i = -r; i <= r; i++)", 9),
+            ("int r = min(n, 20); for (int i = -r; i <= r; i++)", 41),
+            ("int r = min(n, 20); r += 1; for (int i = -r; i <= r; i++)", 1024),
+            ("int r = clamp(n, 2, 6), q = r + 3; for (int i = r; i < q; i++)", 7),
+            ("int r = min(n, 5); for (int i = 0; i < r - 9; i++)", 1),
+            ("int r = clamp(n, 1, 2147483647); for (int i = 0; i < r + 9; i++)", 1024),
+            ("int r = min(n / 2 % 9, 4 * 5); for (int i = 0; i < r; i++)", 20),
+            ("int i = 4; for (int i = 0; i < 5 - i; i++)", 1024),
+            ("const int i = 4; for (int i = 0; i < i * 2; i++)", 1024),
+            ("const int i = 4; for (int i = 0; i < 9 && i < i + 1; i++)", 9),
+            ("int r = clamp(n, 1, 2147483647); for (int i = r + 9; i < 20; i++)", 1024),
+            ("int r = min(n, 4u); for (int i = 0; i < r; i++)", 1024),
+            ("int r = 7; if (a > 1) { int r = n; a += float(r); } for (int i = 0; i < r; i++)", 7),
+        ]
+        for (header, count) in cases {
+            let program = try LoomShaderLanguage.compile("LOOM_FILL(s) { float a = 0; int n = int(u.time); \(header) { a += 1; } return half4(a); }", name: "s")
+            let counts = program.entry.body.compactMap { stmt -> Int? in
+                if case let .loop(_, _, count, _, _) = stmt { return count }
+                return nil
+            }
+            XCTAssertEqual(counts, [count], header)
+        }
+    }
+
     func testImplicitConversionsBecomeExplicit() throws {
         let program = try LoomShaderLanguage.compile("""
         static float twice(float x) { return x * 2; }
@@ -238,6 +309,7 @@ final class ShaderLanguageTests: XCTestCase {
         for (name, source) in try Self.builtInCorpus() {
             if let program = try? LoomShaderLanguage.compile(source, name: name) { seeds.append(program.value) }
         }
+        _ = try XCTUnwrap(seeds.first, "The built-in shader corpus must compile before it can be mutated")
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ n: Int) -> Int {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407

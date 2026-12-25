@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE && !canImport(CoreText)
 import Foundation
+import LoomCompiler
 import LoomCore
 @testable import LoomUI
 import XCTest
@@ -7,7 +8,7 @@ import XCTest
 final class HostTextRegistryTests: XCTestCase {
     private final class Shaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10) }
+            text.utf16.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10, rightToLeft: (0x590 ... 0x5FF).contains($0.element)) }
         }
     }
 
@@ -47,6 +48,17 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertEqual(registry.cost, 0)
     }
 
+    private func places(_ text: String) throws -> [String] {
+        try layout(text, width: 1000).pieces.map { "[\($0.text)] \(Int($0.frame.minX))..\(Int($0.frame.maxX))" }
+    }
+
+    func testARightToLeftPieceBeginsAtItsLastLetterAndNotAtTheSpaceAfterIt() throws {
+        XCTAssertEqual(try places("אב cd 12 הו"), ["[ הו] 0..30", "[cd 12] 30..80", "[אב] 90..110"])
+        XCTAssertEqual(try places("אב  cd"), ["[cd] 0..20", "[אב] 40..60"])
+        XCTAssertEqual(try places("ab אב cd"), ["[ab ] 0..30", "[אב] 30..50", "[ cd] 50..80"])
+        XCTAssertEqual(try places("ab cd "), ["[ab cd ] 0..60"])
+    }
+
     func testAScopeLeavesAlone() throws {
         let registry = LoomHostText(), text = try layout()
         XCTAssertEqual(registry.admit([("row/1", text), ("row/2", text), ("rows/1", text)])?.count, 3)
@@ -54,6 +66,15 @@ final class HostTextRegistryTests: XCTestCase {
         registry.removeScope("row")
         XCTAssertNil(registry.layout("row/1"))
         XCTAssertNotNil(registry.layout("rows/1"))
+    }
+
+    func testALayerHostKeepsItsOwnRegistry() throws {
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: false), document = try LoomCompiler.compile("Rect()")
+        for host in [LoomLayerHost(document: document, trust: .app, hostTextRegistry: registry),
+                     LoomLayerHost(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, hostTextRegistry: registry)] {
+            XCTAssertTrue(host.view.hostTextRegistry === registry)
+        }
+        XCTAssertNil(LoomLayerHost(document: document, trust: .app).view.hostTextRegistry)
     }
 
     func testPiecesFollowStylesLinesAndCuts() throws {
@@ -80,6 +101,12 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertEqual(FontSpec(bold), FontSpec(size: 10, weight: "bold"))
         XCTAssertEqual(FontSpec(.systemFont(ofSize: 9, weight: .ultraLight)).weight, "ultraLight")
         XCTAssertEqual(FontSpec(.monospacedDigitSystemFont(ofSize: 9, weight: .regular)).digits, true)
+    }
+
+    func testAFontKeepsItsDesignAsADescription() {
+        XCTAssertNil(FontSpec(.systemFont(ofSize: 9)).designName)
+        for design in ["rounded", "serif", "monospaced", "app"] { XCTAssertEqual(FontSpec(LoomFont.systemFont(ofSize: 9).designed(design, size: 9)).designName, design) }
+        XCTAssertEqual(FontSpec(.monospacedSystemFont(ofSize: 9, weight: .regular)).designName, "monospaced")
     }
 }
 #endif

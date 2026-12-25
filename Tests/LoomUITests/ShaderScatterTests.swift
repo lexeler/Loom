@@ -87,6 +87,19 @@ final class ShaderScatterTests: XCTestCase {
         XCTAssertTrue(try scatter(source, [.list([.int(1)]), .null, .null, .list([.int(80)])], time: 0.2).allSatisfy { $0 == 0 })
     }
 
+    @MainActor func testAnEffectMadeBeforeItIsOnScreenKeepsDrawing() throws {
+        guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
+        let document = try LoomCompiler.compile(##"Rect().fill("#FF0000").frame(width: 8, height: 4).layerEffect("scatter", [2], [0.5], animated: true).id("target")"##, trust: .app)
+        let host = LoomLayerHost(document: document, theme: .light, initialState: [:], size: CGSize(width: 8, height: 4), trust: .app, scale: 2)
+        host.updateNow()
+        let shader = try XCTUnwrap((host.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        LoomShaders.ignoresVisibility = true
+        defer { LoomShaders.ignoresVisibility = false }
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while shader.draws < 5, Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertGreaterThanOrEqual(shader.draws, 5)
+    }
+
     #if DEBUG || LOOM_TEST_CLOCK
     @MainActor func testAnElementCountsTheShaderFramesItShows() throws {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }

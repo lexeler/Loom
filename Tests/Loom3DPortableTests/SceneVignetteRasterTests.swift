@@ -52,4 +52,19 @@ final class SceneVignetteRasterTests: XCTestCase {
             }
         }
     }
+
+    func testKeptGainsFollowTheSizeAndTheStrength() {
+        let gains = SceneVignette3D.Gains()
+        for (width, height, strength) in [(8, 6, Float(0.5)), (8, 6, 0.5), (6, 8, 0.5), (6, 8, 1), (5, 7, 1), (31, 23, 0.25), (8, 6, 0.5)] {
+            var kept = [UInt8](repeating: 200, count: width * height * 4), fresh = kept
+            let original = kept
+            XCTAssertTrue(SceneVignette3D.apply(strength, width: width, height: height, pixels: &kept, gains: gains))
+            XCTAssertTrue(SceneVignette3D.apply(strength, width: width, height: height, pixels: &fresh))
+            XCTAssertEqual(kept, fresh, "\(width) × \(height), \(strength)")
+            XCTAssertNotEqual(kept, original)
+            XCTAssertEqual(gains.bytes, (width + 1) / 2 * ((height + 1) / 2) * 4)
+        }
+        gains.clear()
+        XCTAssertEqual(gains.bytes, 0)
+    }
 }

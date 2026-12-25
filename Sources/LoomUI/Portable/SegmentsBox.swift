@@ -13,14 +13,16 @@ final class SegmentsBox {
         return LoomSegmentsGeometry.overlappingFrames(labelWidths: sizes.map { $0.width }, height: height)
     }
 
-    var hasIcons: Bool { key.icons.contains { !$0.isEmpty } }
-
     init(key: Key, boxes: [TextBox]) {
         self.key = key
         self.boxes = boxes
         self.sizes = boxes.enumerated().map { index, box in
             LoomSegmentsGeometry.itemSize(text: box.size, iconCount: key.icons.indices.contains(index) ? key.icons[index].count : 0)
         }
+    }
+
+    func size(_ style: ElementStyle, maxWidth: CGFloat) -> CGSize? {
+        LoomSegmentsGeometry.size(style, labelWidths: sizes.map(\.width), hasIcons: key.icons.contains { !$0.isEmpty }, maxWidth: maxWidth)
     }
 }
 

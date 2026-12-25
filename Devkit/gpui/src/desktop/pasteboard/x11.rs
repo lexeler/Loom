@@ -1,4 +1,5 @@
 use super::{Changes, Clipboard, Contents, FORMAT_LIMIT, PATIENCE, locked};
+use crate::desktop::selection::{self, Answers, Owned};
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -6,51 +7,29 @@ use std::{
 };
 use x11rb::{
     CURRENT_TIME, NONE,
-    connection::{Connection as _, RequestConnection as _},
-    errors::{ReplyError, ReplyOrIdError},
+    connection::Connection as _,
+    errors::ReplyError,
     protocol::{
         Event,
         xfixes::{ConnectionExt as _, SelectionEventMask},
-        xproto::{
-            Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, Property, PropertyNotifyEvent,
-            SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
-        },
+        xproto::{Atom, AtomEnum, ConnectionExt as _, Property, Window},
     },
     rust_connection::RustConnection,
-    wrapper::ConnectionExt as _,
 };
-
-const CHUNK: usize = 1 << 18;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
-        ATOM_PAIR,
         CLIPBOARD,
         INCR,
         LOOM_PASTEBOARD,
-        MULTIPLE,
         TARGETS,
-        TIMESTAMP,
     }
-}
-
-struct Owned {
-    contents: Vec<(Atom, Arc<[u8]>)>,
-    time: u32,
 }
 
 #[derive(Default)]
 struct Selection {
     own: Option<Owned>,
     foreign: Vec<String>,
-}
-
-struct Transfer {
-    requestor: Window,
-    property: Atom,
-    target: Atom,
-    data: Arc<[u8]>,
-    sent: usize,
 }
 
 struct Peer {
@@ -66,18 +45,9 @@ struct Desktop {
 
 impl Peer {
     fn connect() -> Option<Self> {
-        let (connection, index) = RustConnection::connect(None).ok()?;
+        let (connection, window) = selection::connect()?;
         let atoms = Atoms::new(&connection).ok()?.reply().ok()?;
-        let root = connection.setup().roots.get(index)?.root;
-        let window = Self::window(&connection, root).ok()?;
         Some(Self { connection, window, atoms })
-    }
-
-    fn window(connection: &RustConnection, root: Window) -> Result<Window, ReplyOrIdError> {
-        let window = connection.generate_id()?;
-        let events = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
-        connection.create_window(0, window, root, -1, -1, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &events)?.check()?;
-        Ok(window)
     }
 
     fn wait<T>(&self, wanted: impl Fn(Event) -> Option<T>) -> Option<T> {
@@ -160,85 +130,9 @@ impl Desktop {
         Ok(())
     }
 
-    fn convert(&self, requestor: Window, target: Atom, property: Atom, transfers: &mut Vec<Transfer>) -> Result<bool, ReplyError> {
-        let (connection, atoms) = (&self.peer.connection, &self.peer.atoms);
-        let selection = locked(&self.selection);
-        let Some(own) = &selection.own else { return Ok(false) };
-        if target == atoms.TARGETS {
-            let known = [atoms.TARGETS, atoms.TIMESTAMP, atoms.MULTIPLE].into_iter();
-            let targets: Vec<_> = known.chain(own.contents.iter().map(|(target, _)| *target)).collect();
-            connection.change_property32(PropMode::REPLACE, requestor, property, AtomEnum::ATOM, &targets)?.check()?;
-        } else if target == atoms.TIMESTAMP {
-            connection.change_property32(PropMode::REPLACE, requestor, property, AtomEnum::INTEGER, &[own.time])?.check()?;
-        } else {
-            let Some((_, data)) = own.contents.iter().find(|(offered, _)| *offered == target) else { return Ok(false) };
-            if data.len() <= CHUNK.min(connection.maximum_request_bytes() / 2) {
-                connection.change_property8(PropMode::REPLACE, requestor, property, target, data)?.check()?;
-            } else {
-                let events = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY);
-                connection.change_window_attributes(requestor, &events)?.check()?;
-                let size = data.len().try_into().unwrap_or(u32::MAX);
-                connection.change_property32(PropMode::REPLACE, requestor, property, atoms.INCR, &[size])?.check()?;
-                transfers.retain(|transfer| (transfer.requestor, transfer.property) != (requestor, property));
-                transfers.push(Transfer { requestor, property, target, data: Arc::clone(data), sent: 0 });
-            }
-        }
-        Ok(true)
-    }
-
-    fn convert_all(&self, requestor: Window, property: Atom, transfers: &mut Vec<Transfer>) -> Result<bool, ReplyError> {
-        let (connection, pair) = (&self.peer.connection, self.peer.atoms.ATOM_PAIR);
-        let list = connection.get_property(false, requestor, property, pair, 0, FORMAT_LIMIT as u32 * 2)?.reply()?;
-        let mut pairs: Vec<u32> = list.value32().into_iter().flatten().collect();
-        for [target, property] in pairs.as_chunks_mut::<2>().0 {
-            if *target == self.peer.atoms.MULTIPLE || *property == NONE || !self.convert(requestor, *target, *property, transfers)? {
-                *property = NONE;
-            }
-        }
-        connection.change_property32(PropMode::REPLACE, requestor, property, pair, &pairs)?.check()?;
-        Ok(true)
-    }
-
-    fn answer(&self, event: &SelectionRequestEvent, transfers: &mut Vec<Transfer>) -> Result<(), ReplyError> {
-        let property = if event.property == NONE { event.target } else { event.property };
-        let converted = if event.selection != self.peer.atoms.CLIPBOARD {
-            Ok(false)
-        } else if event.target == self.peer.atoms.MULTIPLE {
-            self.convert_all(event.requestor, property, transfers)
-        } else {
-            self.convert(event.requestor, event.target, property, transfers)
-        };
-        let reply = SelectionNotifyEvent {
-            response_type: SELECTION_NOTIFY_EVENT,
-            sequence: 0,
-            time: event.time,
-            requestor: event.requestor,
-            selection: event.selection,
-            target: event.target,
-            property: if converted.unwrap_or(false) { property } else { NONE },
-        };
-        self.peer.connection.send_event(false, event.requestor, EventMask::NO_EVENT, reply)?.check()
-    }
-
-    fn proceed(&self, event: &PropertyNotifyEvent, transfers: &mut Vec<Transfer>) -> Result<(), ReplyError> {
-        let waiting = |transfer: &Transfer| (transfer.requestor, transfer.property) == (event.window, event.atom);
-        let Some(index) = transfers.iter().position(waiting) else { return Ok(()) };
+    fn follow(&self, mut answers: Answers, refresh: mpsc::SyncSender<()>) {
         let connection = &self.peer.connection;
-        let transfer = &mut transfers[index];
-        let end = transfer.data.len().min(transfer.sent + CHUNK.min(connection.maximum_request_bytes() / 2));
-        let chunk = &transfer.data[transfer.sent..end];
-        let written = connection.change_property8(PropMode::REPLACE, event.window, event.atom, transfer.target, chunk)?.check();
-        let finished = chunk.is_empty() || written.is_err();
-        transfer.sent = end;
-        if finished {
-            transfers.swap_remove(index);
-        }
-        written
-    }
-
-    fn follow(&self, refresh: mpsc::SyncSender<()>) {
-        let mut transfers = Vec::new();
-        while let Ok(event) = self.peer.connection.wait_for_event() {
+        while let Ok(event) = connection.wait_for_event() {
             let _ = match event {
                 Event::XfixesSelectionNotify(e) => {
                     if e.owner == self.peer.window {
@@ -250,10 +144,13 @@ impl Desktop {
                     }
                     Ok(())
                 }
-                Event::SelectionRequest(e) => self.answer(&e, &mut transfers),
-                Event::PropertyNotify(e) if e.state == Property::DELETE => self.proceed(&e, &mut transfers),
+                Event::SelectionRequest(e) => {
+                    let selection = locked(&self.selection);
+                    answers.answer(connection, selection.own.as_ref().filter(|_| e.selection == self.peer.atoms.CLIPBOARD), &e)
+                }
+                Event::PropertyNotify(e) if e.state == Property::DELETE => answers.proceed(connection, &e),
                 Event::DestroyNotify(e) => {
-                    transfers.retain(|transfer| transfer.requestor != e.window);
+                    answers.forget(e.window);
                     Ok(())
                 }
                 _ => Ok(()),
@@ -300,6 +197,7 @@ pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
     peer.connection.xfixes_query_version(5, 0).ok()?.reply().ok()?;
     let events = SelectionEventMask::SET_SELECTION_OWNER | SelectionEventMask::SELECTION_WINDOW_DESTROY | SelectionEventMask::SELECTION_CLIENT_CLOSE;
     peer.connection.xfixes_select_selection_input(peer.window, peer.atoms.CLIPBOARD, events).ok()?.check().ok()?;
+    let answers = Answers::new(&peer.connection)?;
     let desktop = Desktop { peer, selection: Mutex::default() };
     if desktop.owner().ok()? != NONE {
         locked(&desktop.selection).foreign = Peer::connect()?.formats().unwrap_or_default();
@@ -313,6 +211,6 @@ pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
         }
     }).ok()?;
     let follower = Arc::clone(&desktop);
-    thread::Builder::new().name("loom-pasteboard".into()).spawn(move || follower.follow(refresh)).ok()?;
+    thread::Builder::new().name("loom-pasteboard".into()).spawn(move || follower.follow(answers, refresh)).ok()?;
     Some(Box::new(Shared(desktop)))
 }

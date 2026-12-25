@@ -43,6 +43,9 @@ public final class LoomCoreTextBackend {
     public struct Label: Hashable {
         let storage: NSAttributedString
 
+        public static func == (a: Self, b: Self) -> Bool { a.storage == b.storage }
+        public func hash(into hasher: inout Hasher) { hasher.combine(storage.string) }
+
         public static let empty = Label(input: NSAttributedString(string: ""))
 
         public init(_ text: String, font: LoomFont, color: LoomColor? = nil, alignment: LoomLabelAlignment? = nil, lineBreak: LoomLabelLineBreak? = nil, kern: CGFloat? = nil) {
@@ -91,7 +94,7 @@ public final class LoomCoreTextBackend {
         public var line: LoomShapedLine { LoomTypesetter.line(storage) }
 
         public func foreground(at index: Int) -> LoomColor? {
-            index >= 0 && index < length ? LoomCoreTextBackend.color(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
+            index >= 0 && index < length ? LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: index, effectiveRange: nil)) : nil
         }
 
         public func replacingForeground(_ color: LoomColor) -> Self {
@@ -223,14 +226,14 @@ extension LoomCoreTextBackend.Label {
             fields[.font] = font
             fields[LoomCoreTextBackend.colorKey] = inkFromContext ? nil : color ?? fallback
             fields[.init("LoomSpanIdentity")] = identity
-            fields[LoomCoreTextBackend.alignmentKey] = alignment
+            fields[LoomCoreTextBackend.alignmentKey] = alignment?.rawValue
             fields[.underlineStyle] = underline ? 1 : underlineStyle
             fields[.strikethroughStyle] = strikethrough ? 1 : strikeStyle
             fields[.backgroundColor] = background
             fields[.baselineOffset] = baseline
-            fields[.link] = linkValue ?? link
+            fields[.link] = (linkValue ?? link).map(LoomAttributeValue.stored)
             fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
-            fields[.kern] = kern
+            fields[.kern] = kern.map(Double.init)
             return fields
         }
     }

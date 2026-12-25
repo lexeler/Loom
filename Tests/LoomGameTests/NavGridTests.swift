@@ -225,6 +225,76 @@ final class NavGridTests: XCTestCase {
         }
     }
 
+    func testClearanceOfEveryCellMatchesTheDistanceToAllShapes() {
+        var random = Random(state: 41)
+        for turn in [0, 90, 45, 0.02, 89.98, 200, -33] as [Float] {
+            let blocked = (0..<9).map { k -> LoomNavShape in
+                let x = random.range(-11, 11), z = random.range(-11, 11)
+                return k % 3 == 0 ? circle(x, z, random.range(0.05, 3)) : box(x, z, random.range(0.05, 9), random.range(0.05, 2), turn)
+            }
+            let open = [box(random.range(-8, 8), random.range(-8, 8), 5, 1.5, turn), circle(random.range(-8, 8), 0, 1.5)]
+            let g = grid(blocked: blocked, open: open), cap = g.maxRadius + g.cell
+            for j in 0..<g.rows {
+                for i in 0..<g.columns {
+                    let x = g.originX + (Float(i) + 0.5) * g.cell, z = g.originZ + (Float(j) + 0.5) * g.cell
+                    let near = min(cap, blocked.map { $0.distance(x: x, z: z) }.min()!)
+                    let depth = open.map { -$0.distance(x: x, z: z) }.max()!
+                    XCTAssertEqual(g.clearance[j * g.columns + i], depth >= 0 ? max(near, depth) : near, accuracy: 1e-5, "\(turn) \(i) \(j)")
+                }
+            }
+        }
+    }
+
+    func testEveryKindOfLayoutChangeMatchesAFreshGrid() {
+        var random = Random(state: 97)
+        func shape() -> LoomNavShape {
+            let x = random.range(-12, 12), z = random.range(-12, 12)
+            return random.unit() < 0.4 ? circle(x, z, random.range(0.1, 2)) : box(x, z, random.range(0.1, 6), random.range(0.1, 6), random.range(0, 360))
+        }
+        var blocked = (0..<12).map { _ in shape() }, open = (0..<3).map { _ in shape() }
+        let g = grid(blocked: blocked, open: open)
+        for step in 0..<240 {
+            let k = Int(random.range(0, Float(blocked.count) - 0.5))
+            switch step % 8 {
+            case 0: blocked[k] = shape()
+            case 1: blocked.remove(at: k)
+            case 2: blocked.insert(shape(), at: k)
+            case 3: blocked.swapAt(0, k)
+            case 4: open[step % 3] = shape()
+            case 5: (blocked[k], open[0]) = (open[0], blocked[k])
+            default: blocked[k] = circle(blocked[k].x * 0.98, blocked[k].z * 0.98, 0.4)
+            }
+            g.update(blocked: blocked, open: open)
+            let fresh = grid(blocked: blocked, open: open)
+            XCTAssertEqual(g.clearance, fresh.clearance, "step \(step)")
+            for _ in 0..<20 {
+                let p = SIMD2(random.range(-10, 10), random.range(-10, 10))
+                XCTAssertEqual(g.clearance(at: p), fresh.clearance(at: p), "step \(step) at \(p)")
+            }
+            XCTAssertEqual(g.path(from: [-9, -9], to: [9, 9], radius: 0.4), fresh.path(from: [-9, -9], to: [9, 9], radius: 0.4))
+        }
+    }
+
+    func testAnIgnoredShapeDoesNotConfuseTheShapesBehindIt() {
+        func budgeted() -> LoomNavGrid { LoomNavGrid(originX: 0, originZ: 0, sizeX: 10, sizeZ: 10, cell: 1, shapeCellBudget: 170)! }
+        let wide = box(5, 5, 10, 10), small = box(5, 5, 1, 1), corner = box(2, 2, 1, 1), moved = circle(1.5, 1, 0.5)
+        let g = budgeted()
+        for (blocked, ignored) in [([wide, small, corner], 1), ([wide, small, moved], 1), ([small, corner], 0), ([small, moved], 0), ([wide, small, moved], 1)] {
+            let fresh = budgeted()
+            fresh.update(blocked: blocked, open: [])
+            XCTAssertGreaterThan(g.update(blocked: blocked, open: []), 0)
+            for _ in 0..<2 {
+                XCTAssertEqual(g.clearance, fresh.clearance)
+                XCTAssertEqual(g.blocked, fresh.blocked)
+                XCTAssertEqual(g.ignoredShapes, ignored)
+                let version = g.version
+                XCTAssertEqual(g.update(blocked: blocked, open: []), 0)
+                XCTAssertEqual(g.lastUpdatedCells, 0)
+                XCTAssertEqual(g.version, version)
+            }
+        }
+    }
+
     func testCapsBoundTheWork() throws {
         var maze: [LoomNavShape] = []
         for k in 0..<9 {

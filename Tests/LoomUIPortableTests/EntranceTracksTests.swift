@@ -72,6 +72,62 @@ final class EntranceTracksTests: XCTestCase {
         XCTAssertEqual(Track.outside(frame, containerWidth: nil, mirrored: true), 60)
     }
 
+    private func leaving(_ side: String) -> [LoomEntranceTrack] {
+        LoomEntranceTrack.leaving(LoomTransition(side).enter, duration: 0.4, opacity: 0.5, scale: 0.8, own: 2)
+    }
+
+    func testAViewShrinksFromTheScaleItHasToItsOwnAndFades() {
+        let plain = Track(property: .opacity, from: 0.5, to: 0, motion: .timed(0.4, .side)), soft = Track(property: .opacity, from: 0.5, to: 0, motion: .timed(0.2, .out))
+        func scale(to: CGFloat, _ motion: Track.Motion) -> Track { Track(property: .scale, from: 0.8, to: to, motion: motion, holds: true) }
+        XCTAssertEqual(leaving("shrink"), [plain, scale(to: 0.4, .timed(0.4, .side))])
+        XCTAssertEqual(leaving("springShrink@0.5"), [plain, scale(to: 1, .spring(.stiff, seconds: 0.4))])
+        for name in ["softShrink", "nativeSoftShrink"] { XCTAssertEqual(leaving(name), [soft, scale(to: 0.2, .spring(.soft, seconds: 0.4))], name) }
+        for name in ["softGrow", "softGrowHold", "nativeSoftGrow"] { XCTAssertEqual(leaving(name), [soft], name) }
+        for name in ["fade", "grow", "bounce", ""] { XCTAssertEqual(leaving(name), [plain], name) }
+        XCTAssertEqual(leaving("fade/0.4/spring").map(\.motion), [.spring(.soft, seconds: 0.4)])
+        XCTAssertEqual(leaving("shrink/0.4/spring").map(\.motion), [.spring(.soft, seconds: 0.4), .timed(0.4, .side)])
+    }
+
+    func testAnEdgeSlideFadesOnlyWhenItsNameSaysSo() {
+        for side in ["slideLeft", "slideTop/0.4/spring"] {
+            XCTAssertEqual(tracks(side), [], side)
+            XCTAssertEqual(leaving(side), [], side)
+        }
+        XCTAssertEqual(tracks("slideLeftFade").map(\.motion), [.timed(0.4, .side)])
+        XCTAssertEqual(leaving("slideLeftFade/0.4/spring").map(\.motion), [.timed(0.4, .out)])
+    }
+
+    func testASideShiftsByItsSlideAndItsOffset() {
+        let size = CGSize(width: 80, height: 30), own = LoomCurve(kind: .timing("easeIn"), duration: 0.7, delay: 0.1)
+        func entering(_ side: String) -> [LoomSideShift] { LoomSideShift.entering(LoomTransition(side).enter, size: size, duration: 0.4, curve: own) }
+        func leaving(_ side: String) -> LoomSideShift? { LoomSideShift.leaving(LoomTransition(side).enter, size: size, duration: 0.4) }
+        let right = LoomSideShift(offset: CGPoint(x: 80, y: 0), motion: .timed(0.4, .side)), up = CGPoint(x: 0, y: -5)
+        XCTAssertEqual(entering("slideRight+y-5"), [right, LoomSideShift(offset: up, motion: .curve(own))])
+        XCTAssertEqual(entering("fade/0.4+y-5"), [LoomSideShift(offset: up, motion: .timed(0.4, .side))])
+        XCTAssertEqual(entering("fade/0.4/spring+y-5"), [LoomSideShift(offset: up, motion: .spring(.soft, seconds: 0.4))])
+        XCTAssertEqual(entering("fade+x0"), [])
+        XCTAssertEqual(leaving("slideRight+y-5"), right)
+        XCTAssertEqual(leaving("slideBottom@12/0.4/spring"), LoomSideShift(offset: CGPoint(x: 0, y: 12), motion: .spring(.soft, seconds: 0.4)))
+        XCTAssertEqual(leaving("fade/0.4/spring+y-5"), LoomSideShift(offset: up, motion: .timed(0.4, .side)))
+        XCTAssertNil(leaving("fade"))
+        XCTAssertEqual(leaving("slideLeft@inf")?.offset, CGPoint(x: -100_000, y: 0))
+    }
+
+    func testAMotionBecomesOneCurveForEveryRenderer() {
+        func progress(_ motion: Track.Motion, _ part: Double) -> Double {
+            let curve = motion.curve(side: .named("linear"))
+            return curve.progress(at: curve.duration * part)
+        }
+        XCTAssertEqual(Track.Motion.spring(.loose, seconds: nil).curve(side: .named("linear")).duration, 1.084422, accuracy: 1e-6)
+        XCTAssertEqual(Track.Motion.spring(.stiff, seconds: 0.3).curve(side: .named("linear")).duration, 0.3)
+        XCTAssertEqual(progress(.spring(.stiff, seconds: 0.3), 0.5), 1.027215, accuracy: 1e-6)
+        XCTAssertEqual(progress(.spring(.soft, seconds: 0.3), 0.5), 0.942038, accuracy: 1e-6)
+        XCTAssertEqual([progress(.timed(2, .plain), 0.5), progress(.timed(2, .side), 0.25)], [0.5, 0.25])
+        XCTAssertEqual(progress(.timed(2, .out), 0.5), 0.684643, accuracy: 1e-6)
+        let own = LoomCurve(kind: .timing("easeIn"), duration: 0.7, delay: 0.1)
+        XCTAssertEqual(Track.Motion.curve(own).curve(side: .named("linear")), own)
+    }
+
     func testAViewWithoutATransitionFadesOnlyInAnAnimatedUpdate() {
         for name in ["", "unknown"] {
             XCTAssertEqual(tracks(name), [Track(property: .opacity, from: 0, motion: .timed(0.25, .out))])

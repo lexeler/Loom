@@ -13,7 +13,8 @@ final class ComponentSlots {
     private var unexpanded: Set<String>
     var losesContent = false
 
-    init(_ children: [ViewAST], scope: Scope, loc: Location) throws {
+    init(_ children: [ViewAST], scope: Scope, loc: Location, work: CompileWork) throws {
+        work.add(children.count)
         self.scope = scope
         var bindings: [String: Binding] = [:]
         var content: [ViewAST] = []
@@ -28,6 +29,7 @@ final class ComponentSlots {
             var parameters: [String] = []
             for argument in arguments {
                 guard case let .ident(parameter, _) = argument else { throw error("slot parameters must be names") }
+                work.add(parameters.count)
                 guard !parameters.contains(parameter) else { throw error("duplicate slot parameter \(parameter)") }
                 parameters.append(parameter)
             }
@@ -52,8 +54,9 @@ final class ComponentSlots {
         if name == "content" { losesContent = false }
     }
 
-    func hasUnexpandedSlot(in views: [ViewAST]) -> Bool {
-        unexpanded.contains { Codegen.declaresSlot($0, in: views) }
+    func hasUnexpandedSlot(in views: [ViewAST], _ work: CompileWork) -> Bool {
+        work.add(unexpanded.count)
+        return unexpanded.sorted().contains { Codegen.declaresSlot($0, in: views, work) }
     }
 }
 
@@ -79,6 +82,7 @@ extension Codegen {
         guard !arguments.isEmpty || slots.scope.localCount != scope.localCount else {
             return try views(binding.body, slots.scope)
         }
+        work.add(arguments.count)
         let inner = Scope(parent: slots.scope)
         inner.localCount = scope.localCount
         for (parameter, argument) in zip(binding.parameters, arguments) {

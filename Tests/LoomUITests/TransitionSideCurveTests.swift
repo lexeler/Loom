@@ -28,13 +28,13 @@ final class TransitionSideCurveTests: XCTestCase {
         return try XCTUnwrap(layer.animation(forKey: "appear") as? CABasicAnimation)
     }
 
-    private func retire(_ view: LoomView) throws -> CABasicAnimation {
+    private func retire(_ view: LoomView, _ key: String = "retire") throws -> CABasicAnimation {
         view.runtime.set("shown", .bool(true))
         view.updateNow()
         let layer = try XCTUnwrap(view.element(id: "overlay")?.renderObject as? LoomLayer)
         view.runtime.set("shown", .bool(false))
         view.updateNow()
-        return try XCTUnwrap(layer.animation(forKey: "retire") as? CABasicAnimation)
+        return try XCTUnwrap(layer.animation(forKey: key) as? CABasicAnimation)
     }
 
     func testASideWithoutACurveKeepsTheOwnersTimingAndTheDefaultForItsDuration() throws {
@@ -144,5 +144,18 @@ final class TransitionSideCurveTests: XCTestCase {
         view.updateNow()
         let exit = try XCTUnwrap(layer.animation(forKey: "retireScale") as? CABasicAnimation)
         XCTAssertLessThan(try XCTUnwrap(exit.fromValue as? CGFloat), 0.5, "the exit starts at the size on screen")
+    }
+
+    func testTheSharedSpringsPlayAsCoreAnimationDoes() throws {
+        for (exit, scale) in [("springShrink@0.5/0.4", 0.5), ("softShrink/0.4", 0.1), ("shrink/0.4/linear", 0.2)] {
+            let a = try retire(make("fade|\(exit)"), "retireScale")
+            let track = try XCTUnwrap(LoomEntranceTrack.leaving(XCTUnwrap(LoomTransition("|\(exit)").exit), duration: 0.4).last)
+            XCTAssertEqual(a.duration / Double(a.speed), track.motion.curve(side: .named("linear")).duration, accuracy: 1e-6, exit)
+            XCTAssertEqual(a.toValue as? Double ?? 0, scale, accuracy: 1e-9, exit)
+            XCTAssertFalse(a.isRemovedOnCompletion, exit)
+            guard let spring = a as? CASpringAnimation, case let .spring(mass, stiffness, damping, length) = track.motion.curve(side: .named("linear")).kind else { continue }
+            XCTAssertEqual([spring.mass, spring.stiffness, spring.damping], [mass, stiffness, damping], exit)
+            XCTAssertEqual(spring.duration, length, accuracy: 1e-6, exit)
+        }
     }
 }

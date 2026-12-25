@@ -10,7 +10,10 @@ public func displayIconImage(_ image: LoomPixelImage) -> LoomPixelImage { image 
 public func makeDisplayImage(_ image: LoomPixelImage) -> LoomPixelImage { image }
 
 public extension LoomRasterSpace {
+    static func context(width: Int, height: Int, space: LoomColorSpace = sRGB) -> LoomDrawingContext? { LoomBitmapContext(width: width, height: height) }
+
     static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
+    static var device: LoomColorSpace { sRGB }
 }
 
 public final class LoomPicture {
@@ -23,7 +26,7 @@ public final class LoomPicture {
     }
 
     public func makeImage() -> LoomPixelImage? {
-        LoomPixelGrid(width: pixels.width, height: pixels.height, bytesPerRow: pixels.bytesPerRow, pixels: pixels.pixels).image
+        pixels.grid.image
     }
 
     public func displayImage(target: DisplayColorTarget = .window, content: Bool = false) -> LoomPixelImage? { makeImage() }
@@ -43,10 +46,8 @@ public extension LoomPictureDrawing {
     func image() -> LoomPixelImage? { render()?.makeImage() }
 
     func image(adjusting pixels: (_ pixels: inout [UInt8], _ width: Int, _ height: Int, _ bytesPerRow: Int) -> Void) -> LoomPixelImage? {
-        guard let grid = image().flatMap({ LoomPixelGrid($0) }) else { return nil }
-        var bytes = grid.pixels
-        pixels(&bytes, grid.width, grid.height, grid.bytesPerRow)
-        return LoomPixelGrid(width: grid.width, height: grid.height, bytesPerRow: grid.bytesPerRow, pixels: bytes).image
+        guard let picture = LoomSoftwarePicture(self, packedRows: LoomPixelImage.packsBGRARows, grid: { LoomPixelGrid($0) }) else { return nil }
+        return picture.adjusted(pixels).image
     }
 
     internal func pixelsOrBlank() -> LoomPixelImage {

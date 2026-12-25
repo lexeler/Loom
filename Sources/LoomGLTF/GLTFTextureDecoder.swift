@@ -8,6 +8,7 @@ enum GLTFTextureDecoder {
             ?? GLTFJPEG.rgba(bytes, maxSourcePixels: maxSourcePixels, maxDimension: maxDimension)
             ?? GLTFWebP.rgba(bytes, maxSourcePixels: maxSourcePixels, maxDimension: maxDimension, keepsAlpha: keepsAlpha)
             ?? GLTFKTX2.rgba(bytes, maxSourcePixels: maxSourcePixels, maxDimension: maxDimension, keepsAlpha: keepsAlpha)
+            ?? GLTFDDS.rgba(bytes, maxSourcePixels: maxSourcePixels, maxDimension: maxDimension, keepsAlpha: keepsAlpha)
         guard let image else { return nil }
         return ModelPreviewPayload.Texture(width: image.width, height: image.height, pixels: Data(image.pixels))
     }

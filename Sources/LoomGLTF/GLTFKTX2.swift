@@ -35,12 +35,12 @@ struct GLTFKTX2 {
         switch (file.model, file.scheme) {
         case (163, 1):
             guard let slices = file.slices() else { return nil }
-            return file.image(slices, swapsAlpha: file.channels == [3, 4], maxDimension: maxDimension, keepsAlpha: keepsAlpha)
+            return slices.image(width: file.level.width, height: file.level.height, swapsAlpha: file.channels == [3, 4], maxDimension: maxDimension, keepsAlpha: keepsAlpha)
         case (166, 0), (166, 2):
             let packed = bytes[file.level.data], length = file.level.columns * file.level.rows * GLTFUASTC.blockSize
             guard file.level.length == length, let data = file.scheme == 0 ? packed : LoomZstandard.frames(packed, expected: length)?[...],
                   let blocks = GLTFUASTC(data, columns: file.level.columns, rows: file.level.rows) else { return nil }
-            return file.image(blocks, swapsAlpha: file.channels == [5], maxDimension: maxDimension, keepsAlpha: keepsAlpha)
+            return blocks.image(width: file.level.width, height: file.level.height, swapsAlpha: file.channels == [5], maxDimension: maxDimension, keepsAlpha: keepsAlpha)
         default: return nil
         }
     }
@@ -79,18 +79,20 @@ struct GLTFKTX2 {
               let shared = Self.range(GLTFWebP.number(bytes, index, 4), GLTFWebP.number(bytes, index + 8, 4), within: bytes.count) else { return nil }
         return GLTFETC1S(bytes, shared: shared, level: level.data, image: levelIndex, images: levelCount, hasAlpha: channels.count == 2, columns: level.columns)
     }
+}
 
-    private func image<Blocks: GLTFBlockRows>(_ source: Blocks, swapsAlpha: Bool, maxDimension: Int, keepsAlpha: Bool) -> GLTFPNG.Image? {
-        var source = source, isIntact = true, drawn = -1
-        let stride = level.columns * 4
+extension GLTFBlockRows {
+    func image(width: Int, height: Int, swapsAlpha: Bool = false, maxDimension: Int, keepsAlpha: Bool) -> GLTFPNG.Image? {
+        var source = self, isIntact = true, drawn = -1
+        let stride = (width + 3) / 4 * 4
         var strip = [UInt32](repeating: 0, count: stride * 4)
-        let image = GLTFPNG.Image.render(width: level.width, height: level.height, maxDimension: maxDimension) { y, pixels, start in
+        let image = GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { y, pixels, start in
             if y / 4 != drawn {
                 drawn = y / 4
                 isIntact = isIntact && source.next(&strip)
             }
             guard isIntact else { return }
-            let row = y % 4 * stride, line = strip[row..<row + level.width]
+            let row = y % 4 * stride, line = strip[row..<row + width]
             if swapsAlpha {
                 Self.write(line, to: &pixels, at: start) { $0 & 255 | $0 &>> 16 & 0xFF00 | 0xFF00_0000 }
             } else if keepsAlpha {

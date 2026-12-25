@@ -39,10 +39,7 @@ public enum LoomAudioSynth {
             let i = min(notes.count - 1, Int(t / 0.12))
             return square(notes[i], t) * env(t - Double(i) * 0.12, 0.002, 0.12) * 0.25
         })
-        case "engine": return .mono(name: full, samples: tone(seconds: 2) { t in
-            let (low, high) = octaveSawPair(55, t)
-            return (low * 0.5 + high * 0.25 + sine(27.5, t) * 0.3) * 0.45
-        })
+        case "engine": return .mono(name: full, samples: engineLoop())
         case "hum": return .mono(name: full, samples: tone(seconds: 2) { t in
             (sine(110, t) + sine(165, t) * 0.5 + sine(220.5, t) * 0.25) * 0.22 * (0.8 + 0.2 * sine(0.5, t))
         })
@@ -57,6 +54,21 @@ public enum LoomAudioSynth {
         var out = [Float](repeating: 0, count: n)
         for i in 0..<n { out[i] = Float(f(Double(i) / rate)) }
         return out
+    }
+
+    private static func engineLoop() -> [Float] {
+        func wave(_ frame: Int) -> Double {
+            let t = Double(frame) / rate
+            let (low, high) = octaveSawPair(55, t)
+            return (low * 0.5 + high * 0.25 + sine(27.5, t) * 0.3) * 0.45
+        }
+        let period = (0..<Int(0.4 * rate)).map(wave)
+        let tolerance = 1e-11
+        return (0..<Int(2 * rate)).map { frame in
+            let repeated = period[frame % period.count]
+            let sample = Float(repeated - tolerance)
+            return sample == Float(repeated + tolerance) ? sample : Float(wave(frame))
+        }
     }
 
     static func noise(seconds: Double, cutoff: Double, seed: UInt64, _ gain: (Double) -> Double) -> [Float] {

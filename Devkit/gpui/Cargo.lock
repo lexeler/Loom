@@ -911,12 +911,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "color_quant"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
-
-[[package]]
 name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1277,12 +1271,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
-name = "deranged"
-version = "0.5.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-
-[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1466,6 +1454,17 @@ name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
+name = "enum-primitive-derive"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba7795da175654fe16979af73f81f26a8ea27638d8d9823d317016888a63dc4c"
+dependencies = [
+ "num-traits",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "enumflags2"
@@ -1994,16 +1993,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gif"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
-dependencies = [
- "color_quant",
- "weezl",
-]
-
-[[package]]
 name = "gimli"
 version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2064,7 +2053,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2134,7 +2123,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2145,7 +2134,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2157,7 +2146,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2167,7 +2156,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2184,7 +2173,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2200,7 +2189,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
@@ -2232,7 +2221,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2255,7 +2244,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2278,7 +2267,6 @@ dependencies = [
  "libc",
  "log",
  "memmap2",
- "notify-rust",
  "oo7",
  "open",
  "parking_lot 0.13.0",
@@ -2300,7 +2288,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2340,7 +2328,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2369,7 +2357,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2401,7 +2389,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2409,7 +2397,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_cpu"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "gpui",
@@ -2420,7 +2408,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2429,13 +2417,14 @@ dependencies = [
  "gpui_util",
  "itertools 0.14.0",
  "log",
+ "naga",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2458,7 +2447,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2482,13 +2471,14 @@ dependencies = [
  "unicode-segmentation",
  "web-sys",
  "wgpu",
+ "yeslogic-fontconfig-sys",
  "zed-font-kit",
 ]
 
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
  "backtrace",
@@ -2504,7 +2494,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "schemars",
  "serde",
@@ -2514,7 +2504,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "heapless",
  "rayon",
@@ -2523,7 +2513,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/TelegramMessenger/gpui?rev=c30724f2f7d477f31b220eb07bafa46583f27848#c30724f2f7d477f31b220eb07bafa46583f27848"
+source = "git+https://github.com/TelegramMessenger/gpui?rev=e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6#e66a0f5de1dda84b5acd9c23f458ed5cfb6fdef6"
 dependencies = [
  "anyhow",
  "log",
@@ -2847,8 +2837,6 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
- "color_quant",
- "gif",
  "image-webp",
  "moxcms",
  "num-traits",
@@ -3232,6 +3220,7 @@ dependencies = [
 name = "loom-gpui"
 version = "0.1.0"
 dependencies = [
+ "alsa",
  "anyhow",
  "ashpd",
  "clipboard-win",
@@ -3240,13 +3229,16 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "gpui_renderer_cpu",
  "gpui_renderer_metal",
  "icu_properties",
  "icu_segmenter",
  "image",
+ "jiff",
  "linuxvideo",
  "log",
  "loom_media",
+ "loom_wayland_window",
  "loom_win32_shell",
  "lyon_path",
  "naga",
@@ -3255,6 +3247,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "pipewire",
  "png",
+ "pulseaudio",
  "raw-window-handle",
  "resvg",
  "rustix",
@@ -3282,11 +3275,22 @@ dependencies = [
  "bytemuck",
  "ffmpeg-sidecar",
  "flate2",
- "gif",
  "image",
+ "image-webp",
+ "moxcms",
+ "png",
  "safer-ffi",
  "tempfile",
  "tlottie",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "loom_wayland_window"
+version = "0.1.0"
+dependencies = [
+ "raw-window-handle",
+ "wayland-client",
 ]
 
 [[package]]
@@ -3317,20 +3321,6 @@ checksum = "5c463f9c428b7fc5ec885dcd39ce4aa61e29111d0e33483f6f98c74e89d8621e"
 dependencies = [
  "lyon_geom",
  "num-traits",
-]
-
-[[package]]
-name = "mac-notification-sys"
-version = "0.6.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3742d444d053d3eef0787b08bebde4839dd4540195c8313d119dc4eccbc444a5"
-dependencies = [
- "cc",
- "log",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "time",
- "uuid",
 ]
 
 [[package]]
@@ -3447,6 +3437,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
 dependencies = [
  "libc",
+ "log",
  "wasi",
  "windows-sys 0.61.2",
 ]
@@ -3554,20 +3545,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "notify-rust"
-version = "4.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46"
-dependencies = [
- "futures-lite",
- "log",
- "mac-notification-sys",
- "serde",
- "tauri-winrt-notification",
- "zbus 6.8.0",
-]
-
-[[package]]
 name = "num"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3616,12 +3593,6 @@ checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
 dependencies = [
  "num-traits",
 ]
-
-[[package]]
-name = "num-conv"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
 
 [[package]]
 name = "num-derive"
@@ -4529,12 +4500,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "powerfmt"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
-
-[[package]]
 name = "ppv-lite86"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4627,6 +4592,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "pulseaudio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ba79a4c6904c987cc31fa50e9b750539404511c2dbd9ce95e5e58444177a21e"
+dependencies = [
+ "bitflags 2.13.2",
+ "byteorder",
+ "enum-primitive-derive",
+ "futures",
+ "log",
+ "mio",
+ "num-traits",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -5563,17 +5544,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
-name = "tauri-winrt-notification"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
-dependencies = [
- "thiserror 2.0.21",
- "windows 0.62.2",
- "windows-version",
-]
-
-[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5634,25 +5604,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "time"
-version = "0.3.55"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
-dependencies = [
- "deranged",
- "num-conv",
- "powerfmt",
- "serde_core",
- "time-core",
-]
-
-[[package]]
-name = "time-core"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
 
 [[package]]
 name = "tiny-keccak"
@@ -6337,12 +6288,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "weezl"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
-
-[[package]]
 name = "wgpu"
 version = "31.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6804,15 +6749,6 @@ name = "windows-threading"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
-dependencies = [
- "windows-link 0.2.1",
-]
-
-[[package]]
-name = "windows-version"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631"
 dependencies = [
  "windows-link 0.2.1",
 ]
@@ -7476,15 +7412,15 @@ dependencies = [
 
 [[package]]
 name = "zune-core"
-version = "0.5.5"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.17"
+version = "0.5.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]

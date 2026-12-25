@@ -10,12 +10,15 @@ final class LoomRenderedTextState {
         let glyphs: LoomFindGlyphGroup
         let flatGeneration: Int?
         let revealed: Bool
+
+        var text: NSString? { box?.string }
     }
 
     var registry = FindRegistry<Entry>()
     var overlays: [CAShapeLayer] = []
     var generation: UUID { registry.generation }
     var entries: [Entry] { registry.entries }
+    let hasOldHighlights = false
 
     func clearHighlights() {
         for overlay in overlays { overlay.removeFromSuperlayer() }
@@ -29,16 +32,8 @@ final class LoomRenderedTextState {
 }
 
 extension LoomView {
-    public func renderedTextSnapshot(maximumGlyphs: Int = 262_144) -> LoomRenderedTextSnapshot {
-        precondition(Thread.isMainThread)
-        let state = renderedTextState ?? LoomRenderedTextState()
-        renderedTextState = state
-        state.invalidate()
-        var budget = min(max(0, maximumGlyphs), 1_048_576)
-        guard !hasPendingUpdate else {
-            return LoomRenderedTextSnapshot(generation: state.generation, segments: [], omissions: [.pendingUpdate])
-        }
-        return Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme)
+    func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot {
+        Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme)
     }
 
     static func collectRenderedText(_ root: Element, rootLayer: CALayer?, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, theme: LoomTheme) -> LoomRenderedTextSnapshot {
@@ -84,9 +79,48 @@ extension LoomView {
         return LoomRenderedTextSnapshot(generation: state.generation, segments: segments, omissions: omissions)
     }
 
-    public func isCurrent(_ snapshot: LoomRenderedTextSnapshot) -> Bool {
-        precondition(Thread.isMainThread)
-        return !hasPendingUpdate && renderedTextState?.generation == snapshot.generation
+    func laidText(of element: Element) -> NSString? { (element.textLayout as? TextBox)?.string }
+
+    func buildRow(_ index: Int, of list: Element) -> Element? {
+        guard let row = runtime.realize(list, row: index) else { return nil }
+        updateNow()
+        return row
+    }
+
+    func readProjectedRow(_ projected: (runtime: LoomRuntime, row: Element), like live: Element?, width: CGFloat, image: ((String) -> LoomPixelImage?)?, budget: inout Int,
+                          read: (LoomRenderedTextSnapshot, LoomRenderedTextState) -> Void) -> Bool {
+        let root = projected.runtime.root!
+        var projectionTheme = theme
+        projectionTheme.images = image
+        projectionTheme.prefetchImages = nil
+        projectionTheme.wallpaperProvider = nil
+        projectionTheme.hostTextContentFilter = nil
+        let textSystem = TextSystem(theme: projectionTheme)
+        textSystem.sharedBoxes = nil
+        textSystem.scale = self.renderer.scale
+        guard let size = LoomLazyTextFindSupport.place(root, width: width, with: LayoutEngine(measurer: textSystem)) else { return false }
+        let renderer = Renderer(theme: projectionTheme, offscreen: size)
+        renderer.scale = self.renderer.scale
+        renderer.textSystem = textSystem
+        renderer.flattenRows = false
+        renderer.flattenDrawnBoxes = false
+        renderer.createMargin = 32_768
+        renderer.keepMargin = 32_768
+        renderer.render(root, removed: [], animation: 0)
+        live.map { copyReveals(from: $0, to: projected.row) }
+        let state = LoomRenderedTextState()
+        read(Self.collectRenderedText(root, rootLayer: renderer.root, state: state, budget: &budget, hidden: false, theme: theme), state)
+        renderer.detach(root)
+        return true
+    }
+
+    private func copyReveals(from live: Element, to projected: Element) {
+        if let source = live.renderObject as? TextLayer, let target = projected.renderObject as? TextLayer,
+           source.revealed, source.keepsReveal(target.box) {
+            target.revealForTextProjection()
+        }
+        guard live.children.count == projected.children.count else { return }
+        for (source, target) in zip(live.children, projected.children) where source.node == target.node { copyReveals(from: source, to: target) }
     }
 
     public func rects(for match: LoomRenderedTextMatch) -> [CGRect] {
@@ -101,19 +135,10 @@ extension LoomView {
     @discardableResult
     public func reveal(_ match: LoomRenderedTextMatch) -> Bool {
         precondition(Thread.isMainThread)
-        guard let entry = findEntry(match), let layer = entry.layer, var reveal = FindReveal(entry.rects(of: match)) else { return false }
-        let scrolls = entry.element?.parent.map { sequence(first: $0, next: \.parent).filter(\.kind.isScroll) } ?? []
-        for scroll in scrolls {
-            guard let content = (scroll.renderObject as? ScrollLayer)?.content else { return false }
-            let convert = { (rect: CGRect) in layer.convert(rect, to: content) }
-            if scroll.kind == .scroll {
-                let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: renderer.scale)
-                if let y = reveal.offset(in: geometry, convert: convert) { self.scroll(scroll, toOffset: y, animated: false) }
-            } else {
-                self.scroll(scroll, byX: reveal.distance(from: scroll.scrollOffset.x, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert))
-            }
+        guard let entry = findEntry(match), let layer = entry.layer else { return false }
+        return reveal(entry.rects(of: match), of: entry.element, scale: renderer.scale) { scroll in
+            ((scroll.renderObject as? ScrollLayer)?.content).map { content in { layer.convert($0, to: content) } }
         }
-        return true
     }
 
     @discardableResult
@@ -152,21 +177,9 @@ extension LoomView {
         return true
     }
 
-    public func clearFindHighlights() {
-        precondition(Thread.isMainThread)
-        renderedTextState?.clearHighlights()
-    }
-
     func invalidateRenderedText() {
         accessibilityGroupContext = nil
-        guard let state = renderedTextState else { return }
-        state.invalidate()
-        guard state.registry.startNotifying(onRenderedTextInvalidated != nil) else { return }
-        DispatchQueue.main.async { [weak self, weak state] in
-            guard let self, let state, self.renderedTextState === state else { return }
-            state.registry.notified()
-            self.onRenderedTextInvalidated?()
-        }
+        dropRenderedText()
     }
 
     private func findEntry(_ match: LoomRenderedTextMatch) -> LoomRenderedTextState.Entry? {

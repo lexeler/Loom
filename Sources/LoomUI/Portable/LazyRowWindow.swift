@@ -78,6 +78,11 @@ struct LoomRowWindow {
         upper = max(upper, last - origin + viewport * (1 + margin))
     }
 
+    mutating func clamp(lower minLower: CGFloat, upper maxUpper: CGFloat) {
+        lower = max(lower, minLower)
+        upper = min(upper, maxUpper)
+    }
+
     func kept(viewports: CGFloat, slack: CGFloat) -> (lower: CGFloat, upper: CGFloat) {
         (min(lower, top - viewport * max(0.25, viewports + slack)), max(upper, top + viewport * max(1.25, 1 + viewports + slack)))
     }

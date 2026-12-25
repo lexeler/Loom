@@ -458,12 +458,16 @@ extension P3World {
             var A = gatherVelocities(states, a), B = gatherVelocities(states, b)
             for r in Int(bundles[k].firstRow)..<Int(bundles[k].endRow) {
                 let line = rows[r].line, angularA = rows[r].angularA, angularB = rows[r].angularB
-                let along = line.x * (B.vx - A.vx) + line.y * (B.vy - A.vy) + line.z * (B.vz - A.vz)
+                let vx: FW = B.vx - A.vx, vy: FW = B.vy - A.vy, vz: FW = B.vz - A.vz
+                let plane: FW = line.x * vx + line.y * vy
+                let along: FW = plane + line.z * vz
                 let turnB = angularB.x * B.wx + angularB.y * B.wy + angularB.z * B.wz
                 let turnA = angularA.x * A.wx + angularA.y * A.wy + angularA.z * A.wz
                 let use = useBias ? rows[r].biased : rows[r].relaxed
                 let old = impulses[rows[r].impulse]
-                let lambda = use.gain * (along + turnB - turnA - rows[r].target + use.bias) - use.decay * old
+                let speed: FW = along + turnB - turnA
+                let error: FW = speed - rows[r].target + use.bias
+                let lambda: FW = use.gain * error - use.decay * old
                 let new = vmin(vmax(old + lambda, rows[r].lower), rows[r].upper)
                 let applied = new - old
                 impulses[rows[r].impulse] = new

@@ -149,7 +149,7 @@ final class AudioStopTests: XCTestCase {
         session.setUserPaused(false)
         XCTAssertFalse(session.decks.contains { $0.active })
         XCTAssertTrue(engine.pump(frames: 480))
-        XCTAssertEqual(mixer.rendered.prefix(960).map(abs).max(), 0)
+        XCTAssertEqual(mixer.rendered[(LoomAudioMixer.rampFrames * 2)..<960].map(abs).max(), 0)
     }
 
     func testAnOutgoingTrackThatEndedBeforeAPauseStaysEnded() {

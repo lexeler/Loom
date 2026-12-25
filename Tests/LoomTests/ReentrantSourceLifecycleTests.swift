@@ -1,6 +1,6 @@
 import XCTest
 @testable import LoomCompiler
-@testable import LoomCore
+@_spi(LoomTools) @testable import LoomCore
 
 final class ReentrantSourceLifecycleTests: XCTestCase {
     private func makeRuntime(_ subscribe: @escaping ([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void) throws -> LoomRuntime {
@@ -29,6 +29,17 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
         retired.replacement = current
         retired.publish("status", .string("new"))
         XCTAssertEqual(current.value(of: "status"), .string("new"))
+    }
+
+    func testDisconnectedSourceReportsCurrentArguments() throws {
+        let runtime = try makeRuntime { _, _, _ in {} }
+        runtime.libraries = nil
+        runtime.activateSources()
+        runtime.set("query", .string("published"))
+        _ = runtime.flush()
+        let source = try XCTUnwrap(runtime.developerSources().first)
+        XCTAssertFalse(source.connected)
+        XCTAssertEqual(source.arguments, [.string("published")])
     }
 
     func testSuspendingDuringActivationSkipsRemainingSubscriptions() throws {

@@ -29,6 +29,19 @@ final class ImageTransformationTests: XCTestCase {
         return pixel
     }
 
+    func testRoundingAfterBlurKeepsUnmaskedPixelsAndTheSource() throws {
+        let photo = try halves(), size = CGSize(width: 10, height: 10)
+        let blurred = LoomImageTransform.apply(photo, size: size, scale: 2, options: LoomImageOptions(blur: 1))
+        let options = LoomImageOptions(topLeft: 4, bottomRight: 3, blur: 1)
+        let rounded = LoomImageTransform.apply(photo, size: size, scale: 2, options: options)
+        XCTAssertEqual(try pixel(rounded, 0, 0), [0, 0, 0, 0])
+        XCTAssertEqual(try pixel(rounded, 19, 19), [0, 0, 0, 0])
+        for (x, y) in [(0, 19), (19, 0), (9, 10), (10, 10)] {
+            XCTAssertEqual(try pixel(rounded, x, y), try pixel(blurred, x, y))
+        }
+        XCTAssertEqual(try pixel(photo, 0, 0), [0, 0, 255, 255])
+    }
+
     func testATransformationDrawsItsArguments() throws {
         let photo = try halves(), done = expectation(description: "drawn")
         let transformation = ImageDataTransformation(data: ImageRenderData(Data([1]), nil, false)) { arguments, data in

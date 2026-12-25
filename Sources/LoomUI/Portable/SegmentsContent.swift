@@ -2,52 +2,21 @@ import Foundation
 import LoomCore
 
 struct LoomSegmentsContent<Ink: Equatable> {
-    enum Tracking: Equatable {
-        case continues
-        case restarts
-        case forgetsPosition
-    }
-
-    struct Change: Equatable {
-        let rebuildsLabels: Bool
-        let resets: Bool
-        let tracking: Tracking
-    }
-
     var titles: [String] = []
     var icons: [[String]] = []
     var compact = false
     var compactStyle: LoomCompactSegmentStyle?
     var ink: Ink?
     var inactiveInk: Ink?
-    var overlapping = false
-    var options: Value = .null
 
     static func icons(_ names: [[String]]) -> [[String]] {
         names.contains { !$0.isEmpty } ? names : []
     }
 
-    mutating func forgetDecorations() {
-        icons = []
-        options = .null
-    }
-
-    mutating func update(to next: Self, index: Int?, selected: Int?, isTracking: Bool) -> Change {
+    mutating func update(to next: Self) -> Bool {
         defer { self = next }
-        let optionsChanged = options != next.options
-        let tracking: Tracking
-        if optionsChanged || LoomSegmentsState.documentReplacesPress(overlapping: next.overlapping, tracking: isTracking, selected: selected, next: index) {
-            tracking = .restarts
-        } else if isTracking, next.titles.count < titles.count {
-            tracking = .forgetsPosition
-        } else {
-            tracking = .continues
-        }
-        return Change(
-            rebuildsLabels: titles != next.titles || icons != next.icons || compact != next.compact || compactStyle != next.compactStyle
-                || inactiveInk != next.inactiveInk || ink != next.ink,
-            resets: next.overlapping && (optionsChanged || !overlapping),
-            tracking: tracking)
+        return titles != next.titles || icons != next.icons || compact != next.compact || compactStyle != next.compactStyle
+            || inactiveInk != next.inactiveInk || ink != next.ink
     }
 }
 

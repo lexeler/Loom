@@ -2,8 +2,18 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+struct HostWheel {
+    var dx = 0.0
+    var dy = 0.0
+    var precise = true
+    var momentum: LoomEventPhase = []
+    var touches: Bool { precise && momentum.isEmpty }
+}
+
 struct GlideOwner {
-    enum Kind { case scroll, action, field, screen, titles }
+    enum Kind { case scroll, action, field, screen, titles, host }
+
+    static let host = GlideOwner(.host)
 
     let kind: Kind
     private(set) weak var element: Element?
@@ -11,6 +21,8 @@ struct GlideOwner {
     private(set) weak var screen: Screen?
     var last: CGPoint?
     var time: Double?
+
+    private init(_ kind: Kind) { self.kind = kind }
 
     init(_ element: Element, _ kind: Kind) { (self.element, self.kind) = (element, kind) }
 
@@ -32,6 +44,28 @@ struct GlideOwner {
     }
 }
 
+struct WheelPath {
+    private struct Step { weak var screen: Screen? }
+
+    weak var taker: Screen?
+    private var steps: [Step] = []
+    private var last: (point: CGPoint, time: Double)?
+
+    var screens: [Screen] {
+        get { steps.compactMap(\.screen) }
+        set { steps = newValue.map { Step(screen: $0) } }
+    }
+
+    func continues(at p: CGPoint, _ time: Double, within timeout: Double) -> Bool {
+        last.map { $0.point == p && (0...timeout).contains(time - $0.time) } == true
+    }
+
+    mutating func follow(_ p: CGPoint, _ time: Double, within timeout: Double) {
+        if !continues(at: p, time, within: timeout) { self = WheelPath() }
+        last = (p, time)
+    }
+}
+
 struct PageSwipe {
     private(set) weak var pager: Element?
     let width: CGFloat
@@ -48,6 +82,7 @@ struct PageSwipe {
 
 extension Screen {
     func cancelScroll() {
+        Self.touchedScroll = nil
         endScrollGesture(.cancelled)
         releaseEdge()
         scrollRouter.reset()
@@ -81,18 +116,73 @@ extension Screen {
         announce(.wheel(dx: dx, dy: dy, precise: true, momentum: true), at: p)
         let moves = moveGlide(p, dx: dx, dy: dy)
         if moves {
+            let started = glideOwner?.time == nil
             glideOwner?.last = p
             glideOwner?.time = clock.now
+            if started, let e = glideOwner?.element { glideStarted(e) }
         } else {
             glideOwner = nil
         }
         return moves
     }
 
+    func passesToHost(_ p: CGPoint, _ wheel: HostWheel) -> Bool {
+        guard pageSwipes.isEmpty, hostWheel?(p, wheel) == true else { return false }
+        glideOwner = wheel.precise ? .host : nil
+        return true
+    }
+
+    func holdsWheel(_ child: Screen, at p: CGPoint) -> Bool {
+        wheelPath.continues(at: p, clock.now, within: scrollRouter.gestureTimeout) && wheelPath.screens.contains { $0 === child }
+    }
+
+    func followsWheel(at p: CGPoint) -> Bool {
+        wheelPath.continues(at: p, clock.now, within: scrollRouter.gestureTimeout) && !wheelPath.screens.isEmpty
+    }
+
+    func latchWheel(over under: Screen?) {
+        let path = wheelPath.screens.filter { screen in nested.values.contains { $0 === screen } }
+        let isHeld = under.map { sequence(first: $0) { $0.holdingScreen?() }.contains { screen in path.contains { $0 === screen } } } == true
+        wheelPath.screens = isHeld ? path : []
+    }
+
+    func passWheel(_ wheel: HostWheel, at p: CGPoint, below: ([Screen]) -> Screen?) -> Bool {
+        var path = wheelPath.screens, asked = 0, waits = path.contains { $0 === wheelPath.taker }
+        func next() -> Screen? {
+            guard let last = path.last, !last.passesThroughNonInteractive else { return below(path) }
+            return sequence(first: last) { $0.holdingScreen?() }.first { screen in !path.contains { $0 === screen } }
+        }
+        while let child = asked < path.count ? path[asked] : next() {
+            if asked == path.count {
+                path.append(child)
+                wheelPath.screens = path
+            }
+            asked += 1
+            if child === wheelPath.taker { waits = false }
+            let local = child.local(p)
+            child.scrollModifiers = scrollModifiers
+            if child.hostTakesWheel?(local, wheel) == true || waits && child.refusesWheel?(local, wheel) == true { return true }
+            let scrolls = !waits && child.scroll(local, dx: wheel.dx, dy: wheel.dy, precise: wheel.precise, modifiers: scrollModifiers)
+            if scrolls || child.passesToHost(local, wheel) {
+                wheelPath.taker = child
+                glideOwner = GlideOwner(screen: child)
+                if scrolls, child.glideOwner != nil, child !== hoveredChild { movesUnderPointer = true }
+                return true
+            }
+            guard waits || child.passesThroughNonInteractive || child.declines(wheel, at: local) else { return false }
+        }
+        return false
+    }
+
+    private func declines(_ wheel: HostWheel, at p: CGPoint) -> Bool {
+        pageSwipes.isEmpty && !scrollRouter.isLocked(at: clock.now) && declinesWheel?(p, wheel) == true
+    }
+
     func endGlide() {
         guard let owner = glideOwner else { return }
         glideOwner = nil
         if owner.kind == .screen { owner.screen?.endGlide() }
+        if owner.kind == .host, let last = owner.last { _ = hostWheel?(last, HostWheel(momentum: .ended)) }
         guard owner.kind == .action, let last = owner.last, let e = owner.element, fieldIsVisible(e), !e.style.disabled,
               let action = e.style.onScroll, let local = window(e).inverse?.apply(last) else { return }
         performScroll(action, on: e, at: local, dx: 0, dy: 0, precise: true, momentum: "ended")
@@ -121,6 +211,7 @@ extension Screen {
     }
 
     func endScrollGesture(_ phase: LoomEventPhase) {
+        wheelPath = WheelPath()
         endWindowScroll(phase == .cancelled ? .cancelled : .ended)
         endScrollRoute(phase)
     }
@@ -154,8 +245,10 @@ extension Screen {
         tooltips.dismiss()
         if owner.kind == .screen {
             guard let child = owner.screen, nested.values.contains(where: { $0 === child }) else { return false }
+            if child !== hoveredChild { movesUnderPointer = true }
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
+        if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
         if owner.kind == .field {
             guard let field = owner.field, field === painter.field, let e = field.element else { return false }
             let limit = FieldLayout(e, type, field: field, texts: painter.texts).overflow, step = GlideOwner.step(min(field.scroll, limit), limit, by: dy)

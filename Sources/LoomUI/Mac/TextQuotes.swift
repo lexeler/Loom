@@ -1,14 +1,48 @@
 import Foundation
 import LoomCore
 
+extension TextQuote {
+    var fill: CGColor {
+        let fill = code ? (tertiary ?? color) : color
+        return fill.copy(alpha: fill.alpha * (code ? 0.25 : 0.1)) ?? fill
+    }
+
+    var headerFill: CGColor { color.copy(alpha: color.alpha * 0.2) ?? color }
+
+    var headerOrigin: CGPoint {
+        CGPoint(x: frame.minX + TextSystem.quoteHeaderInset, y: frame.minY + TextQuoteMetrics.headerBaseline(ascent: headerAscent, height: headerHeight))
+    }
+
+    var bar: CGRect { CGRect(x: frame.minX, y: frame.minY, width: TextSystem.quoteBar, height: frame.height) }
+
+    func drawBar(in ctx: CGContext) {
+        ctx.saveGState()
+        LoomHostTextLayout.drawQuoteBar(ctx, frame: frame, radius: TextSystem.quoteRadius, lineWidth: TextSystem.quoteBar, tint: color, secondary: secondary, tertiary: tertiary)
+        ctx.restoreGState()
+    }
+
+    func drawIcon(_ icon: LoomPixelImage, at rect: CGRect, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -rect.midX, y: -rect.midY)
+        ctx.clip(to: rect, mask: icon)
+        ctx.setFillColor(color)
+        ctx.fill(rect)
+        ctx.restoreGState()
+    }
+}
+
 extension TextBox {
+    func iconFrame(_ icon: LoomPixelImage, of quote: TextQuote) -> CGRect {
+        TextQuoteMetrics.icon(CGSize(width: CGFloat(icon.width) / imageScale, height: CGFloat(icon.height) / imageScale), in: quote.frame, hasHeader: quote.header != nil)
+    }
+
     func drawQuotes(in ctx: CGContext, fills: LoomTextFills = LoomTextFills()) {
         let radius = TextSystem.quoteRadius
         for q in quotes {
-            let frame = q.frame
-            let fill = q.code ? (q.tertiary ?? q.color) : q.color
-            ctx.setFillColor(fill.copy(alpha: fill.alpha * (q.code ? 0.25 : 0.1)) ?? fill)
-            fills.roundedRect(frame, radius: radius, in: ctx)
+            ctx.setFillColor(q.fill)
+            fills.roundedRect(q.frame, radius: radius, in: ctx)
             if let line = q.header, let bar = q.headerFrame {
                 let path = CGMutablePath()
                 path.move(to: CGPoint(x: bar.minX, y: bar.maxY))
@@ -18,26 +52,13 @@ extension TextBox {
                 path.addArc(tangent1End: CGPoint(x: bar.maxX, y: bar.minY), tangent2End: CGPoint(x: bar.maxX, y: bar.minY + radius), radius: radius)
                 path.addLine(to: CGPoint(x: bar.maxX, y: bar.maxY))
                 path.closeSubpath()
-                ctx.setFillColor(q.color.copy(alpha: q.color.alpha * 0.2) ?? q.color)
+                ctx.setFillColor(q.headerFill)
                 ctx.addPath(path)
                 ctx.fillPath()
-                line.draw(in: ctx, at: CGPoint(x: bar.minX + TextSystem.quoteHeaderInset, y: bar.minY + TextQuoteMetrics.headerBaseline(ascent: q.headerAscent, height: q.headerHeight)))
+                line.draw(in: ctx, at: q.headerOrigin)
             }
-            if let icon = q.icon {
-                let size = CGSize(width: CGFloat(icon.width) / imageScale, height: CGFloat(icon.height) / imageScale)
-                let rect = TextQuoteMetrics.icon(size, in: frame, hasHeader: q.header != nil)
-                ctx.saveGState()
-                ctx.translateBy(x: rect.midX, y: rect.midY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.translateBy(x: -rect.midX, y: -rect.midY)
-                ctx.clip(to: rect, mask: icon)
-                ctx.setFillColor(q.color)
-                ctx.fill(rect)
-                ctx.restoreGState()
-            }
-            ctx.saveGState()
-            LoomHostTextLayout.drawQuoteBar(ctx, frame: frame, radius: radius, lineWidth: TextSystem.quoteBar, tint: q.color, secondary: q.secondary, tertiary: q.tertiary)
-            ctx.restoreGState()
+            if let icon = q.icon { q.drawIcon(icon, at: iconFrame(icon, of: q), in: ctx) }
+            q.drawBar(in: ctx)
         }
     }
 }

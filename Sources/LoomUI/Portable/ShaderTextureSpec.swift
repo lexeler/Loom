@@ -34,9 +34,9 @@ package struct LoomShaderTextureSpec: Equatable {
         if let grid = fields["grid"] {
             guard let list = grid.asList, list.count == 2,
                   let c = list[0].asDouble.flatMap(Int.init(exactly:)), let r = list[1].asDouble.flatMap(Int.init(exactly:)),
-                  (1...256).contains(c), (1...256).contains(r) else { return nil }
-            columns = c
-            rows = r
+                  let layout = LoomShaderInstanceGrid(columns: c, rows: r) else { return nil }
+            columns = layout.columns
+            rows = layout.rows
         }
         guard let wrap = Wrap(rawValue: fields["wrap"]?.asString ?? "clamp"),
               let filter = Filter(rawValue: fields["filter"]?.asString ?? "linear") else { return nil }

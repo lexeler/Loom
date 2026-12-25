@@ -13,9 +13,7 @@ struct ChartPreviewImages<Space: Equatable> {
     mutating func updatePlot(_ state: ChartPreviewState, size: CGSize, scale: CGFloat, space: Space, themeIdentity: Int,
                              clear: () -> Void, draw: (ChartPlotInput) -> Bool) {
         var next = plotKey
-        let step = ChartPreviewPlotStep(replacing: &next, data: state.pieData ?? state.data, type: state.chartType,
-                                        options: state.options, visibleMask: state.visibleMask, isPieZoomed: state.isPieZoomed,
-                                        size: size, scale: max(1, scale), space: space, themeIdentity: themeIdentity)
+        let step = state.plotStep(replacing: &next, size: size, scale: max(1, scale), space: space, themeIdentity: themeIdentity)
         switch step {
         case .keep:
             return

@@ -4,6 +4,11 @@ import LoomCore
 import XCTest
 
 final class KeyboardFocusTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        prepareDesktopText()
+    }
+
     private let size = CGSize(width: 200, height: 100)
     private var events: [String] = []
 
@@ -184,6 +189,41 @@ final class KeyboardFocusTests: XCTestCase {
         XCTAssertEqual(offset(), 76)
         _ = press(screen, "shift+space")
         XCTAssertEqual(offset(), 0)
+    }
+
+    func testTabStopsAtAColorPickerWithAHandlerAsOnTheMac() throws {
+        let screen = try open("""
+        state tint = "#ff0000"
+        VStack(spacing: 0) {
+            ColorPicker(color: tint).frame(width: 100, height: 40).id("plain")
+            ColorPicker(color: tint).frame(width: 100, height: 40).onTap { emit("tap") }.id("tapped")
+        }
+        """)
+        _ = press(screen, "tab")
+        XCTAssertEqual(focusedID(screen), "tapped")
+        XCTAssertEqual(press(screen, "space"), ["tap"])
+    }
+
+    func testTheFocusedControlIsBroughtIntoSightWithTheMarginOfTheMac() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { for i in range(10) { Rect().frame(width: 100, height: 40).onTap { } } } }.frame(width: 200, height: 100)
+        """)
+        func offset() -> CGFloat {
+            var found: CGFloat = -1
+            screen.change(0) { runtime in
+                if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
+                runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
+            }
+            return found
+        }
+        _ = press(screen, "tab", "tab")
+        XCTAssertEqual(offset(), 0)
+        _ = press(screen, "tab")
+        XCTAssertEqual(offset(), 28)
+        _ = press(screen, "tab", "tab", "tab")
+        XCTAssertEqual(offset(), 148)
+        _ = press(screen, "shift+tab", "shift+tab")
+        XCTAssertEqual(offset(), 112)
     }
 
     func testAScreenReaderSeesTheFocusedControl() throws {
@@ -378,6 +418,38 @@ final class KeyboardFocusTests: XCTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testAnOpenMenuOfAnEmbeddedScreenTakesTheKeysBeforeItsFocusedControl() throws {
+        var copied: [String] = []
+        let copy = Screen.copy
+        defer { Screen.copy = copy }
+        Screen.copy = {
+            copied.append($0)
+            return true
+        }
+        let window = try open("Media(\"screen:child\").fillWidth().fillHeight()")
+        let child = try open("ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) { Button(\"Press\") { emit(\"pressed\") }.id(\"button\").frame(width: 200, height: 40); Text(\"Copyable\").onLink { }.id(\"text\") } }.fillWidth().fillHeight()")
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        _ = press(child, "tab")
+        XCTAssertEqual(focusedID(child), "button")
+        let text = try XCTUnwrap(child.hit(CGPoint(x: 10, y: 45)) { $0.style.id == "text" }?.element)
+        let point = CGPoint(x: text.frame.minX + 10, y: text.frame.midY)
+        for key in ["enter", "space"] {
+            window.down(point, button: 1, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(child.openMenu)
+            XCTAssertEqual(press(window, key), [], key)
+            XCTAssertNotNil(child.openMenu, key)
+            XCTAssertEqual(press(window, "escape"), [])
+            XCTAssertNil(child.openMenu, key)
+            XCTAssertEqual(focusedID(child), "button", key)
+        }
+        window.down(point, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertEqual(press(window, "down", "enter"), [])
+        XCTAssertEqual(copied, ["Copyable"])
+        XCTAssertNil(child.openMenu)
+        XCTAssertEqual(press(window, "enter"), ["pressed"])
+    }
+
     func testTheEditMenuOpensUnderTheCaretInAnEmbeddedScreenToo() throws {
         prepareDesktopText()
         let size = CGSize(width: 400, height: 600)
@@ -394,7 +466,7 @@ final class KeyboardFocusTests: XCTestCase {
         let caret = try XCTUnwrap(child.caret(session, 3..<3))
         XCTAssertGreaterThan(caret.minX, 130)
         XCTAssertEqual(menu.frame.minX, caret.minX, accuracy: 0.01)
-        XCTAssertEqual(menu.frame.minY, caret.maxY - 20, accuracy: 0.01)
+        XCTAssertEqual(menu.frame.minY, caret.maxY, accuracy: 0.01)
         child.key("down", modifiers: 0)
         let selected = try XCTUnwrap(child.openMenu?.selected)
         try menuKey(window)

@@ -13,13 +13,13 @@ WINDOWS = re.compile(r"LoomDesktop: native caret (-?\d+) (-?\d+) (-?\d+) (-?\d+)
 
 
 REPLAYS = {
-    "commit": (["--type", "ab", "--key", "left", "--preedit", "に@1,1", "--preedit", "日本@0,2", "--commit", "日本"], '"a日本b"', 3, 3, 3),
-    "cancel": (["--type", "ab", "--key", "left", "--preedit", "にほん", "--preedit", ""], '"ab"', 1, 1, 2),
-    "escape": (["--type", "ab", "--preedit", "にほん", "--key", "escape"], '"ab"', 2, 2, 2),
+    "commit": (["--type", "ab", "--key", "left", "--preedit", "に@1,1", "--preedit", "日本@0,2", "--commit", "日本"], '"a日本b"', 3, 3, 2),
+    "cancel": (["--type", "ab", "--key", "left", "--preedit", "にほん", "--preedit", ""], '"ab"', 1, 1, 1),
+    "escape": (["--type", "ab", "--preedit", "にほん", "--key", "escape"], '"ab"', 2, 2, 1),
     "undo": (["--type", "a", "--preedit", "にほん", "--commit", "日本", "--key", "UNDO"], '"a"', 1, 1, 1),
     "undo-preedit": (["--type", "a", "--preedit", "にほん", "--key", "UNDO"], '"a"', 1, 1, 1),
-    "combining": (["--type", "e", "--commit", "\u0301", "--commit", "x"], '"e\u0301x"', 3, 3, 3),
-    "emoji": (["--commit", "👨‍👩‍👧", "--commit", "😀", "--key", "backspace", "--key", "left", "--key", "right"], '"👨‍👩‍👧"', 8, 8, 3),
+    "combining": (["--type", "e", "--commit", "\u0301", "--commit", "x"], '"e\u0301x"', 3, 3, 1),
+    "emoji": (["--commit", "👨‍👩‍👧", "--commit", "😀", "--key", "backspace", "--key", "left", "--key", "right"], '"👨‍👩‍👧"', 8, 8, 2),
     "selection": (["--commit", "abc", "--key", "shift-left", "--preedit", "に", "--commit", "二"], '"ab二"', 3, 3, 2),
     "preedit-caret": (["--commit", "東京", "--preedit", "にほん@1,1"], '"東京にほん"', 3, 3, 1),
 }

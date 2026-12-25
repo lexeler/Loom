@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import Loom2D
@@ -9,7 +9,7 @@ import LoomUI
 
 extension Screen: LoomAudioHost {
     var bounds: CGRect { CGRect(origin: .zero, size: size) }
-    var sounds: LoomAudioAssetSource? { hostingView?.sounds }
+    var sounds: LoomAudioAssetSource? { hostingView?.sounds ?? options?.sounds }
     var spatialAudioSources: [LoomSpatialAudioSource] {
         let sources: [LoomSpatialAudioSource?] = [physicsSimulation, scenes?.first]
         return sources.compactMap { $0 }
@@ -28,12 +28,18 @@ final class HostAudio: LoomAudioDevice {
 
     static func install() {
         #if !(os(Windows) && LOOM_PLATFORM_SERVICES)
-        loom_host_attend { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        loom_host_attend { RunLoopAlarm.attend { _ = RunLoop.main.run(mode: .default, before: .distantPast) } }
         #endif
         LoomAudioTimers.shared = HostAudioTimers()
         LoomAudioMixer.makeDevice = { mixer in
             HostAudio.mixer = mixer
             return HostAudio()
+        }
+        if LoomAudio.soundLoader == nil {
+            LoomAudio.soundLoader = { name, finish in
+                SoundFiles.reportUnknown(name)
+                finish(nil)
+            }
         }
         LoomAudio.install()
     }

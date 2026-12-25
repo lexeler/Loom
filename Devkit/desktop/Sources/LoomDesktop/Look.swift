@@ -5,7 +5,7 @@ import LoomGeometry
 extension ElementStyle {
     var desktopBackdrop: Value {
         let value = backdrop
-        if case let .record(fields) = value, fields["material"]?.asString == "variableBlur" { return .null }
+        if case let .record(fields) = value, fields["material"]?.asString == "variableBlur" || displacesBackdrop { return .null }
         return value
     }
 }
@@ -59,6 +59,7 @@ final class Look {
     let shadow: BoxShadow?
     let surface: Surface
     let isPlain: Bool
+    let isFractional: Bool
     let isFrameOnly: Bool
     let hasStateColor: Bool
     let hasMatrix: Bool
@@ -84,6 +85,9 @@ final class Look {
     var traced: TracedPath?
     let path: LoomTextPathSpec?
     var pathText: TextAlongPath?
+    var outline: PathShape?
+
+    func isShown(cutting: Bool) -> Bool { !skipped || cutting && cuts }
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -96,32 +100,33 @@ final class Look {
         let blending = s.blend
         blend = blending.isEmpty ? nil : Blend(blending)
         cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
-        skipped = s.hidden || s.maskContent || cuts
+        skipped = s.hidden || s.maskContent || cuts || e.parent?.style.displacesBackdrop == true
         groups = s.glassGroup >= 0
         isGame = s.game != .null
         draws = isGame || Self.draws(e.kind)
         let backdrop = s.backdrop, clipsChildren = s.clip && !GlassLook.isGlass(backdrop) && !GlassLook.isBaked(backdrop)
         clips = (clipsChildren || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
-        hasMask = s.mask != .null
+        hasMask = !ElementMask.isAbsent(e)
         bendsBottom = s.bendsBottom
         guarded = s.preventsCapture
         holdsBody = s.body != .null
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
-        padding = s.padding
+        padding = e.contentPadding
         blur = Self.blur(e)
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)
         hasMatrix = LoomTransform3D(e) != nil
-        posed = holdsBody || hasMatrix || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
+        posed = holdsBody || hasMatrix || s.panel3d != .null || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
-        isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
+        isFractional = s.fractionalFrame && e.needsLayer
+        isPlain = !isFractional && path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
-        repeats = path == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !hasMask && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
-            && s.backdrop == .null && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
+        repeats = path == nil && s.gradient.fields?["space"] == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
@@ -137,16 +142,16 @@ final class Look {
 
     private static func surface(_ e: Element, _ shadow: BoxShadow?, _ palette: Palette) -> Surface {
         let s = e.style, isPlain = shadow == nil && s.gradient == .null && s.borderSides == .null && s.dash == .null
-        guard s.ripple == nil, e.kind != .textField, e.kind != .searchField, isPlain || e.kind != .segments,
-              s.pathData.isEmpty, s.backdrop == .null, s.mask == .null, s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
+        guard s.ripple == nil, ![.textField, .searchField, .segments].contains(e.kind),
+              s.pathData.isEmpty, s.backdrop == .null, ElementMask.isAbsent(e), s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
-        case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: ink = nil
+        case .divider, .slider, .progress, .toggle, .stepSlider, .radialProgress: ink = nil
         default: ink = palette.ink(s.background)
         }
         guard isPlain else { return .custom(BoxLook(e, ink, shadow, palette)) }
-        let border = e.kind == .segments ? 0 : Double(s.borderWidth)
+        let border = Double(s.borderWidth)
         if ink == nil, border <= 0 { return .none }
         return .plain(ink, border: border, border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
     }
@@ -170,5 +175,13 @@ final class Look {
         let made = Text(e, type, width: width, ink: ink)
         (text, textChanges) = (made, made.content.marks.contains { $0.image != nil || $0.spoiler })
         return made
+    }
+
+    func forgetText() { text = nil }
+
+    func forgetUndrawnText(generation: Int, turn: Int) -> Bool {
+        let isOld = palette != generation || text == nil
+        if isOld { (text, roll, pathText) = (nil, nil, nil) }
+        return changes?.forgetUndrawnText(turn: isOld ? .max : turn) == true
     }
 }

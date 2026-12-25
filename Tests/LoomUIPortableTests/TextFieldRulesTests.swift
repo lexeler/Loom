@@ -53,6 +53,16 @@ final class TextFieldRulesTests: XCTestCase {
                        .restore("", replacing: NSRange(location: 1, length: 3), selection: NSRange(location: 1, length: 0)))
     }
 
+    func testAComposedAccentLeavesTheLetterBeforeIt() {
+        var rule = LoomAllowRule()
+        rule.pattern = "[0-9a-z]*"
+        rule.willChange("12e\u{301}", in: NSRange(location: 3, length: 1), marked: NSRange(location: 3, length: 1))
+        XCTAssertEqual(rule.didChange("12e7", isComposing: false), .keep)
+        rule.willChange("12e\u{301}", in: NSRange(location: 3, length: 1), marked: NSRange(location: 3, length: 1))
+        XCTAssertEqual(rule.didChange("12e!", isComposing: false),
+                       .restore("", replacing: NSRange(location: 3, length: 1), selection: NSRange(location: 3, length: 0)))
+    }
+
     func testAnInsertionRightAfterItsDeletionKeepsTheSelectedText() {
         var rule = LoomAllowRule()
         rule.pattern = "[0-9]*"

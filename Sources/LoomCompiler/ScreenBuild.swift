@@ -35,23 +35,23 @@ public enum LoomScreenBuild {
         return root
     }
 
+    public static func moduleFile(_ path: String, importedBy importer: String?, root: URL) -> URL {
+        let folder = importer.map { URL(fileURLWithPath: $0).standardizedFile.deletingLastPathComponent() } ?? root
+        return folder.appendingPathComponent(path).standardizedFile
+    }
+
+    @_spi(LoomDesktop) public static func sourceFile(_ url: URL, followingLinks: Bool = true) -> URL { followingLinks ? url.resolvedFile : url.standardizedFile }
+
     public static func moduleFiles(root: URL) -> LoomModuleResolver {
-        let root = root.standardizedFileURL.resolvingSymlinksInPath()
+        let root = root.resolvedFile
         let components = root.pathComponents
         func contains(_ file: URL) -> Bool {
             let path = file.pathComponents
             return path.count > components.count && path.starts(with: components)
         }
         return { path, importer in
-            let base: URL
-            if let importer {
-                let source = URL(fileURLWithPath: importer).standardizedFileURL
-                guard contains(source) else { throw Failure(description: "module importer leaves the source directory") }
-                base = source.deletingLastPathComponent()
-            } else {
-                base = root
-            }
-            let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+            if let importer, !contains(URL(fileURLWithPath: importer).standardizedFile) { throw Failure(description: "module importer leaves the source directory") }
+            let file = moduleFile(path, importedBy: importer, root: root).resolvedFile
             guard contains(file) else { throw Failure(description: "module path leaves the source directory") }
             let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             guard info.isRegularFile == true, let size = info.fileSize, size <= 1_048_576 else {
@@ -79,7 +79,7 @@ public enum LoomScreenBuild {
     }
 
     public static func identity(tool: URL, prelude: String?) -> String {
-        let path = tool.standardizedFileURL.resolvingSymlinksInPath().path
+        let path = tool.resolvedFile.path
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
         let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -98,7 +98,7 @@ public enum LoomScreenBuild {
         } catch {
             throw Failure(description: "\(file.path): error: \(error.localizedDescription)")
         }
-        let input = file.standardizedFileURL.resolvingSymlinksInPath()
+        let input = file.resolvedFile
         let base = input.deletingLastPathComponent()
         let files = moduleFiles(root: moduleRoot(from: base))
         let svg = LoomSVG.fileResolver(base: base)
@@ -125,12 +125,14 @@ public enum LoomScreenBuild {
         } catch {
             throw Failure(description: "\(file.path): error: \(error)")
         }
+        #if os(macOS)
         do {
             try LoomShaderBuild.embedLibrary(&document, file: file.path)
         } catch {
             throw Failure(description: "\(file.path): error: \(error)")
         }
-        let data = document.encoded()
+        #endif
+        let data = document.withoutUnusedExpressions().encoded()
         do {
             _ = try Document(data: data, limits: .bundled)
         } catch {
@@ -222,11 +224,41 @@ public enum LoomScreenBuild {
         buildFolder(source: source, output: output, cache: cache, identity: identity, prelude: prelude, preludeInputs: [:], libraries: libraries, log: log)
     }
 
+    private static func overlapsSource(_ source: URL, with destination: URL, manager: FileManager) throws -> Bool {
+        func overlaps(_ lhs: URL, _ rhs: URL) -> Bool {
+            let a = lhs.pathComponents, b = rhs.pathComponents
+            let equal: (String, String) -> Bool = { $0.utf8.elementsEqual($1.utf8) }
+            return a.starts(with: b, by: equal) || b.starts(with: a, by: equal)
+        }
+        let folder = source.linkedFile, target = destination.linkedFile
+        if overlaps(source.standardizedFile, destination.standardizedFile) || overlaps(folder, target) { return true }
+        var existing = target
+        var isDirectory: ObjCBool = false
+        while !manager.fileExists(atPath: existing.path, isDirectory: &isDirectory) {
+            let parent = existing.deletingLastPathComponent()
+            guard parent != existing else { return false }
+            existing = parent
+        }
+        var relationship = FileManager.URLRelationship.other
+        try manager.getRelationship(&relationship, ofDirectoryAt: folder, toItemAt: existing)
+        if relationship != .other { return true }
+        guard existing == target, isDirectory.boolValue else { return false }
+        try manager.getRelationship(&relationship, ofDirectoryAt: target, toItemAt: folder)
+        return relationship != .other
+    }
+
     private static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude: () throws -> LoomCompiler.PreparedPrelude, preludeInputs: [String: Input], libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
         var result = FolderResult()
         let manager = FileManager.default
         let names: [String]
         do {
+            for destination in [output, cache] {
+                guard try !overlapsSource(source, with: destination, manager: manager) else {
+                    log("\(destination.path): error: build output and cache paths must not overlap the source folder")
+                    result.ok = false
+                    return result
+                }
+            }
             names = try manager.contentsOfDirectory(atPath: source.path).filter { !$0.hasPrefix(".") && !$0.hasSuffix(".loomb") }.sorted()
         } catch {
             log("\(source.path): error: \(error.localizedDescription)")
@@ -260,7 +292,7 @@ public enum LoomScreenBuild {
             let recordURL = cache.appendingPathComponent(id + ".inputs", isDirectory: false)
             let binaryURL = cache.appendingPathComponent(id + ".loomb", isDirectory: false)
             if let data = try? Data(contentsOf: recordURL), let record = try? JSONDecoder().decode(Record.self, from: data),
-               record.inputs.first?.path == file.standardizedFileURL.resolvingSymlinksInPath().path,
+               record.inputs.first?.path == file.resolvedFile.path,
                validator.matches(record) {
                 if record.module { continue }
                 if let binary = try? Data(contentsOf: binaryURL) {

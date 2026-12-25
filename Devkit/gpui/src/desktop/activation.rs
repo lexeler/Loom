@@ -1,30 +1,39 @@
 use super::programs;
-use gpui::Window;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use gpui::{App, Window};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawWindowHandle};
 use std::{
     collections::HashSet,
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
+mod wayland;
+
+pub use wayland::{heard, token};
+
 const LIFETIME: Duration = Duration::from_secs(5);
+const TOKEN_LIMIT: usize = 1024;
 
 static CLICK: Mutex<Option<Click>> = Mutex::new(None);
 
 struct Click {
-    time: u32,
+    token: String,
     received: Instant,
 }
 
 impl Click {
     fn new(token: &str, received: Instant) -> Option<Self> {
-        let time = token.rsplit_once("_TIME")?.1.parse().ok().filter(|time| *time != 0)?;
-        Some(Self { time, received })
+        let usable = !token.is_empty() && token.len() <= TOKEN_LIMIT && !token.contains(char::is_control);
+        usable.then(|| Self { token: token.into(), received })
     }
 
-    fn time(&self, now: Instant) -> Option<u32> {
-        (now.saturating_duration_since(self.received) < LIFETIME).then_some(self.time)
+    fn token(self, now: Instant) -> Option<String> {
+        (now.saturating_duration_since(self.received) < LIFETIME).then_some(self.token)
     }
+}
+
+fn time(token: &str) -> Option<u32> {
+    token.rsplit_once("_TIME")?.1.parse().ok().filter(|time| *time != 0)
 }
 
 #[derive(Default)]
@@ -58,15 +67,32 @@ pub fn clicked(token: &str) {
     *CLICK.lock().unwrap_or_else(PoisonError::into_inner) = Click::new(token, Instant::now());
 }
 
-pub fn raise(window: &Window) {
-    let click = CLICK.lock().unwrap_or_else(PoisonError::into_inner).take();
-    let Some(time) = click.and_then(|click| click.time(Instant::now())) else { return };
-    let id = match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
-        Ok(RawWindowHandle::Xcb(handle)) => handle.window.get(),
-        Ok(RawWindowHandle::Xlib(handle)) => handle.window as u32,
-        _ => return,
-    };
-    programs::raise(id, time);
+pub fn follow(window: &Window, cx: &App) {
+    if let Ok(display) = window.display_handle() {
+        wayland::follow(display);
+    }
+    cx.on_app_quit(|_| {
+        wayland::leave();
+        async {}
+    })
+    .detach();
+}
+
+fn take() -> Option<String> {
+    CLICK.lock().unwrap_or_else(PoisonError::into_inner).take()?.token(Instant::now())
+}
+
+pub fn activate(window: &Window) {
+    let Some(token) = take() else { return window.activate_window() };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return window.activate_window() };
+    window.activate_window();
+    wayland::activate(handle, &token);
+    let Some(time) = time(&token) else { return };
+    match handle.as_raw() {
+        RawWindowHandle::Xcb(handle) => programs::raise(handle.window.get(), time),
+        RawWindowHandle::Xlib(handle) => programs::raise(handle.window as u32, time),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -75,7 +101,6 @@ mod tests {
 
     #[test]
     fn a_startup_id_ends_with_the_time_of_the_click() {
-        let time = |token| Click::new(token, Instant::now()).map(|click| click.time);
         assert_eq!(time("host;1766512345;678901;2215_TIME4123456"), Some(4123456));
         assert_eq!(time("my_TIME1-host_TIME4294967295"), Some(u32::MAX));
         for token in ["", "4123456", "host_TIME", "host_TIME0", "host_TIME-1", "host_TIME4294967296", "kwin-7"] {
@@ -86,9 +111,26 @@ mod tests {
     #[test]
     fn a_click_counts_for_a_few_seconds() {
         let start = Instant::now();
-        let click = Click::new("host_TIME7", start).unwrap();
-        assert_eq!(click.time(start + LIFETIME - Duration::from_millis(1)), Some(7));
-        assert_eq!(click.time(start + LIFETIME), None);
+        let token = |age| Click::new("kwin-7", start).unwrap().token(start + age);
+        assert_eq!(token(LIFETIME - Duration::from_millis(1)).as_deref(), Some("kwin-7"));
+        assert_eq!(token(LIFETIME), None);
+    }
+
+    #[test]
+    fn a_click_raises_the_window_once() {
+        clicked("kwin-6");
+        clicked("kwin-7");
+        assert_eq!(take().as_deref(), Some("kwin-7"));
+        assert_eq!(take(), None);
+    }
+
+    #[test]
+    fn a_broken_token_is_dropped() {
+        let accepted = |token: &str| Click::new(token, Instant::now()).is_some();
+        assert!(accepted(&"a".repeat(TOKEN_LIMIT)));
+        for token in ["", "a\0b", "a\nb", &"a".repeat(TOKEN_LIMIT + 1)] {
+            assert!(!accepted(token), "{}", token.len());
+        }
     }
 
     #[test]

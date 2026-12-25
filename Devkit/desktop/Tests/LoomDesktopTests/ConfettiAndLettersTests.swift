@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import Loom2D
 import CLoomHost
@@ -97,6 +96,27 @@ final class ConfettiAndLettersTests: XCTestCase {
         let empty = try picture(source)
         XCTAssertNotEqual(try picture(source, burst), empty)
         XCTAssertEqual(try picture(source) { burst($0); self.run($0, 5) }, empty)
+    }
+
+    func testPiecesStayInsideTheirContainer() throws {
+        func source(cover: Bool) -> String {
+            """
+            import p2d
+            ZStack {
+                Rect().fill("#ffffff").frame(width: 320, height: 240)
+                Physics(gravity: [0, 1200], bounds: false) {
+                    Rect().frame(width: 20, height: 20).opacity(0)
+                }.frame(width: 100, height: 60).offset(x: 20, y: -30)
+                \(cover ? "Rect().fill(\"#000000\").frame(width: 100, height: 60).offset(x: 20, y: -30)" : "")
+            }.frame(width: 320, height: 240)
+            """
+        }
+        func burst(_ screen: Screen) {
+            screen.physicsSimulation?.perform("p2d.burst", [.double(50), .double(30), .double(200), .double(500)])
+            run(screen, 0.4)
+        }
+        XCTAssertNotEqual(try picture(source(cover: false), burst), try picture(source(cover: false)))
+        XCTAssertEqual(try picture(source(cover: true), burst), try picture(source(cover: true)))
     }
 
     func testParticleLimitFollowsTrustLevel() throws {
@@ -228,4 +248,3 @@ final class ConfettiAndLettersTests: XCTestCase {
         XCTAssertNil(screen.clock.next)
     }
 }
-#endif

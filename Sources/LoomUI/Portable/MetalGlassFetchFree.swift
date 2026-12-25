@@ -1,7 +1,7 @@
 import Foundation
 
 enum MetalGlassFetchFree {
-    static let fragments: Set<String> = ["gc_vibrant_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_group_frag"]
+    static let fragments: Set<String> = ["gc_vibrant_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_group_frag"]
 
     static func replacement(for fragment: String) -> String? {
         fragments.contains(fragment) ? fragment + "_tex" : nil

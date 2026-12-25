@@ -259,6 +259,7 @@ extension ScenePhysics {
             w.setLinearVelocity(n.body, .zero)
             w.setAngularVelocity(n.body, .zero)
             characters[n.body]?.vy = 0
+            characters[n.body]?.turnedOffset = nil
             n.bodyPos = p
             n.bodyAwake = true
         case "g3d.gravity":

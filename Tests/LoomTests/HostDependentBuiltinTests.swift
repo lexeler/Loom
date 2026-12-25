@@ -53,6 +53,17 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertEqual(try run("capitalize(arg)", "ß"), .string("Ss"))
     }
 
+    func testCapitalizeOfWholeTextsEqualsFoundation() throws {
+        let words = ["hello", "WORLD", "iPhone", "привет", "МИР", "Ёлка", "ѐЍ", "џ", "и\u{306}", "42", "4g", "snake_case", "a.b", "don't", "x-ray", "ß", "ǆ", "ок"]
+        let ends = [" ", " ", ", ", ". ", "!\n", "?", ":", "; ", "\n", ""]
+        let inputs = (0 ..< 3_000).map { _ in (0 ..< Int.random(in: 0 ... 6)).map { _ in (words.randomElement() ?? "") + (ends.randomElement() ?? "") }.joined() }
+        for start in stride(from: 0, to: inputs.count, by: 1_000) {
+            let part = Array(inputs[start ..< start + 1_000])
+            let result = try XCTUnwrap(try run("map(arg, s => capitalize(s))", .list(part.map(Value.string))).asList)
+            for (text, value) in zip(part, result) { XCTAssertEqual(value.asString.map { Array($0.utf8) }, Array(text.capitalized.utf8), text) }
+        }
+    }
+
     func testMediumDateTimeEqualsDateFormatterMediumMedium() throws {
         let locales = ["en_US", "en_GB", "ru_RU", "de_DE", "fr_FR", "ja_JP", "ar", "ko_KR", "pt_BR"]
         let zones = ["America/New_York", "Asia/Dubai", "Pacific/Auckland"]
@@ -117,12 +128,16 @@ final class HostDependentBuiltinTests: XCTestCase {
         segment.remove(charactersIn: "/?#%")
         let sets: [(String, CharacterSet)] = [("\"path\"", .urlPathAllowed), ("\"segment\"", segment), ("\"query\"", .urlQueryAllowed), ("\"fragment\"", .urlFragmentAllowed), ("\"host\"", .urlHostAllowed)]
         var samples = ["EQDx_-9/ab+c=", "a b/c?d#e%20", "Привет мир", "日本語/テスト", "🎁 gift", "مرحبا", "e\u{301}", "", ";:@&=+$,!'()*~"]
+        samples += ["a/b:c", "a:b/c:d", "[::1]:80", "привет:мир", "%3B;%3b", "\u{0}\n\t", "http://e.com/ж?a=1;b&c=[2]#d:e"]
         samples += (0x20 ... 0x2FF).compactMap { Unicode.Scalar($0).map { String(Character($0)) } }
         for (name, allowed) in sets {
-            XCTAssertEqual(try run("map(arg, s => percentEncode(s, \(name)))", .list(samples.map { .string($0) })), .list(samples.map { .string($0.addingPercentEncoding(withAllowedCharacters: allowed)!) }), name)
+            XCTAssertEqual(try run("map(arg, s => percentEncode(s, \(name)))", .list(samples.map { .string($0) })), .list(samples.map { .string($0.addingPercentEncoding(withAllowedCharacters: allowed)!.replacingOccurrences(of: "%3B", with: ";")) }), name)
         }
         XCTAssertEqual(try run("percentEncode(arg)", "a b/c"), .string("a%20b/c"))
-        XCTAssertEqual(try run("percentEncode(arg, \"unreserved\")", "a&b=c d~"), .string("a%26b%3Dc%20d~"))
+        XCTAssertEqual(try run("percentEncode(arg)", "a:b;c"), .string("a%3Ab;c"))
+        XCTAssertEqual(try run("percentEncode(arg)", "a/b:c%3B"), .string("a/b:c%253B"))
+        XCTAssertEqual(try run("percentEncode(arg, \"segment\")", "a:b;c/d"), .string("a:b;c%2Fd"))
+        XCTAssertEqual(try run("percentEncode(arg, \"unreserved\")", "a&b=c;d~"), .string("a%26b%3Dc%3Bd~"))
         XCTAssertEqual(try run("percentEncode(arg, \"other\")", "a"), .null)
         XCTAssertThrowsError(try LoomCompiler.compile("Text(percentEncode())"))
     }
@@ -162,6 +177,19 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertEqual(LoomSymbolAvailability.isAvailable("lock", host: host), LoomSymbolAvailability.isAvailable("lock"))
         XCTAssertTrue(HostEnvironment(inner: host, pure: []).drawsSymbol("star") == true)
         XCTAssertNil(HostEnvironment(inner: nil, pure: []).drawsSymbol("star"))
+    }
+
+    func testAKeyIsNamedAsTheComputerNamesIt() throws {
+        let labels = ["⌘K": "Ctrl+K", "⇧⌘F": "Ctrl+Shift+F", "⌃⌘⌥D": "Ctrl+Alt+D", "⌘ + ?": "Ctrl + ?", "⌘+K or ESC": "Ctrl+K or ESC", "⌘+": "Ctrl++", "⌘↑ / ⌘↓": "Ctrl+↑ / Ctrl+↓", "⌘,": "Ctrl+,", "Stop (⌘.)": "Stop (Ctrl+.)",
+                      "⇧⌘↩": "Ctrl+Shift+Enter", "Add ⌘, ⌃ or ⌥ to the key.": "Add Ctrl, Ctrl or Alt to the key.", "⌘": "Ctrl", "⌘B / **": "Ctrl+B / **", "Привет → é": "Привет → é", "": ""]
+        for (text, label) in labels { XCTAssertEqual(LoomKeyNames.controlLabel(text), label) }
+        #if os(macOS)
+        XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "⇧⌘F")
+        #else
+        XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "Ctrl+Shift+F")
+        #endif
+        let doc = try LoomCompiler.compile("Text(keyLabel(\"⌘K\"))")
+        XCTAssertTrue(doc.exprs.contains { $0.code.contains { if case .call(.keyLabel, _) = $0 { return true } else { return false } } })
     }
 
     func testSymbolAvailableFollowsTheSystemAndIsNeverFolded() throws {

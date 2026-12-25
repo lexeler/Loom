@@ -51,6 +51,16 @@ final class UsedModifiersTests: XCTestCase {
         XCTAssertEqual(copy.usedPropScans, 1)
     }
 
+    func testAppearanceHandlersComeFromTheSharedWalk() throws {
+        for (modifier, expected) in [("onAppear { n = 1 }", true), ("onDisappear { n = 1 }", true), ("onTap { n = 1 }", false)] {
+            let document = try LoomCompiler.compile("state n = 0\nVStack { Text(\"a\").\(modifier) }")
+            for _ in 0..<3 { XCTAssertEqual(document.hasAppearanceHandlers, expected, modifier) }
+            XCTAssertEqual(document.usedPropScans, 1, modifier)
+            XCTAssertFalse(document.hasRowPins)
+            XCTAssertEqual(document.usedPropScans, 1, modifier)
+        }
+    }
+
     func testAChangedDocumentAnswersForItsOwnNodes() throws {
         let old = try LoomCompiler.compile(Self.source)
         XCTAssertFalse(old.uses(.blend))

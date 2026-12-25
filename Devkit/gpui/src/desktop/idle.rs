@@ -12,6 +12,8 @@ thread_local! {
 }
 
 pub fn received() {
+    #[cfg(target_os = "linux")]
+    super::activation::heard();
     if let Some(received) = RECEIVED.get() {
         received();
     }

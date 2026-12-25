@@ -299,18 +299,25 @@ final class HostMenu {
     private let onSlide: ((Item, Slider, Double, Bool) -> Void)?
     private let onMore: ((Value) -> Void)?
 
-    init?(_ items: [Item], from opener: Screen, at p: CGPoint, anchor: CGRect? = nil, placement: Placement? = nil, in size: CGSize, type: Typesetter, clock: Clock,
+    init?(_ items: [Item], from opener: Screen, at p: CGPoint, anchor: CGRect? = nil, placement: Placement? = nil, covering covered: CGRect? = nil, in size: CGSize, type: Typesetter, clock: Clock,
           hover: ((Value) -> Void)? = nil, slide: ((Item, Slider, Double, Bool) -> Void)? = nil, more: ((Value) -> Void)? = nil, done: @escaping (Value?) -> Void) {
         guard !items.isEmpty else { return nil }
         (self.opener, self.size, self.type, self.clock, rightToLeft, origin) = (opener, size, type, clock, opener.rightToLeft, p)
         (self.onHover, self.onSlide, self.onMore, self.done) = (hover, slide, more, done)
         var level = measure(items, parentRow: nil)
+        if let covered { level.frame.size.width = max(level.frame.width, min(covered.width, size.width - CGFloat(Self.margin) * 2)) }
         let width = Double(level.frame.width), height = Double(level.frame.height)
         func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
             max(Self.margin, at + length <= limit - Self.margin ? at : at - length >= Self.margin ? at - length : limit - length - Self.margin)
         }
         let x: Double, y: Double
-        if let anchor, let placement {
+        if let covered {
+            let row = items.firstIndex(where: \.checked) ?? 0
+            level.reveal(row)
+            level.selected = level.entries[row].enabled ? row : nil
+            x = max(Self.margin, min(Double(size.width) - width - Self.margin, Double(rightToLeft ? covered.maxX : covered.minX) - (rightToLeft ? width : 0)))
+            y = max(Self.margin, min(Double(size.height) - height - Self.margin, Double(covered.midY - level.frame(of: row).midY + level.frame.minY)))
+        } else if let anchor, let placement {
             let rawX = rightToLeft ? Double(anchor.maxX) - placement.anchorX : Double(anchor.minX) + placement.anchorX - width
             let rawY = Double(anchor.minY) + placement.anchorY
             x = max(Self.margin, min(Double(size.width) - width - Self.margin, rawX))
@@ -386,7 +393,7 @@ final class HostMenu {
                 (title, richTitle) = (block(shown, ink, face: item.hasSubtitle ? mediumFace : face), nil)
             }
             let detail = item.detail.isEmpty ? nil : block(item.detail, palette.ink(.token("secondary"), "secondary"))
-            let key = item.entry.key.isEmpty ? nil : block(Self.shortcut(item.entry.key), palette.ink(.token("secondary"), "secondary"))
+            let key = item.entry.key.isEmpty ? nil : block(LoomKeyNames.label(item.entry.key), palette.ink(.token("secondary"), "secondary"))
             var accessoryText: TextBlock?
             let accessoryW: Double
             if let accessory = item.accessory {
@@ -411,15 +418,6 @@ final class HostMenu {
         let height = y + Self.inset, page = max(Self.row, min(Self.maxHeight, Double(size.height) - Self.margin * 2))
         return Level(rows: rows, entries: items.map(\.entry), height: height, parentRow: parentRow,
                      frame: CGRect(x: 0, y: 0, width: min(width, Double(size.width) - Self.margin * 2), height: min(height, page)))
-    }
-
-    static func shortcut(_ key: String) -> String {
-        #if os(macOS)
-        return key
-        #else
-        let names: [Character: String] = ["⌘": "Ctrl+", "⌃": "Ctrl+", "⇧": "Shift+", "⌥": "Alt+", "↩": "Enter", "⌤": "Enter", "⌫": "Backspace", "⌦": "Delete"]
-        return key.map { names[$0] ?? String($0) }.joined()
-        #endif
     }
 
     private func present(from index: Int, row: Int) {
@@ -748,7 +746,7 @@ final class HostMenu {
             return [node(.text, [title, item.detail].filter { !$0.isEmpty }.joined(separator: ", "))]
         }
         var command = node(.menuItem, entry.title, entry.picksWithSubmenu ? [.press, .menu] : .press)
-        (command.value, command.help, command.enabled) = (item.detail, Self.shortcut(entry.key), entry.enabled)
+        (command.value, command.help, command.enabled) = (item.detail, LoomKeyNames.label(entry.key), entry.enabled)
         command.on = isChecked(item) ? true : nil
         command.focused = index == levels.count - 1 && level.selected == row
         return [command]
@@ -872,7 +870,7 @@ extension Painter {
     private func paintMenuIcon(_ name: String, in rect: CGRect, tint: Ink, on canvas: Canvas) {
         if !name.hasPrefix("lottie:") {
             if art?(name, canvas, rect) == true || hosted(name, canvas, rect, Radii(), mode: "fit", tint: tint) { return }
-            if images.art(name) == nil, !name.hasPrefix("icon.") {
+            if images.art(name) == nil, !images.awaits(name), !name.hasPrefix("icon.") {
                 return draw("lottie:" + name, canvas, rect, Radii(), mode: "fit", current: tint, tint: tint)
             }
         }
@@ -993,17 +991,17 @@ extension Screen {
             return nil
         }
         guard let target = find(runtime.root) else { return nil }
-        return window(target).then(placement).bounds(CGRect(origin: .zero, size: target.frame.size))
+        return layer(target).then(placement).bounds(CGRect(origin: .zero, size: target.layerFrame.size))
     }
 
     @discardableResult
-    func showMenu(_ values: [Value], placement: HostMenu.Placement? = nil, hover: ((Value) -> Void)? = nil,
+    func showMenu(_ values: [Value], placement: HostMenu.Placement? = nil, covering: CGRect? = nil, hover: ((Value) -> Void)? = nil,
                   slide: ((HostMenu.Item, HostMenu.Slider, Double, Bool) -> Void)? = nil, more: ((Value) -> Void)? = nil,
                   picked: @escaping (Value?) -> Void) -> Bool {
         let top = top
         let button = menuButton.map { ($0, HostMenu.Placement(trailingAnchor: "", anchorX: Double($0.width), anchorY: Double($0.height))) }
         let spot = placement.flatMap { wanted in menuAnchorRect(id: wanted.trailingAnchor).map { ($0, wanted) } } ?? button
-        guard let menu = HostMenu(HostMenu.Item.read(values), from: self, at: self.placement.apply(menuPoint), anchor: spot?.0, placement: spot?.1,
+        guard let menu = HostMenu(HostMenu.Item.read(values), from: self, at: self.placement.apply(menuPoint), anchor: spot?.0, placement: spot?.1, covering: covering,
                                   in: top.viewport, type: top.type, clock: top.clock, hover: hover, slide: slide, more: more, done: { [weak top] value in
             top?.painter.hostMenu = nil
             loom_host_redraw()
@@ -1028,6 +1026,7 @@ extension Screen {
             closeEditMenus()
             cancelTabs()
         }
+        if let menu = painter.menu, menu.owner.map(contains) != true { closeEditMenus() }
         guard let menu = painter.hostMenu, left && !menu.staysInBackground || menu.opener.map(contains) != true else { return }
         menu.finish(nil)
     }
@@ -1038,11 +1037,9 @@ extension Screen {
     }
 
     func closeEditMenus() {
-        if painter.menu != nil {
-            painter.menu = nil
-            loom_host_redraw()
-        }
-        nestedScreens.forEach { $0.closeEditMenus() }
+        guard painter.menu != nil else { return }
+        painter.menu = nil
+        loom_host_redraw()
     }
 
     private func contains(_ screen: Screen) -> Bool { screen === self || nestedScreens.contains { $0.contains(screen) } }
@@ -1050,7 +1047,7 @@ extension Screen {
     static func implementMenu(in registry: LoomLibraries) {
         if registry.function("ui.menu", kind: .action) != nil {
             registry.implementAction("ui.menu") { arguments, call in
-                guard let screen = call.origin as? Screen, arguments.count > 1, let items = arguments[1].asList else { return }
+                guard let screen = call.renderer as? Screen, arguments.count > 1, let items = arguments[1].asList else { return }
                 let hoverName = arguments.count > 2 ? arguments[2].text : ""
                 let options = arguments.count > 3 ? arguments[3].fields : nil
                 let slideName = options?["slide"]?.asString.flatMap { $0.isEmpty ? nil : $0 }
@@ -1074,7 +1071,7 @@ extension Screen {
         if registry.function("ui.menu", kind: .async) != nil {
             registry.implementAsync("ui.menu") { arguments, call in
                 call.waiveTimeout()
-                guard let screen = call.origin as? Screen, let items = arguments.first?.asList else { return call.reply(.null) }
+                guard let screen = call.renderer as? Screen, let items = arguments.first?.asList else { return call.reply(.null) }
                 let slide: (HostMenu.Item, HostMenu.Slider, Double, Bool) -> Void = { _, slider, value, final in
                     if let event = slider.onChange { call.send(event, [.double(value), .bool(final)]) }
                 }
@@ -1083,7 +1080,7 @@ extension Screen {
         }
         if registry.function("ui.menuUpdate", kind: .action) != nil {
             registry.implementAction("ui.menuUpdate") { arguments, call in
-                if let items = arguments.first?.asList { (call.origin as? Screen)?.updateMenu(items) }
+                if let items = arguments.first?.asList { (call.renderer as? Screen)?.updateMenu(items) }
             }
         }
     }

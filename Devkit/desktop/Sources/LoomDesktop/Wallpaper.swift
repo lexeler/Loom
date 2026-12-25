@@ -62,6 +62,26 @@ struct WallpaperPattern {
 }
 
 final class WallpaperMotion {
+    struct PictureKey: Hashable {
+        let width: Int
+        let height: Int
+        let colors: [[UInt32]]
+        let positions: [UInt64]
+
+        init(_ size: CGSize, _ colors: [[Float]], _ positions: [CGPoint]) {
+            width = Int(size.width)
+            height = Int(size.height)
+            self.colors = colors.map { $0.map(\.bitPattern) }
+            var coords: [UInt64] = []
+            coords.reserveCapacity(positions.count * 2)
+            for point in positions {
+                coords.append(Double(point.x).bitPattern)
+                coords.append(Double(point.y).bitPattern)
+            }
+            self.positions = coords
+        }
+    }
+
     struct Picture {
         let bgra: [UInt8]
         let width: Int
@@ -83,6 +103,11 @@ final class WallpaperMotion {
     private var shown: (step: CGFloat, picture: Picture)?
 
     func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double, reducesMotion: Bool = false) -> (picture: Picture, moving: Bool)? {
+        var empty: [PictureKey: Picture] = [:]
+        return picture(wallpaper, in: frame, at: time, reducesMotion: reducesMotion, cache: &empty, cachesStill: false)
+    }
+
+    func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double, reducesMotion: Bool = false, cache: inout [PictureKey: Picture], cachesStill: Bool = true) -> (picture: Picture, moving: Bool)? {
         let size = LoomWallpaperGradient.imageSize(frame), colors = wallpaper.colors
         guard size.width > 0, size.height > 0 else { return nil }
         if reducesMotion { steps = [] }
@@ -102,7 +127,21 @@ final class WallpaperMotion {
             shown = nil
         }
         if let shown, shown.step == progress { return (shown.picture, !steps.isEmpty) }
-        let picture = Self.picture(size, colors, positions(at: progress))
+        let points = positions(at: progress)
+        let picture: Picture
+        if cachesStill, steps.isEmpty {
+            let key = PictureKey(size, colors, points)
+            if let cached = cache[key] {
+                picture = cached
+            } else {
+                let made = Self.picture(size, colors, points)
+                if cache.count >= 4 { cache.removeAll(keepingCapacity: true) }
+                cache[key] = made
+                picture = made
+            }
+        } else {
+            picture = Self.picture(size, colors, points)
+        }
         shown = (progress, picture)
         return (picture, !steps.isEmpty)
     }
@@ -152,31 +191,48 @@ extension Painter {
         case 2:
             let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: CGFloat(wallpaper.rotation))
             func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * frame.width, y: p.y * frame.height) }
-            c.fill(visible, radii, nil, gradient: Self.linear(point(from), point(to), [(0, inks[1]), (1, inks[0])], visible.size))
+            let end = Self.stretched(point(from), point(to), frame.size)
+            c.fill(visible, radii, nil, gradient: Self.linear(point(from), end, [(0, inks[1]), (1, inks[0])], visible.size))
         default:
             let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
             wallpapers[ObjectIdentifier(e)] = motion
             motion.turn = turn
-            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time, reducesMotion: reducesMotion) else { return }
+            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time, reducesMotion: reducesMotion, cache: &wallpaperPictures) else { return }
             c.pixels(picture.bgra, width: picture.width, visible, picture: picture.frame(over: frame), radii)
             if moving { again(1.0 / 60) }
         }
     }
 
     private func paint(_ pattern: WallpaperPattern, _ c: Canvas, _ bounds: CGRect, _ frame: CGRect, _ radii: Radii) {
-        guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return }
+        guard let (id, size) = picture(of: pattern, in: frame.size) else { return }
         let tiles = pattern.tiles(size, in: frame)
         guard let first = tiles.first else { return }
         guard pattern.blends else {
             c.clipping(bounds, radii) { clipped in
-                for tile in tiles { draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil) }
+                for tile in tiles {
+                    if images.hostHandles(pattern.name), let id { _ = clipped.image(id, tile, picture: tile, Radii(), time: time, tint: nil) } else {
+                        draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil)
+                    }
+                }
             }
             return
         }
-        guard case let .bitmap(id, _) = art, let blend = WallpaperPattern.blend else {
+        guard let id, let blend = WallpaperPattern.blend else {
             Log.note("no blending for the vector pattern \(pattern.name)")
             return
         }
         c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity)
+    }
+
+    private func picture(of pattern: WallpaperPattern, in frame: CGSize) -> (id: UInt32?, size: CGSize)? {
+        if images.hostHandles(pattern.name) {
+            spoil()
+            guard let shown = images.host?(pattern.name, pattern.size ?? frame) else { return nil }
+            if let next = shown.next { expect(next) }
+            return (shown.id, shown.size)
+        }
+        guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return nil }
+        guard case let .bitmap(id, _) = art else { return (nil, size) }
+        return (id, size)
     }
 }

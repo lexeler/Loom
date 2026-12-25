@@ -10,12 +10,16 @@ extension LoomTheme {
     }
 
     public static func srgbComponents(_ c: LoomColor) -> [Double]? {
+        #if canImport(CoreGraphics)
+        guard let space = LoomColorSpace(name: LoomColorSpace.sRGB),
+              let c = c.converted(to: space, intent: .defaultIntent, options: nil) else { return nil }
+        #endif
         guard let parts = c.components, parts.count == 4 else { return nil }
         return parts.map { Double($0) }
     }
 
     static func brightness(_ c: LoomColor, _ amount: CGFloat) -> LoomColor? {
-        guard let parts = c.components, parts.count == 4 else { return nil }
+        guard let parts = srgbComponents(c)?.map({ CGFloat($0) }) else { return nil }
         let value = max(parts[0], parts[1], parts[2])
         guard value > 0 else { return c }
         let ratio = min(1, LoomThemeBackendPolicy.brightness(value, amount: amount)) / value

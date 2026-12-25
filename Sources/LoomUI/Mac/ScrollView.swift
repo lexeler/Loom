@@ -25,6 +25,14 @@ private final class ScrollClipView: NSClipView {
     }
 }
 
+public extension ScrollView {
+    func adoptOverlayScroller() {
+        (drawsBackground, contentView.drawsBackground) = (false, false)
+        (hasVerticalScroller, autohidesScrollers, scrollerStyle) = (true, true, .overlay)
+        (verticalScrollElasticity, automaticallyAdjustsContentInsets) = (.allowed, false)
+    }
+}
+
 open class ScrollView: NSScrollView {
     public var applyExternalScroll: ((NSEvent) -> Bool)? = nil
     public var onScroll: (() -> Void)?

@@ -22,7 +22,7 @@ pub fn decode_transient(bytes: &[u8]) -> Option<BackdropEffect> {
     decode::decode(bytes, &mut cache::Cache::default())
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", target_os = "macos"))]
 pub fn reset() {
     CACHE.with_borrow_mut(|cache| *cache = cache::Cache::default());
 }
@@ -30,4 +30,13 @@ pub fn reset() {
 #[cfg(test)]
 pub(crate) fn cached_totals() -> (usize, u64) {
     CACHE.with_borrow(cache::Cache::totals)
+}
+
+#[cfg(feature = "desktop")]
+pub fn program(shader: u32, entry: u32) -> Option<(gpui::EffectShader, gpui::EffectEntryPoints)> {
+    let points = match table::entry(shader, entry)?.kind {
+        table::Kind::Compute(name) => gpui::EffectEntryPoints::Compute(name),
+        table::Kind::Draw(vertex, fragment) => gpui::EffectEntryPoints::Draw { vertex, fragment },
+    };
+    Some((table::shader(shader)?, points))
 }

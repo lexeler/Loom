@@ -376,7 +376,7 @@ extension Renderer {
     }
 
     func observeBlendingGlassChange(_ e: Element, structureChanged: Bool = false) {
-        guard blendingGlassGroupCount > 0, composer == nil else { return }
+        guard blendingGlassGroupCount > 0, !pluginsMoveGlass else { return }
         let cached = blendingGlassContexts.object(forKey: e)
         if cached == nil, LoomGlassMembership.isPlainLeaf(e) { return }
         let previous = cached.flatMap { $0.group?.currentGroup(for: $0.walk) }
@@ -397,7 +397,7 @@ extension Renderer {
         group.membershipDirty = false
         guard let layer = group.layer, let owner = layer.owner, owner.renderObject === layer else { return }
         var ordered: [LoomHostedGlassSlot] = []
-        if composer == nil {
+        if !pluginsMoveGlass {
             group.beginMembershipWalk()
             LoomGlassMembership.walk(owner.children, role: { e in
                 if LoomGlassMembership.isPlainLeaf(e) {

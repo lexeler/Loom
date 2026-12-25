@@ -39,14 +39,22 @@ public enum LoomAccessibilityRole {
 public protocol LoomAccessibilityReader {
     var hasAdjustables: Bool { get }
     var readsSensitive: Bool { get }
+    var hidesText: Bool { get }
     func pressAction(for e: Element) -> Int32?
     func isReadable(_ e: Element) -> Bool
     func offersTextActions(_ e: Element) -> Bool
     func styledText(_ e: Element) -> LoomAccessibilityText?
     func secretText(_ e: Element) -> String?
+    func readsParts(of e: Element) -> Bool
+    func shownChoice(_ e: Element) -> Bool
+    func shownStep(_ e: Element, count: Int) -> Int
+    func shownChart(_ e: Element) -> ChartAccessibility
+    func fieldValue(_ e: Element) -> String?
 }
 
 public extension LoomAccessibilityReader {
+    var hidesText: Bool { false }
+
     func role(of e: Element) -> LoomAccessibilityRole? {
         var parsedText: NSString?
         return role(of: e, parsedText: &parsedText)
@@ -91,6 +99,7 @@ public extension LoomAccessibilityReader {
     }
 
     func text(of e: Element, parsed: NSString? = nil) -> String {
+        if hidesText { return "" }
         let raw: String
         if !e.style.secretText.isEmpty {
             raw = readsSensitive ? secretText(e) ?? "" : ""

@@ -44,43 +44,6 @@ extension LoomView: LoomAccessibilityHost {
 }
 
 extension LoomView {
-    func wantsAccessibilityRowProxy(_ element: Element) -> Bool {
-        trust == .app && usesAccessibilityRowProxy?(element) == true
-    }
-
-    func isMountedAccessibilityRowProxy(_ element: Element) -> Bool {
-        guard window != nil, !isHiddenOrHasHiddenAncestor, !element.style.hidden,
-              element.style.accessibilityRole != "none", !rect(of: element).isEmpty else { return false }
-        var node = element
-        while let parent = node.parent {
-            guard !parent.style.hidden, parent.style.accessibilityRole != "none",
-                  parent.children.contains(where: { $0 === node }) else { return false }
-            node = parent
-        }
-        return node === runtime.root
-    }
-
-    func isOffscreenAccessibilityRowProxy(_ element: Element) -> Bool {
-        wantsAccessibilityRowProxy(element) && isMountedAccessibilityRowProxy(element)
-            && screenFrame(element, clipped: true).isEmpty
-    }
-
-    func prepareAccessibilityRowAction(_ element: Element) -> Bool {
-        guard wantsAccessibilityRowProxy(element) else { return true }
-        guard isMountedAccessibilityRowProxy(element) else { return false }
-        if isOffscreenAccessibilityRowProxy(element) {
-            reveal(element, allScrollAncestors: true)
-            return wantsAccessibilityRowProxy(element) && isMountedAccessibilityRowProxy(element)
-        }
-        return true
-    }
-
-    func reveal(_ e: Element, allScrollAncestors: Bool = false) {
-        LoomAccessibilityReveal.scroll(to: e, everywhere: allScrollAncestors, isAttached: { isMountedAccessibilityRowProxy(e) }) { ancestor, distance in
-            if ancestor.kind == .hscroll { scroll(ancestor, byX: distance) } else { scroll(ancestor, by: distance) }
-        }
-    }
-
     func adjust(_ e: Element?, up: Bool) -> Bool {
         guard let e, isAdjustable(e), !e.style.hidden, let action = e.style.onAccessibilityAdjust else { return false }
         runtime.perform(action: action, on: e, arguments: [.bool(up)])
@@ -90,9 +53,8 @@ extension LoomView {
 
     func step(_ e: Element?, up: Bool) -> Bool {
         if let e, e.kind == .stepSlider { return stepSlider(e, by: up ? 1 : -1) }
-        guard let e = e, e.takesSliderSteps else { return false }
-        let step = sliderStep(e)
-        setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (up ? step : -step))))
+        guard let e = e, e.takesSliderSteps, !isBusy(e) else { return false }
+        if let next = LoomSliderStep.value(from: e.style.value, by: up ? 1 : -1, style: e.style) { setSlider(e, next) }
         updateNow()
         return true
     }
@@ -120,7 +82,7 @@ extension LoomView {
             LoomAccessibilityAction(name: options[index].title) { [weak self, weak e] in
                 guard let self, let e, !e.style.disabled, !e.style.hidden,
                       let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
-                self.pickSegment(e, index, changed: Double(index) != e.style.value.rounded(.towardZero))
+                self.pickSegment(e, index, changed: index != LoomSegmentSelection.index(of: e.style.value, count: options.count, overlapping: e.style.overlapping))
                 return true
             }
         }
@@ -135,15 +97,10 @@ extension LoomView {
         }
     }
 
-    private func performChartStep(_ step: LoomChartStep, on e: Element) -> Bool {
+    private func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
         switch step {
-        case let .page(offset):
-            guard let next = (e.renderObject as? ChartPreviewLayer)?.selectAdjacentPage(offset) else { return false }
-            applyChartRange(e, next)
-        case let .period(period):
-            guard let layer = e.renderObject as? ChartPreviewLayer else { return false }
-            let next = period.range(from: layer.range, minRange: layer.options.minRange)
-            layer.setInteractiveRange(next)
+        case .page, .period:
+            guard let next = (e.renderObject as? ChartPreviewLayer)?.take(step) else { return false }
             applyChartRange(e, next)
         case let .series(index):
             guard let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) else { return false }

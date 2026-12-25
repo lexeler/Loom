@@ -60,7 +60,7 @@ final class GPUIMirrorTracksTests: XCTestCase {
                 return [last]
             case .line:
                 last = command.first
-                return [1, 2, 3].map { CGPoint(x: start.x + (last.x - start.x) * $0 / 3, y: start.y + (last.y - start.y) * $0 / 3) }
+                return [1, 2, 3].map { (step: CGFloat) -> CGPoint in CGPoint(x: start.x + (last.x - start.x) * step / 3, y: start.y + (last.y - start.y) * step / 3) }
             case .close: return []
             default:
                 last = command.third

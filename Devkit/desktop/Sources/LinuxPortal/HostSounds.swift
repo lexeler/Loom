@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import LoomAudioPayload
 import PlatformLinux
 import PlatformServices
 
@@ -33,7 +34,28 @@ final class HostSounds: LinuxSoundHost {
         return (try? Data(contentsOf: fileURL)).flatMap(makeSound(data:))
     }
 
-    func makeSound(data: Data) -> LinuxSoundPlayback? { data.isEmpty ? nil : HostSound([UInt8](data)) }
+    func makeSound(data: Data) -> LinuxSoundPlayback? { data.isEmpty ? nil : HostSound(data) }
+
+    static func plainWave(_ data: Data) -> [UInt8]? {
+        let limits = LoomAudioLimits(maxFileBytes: LinuxFeedback.defaultMaxSoundDataBytes, maxSeconds: 180, maxPayloadBytes: 180 * 48000 * 8 + LoomAudioPayload.headerSize, maxSampleRate: 192_000)
+        guard LoomAudioContainer.sniff(data) != .wav else { return nil }
+        return try? wave(LoomAudioPayload.decodeFile(data, limits: limits))
+    }
+
+    static func wave(_ sound: LoomAudioPayload) -> [UInt8] {
+        func number(_ value: Int, _ width: Int) -> [UInt8] { (0..<width).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) } }
+        let frame = sound.channels * 4, length = sound.frames * frame
+        var wave = Array("RIFF".utf8) + number(length + 36, 4) + Array("WAVEfmt ".utf8) + number(16, 4) + number(3, 2) + number(sound.channels, 2)
+        wave += number(sound.sampleRate, 4) + number(sound.sampleRate * frame, 4) + number(frame, 2) + number(32, 2) + Array("data".utf8) + number(length, 4)
+        wave.reserveCapacity(wave.count + length)
+        for index in 0..<sound.frames {
+            for channel in 0..<sound.channels {
+                let bits = sound.samples[channel * sound.frames + index].bitPattern
+                for shift in [0, 8, 16, 24] as [UInt32] { wave.append(UInt8(truncatingIfNeeded: bits >> shift)) }
+            }
+        }
+        return wave
+    }
 
     func file(named name: String) -> URL? {
         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/") else { return nil }
@@ -59,18 +81,23 @@ extension HostSounds: LinuxCursorHost {
 }
 
 private final class HostSound: LinuxSoundPlayback {
-    private let bytes: [UInt8]
+    private let data: Data
     private var id: UInt32 = 0
     var volume: Float = 1 {
         didSet { loom_sound_volume(id, volume) }
     }
 
-    init(_ bytes: [UInt8]) { self.bytes = bytes }
+    init(_ data: Data) { self.data = data }
 
     func play() -> Bool {
         stop()
-        id = loom_play_bytes(bytes, bytes.count, volume)
-        return id != 0
+        id = loom_sound_open(volume)
+        guard id != 0 else { return false }
+        DispatchQueue.global(qos: .userInitiated).async { [data, id] in
+            let bytes = HostSounds.plainWave(data) ?? [UInt8](data)
+            loom_start_bytes(id, bytes, bytes.count)
+        }
+        return true
     }
 
     @discardableResult

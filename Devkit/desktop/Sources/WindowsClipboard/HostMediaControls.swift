@@ -5,16 +5,21 @@ import PlatformServices
 import PlatformWindows
 
 final class HostMediaControls: WindowsMediaHost {
+    let supportsArtwork = true
+
     private static let lock = NSLock()
     private static var lastID = 0
     private static var handlers: [Int: (WindowsMediaEvent) -> Void] = [:]
 
-    func apply(_ state: WindowsMediaState, changes: WindowsMediaChanges) -> Bool {
+    func apply(_ state: WindowsMediaState, changes: WindowsMediaChanges) -> Bool { apply(state, artwork: nil, changes: changes) }
+
+    func apply(_ state: WindowsMediaState, artwork: Data?, changes: WindowsMediaChanges) -> Bool {
         let transport = LoomTransport(status: state.status.rawValue, kind: state.display.type.rawValue, rate: state.rate,
                                       position: state.timeline.position, end: state.timeline.end,
                                       minimum_seek: state.timeline.minimumSeek, maximum_seek: state.timeline.maximumSeek,
                                       next: state.isNextEnabled, previous: state.isPreviousEnabled)
-        return loom_transport_show(transport, UInt32(changes.rawValue), state.display.title, state.display.artist)
+        let picture = [UInt8](artwork ?? Data())
+        return loom_show_transport(transport, UInt32(changes.rawValue), state.display.title, state.display.artist, picture, picture.count)
     }
 
     func clear() { loom_transport_clear() }

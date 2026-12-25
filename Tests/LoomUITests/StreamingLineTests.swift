@@ -99,12 +99,11 @@ final class StreamingLineTests: XCTestCase {
         XCTAssertEqual(box.lines.count, full.lines.count)
         for (a, b) in zip(box.lines, full.lines) {
             XCTAssertEqual(CTLineGetGlyphCount(a), CTLineGetGlyphCount(b))
-            let range = CTLineGetStringRange(b)
-            for i in [range.location, range.location + range.length / 2, range.location + range.length] {
-                XCTAssertEqual(CTLineGetOffsetForStringIndex(a, i, nil), CTLineGetOffsetForStringIndex(b, i, nil))
+            let range = b.characterRange
+            for i in [range.location, range.location + range.length / 2, NSMaxRange(range)] {
+                XCTAssertEqual(a.caret(at: i), b.caret(at: i))
             }
-            XCTAssertEqual(CTLineGetStringRange(a).location, CTLineGetStringRange(b).location)
-            XCTAssertEqual(CTLineGetStringRange(a).length, CTLineGetStringRange(b).length)
+            XCTAssertEqual(a.characterRange, range)
             XCTAssertEqual(CTLineGetTypographicBounds(a, nil, nil, nil), CTLineGetTypographicBounds(b, nil, nil, nil))
         }
     }

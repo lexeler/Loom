@@ -1,0 +1,12 @@
+state rows = [["id": 1, "name": "Ann"], ["id": 2, "name": "Bob"], ["id": 3, "name": "Cyd"], ["id": 4, "name": "Dee"]]
+
+ScrollView {
+    List(spacing: 8) {
+        for r in rows key r.id {
+            VStack(alignment: .leading) {
+                Text(r.name)
+                Image("photo").frame(width: 120, height: 90)
+            }.padding(8)
+        }
+    }
+}

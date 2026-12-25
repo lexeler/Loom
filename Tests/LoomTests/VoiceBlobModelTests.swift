@@ -3,6 +3,33 @@ import Foundation
 import XCTest
 
 final class VoiceBlobModelTests: XCTestCase {
+    func testInterpolatedOutlinesMatchTheShorterPointList() {
+        let a = [CGPoint(x: -1, y: 1), CGPoint(x: 4, y: -2), CGPoint(x: 4, y: 3), CGPoint(x: 1, y: 2)]
+        let b = [CGPoint(x: 2, y: 3), CGPoint(x: -3, y: 0), CGPoint(x: 5, y: 2)]
+        for count in 0...a.count {
+            let points = Array(a.prefix(count))
+            for t: CGFloat in [0, 0.125, 0.5, 0.9, 1] {
+                let expected = LoomVoiceBlobGeometry.outline(LoomVoiceBlobGeometry.lerp(points, b, t))
+                XCTAssertEqual(LoomVoiceBlobGeometry.outline(from: points, to: b, at: t), expected)
+            }
+        }
+    }
+
+    func testAnAnimatedOutlineFollowsTheMorphThroughAStop() throws {
+        var random = LoomVoiceBlobRandom(seed: 71)
+        var morph = LoomVoiceBlobMorph(LoomVoiceBlobConfig.backToFront(.null)[0])
+        XCTAssertNil(morph.outline(at: 0))
+        morph.size = CGSize(width: 64, height: 48)
+        XCTAssertTrue(morph.start(at: 1, random: &random))
+        for t in [0.9, 1, 1.05, 1.25, 2] {
+            let points = try XCTUnwrap(morph.points(at: t))
+            XCTAssertEqual(morph.outline(at: t), LoomVoiceBlobGeometry.outline(points))
+        }
+        let stopped = morph.outline(at: 1.25)
+        morph.stop(at: 1.25)
+        XCTAssertEqual(morph.outline(at: 5), stopped)
+    }
+
     func testOutlineUsesBothAdjacentLengthsAndClosesTheLastEdge() {
         let points = [CGPoint.zero, CGPoint(x: 3, y: 0), CGPoint(x: 3, y: 4)]
         let outline = LoomVoiceBlobGeometry.outline(points)

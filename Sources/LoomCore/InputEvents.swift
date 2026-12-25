@@ -35,6 +35,34 @@ public protocol LoomInputEvent: AnyObject {
     var charactersIgnoringModifiers: String? { get }
 }
 
+open class LoomForwardedEvent: LoomInputEvent {
+    public let source: LoomInputEvent
+    public init(_ source: LoomInputEvent) { self.source = source }
+
+    public var eventKind: LoomEventKind { source.eventKind }
+    public var eventWindow: LoomHostWindow? { source.eventWindow }
+    public var eventPhase: LoomEventPhase { source.eventPhase }
+    public var eventMomentum: LoomEventPhase { source.eventMomentum }
+    public var eventModifiers: LoomModifierFlags { source.eventModifiers }
+    public var rawScrollDelta: (x: Double, y: Double, count: Int) { source.rawScrollDelta }
+    public var timestamp: TimeInterval { source.timestamp }
+    public var locationInWindow: CGPoint { source.locationInWindow }
+    public var eventNumber: Int { source.eventNumber }
+    public var clickCount: Int { source.clickCount }
+    public var deltaX: CGFloat { source.deltaX }
+    public var deltaY: CGFloat { source.deltaY }
+    public var scrollingDeltaX: CGFloat { source.scrollingDeltaX }
+    public var scrollingDeltaY: CGFloat { source.scrollingDeltaY }
+    public var hasPreciseScrollingDeltas: Bool { source.hasPreciseScrollingDeltas }
+    public var isDirectionInvertedFromDevice: Bool { source.isDirectionInvertedFromDevice }
+    public var magnification: CGFloat { source.magnification }
+    public var rotation: Float { source.rotation }
+    public var keyCode: UInt16 { source.keyCode }
+    public var isARepeat: Bool { source.isARepeat }
+    public var characters: String? { source.characters }
+    public var charactersIgnoringModifiers: String? { source.charactersIgnoringModifiers }
+}
+
 public struct LoomPointerCapture {
     public var lock: () -> Void
     public var unlock: () -> Void
@@ -93,6 +121,34 @@ public enum LoomKeyNames {
         case 49: return "space"
         default: return nil
         }
+    }
+
+    public static func label(_ text: String) -> String {
+        #if os(macOS) || os(iOS)
+        return text
+        #else
+        return controlLabel(text)
+        #endif
+    }
+
+    static func controlLabel(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x2190...0x23FF).contains($0.value) }) else { return text }
+        let modifiers: [(symbols: String, name: String)] = [("⌘⌃", "Ctrl"), ("⌥", "Alt"), ("⇧", "Shift")]
+        let keys: [Character: String] = ["↩": "Enter", "⌤": "Enter", "⌫": "Backspace", "⌦": "Delete", "⎋": "Esc", "⇥": "Tab", "⎵": "Space", "⇪": "Caps Lock", "⇞": "Page Up", "⇟": "Page Down", "↖": "Home", "↘": "End"]
+        var label = "", rest = Substring(text)
+        while let character = rest.first {
+            let held = rest.prefix { symbol in modifiers.contains { $0.symbols.contains(symbol) } }
+            guard !held.isEmpty else {
+                label += keys[character] ?? String(character)
+                rest = rest.dropFirst()
+                continue
+            }
+            rest = rest.dropFirst(held.count)
+            label += modifiers.filter { held.contains(where: $0.symbols.contains) }.map(\.name).joined(separator: "+")
+            guard let key = rest.first, !key.isWhitespace, key != "+" || rest.count == 1, key != "," || rest.dropFirst().first?.isWhitespace != true else { continue }
+            label += "+"
+        }
+        return label
     }
 
     public static func shortcut(_ keyCode: UInt16, characters: String?, modifiers: LoomModifierFlags) -> String? {

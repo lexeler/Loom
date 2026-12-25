@@ -3,7 +3,7 @@ import Foundation
 public enum LoomWireBytes {
     public static func text(_ data: Data) -> String? {
         let text = String(decoding: data, as: UTF8.self)
-        return text.utf8.elementsEqual(data) ? text : nil
+        return Data(text.utf8) == data ? text : nil
     }
 
     @inlinable
@@ -183,13 +183,28 @@ public enum LoomWireBytes {
             var bytes = data.mutableSpan
             for value in values {
                 let word = convert(value)
+                precondition(offset >= 0 && offset <= bytes.count - width)
                 for byte in 0..<width {
                     bytes[offset + byte] = UInt8(truncatingIfNeeded: word >> (8 * byte))
                 }
                 offset += width
             }
         } else {
-            for value in values { append(convert(value), to: &data) }
+            data.append(contentsOf: fallbackBytes(values, convert: convert))
         }
+    }
+
+    @inlinable
+    static func fallbackBytes<Element, Word: FixedWidthInteger & UnsignedInteger>(
+        _ values: [Element], convert: (Element) -> Word
+    ) -> [UInt8] {
+        let width = MemoryLayout<Word>.size
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(values.count * width)
+        for value in values {
+            let word = convert(value)
+            for byte in 0..<width { bytes.append(UInt8(truncatingIfNeeded: word >> (8 * byte))) }
+        }
+        return bytes
     }
 }

@@ -1,0 +1,11 @@
+state rows = [["id": 1, "group": "a", "title": "First"], ["id": 2, "group": "b", "title": "Second"], ["id": 3, "group": "a", "title": "Third"]]
+
+ScrollView {
+    VStack(alignment: .leading) {
+        for r in filter(rows, x => x.group == "a") key r.id {
+            VStack(alignment: .leading) {
+                for same in filter(rows, x => x.id >= r.id && x.id <= r.id) key same.id { Text(same.title) }
+            }
+        }
+    }
+}

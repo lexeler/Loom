@@ -269,6 +269,116 @@ final class GPUIMirrorReuseTests: XCTestCase {
         }
     }
 
+    private func makeStoppedRoot() throws -> (root: CALayer, renderer: CARenderer) {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
+        descriptor.usage = [.renderTarget]
+        let renderer = CARenderer(mtlTexture: try XCTUnwrap(MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: descriptor)))
+        let root = makeRoot()
+        root.speed = 0
+        root.timeOffset = 100
+        renderer.layer = root
+        return (root, renderer)
+    }
+
+    func testAPathThatKeepsMovingIsNotSentAgainWhenAnotherAnimationStarts() throws {
+        let (root, renderer) = try makeStoppedRoot(), shape = CAShapeLayer(), mirror = GPUIMirror()
+        defer { renderer.layer = nil }
+        shape.delegate = LoomActionlessDelegate.shared
+        shape.frame = CGRect(x: 40, y: 30, width: 20, height: 20)
+        shape.fillColor = color(1, 0, 0)
+        root.addSublayer(shape)
+        let morph = CAKeyframeAnimation(keyPath: "path")
+        let paths = [12.0, 20, 14].map { CGPath(ellipseIn: CGRect(x: 0, y: 0, width: $0, height: 9), transform: nil) }
+        morph.values = paths
+        shape.path = paths[2]
+        morph.beginTime = 100
+        morph.duration = 1
+        shape.add(morph, forKey: "path")
+        func sent() -> [GPUIResource] {
+            mirror.items.compactMap {
+                guard case let .path(path) = $0 else { return nil }
+                return path.resource
+            }
+        }
+        check(mirror, root, "start")
+        let first = sent()
+        XCTAssertEqual(first.count, 1)
+        for (step, path) in ["transform.scale", "opacity", "transform.scale"].enumerated() {
+            let animation = CAKeyframeAnimation(keyPath: path)
+            animation.values = [0.5, 0.7 + Double(step) / 10, 0.9]
+            animation.timingFunctions = [CAMediaTimingFunction(name: .easeIn), CAMediaTimingFunction(name: .easeOut)]
+            animation.beginTime = 99.9
+            animation.duration = 1
+            shape.add(animation, forKey: path)
+            check(mirror, root, "step \(step)")
+            XCTAssertEqual(sent(), first, "step \(step)")
+            XCTAssertEqual(shape.animationKeys()?.count, min(step, 1) + 2)
+        }
+        for step in 0 ..< 6 {
+            root.timeOffset += 0.13
+            check(mirror, root, "later \(step)")
+        }
+    }
+
+    func testAHiddenLayerLetsGoOfAnAnimationThatEnded() throws {
+        final class Owner: NSObject, CAAnimationDelegate {}
+        let (root, renderer) = try makeStoppedRoot(), mirror = GPUIMirror(), parent = CALayer()
+        defer { renderer.layer = nil }
+        parent.delegate = LoomActionlessDelegate.shared
+        root.addSublayer(parent)
+        let layer = box(CGRect(x: 40, y: 30, width: 40, height: 30), color(1, 1, 0), in: parent)
+        weak var owner: Owner?
+        autoreleasepool {
+            let delegate = Owner(), fade = CAKeyframeAnimation(keyPath: "opacity")
+            owner = delegate
+            fade.values = [0.2, 0.8]
+            fade.beginTime = 99.9
+            fade.duration = 1
+            fade.delegate = delegate
+            layer.add(fade, forKey: "opacity")
+            check(mirror, root, "running")
+            XCTAssertNotNil(layer.animation(forKey: "opacity"))
+            parent.isHidden = true
+            layer.removeAllAnimations()
+            check(mirror, root, "hidden")
+        }
+        CATransaction.flush()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertNil(owner)
+    }
+
+    func testAnimationsFromTheLayerFollowItWhenAnotherAnimationStarts() throws {
+        let (root, renderer) = try makeStoppedRoot(), mirror = GPUIMirror(), images = try (0 ..< 2).map { try picture(CGFloat($0)) }
+        defer { renderer.layer = nil }
+        let layer = box(CGRect(x: 40, y: 30, width: 40, height: 30), color(1, 1, 0), in: root)
+        layer.shadowOpacity = 0.4
+        layer.shadowPath = CGPath(rect: layer.bounds, transform: nil)
+        layer.contents = images[0]
+        let targets: [(String, Any)] = [("backgroundColor", color(0, 0, 1)), ("shadowOpacity", 0.9), ("contents", images[1]),
+                                        ("shadowPath", CGPath(rect: CGRect(x: 2, y: 2, width: 20, height: 9), transform: nil))]
+        for (path, value) in targets {
+            let animation = CABasicAnimation(keyPath: path)
+            animation.toValue = value
+            animation.beginTime = 99.8
+            animation.duration = 1
+            layer.add(animation, forKey: path)
+        }
+        check(mirror, root, "start")
+        for step in 0 ..< 4 {
+            layer.backgroundColor = color(CGFloat(step) / 4, 0, 0)
+            layer.shadowOpacity = 0.2 * Float(step + 1)
+            layer.shadowPath = CGPath(rect: CGRect(x: 0, y: 0, width: 10 + step, height: 10), transform: nil)
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 0.2 * Double(step + 1)
+            animation.beginTime = 99.9
+            animation.duration = 1
+            layer.add(animation, forKey: "opacity")
+            check(mirror, root, "step \(step)")
+            root.timeOffset += 0.1
+            check(mirror, root, "later \(step)")
+        }
+    }
+
     func testMovingFadingAndScalingLayersKeepTheirContent() throws {
         let icon = try picture(0.5)
         for paths in [["position.y"], ["opacity"], ["transform.scale"], ["opacity", "transform.scale"], ["opacity", "position.y"], ["transform.rotation"]] {
@@ -301,6 +411,45 @@ final class GPUIMirrorReuseTests: XCTestCase {
             row.removeAllAnimations()
             check(mirror, root, "\(paths) removed")
         }
+    }
+
+    func testAFadedGroupDrawsItsReusedContentAnew() throws {
+        let icon = try picture(0.5)
+        for stretches in [false, true] {
+            let root = makeRoot(), mirror = GPUIMirror()
+            box(CGRect(x: 0, y: 0, width: 20, height: 20), color(0, 1, 0), in: root)
+            let group = box(CGRect(x: 30, y: 10, width: 90, height: 60), nil, in: root)
+            let content = box(CGRect(x: 5, y: 5, width: 60, height: 40), stretches ? nil : color(1, 0, 0), in: group)
+            if stretches {
+                content.contents = icon
+                content.contentsCenter = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+            }
+            box(CGRect(x: 120, y: 90, width: 20, height: 20), color(0, 0, 1), in: root)
+            for opacity in [1, 0.5, 0.5, 0.25, 1, 0.75, 1] as [Float] {
+                group.opacity = opacity
+                check(mirror, root, "stretches \(stretches) opacity \(opacity)")
+            }
+            XCTAssertEqual(mirror.items.count, stretches ? 12 : 4)
+        }
+    }
+
+    func testNativeContentUnderAShadowIsCutByTheClip() {
+        let root = makeRoot(), mirror = GPUIMirror()
+        let clip = box(CGRect(x: 10, y: 10, width: 50, height: 50), nil, in: root)
+        clip.masksToBounds = true
+        let card = box(CGRect(x: 10, y: 10, width: 80, height: 80), color(1, 1, 1), in: clip)
+        card.shadowOpacity = 0.5
+        card.shadowRadius = 3
+        let metal = CAMetalLayer()
+        metal.delegate = LoomActionlessDelegate.shared
+        metal.frame = CGRect(x: 10, y: 10, width: 100, height: 100)
+        card.addSublayer(metal)
+        for step in 0 ..< 3 {
+            XCTAssertEqual(mirror.frame(root: root, size: size, scale: 2, time: 1).natives, [CGRect(x: 30, y: 30, width: 30, height: 30)], "step \(step)")
+            card.opacity = step == 0 ? 0.5 : 1
+        }
+        metal.frame.origin.x = 60
+        XCTAssertEqual(mirror.frame(root: root, size: size, scale: 2, time: 1).natives, [])
     }
 
     func testScrollingMatchesAFreshWalkAndReusesTheRows() throws {
@@ -399,6 +548,33 @@ final class GPUIMirrorReuseTests: XCTestCase {
         autoreleasepool { for step in 0 ..< 3 { check(mirror, root, "after \(step)") } }
         XCTAssertNil(replaced)
         XCTAssertNil(last)
+    }
+
+    func testAResetLetsGoOfShownAndRemovedLayers() {
+        let mirror = GPUIMirror()
+        weak var shown: CALayer?
+        weak var removed: CALayer?
+        autoreleasepool {
+            let root = makeRoot()
+            let rows = (0 ..< 40).map { box(CGRect(x: 0, y: $0 * 4, width: 90, height: 3), color(1, 0, 0), in: root) }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.2
+            fade.toValue = 0.9
+            fade.beginTime = CACurrentMediaTime()
+            fade.duration = 60
+            rows[0].add(fade, forKey: "fade")
+            _ = mirror.frame(root: root, size: size, scale: 2, time: fade.beginTime + 1)
+            rows.dropFirst(2).forEach { $0.removeFromSuperlayer() }
+            XCTAssertTrue(mirror.frame(root: root, size: size, scale: 2, time: fade.beginTime + 2).animates)
+            (shown, removed) = (rows[1], rows[2])
+        }
+        CATransaction.flush()
+        XCTAssertNotNil(shown)
+        XCTAssertNotNil(removed)
+        autoreleasepool { mirror.reset() }
+        CATransaction.flush()
+        XCTAssertNil(shown)
+        XCTAssertNil(removed)
     }
 
     func testAStillTreeIsNotWalkedAndAChangeVisitsOnlyItsPath() {

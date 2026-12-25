@@ -533,4 +533,140 @@ final class FieldDependencyTests: XCTestCase {
         _ = rt.flush()
         XCTAssertEqual(element(rt, "middle")?.style.text, "oz")
     }
+
+    func testMembershipSelectorOnBindUpdatesOnlyChangedRowsAndKeepsParkedPool() throws {
+        let doc = try LoomCompiler.compile("""
+        component Tile(it, selected = false) {
+            ZStack {
+                Text(it.name)
+                if selected { Rect().id("sel") }
+            }
+        }
+        state picked = []
+        state items = []
+        ScrollView {
+            LazyGrid(columns: 4, spacing: 2) {
+                for it in items key it.id {
+                    Tile(it: it, selected: contains(picked, it.id))
+                }
+            }
+        }
+        """)
+        let items = (0..<60).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        for i in 0..<40 { _ = rt.realize(list, row: i) }
+        _ = rt.flush()
+        for i in 0..<10 { rt.unrealize(list, row: i) }
+        _ = rt.flush()
+        let before = rt.stats.evaluations
+        rt.set("picked", .list([.int(15)]))
+        _ = rt.flush()
+        XCTAssertLessThan(rt.stats.evaluations - before, 15)
+        XCTAssertNotNil(element(rt, "sel"))
+        let reused = try XCTUnwrap(rt.realize(list, row: 45))
+        _ = rt.flush()
+        XCTAssertEqual(reused.key, .int(45))
+        func keys(_ e: Element) -> Int { e.selectorKeys.count + e.children.map(keys).reduce(0, +) }
+        XCTAssertEqual(keys(reused), 1)
+        rt.set("picked", .list([.int(15), .int(45)]))
+        _ = rt.flush()
+        XCTAssertEqual(list.children.filter { row in
+            func hasSel(_ e: Element) -> Bool { e.style.id == "sel" || e.children.contains(where: hasSel) }
+            return hasSel(row)
+        }.count, 2)
+        rt.set("picked", .string("15"))
+        _ = rt.flush()
+        rt.set("picked", .list([]))
+        _ = rt.flush()
+        XCTAssertNil(element(rt, "sel"))
+    }
+
+    func testAParkedRowSeesASelectionThatChangedMeanwhileInsideItsInnerList() throws {
+        let doc = try LoomCompiler.compile("""
+        state picked = []
+        state pressed = nil
+        state items = []
+        ScrollView {
+            List {
+                for it in items key it.id {
+                    VStack {
+                        for tag in it.tags {
+                            let on = contains(picked, tag)
+                            Text(on ? "on" : "off").opacity(pressed == tag ? 0.5 : 1)
+                        }
+                    }
+                }
+            }
+        }
+        """)
+        let tags = Value.list([.string("a"), .string("b")])
+        let items = (0..<4).map { Value.record(["id": .int($0), "tags": tags]) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        func texts(_ e: Element) -> [String] { (e.kind == .text ? ["\(e.style.text) \(e.style.opacity)"] : []) + e.children.flatMap(texts) }
+        XCTAssertEqual(texts(try XCTUnwrap(rt.realize(list, row: 0))), ["off 1.0", "off 1.0"])
+        _ = rt.flush()
+        rt.unrealize(list, row: 0)
+        _ = rt.flush()
+        rt.set("picked", .list([.string("b")]))
+        rt.set("pressed", .string("a"))
+        _ = rt.flush()
+        let reused = try XCTUnwrap(rt.realize(list, row: 1))
+        _ = rt.flush()
+        XCTAssertEqual(texts(reused), ["off 0.5", "on 1.0"])
+        rt.set("picked", .list([.string("a")]))
+        _ = rt.flush()
+        XCTAssertEqual(texts(reused), ["on 0.5", "off 1.0"])
+    }
+
+    func testTernaryEqualitySelectorUpdatesOnlyMatchingRowsAndRejectsSlotInBranch() throws {
+        let doc = try LoomCompiler.compile("""
+        state pressed = -1
+        state items = []
+        ScrollView {
+            List {
+                for it in items key it.id {
+                    Rect().scale(pressed == it.id ? 1.3 : 1)
+                }
+            }
+        }
+        """)
+        let items = (0..<50).map { Value.record(["id": .int($0)]) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        for i in 0..<40 { _ = rt.realize(list, row: i) }
+        _ = rt.flush()
+        let before = rt.stats.evaluations
+        rt.set("pressed", .int(12))
+        _ = rt.flush()
+        XCTAssertLessThan(rt.stats.evaluations - before, 10)
+        XCTAssertEqual(list.lazyRows?[12]?.children.first?.style.scale, 1.3)
+        XCTAssertEqual(list.lazyRows?[13]?.children.first?.style.scale, 1)
+        let beforeSecond = rt.stats.evaluations
+        rt.set("pressed", .int(25))
+        _ = rt.flush()
+        XCTAssertLessThan(rt.stats.evaluations - beforeSecond, 12)
+        XCTAssertEqual(list.lazyRows?[12]?.children.first?.style.scale, 1)
+        XCTAssertEqual(list.lazyRows?[25]?.children.first?.style.scale, 1.3)
+
+        let branchDoc = try LoomCompiler.compile("""
+        state pressed = 0
+        state items = []
+        List {
+            for it in items key it.id {
+                Text("\\(pressed == it.id ? 99 : pressed)")
+            }
+        }
+        """)
+        let branchRt = LoomRuntime(document: branchDoc, initialState: ["items": .list([.record(["id": .int(1)]), .record(["id": .int(2)])])], trust: .app)
+        let branchList = try XCTUnwrap(branchRt.lazyForEaches.first)
+        _ = branchRt.realize(branchList, row: 0)
+        _ = branchRt.realize(branchList, row: 1)
+        _ = branchRt.flush()
+        branchRt.set("pressed", .int(5))
+        _ = branchRt.flush()
+        XCTAssertEqual(branchList.lazyRows?[0]?.children.first?.style.text, "5")
+        XCTAssertEqual(branchList.lazyRows?[1]?.children.first?.style.text, "5")
+    }
 }

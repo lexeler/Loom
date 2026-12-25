@@ -1,24 +1,128 @@
-use super::Size;
+use super::{MAX_FRAMES, Size, frames::Alone};
 use std::{
     cell::RefCell,
-    sync::Arc,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 use tlottie::{CPURenderer, Composition};
 
 const PLAYERS: usize = 8;
+const MOST_KEPT: usize = 16 << 20;
 pub const STICKER_REST: Duration = Duration::from_secs(1);
 
-struct Player {
-    composition: usize,
-    used: Instant,
-    renderer: Option<CPURenderer>,
+static ROOM: AtomicUsize = AtomicUsize::new(MOST_KEPT);
+
+enum Shown {
+    Never,
+    Once,
+    Again(Alone),
 }
 
-#[derive(Default)]
-struct Players(Vec<Player>);
+struct Round {
+    size: (u32, u32),
+    frames: Vec<Shown>,
+    room: &'static AtomicUsize,
+}
+
+impl Round {
+    fn fit(&mut self, size: Size, count: usize) {
+        let size = (size.width, size.height);
+        if self.size != size {
+            self.clear();
+            self.size = size;
+            let count = if count > MAX_FRAMES { 0 } else { count };
+            self.frames.resize_with(count, || Shown::Never);
+        }
+    }
+
+    fn show(&self, index: usize, out: &mut [u8]) -> bool {
+        let Some(Shown::Again(frame)) = self.frames.get(index) else {
+            return false;
+        };
+        frame.render(out);
+        true
+    }
+
+    fn keep(&mut self, index: usize, pixels: &[u8]) {
+        let Some(shown) = self.frames.get_mut(index) else {
+            return;
+        };
+        if matches!(shown, Shown::Never) {
+            *shown = Shown::Once;
+            return;
+        }
+        let most = Alone::most_bytes(pixels.len());
+        let take = |room: usize| room.checked_sub(most);
+        if self.room.fetch_update(Relaxed, Relaxed, take).is_err() {
+            return;
+        }
+        let frame = Alone::new(pixels);
+        let used = frame.as_ref().map_or(0, Alone::bytes);
+        self.room.fetch_add(most - used, Relaxed);
+        if let Some(frame) = frame {
+            *shown = Shown::Again(frame);
+        }
+    }
+
+    fn clear(&mut self) {
+        let bytes = self.frames.drain(..).map(|shown| match shown {
+            Shown::Again(frame) => frame.bytes(),
+            Shown::Never | Shown::Once => 0,
+        });
+        self.room.fetch_add(bytes.sum(), Relaxed);
+    }
+}
+
+impl Drop for Round {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+struct Player {
+    composition: Weak<Composition>,
+    used: Instant,
+    drawn: Option<Instant>,
+    renderer: Option<CPURenderer>,
+    round: Round,
+}
+
+struct Players {
+    playing: Vec<Player>,
+    room: &'static AtomicUsize,
+}
+
+impl Default for Players {
+    fn default() -> Self {
+        Self {
+            playing: Vec::new(),
+            room: &ROOM,
+        }
+    }
+}
 
 impl Players {
+    fn place(&mut self, composition: &Arc<Composition>, now: Instant) -> usize {
+        let is_playing = |player: &Player| player.composition.as_ptr() == Arc::as_ptr(composition);
+        self.playing.iter().position(is_playing).unwrap_or_else(|| {
+            self.playing.push(Player {
+                composition: Arc::downgrade(composition),
+                used: now,
+                drawn: None,
+                renderer: None,
+                round: Round {
+                    size: (0, 0),
+                    frames: Vec::new(),
+                    room: self.room,
+                },
+            });
+            self.playing.len() - 1
+        })
+    }
+
     fn render(
         &mut self,
         composition: &Arc<Composition>,
@@ -28,55 +132,56 @@ impl Players {
         now: Instant,
     ) -> Option<()> {
         self.rest(now);
-        let key = Arc::as_ptr(composition).addr();
-        let place = self.0.iter().position(|player| player.composition == key);
-        if place.is_none() && self.0.len() < PLAYERS {
-            self.0.push(Player {
-                composition: key,
-                used: now,
-                renderer: None,
-            });
+        let place = self.place(composition, now);
+        let holds = |player: &&Player| player.renderer.is_some();
+        let has_room = self.playing.iter().filter(holds).count() < PLAYERS;
+        let player = &mut self.playing[place];
+        player.used = now;
+        player.round.fit(size, composition.frame_count() as usize);
+        if player.round.show(index, out) {
+            return Some(());
         }
-        let kept = place.and_then(|place| {
-            self.0[place].used = now;
-            self.0[place].renderer.take()
-        });
+        let kept = player.renderer.take();
+        let keeps = kept.is_some() || has_room && player.drawn.is_some();
+        player.drawn = Some(now);
         let mut renderer =
             kept.unwrap_or_else(|| CPURenderer::from_shared(Arc::clone(composition)));
-        let mut draw = |pixels: &mut [u32]| {
-            renderer
-                .render(
-                    index as f32,
-                    pixels,
-                    size.width,
-                    size.height,
-                    Default::default(),
-                )
-                .ok()
-        };
-        if cfg!(target_endian = "little")
-            && let Ok(pixels) = bytemuck::try_cast_slice_mut(out)
-        {
-            draw(pixels)?;
-        } else {
-            let mut words = vec![0; size.bytes / 4];
-            draw(&mut words)?;
-            let (pixels, _) = out.as_chunks_mut::<4>();
-            for (pixel, word) in pixels.iter_mut().zip(words) {
-                *pixel = word.to_le_bytes();
-            }
-        }
-        if let Some(place) = place {
-            self.0[place].renderer = Some(renderer);
-        }
+        draw(&mut renderer, index, size, out)?;
+        player.renderer = keeps.then_some(renderer);
+        player.round.keep(index, out);
         Some(())
     }
 
     fn rest(&mut self, now: Instant) -> bool {
-        self.0
-            .retain(|player| now.saturating_duration_since(player.used) < STICKER_REST);
-        !self.0.is_empty()
+        let is_recent = |time: Instant| now.saturating_duration_since(time) < STICKER_REST;
+        self.playing.retain(|player| is_recent(player.used));
+        for player in &mut self.playing {
+            if !player.drawn.is_some_and(is_recent) {
+                player.renderer = None;
+            }
+        }
+        !self.playing.is_empty()
     }
+}
+
+fn draw(renderer: &mut CPURenderer, index: usize, size: Size, out: &mut [u8]) -> Option<()> {
+    let mut draw = |pixels: &mut [u32]| {
+        let options = Default::default();
+        renderer
+            .render(index as f32, pixels, size.width, size.height, options)
+            .ok()
+    };
+    if cfg!(target_endian = "little")
+        && let Ok(pixels) = bytemuck::try_cast_slice_mut(out)
+    {
+        return draw(pixels).map(|_| ());
+    }
+    let mut words = vec![0; size.bytes / 4];
+    draw(&mut words)?;
+    for (pixel, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *pixel = word.to_le_bytes();
+    }
+    Some(())
 }
 
 thread_local! {
@@ -131,7 +236,113 @@ mod tests {
                 .unwrap();
             assert!(expected == out, "frame {index}");
         }
-        assert!(players.0[0].renderer.is_some());
+        assert!(players.playing[0].renderer.is_some());
+    }
+
+    fn small(edge: u32) -> (Arc<Composition>, Size, Vec<Vec<u8>>) {
+        let (composition, size) = (sticker().0, Size::new(edge, edge).unwrap());
+        let mut renderer = CPURenderer::from_shared(Arc::clone(&composition));
+        let count = composition.frame_count() as usize;
+        let frames = (0..count).map(|index| {
+            let mut out = vec![0; size.bytes];
+            draw(&mut renderer, index, size, &mut out).unwrap();
+            out
+        });
+        let frames = frames.collect();
+        drop(renderer);
+        (composition, size, frames)
+    }
+
+    fn players(room: usize) -> Players {
+        Players {
+            playing: Vec::new(),
+            room: Box::leak(Box::new(AtomicUsize::new(room))),
+        }
+    }
+
+    fn kept(player: &Player) -> usize {
+        let is_kept = |shown: &&Shown| matches!(shown, Shown::Again(_));
+        player.round.frames.iter().filter(is_kept).count()
+    }
+
+    #[test]
+    fn a_sticker_is_not_drawn_again_from_its_third_round_on() {
+        let (composition, size, frames) = small(90);
+        let mut players = players(MOST_KEPT);
+        let start = Instant::now();
+        let mut out = vec![255; size.bytes];
+        for round in 0..4 {
+            for (index, expected) in frames.iter().enumerate() {
+                let now = start + STICKER_REST * round + STICKER_REST / 1000 * index as u32;
+                players
+                    .render(&composition, index, size, &mut out, now)
+                    .unwrap();
+                assert!(out == *expected, "frame {index} of round {round}");
+            }
+            let player = &players.playing[0];
+            let count = if round == 0 { 0 } else { frames.len() };
+            assert_eq!(kept(player), count, "round {round}");
+            assert_eq!(player.renderer.is_some(), round < 2, "round {round}");
+        }
+        assert_eq!(Arc::strong_count(&composition), 1);
+        assert!(!players.rest(start + STICKER_REST * 6));
+        assert_eq!(players.room.load(Relaxed), MOST_KEPT);
+    }
+
+    #[test]
+    fn kept_frames_stay_within_the_room_and_give_it_back() {
+        let (composition, size, frames) = small(90);
+        let room = size.bytes * 3 / 2;
+        let mut players = players(room);
+        let now = Instant::now();
+        let mut out = vec![255; size.bytes];
+        let mut play = |players: &mut Players, size: Size| {
+            let out = &mut out[..size.bytes];
+            for (index, expected) in frames.iter().enumerate().chain(frames.iter().enumerate()) {
+                players.render(&composition, index, size, out, now).unwrap();
+                assert!(out.len() < expected.len() || out == expected);
+            }
+        };
+        play(&mut players, size);
+        play(&mut players, size);
+        let used: usize = players.playing[0]
+            .round
+            .frames
+            .iter()
+            .map(|shown| match shown {
+                Shown::Again(frame) => frame.bytes(),
+                _ => 0,
+            })
+            .sum();
+        assert!((1..frames.len()).contains(&kept(&players.playing[0])));
+        assert_eq!(players.room.load(Relaxed), room - used);
+        let tiny = Size::new(9, 9).unwrap();
+        play(&mut players, tiny);
+        assert_eq!(kept(&players.playing[0]), frames.len());
+        play(&mut players, size);
+        assert!(!players.rest(now + STICKER_REST));
+        assert_eq!(players.room.load(Relaxed), room);
+    }
+
+    #[test]
+    fn a_long_animation_keeps_no_frames() {
+        for (count, slots) in [(MAX_FRAMES, MAX_FRAMES), (MAX_FRAMES + 1, 0)] {
+            let json =
+                format!(r#"{{"v":"5.5","fr":60,"ip":0,"op":{count},"w":8,"h":8,"layers":[]}}"#);
+            let media = Media::open(json.as_bytes()).unwrap();
+            let Source::Sticker(composition) = &media.source else {
+                unreachable!()
+            };
+            let mut players = players(MOST_KEPT);
+            let mut out = vec![0; media.size.bytes];
+            for _ in 0..3 {
+                players
+                    .render(composition, 7, media.size, &mut out, Instant::now())
+                    .unwrap();
+            }
+            assert_eq!(players.playing[0].round.frames.len(), slots);
+            assert_eq!(kept(&players.playing[0]), slots.min(1));
+        }
     }
 
     #[test]

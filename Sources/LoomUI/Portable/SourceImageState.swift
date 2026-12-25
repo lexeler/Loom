@@ -23,7 +23,7 @@ struct LoomSourceImageKey: Hashable {
 
     func covers(_ other: LoomSourceImageKey) -> Bool {
         options == nil && other.width <= width && other.height <= height && other.width * 2 >= width
-            && abs(other.width * height - other.height * width) <= max(width, height)
+            && abs(other.width * height - other.height * width) <= min(width, height)
     }
 
     func differsOnlyInSize(from other: LoomSourceImageKey) -> Bool {

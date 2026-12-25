@@ -71,6 +71,30 @@ final class OffMainLayoutTests: XCTestCase {
         return found!
     }
 
+    func testRowsWarmOnlyTheTextOfTheirOwnBranch() throws {
+        func warmed(_ row: String) throws -> Int {
+            let source = """
+            state count = 1000
+            ScrollView {
+                List(spacing: 0) {
+                    for i in range(count) {
+                        HStack { \(row) }.frame(height: 40).fillWidth()
+                    }
+                }
+            }
+            """
+            let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+            view.textSystem.sharedBoxes = nil
+            view.updateNow()
+            settle(view)
+            return view.textSystem.warmed
+        }
+        let plain = try warmed("Text(\"Person \\(i)\")")
+        let mixed = try warmed("if i % 2 == 0 { Text(\"Person \\(i)\") } else { Text(\"Message \\(i)\") }")
+        XCTAssertGreaterThan(mixed, 0)
+        XCTAssertLessThanOrEqual(mixed, plain / 2 + 1)
+    }
+
     func testScrollingWrappedRowsShapesNothingOnMainAndNeverWalksTheList() throws {
         let view = try makeChat()
         view.textSystem.cacheLimit = 1000

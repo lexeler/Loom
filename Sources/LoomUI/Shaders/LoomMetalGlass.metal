@@ -1276,6 +1276,7 @@ static half4 gc_vibrant_src_p(half srcA, float4 dstf, constant float* M, float c
     half4 v = x.r * c0 + x.g * c1 + x.b * c2 + c3 * dst.a + bb;
     half a = saturate(v.a);
     half4 c = half4(v.rgb * a, a) * srcA;
+    if (M[74] > 0.5) c.rgb = max(c.rgb, 0.0h);
     if (clampv > 0.0) {
         half3 u = c.rgb / max(c.a, half(0.00010001659393310547));
         u = clamp(u, half3(-0.75h), half3(half(clampv)));
@@ -1299,6 +1300,7 @@ static half4 gc_vibrant_src_h(half srcA, float4 dstf, constant float* M, float c
     v = gc_q16(v + bb);
     float a = saturate(v.a);
     float4 c = gc_q16(float4(gc_q16(float4(v.rgb * a, 0.0)).xyz, a) * float(srcA));
+    if (M[74] > 0.5) c.rgb = max(c.rgb, 0.0);
     if (clampv > 0.0) {
         float3 u = gc_q16(float4(c.rgb / max(c.a, 0.00010001659393310547), 0.0)).xyz;
         u = clamp(u, float3(-0.75), float3(float(half(clampv))));
@@ -1327,7 +1329,8 @@ fragment float4 gc_vibrant_off_frag(GCOut in [[stage_in]], constant float* P [[b
 fragment float4 gc_soften_frag(GCOut in [[stage_in]], constant float* B [[buffer(2)]], texture2d<float> src [[texture(0)]]) {
     float2 p = in.position.xy, step = float2(B[4], B[5]);
     float2 low = max(float2(B[0], B[1]), 0.0), high = min(float2(B[2], B[3]), float2(src.get_width(), src.get_height()));
-    if (any(p < low) || any(p >= high)) return src.read(uint2(p));
+    if (any(p < low - 1.0) || any(p >= high + 1.0)) return src.read(uint2(p));
+    p = clamp(p, low + 0.5, high - 0.5);
     int reach = int(ceil(B[6] * 3.0));
     float4 sum = float4(0.0);
     float total = 0.0;
@@ -1493,6 +1496,11 @@ fragment float4 gc_displace_native_frag(GCOut in [[stage_in]], float4 dst [[colo
     half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
+    if (D[7] > 0.0) {
+        float2 stretch = shape_disp_scale(U), span = float2(D[2] - D[0], D[3] - D[1]) / stretch;
+        float2 corner = 0.5 * min(span.x, span.y) * stretch;
+        if (all(px < float2(D[0], D[1]) + corner || px >= float2(D[2], D[3]) - corner)) k *= float(z);
+    }
     return dst * (1.0 - k * c8.a) + k * c8;
 }
 
@@ -1506,6 +1514,9 @@ fragment float4 gc_mix_frag(GCOut in [[stage_in]], float4 cur [[color(0)]], text
                             constant float* X [[buffer(2)]]) {
     float4 b = before.read(uint2(in.position.xy));
     return mix(b, cur, X[0]);
+}
+fragment float4 gc_most_frag(GCOut in [[stage_in]], float4 cur [[color(0)]], texture2d<float> other [[texture(0)]]) {
+    return max(cur, other.read(uint2(in.position.xy)));
 }
 fragment float4 gc_lift_frag(GCOut in [[stage_in]], float4 cur [[color(0)]], texture2d<float> shown [[texture(0)]],
                              texture2d<float> under [[texture(1)]]) {
@@ -1558,6 +1569,11 @@ fragment float4 gc_displace_native_frag_tex(GCOut in [[stage_in]], texture2d<flo
     half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
+    if (D[7] > 0.0) {
+        float2 stretch = shape_disp_scale(U), span = float2(D[2] - D[0], D[3] - D[1]) / stretch;
+        float2 corner = 0.5 * min(span.x, span.y) * stretch;
+        if (all(px < float2(D[0], D[1]) + corner || px >= float2(D[2], D[3]) - corner)) k *= float(z);
+    }
     return dst * (1.0 - k * c8.a) + k * c8;
 }
 
@@ -1566,6 +1582,10 @@ fragment float4 gc_mix_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[t
     float4 cur = fbIn.read(uint2(in.position.xy));
     float4 b = before.read(uint2(in.position.xy));
     return mix(b, cur, X[0]);
+}
+fragment float4 gc_most_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[texture(6)]], texture2d<float> other [[texture(0)]]) {
+    uint2 at = uint2(in.position.xy);
+    return max(fbIn.read(at), other.read(at));
 }
 fragment float4 gc_lift_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[texture(6)]], texture2d<float> shown [[texture(0)]],
                              texture2d<float> under [[texture(1)]]) {

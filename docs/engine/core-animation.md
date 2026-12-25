@@ -56,7 +56,7 @@ The existing Element traversal owns layout, scroll, gestures and reuse. Keep tha
 
 ### Portable layout
 
-Create one `LoomLayoutSession` per displayed document. Supply a host `TextMeasurer` for text and image sizes. The same object can implement `LoomSpanTextLayout` to supply fractional widths, heights and line counts for document calls to `text.measure`, `text.size` and `text.drawingSize`. Return nil to use the registered implementation. The session defaults to standard libraries and untrusted execution. Supply the corresponding libraries, environment and trust level when loading a document with host bindings.
+Create one `LoomLayoutSession` per displayed document. Supply a host `TextMeasurer` for text and image sizes. The same object can implement `LoomSpanTextLayout` to supply fractional widths, heights and line counts for document calls to `text.measure`, `text.size` and `text.drawingSize`. Return nil to use the registered implementation. To keep the answers between calls, return a `LoomMeasuredTexts` from `loomMeasuredTexts` and pass its `current` a number that changes with your fonts. The session defaults to standard libraries and untrusted execution. Supply the corresponding libraries, environment and trust level when loading a document with host bindings.
 
 ```swift
 let session = LoomLayoutSession(document: document, state: initialState, measurer: host)

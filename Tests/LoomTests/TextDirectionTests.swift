@@ -26,6 +26,13 @@ final class TextDirectionTests: XCTestCase {
         XCTAssertEqual(try rightToLeft("12 more"), false)
     }
 
+    func testOnlyTheLastAllowedLineCountsRunsAfterItsFirst() {
+        for (limit, expected) in [(nil, [false, false]), (1, [true, false]), (2, [false, true]), (3, [false, false])] as [(Int?, [Bool])] {
+            XCTAssertEqual((0..<2).map { LoomTextDirection.isRightToLeftLine($0, lineLimit: limit, starts: false, contains: true) }, expected)
+        }
+        XCTAssertTrue(LoomTextDirection.isRightToLeftLine(0, lineLimit: nil, starts: true, contains: true))
+    }
+
     func testEditingParagraphsUseTheOriginalUTF8OffsetsAcrossHardBreaks() {
         for separator in ["\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
             let first = "A🧭", hebrew = "שלום", neutral = "...", last = "English"
@@ -36,6 +43,19 @@ final class TextDirectionTests: XCTestCase {
             let starts = [0, second, second + "ש".utf8.count, third, fourth, text.utf8.count]
             XCTAssertEqual(LoomTextDirection.lines(text, starts: starts), [false, true, true, true, false, false], separator.debugDescription)
         }
+    }
+
+    func testEditingParagraphsWithoutRightToLeftLettersStayLeftToRight() {
+        let paragraphs = ["one", "два", "👨‍👩‍👧 🇩🇪", "\u{1100}\u{1161}\u{11A8}", "e\u{301}", "\u{200E}12"], text = paragraphs.joined(separator: "\r\n")
+        XCTAssertEqual(LoomTextDirection.lines(text, starts: Array(0...text.utf8.count)), Array(repeating: false, count: text.utf8.count + 1))
+        for line in ["שלום", "م", "\u{200F}12", "\u{061C}12"] {
+            XCTAssertEqual(LoomTextDirection.lines(text + "\r\n" + line, starts: [0, text.utf8.count + 2]), [false, true], line.debugDescription)
+        }
+    }
+
+    func testRightToLeftIsFoundInLettersAndMarks() {
+        for text in ["one ש", "12 م", "\u{05B0}", "a\u{200F}", "a\u{061C}", "\u{10900}"] { XCTAssertTrue(LoomTextDirection.containsRightToLeft(text), text.debugDescription) }
+        for text in ["", "one", "два", "👨‍👩‍👧 🇩🇪", "\u{1100}\u{1161}\u{11A8}", "e\u{301}", "\u{200E}12", "漢\r\n"] { XCTAssertFalse(LoomTextDirection.containsRightToLeft(text), text.debugDescription) }
     }
 
     func testTheFirstLetterOrMarkDecides() {

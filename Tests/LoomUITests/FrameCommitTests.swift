@@ -1,4 +1,5 @@
 import AppKit
+import LoomCoreAnimation
 import XCTest
 @testable import LoomUI
 
@@ -50,17 +51,109 @@ final class FrameCommitTests: XCTestCase {
         return fewest
     }
 
-    func testOverflowLayerLivesUntilTheNextFrame() {
-        LoomFrameCommit.beginFrames()
-        defer { LoomFrameCommit.endFrames() }
+    private func retireOneLayer() -> () -> CALayer? {
         weak var held: CALayer?
         autoreleasepool {
             let layer = CALayer()
             held = layer
             LoomFrameCommit.frame { LoomFrameCommit.retire(layer) }
         }
-        XCTAssertNotNil(held)
-        LoomFrameCommit.frame { XCTAssertNil(held) }
+        return { held }
+    }
+
+    func testARemovedLayerOutlivesTheCommitOfItsFrame() {
+        let clock = LoomFrameClock(view: NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)))
+        clock.useManualTime(period: 1 / 120)
+        clock.drive(period: 1 / 120, from: 100)
+        let batching = clock.add(maxFps: 0, fast: true) { _ in }
+        let committing = clock.add(maxFps: 0) { _ in }
+        clock.refresh()
+        XCTAssertTrue(LoomFrameCommit.defers)
+        clock.deliver(100)
+        let held = retireOneLayer()
+        clock.deliver(100 + 1.0 / 120)
+        XCTAssertNotNil(held(), "the layer was removed after the last tick, so its removal is not committed yet")
+        clock.deliver(100 + 1.0 / 120)
+        XCTAssertNotNil(held(), "a second clock ticked in the same frame")
+        clock.deliver(100 + 2.0 / 120)
+        XCTAssertNil(held())
+        committing()
+        batching()
+        XCTAssertFalse(LoomFrameCommit.defers)
+    }
+
+    func testRemovedLayersWaitForAFrameThatCommitsAnyway() {
+        let clock = LoomFrameClock(view: NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)))
+        clock.useManualTime(period: 1 / 120)
+        clock.drive(period: 1 / 120, from: 100)
+        let cancel = clock.add(maxFps: 0, fast: true) { _ in }
+        clock.refresh()
+        clock.deliver(100)
+        let held = retireOneLayer()
+        CATransaction.flush()
+        for frame in 1 ... 5 {
+            clock.deliver(100 + Double(frame) / 120)
+            XCTAssertFalse(Self.hasOpenTransaction(), "frame \(frame)")
+        }
+        XCTAssertNotNil(held())
+        clock.deliver(101)
+        LoomFrameCommit.transaction = LoomAnimationTransaction(targetTime: 101.1)
+        LoomFrameCommit.frame {}
+        LoomFrameCommit.transaction = LoomAnimationTransaction(targetTime: 101.2)
+        LoomFrameCommit.frame {}
+        LoomFrameCommit.transaction = LoomAnimationTransaction()
+        XCTAssertNil(held())
+        cancel()
+    }
+
+    func testRemovedLayersLeaveWhenBatchingEnds() {
+        LoomFrameCommit.beginFrames()
+        let held = retireOneLayer()
+        XCTAssertNotNil(held())
+        LoomFrameCommit.endFrames()
+        XCTAssertFalse(LoomFrameCommit.hasPending)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(held())
+    }
+
+    func testARemovedMaskOutlivesTheCommitOfItsFrame() {
+        let owner = LoomLayer()
+        weak var mask: CALayer?
+        LoomFrameCommit.beginFrames()
+        autoreleasepool {
+            let layer = CALayer()
+            owner.mask = layer
+            mask = layer
+        }
+        CATransaction.flush()
+        autoreleasepool { owner.retireMask() }
+        CATransaction.flush()
+        XCTAssertNil(owner.mask)
+        XCTAssertFalse(owner.modelHasMask)
+        XCTAssertNotNil(mask)
+        LoomFrameCommit.endFrames()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(mask)
+    }
+
+    func testAMaskThatMovedToAnotherLayerLeavesNoTrace() {
+        let first = LoomLayer(), second = LoomLayer(), mask = CALayer()
+        first.mask = mask
+        second.mask = mask
+        first.retireMask()
+        XCTAssertFalse(first.modelHasMask)
+        XCTAssertTrue(second.mask === mask)
+    }
+
+    func testRemovedLayersLeaveWithoutAClock() {
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        let held = retireOneLayer()
+        for _ in 0 ..< 3 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+            LoomFrameCommit.frame {}
+        }
+        XCTAssertNil(held())
     }
 
     func testDeliveriesApplyAtOnceWithoutFrames() {
@@ -339,27 +432,24 @@ final class FrameCommitTests: XCTestCase {
         XCTAssertEqual(scroll.opacity, 0.5)
     }
 
-    private func fade(_ layer: CALayer, duration: CFTimeInterval, repeats: Bool = false) {
+    private func fade(_ layer: CALayer, duration: CFTimeInterval) {
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = 1
         animation.toValue = 0
         animation.duration = duration
-        if repeats { animation.repeatCount = .infinity }
+        animation.beginTime = CACurrentMediaTime()
         layer.add(animation, forKey: "fade")
     }
 
-    func testWorkAfterAnimationsIsLeftToCoreAnimationWithoutFrames() {
-        let layer = CALayer()
-        fade(layer, duration: 0.05)
-        XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) {})
-    }
-
-    func testWorkAfterAnimationsIsLeftToCoreAnimationWhenTheyRepeat() {
-        let layer = CALayer()
-        LoomFrameCommit.beginFrames()
-        defer { LoomFrameCommit.endFrames() }
-        fade(layer, duration: 0.05, repeats: true)
-        XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) {})
+    func testTimingTracksFollowTheSpeedOfTheLayer() throws {
+        let parent = CALayer(), layer = CALayer()
+        parent.addSublayer(layer)
+        fade(layer, duration: 1)
+        for (outer, own) in [(1, 1), (1, 0.5), (0.5, 0.5), (0, 1)] as [(Float, Float)] {
+            parent.speed = outer
+            layer.speed = own
+            XCTAssertEqual(try XCTUnwrap(layer.timingTracks(for: ["fade"]).first).speed, Double(outer * own), accuracy: 1e-6)
+        }
     }
 
     func testWorkAfterAnimationsRunsInTheFirstFrameAfterTheyEnd() {
@@ -368,10 +458,10 @@ final class FrameCommitTests: XCTestCase {
         defer { LoomFrameCommit.endFrames() }
         fade(layer, duration: 0.05)
         var ran = false
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade", "missing"]) { ran = true })
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade", "missing"]) { ran = true }
         LoomFrameCommit.frame(bracket: true) {}
         XCTAssertFalse(ran, "the work ran before the animation ended")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         XCTAssertFalse(ran, "the work ran outside a frame")
         var ranBeforeStep = false
         LoomFrameCommit.frame(bracket: true) { ranBeforeStep = ran }
@@ -383,7 +473,7 @@ final class FrameCommitTests: XCTestCase {
         LoomFrameCommit.beginFrames()
         fade(layer, duration: 0.05)
         var ran = false
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true })
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
         LoomFrameCommit.endFrames()
         let deadline = Date().addingTimeInterval(2)
         while !ran && Date() < deadline {
@@ -401,10 +491,10 @@ final class FrameCommitTests: XCTestCase {
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }
         fade(layer, duration: 0.05)
-        XCTAssertTrue(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true })
+        LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) { ran = true }
         clock.deliver(CACurrentMediaTime())
         XCTAssertFalse(ran)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         XCTAssertFalse(ran, "the work ran outside a frame")
         clock.deliver(CACurrentMediaTime())
         XCTAssertTrue(ran)

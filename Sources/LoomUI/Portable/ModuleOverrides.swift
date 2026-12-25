@@ -71,7 +71,7 @@ extension LoomScreenResolver {
             }
             let id = String(relative.dropLast(".loom".count))
             if let substitute, substitute.id == id {
-                let sourceID = substituteRoot.map { $0.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent(relative).path } ?? relative
+                let sourceID = substituteRoot.map { $0.resolvedFile.appendingPathComponent(relative).path } ?? relative
                 return LoomModuleSource(id: sourceID, text: substitute.text)
             }
             if active[id] != nil, let overrideFiles {
@@ -137,7 +137,7 @@ extension LoomScreenResolver {
             let own = activeOverrideSource(id: screen)
             let folder = served.url.deletingLastPathComponent()
             let modules = moduleResolver(folder: folder, active: active, substitute: (id, source))
-            let sourceID = own == nil ? served.url.path : directory?.appendingPathComponent(screen + ".loom").standardizedFileURL.resolvingSymlinksInPath().path
+            let sourceID = own == nil ? served.url.path : directory?.appendingPathComponent(screen + ".loom").resolvedFile.path
             let result = Result {
                 try LoomCompilation.document(own ?? served.text, prelude: effectivePrelude, libraries: overrideLibraries, trust: documentTrust, modules: modules, sourceID: sourceID)
             }
