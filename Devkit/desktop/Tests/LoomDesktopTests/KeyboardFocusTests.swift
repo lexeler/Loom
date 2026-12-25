@@ -4,6 +4,11 @@ import LoomCore
 import XCTest
 
 final class KeyboardFocusTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        prepareDesktopText()
+    }
+
     private let size = CGSize(width: 200, height: 100)
     private var events: [String] = []
 

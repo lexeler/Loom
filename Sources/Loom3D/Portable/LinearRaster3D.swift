@@ -57,7 +57,7 @@ extension RasterFrame3D {
                                      triangles: (end - piece.indexStart) / 3, view) else { continue }
             (surface.culls, surface.flipsBack) = (!material.isDoubleSided, material.isDoubleSided)
             let base = vertices.count, tint = SceneLight3D.linear(SceneColor3D.multiplied(material.packedColor, n.color))
-            for v in submesh.vertices { vertices.append(place.vertex(F3(v.px, v.py, v.pz), F3(v.nx, v.ny, v.nz), tint, SIMD2(v.u, v.v))) }
+            for v in n.animPlayer?.morphed(submesh: piece.submesh)?.vertices ?? submesh.vertices { vertices.append(place.vertex(F3(v.px, v.py, v.pz), F3(v.nx, v.ny, v.nz), tint, SIMD2(v.u, v.v))) }
             add(submesh.indices[piece.indexStart..<end], base: base, surface)
         }
     }

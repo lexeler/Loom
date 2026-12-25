@@ -12,12 +12,13 @@ pub(super) fn take(data: &[u8], expected: Option<(u32, u32)>, side: u32) -> Opti
     if expected.is_some_and(|size| size != (width, height)) { return None; }
     let size = Size::new(width, height)?;
     let step = still::step((width, height), side);
-    if header.interlaced || header.bit_depth != BitDepth::Eight || step < 2 || size.bytes < 4 << 20 { return None; }
+    if header.interlaced || step < 2 || size.bytes < 4 << 20 { return None; }
+    if header.bit_depth != BitDepth::Eight && header.color_type != ColorType::Indexed { return None; }
     let mut reader = decoder.read_info().ok()?;
     let info = reader.info();
-    if info.animation_control.is_some() || info.frame_control.is_some() || info.icc_profile.is_some() || info.exif_metadata.is_some() || info.trns.is_some() { return None; }
+    if info.animation_control.is_some() || info.frame_control.is_some() || info.icc_profile.is_some() || info.exif_metadata.is_some() { return None; }
     let (color, depth) = reader.output_color_type();
-    if depth != BitDepth::Eight { return None; }
+    if depth != BitDepth::Eight || (info.trns.is_some() && color != ColorType::Rgba) { return None; }
     let (w,h) = (width.div_ceil(step), height.div_ceil(step));
     let pixels = match color {
         ColorType::Grayscale => stripes::<1>(&mut reader, width, height, step, false)?,
@@ -39,9 +40,7 @@ fn stripes<const N: usize>(reader: &mut png::Reader<Cursor<&[u8]>>, width: u32, 
     for top in (0..height as usize).step_by(rows) {
         let block = &mut stripe[..rows.min(height as usize - top) * stride];
         for line in block.chunks_exact_mut(stride) {
-            let row = reader.next_row().ok()??;
-            if row.data().len() != stride { return None; }
-            line.copy_from_slice(row.data());
+            reader.read_row(line).ok()??;
         }
         if alpha { premultiply(block); }
         pixels.extend(still::shrunk::<N>(block, width, step as u32));
@@ -80,6 +79,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn packed_palettes_and_color_keys_match_the_full_decode() {
+        let (width, height) = (1025_u32, 1031);
+        for depth in [BitDepth::One, BitDepth::Two, BitDepth::Four, BitDepth::Eight] {
+            for transparent in [false, true] {
+                let mut data = Vec::new();
+                let mut encoder = png::Encoder::new(&mut data, width, height);
+                encoder.set_color(ColorType::Indexed);
+                encoder.set_depth(depth);
+                let colors = 1 << depth as usize;
+                encoder.set_palette((0..colors * 3).map(|i| (i * 73) as u8).collect::<Vec<_>>());
+                if transparent { encoder.set_trns(vec![0, 117]); }
+                let stride = (width as usize * depth as usize).div_ceil(8);
+                let pixels: Vec<_> = (0..stride * height as usize).map(|i| (i * 37) as u8).collect();
+                encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+                check_thumbnail(&data);
+            }
+        }
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, width, height);
+        encoder.set_color(ColorType::Rgb);
+        encoder.set_trns(vec![0, 19, 0, 23, 0, 29]);
+        let mut pixels = vec![177; width as usize * height as usize * 3];
+        for pixel in pixels.chunks_exact_mut(3).step_by(3) {
+            pixel.copy_from_slice(&[19, 23, 29]);
+        }
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        check_thumbnail(&data);
+    }
+
+    fn check_thumbnail(data: &[u8]) {
+        for side in [513, 334, 13] {
+            let full = loom_media_take_still(loom_media_open_bytes(data.into()), side).unwrap();
+            assert_eq!(take(data, None, side).unwrap(), full);
+        }
+        assert!(take(&data[..data.len() / 2], None, 334).is_none());
+        assert!(take(&data[..data.len() - 12], None, 334).is_none());
     }
 
     #[test]

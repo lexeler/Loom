@@ -250,4 +250,33 @@ final class SliderControlTests: XCTestCase {
         XCTAssertEqual(drag.release(toggle: bound, in: row, value: false, isBusy: false, isAttached: true, isBelow: true), .turn(true))
         XCTAssertEqual(drag.release(toggle: bound, in: bound, value: false, isBusy: false, isAttached: true, isBelow: true), .ignore)
     }
+
+    func testToggleDragSessionChecksBothElementsAndHoldsWeakReference() throws {
+        let runtime = try compile("""
+        state on = false
+        VStack {
+            Toggle(isOn: $on)
+            Rect().onTap { emit("row") }
+        }
+        """)
+        let toggle = try XCTUnwrap(elements(in: runtime.root, .toggle).first)
+        let row = try XCTUnwrap(elements(in: runtime.root, .rect).first)
+
+        var session = LoomToggleDrag.Session(element: toggle, at: .zero, shown: false, value: false)
+        XCTAssertTrue(session.move(to: CGPoint(x: 12, y: 0), unit: 1))
+        XCTAssertEqual(session.release(in: row, value: false, isBusy: false, isAttached: { _ in true }, isBelow: true), .turn(true))
+        XCTAssertEqual(session.release(in: row, value: false, isBusy: false, isAttached: { $0 === row }, isBelow: true), .ignore)
+        XCTAssertEqual(session.release(in: row, value: false, isBusy: false, isAttached: { $0 === toggle }, isBelow: true), .ignore)
+
+        func makeReleased() -> LoomToggleDrag.Session? {
+            guard let temporary = try? compile("Toggle(value: false)"),
+                  let detached = elements(in: temporary.root, .toggle).first else { return nil }
+            var temporarySession = LoomToggleDrag.Session(element: detached, at: .zero, shown: false, value: false)
+            _ = temporarySession.move(to: CGPoint(x: 12, y: 0), unit: 1)
+            return temporarySession
+        }
+        let released = try XCTUnwrap(makeReleased())
+        XCTAssertNil(released.element)
+        XCTAssertEqual(released.release(in: row, value: false, isBusy: false, isAttached: { _ in true }, isBelow: true), .ignore)
+    }
 }

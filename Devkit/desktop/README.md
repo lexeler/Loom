@@ -185,7 +185,7 @@ Horizontal scroll views, pagers, small views and views inside a blurred one keep
 
 ## Lazy lists
 
-A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazyMargin` and `meta lazyGridMargin` set another distance, by the rules of LoomUI. The least is a quarter of the viewport.
+A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazyMargin` and `meta lazyGridMargin` set another distance, by the rules of LoomUI. The least is a quarter of the viewport. A list that has just appeared starts with the rows in sight, and the rows ahead and behind follow in the next frame, at most a viewport of them at a time. Input before that builds the rest first. A list with `onAppear` in its rows, or with `loadMore` at its end, is built at once.
 
 ## Views beside rows
 
@@ -290,7 +290,7 @@ A still picture from a file is kept at the size it is shown at, not at the size 
 
 ## Symbols
 
-On Linux and Windows `Image("star.fill")`, `.symbol(size:weight:)` and `symbolAvailable` know the names listed in [names.tsv](../gpui/symbols/names.tsv): 254 names drawn from [Phosphor Icons](../gpui/symbols/README.md) (MIT), not from Apple's SF Symbols. The weight picks a light, regular or bold drawing; names ending in `.fill` use the solid icon and grow heavier by a stroke; `lock.shield`, `lock.shield.fill`, `xmark.octagon.fill`, `xmark.diamond`, `checkmark.diamond`, `square.dashed` and `rectangle.bottomthird.inset.filled` are composed from the set or plain geometry. The box of a symbol has the size macOS 26.5 reports for the name, weight and point size (within 1 pt at 12 to 24 pt), the drawing is scaled and centred in it; a name without a measured size keeps the size of its drawing. A name that is not in the list draws nothing, `symbolAvailable` is false and `fallback:` is used. A theme image, `--icons` or `--media` picture of the same name still comes first. Mirrored arrows in a right-to-left interface are asked for with `flipsForRightToLeft()`, as on macOS.
+On Linux and Windows `Image("star.fill")`, `.symbol(size:weight:)` and `symbolAvailable` know the names listed in [names.tsv](../gpui/symbols/names.tsv): 271 names drawn from [Phosphor Icons](../gpui/symbols/README.md) (MIT), not from Apple's SF Symbols. The weight picks a light, regular or bold drawing; names ending in `.fill` use the solid icon and grow heavier by a stroke; `lock.shield`, `lock.shield.fill`, `xmark.octagon.fill`, `xmark.diamond`, `checkmark.diamond`, `square.dashed` and `rectangle.bottomthird.inset.filled` are composed from the set or plain geometry. The box of a symbol has the size macOS 26.5 reports for the name, weight and point size (within 1 pt at 12 to 24 pt), the drawing is scaled and centred in it; a name without a measured size keeps the size of its drawing. A name that is not in the list draws nothing, `symbolAvailable` is false and `fallback:` is used. A theme image, `--icons` or `--media` picture of the same name still comes first. Mirrored arrows in a right-to-left interface are asked for with `flipsForRightToLeft()`, as on macOS.
 
 ## Effects and flights
 

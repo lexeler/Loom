@@ -1812,7 +1812,7 @@ extension Renderer {
         #endif
         s.library = library
         if let textures, s.inputs?.specs != textures {
-            s.inputs = LoomShaderTextures(textures, renderer: self, state: s)
+            s.inputs = LoomShaderTextures(textures, renderer: self, state: s, replacing: s.inputs)
             s.invalidateInputs()
         } else if requested == nil, s.inputs != nil {
             s.inputs = nil

@@ -1186,10 +1186,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             let control = slots.mount(element, frame: place(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
-            slots.host(of: element)?.hostView.map { view in
-                round(view, hostedRadius(of: element))
-                if control?.followsAncestorOpacity == true { followOpacity(view, of: element) }
-            }
+            if control?.followsAncestorOpacity == true { slots.host(of: element)?.hostView.map { followOpacity($0, of: element) } }
             guard element.style.keyframes != nil || !controlTimelines.isEmpty,
                   let animated = control as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(animated, element, id: ObjectIdentifier(element))
@@ -1212,18 +1209,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             return ranks[ObjectIdentifier(element)].map { ($0, view) }
         }
         HostedPaintOrder.restacked(parent.subviews, hosted: hosted)?.forEach(parent.addSubview)
-    }
-
-    private func hostedRadius(of element: Element) -> CGFloat {
-        let frame = place(of: element)
-        return hostedPath(of: element).dropFirst(element.kind == .media ? 0 : 1).reduce(0) { radius, clip in
-            let corners = LoomCornerGeometry(clip.style.corners, fallback: clip.style.cornerRadius), own = corners?.topLeading ?? clip.style.cornerRadius
-            guard own > 0, clip === element || HostedClipPlan.clip(of: clip, viewports: false) != nil, corners.map({ $0 == .init(topLeading: own, topTrailing: own, bottomLeading: own, bottomTrailing: own) }) != false else { return radius }
-            var plan = HostedClipPlan(frame: frame, flipsY: false, overflows: false)
-            let bounds = place(of: clip)
-            _ = plan.addBounds(bounds, radius: HostedClipPlan.radius(own, in: bounds.size, unlimited: false), uniform: true, continuous: false)
-            return max(radius, plan.frameRadius ?? 0)
-        }
     }
 
     func followOpacity(_ view: LoomHostView, of element: Element) {
@@ -1287,15 +1272,38 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private func clipSlot(_ element: Element) {
         guard let host = slots?.host(of: element)?.hostView else { return }
-        host.viewport = viewport(of: element, inStrips: slots?.clipsToScrollViewport(element) == true)
+        let frame = place(of: element), clips = hostedClips(of: element, at: frame, roundsItself: true, inStrips: slots?.clipsToScrollViewport(element) == true)
+        host.viewport = clips.viewport
+        host.roundedClips = clips.rounded.filter { $0.radius(filling: frame) == nil }
+        round(host, clips.rounded.compactMap { $0.radius(filling: frame) }.max() ?? 0)
     }
 
-    func viewport(of element: Element, inStrips: Bool) -> CGRect? {
-        hostedPath(of: element).dropFirst().reduce(nil) { shown, ancestor in
-            guard ancestor.kind == .scroll || HostedClipPlan.clip(of: ancestor, viewports: inStrips) != nil else { return shown }
-            let frame = place(of: ancestor)
-            return shown.map { $0.intersection(frame) } ?? frame
+    func hostedClips(of element: Element, at frame: CGRect, roundsItself: Bool, inStrips: Bool) -> (viewport: CGRect?, rounded: [LoomRoundedClip]) {
+        var viewport: CGRect?, rounded: [LoomRoundedClip] = []
+        func round(by owner: Element, _ bounds: CGRect) {
+            guard let clip = roundedClip(of: owner, bounds), clip.cuts(frame) else { return }
+            rounded.append(clip)
         }
+        if element.kind == .media, roundsItself || element.style.clip { round(by: element, frame) }
+        for ancestor in hostedPath(of: element).dropFirst() {
+            let clip = HostedClipPlan.clip(of: ancestor, viewports: inStrips)
+            guard ancestor.kind == .scroll || clip != nil else { continue }
+            let bounds = place(of: ancestor)
+            viewport = viewport?.intersection(bounds) ?? bounds
+            if clip == .bounds { round(by: ancestor, bounds) }
+        }
+        return (viewport, rounded)
+    }
+
+    private func roundedClip(of element: Element, _ bounds: CGRect) -> LoomRoundedClip? {
+        let style = element.style, radius = style.cornerRadius
+        var curve: Value?
+        if case let .record(fields) = style.corners { curve = fields["curve"] }
+        let corners = LoomCornerGeometry(style.corners, fallback: radius) ?? LoomCornerGeometry(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius)
+        guard max(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing) > 0, element.frame.width > 0, element.frame.height > 0 else { return nil }
+        let scale = CGSize(width: bounds.width / element.frame.width, height: bounds.height / element.frame.height)
+        return LoomRoundedClip(CGRect(origin: .zero, size: element.frame.size), corners: corners.fitted(to: element.frame.size), isContinuous: curve?.asString == "continuous")
+            .placed(at: bounds.origin, scale: scale)
     }
 
     public override func frameSizeDidChange(from previous: CGSize) {

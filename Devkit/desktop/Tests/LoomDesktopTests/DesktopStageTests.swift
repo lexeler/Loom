@@ -937,14 +937,14 @@ final class DesktopStageTests: XCTestCase {
         let source = "ZStack { Rect().fill(.accent).fillWidth().fillHeight() Media(\"slot\").frame(width: 20, height: 10) }.fillWidth().fillHeight().pressScale(0.5).onTap { emit(\"open\") }.id(\"avatar\")"
         let rest = CGRect(x: 100, y: 200, width: 40, height: 40), slot = Slot()
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: rest, media: { _, _ in slot }, trust: .app)
-        slot.view.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        slot.view.backgroundColor = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
         window.root.addSubview(view)
         settle()
         var scales: [CGFloat] = []
         view.onEmit = { [unowned view] _, _ in scales.append(view.pressScale) }
         let screen = try XCTUnwrap(view.surface as? Screen), corner = CGPoint(x: 102, y: 202)
         func press(_ kind: UInt32) { mouse(kind, Float(corner.x), Float(corner.y), 0, 1, 0) }
-        func slotWidth() -> Value? { shown("fill").last { $0["fill"] == .string("#ff0000ff") }?["width"] }
+        func slotWidth() -> Value? { shown("fill").last { $0["fill"] == .string("#000000ff") }?["width"] }
 
         press(0)
         press(1)
@@ -2314,6 +2314,122 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, ["header", "history", "field"])
     }
 
+    private final class Wash: LoomHostedArtwork {
+        init() {
+            super.init()
+            (nativeContent as? SimpleLayer)?.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+        }
+    }
+
+    private enum Hosting: CaseIterable { case view, layer }
+
+    private func isBlue<Part: BinaryInteger>(_ color: some Collection<Part>) -> Bool {
+        let parts = Array(color)
+        return parts[0] > 220 && parts[1] < 80 && parts[2] < 60 && parts.dropFirst(3).allSatisfy { $0 == 255 }
+    }
+
+    private func blue(_ source: String, _ hosting: Hosting, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let content = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), trust: .app), wash = Wash()
+        switch hosting {
+        case .view: view.media = { _, _ in LoomViewSlot(content) }
+        case .layer: view.hostedLayers = { $0.kind == .media ? wash : nil }
+        }
+        try show(view)
+        change(view)
+        settle()
+        let root = try XCTUnwrap(stage.screen.runtime.root), image = try XCTUnwrap(stage.screen.picture(of: root, scale: 1))
+        window.root.subviews.forEach { $0.removeFromSuperview() }
+        return points.map { x, y in isBlue(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+    }
+
+    func testARoundedCardCutsTheCornersOfAHostedViewThatCoversOnlyItsTop() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()
+        }.fillWidth().fillHeight()
+        """
+        for hosting in Hosting.allCases {
+            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (40, 1), (1, 25), (1, 48), (78, 48), (40, 55)]), [false, false, true, true, true, true, false], "\(hosting)")
+        }
+    }
+
+    func testEachCornerOfACardCutsAHostedViewByItsOwnRadius() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
+        }.fillWidth().fillHeight()
+        """
+        for hosting in Hosting.allCases {
+            XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)")
+        }
+    }
+
+    func testAHostedViewIsCutByTwoRoundedCardsAtOnce() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) { Media("slot").id("slot").frame(width: 100, height: 100) }.frame(width: 100, height: 60).cornerRadius(topLeading: 0, topTrailing: 0, bottomLeading: 20, bottomTrailing: 20).clip()
+            }.frame(width: 80, height: 80).cornerRadius(20).clip()
+        }.fillWidth().fillHeight()
+        """
+        for hosting in Hosting.allCases {
+            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (1, 58), (78, 58), (40, 30), (40, 70)]), [false, false, false, true, true, false], "\(hosting)")
+        }
+    }
+
+    func testARoundedListCutsAHostedViewAsItScrollsUnderTheEdge() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ScrollView(axis: .vertical) {
+                VStack(spacing: 0, alignment: .leading) { Rect().fill("#00ff00").frame(width: 80, height: 30); Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 100) }
+            }.id("list").frame(width: 80, height: 80).cornerRadius(20).clip()
+        }.fillWidth().fillHeight()
+        """
+        let points = [(1, 1), (1, 31), (1, 78), (40, 78), (40, 1), (40, 45)]
+        for hosting in Hosting.allCases {
+            XCTAssertEqual(try blue(source, hosting, at: points), [false, true, false, true, false, true], "\(hosting)")
+            XCTAssertEqual(try blue(source, hosting, at: points) { _ = $0.scroll(id: "list", toOffset: 40, animated: false) }, [false, true, false, false, true, false], "\(hosting)")
+        }
+    }
+
+    func testAHostedViewKeepsItsOwnCornersWhilePartOfItIsScrolledAway() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ScrollView(axis: .vertical) {
+                VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 60).cornerRadius(20).clip(); Rect().fill("#00ff00").frame(width: 80, height: 100) }
+            }.id("list").frame(width: 80, height: 80)
+        }.fillWidth().fillHeight()
+        """
+        for hosting in Hosting.allCases {
+            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (1, 30), (1, 58), (78, 58)]), [false, true, false, false], "\(hosting)")
+            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (1, 38), (78, 38), (40, 38)]) { _ = $0.scroll(id: "list", toOffset: 20, animated: false) }, [true, true, false, false, true], "\(hosting)")
+        }
+    }
+
+    func testARoundedHostViewCutsAViewThatFillsOnlyItsTop() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let card = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 80)), top = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
+        (card.cornerRadius, top.backgroundColor) = (20, LoomColor(red: 0, green: 0, blue: 1, alpha: 1))
+        card.addSubview(top)
+        try show(card)
+        func colors() throws -> [Bool] {
+            settle()
+            let root = try XCTUnwrap(stage.screen.runtime.root), image = try XCTUnwrap(stage.screen.picture(of: root, scale: 1))
+            return [(1, 1), (78, 1), (1, 38), (40, 1), (40, 50)].map { x, y in isBlue(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+        }
+        XCTAssertEqual(try colors(), [false, false, true, true, false])
+        card.maskedCorners = [.layerMaxXMinYCorner]
+        XCTAssertEqual(try colors(), [true, false, true, true, false])
+        (card.masksToBounds, card.maskedCorners) = (false, .all)
+        XCTAssertEqual(try colors(), [true, true, true, true, false])
+    }
+
     func testAViewRoundsOnlyTheCornersItsMaskNames() throws {
         let drew = Desktop.drawsFrames
         defer { Desktop.drawsFrames = drew }
@@ -3061,6 +3177,26 @@ final class DesktopStageTests: XCTestCase {
             }])
             XCTAssertEqual(shown.map { $0 == [255, 255, 255] }, (0 ... corners.count).map { $0 == index })
         }
+    }
+
+    func testTheCornersOfATurnedViewAndOfTheCardAroundItStayWhereTheyAreSeen() throws {
+        let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+        let own = try colors([(88, 11), (88, 88), (55, 50), (20, 50)], [{
+            $0.frame = CGRect(x: 10, y: 10, width: 80, height: 80)
+            let top = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
+            top.backgroundColor = blue
+            $0.addSubview(top)
+            ($0.cornerRadius, $0.maskedCorners, $0.frameCenterRotation) = (20, .layerMaxXMinYCorner, 90)
+        }])
+        XCTAssertEqual(own.map { isBlue($0.reversed()) }, [true, false, true, false])
+        let around = try colors([(88, 11), (88, 88), (55, 50), (55, 12), (20, 50)], [{
+            $0.frame = CGRect(x: 10, y: 10, width: 80, height: 80)
+            let turned = LoomHostView(frame: CGRect(x: 20, y: 20, width: 80, height: 40))
+            (turned.backgroundColor, turned.frameCenterRotation) = (blue, 90)
+            $0.addSubview(turned)
+            $0.cornerRadius = 20
+        }])
+        XCTAssertEqual(around.map { isBlue($0.reversed()) }, [false, false, true, true, false])
     }
 
     func testAChildTakesTheNamedCornersOfTheViewItFills() throws {

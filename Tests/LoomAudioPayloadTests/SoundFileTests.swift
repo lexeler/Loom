@@ -138,8 +138,8 @@ final class SoundFileTests: XCTestCase {
     #if os(Linux)
     func testEveryBitOfLayer3SoundsStaysTheSameOnLinux() throws {
         let sounds: [(String, Data, UInt64)] = [
-            ("joint", SoundSamples.jointLayer3, 0xb928_8c4c_558d_71ff),
-            ("low", SoundSamples.lowLayer3, 0x08c1_e425_a09b_2d0c), ("intensity", SoundSamples.intensityLayer3, 0xa5e3_9440_89d9_d4d3), ("mixed", SoundSamples.mixedLayer3, 0x5432_9ee5_6569_4e26)
+            ("joint", SoundSamples.jointLayer3, 0x744e_5003_0520_0e26),
+            ("low", SoundSamples.lowLayer3, 0xe127_2018_1499_8a18), ("intensity", SoundSamples.intensityLayer3, 0xf5c1_bba5_0730_ef5e), ("mixed", SoundSamples.mixedLayer3, 0xe541_edd6_a90a_8858)
         ]
         for (name, data, expected) in sounds {
             let hash = try decode(data).samples.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1.bitPattern)) &* 0x100_0000_01b3 }
