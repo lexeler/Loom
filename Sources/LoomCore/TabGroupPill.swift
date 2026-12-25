@@ -74,17 +74,17 @@ extension LoomTabGroupState {
 
     public func isLifted(reduceMotion: Bool) -> Bool { selectionGesture != nil && !reduceMotion }
 
-    public func pill(in layout: LoomTabGroupLayout, nativeLens: Bool, reachesEdges: Bool = false, reduceMotion: Bool, origin: CGPoint, press: LoomGlassStretch?, item: (Int) -> (rest: CGRect, offset: CGFloat)) -> TabGroupPill {
+    public func pill(in layout: LoomTabGroupLayout, nativeLens: Bool, reduceMotion: Bool, origin: CGPoint, press: LoomGlassStretch?, item: (Int) -> (rest: CGRect, offset: CGFloat)) -> TabGroupPill {
         let lifted = isLifted(reduceMotion: reduceMotion), shows: CGFloat = reorderGesture != nil && !reduceMotion ? 0 : 1
         var frame: CGRect
         if reorderGesture != nil, layout.itemFrames.indices.contains(selectedIndex) {
             let (rest, offset) = item(selectedIndex)
             frame = layout.selectionFrame(over: rest, at: selectedIndex, offset: offset)
         } else {
-            frame = layout.selectionFrame(at: shownPosition, lifted: lifted, nativeLens: nativeLens).offsetBy(dx: -origin.x, dy: -origin.y)
+            frame = layout.selectionFrame(at: shownPosition, lifted: lifted, nativeLens: nativeLens && !hasGlassLens).offsetBy(dx: -origin.x, dy: -origin.y)
         }
         if stretches, lifted {
-            if reachesEdges { frame.origin.x += selectionGesture?.overshoot ?? 0 } else if let press { frame = LoomTabGroupLayout.stretched(frame, by: press) }
+            if hasGlassLens { frame.origin.x += selectionGesture?.overshoot ?? 0 } else if let press { frame = LoomTabGroupLayout.stretched(frame, by: press) }
         }
         return TabGroupPill(frame: frame, isLifted: lifted, lens: nativeLens ? shows : 0, pill: nativeLens ? 0 : shows, plate: !nativeLens && lifted ? 1 : 0)
     }
@@ -95,8 +95,22 @@ extension LoomTabGroupState {
         return (0 ..< count).min { abs(shownCenter($0) - point.x) < abs(shownCenter($1) - point.x) }
     }
 
-    public func stretch(at point: CGPoint) -> CGPoint? {
-        guard stretches, let start = gesture?.start else { return nil }
-        return CGPoint(x: point.x - start.x, y: point.y - start.y)
+    public func followed(_ touch: CGPoint) -> CGPoint {
+        guard hasGlassLens, stretches, let start = gesture?.start else { return touch }
+        return CGPoint(x: start.x + (touch.x - start.x).rounded(), y: touch.y)
     }
+
+    public func barStretch(to point: CGPoint) -> LoomGlassStretch? {
+        guard stretches, let start = gesture?.start else { return nil }
+        if hasGlassLens { return LoomGlassTouchPlan.barStretch(size: contents.size, start: start, point: point) }
+        return LoomGlassTouchPlan.stretch(size: contents.size, tracking: true, delta: CGPoint(x: point.x - start.x, y: point.y - start.y))
+    }
+
+    public func barFollows(at timestamp: TimeInterval) -> Bool {
+        !hasGlassLens || gesture.map { timestamp >= $0.pressedAt + LoomGlassTouchPlan.barLiftDuration } == true
+    }
+
+    public var barLift: LoomGlassPressSpringParameters { hasGlassLens ? .barLiftOn : .liftOn }
+    public var barPull: LoomGlassPressSpringParameters? { hasGlassLens ? .barLiftOn : nil }
+    public var barDrop: LoomGlassPressSpringParameters { hasGlassLens ? .barLiftOff : .liftOff }
 }

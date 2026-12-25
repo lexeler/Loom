@@ -209,6 +209,9 @@ final class PortableHostPartsTests: XCTestCase {
         XCTAssertGreaterThan(expected.height, 0)
         XCTAssertEqual(try XCTUnwrap(initial["placeholderW"]?.asDouble), Double(expected.width), accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(initial["placeholderH"]?.asDouble), Double(expected.height), accuracy: 0.001)
+        let input = try XCTUnwrap((field.textInput as? LoomViewInput)?.element)
+        XCTAssertEqual(input.style.placeholder, "")
+        XCTAssertEqual(input.style.accessibilityLabel, "Search")
         field.isLeftOriented = true
         let updated = try XCTUnwrap(searchChrome(presentation))
         XCTAssertEqual(updated["leftOriented"], .bool(true))

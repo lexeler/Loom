@@ -28,7 +28,6 @@ final class LoomMetalLens {
     private var surfaces = LoomSurfaceRing<LoomGlassSurface>()
     private(set) var inFlight = 0
     private var springs = LoomGlassLensSprings()
-    private var flex = GlassLensFlex()
     private var dark = false
     private var isDark: Bool { glass?.look.dark ?? dark }
     private let pictures = (0..<3).map { _ in CALayer() }
@@ -85,7 +84,6 @@ final class LoomMetalLens {
         pill.backgroundColor = restingTint
         if !springs.isPlaced || animation.duration <= 0 || LoomMetalGlass.stills {
             springs.place(frame, progress: Double(progress))
-            flex.reset()
             if progress <= 0 { highlight(frame) }
         } else {
             springs.move(to: frame, progress: Double(progress), receipt: LoomMetalGlass.clock?() ?? LoomScreenFrames.shared.hostTime())
@@ -97,7 +95,7 @@ final class LoomMetalLens {
             guard let self else { return }
             self.startQueued(waiting: false)
             DispatchQueue.main.async { [weak self] in self?.draw() }
-            if self.springs.isSettled(at: LoomMetalLens.now()), self.flex.isSettled(at: LoomMetalLens.now()), self.inFlight == 0, !self.raises || self.progress <= 0.001, self.raised.contents == nil || !self.rests {
+            if self.springs.isSettled(at: LoomMetalLens.now()), self.inFlight == 0, !self.raises || self.progress <= 0.001, self.raised.contents == nil || !self.rests {
                 self.link?.invalidate()
                 self.link = nil
                 DispatchQueue.main.async { [weak self] in self?.draw() }
@@ -166,10 +164,10 @@ final class LoomMetalLens {
         var neutral: CALayer?
     }
 
-    private func sheets(_ items: CALayer, lens frame: CGRect, whole pixels: CGRect, size: CGSize, progress: CGFloat, lift: CGFloat, shown: CGFloat) -> Sheets? {
+    private func sheets(_ items: CALayer, lens frame: CGRect, whole pixels: CGRect, tabs: GlassTabLens, shown: CGFloat) -> Sheets? {
         let live = !LoomMetalGlass.stills
         guard let host = output.superlayer else { return nil }
-        let lens = items.convert(frame, from: host), rounded = CGMutablePath(), radius = min(size.width, size.height) / 2
+        let lens = items.convert(frame, from: host), rounded = CGMutablePath(), size = tabs.size, radius = min(size.width, size.height) / 2
         let corner = CGSize(width: min(lens.width / 2, radius * lens.width / size.width), height: min(lens.height / 2, radius * lens.height / size.height))
         rounded.addRoundedRect(in: lens, cornerWidth: corner.width, cornerHeight: corner.height)
         let icons = ink?.icons ?? [], limit = LoomLayerCopyLimit(stop: CALayer(), skipped: Set(icons.map(ObjectIdentifier.init)))
@@ -223,7 +221,7 @@ final class LoomMetalLens {
             icons.compactMap { icon in LoomTabIconInk.bare(icon, live: live).map { placed($0, at: items.convert(icon.bounds, from: icon).origin) } }
         }
         func magnified(_ content: (LoomLensSource) -> [CALayer]) -> [CALayer] {
-            let magnification = 1 + 0.16 * lift
+            let magnification = CGFloat(tabs.magnification)
             return sources.compactMap { source in
                 let frame = items.convert(source.layer.bounds, from: source.layer)
                 guard frame.intersects(lens) else { return nil }
@@ -233,7 +231,7 @@ final class LoomMetalLens {
                 return layer
             }
         }
-        let below = sheet([innerShadow(lens, corner: corner, progress: progress)])
+        let below = sheet([innerShadow(lens, corner: corner, tabs.innerShadow)])
         guard !sources.isEmpty else {
             below.addSublayer(placed(whole, at: .zero))
             return Sheets(below: below, rest: sheet([]))
@@ -254,7 +252,7 @@ final class LoomMetalLens {
         return made
     }
 
-    private func innerShadow(_ lens: CGRect, corner: CGSize, progress: CGFloat) -> CALayer {
+    private func innerShadow(_ lens: CGRect, corner: CGSize, _ shadow: (drop: Double, blur: Double, opacity: Double)) -> CALayer {
         let clip = LoomLensLayers.plain(), window = CAShapeLayer(), ring = CAShapeLayer(), path = CGMutablePath()
         clip.frame = lens
         let shape = CGPath(roundedRect: clip.bounds, cornerWidth: min(corner.width, clip.bounds.width / 2), cornerHeight: min(corner.height, clip.bounds.height / 2), transform: nil)
@@ -267,9 +265,9 @@ final class LoomMetalLens {
         ring.fillRule = .evenOdd
         ring.fillColor = CGColor(gray: 0, alpha: 1)
         ring.shadowColor = CGColor(gray: 0, alpha: 1)
-        ring.shadowOffset = CGSize(width: 0, height: 7 * progress)
-        ring.shadowRadius = 3 * progress
-        ring.shadowOpacity = Float(0.06 * progress)
+        ring.shadowOffset = CGSize(width: 0, height: shadow.drop)
+        ring.shadowRadius = CGFloat(shadow.blur)
+        ring.shadowOpacity = Float(shadow.opacity)
         clip.addSublayer(ring)
         return clip
     }
@@ -285,14 +283,8 @@ final class LoomMetalLens {
         let t = LoomMetalGlass.stills ? (LoomMetalGlass.clock?() ?? LoomHostClock.now + 10) : LoomMetalLens.now()
         let grid = LoomMetalLens.grid
         let progress = springs.optics(at: t, grid: grid)
-        let lift = springs.progress(at: t, grid: grid)
-        var frame = springs.frame(at: t, grid: grid)
-        let size = frame.size
-        if springs.followsTabs, !LoomMetalGlass.stills {
-            let goal = springs.goal
-            frame = flex.apply(to: frame, at: t)
-            flex.follow(shownCenter(frame, in: host), from: shownCenter(goal, in: host), size: goal.size, lifted: lift > 0.001, at: t, period: grid?.period ?? 1.0 / 60)
-        }
+        let plain = springs.frame(at: t, grid: grid), size = plain.size
+        let frame = LoomMetalGlass.stills ? plain : springs.flexed(plain, at: t, grid: grid) { shownCenter($0, in: host) }
         guard frame.width >= 2, frame.height >= 2 else {
             output.contents = nil
             raised.contents = nil
@@ -306,7 +298,7 @@ final class LoomMetalLens {
         let start = LoomHostClock.now
         let rect = host.convert(frame, to: root)
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
-        let tabs = springs.followsTabs ? GlassTabLens(rect: rect, size: size, optics: progress, progress: lift) : nil
+        let tabs = springs.followsTabs ? GlassTabLens(rect: rect, size: size, optics: progress, progress: springs.progress(at: t, grid: grid)) : nil
         let bar = items?.superlayer.map { LoomMetalGlassGroup.rootFrame($0, in: root, live: !LoomMetalGlass.stills) } ?? rect
         guard let area = MetalGlassControlScenes.lens(frame: tabs == nil ? rect : rect.union(bar), canvas: canvas, scale: Double(scale)),
               var lens = tabs == nil ? area : tabs?.scene(canvas: canvas, scale: Double(scale)) else { return }
@@ -324,7 +316,7 @@ final class LoomMetalLens {
         if raises, let items, let tabs {
             let edge = GlassTabLens.wholePixels(rect, scale: Double(scale)).map { CGFloat($0) / scale }
             let pixels = items.convert(CGRect(x: edge[0], y: edge[1], width: edge[2] - edge[0], height: edge[3] - edge[1]), from: root)
-            guard let made = sheets(items, lens: frame, whole: pixels, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
+            guard let made = sheets(items, lens: frame, whole: pixels, tabs: tabs, shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
             let grown = items.convert(items.bounds, to: root), origin = items.convert(plan.canvas.origin, from: root)
             let stretch = CGSize(width: grown.width / max(1, items.bounds.width), height: grown.height / max(1, items.bounds.height))
             func picture(_ layer: CALayer, owner: CALayer) -> MTLTexture? {
