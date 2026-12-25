@@ -14,11 +14,12 @@ import WindowsClipboard
 #endif
 
 /// Who a program is to Windows: the id under which it shows notifications and keeps its secrets and web data, its name in a notification, and the
-/// file that a `tg:`-like link starts. A program that passes none is LoomDesktop. Linux ignores it.
+/// file that a `tg:`-like link starts. `earlierID` is an id under which the program kept its secrets before: they are found there and copied, never moved.
+/// A program that passes none is LoomDesktop. Linux ignores it.
 public struct HostIdentity: Equatable {
-    public var id: String, name: String, program: String?
+    public var id: String, name: String, program: String?, earlierID: String?
 
-    public init(id: String, name: String, program: String? = nil) { (self.id, self.name, self.program) = (id, name, program) }
+    public init(id: String, name: String, program: String? = nil, earlierID: String? = nil) { (self.id, self.name, self.program, self.earlierID) = (id, name, program, earlierID) }
 }
 
 extension Desktop {
@@ -65,7 +66,7 @@ extension Desktop {
         #elseif os(Windows)
         HostWebViews.makePane = { WebPane() }
         WindowsPlatform.makeCameraLayer = { CameraLayer() }
-        if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program) } else { WindowsPlatform.install() }
+        if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program, earlier: identity.earlierID) } else { WindowsPlatform.install() }
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
