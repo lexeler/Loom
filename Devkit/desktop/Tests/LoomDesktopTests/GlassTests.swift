@@ -728,8 +728,12 @@ final class GlassTests: XCTestCase {
     private func segments() throws -> (Screen, () -> [String], [CGFloat]) {
         let screen = try screen("""
         state tab = 0
+        state gone = ""
         VStack {
-            Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tap", tab) }
+            if gone != "removed" {
+                Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tap", tab) }
+                    .hidden(gone == "hidden").disabled(gone == "disabled").busy(gone == "busy")
+            }
             Rect().frame(width: 10, height: 10).onTap { tab = 2 }
         }.frame(width: 400, height: 50)
         """, size: CGSize(width: 400, height: 50))
@@ -779,6 +783,85 @@ final class GlassTests: XCTestCase {
         time = 11
         draw(screen, CGSize(width: 400, height: 50))
         XCTAssertEqual(screen.painter.glass.builds, builds)
+    }
+
+    func testGlassSegmentsThatVanishOrStopDuringAPressPickNothing() throws {
+        let size = CGSize(width: 400, height: 50)
+        for gone in ["", "removed", "hidden", "disabled", "busy"] {
+            time = 0
+            let (screen, taps, centres) = try segments()
+            screen.down(CGPoint(x: centres[0], y: 18), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(screen.segmenting)
+            screen.move(CGPoint(x: centres[1], y: 18), held: true)
+            screen.show(["gone": .string(gone)])
+            time = 0.1
+            draw(screen, size)
+            screen.up(CGPoint(x: centres[1], y: 18), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(taps(), gone.isEmpty ? ["1"] : [], gone)
+            XCTAssertEqual(screen.runtime.value(of: "tab"), .int(gone.isEmpty ? 1 : 0), gone)
+            XCTAssertNil(screen.segmenting)
+            screen.show(["gone": .string("")])
+            for next in [3.0, 6] {
+                time = next
+                draw(screen, size)
+            }
+            screen.down(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
+            screen.up(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(taps().last, "2", gone)
+        }
+    }
+
+    func testHeldGlassSegmentsSurviveTheScrollOfTheirLazyList() throws {
+        let size = CGSize(width: 400, height: 50)
+        let screen = try screen("""
+        state tab = 0
+        ScrollView { List(spacing: 0) { for row in range(200) key row {
+            if row == 0 { Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tap", tab) } } else { Rect().frame(width: 400, height: 40) }
+        } } }.fillWidth().fillHeight()
+        """, size: size)
+        var picked: [String] = []
+        screen.emitted = { _, args in
+            picked.append(args.map(\.text).joined())
+            return true
+        }
+        let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 18)) { $0.kind == .segments }?.element)
+        let control = try XCTUnwrap(screen.painter.glassControl(element)), left = screen.window(element).apply(control.origin).x
+        let centres = control.model.layout.pillFrames.map { CGPoint(x: left + $0.midX, y: 18) }
+        screen.down(centres[0], button: 0, clicks: 1, modifiers: 0)
+        XCTAssertTrue(screen.segmenting === element)
+        for dy in [-4000.0, 4000] {
+            screen.scroll(centres[0], dx: 0, dy: dy, precise: true)
+            for _ in 0..<2 {
+                time += 0.1
+                draw(screen, size)
+            }
+        }
+        screen.move(centres[1], held: true)
+        screen.up(centres[1], button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(picked, ["1"])
+    }
+
+    func testGlassSegmentsInAScreenThatWentAwayPickNothing() throws {
+        let size = CGSize(width: 400, height: 50)
+        for gone in ["", "removed", "hidden"] {
+            time = 0
+            let (child, taps, centres) = try segments()
+            let window = try screen("""
+            state gone = ""
+            VStack { if gone != "removed" { Media("screen:child").frame(width: 400, height: 50).hidden(gone == "hidden") } }.frame(width: 400, height: 50)
+            """, size: size)
+            window.embedded = { $0 == "screen:child" ? child : nil }
+            draw(window, size)
+            window.down(CGPoint(x: centres[0], y: 18), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertNotNil(child.segmenting)
+            window.show(["gone": .string(gone)])
+            time = 0.1
+            draw(window, size)
+            XCTAssertEqual(child.segmenting == nil, !gone.isEmpty, gone)
+            window.move(CGPoint(x: centres[1], y: 18), held: true)
+            window.up(CGPoint(x: centres[1], y: 18), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(taps(), gone.isEmpty ? ["1"] : [], gone)
+        }
     }
 
     func testABindingChangeMovesTheGlassSelection() throws {

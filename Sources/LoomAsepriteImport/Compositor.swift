@@ -15,20 +15,35 @@ public struct LoomAsepriteSpriteBuild: Equatable {
 
 extension LoomAsepriteDocument {
     public func compositedFrames() throws -> [LoomAsepriteCompositedFrame] {
-        let canvasW = width, canvasH = height
-        let cellBytes = canvasW * canvasH * 4
-        guard cellBytes * self.frames.count <= LoomAseprite.maxComposite else {
+        var composited: [LoomAsepriteCompositedFrame] = []
+        composited.reserveCapacity(frames.count)
+        try composeFrames { frame, canvas in
+            var pixels = [UInt8](repeating: 0, count: canvas.count * 4)
+            for i in canvas.indices where canvas[i] != 0 {
+                let color = canvas[i]
+                pixels[i * 4] = UInt8(truncatingIfNeeded: color >> 24)
+                pixels[i * 4 + 1] = UInt8(truncatingIfNeeded: color >> 16)
+                pixels[i * 4 + 2] = UInt8(truncatingIfNeeded: color >> 8)
+                pixels[i * 4 + 3] = UInt8(truncatingIfNeeded: color)
+            }
+            composited.append(LoomAsepriteCompositedFrame(duration: frame.duration, width: width, height: height, pixels: pixels))
+        }
+        return composited
+    }
+
+    private func composeFrames(_ body: (Frame, [UInt32]) -> Void) throws {
+        let cells = width * height
+        guard cells * 4 * frames.count <= LoomAseprite.maxComposite else {
             throw LoomAsepriteError("aseprite frames composite to more than \(LoomAseprite.maxComposite >> 20) MB")
         }
         let shown = shownLayers()
-        let drawn = self.frames.lazy.flatMap(\.cels).reduce(0) { total, cel in
+        let drawn = frames.lazy.flatMap(\.cels).reduce(0) { total, cel in
             total + (shown[cel.layer] ? resolvedCel(cel, chain: 0).map { $0.width * $0.height } ?? 0 : 0)
         }
         guard drawn <= LoomAseprite.maxDrawn else { throw LoomAsepriteError("aseprite cels cover more than \(LoomAseprite.maxDrawn) pixels in total") }
-        var frames: [LoomAsepriteCompositedFrame] = []
-        frames.reserveCapacity(self.frames.count)
-        for frame in self.frames {
-            var canvas = [UInt8](repeating: 0, count: cellBytes)
+        let colors = indexedColors(clearing: transparentIndex), backgroundColors = indexedColors(clearing: nil)
+        for frame in frames {
+            var canvas = [UInt32](repeating: 0, count: cells)
             let ordered = frame.cels.sorted { a, b in
                 let ka = a.layer + a.zIndex, kb = b.layer + b.zIndex
                 return ka < kb || (ka == kb && a.zIndex < b.zIndex)
@@ -38,12 +53,11 @@ extension LoomAsepriteDocument {
                 guard layers[cel.layer].blendMode == 0 else {
                     throw LoomAsepriteError("aseprite layer \(layers[cel.layer].name) has a blend mode other than Normal, merge it down first")
                 }
-                guard let rgba = try decodeRGBA(source) else { continue }
-                blend(rgba: rgba, cel: cel, width: source.width, height: source.height, into: &canvas, canvasWidth: canvasW, canvasHeight: canvasH)
+                guard depth != 8 || !palette.isEmpty else { throw LoomAsepriteError("aseprite indexed sprite is missing its palette chunk") }
+                draw(source, placedAs: cel, colors: layers[cel.layer].isBackground ? backgroundColors : colors, into: &canvas)
             }
-            frames.append(LoomAsepriteCompositedFrame(duration: frame.duration, width: canvasW, height: canvasH, pixels: canvas))
+            body(frame, canvas)
         }
-        return frames
     }
 
     private func shownLayers() -> [Bool] {
@@ -65,60 +79,124 @@ extension LoomAsepriteDocument {
         return cel
     }
 
-    private func decodeRGBA(_ cel: LoomAsepriteDocument.Cel) throws -> [UInt8]? {
-        let count = cel.width * cel.height
-        var out = [UInt8](repeating: 0, count: count * 4)
+    private func draw(_ source: Cel, placedAs cel: Cel, colors: [UInt32], into canvas: inout [UInt32]) {
+        let columns = max(0, -cel.x) ..< max(0, -cel.x, min(source.width, width - cel.x))
+        let rows = max(0, -cel.y) ..< max(0, -cel.y, min(source.height, height - cel.y))
+        let opacity = Float(cel.opacity) / 255.0 * Float(layers[cel.layer].opacity) / 255.0
+        var blender = Blender(opacity: opacity)
+        let pixels = source.pixels
         switch depth {
         case 32:
-            for i in 0 ..< count * 4 { out[i] = cel.pixels[i] }
+            for row in rows {
+                var from = (row * source.width + columns.lowerBound) * 4
+                var to = (cel.y + row) * width + cel.x + columns.lowerBound
+                for _ in columns {
+                    let alpha = pixels[from + 3]
+                    if alpha != 0 {
+                        let color = UInt32(pixels[from]) << 24 | UInt32(pixels[from + 1]) << 16 | UInt32(pixels[from + 2]) << 8 | UInt32(alpha)
+                        canvas[to] = blender.draw(color, over: canvas[to])
+                    }
+                    from += 4
+                    to += 1
+                }
+            }
         case 16:
-            for i in 0 ..< count {
-                let gray = cel.pixels[i * 2], alpha = cel.pixels[i * 2 + 1]
-                out[i * 4] = gray; out[i * 4 + 1] = gray; out[i * 4 + 2] = gray; out[i * 4 + 3] = alpha
+            for row in rows {
+                var from = (row * source.width + columns.lowerBound) * 2
+                var to = (cel.y + row) * width + cel.x + columns.lowerBound
+                for _ in columns {
+                    let alpha = pixels[from + 1]
+                    if alpha != 0 { canvas[to] = blender.draw(UInt32(pixels[from]) * 0x0101_0100 | UInt32(alpha), over: canvas[to]) }
+                    from += 2
+                    to += 1
+                }
             }
         case 8:
-            guard !palette.isEmpty else { throw LoomAsepriteError("aseprite indexed sprite is missing its palette chunk") }
-            let transparent = layers[cel.layer].isBackground ? nil : transparentIndex
-            for i in 0 ..< count {
-                let index = Int(cel.pixels[i])
-                guard index < palette.count, index != transparent else { continue }
-                let a = UInt8(palette[index] & 0xFF)
-                guard a > 0 else { continue }
-                out[i * 4] = UInt8((palette[index] >> 24) & 0xFF)
-                out[i * 4 + 1] = UInt8((palette[index] >> 16) & 0xFF)
-                out[i * 4 + 2] = UInt8((palette[index] >> 8) & 0xFF)
-                out[i * 4 + 3] = a
+            for row in rows {
+                var from = row * source.width + columns.lowerBound
+                var to = (cel.y + row) * width + cel.x + columns.lowerBound
+                for _ in columns {
+                    let color = colors[Int(pixels[from])]
+                    if color != 0 { canvas[to] = blender.draw(color, over: canvas[to]) }
+                    from += 1
+                    to += 1
+                }
             }
         default:
-            return nil
+            return
         }
-        return out
     }
 
-    private func blend(rgba: [UInt8], cel: LoomAsepriteDocument.Cel, width: Int, height: Int, into canvas: inout [UInt8], canvasWidth: Int, canvasHeight: Int) {
-        let opacity = Float(cel.opacity) / 255.0 * Float(layers[cel.layer].opacity) / 255.0
-        let celWidth = width, celHeight = height
-        for j in 0 ..< celHeight {
-            let cy = cel.y + j
-            guard cy >= 0, cy < canvasHeight else { continue }
-            for i in 0 ..< celWidth {
-                let cx = cel.x + i
-                guard cx >= 0, cx < canvasWidth else { continue }
-                let si = (j * celWidth + i) * 4
-                let alpha = Float(rgba[si + 3])
-                guard alpha > 0 else { continue }
-                let srcAlpha = alpha * opacity / 255.0
-                let di = (cy * canvasWidth + cx) * 4
-                let dstAlpha = Float(canvas[di + 3]) / 255.0
-                let outAlpha = srcAlpha + dstAlpha * (1 - srcAlpha)
-                guard outAlpha > 0 else { continue }
-                for c in 0 ..< 3 {
-                    let s = Float(rgba[si + c]), d = Float(canvas[di + c])
-                    canvas[di + c] = UInt8((s * srcAlpha + d * dstAlpha * (1 - srcAlpha)) / outAlpha + 0.5)
-                }
-                canvas[di + 3] = UInt8(outAlpha * 255.0 + 0.5)
-            }
+    private func indexedColors(clearing transparent: Int?) -> [UInt32] {
+        (0 ..< 256).map { index in
+            guard index < palette.count, index != transparent, palette[index] & 0xFF != 0 else { return 0 }
+            return palette[index]
         }
+    }
+}
+
+private struct Blender {
+    private let opacity: Float
+    private let isOpaque: Bool
+    private var source: UInt32 = 0
+    private var backdrop: UInt32 = 0
+    private var blended: UInt32 = 0
+
+    init(opacity: Float) {
+        self.opacity = opacity
+        isOpaque = opacity == 1
+    }
+
+    @inline(__always)
+    mutating func draw(_ color: UInt32, over pixel: UInt32) -> UInt32 {
+        if isOpaque, color & 0xFF == 0xFF || pixel & 0xFF == 0 { return color }
+        if color != source || pixel != backdrop {
+            source = color
+            backdrop = pixel
+            blended = blend(color, over: pixel)
+        }
+        return blended
+    }
+
+    private func blend(_ color: UInt32, over pixel: UInt32) -> UInt32 {
+        let sourceAlpha = Float(color & 0xFF) * opacity / 255.0
+        let backdropAlpha = Float(pixel & 0xFF) / 255.0
+        let alpha = sourceAlpha + backdropAlpha * (1 - sourceAlpha)
+        guard alpha > 0 else { return pixel }
+        var result = UInt32(alpha * 255.0 + 0.5)
+        for shift in [UInt32(8), 16, 24] {
+            let s = Float((color >> shift) & 0xFF), d = Float((pixel >> shift) & 0xFF)
+            result |= UInt32((s * sourceAlpha + d * backdropAlpha * (1 - sourceAlpha)) / alpha + 0.5) << shift
+        }
+        return result
+    }
+}
+
+private struct ColorTable {
+    private static let slotCount = 256
+    private var slotColors = [UInt32](repeating: 0, count: slotCount)
+    private var slotIndices = [UInt8](repeating: 0, count: slotCount)
+    private var overflow = Set<UInt32>()
+    private(set) var colors: [UInt32] = []
+
+    var count: Int { colors.count + overflow.count }
+
+    mutating func index(of color: UInt32) -> UInt8 {
+        var slot = Int((color &* 0x9E37_79B1) >> 24)
+        while slotColors[slot] != color {
+            if slotColors[slot] == 0 {
+                guard colors.count < LoomPixelArt.maxColors else {
+                    overflow.insert(color)
+                    return 0
+                }
+                colors.append(color)
+                slotColors[slot] = color
+                slotIndices[slot] = UInt8(colors.count)
+                break
+            }
+            slot = (slot + 1) % Self.slotCount
+        }
+        return slotIndices[slot]
     }
 }
 
@@ -137,41 +215,40 @@ extension LoomAsepriteDocument {
             throw LoomAsepriteError("aseprite atlas is \(atlasW) by \(atlasH), pixel art is limited to \(LoomPixelArt.maxSide)")
         }
 
-        let composited = try compositedFrames()
-        var colors = Set<UInt32>()
-        for frame in composited {
-            var i = 0
-            while i < frame.pixels.count {
-                if frame.pixels[i + 3] != 0 {
-                    colors.insert((UInt32(frame.pixels[i]) << 24) | (UInt32(frame.pixels[i + 1]) << 16) | (UInt32(frame.pixels[i + 2]) << 8) | UInt32(frame.pixels[i + 3]))
-                }
-                i += 4
-            }
-        }
-        let sortedColors = colors.sorted()
-        guard sortedColors.count <= LoomPixelArt.maxColors else {
-            throw LoomAsepriteError("aseprite sprite has \(sortedColors.count) colours, limit \(LoomPixelArt.maxColors) — flatten the art or reduce the palette")
-        }
-        var paletteIndex: [UInt32: UInt8] = [:]
-        for (i, color) in sortedColors.enumerated() { paletteIndex[color] = UInt8(i + 1) }
-
+        var table = ColorTable()
         var indices = [UInt8](repeating: 0, count: atlasW * atlasH)
-        for (f, frame) in composited.enumerated() {
-            let col = f % columns, row = f / columns
-            let originX = margin + col * (fw + spacing)
-            let originY = margin + row * (fh + spacing)
-            for j in 0 ..< min(fh, frame.height) {
-                for i in 0 ..< min(fw, frame.width) {
-                    let si = (j * frame.width + i) * 4
-                    let alpha = frame.pixels[si + 3]
-                    guard alpha > 0 else { continue }
-                    let color = (UInt32(frame.pixels[si]) << 24) | (UInt32(frame.pixels[si + 1]) << 16) | (UInt32(frame.pixels[si + 2]) << 8) | UInt32(alpha)
-                    indices[(originY + j) * atlasW + (originX + i)] = paletteIndex[color] ?? 0
+        var frameIndex = 0
+        try composeFrames { _, canvas in
+            let originX = margin + frameIndex % columns * (fw + spacing)
+            let originY = margin + frameIndex / columns * (fh + spacing)
+            var from = 0
+            var lastColor: UInt32 = 0, lastIndex: UInt8 = 0
+            for y in 0 ..< height {
+                let to = (originY + y) * atlasW + originX
+                for x in 0 ..< width {
+                    let color = canvas[from + x]
+                    if color & 0xFF == 0 { continue }
+                    if color != lastColor {
+                        lastColor = color
+                        lastIndex = table.index(of: color)
+                    }
+                    if x < fw, y < fh { indices[to + x] = lastIndex }
                 }
+                from += width
             }
+            frameIndex += 1
         }
+        guard table.count <= LoomPixelArt.maxColors else {
+            throw LoomAsepriteError("aseprite sprite has \(table.count) colours, limit \(LoomPixelArt.maxColors) — flatten the art or reduce the palette")
+        }
+        let sortedColors = table.colors.sorted()
+        var sortedIndices = [UInt8](repeating: 0, count: 256)
+        for (i, color) in table.colors.enumerated() {
+            sortedIndices[i + 1] = UInt8((sortedColors.firstIndex(of: color) ?? -1) + 1)
+        }
+        for i in indices.indices where indices[i] != 0 { indices[i] = sortedIndices[Int(indices[i])] }
         let art = LoomPixelArt(width: atlasW, height: atlasH, palette: [0] + sortedColors, indices: indices)
-        let clips = try makeClips(durations: composited.map(\.duration))
+        let clips = try makeClips(durations: frames.map(\.duration))
         let sheet = LoomSpriteSheet(image: named, frameWidth: fw, frameHeight: fh, columns: columns, margin: margin, spacing: spacing, clips: clips)
         return LoomAsepriteSpriteBuild(sheet: sheet, art: art)
     }
@@ -180,24 +257,7 @@ extension LoomAsepriteDocument {
         var clips: [LoomSpriteClip] = []
         var used = Set<String>()
         for tag in tags {
-            var sequence: [Int32] = []
-            switch tag.direction {
-            case .forward:
-                sequence = Array(tag.from ... tag.to).map(Int32.init)
-            case .reverse:
-                sequence = Array((tag.from ... tag.to).reversed()).map(Int32.init)
-            case .pingPong:
-                sequence = Array(tag.from ... tag.to).map(Int32.init)
-                if tag.to > tag.from { sequence += Array((tag.from + 1 ..< tag.to).reversed()).map(Int32.init) }
-            case .pingPongReverse:
-                sequence = Array((tag.from ... tag.to).reversed()).map(Int32.init)
-                if tag.to > tag.from { sequence += Array(tag.from + 1 ..< tag.to).map(Int32.init) }
-            }
-            if tag.repeatCount > 1 {
-                let repeats = max(1, LoomSpriteSheet.maxFramesPerClip / max(1, sequence.count))
-                sequence = Array(repeating: sequence, count: min(tag.repeatCount, repeats)).flatMap { $0 }
-            }
-            if sequence.isEmpty { sequence = [Int32(tag.from)] }
+            let sequence = tag.playedFrames(limit: LoomSpriteSheet.maxFramesPerClip)
             guard sequence.count <= LoomSpriteSheet.maxFramesPerClip else {
                 throw LoomAsepriteError("aseprite tag \(tag.name) needs \(sequence.count) frames, limit \(LoomSpriteSheet.maxFramesPerClip)")
             }
@@ -212,9 +272,26 @@ extension LoomAsepriteDocument {
                 name = "\(name)\(counter)"
             }
             used.insert(name)
-            clips.append(LoomSpriteClip(name: name, frames: sequence, fps: fps))
+            clips.append(LoomSpriteClip(name: name, frames: sequence, fps: fps, loop: tag.repeatCount == 0))
         }
         if clips.isEmpty { clips = [LoomSpriteClip(name: "default", frames: [0], fps: 0)] }
         return clips
+    }
+}
+
+extension LoomAsepriteDocument.Tag {
+    func playedFrames(limit: Int) -> [Int32] {
+        let forward = (from ... to).map(Int32.init), backward = Array(forward.reversed())
+        let turns = direction == .pingPong || direction == .pingPongReverse
+        let first = direction == .forward || direction == .pingPong ? forward : backward
+        let second = turns ? Array(first.reversed()) : first
+        if repeatCount == 0 { return turns ? first + second.dropFirst().dropLast() : first }
+        let shared = turns && first.count > 1 ? 1 : 0
+        var frames = first, pass = 1
+        while pass < repeatCount, frames.count + first.count - shared <= limit {
+            frames += (pass % 2 == 1 ? second : first).dropFirst(shared)
+            pass += 1
+        }
+        return frames
     }
 }

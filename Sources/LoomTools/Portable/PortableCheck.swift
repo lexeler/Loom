@@ -40,11 +40,29 @@ public struct LoomCheckReport {
     public let skipped: Int
     public let issues: [LoomCheckIssue]
     public let message: String
+    public let costs: [String: LoomScreenCost]
+    public let costLimits: [String: [String: Double]]
+    public let costLimitSources: [String: String]
+    public let costRegressions: [String: [String]]
 
     public var ok: Bool { errors == 0 }
 
     public var payload: [String: Any] {
-        ["files": files, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)]
+        var result: [String: Any] = ["files": files, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)]
+        if costs.count == 1, let file = costs.keys.first {
+            result["cost"] = costs[file]?.dictionary(withTop: true)
+            result["costLimit"] = costLimits[file]
+            result["costLimitSource"] = costLimitSources[file]
+            result["costRegressions"] = costRegressions[file]
+        } else if costs.count > 1 {
+            result["cost"] = Dictionary(uniqueKeysWithValues: costs.map { file, cost in
+                (file, cost.dictionary(withTop: costRegressions[file] != nil))
+            })
+            if !costLimits.isEmpty { result["costLimit"] = costLimits }
+            if !costLimitSources.isEmpty { result["costLimitSource"] = costLimitSources }
+            if !costRegressions.isEmpty { result["costRegressions"] = costRegressions }
+        }
+        return result
     }
 
     public var json: Data {
@@ -72,12 +90,26 @@ public enum LoomPortableCheck {
     }
 
     public static func walk(_ folder: URL, matching: (URL) -> Bool) -> [URL] {
-        let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        let skipped = ["submodules", "third-party", "node_modules"]
         var urls: [URL] = []
+        #if os(Windows)
+        var folders = [folder]
+        while let next = folders.popLast() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: next.path)) ?? [] where !name.hasPrefix(".") {
+                let url = next.appendingPathComponent(name, isDirectory: false)
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isHiddenKey])
+                if values?.isHidden == true { continue }
+                if matching(url) { urls.append(url) }
+                if values?.isDirectory == true, !skipped.contains(name), (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil { folders.append(url) }
+            }
+        }
+        #else
+        let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [], options: [.skipsHiddenFiles, .skipsPackageDescendants])
         while let url = walker?.nextObject() as? URL {
-            if ["submodules", "third-party", "node_modules"].contains(url.lastPathComponent) { walker?.skipDescendants() }
+            if skipped.contains(url.lastPathComponent) { walker?.skipDescendants() }
             if matching(url) { urls.append(url) }
         }
+        #endif
         return urls.sorted { $0.path < $1.path }
     }
 
@@ -253,6 +285,7 @@ public enum LoomPortableCheck {
             modules: LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: resolvedFolder)),
             sourceID: resolvedFolder.appendingPathComponent(file.lastPathComponent).path,
             theme: theme,
+            performanceChecks: true,
             warnings: warnings,
             localizationReferences: localizationReferences
         )
@@ -305,6 +338,10 @@ public enum LoomPortableCheck {
         var checked = 0
         var skipped = 0
         var previousScreen: (url: URL, document: Document)?
+        var costs: [String: LoomScreenCost] = [:]
+        var costLimits: [String: [String: Double]] = [:]
+        var costLimitSources: [String: String] = [:]
+        var costRegressions: [String: [String]] = [:]
         for file in files {
             do {
                 if file.lastPathComponent.hasSuffix(".test.loom") {
@@ -357,6 +394,18 @@ public enum LoomPortableCheck {
                         }
                         previousScreen = (file.standardizedFile, doc)
                         nodes += doc.nodes.count
+                        let cost = LoomScreenCost.estimate(doc)
+                        let budget = try LoomScreenBudget(doc, file: file)
+                        costs[file.path] = cost
+                        if !budget.costLimits.isEmpty {
+                            costLimits[file.path] = budget.costLimits
+                            costLimitSources[file.path] = budget.costSource
+                            let regressions = cost.regressions(over: budget.costLimits)
+                            if !regressions.isEmpty {
+                                costRegressions[file.path] = regressions
+                                issues += regressions.map { LoomCheckIssue(file: file.path, severity: "warning", message: "screen cost budget: \($0)") }
+                            }
+                        }
                     } catch let error as CompileError where error.isViewlessModule {}
                 }
                 checked += 1
@@ -381,6 +430,10 @@ public enum LoomPortableCheck {
         let sidecars = files.filter { file in [".test.loom", ".mock.loom", ".mock.json"].contains { file.lastPathComponent.hasSuffix($0) } }.count
         let counts = sidecars > 0 ? " (\(files.count - sidecars) screens, \(sidecars) sidecars)" : ""
         let summary = "Checked \(checked)/\(files.count) files\(counts), \(errors) errors, \(warnings) warnings" + (skipped > 0 ? ", \(skipped) skipped" : "")
+        let costLines = costs.keys.sorted().flatMap { file -> [String] in
+            guard let cost = costs[file], costs.count == 1 || costRegressions[file] != nil else { return [] }
+            return [cost.text(file: file)] + cost.top.map(\.text)
+        }
         return LoomCheckReport(
             files: files.count,
             checked: checked,
@@ -389,7 +442,11 @@ public enum LoomPortableCheck {
             warnings: warnings,
             skipped: skipped,
             issues: issues,
-            message: ([summary] + lines).joined(separator: "\n")
+            message: ([summary] + lines + costLines).joined(separator: "\n"),
+            costs: costs,
+            costLimits: costLimits,
+            costLimitSources: costLimitSources,
+            costRegressions: costRegressions
         )
     }
 

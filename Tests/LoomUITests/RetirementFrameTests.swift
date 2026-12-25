@@ -309,7 +309,7 @@ final class RetirementFrameTests: XCTestCase {
         for content in ["if !over { Rect().frame(width: 40, height: 40).fill(\"#ff0000\") }", "Text(over ? \"Alpha gamma\" : \"Alpha beta\").contentTransition(\"textMorph\")"] {
             let source = "state over = false\nVStack { \(content) }.frame(width: 100, height: 40).colorEffect(\"identity\").id(\"shaded\")"
             let view = try makeView(source, structural: 0.2, shown: true), rest = try makeView(source.replacingOccurrences(of: "false", with: "true"), shown: true)
-            nextTurn()
+            waitForPictures(of: [view, rest])
             XCTAssertNotEqual(try picture(of: view), try picture(of: rest), content)
             view.runtime.set("over", .bool(true))
             view.updateNow()
@@ -319,8 +319,17 @@ final class RetirementFrameTests: XCTestCase {
         }
     }
 
+    private func capture(of view: LoomView) -> CGImage? {
+        (view.element(id: "shaded")?.renderObject as? LoomLayer)?.shader?.lastCapture
+    }
+
+    private func waitForPictures(of views: [LoomView]) {
+        let deadline = Date().addingTimeInterval(30)
+        while views.contains(where: { capture(of: $0) == nil }), Date() < deadline { nextTurn() }
+    }
+
     private func picture(of view: LoomView) throws -> Data {
-        let image = try XCTUnwrap((view.element(id: "shaded")?.renderObject as? LoomLayer)?.shader?.lastCapture)
+        let image = try XCTUnwrap(capture(of: view))
         let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)

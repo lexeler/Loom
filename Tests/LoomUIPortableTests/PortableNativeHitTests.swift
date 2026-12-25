@@ -23,6 +23,45 @@ final class PortableNativeHitTests: XCTestCase {
         return view
     }
 
+    func testDecliningAPressDoesNotKeepItsWindowAlive() throws {
+        let doc = try LoomCompiler.compile("Text(\"press\")")
+        weak var owner: LoomViewWindow?
+        do {
+            let window = LoomViewWindow(size: self.window.root.bounds.size)
+            owner = window
+            let view = LoomView(document: doc, frame: window.root.bounds)
+            window.root.addSubview(view)
+            XCTAssertIdentical(window.root.hitTest(point), view)
+            XCTAssertFalse(window.send(HostEvent(.secondaryDown, in: window, at: point)))
+            XCTAssertNil(view.menuEvent)
+            XCTAssertNil(view.activationEvent)
+        }
+        XCTAssertNil(owner)
+    }
+
+    func testNestedPressRestoresTheMenuEventOnlyUntilTheHandlerReturns() throws {
+        let slot = LoomViewSlot(LoomHostView())
+        slot.hitPolicy = .none
+        let view = try mount(slot)
+        view.onHostPrimaryPointer = { [unowned view] event, _ in
+            XCTAssertIdentical(view.activationEvent, event)
+            XCTAssertNil(view.menuEvent)
+            return true
+        }
+        view.onHostSecondaryPointer = { [unowned view, unowned window] event, _ in
+            XCTAssertIdentical(view.menuEvent, event)
+            XCTAssertTrue(window.send(HostEvent(.primaryDown, in: window, at: event.locationInWindow)))
+            XCTAssertIdentical(view.menuEvent, event)
+            XCTAssertIdentical(view.activationEvent, event)
+            return true
+        }
+        XCTAssertTrue(window.send(HostEvent(.secondaryDown, in: window, at: point)))
+        XCTAssertNil(view.menuEvent)
+        XCTAssertNil(view.activationEvent)
+        XCTAssertTrue(window.send(HostEvent(.primaryUp, in: window, at: point)))
+        XCTAssertNil(view.activationEvent)
+    }
+
     func testOnlyTheAllowedPartsOfTheSlotTakeAPress() throws {
         let host = LoomHostView(), button = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
         host.addSubview(button)
@@ -44,6 +83,27 @@ final class PortableNativeHitTests: XCTestCase {
         XCTAssertIdentical(window.root.hitTest(point), button)
         XCTAssertFalse(window.send(HostEvent(.primaryDown, in: window, at: point)))
         XCTAssertEqual(presses.count, 1)
+    }
+
+    func testAnElementAboveTheNativesTakesThePressBeforeThem() throws {
+        let doc = try LoomCompiler.compile("""
+        state raised = false
+        ZStack(alignment: .topLeading) {
+            Media("low").frame(width: 100, height: 60)
+            Rect().frame(width: 10, height: 60).offset(x: 40).onDrag { emit("drag") }.aboveNatives()
+            if raised { Media("high").frame(width: 100, height: 60).aboveNatives() }
+        }
+        """)
+        let low = LoomHostView(), high = LoomHostView()
+        let view = LoomView(document: doc, frame: CGRect(x: 20, y: 30, width: 100, height: 60), media: { element, _ in LoomViewSlot(element.style.image == "low" ? low : high) }, trust: .app)
+        window.root.addSubview(view)
+        view.updateNow()
+        XCTAssertIdentical(window.root.hitTest(CGPoint(x: 30, y: 50)), low)
+        XCTAssertIdentical(window.root.hitTest(CGPoint(x: 65, y: 50)), view)
+        XCTAssertIdentical(window.root.hitTest(CGPoint(x: 75, y: 50)), low)
+        view.runtime.set("raised", .bool(true))
+        view.updateNow()
+        XCTAssertIdentical(window.root.hitTest(CGPoint(x: 65, y: 50)), high)
     }
 
     func testPassingSlotsRevealLowerViewsAndReleaseRestoresOrdinaryHits() throws {

@@ -407,6 +407,7 @@ pub fn loom_movie_cancel(id: u32) {
 }
 
 mod join;
+mod play;
 
 #[cfg(test)]
 mod tests;

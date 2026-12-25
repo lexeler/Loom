@@ -40,7 +40,7 @@ public struct LoomSearchFieldReplacement: Equatable {
     public init(_ replacement: String?, range: NSRange, fieldIsEmpty: Bool) {
         insertsAtStart = range.location == 0 && range.length == 0
         isBlank = replacement.map { LoomSearchFieldText.query($0).isEmpty } ?? false
-        isNewline = replacement == "\n"
+        isNewline = replacement.flatMap(LoomSingleLine.joined)?.isEmpty == true
         self.fieldIsEmpty = fieldIsEmpty
     }
 

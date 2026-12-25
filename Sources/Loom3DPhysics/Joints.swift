@@ -122,7 +122,11 @@ extension P3World {
         sims[d.bodyB].firstJoint = index
         jointCount += 1
         if !d.collideConnected {
-            var i = contacts.count - 1
+            let listed = listedContacts(of: d.bodyA)
+            for i in (listed ?? []).reversed() where contacts[i].bodyA == d.bodyB || contacts[i].bodyB == d.bodyB {
+                destroyContact(Int(i), report: false)
+            }
+            var i = listed == nil ? contacts.count - 1 : -1
             while i >= 0 {
                 let c = contacts[i]
                 if (c.bodyA == d.bodyA && c.bodyB == d.bodyB) || (c.bodyA == d.bodyB && c.bodyB == d.bodyA) { destroyContact(i, report: false) }

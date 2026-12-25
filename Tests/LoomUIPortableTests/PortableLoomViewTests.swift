@@ -3,7 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 import XCTest
 
 final class PortableLoomViewTests: XCTestCase {
@@ -16,6 +16,7 @@ final class PortableLoomViewTests: XCTestCase {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
         var textFieldInset: CGFloat = 8
+        var dragThreshold: CGFloat = 3
         var events: [String] = []
         var takesPinch = false
         var secretTexts: [String: String] = [:]
@@ -32,7 +33,24 @@ final class PortableLoomViewTests: XCTestCase {
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
         func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("magnify \(Int(point.x)) \(Int(point.y))"); return takesPinch }
-        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
+        var inspects = false
+        func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? {
+            guard inspects else { return nil }
+            events.append("inspect \(Int(bounds.width)) \(Int(bounds.height))")
+            return LoomElementInspector(runtime: session.runtime, bounds: bounds, pressed: session.runtime.root.children.first, drawnFrameInRoot: { $0.frame },
+                                        isInteractive: isInteractive, inspectionColor: { _ in nil }, inspectionText: { _, _ in ("", nil, 0) })
+        }
+        func pointerState(of element: Element) -> LoomPointerState? { element.style.id == "button" ? LoomPointerState(x: 0.5) : nil }
+        func setPointerRoll(_ roll: Double, reference: String) { events.append("roll \(roll) \(reference)") }
+        var snapshotWidth: CGFloat = 1
+
+        func snapshot(scale: CGFloat) -> LoomPixelImage? {
+            let width = Int(snapshotWidth * scale)
+            guard width > 0 else { return nil }
+            var bytes = [UInt8](repeating: 0, count: width * 4)
+            bytes.replaceSubrange((width - 1) * 4 ..< width * 4, with: [255, 255, 255, 255])
+            return LoomBitmap.image(bytes, width: width, height: 1, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        }
     }
 
     private static let source = """
@@ -68,6 +86,85 @@ final class PortableLoomViewTests: XCTestCase {
             view.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 15, y: 30), phase: .began))
         }
         XCTAssertEqual(surface.events, ["magnify 5 20", "host", "magnify 5 20"])
+    }
+
+    func testAHostReadsThePointerStateAndStopsListening() {
+        XCTAssertEqual(view.pointerState(of: "button"), LoomPointerState(x: 0.5))
+        XCTAssertNil(view.pointerState(of: "field"))
+        XCTAssertNil(view.pointerState(of: "missing"))
+        view.setPointerRoll(0.25, reference: "button")
+        XCTAssertEqual(surface.events, ["roll 0.25 button"])
+        var heard: [String] = []
+        let stop = view.observePointer { heard.append("first") }, other = view.observePointer { heard.append("second") }
+        view.pointerPosesChanged()
+        XCTAssertEqual(heard.sorted(), ["first", "second"])
+        stop()
+        view.pointerPosesChanged()
+        XCTAssertEqual(heard.count, 3)
+        XCTAssertEqual(heard.last, "second")
+        other()
+        view.pointerPosesChanged()
+        XCTAssertEqual(heard.count, 3)
+    }
+
+    private func shown(_ source: String) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
+        window.root.addSubview(view)
+        return view
+    }
+
+    func testAMeasuredFrameIsInTheDocumentWhenTheUpdateReturns() throws {
+        let view = try shown("""
+        state size = nil
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().fillWidth().frame(height: 20).geometry($size)
+            Rect().frame(width: 10, height: (size?.width ?? 0) / 10).id("after")
+        }
+        """)
+        XCTAssertEqual(view.element(id: "after")?.frame.height, 10)
+        XCTAssertFalse(view.hasPendingUpdate)
+        view.frame.size.width = 200
+        XCTAssertEqual(view.element(id: "after")?.frame.height, 20)
+    }
+
+    func testAHostThatUpdatesTheDocumentInItsLayoutIsCalledOnce() {
+        var calls = 0
+        view.onHostLayout = { [weak self] in
+            calls += 1
+            if calls < 20 { self?.view.updateNow() }
+        }
+        view.updateNow()
+        XCTAssertEqual(calls, 1)
+        view.updateNow()
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testAMeasurementThatFeedsItselfStops() throws {
+        let view = try shown("""
+        state size = nil
+        VStack { Rect().frame(width: size?.width == 100 ? 40 : 100, height: 10).geometry($size) }
+        """)
+        XCTAssertNotEqual(view.runtime.value(of: "size"), .null)
+        XCTAssertFalse(view.hasPendingUpdate)
+    }
+
+    func testAppearancesRunOnceWithTheMeasuredFrame() throws {
+        let view = try shown("""
+        state size = nil
+        state open = true
+        state log = []
+        VStack {
+            Rect().frame(width: 30, height: 10).geometry($size)
+            if open { Rect().frame(width: 10, height: 10).onAppear { log = log + [size?.width] }.onDisappear { log = log + ["out"] } }
+        }
+        """)
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.int(30)]))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.int(30)]))
+        view.runtime.set("open", .bool(false))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.int(30), .string("out")]))
+        XCTAssertFalse(view.hasPendingUpdate)
     }
 
     func testElementsAreFoundWhereTheyAreDrawn() throws {
@@ -122,6 +219,23 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertLessThanOrEqual(runtime.liveElements, 64)
     }
 
+    func testTrustSetAfterCreationReachesTheRunningDocument() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "pages", summary: "Pages", functions: [LoomFunction("pages.open", ["name"], kind: .action, access: .app, summary: "Opens a page")]))
+        var opened: [String] = []
+        libraries.implementAction("pages.open") { args, _ in opened.append(args.first?.asString ?? "") }
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.libraries = libraries
+        let document = try LoomCompiler.compile("import pages\non go(name) { pages.open(name) }\nRect()", libraries: libraries, trust: .app)
+        let view = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .untrusted)
+        for (trust, name, expected) in [(.untrusted, "a", []), (.app, "b", ["b"]), (.untrusted, "c", ["b"]), (.app, "d", ["b", "d"])] as [(LoomTrust, String, [String])] {
+            view.trust = trust
+            XCTAssertEqual(view.runtime.trust, trust)
+            _ = view.handle("go", [.string(name)])
+            XCTAssertEqual(opened, expected)
+        }
+    }
+
     func testPresentationChangesUpdateOnce() {
         var updates = 0
         view.onUpdate = { XCTAssertGreaterThanOrEqual($0.lastLayout, 0); updates += 1 }
@@ -170,6 +284,36 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(view.textInputResponder(id: "field"))
     }
 
+    func testMetricsKeepTheLastUpdateAndCountHostedLayers() throws {
+        var reported: LoomMetrics?
+        view.onUpdate = { reported = $0 }
+        view.runtime.set("name", .string("Ann"))
+        view.updateNow()
+        XCTAssertEqual(view.metrics.elements, view.runtime.liveElements)
+        XCTAssertEqual(view.metrics.liveLayers, 0)
+        XCTAssertGreaterThan(view.metrics.lastFlush, 0)
+        XCTAssertGreaterThan(view.metrics.lastLayout, 0)
+        XCTAssertEqual(reported?.lastLayout, view.metrics.lastLayout)
+        XCTAssertEqual(reported?.lastRender, view.metrics.lastRender)
+        let media = LoomView(document: try LoomCompiler.compile("VStack { Media(\"clip\").frame(width: 20, height: 20) }"), context: LoomUIContext(theme: .light, localize: { $0 }),
+                             frame: CGRect(x: 0, y: 0, width: 100, height: 60), layers: { _ in
+                                Thread.sleep(forTimeInterval: 0.002)
+                                return LoomLayerHostSlot(plane: .content, name: "clip")
+                             }, trust: .app)
+        XCTAssertGreaterThanOrEqual(media.metrics.lastRender, 1)
+        media.updateNow()
+        XCTAssertEqual(media.metrics.liveLayers, 1)
+    }
+
+    func testTheInspectorOfTheSurfaceComesFirst() throws {
+        XCTAssertEqual(view.agentTree(limit: 10).compactMap { $0["id"] as? String }, ["button", "field", "plain"])
+        surface.inspects = true
+        let button = try XCTUnwrap(view.agentTree(limit: 10, details: true, element: "button").first)
+        XCTAssertEqual(button["pressed"] as? Bool, true)
+        XCTAssertEqual(button["tappable"] as? Bool, true)
+        XCTAssertEqual(surface.events, ["inspect 100 60"])
+    }
+
     func testFocusReachesTheFieldAndTheHost() throws {
         var focused: [Bool] = []
         view.onKeyboardFocus = { focused.append($0) }
@@ -204,6 +348,40 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(LoomNativeSlots.slot("test.slot", "text"))
     }
 
+    func testAHostChoosesTheAccessibilityParentOfADocument() {
+        let other = LoomHostView(frame: .zero)
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, window.root)
+        view.setAccessibilityParent(other)
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.hostAccessibilityParent = { fallback in fallback() }
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.hostAccessibilityParent = { [window] _ in window.root }
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, window.root)
+        view.hostAccessibilityParent = { _ in nil }
+        XCTAssertNil(view.accessibilityParent())
+        view.hostAccessibilityParent = nil
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { false }, rows: { [] })
+        XCTAssertNil(view.accessibilityParent())
+    }
+
+    func testAHostAnswersAnAccessibilityHitInsteadOfItsDocument() {
+        window.origin = CGPoint(x: 1000, y: 500)
+        let point = CGPoint(x: 1015, y: 515), body = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), other = LoomHostView(frame: .zero)
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, view)
+        view.accessibilityHitFallback = { _ in other }
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, other)
+        view.addSubview(body)
+        XCTAssertIdentical(window.root.accessibilityHitTest(point) as? LoomHostView, body)
+        XCTAssertIdentical(view.accessibilityHitTest(CGPoint(x: 1050, y: 550)) as? LoomHostView, other)
+        var asked: [CGPoint] = []
+        view.hostAccessibilityHitTest = { asked.append($0); return $1() }
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, body)
+        XCTAssertEqual(asked, [point])
+        view.hostAccessibilityHitTest = { _, _ in nil }
+        XCTAssertNil(view.accessibilityHitTest(point))
+        XCTAssertIdentical(window.root.accessibilityHitTest(point) as? LoomHostView, window.root)
+    }
+
     func testAnInteractionViewStaysOverItsElement() throws {
         let view = try XCTUnwrap(view.interactionView(id: "field"))
         XCTAssertEqual(view.frame, CGRect(x: 0, y: 20, width: 100, height: 20))
@@ -212,6 +390,24 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(self.view.interactionView(id: "missing"))
         view.removeFromSuperview()
         XCTAssertNotIdentical(self.view.interactionView(id: "field"), view)
+    }
+
+    func testSnapshotCropRoundsOutToBackingPixels() throws {
+        window.backingScaleFactor = 2
+        surface.snapshotWidth = view.bounds.width
+        XCTAssertEqual(view.snapshotPicture(in: view.bounds)?.width, 200)
+        XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 2.25, y: 0, width: 1, height: 0.5))?.width, 3)
+        XCTAssertNil(view.snapshotPicture(in: CGRect(x: 101, y: 0, width: 1, height: 0.5)))
+    }
+
+    func testSnapshotCropUsesTheScaleThatFitsTheBitmap() throws {
+        window.backingScaleFactor = 2
+        surface.snapshotWidth = 5120
+        view.frame = CGRect(x: 0, y: 0, width: surface.snapshotWidth, height: 1)
+        let picture = try XCTUnwrap(view.snapshotPicture(in: CGRect(x: 5118.75, y: 0, width: 1.25, height: 0.5)))
+        XCTAssertEqual(picture.width, 2)
+        let pixels = try XCTUnwrap(LoomImage(picture, size: picture.pixelSize).pixels)
+        XCTAssertEqual(Array(pixels.premultipliedRGBA), [0, 0, 0, 0, 255, 255, 255, 255])
     }
 
     func testAForwardedWheelAndAPictureComeFromTheSurface() {
@@ -419,6 +615,79 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
     }
 
+    func testLanguageRefreshKeepsTheLiveDocument() throws {
+        let document = try LoomCompiler.compile("""
+        state draft = ""
+        Text(l10n("Title") + draft).id("title")
+        """)
+        view.update(context: view.context, document: document)
+        let original = surface
+        view.publish("draft", .string("!"))
+        view.updateNow()
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Title!")
+
+        view.update(context: LoomUIContext(theme: .light, localize: { _ in "Hello" }))
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Hello!")
+        view.update(context: LoomUIContext(theme: .dark, localize: { _ in "Hola" }), document: document)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Hola!")
+        XCTAssertTrue(surface === original)
+    }
+
+    func testLiveCatalogRefreshKeepsTheOriginalSubscription() throws {
+        var title = "Original"
+        var subscriptions = 0
+        var send: ((Value) -> Void)?
+        let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Test probe.", functions: [
+            LoomFunction("feed", kind: .source, access: .app, summary: "Counts subscriptions.")
+        ])])
+        libraries.implementSource("probe.feed") { _, _, push in
+            subscriptions += 1
+            send = push
+            return { send = nil }
+        }
+        let document = try LoomCompiler.compile("""
+        import probe
+        state suffix = "" from probe.feed()
+        Text(l10n("Title") + suffix).id("title")
+        """, libraries: libraries, trust: .app)
+        var context = LoomUIContext(theme: .light, localize: { _ in title })
+        context.libraries = libraries
+        view.update(context: context, document: document)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Original")
+        title = "Changed"
+        view.update(context: context)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Changed")
+        XCTAssertEqual(subscriptions, 1)
+        send?(.string("!"))
+        view.updateNow()
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Changed!")
+    }
+
+    func testLanguageRefreshUpdatesFormattingLocaleAndTimeZone() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            Text(l10n("Files", 2)).id("files")
+            Text(formatNumber(1.5, 1)).id("number")
+            Text(formatDate(1704067200, ["pattern": "HH:mm"])).id("time")
+        }
+        """)
+        var context = LoomUIContext(theme: .light, localize: { _ in "%d files" })
+        context.locale = Locale(identifier: "en_US")
+        context.timeZone = TimeZone(secondsFromGMT: 0)
+        view.update(context: context, document: document)
+        XCTAssertEqual(view.element(id: "files")?.style.text, "2 files")
+        XCTAssertEqual(view.element(id: "number")?.style.text, "1.5")
+        XCTAssertEqual(view.element(id: "time")?.style.text, "00:00")
+
+        context.format = { _, _ in "zwei Dateien" }
+        context.locale = Locale(identifier: "de_DE")
+        context.timeZone = TimeZone(secondsFromGMT: 7200)
+        view.update(context: context)
+        XCTAssertEqual(view.element(id: "files")?.style.text, "zwei Dateien")
+        XCTAssertEqual(view.element(id: "number")?.style.text, "1,5")
+        XCTAssertEqual(view.element(id: "time")?.style.text, "02:00")
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0
@@ -427,6 +696,16 @@ final class PortableLoomViewTests: XCTestCase {
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
         XCTAssertFalse(surface === first)
         XCTAssertEqual(surface.textFieldInset, 0)
+    }
+
+    func testTheDragThresholdReachesEverySurface() throws {
+        XCTAssertEqual(view.dragThreshold, 3)
+        view.dragThreshold = 0
+        XCTAssertEqual(surface.dragThreshold, 0)
+        let first = surface
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
+        XCTAssertFalse(surface === first)
+        XCTAssertEqual(surface.dragThreshold, 0)
     }
 
     func testASecretTextStaysWithTheSurfaceAndOutOfTheDocument() throws {

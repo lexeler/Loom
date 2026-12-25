@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomUI
 #if LOOM_PLATFORM_SERVICES
 import PlatformServices
 #if os(Linux)
@@ -43,7 +44,7 @@ extension Desktop {
         WindowsPlatform.makeCameraLayer = { CameraLayer() }
         WindowsPlatform.install()
         running = WindowsPlatform.run
-        loom_host_attend { WindowsPlatform.drain() }
+        loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
         if followsSystem { followSystem() }
         Screen.beep = { Platform.current.sounds.beep() }
@@ -54,7 +55,9 @@ extension Desktop {
         #endif
         if let copy {
             Screen.copy = copy
+            LoomTypesetEditor.pastesText = { Platform.current.pasteboard.string(forType: .string) }
             loom_host_on_paste {
+                if Desktop.stage?.takesPaste() == true { return }
                 guard let screen = Desktop.screen, screen.editing,
                       let text = Platform.current.pasteboard.string(forType: .string) else { return }
                 screen.paste(text)

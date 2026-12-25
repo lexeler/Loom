@@ -161,7 +161,9 @@ mod tests {
         stage::{
             STAGE, begin, end, expect_single_frame,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
-            loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_quad, loom_shadow, rect, reset,
+            loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_quad, loom_shadow, rect,
+            replay::{LoomStretch, loom_record_begin, loom_record_end, loom_replay, loom_replay_number},
+            reset,
         },
     };
 
@@ -260,6 +262,33 @@ mod tests {
         assert!(greens[1].0 < 40 && !greens[1].1);
         assert_eq!(greens[1], greens[2]);
         assert_eq!(STAGE.with_borrow(|s| [rect(0., 0., 60., 60.), rect(110., 0., 90., 90.)].map(|area| s.layers.reads(&area))), [true, false]);
+    }
+
+    #[test]
+    fn a_path_of_a_row_stays_below_a_backdrop() {
+        let _guard = exclusive();
+        start();
+        let (mut rows, mut number) = ([0., 110.].map(|x| (x, LoomStretch::default())), 0);
+        for step in 0..4 {
+            quad(0., 0., 200., 200., 0xffffffff);
+            let copied = rows.each_mut().map(|(x, row)| {
+                *row = loom_replay(number, row.start, row.end, 0., 0.);
+                let is_copied = row.whole;
+                if !is_copied {
+                    loom_record_begin();
+                    triangle(*x);
+                    *row = loom_record_end();
+                }
+                is_copied
+            });
+            number = loom_replay_number();
+            assert!(rows.iter().all(|(_, row)| row.whole));
+            assert!(drop(0., 0., 60., 60.));
+            assert_eq!(at(&last(), 10., 10.)[0] < 40, step > 0, "frame {step}");
+            assert_eq!(copied, [false, step > 0]);
+            end();
+            frame();
+        }
     }
 
     #[test]

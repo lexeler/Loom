@@ -136,7 +136,16 @@ extension LoomCoreTextBackend {
     static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
-        TextUnits.word(in: text as NSString, at: index) ?? NSRange(location: index, length: 0)
+        let unit = (text as NSString).rangeOfComposedCharacterSequence(at: index)
+        guard var word = Range(unit, in: text) else { return unit }
+        func kind(_ at: String.Index) -> Int {
+            LoomTextEdit.isWord(text, at) ? 1 : text[at].isWhitespace && !text[at].isNewline ? 2 : 0
+        }
+        let found = kind(word.lowerBound)
+        guard found > 0 else { return unit }
+        while word.lowerBound > text.startIndex, case let before = text.index(before: word.lowerBound), kind(before) == found { word = before ..< word.upperBound }
+        while word.upperBound < text.endIndex, kind(word.upperBound) == found { word = word.lowerBound ..< text.index(after: word.upperBound) }
+        return NSRange(word, in: text)
     }
 
     static func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { line("…", font: font, ink: color) }
@@ -209,6 +218,22 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
             body(range, LoomDecorationRun(font: LoomFont.attribute(fields[.font]), color: LoomCoreTextBackend.foregroundColor(fields),
                                           strikethrough: fields[.strikethroughStyle] != nil, underline: fields[.underlineStyle] != nil))
         }
+    }
+}
+
+extension LoomCoreTextBackend.Label {
+    public func fitting(width: CGFloat) -> (label: Self, truncated: Bool) {
+        guard length > 0, width > 0 else { return (self, length > 0) }
+        guard line.metrics.width > width else { return (self, false) }
+        let tail = NSAttributedString(string: "\u{2026}", attributes: storage.attributes(at: length - 1, effectiveRange: nil))
+        let remaining = width - LoomTypesetter.line(tail).metrics.width
+        guard remaining > 0 else { return (Self(storage: tail), true) }
+        let last = min(breaker.clusterEnd(at: 0, width: remaining), length - 1)
+        let count = NSMaxRange((string as NSString).rangeOfComposedCharacterSequence(at: last))
+        let result = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: 0, length: count)))
+        guard LoomTypesetter.line(result).metrics.width <= remaining else { return (Self(storage: tail), true) }
+        result.append(tail)
+        return (Self(storage: result), true)
     }
 }
 

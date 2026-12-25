@@ -1,0 +1,17 @@
+state y = 0
+state groups = [["id": 1, "name": "Ann", "lines": ["One", "Two", "Three", "Four"]], ["id": 2, "name": "Bob", "lines": ["One", "Two", "Three"]], ["id": 3, "name": "Cyd", "lines": ["One", "Two", "Three", "Four", "Five"]], ["id": 4, "name": "Dee", "lines": ["One", "Two", "Three", "Four"]], ["id": 5, "name": "Eve", "lines": ["One", "Two", "Three", "Four", "Five"]], ["id": 6, "name": "Fay", "lines": ["One", "Two", "Three", "Four"]]]
+
+ScrollView(offset: $y) {
+    List(spacing: 12) {
+        for g in groups key g.id {
+            HStack(alignment: .bottom, spacing: 8) {
+                Circle().frame(width: 32, height: 32).background(.accent).offset(y: y > 100 ? -40 : 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    for line in g.lines key line {
+                        Text(g.name + ": " + line).padding(10).background(.card)
+                    }
+                }
+            }
+        }
+    }
+}

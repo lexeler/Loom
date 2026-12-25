@@ -794,8 +794,8 @@ private final class DesktopTestScreen: LoomTestScreen {
 
     func tap(_ element: Element, at local: CGPoint?) -> Bool {
         guard isVisible(element) else { return false }
-        if element.style.disabled || screen.isBusy(element) { return true }
-        guard Screen.interactive(element) else { return false }
+        if element.kind == .button && element.style.disabled || screen.isBusy(element) { return true }
+        guard Screen.interactive(element) else { return element.style.disabled }
         let point = local ?? CGPoint(x: element.frame.width / 2, y: element.frame.height / 2)
         screen.activate(element, point, screen.window(element).apply(point), 0)
         return true

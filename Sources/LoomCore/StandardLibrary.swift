@@ -8,7 +8,7 @@ extension Builtin {
 
     public var requiresEnvironment: Bool {
         switch self {
-        case .l10n, .l10nPlural, .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration, .symbolAvailable, .imageSize: return true
+        case .l10n, .l10nPlural, .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration, .symbolAvailable, .imageSize, .keyLabel: return true
         default: return isFormatBuiltin
         }
     }
@@ -323,7 +323,7 @@ extension VM {
             return string(first.text.capitalized)
         case .percentEncode:
             guard let allowed = percentAllowed(second), let encoded = first.text.addingPercentEncoding(withAllowedCharacters: allowed) else { return .null }
-            return string(encoded)
+            return string(second == .string("unreserved") ? encoded : encoded.replacingOccurrences(of: "%3B", with: ";"))
         case .placeDisc:
             return LoomDiscPlacement.call(first)
         case .symbolAvailable:
@@ -341,6 +341,7 @@ extension VM {
             return formatBuiltin(fn, args, env)
         case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32:
             return integerBits(fn, args)
+        case .keyLabel: return first.asString.map { VM.string(LoomKeyNames.label($0)) } ?? .null
         case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiWithSkinTone, .emojiNormalize:
             return LoomUnicode.call(fn, args)
         default: return .null

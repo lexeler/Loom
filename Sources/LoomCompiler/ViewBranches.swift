@@ -42,7 +42,7 @@ struct BuiltBranches {
 }
 
 extension ExprAST {
-    fileprivate var parts: [ExprAST] {
+    var parts: [ExprAST] {
         switch self {
         case .literal, .enumCase, .ident, .binding: return []
         case let .list(items), let .interpolation(items), let .call(_, items, _): return items

@@ -187,6 +187,7 @@ final class TextBox {
     var cachedOutset: CGSize?
     private var lineInk: [(top: CGFloat, bottom: CGFloat)]?
     private var servingLimit = CGFloat.nan
+    private var widestSame: CGFloat
 
     let usesNativeFont: Bool
 
@@ -195,6 +196,7 @@ final class TextBox {
         self.key = key
         self.checksHostRegistration = key.host != nil || key.hostFallback
         self.width = width
+        widestSame = width
         self.lines = lines
         self.origins = origins
         self.size = size
@@ -206,9 +208,32 @@ final class TextBox {
         if size.width <= w && w <= width && (lines.count <= 1 || !truncated || keepsTruncationWhenNarrowed) { return true }
         if w > width, !truncated, quotes.isEmpty, key.firstLineIndent == 0, key.truncation != TextKey.balance, size.width <= w {
             guard size.width < width || !lines.contains(where: { $0.flowWidth > width }) else { return false }
-            return w < maxServingWidth()
+            if w < maxServingWidth() { return true }
         }
-        return false
+        return w > width && wrapped && w <= Self.inkLock.withLock({ widestSame })
+    }
+
+    func line(at start: Int, count: Int) -> LoomShapedLine? {
+        let end = truncated ? lines.count - 1 : lines.count
+        var low = 0, high = end
+        while low < high {
+            let middle = (low + high) / 2
+            if lines[middle].characterRange.location < start { low = middle + 1 } else { high = middle }
+        }
+        return low < end && lines[low].characterRange == NSRange(location: start, length: count) ? lines[low] : nil
+    }
+
+    func shows(_ others: [LoomShapedLine], at places: [CGPoint], size other: CGSize, truncated cut: Bool) -> Bool {
+        guard lines.count == others.count, size == other, origins == places, truncated == cut else { return false }
+        return zip(lines, others).allSatisfy { (a: LoomShapedLine, b: LoomShapedLine) -> Bool in
+            if a === b { return true }
+            guard a.characterRange == b.characterRange, a.glyphCount == b.glyphCount else { return false }
+            return a.metrics == b.metrics && a.directionRuns == b.directionRuns
+        }
+    }
+
+    func widen(to other: CGFloat) {
+        Self.inkLock.withLock { widestSame = max(widestSame, other) }
     }
 
     private var keepsTruncationWhenNarrowed: Bool {
@@ -285,7 +310,7 @@ final class TextBox {
     }
 
     func continues(_ old: TextBox) -> Bool {
-        lines.count > 2 && old.lines.count > 2 && lines[0] === old.lines[0] && string !== old.string
+        lines.count > 2 && old.lines.count > 2 && lines[0] === old.lines[0] && width == old.width && string !== old.string
     }
 
     func unchangedHeight(since old: TextBox) -> CGFloat? {

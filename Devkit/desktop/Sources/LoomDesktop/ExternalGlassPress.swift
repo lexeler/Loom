@@ -92,6 +92,13 @@ extension Screen: LoomDesktopGlassPressSurface {
         return true
     }
 
+    func pressedGlassFrame(of element: Element) -> CGRect? {
+        guard painter.externalGlassPresses[ObjectIdentifier(element)]?.id == element.style.id else { return nil }
+        let bounds = CGRect(origin: .zero, size: element.layerFrame.size)
+        guard let press = painter.externalGlassPose(element, size: bounds.size), canPressGlass(element) else { return nil }
+        return press.then(layer(element)).bounds(bounds)
+    }
+
     func cancelExternalGlassPresses() {
         painter.cancelExternalGlassPresses()
         for child in nested.values { child.cancelExternalGlassPresses() }

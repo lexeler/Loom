@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -115,6 +116,23 @@ final class ChildSwapTests: XCTestCase {
                 screen.frame(size, scale: 1, time: 1.5)
                 XCTAssertEqual(drawn.first, 10, stays)
             }
+        }
+    }
+
+    func testAFlippingCardIsDrawnWithDepth() throws {
+        guard loom_glass_supported() else { return }
+        let screen = try open("flip", old: "Image(\"old\")", new: "Image(\"new\")")
+        var deep = false
+        screen.painter.art = { _, canvas, _ in
+            deep = canvas.frame != nil
+            return true
+        }
+        turn(screen, to: 1, at: 1)
+        XCTAssertFalse(deep)
+        for step in 1...3 {
+            deep = false
+            screen.frame(size, scale: 1, time: 1 + Double(step) * 0.05)
+            XCTAssertTrue(deep, "\(step)")
         }
     }
 

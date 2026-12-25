@@ -9,6 +9,11 @@ public enum LoomCompiler {
                             resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
+    public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
+        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: false).document
+    }
+
     public struct PreparedPrelude {
         fileprivate var core: PreludeParts
         fileprivate let families: PreludeFamilyIndex?
@@ -124,9 +129,9 @@ public enum LoomCompiler {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache).document
     }
 
-    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
+    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings,
                             includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
@@ -140,13 +145,13 @@ public enum LoomCompiler {
                                  resources: resources, modules: modules, sourceID: sourceID, moduleParseCache: nil, warnings: warnings)
     }
 
-    package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         try compileDocument(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true,
+                            resources: resources, modules: modules, sourceID: sourceID, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: true,
                             moduleParseCache: moduleParseCache)
     }
 
-    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
@@ -238,7 +243,7 @@ public enum LoomCompiler {
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var document: Document
         do {
-            document = try gen.run(sourceIsModule: sourceIsModule)
+            document = try gen.run(sourceIsModule: sourceIsModule, performanceChecks: performanceChecks && warnings != nil)
             try gen.work.spend(0)
         } catch where gen.work.isSpent {
             try gen.work.spend(0)
@@ -279,6 +284,8 @@ final class CompileWork {
     private var place: (loc: Location, module: Int)?
 
     func add(_ units: Int) { self.units += units }
+
+    func reset(to units: Int) { self.units = units }
 
     func counted(_ type: LoomType?) -> LoomType {
         guard let type, count(type) else { return .unknown }
@@ -655,20 +662,15 @@ struct Codegen {
         return error
     }
 
-    private static func isLiteralData(_ expression: ExprAST, budget: inout Int) -> Bool {
-        switch expression {
-        case .literal, .enumCase: return true
-        case let .list(items):
-            budget -= items.count
-            return budget >= 0 && items.allSatisfy { isLiteralData($0, budget: &budget) }
-        case let .record(fields):
-            budget -= fields.count
-            return budget >= 0 && fields.allSatisfy { isLiteralData($0.1, budget: &budget) }
-        default: return false
-        }
+    mutating func discardExpressions() {
+        exprs.removeAll(keepingCapacity: true)
+        exprIndex.removeAll(keepingCapacity: true)
+        userFunctions.removeAll(keepingCapacity: true)
+        foldable.removeAll(keepingCapacity: true)
+        recorder.symbols.exprs.removeAll(keepingCapacity: true)
     }
 
-    mutating func run(sourceIsModule: Bool) throws -> Document {
+    mutating func run(sourceIsModule: Bool, performanceChecks: Bool = false) throws -> Document {
         var state: [StateSlot] = []
         let global = Scope(parent: nil)
         for (i, s) in file.state.enumerated() {
@@ -676,38 +678,11 @@ struct Codegen {
             slots[s.0] = Int32(i)
         }
         try validateDeclarations()
+        let hasConstants = evaluateConstantsBeforeFunctions()
         try compileFunctions()
-        if let modules, !modules.orderedConstants.isEmpty {
-            let functionsUseConstants = emittedModuleConstant
-            var dataBudget = functionsUseConstants ? 0 : exprs.reduce(0) { $0 + $1.code.count }
-            var recompileFunctions = false
-            for name in modules.orderedConstants {
-                guard let (expression, loc) = modules.constants[name] else { continue }
-                let module = modules.origins[name] ?? 0
-                if let type = modules.constantTypes[name] {
-                    do {
-                        try validateType(type, loc)
-                        try requireType(expression, type, scope: Scope(parent: nil, module: module), loc: loc)
-                    } catch let error as CompileError {
-                        throw Self.located(error, in: module, of: modules)
-                    }
-                }
-                guard let value = try constant(expression, Scope(parent: nil, module: module)) else {
-                    throw Self.located(error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc), in: module, of: modules)
-                }
-                moduleValues[name] = value
-                if recompileFunctions { continue }
-                if case .literal = expression { continue }
-                recompileFunctions = functionsUseConstants || !Self.isLiteralData(expression, budget: &dataBudget)
-            }
-            if recompileFunctions {
-                exprs.removeAll(keepingCapacity: true)
-                exprIndex.removeAll(keepingCapacity: true)
-                userFunctions.removeAll(keepingCapacity: true)
-                foldable.removeAll(keepingCapacity: true)
-                recorder.symbols.exprs.removeAll(keepingCapacity: true)
-                try compileFunctions()
-            }
+        if !hasConstants, try evaluateConstantsAfterFunctions() {
+            discardExpressions()
+            try compileFunctions()
         }
         for (name, e, l) in file.state {
             if let type = file.stateTypes[name] { try requireType(e, type, scope: global, loc: l) }
@@ -763,7 +738,9 @@ struct Codegen {
             scope.localCount = Int32(h.params.count)
             handlers.append(Handler(name: h.name, parameters: h.params.count, action: try action(h.body, scope, exclusive: h.exclusive)))
         }
-        if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
+        if performanceChecks {
+            warnAboutCheckedRows(root, written: dynamicRepeatWarnings.isEmpty ? [] : Codegen.writtenSlots(actions), state: state, sources: sources)
+        } else if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
         let snapsPixels = nodes.contains { $0.props.contains { $0.key == .pixelSnap } }
         let reachable = removeUnreachableNodes(from: root)
@@ -1166,20 +1143,6 @@ struct Codegen {
             }
             let inside = scrolled || node.kind == .scroll
             pending.append(contentsOf: node.children.map { ($0, inside) })
-        }
-    }
-
-    mutating func warnAboutEagerRepeats(_ root: Int32, written: Set<Int32>) {
-        var pending: [(Int32, NodeKind?)] = [(root, nil)]
-        var warned: Set<String> = []
-        while let (index, parent) = pending.popLast() {
-            let node = nodes[Int(index)]
-            if parent != .list, parent != .hlist, let warning = dynamicRepeatWarnings[index], constantRepeatSlots[index].map(written.contains) ?? true,
-               warned.insert("\(warning.file ?? ""):\(warning.line):\(warning.column)").inserted {
-                warnings.append(warning)
-            }
-            let container = node.kind.isTransparent ? parent : node.kind
-            pending.append(contentsOf: node.children.reversed().map { ($0, container) })
         }
     }
 
@@ -1829,8 +1792,8 @@ struct Codegen {
                 props.append(Prop(.scrollBinding, try slotTarget(e, "offset: takes a state binding: ScrollView(offset: $y)", loc, scope)))
                 return
             case (.hscroll, "wheel"):
-                guard case .literal(.string("horizontal")) = e else { throw error("wheel: must be \"horizontal\"", loc) }
-                props.append(Prop(.stripWheel, .constant(true)))
+                guard case let .literal(.string(mode)) = e, mode == "horizontal" || mode == "pass" else { throw error("wheel: must be \"horizontal\" or \"pass\"", loc) }
+                props.append(Prop(.stripWheel, .constant(mode == "pass" ? .string(mode) : .bool(true))))
                 return
             case (.fireTimer, "deadline"):
                 props.append(Prop(.value, try propValue(e, scope)))
@@ -3574,7 +3537,7 @@ struct Codegen {
             return (2...3).contains(count) ? nil : "textRuns takes a string, a list of marks with UTF-16 offset and length, and an optional base span record"
         case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32:
             return count == 2 ? nil : "\(fn) takes two integers"
-        case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiNormalize:
+        case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiNormalize, .keyLabel:
             return count == 1 ? nil : "\(fn) takes one argument"
         case .emojiWithSkinTone:
             return count == 2 ? nil : "emojiWithSkinTone takes an emoji and a skin tone modifier"

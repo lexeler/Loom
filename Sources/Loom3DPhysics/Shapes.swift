@@ -8,6 +8,13 @@ public enum P3Geometry {
     case hull(points: [V3])
     case mesh(vertices: [V3], indices: [Int32])
     case heightfield(heights: [Float], rows: Int, columns: Int, cellSize: V3)
+
+    var isSolid: Bool {
+        switch self {
+        case .sphere, .box, .capsule, .hull: return true
+        case .mesh, .heightfield: return false
+        }
+    }
 }
 
 public enum P3ShapeKind: UInt8 {
@@ -52,6 +59,8 @@ struct P3MassData {
     var mass: Float
     var center: V3
     var inertia: M3
+
+    @inline(__always) var weight: SIMD4<Float> { SIMD4(mass * center, mass) }
 }
 
 struct P3HullBuild {
@@ -264,18 +273,19 @@ enum P3HullBuilder {
         return sum + b * r + q * c
     }
 
-    static func mass(_ h: P3HullBuild, density: Float) -> P3MassData {
+    static func mass(verts: ContiguousArray<V3>, _ corners: Range<Int>, faces: ContiguousArray<P3Face>, _ sides: Range<Int>, faceVerts: ContiguousArray<Int32>, density: Float) -> P3MassData {
         var c0 = V3.zero
-        for v in h.verts { c0 += v }
-        c0 /= Float(h.verts.count)
+        for i in corners { c0 += verts[i] }
+        c0 /= Float(corners.count)
+        @inline(__always) func arm(_ i: Int) -> V3 { verts[corners.lowerBound + Int(faceVerts[i])] - c0 }
         var volume: Float = 0
         var center = V3.zero, squares = V3.zero, products = V3.zero
-        for f in h.faces {
-            let first = Int(f.first)
-            let a = h.verts[Int(h.faceVerts[first])] - c0
-            var b = h.verts[Int(h.faceVerts[first + 1])] - c0
-            for i in 2..<Int(f.count) {
-                let c = h.verts[Int(h.faceVerts[first + i])] - c0
+        for side in sides {
+            let first = Int(faces[side].first)
+            let a = arm(first)
+            var b = arm(first + 1)
+            for i in 2..<Int(faces[side].count) {
+                let c = arm(first + i)
                 let det = dot3(a, cross3(b, c))
                 let vol = det / 6
                 volume += vol

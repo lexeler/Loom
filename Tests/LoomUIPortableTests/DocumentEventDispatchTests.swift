@@ -63,6 +63,21 @@ final class DocumentEventDispatchTests: XCTestCase {
         XCTAssertTrue(host.events.isEmpty)
     }
 
+    @MainActor func testTheWheelOfTheWindowIsMirroredInARightToLeftDocument() async throws {
+        final class Measurer: TextMeasurer {
+            func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
+            func imageSize(_ element: Element) -> CGSize { .zero }
+        }
+        let host = try Host("state events = []\non windowInput(kind, dx, dy) { events = events + [dx, dy] }\nRect()")
+        let engine = LayoutEngine(measurer: Measurer())
+        for (rightToLeft, dx) in [(true, -7.0), (false, 7)] {
+            engine.rightToLeft = rightToLeft
+            engine.layout(host.runtime.root, in: CGSize(width: 20, height: 20))
+            host.reportWindowInput(.scroll(dx: 7, dy: 3, phase: .changed, precise: true, momentum: false), over: true)
+            XCTAssertEqual(host.events.suffix(2), [.double(dx), .double(3)])
+        }
+    }
+
     @MainActor func testWindowInputReportsAllSevenDocumentArguments() async throws {
         let host = try Host("""
         state events = []

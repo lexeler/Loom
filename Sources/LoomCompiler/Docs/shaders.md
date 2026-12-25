@@ -17,9 +17,9 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 - A `shader` block is written in **Loom shader**, a safe subset of Metal Shading Language (below), or in full Metal. The compiler tries Loom shader first. A block outside it needs `app` trust; below it the block is a compile error at the first construct outside the subset.
 - Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
-- With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
-- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a `MetalView` (at most 1,024 pixels a side, fewer when costly) or as an effect over a view.
-- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry.
+- Without a Metal device, or with an unknown name, the view is plain, except `.layerEffect("identity", passes:)` with only `blur` passes: it is blurred on the CPU off the main thread with equal `within`, `edge` and `linear`.
+- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a view effect or a `MetalView` (at most 1,024 pixels a side, fewer when costly) with `passes:` and `textures:` from images, noise and numbers.
+- There, a `LOOM_MATERIAL` in Loom shader shades every pixel of the CPU scene renderer, or blocks of pixels when costly.
 
 ## Built-in shaders
 
@@ -68,7 +68,7 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 - `position` is in points from the top-left corner. `u.size` is the view size in points, `u.time` the seconds since the shader started (it advances only with `animated: true`), `u.scale` the backing scale.
 - `u.args[i]` is argument `i` as a `float4`: a number is `(v, 0, 0, 0)`, a list `(a, b, c, d)`, and a colour token is straight RGBA. `loom_color(u.args[i])` premultiplies it. `loom_arg(u, i, fallback)` reads a number, using the fallback for 0.
 - Return premultiplied colours. A block may hold helper functions and several macros; only the one named like the block is callable from Loom.
-- A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust.
+- A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust, on Apple systems only.
 
 ## Loom shader
 
@@ -315,7 +315,7 @@ ZStack {
 | `surface.local`, `surface.localNormal` | Position and unit normal in the mesh's own coordinates, before the node's transform |
 | `surface.localView` | Unit vector from the surface to the camera in the mesh's coordinates |
 | `surface.model` | The node's transform without translation, as a `float3x3` from mesh to world coordinates |
-| `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: intensity) |
+| `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: 1 when the scene casts shadows, otherwise 0) |
 | `u.time`, `u.scale`, `u.viewport` | Scene clock, backing scale, drawable pixels |
 | `u.args[i]`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv)` | As in other shaders |
 

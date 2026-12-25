@@ -25,6 +25,11 @@ enum ElementMask {
         return false
     }
 
+    var isAnimated: Bool {
+        if case let .image(id, _, _) = self { return loom_image_frame_count(id) > 1 }
+        return false
+    }
+
     func extent(_ bounds: CGRect, in t: Affine) -> Area {
         switch self {
         case let .shape(rect, _): return t.area(rect)
@@ -68,7 +73,12 @@ extension Painter {
             }
             return .path(content, node, box: box, strokes: Self.strokes(fields, frame), evenOdd: fields["fillRule"]?.asString == "evenOdd")
         }
-        if let image = imageMask(fields) { return image }
+        if fields?["image"]?.asString != nil {
+            let image = imageMask(fields)
+            if case let .image(id, _, _)? = image { recordPicture(id) }
+            if image?.isAnimated != false { spoil() }
+            if let image { return image }
+        }
         switch value.asString ?? fields?["value"]?.asString {
         case "circle":
             let side = min(bounds.width, bounds.height)
@@ -122,7 +132,10 @@ extension Painter {
 
     func masked(_ e: Element, _ mask: ElementMask, _ c: Canvas, _ bounds: CGRect, _ visible: Area, _ body: () -> Void) -> Bool {
         let area = mask.extent(bounds, in: c.t)
-        guard !area.isEmpty, area.touches(visible) else { return true }
+        guard !area.isEmpty, area.touches(visible) else {
+            cull()
+            return true
+        }
         return c.grouped(area, clears: false) {
             body()
             loom_group_next()

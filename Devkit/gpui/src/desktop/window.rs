@@ -388,9 +388,10 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         place::turn(window, wanted);
     }
     if pending.activate {
-        window.activate_window();
         #[cfg(target_os = "linux")]
-        super::activation::raise(window);
+        super::activation::activate(window);
+        #[cfg(not(target_os = "linux"))]
+        window.activate_window();
     }
     if pending.attention {
         window.request_attention();
@@ -505,6 +506,9 @@ impl Render for Screen {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
+                if drag_out::ends_with(&event.keystroke.key) {
+                    return cx.stop_propagation();
+                }
                 GLIDE.with_borrow_mut(Glide::stop);
                 #[cfg(target_os = "linux")]
                 if webkit::takes(&event.keystroke, true, event.is_held, cx) {
@@ -640,7 +644,7 @@ fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
-        if phase.bubble() && !cx.has_active_drag() && !drag_out::replaying() {
+        if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
@@ -758,16 +762,23 @@ fn listen(window: &mut Window) {
     });
 }
 
-#[cfg(target_os = "linux")]
-pub fn load_fonts(cx: &mut App) {
-    let fonts: [&'static [u8]; 5] = [
+pub(super) fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
+    #[cfg(target_os = "linux")]
+    let fonts: &[&'static [u8]] = &[
         include_bytes!("../../fonts/IBMPlexSans-Regular.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Italic.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Medium.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBold.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];
-    if let Err(e) = cx.text_system().add_fonts(fonts.into_iter().map(Into::into).collect()) {
+    #[cfg(not(target_os = "linux"))]
+    let fonts: &[&'static [u8]] = &[];
+    fonts.iter().copied().map(Into::into).collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn load_fonts(cx: &mut App) {
+    if let Err(e) = cx.text_system().add_fonts(bundled_fonts()) {
         eprintln!("Loom fonts: {e}");
     }
 }
@@ -831,6 +842,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let bounds = cx.observe_window_bounds(window, |_, window, _| {
         panes::enter(window);
         place::report(window);
+        #[cfg(target_os = "windows")]
+        super::web::moved();
     });
     report_presence(window);
     Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
@@ -894,7 +907,8 @@ pub(super) fn ask_full_screen(wanted: Option<bool>) {
 
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), cx);
+        let near = if cfg!(target_os = "windows") { panes::front_display(cx) } else { None };
+        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {
             let made = made.await;
@@ -908,10 +922,11 @@ pub(super) fn open_asked(cx: &mut App) {
     }
 }
 
-fn options(id: u32, title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
-    let (bounds, least) = place::opening(id, extent, cx);
+fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
+    let (bounds, least, display_id) = place::opening(id, extent, near, cx);
     WindowOptions {
         window_bounds: Some(bounds),
+        display_id,
         window_min_size: least,
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         #[cfg(feature = "capture")]
@@ -958,12 +973,14 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
-            let first = options(0, title, extent, cx);
+            let first = options(0, title, extent, None, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
                 let window = window.await?;
                 window.update(cx, |_, window, _| glass::prepare(window))?;
+                #[cfg(target_os = "linux")]
+                window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
                 #[cfg(target_os = "linux")]
                 cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
                 #[cfg(feature = "capture")]
@@ -1387,7 +1404,9 @@ pub fn loom_host_quit() {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod x11_tests;
+mod sway_tests;
+#[cfg(all(test, target_os = "linux"))]
+pub mod x11_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
@@ -2365,6 +2384,40 @@ mod tests {
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
         visual.update(settle);
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_reopens_on_the_screen_where_it_was_left() {
+        thread_local! { static SEEN: RefCell<Vec<(gpui::DisplayId, Bounds<Pixels>, Option<gpui::DisplayId>, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
+        gpui_platform::application().run(|cx| {
+            let screens = cx.displays();
+            let overlap = screens.iter().enumerate().any(|(at, screen)| screens[..at].iter().any(|other| other.bounds().intersects(&screen.bounds())));
+            cx.spawn(async move |cx| {
+                for screen in screens.into_iter().filter(|_| !overlap) {
+                    let left = Bounds::centered_at(screen.visible_bounds().center(), size(px(500.), px(400.)));
+                    let place = place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. };
+                    let window = cx.update(|cx| {
+                        place::loom_host_place_window(90, place);
+                        let options = options(90, String::new(), size(px(300.), px(200.)), None, cx);
+                        cx.open_window(WindowOptions { show: false, focus: false, ..options }, |_, cx| cx.new(|_| gpui::Empty))
+                    });
+                    if let Ok(window) = window.await {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let shown = window.display(cx).map(|shown| shown.id());
+                            SEEN.with_borrow_mut(|seen| seen.push((screen.id(), left, shown, window.bounds())));
+                        });
+                    }
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        for (screen, left, shown, bounds) in SEEN.take() {
+            let shift = [bounds.origin.x - left.origin.x, bounds.origin.y - left.origin.y, bounds.size.width - left.size.width, bounds.size.height - left.size.height];
+            assert_eq!(shown, Some(screen), "{bounds:?} instead of {left:?}");
+            assert!(shift.into_iter().all(|shift| shift.abs() <= px(1.)), "{bounds:?} instead of {left:?}");
+        }
     }
 
     #[test]

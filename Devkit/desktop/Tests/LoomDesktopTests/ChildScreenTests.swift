@@ -51,6 +51,58 @@ final class ChildScreenTests: XCTestCase {
         }
     }
 
+    func testControlsOfAnEmbeddedScreenStopWhileTheViewAroundItIsBusy() throws {
+        let window = try open("state waiting = false\nVStack { Media(\"screen:child\").frame(width: 200, height: 300) }.busy(waiting)")
+        let child = try open("""
+        VStack(spacing: 0, alignment: .leading) {
+            Button("Send") { emit("tap") }.onLongPress { emit("hold") }.frame(width: 200, height: 100)
+            Slider(0, min: 0, max: 100).onChange { emit("change") }.frame(width: 200, height: 100)
+        }
+        """)
+        var events: [String] = []
+        child.emitted = { name, _ in
+            events.append(name)
+            return true
+        }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.clock.uptime = { 0 }
+        child.clock.uptime = { 0 }
+        var time = 0.0
+        func draw(waiting: Bool) {
+            time += 0.1
+            window.show(["waiting": .bool(waiting)])
+            window.frame(size, scale: 1, time: time)
+        }
+        for waiting in [false, true] {
+            let button = CGPoint(x: 100, y: 50)
+            for (pause, expected) in [(0.0, "tap"), (1, "hold")] {
+                draw(waiting: false)
+                events = []
+                window.down(button, button: 0, clicks: 1, modifiers: 0)
+                draw(waiting: waiting)
+                time += pause
+                draw(waiting: waiting)
+                window.up(button, button: 0, clicks: 1, modifiers: 0)
+                XCTAssertEqual(events, waiting ? [] : [expected])
+            }
+            draw(waiting: false)
+            window.down(CGPoint(x: 20, y: 150), button: 0, clicks: 1, modifiers: 0)
+            draw(waiting: waiting)
+            events = []
+            window.move(CGPoint(x: 150, y: 150), held: true)
+            window.up(CGPoint(x: 150, y: 150), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events.isEmpty, waiting)
+            draw(waiting: false)
+            child.key("tab", modifiers: 0)
+            XCTAssertNotNil(child.focused)
+            draw(waiting: waiting)
+            events = []
+            XCTAssertTrue(window.takes("enter", modifiers: 0))
+            XCTAssertEqual(events, waiting ? [] : ["tap"])
+            child.unfocus()
+        }
+    }
+
     func testFieldsOfStateAreWrittenIntoTheChildWhenTheyChange() throws {
         let window = try open("""
         state name = "Alpha"

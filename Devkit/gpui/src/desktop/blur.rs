@@ -60,6 +60,28 @@ pub fn reduce_to(most: u32, source: &[[u8; 4]], size: (u32, u32), premultiplied:
     if premultiplied { reduce_pixels::<true>(most, source, size) } else { reduce_pixels::<false>(most, source, size) }
 }
 
+#[inline(always)]
+fn recip(count: u32) -> u64 {
+    if count > 0 && count < 4096 { (1u64 << 32).div_ceil(u64::from(count)) } else { 0 }
+}
+
+#[inline(always)]
+fn rounded_mean(total: u32, count: u32, mul: u64) -> u8 {
+    let n = total + count / 2;
+    if mul != 0 { ((u64::from(n) * mul) >> 32) as u8 } else { (n / count.max(1)) as u8 }
+}
+
+fn flush_stack(stack: &[[u16; 4]], columns: &[Range<usize>], sums: &mut [[u32; 4]]) {
+    for (column, sum) in columns.iter().zip(sums) {
+        for channels in &stack[column.clone()] {
+            sum[0] += u32::from(channels[0]);
+            sum[1] += u32::from(channels[1]);
+            sum[2] += u32::from(channels[2]);
+            sum[3] += u32::from(channels[3]);
+        }
+    }
+}
+
 fn reduce_pixels<const PREMULTIPLIED: bool>(most: u32, source: &[[u8; 4]], size: (u32, u32)) -> (u32, u32, Vec<u8>) {
     let shrink = |side: u32| ((u64::from(side) * u64::from(most) / u64::from(size.0.max(size.1).max(most))) as u32).max(1);
     let (width, height) = (shrink(size.0), shrink(size.1));
@@ -69,49 +91,61 @@ fn reduce_pixels<const PREMULTIPLIED: bool>(most: u32, source: &[[u8; 4]], size:
     };
     let across = size.0 as usize;
     let columns: Vec<_> = (0..width).map(|x| span(x, width, size.0)).collect();
+    let col_base = (size.0 / width) as usize;
     let mut out = Vec::with_capacity(width as usize * height as usize * 4);
     let mut stack = vec![[0_u16; 4]; across];
     let mut sums = vec![[0_u32; 4]; width as usize];
     for y in 0..height {
         let rows = span(y, height, size.1);
         sums.fill([0; 4]);
-        for rows in source[rows.start * across..rows.end * across].chunks(MAX_STACKED * across.max(1)) {
-            for (at, row) in rows.chunks_exact(across).enumerate() {
-                stack_row::<PREMULTIPLIED>(&mut stack, row, at == 0);
-            }
-            for (column, sum) in columns.iter().zip(&mut sums) {
-                for channels in &stack[column.clone()] {
-                    for (total, channel) in sum.iter_mut().zip(channels) {
-                        *total += u32::from(*channel);
+        let mut stacked = 0usize;
+        if across > 0 {
+            for row in source[rows.start * across..rows.end * across].chunks_exact(across) {
+                let is_plain = PREMULTIPLIED || row.iter().all(|pixel| pixel[3] == 255);
+                if is_plain {
+                    if stacked == MAX_STACKED {
+                        flush_stack(&stack, &columns, &mut sums);
+                        stacked = 0;
+                    }
+                    let channels = stack.as_flattened_mut().iter_mut().zip(row.as_flattened());
+                    if stacked == 0 {
+                        channels.for_each(|(total, channel)| *total = u16::from(*channel));
+                    } else {
+                        channels.for_each(|(total, channel)| *total += u16::from(*channel));
+                    }
+                    stacked += 1;
+                } else {
+                    for (column, sum) in columns.iter().zip(&mut sums) {
+                        let mut local = [0_u32; 4];
+                        for pixel in &row[column.clone()] {
+                            let scaled = scaled_by_alpha(*pixel);
+                            local[0] += u32::from(scaled[0]);
+                            local[1] += u32::from(scaled[1]);
+                            local[2] += u32::from(scaled[2]);
+                            local[3] += u32::from(scaled[3]);
+                        }
+                        sum[0] += local[0];
+                        sum[1] += local[1];
+                        sum[2] += local[2];
+                        sum[3] += local[3];
                     }
                 }
             }
         }
+        if stacked > 0 {
+            flush_stack(&stack, &columns, &mut sums);
+        }
+        let row_len = rows.len() as u32;
+        let c0 = row_len * col_base as u32;
+        let c1 = row_len * (col_base + 1) as u32;
+        let m0 = recip(c0);
+        let m1 = recip(c1);
         for (sum, column) in sums.iter().zip(&columns) {
-            let count = rows.len() as u32 * column.len() as u32;
-            out.extend(sum.map(|total| ((total + count / 2) / count.max(1)) as u8));
+            let (count, mul) = if column.len() == col_base { (c0, m0) } else { (c1, m1) };
+            out.extend(sum.map(|total| rounded_mean(total, count, mul)));
         }
     }
     (width, height, out)
-}
-
-fn stack_row<const PREMULTIPLIED: bool>(stack: &mut [[u16; 4]], row: &[[u8; 4]], is_first: bool) {
-    let is_plain = PREMULTIPLIED || row.iter().fold(255, |all, pixel| all & pixel[3]) == 255;
-    let channels = stack.as_flattened_mut().iter_mut().zip(row.as_flattened());
-    match (is_plain, is_first) {
-        (true, true) => channels.for_each(|(total, channel)| *total = u16::from(*channel)),
-        (true, false) => channels.for_each(|(total, channel)| *total += u16::from(*channel)),
-        (false, _) => {
-            if is_first {
-                stack.fill([0; 4]);
-            }
-            for (totals, pixel) in stack.iter_mut().zip(row) {
-                for (total, channel) in totals.iter_mut().zip(scaled_by_alpha(*pixel)) {
-                    *total += u16::from(channel);
-                }
-            }
-        }
-    }
 }
 
 fn overlap(low: f32, high: f32, index: usize) -> f32 {
@@ -679,6 +713,58 @@ mod tests {
         assert_eq!(reduce_to(2, &source, (2, 2), true), (2, 2, source.as_flattened().to_vec()));
         assert_eq!(reduce_to(1, &source, (2, 2), true), (1, 1, vec![64, 50, 25, 128]));
         assert_eq!(reduce_to(1, &source, (2, 2), false), (1, 1, vec![32, 25, 25, 128]));
+    }
+
+    #[test]
+    fn reciprocal_rounded_mean_is_exact_for_all_small_counts() {
+        for count in 1..4096_u32 {
+            let mul = recip(count);
+            let max_total = count * 255;
+            for total in [0, 1, count / 2, count / 2 + 1, count, max_total / 2, max_total - 1, max_total] {
+                let expected = ((total + count / 2) / count) as u8;
+                assert_eq!(rounded_mean(total, count, mul), expected, "count={count} total={total}");
+            }
+        }
+        assert_eq!(recip(4096), 0);
+        assert_eq!(rounded_mean(4096 * 127 + 2048, 4096, recip(4096)), 128);
+    }
+
+    #[test]
+    fn reduce_handles_mixed_alpha_rows_and_max_stacked_boundary() {
+        let mut seed = 17_u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as u8
+        };
+        let (width, height, most) = (17_u32, 600_u32, 2_u32);
+        let source: Vec<[u8; 4]> = (0..height)
+            .flat_map(|y| {
+                let opaque = y % 3 != 1;
+                (0..width).map(|_| [random(), random(), random(), if opaque { 255 } else { random() }]).collect::<Vec<_>>()
+            })
+            .collect();
+        for premultiplied in [true, false] {
+            let (columns, rows, pixels) = reduce_to(most, &source, (width, height), premultiplied);
+            let edge = |at: u32, count: u32, side: u32| (u64::from(at) * u64::from(side) / u64::from(count)) as usize;
+            for (at, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (at as u32 % columns, at as u32 / columns);
+                let across = edge(x, columns, width)..edge(x + 1, columns, width);
+                let down = edge(y, rows, height)..edge(y + 1, rows, height);
+                let count = (across.len() * down.len()) as u32;
+                let mean = |channel: usize| {
+                    let sum: u32 = down
+                        .clone()
+                        .flat_map(|row| &source[row * width as usize..][across.clone()])
+                        .map(|p| match (premultiplied, channel) {
+                            (false, 0..3) => (u32::from(p[channel]) * u32::from(p[3]) + 127) / 255,
+                            _ => u32::from(p[channel]),
+                        })
+                        .sum();
+                    ((sum + count / 2) / count) as u8
+                };
+                assert_eq!(*pixel, from_fn(mean), "pre={premultiplied} x={x} y={y}");
+            }
+        }
     }
 
     #[test]

@@ -22,9 +22,11 @@ final class WebViewTests: XCTestCase {
     }
 
     private final class Browser {
-        var view: HostWebView!
+        var view: PlatformWebView!
+        private(set) weak var page: HostWebPage?
         var log: [String] = [], messages: [PlatformWebMessage] = []
-        var allows: (URL?) -> Bool = { _ in true }
+        var allows: (URL?) -> Bool? = { _ in true }
+        var held: [PlatformReply<Bool>] = [], tokens: [PlatformWebLoad?] = []
 
         init(store: PlatformWebStore = .ephemeral, _ change: (PlatformWebViewSetup) -> Void = { _ in }) throws {
             let setup = PlatformWebViewSetup(messageName: "app", store: store)
@@ -37,14 +39,16 @@ final class WebViewTests: XCTestCase {
             }]
             change(setup)
             let views = HostWebViews(helper: try WebViewTests.helper(), folder: WebViewTests.folder)
-            view = views.makeView(setup) { [weak self] in self?.receive($0) } as? HostWebView
+            view = views.views.makeView(setup) { [weak self] in self?.receive($0) }
+            page = HostWebEngine.shared.latest
         }
 
         private func receive(_ event: PlatformWebEvent) {
             switch event {
-            case let .decide(request, reply): log.append("decide \(request.url?.lastPathComponent ?? "")\(request.isLink ? " link" : "")"); reply(allows(request.url))
+            case let .decide(request, reply): log.append("decide \(request.url?.lastPathComponent ?? "")\(request.isLink ? " link" : "")")
+                if let answer = allows(request.url) { reply(answer) } else { held.append(reply) }
             case .started: log.append("started")
-            case .committed: log.append("committed")
+            case let .committed(load): log.append("committed"); tokens.append(load)
             case .finished: log.append("finished")
             case let .failed(error, isCommitted): log.append("failed \(error) \(isCommitted)")
             case let .address(url): log.append("address \(url.lastPathComponent)\(url.fragment.map { "#" + $0 } ?? "")")
@@ -56,7 +60,8 @@ final class WebViewTests: XCTestCase {
             }
         }
 
-        func load(_ page: String) { _ = view.load(PlatformWebRequest(URL(string: "site://pages/\(page)")!)) }
+        @discardableResult
+        func load(_ page: String, from site: String = "site://pages") -> PlatformWebLoad? { view.load(PlatformWebRequest(URL(string: "\(site)/\(page)")!)) }
 
         func wait(_ what: String = "finished", file: StaticString = #filePath, line: UInt = #line) {
             wait(file: file, line: line) { self.log.contains(what) }
@@ -78,7 +83,7 @@ final class WebViewTests: XCTestCase {
         func take() -> [String] { defer { log = [] }; return log.filter { !$0.hasPrefix("title") } }
 
         func click(_ x: Double, _ y: Double) {
-            for kind: UInt32 in 0...2 { view.page?.mouse(kind, at: CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
+            for kind: UInt32 in 0...2 { page?.mouse(kind, at: CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
         }
     }
 
@@ -115,7 +120,7 @@ final class WebViewTests: XCTestCase {
     func testAClickedLinkAFragmentAndTheHistory() throws {
         let browser = try Browser()
         defer { browser.view.close() }
-        browser.view.page?.send("size", ["width": 200, "height": 100, "scale": 1])
+        browser.page?.send("size", ["width": 200, "height": 100, "scale": 1])
         browser.load("one")
         browser.wait()
         _ = browser.take()
@@ -152,31 +157,31 @@ final class WebViewTests: XCTestCase {
     func testTypedAndPastedTextReachThePage() throws {
         let browser = try Browser()
         defer { browser.view.close() }
-        browser.view.page?.send("size", ["width": 200, "height": 100, "scale": 1])
+        browser.page?.send("size", ["width": 200, "height": 100, "scale": 1])
         browser.load("two")
         browser.wait()
-        browser.view.page?.focus()
+        browser.page?.focus()
         browser.click(20, 20)
         _ = browser.ask("while (document.activeElement.id !== 'field') await new Promise(requestAnimationFrame)")
-        for down: UInt32 in [16, 0] { browser.view.page?.key("ж", text: "ж", flags: down) }
+        for down: UInt32 in [16, 0] { browser.page?.key("ж", text: "ж", flags: down) }
         browser.wait { browser.messages.last?.fields["typed"] == "ж" }
-        browser.view.page?.send("insert", ["text": "жук"])
+        browser.page?.send("insert", ["text": "жук"])
         browser.wait { browser.messages.last?.fields["typed"] == "жжук" }
         browser.click(20, 20)
-        browser.view.page?.mouse(0, at: CGPoint(x: 30, y: 20), button: 0, clicks: 0, modifiers: 0)
-        browser.wait { browser.view.page?.cursor == 2 }
+        browser.page?.mouse(0, at: CGPoint(x: 30, y: 20), button: 0, clicks: 0, modifiers: 0)
+        browser.wait { browser.page?.cursor == 2 }
     }
 
     func testTabEntersThePageAtItsFirstOrLastField() throws {
         for (step, field): (Int32, String) in [(1, "first"), (-1, "second")] {
             let browser = try Browser()
             defer { browser.view.close() }
-            browser.view.page?.send("size", ["width": 400, "height": 100, "scale": 1])
+            browser.page?.send("size", ["width": 400, "height": 100, "scale": 1])
             browser.load("fields")
             browser.wait()
-            browser.view.page?.focus(step: step)
+            browser.page?.focus(step: step)
             browser.wait { browser.ask("return document.hasFocus() && document.activeElement.id") as? String == field }
-            browser.view.page?.unfocus()
+            browser.page?.unfocus()
             browser.wait { browser.ask("return document.hasFocus()") as? Bool == false }
         }
     }
@@ -184,7 +189,7 @@ final class WebViewTests: XCTestCase {
     func testComposedTextReachesTheFieldOfThePage() throws {
         let browser = try Browser()
         defer { browser.view.close() }
-        let page = try XCTUnwrap(browser.view.page)
+        let page = try XCTUnwrap(browser.page)
         page.send("size", ["width": 400, "height": 200, "scale": 2])
         browser.load("form")
         browser.wait()
@@ -261,9 +266,9 @@ final class WebViewTests: XCTestCase {
     func testAPageIsDrawnInPixels() throws {
         let browser = try Browser()
         defer { browser.view.close() }
-        browser.view.page?.send("size", ["width": 300, "height": 120, "scale": 1.5])
+        browser.page?.send("size", ["width": 300, "height": 120, "scale": 1.5])
         browser.load("two")
-        browser.wait { browser.view.page?.picture.map { loom_image_width($0) == 300 && loom_image_height($0) == 120 } == true }
+        browser.wait { browser.page?.picture.map { loom_image_width($0) == 300 && loom_image_height($0) == 120 } == true }
         XCTAssertEqual(browser.ask("return innerWidth") as? Int, 200)
     }
 
@@ -288,8 +293,135 @@ final class WebViewTests: XCTestCase {
         next.wait()
     }
 
+    private static func pageProcesses() -> [pid_t] {
+        var parents: [pid_t: pid_t] = [:], pages: [pid_t] = []
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? [] {
+            guard let id = pid_t(name), let status = try? String(contentsOfFile: "/proc/\(name)/status", encoding: .utf8) else { continue }
+            let fields = Dictionary(status.split(separator: "\n").compactMap { line in line.firstIndex(of: ":").map { (line[..<$0], line[line.index(after: $0)...].trimmingCharacters(in: .whitespaces)) } }, uniquingKeysWith: { first, _ in first })
+            parents[id] = fields["PPid"].flatMap { pid_t($0) }
+            if fields["Name"] == "WebKitWebProces" { pages.append(id) }
+        }
+        return pages.filter { page in sequence(first: page) { parents[$0] }.contains(getpid()) }
+    }
+
+    func testAPageWhoseProcessEndsAnswersItsSearch() throws {
+        let browser = try browser(showing: "one"), pages = Self.pageProcesses()
+        defer { browser.view.close() }
+        XCTAssertFalse(pages.isEmpty)
+        for page in pages { kill(page, SIGSTOP) }
+        var answers: [Bool] = []
+        browser.view.find("a", backwards: false) { answers.append($0) }
+        let next = try self.browser(showing: "two")
+        defer { next.view.close() }
+        XCTAssertEqual(answers, [])
+        for page in pages { kill(page, SIGKILL) }
+        browser.wait("failed other true")
+        XCTAssertEqual(answers, [false])
+    }
+
     func testAMissingHelperLeavesNoWebViews() {
         XCTAssertNil(HostWebViews.installed(environment: ["LOOM_WEBKIT": "/nowhere/loom-webkit"]))
+    }
+
+    private func browser(showing page: String) throws -> Browser {
+        let browser = try Browser()
+        browser.load(page)
+        browser.wait()
+        _ = browser.take()
+        return browser
+    }
+
+    func testALateYesDoesntUndoAReload() throws {
+        let browser = try browser(showing: "one")
+        defer { browser.view.close() }
+        browser.allows = { $0?.lastPathComponent == "two" ? nil : true }
+        browser.load("two")
+        browser.wait("decide two")
+        browser.view.reload()
+        browser.held[0](true)
+        browser.wait()
+        XCTAssertEqual(browser.ask("return document.title") as? String, "One")
+        XCTAssertEqual(browser.view.url?.lastPathComponent, "one")
+        XCTAssertEqual(browser.log.filter { $0 == "started" }.count, 1)
+    }
+
+    func testARefusedPartKeepsTheOldAddress() throws {
+        let browser = try browser(showing: "one")
+        defer { browser.view.close() }
+        browser.allows = { _ in false }
+        browser.load("one#part")
+        browser.wait("decide one")
+        _ = browser.ask("return 1")
+        XCTAssertEqual(browser.take(), ["address one#part", "decide one", "address one"])
+        XCTAssertNil(browser.view.url?.fragment)
+    }
+
+    private static func serve() throws -> (Process, String) {
+        let server = Process(), output = Pipe()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-c", """
+            import http.server
+            class Page(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(302 if self.path == "/first" else 200)
+                    self.send_header("Location", "/second")
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+            server = http.server.HTTPServer(("127.0.0.1", 0), Page)
+            print(server.server_port, flush=True)
+            server.serve_forever()
+            """]
+        server.standardOutput = output
+        try server.run()
+        let port = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (server, "http://127.0.0.1:\(port)")
+    }
+
+    func testABareAddressKeepsItsTokenAndFollowsThePage() throws {
+        let (server, site) = try Self.serve()
+        defer { server.terminate() }
+        for address in ["\(site)?user=1", "\(site)#data=1", "\(site.replacingOccurrences(of: "http", with: "HTTP"))/a"] {
+            let browser = try browser(showing: "one")
+            defer { browser.view.close() }
+            browser.tokens = []
+            let load = browser.view.load(PlatformWebRequest(URL(string: address)!))
+            browser.wait()
+            XCTAssertTrue(browser.tokens.last.map { $0 === load } ?? false, address)
+            _ = browser.take()
+            browser.view.run("location.href = '/other'", completion: nil)
+            browser.wait()
+            XCTAssertFalse(browser.tokens.last.map { $0 === load } ?? true, address)
+            XCTAssertEqual(browser.view.url?.absoluteString, "\(site)/other")
+        }
+    }
+
+    func testAStopDuringTheQuestionOfARedirectCancelsTheLoad() throws {
+        let (server, site) = try Self.serve()
+        defer { server.terminate() }
+        let browser = try browser(showing: "one")
+        defer { browser.view.close() }
+        browser.allows = { $0?.lastPathComponent == "second" ? nil : true }
+        browser.load("first", from: site)
+        browser.wait("decide second")
+        browser.view.stopLoading()
+        browser.wait { browser.log.contains { $0.hasPrefix("failed") } }
+        XCTAssertEqual(browser.take(), ["address first", "decide first", "started", "address second", "decide second", "address one", "failed cancelled false"])
+    }
+
+    func testALinkDoesntTakeTheTokenOfTheNextLoad() throws {
+        let browser = try browser(showing: "one")
+        defer { browser.view.close() }
+        browser.allows = { $0?.lastPathComponent == "two" ? nil : true }
+        browser.view.run("document.getElementById('link').click()", completion: nil)
+        browser.wait("decide two link")
+        browser.tokens = []
+        browser.held[0](true)
+        let load = browser.load("ask")
+        browser.wait { browser.log.contains("title Ask") }
+        XCTAssertTrue(browser.tokens.last.map { $0 === load } ?? false, "\(browser.log)")
+        XCTAssertEqual(browser.tokens.filter { $0 === load }.count, 1)
+        XCTAssertEqual(browser.view.url?.lastPathComponent, "ask")
     }
 
     func testClosingAtAnyTimeIsQuiet() throws {

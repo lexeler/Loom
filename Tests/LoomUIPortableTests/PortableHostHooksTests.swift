@@ -53,6 +53,36 @@ final class PortableHostHooksTests: XCTestCase {
         XCTAssertFalse(page.isAnimatingKeyframes)
     }
 
+    func testAWheelNothingScrollsReachesTheFallbackBeforeTheParent() throws {
+        final class Parent: LoomHostView {
+            var wheels = 0
+            override func scrollWheel(with event: LoomInputEvent) { wheels += 1 }
+        }
+        let view = try view(), parent = Parent(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        parent.addSubview(view)
+        var heard = 0, takes = true
+        view.onUnconsumedScrollWheel = { _ in heard += 1; return takes }
+        view.scrollWheel(with: InputEventStub(dy: -20))
+        XCTAssertEqual([heard, parent.wheels], [1, 0])
+        takes = false
+        view.scrollWheel(with: InputEventStub(dy: -20))
+        XCTAssertEqual([heard, parent.wheels], [2, 1])
+        LoomView.makeSurface = { ScrollingSurface($0) }
+        defer { LoomView.makeSurface = nil }
+        let list = try self.view()
+        list.onUnconsumedScrollWheel = { _ in heard += 1; return true }
+        list.scrollWheel(with: InputEventStub(dy: -20))
+        XCTAssertEqual(heard, 2)
+    }
+
+    private final class ScrollingSurface: LoomViewSurface {
+        let session: LoomLayoutSession
+        var inputCaptureHint: String?
+        init(_ request: LoomViewSurfaceRequest) { session = LoomPlainSurface(request).session }
+        func wear(_ theme: LoomTheme) {}
+        func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { true }
+    }
+
     func testANewDocumentKeepsTheSwipeHooks() throws {
         final class Surface: LoomViewSurface {
             let session: LoomLayoutSession

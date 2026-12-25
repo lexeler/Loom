@@ -27,6 +27,7 @@ extension LoomView {
             composer?.stop()
             composer = nil
             renderer.composer = nil
+            renderer.pluginsMoveGlass = false
             hitTransforms = false
         }
         let document = runtime.document
@@ -42,6 +43,7 @@ extension LoomView {
         let c = LoomTransformComposer(host: self, transformers: transformers.map { LoomTransformSource($0) }, hitters: hitters.map { LoomTransformSource($0) })
         composer = c
         renderer.composer = transformers.isEmpty ? nil : c
+        renderer.pluginsMoveGlass = transformers.contains { !($0 is LoomRowPins) }
         hitTransforms = !hitters.isEmpty
     }
 

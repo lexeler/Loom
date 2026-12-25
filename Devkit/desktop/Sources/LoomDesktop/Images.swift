@@ -20,6 +20,8 @@ struct HostPicture {
     let id: UInt32
     var next: Double?
     var scale = 1.0
+
+    var size: CGSize { CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale) }
 }
 
 final class Images {
@@ -258,7 +260,10 @@ final class Images {
         name.isEmpty ? .none : lookup(name) != nil || art(name) == nil ? .hosted : .plain
     }
 
+    var held: ((String) -> Bool)?
+
     func size(_ name: String) -> CGSize? {
+        if held?(name) == true { return nil }
         if hostHandles(name) { return hostSize?(name) }
         switch art(name) {
         case let .vector(vector, icon)?:
@@ -274,6 +279,7 @@ final class Images {
     }
 
     func loading(_ name: String) -> Bool {
+        if held?(name) == true { return true }
         guard case let .bitmap(id, _)? = art(name) else { return false }
         return probe(id).state == 0
     }

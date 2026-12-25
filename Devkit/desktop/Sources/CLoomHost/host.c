@@ -67,7 +67,7 @@ bool loom_group_end(uint32_t kind, float opacity) { return false; }
 void loom_blend(uint32_t mode, bool linear) { }
 bool loom_glass_supported(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
-LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }
+LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }
 bool loom_label_mask_read(LoomMaskBuffer pixels) { return 0; }
 void loom_shader_argument(float x, float y, float z, float w) { }
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 1; }
@@ -108,6 +108,7 @@ void loom_snapshot_begin(void) { }
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h) { return 0; }
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
+void loom_turn_depth(float p, float q, float r) { }
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity) { return 0; }
 void loom_reveal_begin(void) { }
 bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y) { return 0; }

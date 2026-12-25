@@ -8,15 +8,16 @@ struct P3Proxy {
     private let p0: V3
     private let p1: V3
     private let p2: V3
+    private let size: Float
 
     var count: Int { Int(vertexCount) }
 
     init(point: V3, radius: Float) {
-        verts = nil; vertexCount = 1; p0 = point; p1 = point; p2 = point; self.radius = radius
+        verts = nil; vertexCount = 1; p0 = point; p1 = point; p2 = point; size = 1; self.radius = radius
     }
 
     init(segment a: V3, _ b: V3, radius: Float) {
-        verts = nil; vertexCount = 2; p0 = a; p1 = b; p2 = b; self.radius = radius
+        verts = nil; vertexCount = 2; p0 = a; p1 = b; p2 = b; size = 1; self.radius = radius
     }
 
     init(triangle a: V3, _ b: V3, _ c: V3) {
@@ -25,6 +26,7 @@ struct P3Proxy {
         p0 = a
         p1 = b
         p2 = c
+        size = 1
         radius = 0
     }
 
@@ -34,20 +36,22 @@ struct P3Proxy {
         p0 = halfExtents
         p1 = .zero
         p2 = .zero
+        size = 1
         radius = 0
     }
 
-    init(verts: P3Rows<V3>, count: Int, radius: Float) {
+    init(verts: P3Rows<V3>, count: Int, radius: Float, size: Float = 1, shift: V3 = .zero) {
         self.verts = verts
         vertexCount = Int32(count)
         self.radius = radius
-        p0 = .zero
+        p0 = shift
         p1 = .zero
         p2 = .zero
+        self.size = size
     }
 
     @inline(__always) func vertex(_ i: Int) -> V3 {
-        if let v = verts { return v[i] }
+        if let v = verts { return p0 + size * v[i] }
         if vertexCount == 8 {
             return V3(i & 4 == 0 ? -p0.x : p0.x, i & 2 == 0 ? -p0.y : p0.y, i & 1 == 0 ? -p0.z : p0.z)
         }

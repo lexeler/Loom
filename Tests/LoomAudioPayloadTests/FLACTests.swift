@@ -61,6 +61,23 @@ final class FLACTests: XCTestCase {
         }
     }
 
+    func testFramesOfEveryLengthReturnTheSourceForEveryPredictorOrder() throws {
+        for depth in [16, 24] {
+            for order in 1...32 {
+                var file = FLACBuilder(depth: depth), source: [Int] = []
+                let precision = order % 2 == 0 ? 6 : 14, top = 1 << (precision - 1)
+                let taps = (0..<order).map { $0 == 0 ? top - 1 : random(top) / (order + 1) - top / (2 * order + 2) }
+                for count in 32...49 {
+                    let samples = wave(count, depth, noise: 1 << (count % 12))
+                    file.add([samples], [.init(kind: .linear(taps, precision: precision, shift: precision - 1), method: 1)])
+                    file.add([samples], [.init(kind: .fixed(order % 5), method: 1)])
+                    source += samples + samples
+                }
+                try check(file, [source], "order \(order) at \(depth) bits")
+            }
+        }
+    }
+
     func testEveryWayToWriteResidualsIsRead() throws {
         for method in 0...1 {
             for parts in 0...6 {

@@ -58,17 +58,24 @@ final class ContextEnvironment: LoomEnvironment, LoomTextFontProvider, LoomSpanT
     var onSeed: ((Int) -> Void)?
     func seed(_ value: Int) { onSeed?(value) }
     var theme: LoomTheme {
-        didSet { detachedTextSystem?.theme = theme }
+        didSet {
+            if detachedTextSystem?.theme.sameFonts(theme) == false { detachedTextSystem = nil }
+            detachedTextSystem?.theme = theme
+        }
     }
     weak var textSystem: LoomContextTextSystem?
     private var detachedTextSystem: LoomContextTextSystem?
-    let localize: (String) -> String
-    let locale: Locale?
-    let timeZone: TimeZone?
+    private var localize: (String) -> String = { $0 }
+    private var locale: Locale?
+    private var timeZone: TimeZone?
     var loomLocale: Locale { locale ?? LoomEnvironmentDefaults.locale }
     var loomTimeZone: TimeZone { timeZone ?? LoomEnvironmentDefaults.timeZone }
-    let format: ((String, [Value]) -> String?)?
+    private var format: ((String, [Value]) -> String?)?
     init(_ context: LoomUIContext) {
+        self.theme = context.theme
+        refresh(context)
+    }
+    func refresh(_ context: LoomUIContext) {
         self.theme = context.theme
         self.localize = context.localize
         self.locale = context.locale

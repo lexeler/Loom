@@ -3,17 +3,17 @@ import LoomCore
 import LoomGeometry
 
 extension Screen {
-    func elementInspector() -> LoomElementInspector {
+    func elementInspector(bounds: CGRect? = nil, isInteractive: @escaping (Element) -> Bool = Screen.interactive) -> LoomElementInspector {
         LoomElementInspector(
             runtime: runtime,
-            bounds: CGRect(origin: .zero, size: size),
+            bounds: bounds ?? CGRect(origin: .zero, size: size),
             activeElement: painter.field?.element ?? focused,
             pressed: painter.pressed,
             hovered: painter.hovered,
             drawnFrameInRoot: { element in
                 self.window(element).bounds(CGRect(origin: .zero, size: element.frame.size))
             },
-            isInteractive: { Screen.interactive($0) },
+            isInteractive: isInteractive,
             inspectionColor: { ref in
                 self.type.palette.ink(ref).map { ink in [ink.r, ink.g, ink.b, ink.a].map { CGFloat($0) } }
             },

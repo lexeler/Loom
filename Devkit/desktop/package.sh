@@ -57,6 +57,7 @@ for bundle in "$products"/Loom_*.bundle "$products"/Loom_*.resources; do
     [[ -e "$bundle" ]] && cp -R "$bundle" "$out/"
 done
 [[ -d assets ]] && cp -R assets "$out/"
+[[ "$name" == *.dylib ]] || cp -R zoneinfo "$out/"
 
 if [[ "$name" == *.dll ]]; then
     cp "$products/LoomDesktop.exe" windows/LoomDesktop.exe.manifest "$out/"

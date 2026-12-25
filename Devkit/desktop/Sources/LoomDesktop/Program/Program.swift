@@ -35,6 +35,9 @@ extension Desktop {
 
 public enum LoomDesktopProgram {
     public static func run() -> Never {
+        #if os(Linux) || os(Windows)
+        ZoneData.install()
+        #endif
         #if os(Windows)
         SystemTimeZone.use()
         #endif
@@ -110,6 +113,25 @@ public enum LoomDesktopProgram {
                 exit(0)
             }
             #endif
+            #if LOOM_CAPTURE
+            if options.check, let screen = options.screen {
+                do {
+                    let report = try ScreenCheck.run(screen, options: options)
+                    if !report.findings.isEmpty { print(report.text) }
+                    if let file = options.report {
+                        let encoder = JSONEncoder()
+                        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                        try encoder.encode(report).write(to: file)
+                    }
+                    for run in report.runs { Log.warn("\(run.data): \(run.rows) rows, \(run.frames) frames, \(String(format: "%.1f", run.seconds)) s") }
+                    exit(report.findings.isEmpty ? 0 : 1)
+                } catch {
+                    let missing = options.prelude == nil && "\(error)".contains("telegram:")
+                    Log.warn("\(error)" + (missing ? "; pass --prelude with the app's prelude.loom" : ""))
+                    exit(2)
+                }
+            }
+            #endif
             #if os(macOS)
             ReducedMotion.install()
             ReducedMotion.followVoiceOver()
@@ -157,6 +179,7 @@ public enum LoomDesktopProgram {
                 SoundFiles.advice = ", --sounds can name its file"
                 options.sounds?.prepare()
                 HostAudio.install()
+                Desktop.followMainQueue()
             }
             if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
                 Desktop.installSpeller(inBackground: options.shot == nil)
@@ -187,7 +210,7 @@ public enum LoomDesktopProgram {
             exit(0)
         } catch {
             Log.warn("\(error)")
-            exit(1)
+            exit(CommandLine.arguments.contains("--check") ? 2 : 1)
         }
     }
 }

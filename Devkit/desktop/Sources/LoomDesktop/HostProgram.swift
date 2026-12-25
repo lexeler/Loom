@@ -7,14 +7,14 @@ import LoomUI
 extension Desktop {
     #if os(Linux)
     static func runMainQueue() {
-        for _ in 0..<16 where loom_host_main_queue_waits() { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        for _ in 0..<16 where loom_host_main_queue_waits() || RunLoopAlarm.isDue { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
     }
     #endif
 
     static func followMainQueue() {
         #if os(Linux)
         guard loom_host_watch_main_queue() else { return }
-        loom_host_attend { Desktop.runMainQueue() }
+        loom_host_attend { RunLoopAlarm.attend(Desktop.runMainQueue) }
         #endif
         pause = { seconds in
             let end = Date().addingTimeInterval(seconds)
@@ -32,6 +32,7 @@ public final class LoomHostProgram {
     public init(_ arguments: [String], size: CGSize) throws {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
+        ZoneData.install()
         self.size = options.size ?? size
         #if os(Windows)
         SystemTimeZone.use()

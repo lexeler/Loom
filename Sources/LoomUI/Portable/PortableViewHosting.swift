@@ -11,30 +11,7 @@ extension LoomModalMorphContext {
 
 public extension LoomModalMorph {
     static func controlImage(_ host: LoomHost, rect: CGRect? = nil) -> LoomPixelImage? { nil }
-    static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, .all) }
-}
-
-public struct LoomMarkdownLink: Hashable {
-    public let target: String
-}
-
-public typealias LoomTextMenuPresenter = (LoomView, LoomTextMenu) -> Void
-
-public struct LoomTextMenu {
-    public let event: LoomInputEvent
-    public let text: String
-    public let link: String?
-    public let attributedText: NSAttributedString?
-    public let linkValue: Any?
-    public let linkText: String?
-    public let selectionRange: NSRange?
-    public let selectionOnly: Bool
-    public let spans: LoomRichText?
-
-    public init(event: LoomInputEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
-        (self.event, self.text, self.link, self.attributedText, self.linkValue) = (event, text, link, attributedText, linkValue ?? link)
-        (self.linkText, self.selectionRange, self.selectionOnly, self.spans) = (linkText ?? link, selectionRange, selectionOnly, spans)
-    }
+    static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, host.hostView?.maskedCorners ?? .all) }
 }
 
 public extension LoomModalView {
@@ -100,13 +77,33 @@ public extension LoomView {
     func announceLayoutChange(focusingFirst: Bool = false) { postLayoutChange() }
     func adoptBacking(of window: LoomViewWindow?) {}
 
-    func mouseMoved(with event: LoomInputEvent) { surface.pointerMoved(event) }
-    func mouseExited(with event: LoomInputEvent) { surface.pointerMoved(nil) }
+    func mouseMoved(with event: LoomInputEvent) {
+        _ = surfaceTakes(event)
+        onHostPointerMove?(convert(event.locationInWindow, from: nil))
+    }
+
+    func mouseExited(with event: LoomInputEvent) {
+        _ = surfaceTakes(event)
+        onHostPointerMove?(nil)
+    }
+
+    func preferLayerBackedListRendering() {}
 
     @discardableResult
     func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
-        if element(id: id) == nil, runtime.realizeRow(withId: id) != nil { updateNow() }
-        return element(id: id).map { surface.reveal($0, animated: animated) } ?? false
+        cancelPendingMinimalReveal()
+        updateNow()
+        return keepingRows { row in
+            guard let shown = row(id), !shown.style.hidden else { return false }
+            guard let scroll = LoomRevealFlashGeometry.scrollAncestor(shown) else { return true }
+            settle(scroll) {
+                let frame = LoomRevealFlashGeometry.revealRowFrame(shown, absoluteFrame: LoomFocusTraversal.absoluteFrame), viewport = LoomFocusTraversal.absoluteFrame(scroll)
+                let step = LoomRevealRow.step(to: frame, in: scroll, viewport: viewport, scale: window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale, shownOffset: nil)
+                guard case let .jumps(target) = step else { return nil }
+                return target
+            }
+            return true
+        }
     }
 
     func shake(id: String, silent: Bool = false) {
@@ -115,11 +112,43 @@ public extension LoomView {
     }
 
     func shakeWhole(id: String) { shake(id: id) }
+
+    func pulseFocus(id: String, since: TimeInterval) {
+        updateIfPending()
+        element(id: id).map { surface.pulse($0, since: since) }
+    }
 }
 
 extension LoomView: LoomPendingRevealHost {
     func updateForMinimalReveal() { updateIfPending() }
-    func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) { reveal(id: id) }
+    func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
+        keepingRows { row in
+            guard let shown = row(id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: shown) else { return }
+            let alignment = LoomMinimalRevealAlignment(row: shown, scroll: scroll, edge: edge, previous: previous.flatMap(row), presentedOffset: nil)
+            settle(scroll) { alignment.nextOffset }
+        }
+    }
+
+    private func keepingRows<Result>(_ body: ((String) -> Element?) -> Result) -> Result {
+        let session = surface.session, kept = session.keptElements
+        defer { session.keptElements = kept }
+        return body { id in
+            guard let row = element(id: id) ?? runtime.realizeRow(withId: id) else { return nil }
+            session.keptElements.append(row)
+            updateIfPending()
+            return element(id: id)
+        }
+    }
+
+    private func settle(_ scroll: Element, at nextOffset: () -> CGFloat?) {
+        surface.stopGlide(of: scroll)
+        for _ in 0..<32 {
+            guard let target = nextOffset() else { break }
+            self.scroll(scroll, toOffset: target, animated: false)
+            updateNow(preservingScrollOffsetOf: scroll)
+        }
+        reportScrolling()
+    }
 }
 
 enum LoomBusyTexts {

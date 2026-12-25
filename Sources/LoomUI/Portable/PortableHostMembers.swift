@@ -19,11 +19,10 @@ public struct LoomHostedAccessibilityList {
     }
 }
 
-public enum LoomAccessibilitySubrole { case secureTextField }
+public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
     public var role: String?
-    public var subrole: LoomAccessibilitySubrole?
     public var label: String?
     public var value: Any?
     public var help: String?
@@ -42,6 +41,11 @@ func inPaintOrder<Item>(_ items: [Item], _ depth: (Item) -> CGFloat) -> [Item] {
 }
 
 public extension LoomView {
+    func artworkImage(source: String, scale: CGFloat) -> LoomPixelImage? {
+        guard scale > 0, let artwork = element(id: source) else { return nil }
+        return surface.picture(of: artwork, in: artwork.frame.offsetBy(dx: artwork.style.offsetX, dy: artwork.style.offsetY), scale: scale)
+    }
+
     static var glideActive: Bool { LoomTraceClock.glideActive }
     static func glassPressTransform(size: CGSize, stretch: CGPoint) -> LoomTransform3D {
         let press = LoomGlassTouchPlan.stretch(size: size, tracking: true, delta: stretch)
@@ -62,13 +66,12 @@ public extension LoomView {
     }
 
     func setAccessibilityParent(_ parent: LoomHostView?) { accessibility.parent = parent }
-    func setAccessibilitySubrole(_ subrole: LoomAccessibilitySubrole?) { accessibility.subrole = subrole }
     func setAccessibilityLabel(_ label: String?) { accessibility.label = label }
     func setAccessibilityValue(_ value: Any?) { accessibility.value = value }
     func setAccessibilityHelp(_ help: String?) { accessibility.help = help }
     func setAccessibilitySelected(_ selected: Bool) { accessibility.isSelected = selected }
     func setAccessibilityEnabled(_ enabled: Bool) { accessibility.isEnabled = enabled }
-    func shownOpacity(of element: Element) -> Double? { element.style.opacity }
+    func shownOpacity(of element: Element) -> Double? { surface.shownOpacity(of: element) }
 }
 
 extension LoomView: LoomFrameHost {
@@ -83,8 +86,19 @@ extension LoomView: LoomFrameHost {
     }
 }
 
+extension LoomHostView {
+    func embeddedInHost(drawsOutsideFrame: Bool) -> LoomHost {
+        if drawsOutsideFrame { masksToBounds = false }
+        return self
+    }
+}
+
 public extension SimpleLayer {
-    func contentsAreFlipped() -> Bool { true }
+    func contentsAreFlipped() -> Bool { !hasFlippedSublayers }
+}
+
+public enum LoomMaterialWarmup {
+    public static func warm(_ name: String, dark: Bool, behindWindow: Bool = false) {}
 }
 
 extension LoomView {
@@ -124,6 +138,12 @@ public extension LoomHostView {
         get { masksToBounds }
         set { masksToBounds = newValue }
     }
+
+    enum LayerContentsRedrawPolicy { case duringViewResize }
+    var layerContentsRedrawPolicy: LayerContentsRedrawPolicy {
+        get { .duringViewResize }
+        set {}
+    }
 }
 
 public extension LoomView {
@@ -133,6 +153,10 @@ public extension LoomView {
         surface.press(element, on)
         return true
     }
+
+    func setPointerRoll(_ roll: Double, reference: String) { surface.setPointerRoll(roll, reference: reference) }
+    func pointerState(of id: String) -> LoomPointerState? { element(id: id).flatMap(surface.pointerState) }
+    func pointerPosesChanged() { callPointerObservers() }
 
     func routeCapturedPointer(_ event: LoomInputEvent) -> Bool { false }
     @discardableResult func dragFiles(_ paths: [String]) -> Bool { surface.dragFiles(paths) }
@@ -147,8 +171,15 @@ public extension LoomHostedArtwork {
         return !exposed || window.root.hitTest(location)?.isDescendant(of: host) == true
     }
 
-    var colorSpace: LoomColorSpace { LoomRasterSpace.sRGB }
     func hosted(in host: LoomHostView?) { mount(in: host) }
+}
+
+public extension LoomViewWindow {
+    var colorSpace: LoomColorSpace? { LoomRasterSpace.sRGB }
+}
+
+public extension LoomColorSpace {
+    var cgColorSpace: LoomColorSpace? { self }
 }
 
 public func performSublayerRemoval(_ layer: SimpleLayer, animated: Bool, duration: Double = 0.2) {
@@ -196,7 +227,7 @@ public enum SpoilerDust {
         for word in words {
             for _ in 0 ..< Int(word.width * word.height * share * kept) {
                 let x = word.minX + noise.next() * (word.width - 1), y = word.minY + noise.next() * (word.height - 1)
-                drawing.fill(CGRect(x: x * scale, y: y * scale, width: scale, height: scale), LoomColor(red: 1, green: 1, blue: 1, alpha: 0.35 + 0.65 * noise.next()))
+                drawing.fill(CGRect(x: x * scale, y: CGFloat(pixels.height) - (y + 1) * scale, width: scale, height: scale), LoomColor(red: 1, green: 1, blue: 1, alpha: 0.35 + 0.65 * noise.next()))
             }
         }
         return drawing.image()

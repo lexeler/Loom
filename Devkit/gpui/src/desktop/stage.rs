@@ -942,6 +942,10 @@ fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
     STAGE.with_borrow_mut(f)
 }
 
+pub fn forget_glyphs() {
+    stage(|s| s.layers.forget_glyphs());
+}
+
 pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
 }

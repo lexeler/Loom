@@ -1,10 +1,10 @@
 import CLoomHost
 import Foundation
+import PlatformLinux
 import PlatformServices
 
-public final class HostWebViews: PlatformWebViews {
+public final class HostWebViews: LinuxWebHost {
     public static var makePane: () -> HostWebPane? = { nil }
-    private static let schemes: Set<String> = ["http", "https", "file", "about", "data", "blob", "javascript", "ws", "wss"]
     private let helper: String
     private let folder: String
 
@@ -19,10 +19,10 @@ public final class HostWebViews: PlatformWebViews {
     private lazy var hasStarted = HostWebEngine.shared.start(helper)
     var isAvailable: Bool { hasStarted }
 
-    public func makeView(_ setup: PlatformWebViewSetup, _ handler: @escaping (PlatformWebEvent) -> Void) -> PlatformWebView {
-        let view = HostWebView(setup, handler)
-        if !setup.isLockedDown, HostWebEngine.shared.start(helper) { view.open(options(setup), pane: Self.makePane()) }
-        return view
+    var views: PlatformWebViews { LinuxWebViews(host: self, deliver: HostMainQueue.async) }
+
+    public func open(_ setup: PlatformWebViewSetup, client: LinuxWebPageClient) -> LinuxWebPage? {
+        HostWebEngine.shared.start(helper) ? HostWebPage(options(setup), pane: Self.makePane(), client: client) : nil
     }
 
     private func options(_ setup: PlatformWebViewSetup) -> [String: Any] {
@@ -39,6 +39,5 @@ public final class HostWebViews: PlatformWebViews {
         ]
     }
 
-    public func canLoad(scheme: String) -> Bool { Self.schemes.contains(scheme.lowercased()) }
     public func clearCache() { if HostWebEngine.shared.start(helper) { HostWebEngine.shared.send("clear", ["folder": folder]) } }
 }

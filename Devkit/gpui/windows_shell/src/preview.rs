@@ -40,7 +40,7 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
                 GetMessageW, HWND_TOP, IsWindow, MSG, PostMessageW, PostQuitMessage,
-                RegisterClassW, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
+                RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
                 SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
                 WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_SETFOCUS, WM_SIZE,
                 WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
@@ -53,6 +53,7 @@ use windows::{
 const PREVIEW_HANDLER_IID: PCWSTR = w!("{8895b1c6-b41f-4c1c-a562-0d564250836f}");
 const PREVIEW_CLASS: PCWSTR = w!("LoomFilePreviewHost");
 const WM_PREVIEW_COMMAND: u32 = WM_APP + 1;
+const BASE_DPI: i32 = 96;
 const DEFAULT_WIDTH: i32 = 840;
 const DEFAULT_HEIGHT: i32 = 640;
 const MIN_WIDTH: i32 = 320;
@@ -102,6 +103,7 @@ enum Command {
         path: String,
         title: String,
         owner: u64,
+        dpi: u32,
         reply: Box<dyn FnOnce(bool) + Send>,
     },
     Hide,
@@ -368,7 +370,21 @@ fn create_and_preview(path: &str, hwnd: HWND, rect: &RECT) -> Option<IPreviewHan
     Some(handler)
 }
 
-fn position_window(hwnd: HWND, owner: u64) {
+fn centered_frame(work: RECT, dpi: u32) -> RECT {
+    let scaled = |length: i32| length * dpi as i32 / BASE_DPI;
+    let side = |preferred: i32, least: i32, room: i32| {
+        scaled(preferred).min((room - scaled(WORK_MARGIN)).max(scaled(least)))
+    };
+    let work_w = (work.right - work.left).max(scaled(MIN_WIDTH));
+    let work_h = (work.bottom - work.top).max(scaled(MIN_HEIGHT));
+    let width = side(DEFAULT_WIDTH, MIN_WIDTH, work_w);
+    let height = side(DEFAULT_HEIGHT, MIN_HEIGHT, work_h);
+    let left = work.left + (work_w - width) / 2;
+    let top = work.top + (work_h - height) / 2;
+    RECT { left, top, right: left + width, bottom: top + height }
+}
+
+fn position_window(hwnd: HWND, owner: u64, dpi: u32) {
     let monitor = match super::assistive::owned_window(owner) {
         Some(owner_hwnd) => unsafe { MonitorFromWindow(owner_hwnd, MONITOR_DEFAULTTONEAREST) },
         None => unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) },
@@ -380,21 +396,15 @@ fn position_window(hwnd: HWND, owner: u64) {
     if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
         return;
     }
-    let work = info.rcWork;
-    let work_w = (work.right - work.left).max(MIN_WIDTH);
-    let work_h = (work.bottom - work.top).max(MIN_HEIGHT);
-    let width = DEFAULT_WIDTH.min((work_w - WORK_MARGIN).max(MIN_WIDTH));
-    let height = DEFAULT_HEIGHT.min((work_h - WORK_MARGIN).max(MIN_HEIGHT));
-    let x = work.left + (work_w - width) / 2;
-    let y = work.top + (work_h - height) / 2;
+    let frame = centered_frame(info.rcWork, dpi);
     let _ = unsafe {
         SetWindowPos(
             hwnd,
             Some(HWND_TOP),
-            x,
-            y,
-            width,
-            height,
+            frame.left,
+            frame.top,
+            frame.right - frame.left,
+            frame.bottom - frame.top,
             SWP_NOACTIVATE | SWP_NOZORDER,
         )
     };
@@ -416,6 +426,7 @@ fn process_commands(hwnd: HWND) {
                 path,
                 title,
                 owner,
+                dpi,
                 reply,
             } => {
                 let prepared = HOST_STATE.with(|slot| {
@@ -432,10 +443,11 @@ fn process_commands(hwnd: HWND) {
                 };
                 unload_handler(prev);
                 if !was_visible {
-                    position_window(hwnd, owner);
+                    position_window(hwnd, owner, dpi);
                 }
                 let mut rect = RECT::default();
                 let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+                let was_minimized = was_visible && rect == RECT::default();
                 if let Some(handler) = create_and_preview(&path, hwnd, &rect) {
                     let caption = sanitize_title(&title, &path);
                     let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(caption)) };
@@ -453,8 +465,9 @@ fn process_commands(hwnd: HWND) {
                         reply(false);
                         continue;
                     }
-                    if !was_visible {
-                        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNORMAL) };
+                    if !was_visible || was_minimized {
+                        let shown = if was_minimized { SW_RESTORE } else { SW_SHOWNORMAL };
+                        let _ = unsafe { ShowWindow(hwnd, shown) };
                         let _ = unsafe { SetForegroundWindow(hwnd) };
                     }
                     let mut live_rect = RECT::default();
@@ -642,6 +655,7 @@ impl PreviewHost {
         path: String,
         title: String,
         owner: u64,
+        dpi: u32,
         reply: impl FnOnce(bool) + Send + 'static,
     ) -> bool {
         let mut superseded = Vec::new();
@@ -658,6 +672,7 @@ impl PreviewHost {
                 path,
                 title,
                 owner,
+                dpi,
                 reply: Box::new(reply),
             });
             *queue = kept;
@@ -842,6 +857,16 @@ mod tests {
     }
 
     #[test]
+    fn the_window_grows_with_the_scale_and_fits_the_screen() {
+        let frame = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let wide = frame(0, 0, 2560, 1400);
+        assert_eq!(centered_frame(wide, 96), frame(860, 380, 1700, 1020));
+        assert_eq!(centered_frame(wide, 120), frame(755, 300, 1805, 1100));
+        assert_eq!(centered_frame(wide, 144), frame(650, 220, 1910, 1180));
+        assert_eq!(centered_frame(frame(-1366, 0, 0, 728), 144), frame(-1306, 60, -60, 668));
+    }
+
+    #[test]
     fn host_starts_rejects_unhandled_files_and_stops_cleanly() {
         let (vis_tx, vis_rx) = mpsc::channel();
         let host = PreviewHost::start(move |visible| {
@@ -859,6 +884,7 @@ mod tests {
             unhandled.to_string_lossy().into_owned(),
             "Unhandled".to_owned(),
             0,
+            96,
             move |shown| {
                 let _ = tx.send(shown);
             },
@@ -896,6 +922,7 @@ mod tests {
             sample.to_string_lossy().into_owned(),
             "Sample RTF".to_owned(),
             0,
+            96,
             move |shown| {
                 let _ = show_tx.send(shown);
             },
@@ -936,28 +963,28 @@ mod tests {
         let hwnd = host.hwnd();
 
         let tx1 = event_tx.clone();
-        assert!(host.show(first.to_string_lossy().into_owned(), "First".to_owned(), 0, move |ok| {
+        assert!(host.show(first.to_string_lossy().into_owned(), "First".to_owned(), 0, 96, move |ok| {
             let _ = tx1.send(if ok { "reply1:true" } else { "reply1:false" });
         }));
         assert_eq!(event_rx.recv_timeout(Duration::from_secs(10)), Ok("reply1:true"));
         assert_eq!(event_rx.recv_timeout(Duration::from_secs(5)), Ok("vis:true"));
 
         let tx2 = event_tx.clone();
-        assert!(host.show(second.to_string_lossy().into_owned(), "Second".to_owned(), 0, move |ok| {
+        assert!(host.show(second.to_string_lossy().into_owned(), "Second".to_owned(), 0, 96, move |ok| {
             let _ = tx2.send(if ok { "reply2:true" } else { "reply2:false" });
         }));
         assert_eq!(event_rx.recv_timeout(Duration::from_secs(10)), Ok("reply2:true"));
         assert!(event_rx.try_recv().is_err());
 
         let tx3 = event_tx.clone();
-        assert!(host.show(unhandled.to_string_lossy().into_owned(), "Bad".to_owned(), 0, move |ok| {
+        assert!(host.show(unhandled.to_string_lossy().into_owned(), "Bad".to_owned(), 0, 96, move |ok| {
             let _ = tx3.send(if ok { "reply3:true" } else { "reply3:false" });
         }));
         assert_eq!(event_rx.recv_timeout(Duration::from_secs(5)), Ok("reply3:false"));
         assert_eq!(event_rx.recv_timeout(Duration::from_secs(5)), Ok("vis:false"));
 
         let tx4 = event_tx.clone();
-        assert!(host.show(first.to_string_lossy().into_owned(), "Escape".to_owned(), 0, move |ok| {
+        assert!(host.show(first.to_string_lossy().into_owned(), "Escape".to_owned(), 0, 96, move |ok| {
             let _ = tx4.send(if ok { "reply4:true" } else { "reply4:false" });
         }));
         assert_eq!(event_rx.recv_timeout(Duration::from_secs(10)), Ok("reply4:true"));

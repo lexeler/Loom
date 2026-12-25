@@ -7,6 +7,10 @@ extension LoomAudioPayload {
         guard let container = LoomAudioContainer.sniff(data) else {
             if FLACFile.starts(bytes) { return try FLACFile(bytes).decode(limits: limits) }
             if InterchangeFile.starts(bytes) { return try InterchangeFile(bytes).decode(limits: limits) }
+            if OggFile.starts(bytes) {
+                let file = try OggFile(bytes, streamStartingWith: VorbisHeader.magic)
+                return try SoundTrack(vorbis: file, limits: limits).decode(file.bytes, limits: limits)
+            }
             if MP3File.starts(bytes) { return try SoundTrack(mp3: bytes).decode(bytes, limits: limits) }
             throw LoomAudioPayloadError.badMagic
         }
@@ -24,12 +28,14 @@ struct SoundTrack {
         case aac(AACConfiguration)
         case alac(ALACDecoder)
         case mp3(MP3Header, channels: Int)
+        case vorbis(VorbisDecoder)
 
         var rate: Int {
             switch self {
             case .aac(let configuration): configuration.rate
             case .alac(let decoder): decoder.rate
             case .mp3(let header, _): header.rate
+            case .vorbis(let decoder): decoder.header.rate
             }
         }
 
@@ -38,6 +44,7 @@ struct SoundTrack {
             case .aac(let configuration): configuration.channels
             case .alac(let decoder): decoder.channels
             case .mp3(_, let channels): channels
+            case .vorbis(let decoder): decoder.header.channels
             }
         }
     }
@@ -85,6 +92,9 @@ struct SoundTrack {
         case .mp3(let header, let channels):
             var decoder = MP3Decoder(header, channels: channels)
             for packet in packets where try collect({ decoder.decode(bytes, packet, into: &$0) }) { break }
+        case .vorbis(var decoder):
+            guard end - skipped <= longest else { throw LoomAudioPayloadError.limitExceeded }
+            for packet in packets where try collect({ try decoder.decode(bytes, packet, into: &$0) }) { break }
         }
         let frames = min(planes[0].count, end - skipped)
         guard frames > 0 else { throw LoomAudioPayloadError.badFormat }

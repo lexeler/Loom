@@ -9,6 +9,8 @@ from pathlib import Path
 LIBRARY = "libloom_gpui.dylib" if sys.platform == "darwin" else "libloom_gpui.so"
 TWICE = (sys.platform, platform.machine()) == ("linux", "x86_64")
 WEBKIT = sys.platform == "linux" and shutil.which("pkg-config") is not None and subprocess.run(["pkg-config", "--atleast-version=2.40", "webkit2gtk-4.1"]).returncode == 0
+ZONES = Path(__file__).resolve().parents[2] / "zoneinfo"
+ZONE_FILES = {"zoneinfo64.res", "metaZones.res", "timezoneTypes.res", "windowsZones.res"}
 
 
 def check(root: Path, env: dict[str, str], release: Path) -> None:
@@ -29,6 +31,9 @@ def check(root: Path, env: dict[str, str], release: Path) -> None:
         raise AssertionError(copies)
     if packaged.with_name("loom-webkit").exists() != WEBKIT:
         raise AssertionError("loom-webkit")
+    zones = {file.name for file in packaged.parent.glob("zoneinfo/*.res")}
+    if zones != (set() if sys.platform == "darwin" else ZONE_FILES):
+        raise AssertionError(zones)
 
 
 def main() -> None:
@@ -53,8 +58,10 @@ def main() -> None:
             (root / folder).mkdir(parents=True)
         for name in ("package.sh", "package-library.py"):
             shutil.copy(Path(__file__).resolve().parents[2] / name, root / "desktop")
+        shutil.copytree(ZONES, root / "desktop/zoneinfo")
         (root / "desktop/README.md").touch()
         (root / "gpui/fonts/license.txt").touch()
+        (root / "gpui/unicode-license.txt").touch()
         (root / "gpui/src/lib.rs").write_text(
             '#[used]\nstatic BUILT: [u8; 9] = if cfg!(target_feature = "avx2") '
             '{ *b"with-avx2" } else { *b"for-every" };\n'

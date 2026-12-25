@@ -107,6 +107,15 @@ struct Turn: Blended {
         }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
+
+    var isDeep: Bool { matrix != nil || !spin.isZero }
+
+    func whole(_ frame: CGRect) -> Homography? {
+        guard isDeep, let tilted = Homography(tilted: matrix?.turned(by: spin) ?? spin.transform) else { return nil }
+        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
+        let rest = Affine.rotation(angle * .pi / 180).then(.scale(sx, sy)).then(.translation(w + x + Double(frame.minX), h + y + Double(frame.minY)))
+        return Homography(.translation(-w, -h)).then(tilted).then(Homography(rest))
+    }
 }
 
 struct Tone: Blended {
@@ -715,6 +724,7 @@ final class Animations {
         var stamp: UInt32?
         var lent = false
         var played: Rest?
+        var shownOpacity: Double?
         var arrival: Int?
         var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
@@ -822,6 +832,7 @@ final class Animations {
     private var tail = 0.0
     private var pace: Pace?
     weak var reordered: Element?
+    var holdsStill: ((Element) -> Bool)?
 
     init(_ document: Document) {
         nodes = document.uses(.animation, .colorAnimation, .keyframes, .matchedGeometry) ? document.memoized("animatedNodes") {
@@ -943,6 +954,13 @@ final class Animations {
     func displaces(_ e: Element) -> Bool { lending && (!left.isEmpty && left[ObjectIdentifier(e)] != nil || moves(e)) }
 
     func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
+    func slides(_ e: Element) -> Bool { motions[ObjectIdentifier(e)]?.center.running == true }
+
+    func forget(_ e: Element) {
+        if motions.removeValue(forKey: ObjectIdentifier(e))?.paint == paint { painted -= 1 }
+        left[ObjectIdentifier(e)] = nil
+        e.children.forEach(forget)
+    }
 
     func enter(_ e: Element) -> Bool {
         let id = ObjectIdentifier(e)
@@ -1007,7 +1025,16 @@ final class Animations {
         return true
     }
 
-    func play(_ e: Element, _ rest: Rest) { motions[ObjectIdentifier(e)]?.played = rest }
+    func play(_ e: Element, _ rest: Rest, opacity: Double) {
+        guard let motion = motions[ObjectIdentifier(e)] else { return }
+        motion.played = rest
+        if lag == 0 { motion.shownOpacity = opacity }
+    }
+
+    func shownOpacity(of e: Element) -> Double? {
+        guard let motion = motion(of: e), motion.paint == paint else { return nil }
+        return motion.shownOpacity
+    }
 
     func canSleepWhenCulled(_ e: Element) -> Bool {
         guard let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return false }
@@ -1022,6 +1049,7 @@ final class Animations {
             painted -= 1
             return
         }
+        if lag == 0 { motion.shownOpacity = nil }
         guard timed.isEmpty, tail == 0 else { return }
         let played = motion.frames.map { $0.isPlayed(at: time) } ?? (e.style.keyframes == nil)
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
@@ -1091,7 +1119,7 @@ final class Animations {
             carriers.insert(ObjectIdentifier(e))
         }
         let hollow = curve != nil && !arrives && motion.lent && motion.origin.isNear(rest.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
-        let slide = hollow ? nil : curve
+        let slide = hollow || holdsStill?(e) == true ? nil : curve
         let size = motion.size.aim(rest.frame.size, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail), middle = motion.center.aim(center, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail)
         let moves = motion.size.running || motion.center.running
         let frame = moves ? CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height) : rest.frame

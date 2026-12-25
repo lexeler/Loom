@@ -52,6 +52,21 @@ final class PortableRowMembersTests: XCTestCase {
         return (view, try XCTUnwrap(view.element(id: "list")))
     }
 
+    func testHostedGlassFrameWithoutADesktopSurface() throws {
+        let view = try view("""
+        ZStack {
+            Rect().frame(width: 30, height: 12).glass(interactive: true).id("glass")
+            Rect().frame(width: 20, height: 10).id("plain")
+        }.scale(1.5).offset(x: 7, y: -3)
+        """)
+        view.updateNow()
+        let glass = try XCTUnwrap(view.element(id: "glass"))
+        XCTAssertNil(view.hostedGlassFrame(id: "missing"))
+        XCTAssertNil(view.hostedGlassFrame(id: "plain"))
+        XCTAssertEqual(view.hostedGlassFrame(id: "glass"), view.rect(of: glass))
+        XCTAssertEqual(view.hostedGlassFrame(id: "glass")?.size, CGSize(width: 45, height: 18))
+    }
+
     func testAnAnchorHoldsItsRowForOneUpdate() throws {
         let (view, scroll) = try list()
         view.anchorNextUpdate(try XCTUnwrap(view.scrollPosition()), in: scroll)
@@ -401,6 +416,30 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertTrue(window.root.subviews.isEmpty)
     }
 
+    func testAViewIsMirroredWhenTheHostTurnsIt() throws {
+        let source = """
+        HStack(spacing: 0) { Rect().frame(width: 30, height: 10).id("first") if env.rtl { Rect().frame(width: 10, height: 10).id("turned") } Spacer() }.fillWidth()
+        """
+        let view = try view(source)
+        func left() throws -> CGFloat { view.rect(of: try XCTUnwrap(view.element(id: "first"))).minX }
+        XCTAssertEqual(view.userInterfaceLayoutDirection, .leftToRight)
+        XCTAssertEqual(try left(), 0)
+        var updates = 0
+        view.onUpdate = { _ in updates += 1 }
+        view.userInterfaceLayoutDirection = .leftToRight
+        XCTAssertEqual(updates, 0)
+        view.userInterfaceLayoutDirection = .rightToLeft
+        XCTAssertEqual(updates, 1)
+        XCTAssertEqual(view.userInterfaceLayoutDirection, .rightToLeft)
+        XCTAssertEqual(try left(), 70)
+        XCTAssertNotNil(view.element(id: "turned"))
+        view.update(context: view.context, document: try LoomCompiler.compile("VStack { " + source + " }"))
+        XCTAssertEqual(try left(), 70)
+        view.userInterfaceLayoutDirection = .leftToRight
+        XCTAssertEqual(try left(), 0)
+        XCTAssertNil(view.element(id: "turned"))
+    }
+
     func testAShakenViewComesBack() {
         let view = LoomHostView(frame: CGRect(x: 10, y: 10, width: 20, height: 20)), window = LoomViewWindow(size: CGSize(width: 100, height: 100))
         window.root.addSubview(view)
@@ -435,7 +474,7 @@ final class PortableRowMembersTests: XCTestCase {
     }
 
     func testALayerGivesThePictureItShows() throws {
-        let image = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255])), parent = SimpleLayer(), child = SimpleLayer()
+        let image = try XCTUnwrap(LoomBitmap.image([1, 2, 3, 255], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB)), parent = SimpleLayer(), child = SimpleLayer()
         XCTAssertNil(LoomLayerSnapshot.image(of: parent))
         parent.addSublayer(child)
         child.contents = image

@@ -363,6 +363,31 @@ final class TextMorphTests: XCTestCase {
         XCTAssertNil(first.container.superlayer)
     }
 
+    private func shows(_ image: CGImage, in layer: CALayer) -> Bool {
+        layer.contents.map { CFEqual($0 as CFTypeRef, image) } == true || layer.sublayers?.contains { shows(image, in: $0) } == true
+    }
+
+    func testANewTextDuringAMorphReusesTheDrawnLettersOnlyWhileTheyMatch() throws {
+        let v = try view("Version one")
+        let l = try layer(v)
+        v.runtime.set("t", .string("Version two"))
+        v.updateNow()
+        let drawn = try XCTUnwrap(l.morph?.drawn)
+        v.runtime.set("t", .string("Version three"))
+        v.updateNow()
+        let next = try XCTUnwrap(l.morph)
+        XCTAssertTrue(shows(drawn.atlas.image, in: next.container))
+        let side = drawn.side
+        XCTAssertTrue(drawn.matches(side, scale: drawn.scale, space: drawn.space))
+        XCTAssertFalse(drawn.matches(side, scale: drawn.scale + 1, space: drawn.space))
+        let tinted = TextMorph.Side(box: side.box, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1), bounds: side.bounds, inset: side.inset, align: side.align)
+        XCTAssertFalse(drawn.matches(tinted, scale: drawn.scale, space: drawn.space))
+        let resized = TextMorph.Side(box: side.box, color: side.color, bounds: side.bounds.insetBy(dx: 1, dy: 0), inset: side.inset, align: side.align)
+        XCTAssertFalse(drawn.matches(resized, scale: drawn.scale, space: drawn.space))
+        side.box.inkVersion += 1
+        XCTAssertFalse(drawn.matches(side, scale: drawn.scale, space: drawn.space))
+    }
+
     private func hostLayout(_ text: String, width: CGFloat = 200) throws -> LoomHostTextLayout {
         let font = NSFont.systemFont(ofSize: 13)
         let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0.1, green: 0.2, blue: 0.3, alpha: 1)])

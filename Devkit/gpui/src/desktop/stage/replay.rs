@@ -109,7 +109,7 @@ impl Stage {
         if self.is_layered() || self.replay.open.is_some() || self.blend.is_some() || self.frame.items.len() + items.len() > super::MAX_ITEMS {
             return None;
         }
-        if by != Point::default() && items.iter().any(|item| matches!(item.shape, Shape::Path(..))) {
+        if items.iter().any(|item| matches!(&item.shape, Shape::Path(outline, _) if by != Point::default() || self.keeps_steps(&outline.area))) {
             return None;
         }
         let from = self.frame.items.len();

@@ -38,8 +38,24 @@ final class ScreenBudgetPortableTests: XCTestCase {
         }
     }
 
+    func testCostSidecarIsOptionalAndStrict() throws {
+        try fixture("{\"cpuMs\":40.5,\"cost\":{\"views\":10,\"layers\":4.5,\"workPerFrame\":8}}") { file in
+            let budget = try LoomScreenBudget(document("screen"), file: file)
+            XCTAssertEqual(budget.costLimits, ["views": 10, "layers": 4.5, "workPerFrame": 8])
+            XCTAssertEqual(budget.costSource, "example.budget.json")
+        }
+        try fixture("{\"cost\":{\"unknown\":1}}") { file in
+            XCTAssertThrowsError(try LoomScreenBudget(Document(), file: file)) { error in
+                XCTAssertTrue(error is LoomToolError)
+            }
+        }
+        try fixture("{\"cpuMs\":10}") { file in
+            XCTAssertNil(try LoomScreenBudget(Document(), file: file).costSource)
+        }
+    }
+
     func testInvalidAndOversizedSidecarsAreRejected() throws {
-        for text in ["{\"unknown\":1}", "{\"memoryMB\":-1}", "{\"hitches\":0.5}", "{\"frameMs\":1e309}", "{\"cpuMs\":\"12\"}", "[]", "{", String(repeating: " ", count: 4096) + "{}"] {
+        for text in ["{\"unknown\":1}", "{\"memoryMB\":-1}", "{\"hitches\":0.5}", "{\"frameMs\":1e309}", "{\"cpuMs\":\"12\"}", "{\"cpuMs\":true}", "{\"cost\":{\"blurs\":false}}", "{\"cost\":true}", "[]", "{", String(repeating: " ", count: 4096) + "{}"] {
             try fixture(text) { file in
                 XCTAssertThrowsError(try LoomScreenBudget(Document(), file: file), text) { error in
                     XCTAssertTrue(error is LoomToolError)

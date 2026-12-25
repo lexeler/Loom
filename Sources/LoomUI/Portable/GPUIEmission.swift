@@ -116,8 +116,9 @@ struct GPUIEmission {
 
     func move(to space: GPUIMirrorSpace, in frame: UInt64, scale: CGFloat) -> Move? {
         guard fits(space, in: frame), natives.isEmpty || surface == space.surface else { return nil }
-        guard local != space.local || clip != space.clip else { return Move(extent: extent) }
-        guard natives.isEmpty, let shift = shift(to: space, scale: scale) else { return nil }
+        let shift = shift(to: space, scale: scale)
+        guard shift != .zero || clip != space.clip else { return Move(extent: extent) }
+        guard natives.isEmpty, let shift else { return nil }
         let moved = extent.offsetBy(dx: shift.x, dy: shift.y)
         if !space.clip.intersects(moved), unsupported == 0 { return Move(shift: shift, extent: moved, leaves: true) }
         return isSettled(at: moved, in: space.clip) ? Move(shift: shift, extent: moved) : nil

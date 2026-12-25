@@ -4,6 +4,7 @@ import Foundation
 import HostInput
 #if os(Windows)
 import IsolatedProcess
+import WinSDK
 #endif
 import PlatformServices
 import PlatformWindows
@@ -62,6 +63,11 @@ public final class WindowsPlatform: PlatformServicing {
                                    makeWriter: HostMovieWriter.init, join: HostMovieJoin.start)
     }
 
+    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) } }
+    public func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? {
+        PortableLoopingVideoPlayer(url: url, range: range, surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) }
+    }
+
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
     public func makeVideoEditSession(url: URL) -> PlatformVideoEditSession? { HostVideoEditSession(url) }
     public func makeVideoFileExport(_ request: PlatformVideoFileExportRequest) -> PlatformVideoFileExport? { HostVideoFileExport(request) }
@@ -86,7 +92,7 @@ public final class WindowsPlatform: PlatformServicing {
     #else
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     #endif
-    public var passkeys: PlatformPasskeys { base.passkeys }
+    public let passkeys: PlatformPasskeys
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
          secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
@@ -114,7 +120,7 @@ public final class WindowsPlatform: PlatformServicing {
         } ?? base.accessibility
         pasteboard = WindowsPasteboard(Clipboard(owner))
         #if os(Windows)
-        devices = WindowsCaptureDevices(microphone: microphone)
+        devices = WindowsCaptureDevices(microphone: microphone ?? HostMicrophone())
         let shell = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),
                                      base: base.workspace, fileIcons: HostFileIcons(), processShell: HostProcessShell(),
                                      thumbnails: WindowsFileThumbnails(shell: HostFileThumbnails()), deliver: Self.onMain)
@@ -125,7 +131,7 @@ public final class WindowsPlatform: PlatformServicing {
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
         self.filePreviews = WindowsFilePreviews(bus: previewBus, workspace: workspace, deliver: Self.onMain)
-        sharing = WindowsSharing(transport: HostShare())
+        sharing = DesktopSharing(transport: HostShare())
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         network = WindowsNetwork(source: HostNetwork(), address: address)
         power = WindowsPower(source: HostPower())
@@ -137,6 +143,7 @@ public final class WindowsPlatform: PlatformServicing {
         sounds = feedback
         speech = WindowsSpeech(host: HostSpeech(), onMain: Self.onMain)
         userVerification = WindowsUserVerification(host: HostHello(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
+        passkeys = WindowsPasskeys(host: HostPasskeys(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
         cursor = HostCursor(over: feedback)
         #else
         workspace = base.workspace
@@ -155,6 +162,7 @@ public final class WindowsPlatform: PlatformServicing {
         speech = base.speech
         userVerification = base.userVerification
         processUsage = base.processUsage
+        passkeys = base.passkeys
         cursor = HostCursor(over: base.cursor)
         #endif
     }
@@ -170,7 +178,12 @@ public final class WindowsPlatform: PlatformServicing {
     public static func drain() {
         drained = false
         DispatchQueue.main.async { drained = true }
-        for _ in 0..<16 where !drained { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        var message = MSG(), quit: WPARAM?
+        for _ in 0..<16 where !drained {
+            if PeekMessageW(&message, nil, UINT(WM_QUIT), UINT(WM_QUIT), UINT(PM_REMOVE)) { quit = message.wParam }
+            _ = RunLoop.main.run(mode: .default, before: .distantPast)
+        }
+        if let quit { PostQuitMessage(Int32(truncatingIfNeeded: quit)) }
         if !drained { loom_host_signal() }
     }
 

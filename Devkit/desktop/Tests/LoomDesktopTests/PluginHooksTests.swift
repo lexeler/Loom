@@ -145,6 +145,38 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertEqual(probe.log, ["down left", "up right", "down right", "up up"])
     }
 
+    func testAPluginLeavesTheKeysOfATextEditorAlone() throws {
+        prepareDesktopText()
+        let probe = Probe()
+        probe.eats = ["key"]
+        let view = try show(Self.shapes, probe)
+        let editor = LoomTypesetEditor()
+        editor.attach(to: view)
+        for kind: UInt32 in 1...2 { mouse(kind, 60, 200, 0, 1, 0) }
+        settle()
+        XCTAssertTrue(stage.isTyping)
+        editor.insert("one", replacing: NSRange(location: NSNotFound, length: 0))
+        try press("backspace")
+        XCTAssertEqual(editor.string, "on")
+        XCTAssertFalse(probe.log.contains { $0.hasPrefix("down") })
+        XCTAssertTrue(stage.pluginsTakeKey("backspace", modifiers: 0, down: false))
+    }
+
+    func testAnOpenMenuTakesTheKeysBeforeAPlugin() throws {
+        let probe = Probe()
+        probe.eats = ["key"]
+        let view = try show(Self.list, probe)
+        let surface = try XCTUnwrap(view.surface as? Screen)
+        let rows = ["One", "Two"].enumerated().map { Value.record(["id": .int($0), "title": .string($1)]) }
+        XCTAssertTrue(surface.showMenu(rows, covering: CGRect(x: 10, y: 10, width: 100, height: 20)) { _ in })
+        try press("down")
+        XCTAssertEqual(probe.log, [])
+        surface.hostMenu?.finish(nil)
+        draw()
+        try press("down")
+        XCTAssertEqual(probe.log, ["down down"])
+    }
+
     func testTheWheelGoesToThePluginFirstAndAScrollIsOnlyHeardWhenTheListMoves() throws {
         let probe = Probe()
         let view = try show(Self.list, probe)

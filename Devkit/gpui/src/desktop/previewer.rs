@@ -1,4 +1,4 @@
-use super::parent;
+use super::{activation, parent};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -70,7 +70,8 @@ fn connect(connection: Connection, changed: extern "C" fn(bool)) -> zbus::Result
 
 fn show(connection: &Connection, uri: &str) -> bool {
     let parent = parent::or_window("");
-    let recent = connection.call_method(Some(SERVICE), PATH, Some(INTERFACE), "ShowFile", &(uri, &parent, false, ""));
+    let token = activation::token().unwrap_or_default();
+    let recent = connection.call_method(Some(SERVICE), PATH, Some(INTERFACE), "ShowFile", &(uri, &parent, false, token));
     match recent {
         Err(zbus::Error::MethodError(name, ..)) if name.as_str() == INVALID => {
             connection.call_method(Some(SERVICE), PATH, Some(INTERFACE), "ShowFile", &(uri, &parent, false)).is_ok()

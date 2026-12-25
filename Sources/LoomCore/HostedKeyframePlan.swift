@@ -173,6 +173,8 @@ package struct LoomHostedPictures: Equatable {
 }
 
 package struct LoomHostedFade: Equatable {
+    package static let contentsDuration = 0.2
+
     package let duration: Double
     package let timing: LoomTiming?
 

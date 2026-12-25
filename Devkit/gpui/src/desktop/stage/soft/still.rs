@@ -1,18 +1,20 @@
-use super::{BLURRED, CELLS_PER_SIGMA, Canvas, Capture, Drawn, Effect, Glyphs, Group, Layers, MOVING_CELLS_PER_SIGMA, Sources, edges, paint_layer, stepped};
+use super::{BLURRED, CELLS_PER_SIGMA, Canvas, Capture, Drawn, Effect, Glyphs, Group, Ink, Layers, MOVING_CELLS_PER_SIGMA, Part, Sources, edges, paint_layer, stepped};
 use crate::desktop::{
     blur,
     stage::{rect, stage},
     window::loom_host_redraw,
 };
-use gpui::{Bounds, Pixels, point, px};
+use gpui::{Bounds, Hsla, Pixels, point, px};
 use safer_ffi::prelude::*;
 use std::{array::from_fn, f32::consts::SQRT_2, ops::Range};
 use tiny_skia::Pixmap;
 
 const CLIP_GRID: f32 = 64.;
-const EDGE_CELLS: i32 = 2;
+pub(super) const EDGE_CELLS: i32 = 2;
 const LEAST_KEPT: i64 = 2;
 const SIZE: usize = 2;
+const LEAST_FLAT: usize = 1 << 16;
+const MOST_FLAT: usize = 1 << 23;
 const MOST_SPARE: f32 = 2.2;
 
 pub(super) struct Mark {
@@ -80,8 +82,7 @@ fn cells(areas: &[Bounds<Pixels>], resolution: f32, [width, height]: [i32; 2]) -
         }
         cells.push(cell);
     }
-    let count: i64 = cells.iter().map(|[l, t, r, b]| i64::from(r - l) * i64::from(b - t)).sum();
-    (count * LEAST_KEPT <= i64::from(width) * i64::from(height)).then_some(cells)
+    (count(&cells) * LEAST_KEPT <= i64::from(width) * i64::from(height)).then_some(cells)
 }
 
 pub(super) struct Patch {
@@ -125,7 +126,7 @@ impl Layers {
             let cells = cells(&areas, canvas.resolution, [canvas.map.width(), canvas.map.height()].map(|side| side as i32))?;
             Some((canvas.resolution, is_exact, Patch { known: known.clone(), cells }))
         });
-        let found = patches.min_by_key(|(.., patch)| patch.cells.iter().map(|[l, t, r, b]| i64::from(r - l) * i64::from(b - t)).sum::<i64>());
+        let found = patches.min_by_key(|(.., patch)| count(&patch.cells));
         match found {
             Some((_, true, patch)) => Some(Draft { resolution: exact, cells: CELLS_PER_SIGMA, patch: Some(patch) }),
             Some((resolution, _, patch)) => {
@@ -158,6 +159,19 @@ impl Canvas {
 }
 
 impl Group {
+    fn content(&self, drawn: &[Drawn], resolution: f32) -> (Vec<u32>, Vec<Mark>) {
+        let (mut key, mut ends) = (Vec::new(), Vec::with_capacity(self.parts.len()));
+        self.write_parts(&mut key, resolution, 0., drawn, |end| ends.push(end));
+        let mut start = BLURRED + SIZE;
+        let mut content = key[BLURRED..start].to_vec();
+        for ((_, part), end) in self.parts.iter().zip(&mut ends) {
+            content.extend(&key[start..*end]);
+            content.extend(shades(part).into_iter().flat_map(|color| [color.h, color.s, color.l, color.a].map(f32::to_bits)));
+            start = std::mem::replace(end, content.len() + BLURRED);
+        }
+        (content, Mark::all(self, &ends))
+    }
+
     pub(super) fn patch(&mut self, canvas: &mut Canvas, cells: &[[i32; 4]], drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs) -> Option<()> {
         let row = canvas.map.width() as usize * 4;
         for [left, top, right, bottom] in cells.iter().copied() {
@@ -172,6 +186,84 @@ impl Group {
             }
         }
         Some(())
+    }
+}
+
+fn count(cells: &[[i32; 4]]) -> i64 {
+    cells.iter().map(|[l, t, r, b]| i64::from(r - l) * i64::from(b - t)).sum()
+}
+
+fn shades(part: &Part) -> Vec<Hsla> {
+    let of = |ink: &Ink| match ink {
+        Ink::Solid(color) => vec![*color],
+        Ink::Gradient(_, stops) => stops.iter().map(|stop| stop.1).collect(),
+    };
+    match part {
+        Part::Quad(.., ink, _, border) => [of(ink), vec![*border]].concat(),
+        Part::Path(.., ink) | Part::Blend(.., ink) => of(ink),
+        Part::Shadow(.., color) | Part::Glyph { color, .. } => vec![*color],
+        Part::Picture(..) | Part::Turned(..) | Part::Layer(..) => Vec::new(),
+    }
+}
+
+pub(super) struct Flat {
+    map: Option<Pixmap>,
+    place: [f32; 3],
+    content: Vec<u32>,
+    marks: Vec<Mark>,
+    pub(super) used: bool,
+}
+
+impl Layers {
+    pub(super) fn stay(&mut self, key: &[u32]) {
+        if let Some(flat) = self.flats.get_mut(key) {
+            flat.used = true;
+        }
+    }
+
+    pub(super) fn draw_kept(&mut self, group: &Group, key: &[u32], resolution: f32, [width, height]: [u32; 2]) -> Option<Pixmap> {
+        let mut draw = |layers: &mut Self, cells: &[[i32; 4]]| group.draw_within(cells, [width, height], resolution, &layers.drawn, &mut layers.sources, &mut layers.glyphs, true);
+        if !group.is_sharp || LEAST_FLAT > width as usize * height as usize {
+            return draw(self, &[]);
+        }
+        let [left, top, ..] = edges(&group.bounds);
+        let (place, (content, marks)) = ([left, top, resolution], group.content(&self.drawn, resolution));
+        let known = self.closest(place, &content, &marks, [width, height].map(|side| side as i32));
+        let known = known.and_then(|(known, cells)| Some((self.flats.remove(&known)?.map, cells)));
+        let stays = known.is_some();
+        let map = match known {
+            Some((Some(mut map), cells)) => {
+                if !cells.is_empty() {
+                    copy(&mut map, &draw(self, &cells)?, &cells);
+                }
+                map
+            }
+            _ => draw(self, &[])?,
+        };
+        let kept: usize = self.flats.values().filter_map(|flat| flat.map.as_ref()).map(|map| map.pixels().len()).sum();
+        let copy = (stays && kept + map.pixels().len() <= MOST_FLAT).then(|| map.clone());
+        self.flats.insert(key.to_vec(), Flat { map: copy, place, content, marks, used: true });
+        Some(map)
+    }
+
+    fn closest(&self, place: [f32; 3], content: &[u32], marks: &[Mark], size: [i32; 2]) -> Option<(Vec<u32>, Vec<[i32; 4]>)> {
+        let olds = self.flats.iter().filter(|(_, flat)| !flat.used && flat.place == place && flat.content[..SIZE] == content[..SIZE]);
+        let patches = olds.filter_map(|(known, flat)| {
+            let areas = changed((&flat.content, &flat.marks), (content, marks));
+            Some((known, cells(&areas, place[2], size)?))
+        });
+        let (known, cells) = patches.min_by_key(|(_, cells)| count(cells))?;
+        Some((known.clone(), cells))
+    }
+}
+
+fn copy(map: &mut Pixmap, fresh: &Pixmap, cells: &[[i32; 4]]) {
+    let row = map.width() as usize * 4;
+    for [left, top, right, bottom] in cells.iter().map(|cell| cell.map(|side| side as usize)) {
+        let lines = map.data_mut().chunks_exact_mut(row).zip(fresh.data().chunks_exact(row));
+        for (line, fresh) in lines.take(bottom).skip(top) {
+            line[left * 4..right * 4].copy_from_slice(&fresh[left * 4..right * 4]);
+        }
     }
 }
 
@@ -247,11 +339,11 @@ mod tests {
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            STAGE, Shape, begin, expect_single_frame, layer::{loom_fade_begin, loom_mix_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
-            loom_shadow, reset, soft::{SHADOW_AREA, loom_blur_begin, loom_blur_end, shadow},
+            STAGE, Shape, begin, expect_single_frame, layer::{loom_fade_begin, loom_fade_end, loom_mix_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
+            loom_shadow, reset, soft::{SHADOW_AREA, loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_depth, loom_turn_end, shadow},
         },
     };
-    use gpui::{Hsla, RenderImage, rgba};
+    use gpui::{RenderImage, rgba};
     use std::sync::Arc;
 
     const RED: u32 = 0xff0000ff;
@@ -387,6 +479,30 @@ mod tests {
             let whole = canvas();
             assert!(!whole.2 && whole.0.iter().zip(&patched.0).all(|(a, b)| a.abs_diff(*b) <= 1), "{mode}");
         }
+        reset();
+    }
+
+    #[test]
+    fn a_changed_view_with_depth_is_drawn_into_the_kept_content() {
+        let _guard = exclusive();
+        let draw = |color: u32| {
+            page(RED, &PLACES);
+            assert!(loom_turn_begin());
+            loom_quad(0., 0., 60., 40., 0., 0., 0., 0., color, 0., 0);
+            loom_turn_depth(0.002, 0.001, 1.);
+            assert!(loom_turn_end(1., 0.1, 0., 1., 210., 230., 1.));
+        };
+        let blur = |color: u32| assert!(still(4.4, [1., 0., 0.], 1., || draw(color)));
+        reset();
+        blur(RED);
+        sweep();
+        blur(BLUE);
+        let patched = canvas();
+        reset();
+        blur(BLUE);
+        let whole = canvas();
+        assert_eq!((patched.2, whole.2), (true, false));
+        assert!(whole.0.iter().zip(&patched.0).all(|(a, b)| a.abs_diff(*b) <= 1));
         reset();
     }
 
@@ -534,5 +650,228 @@ mod tests {
         assert_eq!(half.map.data().as_chunks::<4>().0.iter().map(|pixel| pixel[0]).collect::<Vec<_>>(), [12, 20, 26, 42, 50, 56]);
         let same = half.shrunk(0.5).unwrap();
         assert_eq!((same.map.width(), same.resolution), (3, 0.5));
+    }
+
+    #[derive(Clone, Copy)]
+    struct Fade {
+        opacity: f32,
+        accent: u32,
+        places: &'static [f32],
+        dot: [f32; 2],
+        clip: [f32; 4],
+        inner: Option<(f32, bool)>,
+    }
+
+    const FADE: Fade = Fade { opacity: 0.9, accent: RED, places: &PLACES, dot: [40.25, 130.5], clip: [0., 0., 300., 300.], inner: None };
+
+    fn dot([x, y]: [f32; 2]) {
+        loom_quad(x, y, 9., 9., 4.5, 4.5, 4.5, 4.5, BLUE, 0., 0);
+    }
+
+    fn faded(scale: f32, fade: &Fade) -> Vec<u8> {
+        begin(rect(0., 0., 400., 400.), scale);
+        set_window_effects(false);
+        let [x, y, w, h] = fade.clip;
+        loom_clip_push(x, y, w, h);
+        assert!(loom_fade_begin());
+        page(fade.accent, fade.places);
+        if let Some((opacity, blends)) = fade.inner {
+            assert!(loom_fade_begin());
+            loom_quad(200., 60., 50., 50., 8., 8., 8., 8., RED, 0., 0);
+            loom_blend(u32::from(blends), false);
+            loom_quad(220.5, 80., 50., 50., 0., 0., 0., 0., 0x208040ff, 0., 0);
+            loom_blend(0, false);
+            assert!(loom_fade_end(opacity));
+        }
+        dot(fade.dot);
+        assert!(loom_fade_end(fade.opacity));
+        loom_clip_pop();
+        let pixels = shown().2.as_bytes(0).unwrap().to_vec();
+        sweep();
+        pixels
+    }
+
+    fn flats() -> Vec<(usize, Option<usize>)> {
+        STAGE.with_borrow(|s| s.layers.flats.values().map(|flat| (flat.marks.len(), flat.map.as_ref().map(|map| map.pixels().len()))).collect())
+    }
+
+    #[test]
+    fn a_fade_looks_the_same_when_only_its_changes_are_drawn() {
+        let _guard = exclusive();
+        let frames = [
+            FADE,
+            Fade { opacity: 0.8, dot: [41.5, 128.], ..FADE },
+            Fade { opacity: 0.7, dot: [43.1, 126.7], ..FADE },
+            Fade { opacity: 0.7, accent: BLUE, dot: [43.1, 126.7], ..FADE },
+            Fade { opacity: 0.8, places: &[10., 150.5, 20., 42.25, 160.], ..FADE },
+            Fade { opacity: 0.9, places: &[10., 150.5, 20., 42.25], ..FADE },
+            Fade { opacity: 0.9, places: &[10., 150.5, 20., 42.25, 160.], dot: [120., 60.5], ..FADE },
+            FADE,
+            Fade { clip: [0., 0., 280., 300.], ..FADE },
+            Fade { clip: [0., 0., 280., 300.], dot: [41., 131.], ..FADE },
+            Fade { clip: [10.5, 6.25, 270., 280.], dot: [44., 131.], ..FADE },
+            Fade { clip: [10.5, 6.25, 270., 280.], dot: [44., 135.], ..FADE },
+            Fade { inner: Some((0.5, false)), ..FADE },
+            Fade { inner: Some((0.4, false)), dot: [45., 130.], ..FADE },
+            Fade { inner: Some((0.4, true)), dot: [215., 70.], ..FADE },
+            Fade { inner: Some((0.6, true)), dot: [215., 75.], ..FADE },
+            Fade { dot: [215., 75.], ..FADE },
+        ];
+        for scale in [1., 1.5, 2.] {
+            let whole: Vec<_> = frames.iter().map(|fade| {
+                reset();
+                faded(scale, fade)
+            }).collect();
+            reset();
+            for (index, (fade, whole)) in frames.iter().zip(&whole).enumerate() {
+                assert!(faded(scale, fade) == *whole, "frame {index} at {scale}");
+            }
+            assert_eq!(flats().len(), 1);
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_fade_that_moves_is_drawn_where_it_is() {
+        let _guard = exclusive();
+        let frame = |scale: f32, x: f32, step: f32| {
+            begin(rect(0., 0., 400., 400.), scale);
+            set_window_effects(false);
+            assert!(loom_fade_begin());
+            loom_gradient(30.);
+            loom_gradient_stop(0., 0xdbddbbff);
+            loom_gradient_stop(1., 0x6ba587ff);
+            loom_quad(x, 7.3, 280., 280., 40.7, 21.3, 33.1, 9.9, 0, 0., 0);
+            loom_shadow(x + 31.7, 41.1, 120., 90., 12., 12., 12., 4., 0., 1., 6., 0., false, 0x00000060);
+            loom_quad(x + 31.7, 41.1, 120., 90., 12., 12., 12., 4., 0xffffffff, 1., BLUE);
+            dot([x + 40.3 + step, 60.7]);
+            assert!(loom_fade_end(0.5));
+            let known = shown();
+            sweep();
+            (known.0, known.2.as_bytes(0).unwrap().to_vec())
+        };
+        let frames = [(3.3, 0.), (3.3, 1.), (3.3, 2.), (17.3, 3.), (17.3, 4.), (17.3, 5.), (18.05, 5.), (18.05, 6.), (18.05, 7.)];
+        for scale in [1., 1.5, 2.] {
+            let whole = frames.map(|(x, step)| {
+                reset();
+                frame(scale, x, step)
+            });
+            reset();
+            for ((x, step), whole) in frames.into_iter().zip(&whole) {
+                assert!(frame(scale, x, step) == *whole, "{x} {step} at {scale}");
+            }
+        }
+        reset();
+        for (x, step, is_kept) in [(3.25, 0., false), (3.25, 1., true), (17.25, 2., false), (17.25, 3., true)] {
+            begin(rect(0., 0., 400., 400.), 1.);
+            assert!(loom_fade_begin());
+            loom_quad(x, 7.25, 280., 280., 0., 0., 0., 0., RED, 0., 0);
+            dot([x + 40.5 + step, 60.5]);
+            assert!(loom_fade_end(0.5));
+            sweep();
+            assert_eq!(flats().iter().map(|flat| flat.1.is_some()).collect::<Vec<_>>(), [is_kept]);
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_color_that_changes_by_less_than_a_step_is_a_change() {
+        let _guard = exclusive();
+        reset();
+        begin(rect(0., 0., 400., 400.), 1.);
+        set_window_effects(false);
+        assert!(loom_fade_begin());
+        page(RED, &PLACES);
+        STAGE.with_borrow(|s| {
+            let mut group = Group::gather(&s.frame.items, 0, &s.frame.stops, &s.layers.drawn).unwrap();
+            let (mut keys, mut contents) = (Vec::new(), Vec::new());
+            for alpha in [0.5, 0.5005] {
+                for (_, part) in &mut group.parts {
+                    if let Part::Shadow(.., color) = part {
+                        color.a = alpha;
+                    }
+                }
+                let mut key = Vec::new();
+                group.write_key(&mut key, 1., 0., &s.layers.drawn);
+                keys.push(key);
+                contents.push(group.content(&s.layers.drawn, 1.));
+            }
+            assert_eq!(keys[0], keys[1]);
+            let [(old, marks), (new, next)] = [&contents[0], &contents[1]];
+            assert_eq!(changed((old, marks), (new, next)).len(), 2 * PLACES.len());
+            assert!(changed((old, marks), (old, marks)).is_empty());
+        });
+        reset();
+    }
+
+    #[test]
+    fn what_stays_in_a_fade_is_not_drawn_again() {
+        let _guard = exclusive();
+        reset();
+        faded(1., &FADE);
+        assert_eq!(flats().iter().map(|flat| flat.1).collect::<Vec<_>>(), [None]);
+        let known = faded(1., &Fade { dot: [41., 131.], ..FADE });
+        assert_eq!(flats().iter().map(|flat| flat.1).collect::<Vec<_>>(), [Some(90_000)]);
+        let marked = |x: usize, y: usize| (y * 300 + x) * 4;
+        stage(|s| {
+            let map = s.layers.flats.values_mut().next().unwrap().map.as_mut().unwrap();
+            for at in [marked(280, 280), marked(44, 134)] {
+                map.data_mut()[at..at + 4].copy_from_slice(&[9, 9, 9, 255]);
+            }
+        });
+        let next = faded(1., &Fade { dot: [42., 132.], ..FADE });
+        let pixel = |bytes: &[u8], at: usize| bytes[at..at + 4].to_vec();
+        assert_eq!(pixel(&next, marked(280, 280)), [9, 9, 9, 255]);
+        assert_eq!(pixel(&next, marked(44, 134)), pixel(&known, marked(44, 134)));
+        assert_eq!(pixel(&next, marked(200, 280)), pixel(&known, marked(200, 280)));
+        reset();
+    }
+
+    #[test]
+    fn a_fade_that_ends_or_skips_a_frame_is_let_go() {
+        let _guard = exclusive();
+        reset();
+        for (frames, left) in [(1, 0), (2, 90_000), (3, 90_000)] {
+            for at in 0..frames {
+                faded(1., &Fade { dot: [40. + at as f32, 130.], ..FADE });
+            }
+            assert_eq!(flats().iter().filter_map(|flat| flat.1).sum::<usize>(), left);
+            faded(1., &Fade { dot: [40. + frames as f32 - 1., 130.], opacity: 0.2, ..FADE });
+            assert_eq!(flats().iter().filter_map(|flat| flat.1).sum::<usize>(), left);
+            start();
+            sweep();
+            assert!(flats().is_empty());
+        }
+        reset();
+    }
+
+    #[test]
+    fn kept_fades_stay_below_their_bound() {
+        let _guard = exclusive();
+        reset();
+        for at in [0., 1., 2.] {
+            begin(rect(0., 0., 2000., 2000.), 1.);
+            set_window_effects(false);
+            for color in [RED, BLUE, 0x208040ff] {
+                assert!(loom_fade_begin());
+                loom_quad(0., 0., 2000., 2000., 0., 0., 0., 0., color, 0., 0);
+                dot([20. + at, 20.]);
+                assert!(loom_fade_end(0.5));
+            }
+            sweep();
+        }
+        let kept: Vec<_> = flats().iter().filter_map(|flat| flat.1).collect();
+        assert_eq!(kept, [4_000_000; 2]);
+        assert!(kept.iter().sum::<usize>() <= MOST_FLAT);
+        for at in [0., 1., 2.] {
+            begin(rect(0., 0., 200., 200.), 1.);
+            assert!(loom_fade_begin());
+            loom_quad(0., 0., 200., 200., 0., 0., 0., 0., RED, 0., 0);
+            dot([20. + at, 20.]);
+            assert!(loom_fade_end(0.5));
+            sweep();
+        }
+        assert!(flats().is_empty());
+        reset();
     }
 }

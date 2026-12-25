@@ -58,6 +58,12 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         page?.show(in: window, area: frame, clip: clip)
     }
     func unplace() { page?.hide() }
+    #if os(Windows)
+    func pageWasPressed(_ button: UInt32, at point: CGPoint) {
+        if let window { DesktopStage.announcePress(button, at: convert(point, to: nil), in: window) }
+    }
+    #endif
+
     func takeFocus(step: Int32) {
         window?.makeFirstResponder(self)
         page?.focus(step: step)
@@ -74,6 +80,11 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
         page?.sizeChanged()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        page?.windowChanged()
     }
 
     #if !LOOM_SIGNAL_BRIDGE

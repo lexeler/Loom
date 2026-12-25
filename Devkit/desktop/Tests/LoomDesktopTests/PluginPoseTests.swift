@@ -2,6 +2,7 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+import LoomGeometry
 import LoomUI
 import XCTest
 

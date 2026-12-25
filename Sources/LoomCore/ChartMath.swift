@@ -1087,18 +1087,18 @@ enum ChartFormatters {
         return calendar
     }
 
-    static func makeDateFormatter(format: String = "", style: DateFormatter.Style? = nil, locale: Locale = SystemLocale.dates) -> DateFormatter {
+    static func makeDateFormatter(format: String = "", template: String? = nil, style: DateFormatter.Style? = nil, locale: Locale = SystemLocale.dates) -> DateFormatter {
         let zone = LoomLocaleFormatters.formatterZone(.current, at: Date())
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.calendar = dateCalendar(in: zone)
-        formatter.dateFormat = format
+        formatter.dateFormat = template.map { LoomLocaleFormatters.templatePattern($0, locale: locale) } ?? format
         formatter.timeZone = zone
         if let style { formatter.dateStyle = style }
         return formatter
     }
 
-    private static let monthDayFormatter = makeDateFormatter(format: "MMM d")
+    private static let monthDayFormatter = makeDateFormatter(template: "MMMd")
     private static let timeFormatter = makeDateFormatter(format: "HH:mm")
     private static let mediumDateFormatter = makeDateFormatter(style: .medium)
     private static let fullDateFormatter = makeDateFormatter(style: .full)

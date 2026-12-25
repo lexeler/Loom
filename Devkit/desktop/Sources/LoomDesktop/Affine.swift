@@ -34,6 +34,10 @@ struct Area: Equatable {
         Area(left: (left / step).rounded(.down) * step, top: (top / step).rounded(.down) * step, right: (right / step).rounded(.up) * step, bottom: (bottom / step).rounded(.up) * step)
     }
 
+    func wider(_ margin: Double) -> Area {
+        Area(left: left - margin, top: top - margin, right: right + margin, bottom: bottom + margin)
+    }
+
     func shared(_ o: Area) -> Area {
         guard touches(o) else { return .nowhere }
         return Area(left: max(left, o.left), top: max(top, o.top), right: min(right, o.right), bottom: min(bottom, o.bottom))

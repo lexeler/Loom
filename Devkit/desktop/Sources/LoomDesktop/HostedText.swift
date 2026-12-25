@@ -77,16 +77,25 @@ struct HostedText {
     }
 }
 
+extension HostedText {
+    func draw(on c: Canvas, at origin: CGPoint, type: Typesetter, current: Ink) {
+        for fill in fills { c.fill(fill.rect.offsetBy(dx: origin.x, dy: origin.y), fill.ink) }
+        for piece in pieces {
+            var span = piece.span
+            span.ink = piece.ink ?? current
+            let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1))
+            c.struckText(block, x: Double(origin.x) + piece.x, y: Double(origin.y) + piece.baseline - (block.baselines.first ?? 0), width: Double(block.size.width), align: .start, tint: nil)
+        }
+    }
+}
+
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ c: Canvas, _ inner: CGRect) {
-        let origin = HostedText.origin(of: text.size, e, in: inner), base = palette.ink(e.effectiveForeground, "text")
-        for fill in text.fills { c.fill(fill.rect.offsetBy(dx: origin.x, dy: origin.y), fill.ink) }
-        for piece in text.pieces {
-            var span = piece.span
-            span.ink = piece.ink ?? base
-            let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1))
-            drawText(block, c, x: Double(origin.x) + piece.x, y: Double(origin.y) + piece.baseline - (block.baselines.first ?? 0), width: Double(block.size.width), align: .start, tint: nil)
-        }
+        draw(text, at: HostedText.origin(of: text.size, e, in: inner), ink: palette.ink(e.effectiveForeground, "text"), c)
+    }
+
+    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas) {
+        text.draw(on: c, at: origin, type: type, current: base)
         cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
     }
 }
@@ -95,18 +104,37 @@ extension Painter {
 import LoomUI
 
 final class LabelShaper: LoomTextShaper {
+    private static let pictureKey = "LoomDesktop.LabelShaper.picture"
     private let shaper = HostTextShaper()
     private let estimate = LoomEstimatedTextShaper()
     private let palette: Palette
 
     init(_ palette: Palette) { self.palette = palette }
 
+    static func pictureLayout(_ label: LoomCoreTextBackend.Label, using shaper: HostTextShaper) -> LoomHostTextLayout? {
+        let dictionary = Thread.isMainThread ? nil : Thread.current.threadDictionary
+        let previous = dictionary?[pictureKey]
+        dictionary?[pictureKey] = shaper
+        defer { dictionary?[pictureKey] = previous }
+        return label.layout(width: .greatestFiniteMagnitude)
+    }
+
+    private var current: HostTextShaper? {
+        Thread.isMainThread ? shaper : Thread.current.threadDictionary[Self.pictureKey] as? HostTextShaper
+    }
+
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        guard Thread.isMainThread else { return estimate.clusters(of: text, style: style) }
+        guard let shaper = current else { return estimate.clusters(of: text, style: style) }
         return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.face.isItalic, kern: Double(style.kern)))
     }
 
-    func lineBreaks(in text: String) -> [Int]? { Thread.isMainThread ? shaper.lineBreaks(in: text) : nil }
+    func lineBreaks(in text: String) -> [Int]? { current?.lineBreaks(in: text) }
+
+    func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
+        let face = palette.face(FontSpec(font))
+        guard Thread.isMainThread, (0.5...8).contains(scale), face.size == Double(font.pointSize) else { return nil }
+        return shaper.mask(of: text, face, italic: font.face.isItalic, scale: Float(scale), x: Float(x))
+    }
 }
 
 extension HostedText {

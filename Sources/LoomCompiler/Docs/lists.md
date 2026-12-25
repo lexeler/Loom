@@ -188,6 +188,19 @@ Also written `LazyVGrid`.
 A lazy, keyed grid. `columns: n` gives n equal columns (`LazyGrid(3)` is the same); `minCellWidth: w` fits as many columns of at least `w` as the width allows. `spacing` is the gap between columns (default 8), `rowSpacing` between rows (default `spacing`). A row is as tall as its tallest cell; `cellHeight: h` makes every cell `h` tall.
 Each cell has its own key, so an insert or a delete moves only the following cells, and with an animated update they slide to their new slots. A row whose top element has `.section()` or `.sticky()` is a full-width header. `.onMove` drags cells in two dimensions. Use it instead of a `List` of chunked `HStack` rows; compute `columns` from `.geometry` for widths (the `layout` topic).
 
+### Effects in rows
+
+The cost of some effects grows with the number of visible rows. `loomc check` warns when every row of a `List` or `LazyGrid` draws one of them. Instead of `.glass(radius: 12)`, write `.background(.card).cornerRadius(12)`, or add `look: "baked"`, which keeps the glass as a still picture.
+
+| In every row | What happens | Instead |
+|---|---|---|
+| `.glass`, `.backdrop(blur:)` | Each row is blurred again on every frame of a scroll | As above, or one effect for the whole list |
+| `.blur` | The same | `.layerEffect("identity", passes: [["blur": 6]])`: blurred once, cut off at the row's edges |
+| `.shadow(path: false)` | The shadow is made again on every frame of a scroll | `.shadow(…)` without `path: false` |
+| A shader with `animated: true` | Each row is drawn on every frame, even at rest | Animate only the row that needs it |
+
+There is no warning for an effect that a row shows only at times (in an `if`, or with a condition in `opacity`, `hidden` or its own value), a loop with a fixed number of rows, `.backdrop(material:)`, a plain `.shadow`, a gradient or a still shader.
+
 ## Sections and sticky headers
 
 ### sticky

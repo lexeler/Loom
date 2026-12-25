@@ -33,7 +33,7 @@ final class WebViewTests: XCTestCase {
         var frame = CGRect.zero
         var isHidden = false
         var alphaValue: CGFloat = 1
-        var bounds: CGRect { .zero }
+        var bounds = CGRect.zero
         var exposedBounds: CGRect { .zero }
         var isConcealed: Bool { false }
         var isFlipped: Bool { true }
@@ -42,6 +42,7 @@ final class WebViewTests: XCTestCase {
         var subhosts: [PlatformHost] { [] }
         func pageTookFocus() { log.append("focus") }
         func pageGaveFocus(back: Bool) { log.append(back ? "back" : "next"); page?.unfocus() }
+        func pageWasPressed(_ button: UInt32, at point: CGPoint) { log.append("press \(button) \(Int(point.x)),\(Int(point.y))") }
         func isWithin(_ ancestor: PlatformHost) -> Bool { false }
         func point(_ point: CGPoint, toHost target: PlatformHost?) -> CGPoint { point }
         func point(_ point: CGPoint, fromHost source: PlatformHost?) -> CGPoint { point }
@@ -55,7 +56,7 @@ final class WebViewTests: XCTestCase {
 
     private final class Browser {
         var view: PlatformWebView!
-        var log: [String] = [], messages: [PlatformWebMessage] = []
+        var log: [String] = [], messages: [PlatformWebMessage] = [], windows: [PlatformWindow?] = []
         var allows: (URL?) -> Bool = { _ in true }
 
         init(store: PlatformWebStore = .ephemeral, folder: URL = WebViewTests.folder, _ change: (PlatformWebViewSetup) -> Void = { _ in }) {
@@ -83,6 +84,7 @@ final class WebViewTests: XCTestCase {
             case let .message(message): messages.append(message)
             case let .newWindow(url): log.append("window \(url.lastPathComponent)")
             case let .confirm(text, reply): log.append("confirm \(text)"); reply(true)
+            case let .window(window): windows.append(window)
             default: break
             }
         }
@@ -258,6 +260,39 @@ final class WebViewTests: XCTestCase {
         until { page.hasFocus }
         browser.view.close()
         XCTAssertEqual(GetFocus(), window)
+    }
+
+    func testAPressAnywhereInThePageReachesItsPane() throws {
+        let pane = Pane()
+        pane.bounds = CGRect(x: 0, y: 0, width: 100, height: 50)
+        HostWebViews.makePane = { pane }
+        defer { HostWebViews.makePane = { nil } }
+        let window = try XCTUnwrap(CreateWindowExW(0, Array("STATIC".utf16) + [0], nil, DWORD(WS_OVERLAPPEDWINDOW), 0, 0, 400, 300, nil, nil, nil, nil))
+        defer { DestroyWindow(window) }
+        let browser = Browser()
+        browser.load("two")
+        browser.wait()
+        let page = try XCTUnwrap(HostWebViews.lastPage)
+        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+        let child = try XCTUnwrap(GetWindow(window, UINT(GW_CHILD)))
+        for (message, place) in [(WM_LBUTTONDOWN, 0x0014_001E), (WM_RBUTTONDOWN, 0x0000_0002), (WM_MBUTTONDOWN, 0), (WM_CREATE, 0)] {
+            SendMessageW(child, UINT(WM_PARENTNOTIFY), WPARAM(message), LPARAM(place))
+        }
+        XCTAssertEqual(pane.log, [])
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(pane.log, ["press 0 15,20", "press 1 1,10"])
+        browser.view.close()
+    }
+
+    func testThePageTellsWhenItsWindowChanges() throws {
+        let pane = Pane()
+        HostWebViews.makePane = { pane }
+        defer { HostWebViews.makePane = { nil } }
+        let browser = Browser()
+        defer { browser.view.close() }
+        let page = try XCTUnwrap(HostWebViews.lastPage)
+        page.windowChanged()
+        XCTAssertEqual(browser.windows.count, 1)
     }
 
     func testAnEngineThatCantStartFailsEveryLoad() throws {

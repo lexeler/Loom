@@ -129,3 +129,43 @@ fn an_aac_file_without_a_container_decodes_to_the_same_tone() {
     let peak = middle.iter().fold(0f32, |peak, sample| peak.max(sample.abs()));
     assert!((0.45..0.6).contains(&peak), "{peak}");
 }
+
+#[test]
+fn a_wave_with_another_rate_keeps_its_tones_and_gets_no_new_ones() {
+    let power = |samples: &[f32], pitch: f64| {
+        let (mut wave, mut total) = ([0f64; 2], 0.);
+        for (at, sample) in samples.iter().enumerate() {
+            let (sine, cosine) = (at as f64 * pitch * std::f64::consts::TAU / f64::from(SOUND_RATE)).sin_cos();
+            wave[0] += f64::from(*sample) * sine;
+            wave[1] += f64::from(*sample) * cosine;
+            total += f64::from(*sample).powi(2);
+        }
+        ((wave[0].powi(2) + wave[1].powi(2)) * 2. / samples.len() as f64, total)
+    };
+    for (rate, pitch) in [(22_050, 10_000.), (44_100, 1000.), (44_100, 10_000.), (44_100, 15_000.), (44_100, 20_000.), (96_000, 20_000.), (96_000, 30_000.)] {
+        let tone: Vec<_> = (0..rate).map(|at| ((f64::from(at) * pitch * std::f64::consts::TAU / f64::from(rate)).sin() * 16_384.).round() as i16).collect();
+        let samples = decode_sound(&pcm(rate, &tone)).unwrap();
+        assert_eq!(samples.len(), SOUND_RATE as usize * 2);
+        let left: Vec<_> = samples[9600..86_400].iter().step_by(2).copied().collect();
+        let (tone, total) = power(&left, pitch);
+        let full = left.len() as f64 / 8.;
+        if pitch > 24_000. {
+            assert!(total / full < 1e-9, "{rate} {pitch} {}", total / full);
+        } else {
+            assert!((tone / full - 1.).abs() < 0.001, "{rate} {pitch} {}", tone / full);
+            assert!((total - tone).abs() / full < 1e-8, "{rate} {pitch} {}", (total - tone) / full);
+        }
+    }
+}
+
+fn pcm(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut wave = b"RIFF".to_vec();
+    wave.extend((data + 36).to_le_bytes());
+    wave.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wave.extend([rate, rate * 2].map(u32::to_le_bytes).as_flattened());
+    wave.extend(b"\x02\0\x10\0data");
+    wave.extend(data.to_le_bytes());
+    wave.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    wave
+}

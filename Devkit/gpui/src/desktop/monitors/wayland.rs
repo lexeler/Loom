@@ -44,7 +44,7 @@ impl Description {
         }
         let whole = f64::from(self.scale.max(1));
         let (size, scale) = match self.logical_size {
-            Some((w, h)) if w > 0 && h > 0 => {
+            Some((w, h)) if w > 0 && h > 0 && (w, h) != (width, height) => {
                 let exact = f64::from(width) / f64::from(w);
                 ((f64::from(w), f64::from(h)), nearest(exact, f64::from(w)))
             }
@@ -294,6 +294,12 @@ mod tests {
         assert_eq!(described((3840, 2160), Some((2194, 1234)), 2, false), (2194., 1234., 1.75));
         assert_eq!(described((2560, 1600), Some((1920, 1200)), 2, false), (1920., 1200., 4. / 3.));
         assert_eq!(described((1920, 1080), Some((1920, 1080)), 1, false), (1920., 1080., 1.));
+    }
+
+    #[test]
+    fn a_logical_size_in_pixels_leaves_the_scale_to_the_output() {
+        assert_eq!(described((2560, 1600), Some((2560, 1600)), 2, false), (1280., 800., 2.));
+        assert_eq!(described((3840, 2160), Some((2160, 3840)), 2, true), (1080., 1920., 2.));
     }
 
     #[test]

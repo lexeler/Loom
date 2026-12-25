@@ -93,6 +93,15 @@ public struct TextKey: Hashable {
         return (text, plain)
     }
 
+    func hasSameUnits(as other: TextKey) -> Bool {
+        guard text.utf8.elementsEqual(other.text.utf8) else { return false }
+        guard case let .list(items) = spans, case let .list(others) = other.spans else { return true }
+        return items.count == others.count && zip(items, others).allSatisfy { item, other in
+            guard case let .record(a) = item, case let .record(b) = other, case let .string(text) = a["text"], case let .string(same) = b["text"] else { return true }
+            return text.utf8.elementsEqual(same.utf8)
+        }
+    }
+
     private var freshContentHash: Int { spans.isNull ? text.hashValue : spans.hashValue }
 
     func hashingContentOnce() -> TextKey {

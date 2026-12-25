@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import PlatformLinux
 import PlatformServices
 
 public struct HostWebOption {
@@ -44,7 +45,12 @@ public protocol HostWebPane: PlatformHost {
     func withdrawOptions()
 }
 
-public final class HostWebPage {
+private final class HostWebHistoryItem: PlatformWebHistoryItem {
+    let number: Int
+    init(_ number: Int) { self.number = number }
+}
+
+public final class HostWebPage: LinuxWebPage {
     private struct Place: Equatable {
         let width: Int
         let height: Int
@@ -59,13 +65,16 @@ public final class HostWebPage {
     public private(set) var composed = ""
     private(set) var id: UInt32 = 0
     let pane: HostWebPane?
-    var handler: (String, [String: Any]) -> Void = { _, _ in }
+    private weak var client: LinuxWebPageClient?
+    private var items: (back: [HostWebHistoryItem], forward: [HostWebHistoryItem]) = ([], [])
+    private var answers: [Int: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
+    private var lastCall = 0
     private var place: Place?
     private var scale = 1.0
     private var heldButton: UInt32?
 
-    init(_ options: [String: Any], pane: HostWebPane?) {
-        self.pane = pane
+    init(_ options: [String: Any], pane: HostWebPane?, client: LinuxWebPageClient) {
+        (self.pane, self.client) = (pane, client)
         id = HostWebEngine.shared.open(self, options)
         pane?.page = self
     }
@@ -88,7 +97,8 @@ public final class HostWebPage {
         send("hide")
     }
 
-    public func sizeChanged() { handler("resized", [:]) }
+    public func sizeChanged() { client?.receive(.resized) }
+    public func windowChanged() { client?.receive(.window(pane?.hostWindow)) }
 
     func draw() {
         let shown = picture ?? loom_image_create()
@@ -106,7 +116,11 @@ public final class HostWebPage {
             loom_host_redraw()
         case "options": offer(values)
         case "copied": loom_host_copy(values["text"] as? String ?? "")
-        default: handler(event, values)
+        case "answer": answer(values)
+        case "crashed": end()
+        default:
+            if event == "history" { change(history: values) }
+            self.event(event, values).map { client?.receive($0) }
         }
     }
 
@@ -184,12 +198,13 @@ public final class HostWebPage {
     func end() {
         (field, composed) = (nil, "")
         pane?.withdrawOptions()
-        handler("crashed", [:])
+        failAnswers()
+        client?.receive(.crashed)
     }
 
-    func close() {
+    public func close() {
         guard id != 0 else { return }
-        handler = { _, _ in }
+        client = nil
         pane?.withdrawOptions()
         HostWebEngine.shared.close(id)
         id = 0
@@ -197,5 +212,92 @@ public final class HostWebPage {
         pane?.removeFromSuperview()
         if let picture { loom_image_close(picture) }
         picture = nil
+        failAnswers()
+    }
+
+    public var host: PlatformHost? { pane }
+    public var history: (back: [PlatformWebHistoryItem], forward: [PlatformWebHistoryItem]) { (items.back, items.forward) }
+
+    public func load(_ url: URL, prefersCache: Bool) {
+        if !send("load", ["url": url.absoluteString, "cached": prefersCache]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
+    }
+
+    public func reload() { send("reload") }
+    public func stop() { send("stop") }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { send("go", ["item": item.number]) } }
+    public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
+
+    public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
+        ask("call", ["function": function, "arguments": arguments, "isolated": isolated], completion)
+    }
+
+    public func find(_ text: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+        ask("find", ["text": text, "backwards": backwards]) { completion(((try? $0.get()) ?? nil) as? Bool ?? false) }
+    }
+
+    public func setBackground(_ color: PlatformColor) {
+        let parts = color.components.map(Double.init)
+        send("background", ["color": parts.count < 4 ? Array(repeating: parts.first ?? 0, count: 3) + [parts.last ?? 1] : Array(parts.prefix(4))])
+    }
+
+    private func ask(_ action: String, _ values: [String: Any], _ answer: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
+        lastCall += 1
+        answers[lastCall] = answer
+        if !send(action, values.merging(["call": lastCall]) { $1 }) { answers.removeValue(forKey: lastCall)?(.failure(PlatformWebScriptError("The page didn't answer."))) }
+    }
+
+    private func answer(_ values: [String: Any]) {
+        guard let call = values["call"] as? Int, let answer = answers.removeValue(forKey: call) else { return }
+        if let error = values["error"] as? String { return answer(.failure(PlatformWebScriptError(error))) }
+        answer(.success(values["value"].flatMap { $0 is NSNull ? nil : $0 }))
+    }
+
+    private func failAnswers() {
+        let waiting = answers.values
+        answers = [:]
+        for answer in waiting { answer(.failure(PlatformWebScriptError("The page didn't answer."))) }
+    }
+
+    private func change(history values: [String: Any]) {
+        let known = Dictionary((items.back + items.forward).map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        func list(_ name: String) -> [HostWebHistoryItem] { (values[name] as? [Int] ?? []).map { known[$0] ?? HostWebHistoryItem($0) } }
+        items = (list("back"), list("forward"))
+    }
+
+    private func reply<Answer>(_ values: [String: Any], _ value: @escaping (Answer) -> Any) -> (Answer) -> Void {
+        let question = values["question"] as? Int ?? 0
+        return { [weak self] in self?.send("answer", ["question": question, "value": value($0)]) }
+    }
+
+    private func event(_ name: String, _ values: [String: Any]) -> LinuxWebEvent? {
+        let text = values["text"] as? String ?? "", address = values["url"] as? String ?? ""
+        switch name {
+        case "address": return .address(address)
+        case "decide": return .navigation(LinuxWebNavigation(url: address, isLink: values["link"] as? Bool ?? false, isNewWindow: values["window"] as? Bool ?? false), reply(values) { $0 })
+        case "started": return .load(.started)
+        case "redirected": return .load(.redirected)
+        case "committed": return .load(.committed)
+        case "finished": return .load(.finished)
+        case "failed":
+            let reasons: [String: PlatformWebLoadError] = ["cancelled": .cancelled, "interrupted": .interrupted, "hostNotFound": .hostNotFound, "fileNotFound": .fileNotFound]
+            return .failed(reasons[values["reason"] as? String ?? ""] ?? .other)
+        case "title": return .title(text)
+        case "progress": return (values["value"] as? Double).map { .progress($0) }
+        case "history": return .history
+        case "message": return .message(body: values["body"], isMainFrame: values["main"] as? Bool ?? false, origin: values["origin"] as? String)
+        case "window": return .newWindow(address)
+        case "closed": return .closed
+        case "alert":
+            let answer: (Bool) -> Void = reply(values) { $0 }
+            return .alert(text) { answer(true) }
+        case "confirm": return .confirm(text, reply(values) { $0 })
+        case "files": return .chooseFiles(multiple: values["multiple"] as? Bool ?? false, reply(values) { $0?.map(\.absoluteString) ?? [] })
+        case "capture": return .capture((values["kind"] as? Int).flatMap(PlatformWebCapture.init) ?? .cameraAndMicrophone, reply(values) { $0 })
+        case "resource":
+            return .resource(address, reply(values) { response in
+                response.map { ["status": $0.status, "headers": $0.headers, "body": $0.body.base64EncodedString()] as [String: Any] } ?? [:]
+            })
+        default: return nil
+        }
     }
 }

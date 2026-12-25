@@ -114,7 +114,7 @@ func linkedCel(layer: Int, x: Int = 0, y: Int = 0, opacity: Int = 255, frame: In
     return celChunk(type: 1, layer: layer, x: x, y: y, opacity: opacity, body: body.bytes)
 }
 
-func tagChunk(_ tags: [(name: String, from: Int, to: Int, direction: Int)]) -> [UInt8] {
+func tagChunk(_ tags: [(name: String, from: Int, to: Int, direction: Int)], repeats: Int = 0) -> [UInt8] {
     let t = AsepriteBuilder()
     t.u16(tags.count)
     t.zeros(8)
@@ -122,7 +122,7 @@ func tagChunk(_ tags: [(name: String, from: Int, to: Int, direction: Int)]) -> [
         t.u16(tag.from)
         t.u16(tag.to)
         t.u8(tag.direction)
-        t.u16(0)
+        t.u16(repeats)
         t.zeros(6)
         t.zeros(3)
         t.u8(0)
@@ -667,6 +667,31 @@ final class LoomAsepriteLimitsTests: XCTestCase {
         }
     }
 
+    func testATagPlaysAsOftenAsItsRepeatCountAndStops() throws {
+        func clip(_ length: Int, _ direction: Int, _ repeats: Int) throws -> LoomSpriteClip {
+            let tag = tagChunk([(name: "t", from: 0, to: length - 1, direction: direction)], repeats: repeats)
+            return try LoomAseprite.parse(file(frames: length, [layer("a"), (0x2005, redCel), (0x2018, tag)])).makeSpriteSheet(named: "a").sheet.clips[0]
+        }
+        let cases: [(length: Int, direction: Int, repeats: Int, frames: [Int32])] = [
+            (3, 0, 1, [0, 1, 2]), (2, 0, 2, [0, 1, 0, 1]), (4, 1, 2, [3, 2, 1, 0, 3, 2, 1, 0]),
+            (3, 2, 1, [0, 1, 2]), (2, 2, 2, [0, 1, 0]), (2, 2, 3, [0, 1, 0, 1]), (4, 2, 2, [0, 1, 2, 3, 2, 1, 0]), (3, 2, 3, [0, 1, 2, 1, 0, 1, 2]),
+            (4, 3, 1, [3, 2, 1, 0]), (4, 3, 2, [3, 2, 1, 0, 1, 2, 3]), (1, 2, 3, [0, 0, 0]),
+        ]
+        for (length, direction, repeats, frames) in cases {
+            let clip = try clip(length, direction, repeats)
+            XCTAssertEqual(clip.frames, frames, "\(length) frames, direction \(direction), \(repeats) times")
+            XCTAssertFalse(clip.loop)
+            let sheet = LoomSpriteSheet(image: "a", frameWidth: 2, frameHeight: 2, columns: 1, clips: [clip])
+            var player = LoomSpriteAnimator(clip: 0), ends = 0
+            for _ in 0 ..< 200 { player.advance(0.05, sheet: sheet, event: { _, _ in }, ended: { _ in ends += 1 }) }
+            XCTAssertEqual(ends, 1)
+            XCTAssertEqual(player.index, frames.count - 1)
+        }
+        for direction in 0 ... 3 { XCTAssertTrue(try clip(3, direction, 0).loop) }
+        XCTAssertEqual(try clip(2, 0, 65_535).frames.count, LoomSpriteSheet.maxFramesPerClip)
+        XCTAssertEqual(try clip(3, 2, 65_535).frames.count, 255)
+    }
+
     func testLayersKeepTheirOpacityAndHiddenGroupsHideWhatIsInside() throws {
         XCTAssertEqual(try pixels(file(flags: 1, [layer("a", opacity: 128), (0x2005, redCel)]))[0], [255, 0, 0, 128])
         XCTAssertEqual(try pixels(file([layer("a", opacity: 128), (0x2005, redCel)]))[0], red)
@@ -710,5 +735,66 @@ final class LoomAsepriteLimitsTests: XCTestCase {
     func testAFrameLargerThanTheCanvasIsClearOutside() throws {
         let art = try LoomAseprite.parse(file([layer("a"), (0x2005, redCel)])).makeSpriteSheet(named: "a", frameWidth: 3, frameHeight: 3).art
         XCTAssertEqual(art.indices, [1, 1, 0, 1, 1, 0, 0, 0, 0])
+    }
+
+    func testBlendsPairsOfAlphasWithTheNormalFormula() throws {
+        let side = 128
+        for opacity in [255, 128, 1, 0] {
+            var below: [UInt8] = [], above: [UInt8] = []
+            for y in 0 ..< side {
+                for x in 0 ..< side {
+                    below += [UInt8(x), UInt8(y), UInt8(x ^ y), UInt8(y * 255 / 127)]
+                    above += [UInt8(y), UInt8(255 - x), UInt8(x & y), UInt8(x * 255 / 127)]
+                }
+            }
+            let bytes = file(side: side, [
+                layer("below"), layer("above"),
+                (0x2005, rawCel(layer: 0, width: side, height: side, pixels: below)),
+                (0x2005, rawCel(layer: 1, opacity: opacity, width: side, height: side, pixels: above)),
+            ])
+            let blended = try LoomAseprite.parse(bytes).compositedFrames()[0].pixels
+            var expected: [UInt8] = []
+            for i in stride(from: 0, to: below.count, by: 4) {
+                expected += normalBlend(Array(above[i ..< i + 4]), over: below[i + 3] == 0 ? [0, 0, 0, 0] : Array(below[i ..< i + 4]), opacity: Float(opacity) / 255)
+            }
+            XCTAssertTrue(blended == expected, "opacity \(opacity)")
+        }
+    }
+
+    private func normalBlend(_ source: [UInt8], over backdrop: [UInt8], opacity: Float) -> [UInt8] {
+        let sourceAlpha = Float(source[3]) * opacity / 255, backdropAlpha = Float(backdrop[3]) / 255
+        let alpha = sourceAlpha + backdropAlpha * (1 - sourceAlpha)
+        guard source[3] > 0, alpha > 0 else { return backdrop }
+        return (0 ..< 3).map { UInt8((Float(source[$0]) * sourceAlpha + Float(backdrop[$0]) * backdropAlpha * (1 - sourceAlpha)) / alpha + 0.5) } + [UInt8(alpha * 255 + 0.5)]
+    }
+
+    func testCelsAreCutAtEveryEdgeOfTheCanvas() throws {
+        let colors = (1 ... 9).map { UInt8($0) }
+        for y in -4 ... 3 {
+            for x in -4 ... 3 {
+                let bytes = file(depth: 8, side: 2, [
+                    layer("a"), palette(first: 0, (0 ... 9).map { [$0, 0, 0, 255] }),
+                    (0x2005, rawCel(layer: 0, x: x, y: y, width: 3, height: 3, pixels: colors)),
+                ])
+                let expected = [(0, 0), (1, 0), (0, 1), (1, 1)].map { px, py -> UInt8 in
+                    let column = px - x, row = py - y
+                    return (0 ..< 3).contains(column) && (0 ..< 3).contains(row) ? colors[row * 3 + column] : 0
+                }
+                XCTAssertEqual(try pixels(bytes).map { $0[0] }, expected, "\(x), \(y)")
+            }
+        }
+    }
+
+    func testCountsEveryColourOfASheetAndSortsThem() throws {
+        func sheet(_ count: Int) throws -> LoomPixelArt {
+            let pixels = (0 ..< 100).flatMap { i -> [UInt8] in [UInt8(255 - i % count), 7, 9, 255] }
+            return try LoomAseprite.parse(file(side: 10, [layer("a"), (0x2005, rawCel(layer: 0, width: 10, height: 10, pixels: pixels))])).makeSpriteSheet(named: "a").art
+        }
+        let art = try sheet(60)
+        XCTAssertEqual(art.palette, [0] + (196 ... 255).map { UInt32($0) << 24 | 0x0709FF })
+        XCTAssertEqual(art.indices, (0 ..< 100).map { UInt8(60 - $0 % 60) })
+        XCTAssertThrowsError(try sheet(100)) { error in
+            XCTAssertTrue("\(error)".contains("has 100 colours"), "\(error)")
+        }
     }
 }

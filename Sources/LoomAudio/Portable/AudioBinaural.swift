@@ -109,55 +109,98 @@ struct LoomAudioBinaural {
             needsPast = false
         }
         feed(voice, read, count)
-        var other = gain
-        var (leftEar, rightEar) = (left, right)
-        hear(count, &leftEar, &gain, to: &block.left)
-        hear(count, &rightEar, &other, to: &block.right)
-        (left, right) = (leftEar, rightEar)
+        hear(count, &gain, into: &block)
         gliding -= min(count, gliding)
         for index in 0..<Self.history { line[index] = line[index + count] }
     }
 
     private mutating func feed(_ voice: [Float], _ read: Int, _ count: Int) {
+        let moving = min(count, gliding), heard = min(read, count)
         var (low, loss) = (rear.low, rear.now)
-        for index in 0..<count {
-            if index < gliding { loss = index + 1 == gliding ? rear.goal : loss + rear.step }
-            let sample = (index < read ? voice[index] : 0) + Self.inaudible
+        precondition(heard <= voice.count && Self.history + count <= line.count)
+        func pass(_ sample: Float) -> Float {
+            let sample = sample + Self.inaudible
             let change = (sample - low) * Self.rearPole
             let bass = low + change
             low = bass + change
-            line[Self.history + index] = bass + (sample - bass) * loss
+            return bass + (sample - bass) * loss
         }
+        for index in 0..<moving {
+            loss = index + 1 == gliding ? rear.goal : loss + rear.step
+            line[Self.history &+ index] = pass(index < heard ? voice[index] : 0)
+        }
+        if moving < heard {
+            for index in moving..<heard { line[Self.history &+ index] = pass(voice[index]) }
+        }
+        for index in max(moving, heard)..<count { line[Self.history &+ index] = pass(0) }
         (rear.low, rear.now) = (low.isFinite ? low : 0, loss)
     }
 
-    private func hear(_ count: Int, _ side: inout Glide<SIMD2<Float>>, _ gain: inout LoomAudioRamp, to ear: inout [Float]) {
-        var (low, place, level) = (side.low, side.now, gain)
-        var (whole, weights) = Self.taps(place.x)
-        for index in 0..<count {
-            if index < gliding {
-                place = index + 1 == gliding ? side.goal : place + side.step
-                (whole, weights) = Self.taps(place.x)
-            }
-            let at = Self.history + index - whole
-            let taps = SIMD4(line[at - 1], line[at], line[at + 1], line[at + 2]) * weights
-            let sample = (taps.x + taps.y) + (taps.z + taps.w)
+    private mutating func hear(_ count: Int, _ gain: inout LoomAudioRamp, into block: inout LoomAudioBlock) {
+        precondition(count <= block.left.count && count <= block.right.count)
+        var level = gain, low = SIMD2(left.low, right.low)
+        var delay = SIMD2(left.now.x, right.now.x), shade = SIMD2(left.now.y, right.now.y)
+        func pair(_ first: Int, _ second: Int) -> SIMD2<Float> { SIMD2(line[first], line[second]) }
+        var taps = Taps(delay), a = SIMD2<Float>.zero, b = a, c = a
+        func recall(at index: Int) {
+            let first = Self.history + index - taps.left, second = Self.history + index - taps.right
+            (a, b, c) = (pair(first - 1, second - 1), pair(first, second), pair(first + 1, second + 1))
+        }
+        @inline(__always)
+        func add(at index: Int) {
+            let next = Self.history &+ 2 &+ index, d = pair(next &- taps.left, next &- taps.right)
+            let sample = taps.sample(a, b, c, d)
+            (a, b, c) = (b, c, d)
             let change = (sample - low) * Self.shadowPole
             let bass = low + change
             low = bass + change
-            ear[index] += (bass + (sample - bass) * place.y) * level.next()
+            let shaded: SIMD2<Float> = bass + (sample - bass) * shade
+            let heard = shaded * level.next()
+            block.left[index] += heard.x
+            block.right[index] += heard.y
         }
+        recall(at: 0)
+        let moving = min(count, gliding), delayStep = SIMD2(left.step.x, right.step.x), shadeStep = SIMD2(left.step.y, right.step.y)
+        for index in 0..<moving {
+            let isLast = index + 1 == gliding, (first, second) = (taps.left, taps.right)
+            delay = isLast ? SIMD2(left.goal.x, right.goal.x) : delay + delayStep
+            shade = isLast ? SIMD2(left.goal.y, right.goal.y) : shade + shadeStep
+            taps = Taps(delay)
+            if taps.left != first || taps.right != second { recall(at: index) }
+            add(at: index)
+        }
+        for index in moving..<count { add(at: index) }
         gain = level
-        (side.low, side.now) = (low.isFinite ? low : 0, place)
+        (left.low, right.low) = (low.x.isFinite ? low.x : 0, low.y.isFinite ? low.y : 0)
+        (left.now, right.now) = (SIMD2(delay.x, shade.x), SIMD2(delay.y, shade.y))
     }
 
-    private static func taps(_ delay: Float) -> (Int, SIMD4<Float>) {
-        let whole = delay.rounded(.up)
-        let t = whole - delay
-        let first = ((2 - t) * t - 1) * t * 0.5
-        let second = ((3 * t - 5) * t * t + 2) * 0.5
-        let third = ((4 - 3 * t) * t + 1) * t * 0.5
-        let fourth = (t - 1) * t * t * 0.5
-        return (Int(whole), SIMD4(first, second, third, fourth))
+    private struct Taps {
+        let left: Int
+        let right: Int
+        private let first, second, third, fourth: SIMD2<Float>
+
+        @inline(__always)
+        init(_ delay: SIMD2<Float>) {
+            let whole = delay.rounded(.up)
+            let t: SIMD2<Float> = whole - delay
+            let inner: SIMD2<Float> = (2 - t) * t - 1
+            let early: SIMD2<Float> = (3 * t - 5) * t * t
+            let late: SIMD2<Float> = (4 - 3 * t) * t + 1
+            let outer: SIMD2<Float> = (t - 1) * t * t
+            first = inner * t * 0.5
+            second = (early + 2) * 0.5
+            third = late * t * 0.5
+            fourth = outer * 0.5
+            (left, right) = (Self.integer(whole.x), Self.integer(whole.y))
+        }
+
+        private static func integer(_ whole: Float) -> Int { Int((whole + 8_388_608).bitPattern & 0x7F_FFFF) }
+
+        func sample(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>) -> SIMD2<Float> {
+            let early: SIMD2<Float> = a * first + b * second
+            let late: SIMD2<Float> = c * third + d * fourth
+            return early + late
+        }
     }
 }

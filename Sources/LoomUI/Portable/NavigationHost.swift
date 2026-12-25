@@ -152,6 +152,7 @@ open class LoomNavigationHost: LoomScreenHost {
         if existing == nil { screen.view.frame = layout.owner }
         else { screen.updateFrame(layout.owner, inset: rect.minY, transition: transition) }
         screen.hostedHeaderOverflow?(plan.offset, transition)
+        screen.hostedHeaderOffset?(plan.offset, transition.curve)
         return page
     }
 
@@ -304,9 +305,9 @@ open class LoomNavigationHost: LoomScreenHost {
 
     open override var canBecomeResponder: Bool { false }
 
-    open override func updateContainerContentInsets(_ insets: NSEdgeInsets, transition: ContainedViewLayoutTransition) {
-        super.updateContainerContentInsets(insets, transition: transition)
-        for screen in stack.reversed() { screen.updateContainerContentInsets(insets, transition: transition) }
+    open override func updateContainerContentInsets(_ insets: NSEdgeInsets) {
+        super.updateContainerContentInsets(insets)
+        for screen in stack.reversed() { screen.updateContainerContentInsets(insets, transition: .immediate) }
     }
 
     public func stackInsert(_ controller: LoomScreenHost, at: Int) {

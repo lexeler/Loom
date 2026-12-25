@@ -15,10 +15,9 @@ open class LoomPresentedWindow: LoomViewWindow {
     public static weak var presenter: LoomWindowPresenter?
 
     public var name = "Window"
-    public var title = "" { didSet { Self.presenter?.setTitle(self, title) } }
+    open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize = CGSize.zero
     public var ignoresMouseEvents = false
-    public var isMovable = true
     public var closeInterceptor: (() -> Bool)?
     public var onToggleFullScreen: ((Bool) -> Void)?
     public var _canBecomeKey = true
@@ -36,9 +35,12 @@ open class LoomPresentedWindow: LoomViewWindow {
 
     open override func makeKeyAndOrderFront(_ sender: Any?) {
         show(true)
-        if _canBecomeKey { super.makeKeyAndOrderFront(sender) }
+        if canBecomeKey { super.makeKeyAndOrderFront(sender) }
     }
 
+    open override var isFullScreen: Bool? { super.isFullScreen ?? isShownFullScreen }
+    open override var canBecomeKey: Bool { _canBecomeKey }
+    open override func orderFrontRegardless() { show(true) }
     public func orderFront(_ sender: Any?) { show(true) }
     public func orderOut(_ sender: Any?) { show(false) }
 
@@ -140,18 +142,6 @@ open class LoomPictureLayer: LoomLayerProvider {
 }
 
 public extension LoomHostView {
-    func _change(pos position: CGPoint, animated: Bool, duration: Double = 0.2, completion: ((Bool) -> Void)? = nil) {
-        guard let layer else { return completion?(true) ?? () }
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: .easeOut) : .immediate
-        transition.updateFrame(layer: layer, frame: CGRect(origin: position, size: frame.size), completion: completion)
-    }
-
-    func _change(opacity: CGFloat, animated: Bool, duration: Double = 0.2, completion: ((Bool) -> Void)? = nil) {
-        guard let layer else { return completion?(true) ?? () }
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: .easeOut) : .immediate
-        transition.updateAlpha(layer: layer, alpha: opacity, completion: completion)
-    }
-
     func trackHover(moved: ((CGPoint?) -> Void)? = nil, exited: @escaping () -> Void = {}) -> LoomEventMonitor {
         var inside = false
         return LoomView.input.monitor([.moved]) { [weak self] event in

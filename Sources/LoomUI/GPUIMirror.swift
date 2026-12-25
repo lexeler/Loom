@@ -150,10 +150,10 @@ final class GPUIMirror {
 
     private func forgetTree() {
         for state in roster.members { state.detach() }
-        roster.removeAll()
+        change(\.roster, from: GPUIRoster()) { $0.removeAll() }
         rootState = nil
-        dropped.removeAll()
-        emitted.removeAll()
+        change(\.dropped, from: GPUIDropped()) { $0.removeAll() }
+        change(\.emitted) { $0.removeAll() }
         isStill = false
     }
 
@@ -204,16 +204,16 @@ final class GPUIMirror {
         statistics = Statistics()
         swap(&items, &lastItems)
         swap(&natives, &lastNatives)
-        items.removeAll(keepingCapacity: true)
-        natives.removeAll(keepingCapacity: true)
-        reuses.removeAll(keepingCapacity: true)
-        emitted.removeAll(keepingCapacity: true)
+        change(\.items) { $0.removeAll(keepingCapacity: true) }
+        change(\.natives) { $0.removeAll(keepingCapacity: true) }
+        change(\.reuses, from: GPUIRepeats()) { $0.removeAll(keepingCapacity: true) }
+        change(\.emitted) { $0.removeAll(keepingCapacity: true) }
         animates = false
         volatile = 0
         extent = .null
         isSnapped = false
         delay = 0
-        onlyChild.removeAll(keepingCapacity: true)
+        change(\.onlyChild, from: [:]) { $0.removeAll(keepingCapacity: true) }
         colors.trim()
         resources.beginFrame()
         videoFrames.beginFrame()
@@ -250,7 +250,7 @@ final class GPUIMirror {
     private func checkRoster() -> Bool {
         var missed = false
         for _ in 0 ..< roster.checksPerFrame {
-            let state = roster.nextToCheck()
+            let state = change(\.roster, from: GPUIRoster()) { $0.nextToCheck() }
             guard !state.isStale, !state.isAnimated else { continue }
             let fresh = GPUILayerState(state.layer, colors: colors)
             fresh.isRoot = state.isRoot
@@ -278,24 +278,24 @@ final class GPUIMirror {
         }
         let state = GPUILayerState(layer, colors: colors)
         state.parent = parent
-        roster.add(state, as: id)
+        change(\.roster, from: GPUIRoster()) { $0.add(state, as: id) }
         return state
     }
 
     private func drop(_ state: GPUILayerState, from parent: GPUILayerState) {
         let id = ObjectIdentifier(state.layer)
         guard state.parent === parent, roster[id] === state else { return }
-        roster.remove(state, as: id)
+        change(\.roster, from: GPUIRoster()) { $0.remove(state, as: id) }
         state.parent = nil
         state.emitted = nil
         for child in state.children { drop(child, from: state) }
         if let mask = state.mask { drop(mask, from: state) }
         state.detach()
-        dropped.append(state)
+        change(\.dropped, from: GPUIDropped()) { $0.append(state) }
     }
 
     private func forgetDropped(all: Bool) {
-        dropped.release(all: all)
+        change(\.dropped, from: GPUIDropped()) { $0.release(all: all) }
     }
 
     func children(of state: GPUILayerState) -> [GPUILayerState] {
@@ -327,7 +327,9 @@ final class GPUIMirror {
             if matches { position += 1 }
         }
         removed += old[position ..< gone.upperBound].filter { !lookedUp.contains(ObjectIdentifier($0.layer)) }
-        state.children.replaceSubrange(gone, with: added)
+        var children = old
+        children.replaceSubrange(gone, with: added)
+        state.children = children
         state.checksBlend = true
         state.checksOrder = true
         for child in removed { drop(child, from: state) }
@@ -353,8 +355,8 @@ final class GPUIMirror {
     }
 
     private func forgetReuse(from first: Int) {
-        reuses.forget(from: first)
-        emitted.forget(from: first)
+        change(\.reuses, from: GPUIRepeats()) { $0.forget(from: first) }
+        change(\.emitted) { $0.forget(from: first) }
     }
 
     private func walkRoot(_ root: CALayer, size: CGSize) {
@@ -407,7 +409,7 @@ final class GPUIMirror {
         let key = ObjectIdentifier(type)
         if let kind = kinds[key] { return kind }
         let kind = Self.classes.kind { type.isSubclass(of: $0) }
-        kinds[key] = kind
+        change(\.kinds, from: [:]) { $0[key] = kind }
         return kind
     }
 
@@ -426,32 +428,50 @@ final class GPUIMirror {
 
     func color(_ color: CGColor?) -> UInt32 { colors.color(color) }
 
-    func emit(_ item: GPUIItem) { items.append(item) }
+    @inline(__always)
+    private func change<Element>(_ list: ReferenceWritableKeyPath<GPUIMirror, [Element]>, _ edit: (inout [Element]) -> Void) {
+        change(list, from: [], edit)
+    }
+
+    @inline(__always)
+    private func change<Value, Answer>(_ value: ReferenceWritableKeyPath<GPUIMirror, Value>, from empty: Value, _ edit: (inout Value) -> Answer) -> Answer {
+        var taken = empty
+        swap(&taken, &self[keyPath: value])
+        let answer = edit(&taken)
+        swap(&taken, &self[keyPath: value])
+        return answer
+    }
+
+    func emit(_ item: GPUIItem) {
+        change(\.items) { $0.append(item) }
+    }
 
     func recolor(from index: Int, _ convert: (UInt32) -> UInt32) {
         forgetReuse(from: index)
-        for position in items.indices.dropFirst(index) {
-            switch items[position] {
-            case var .quad(quad):
-                quad.fill = convert(quad.fill)
-                quad.border = convert(quad.border)
-                quad.shadow.color = convert(quad.shadow.color)
-                items[position] = .quad(quad)
-            case var .gradient(gradient):
-                for stop in gradient.stops.indices { gradient.stops[stop].color = convert(gradient.stops[stop].color) }
-                items[position] = .gradient(gradient)
-            case var .path(path):
-                path.color = convert(path.color)
-                items[position] = .path(path)
-            case var .beginShadow(shadow):
-                shadow.color = convert(shadow.color)
-                items[position] = .beginShadow(shadow)
-            case var .backdrop(backdrop):
-                backdrop.tint = convert(backdrop.tint)
-                backdrop.fallback = convert(backdrop.fallback)
-                items[position] = .backdrop(backdrop)
-            default:
-                break
+        change(\.items) { items in
+            for position in items.indices.dropFirst(index) {
+                switch items[position] {
+                case var .quad(quad):
+                    quad.fill = convert(quad.fill)
+                    quad.border = convert(quad.border)
+                    quad.shadow.color = convert(quad.shadow.color)
+                    items[position] = .quad(quad)
+                case var .gradient(gradient):
+                    for stop in gradient.stops.indices { gradient.stops[stop].color = convert(gradient.stops[stop].color) }
+                    items[position] = .gradient(gradient)
+                case var .path(path):
+                    path.color = convert(path.color)
+                    items[position] = .path(path)
+                case var .beginShadow(shadow):
+                    shadow.color = convert(shadow.color)
+                    items[position] = .beginShadow(shadow)
+                case var .backdrop(backdrop):
+                    backdrop.tint = convert(backdrop.tint)
+                    backdrop.fallback = convert(backdrop.fallback)
+                    items[position] = .backdrop(backdrop)
+                default:
+                    break
+                }
             }
         }
     }
@@ -470,7 +490,7 @@ final class GPUIMirror {
 
     func scoped(_ push: GPUIItem, _ pop: GPUIItem, _ draw: () -> Void) {
         let mark = items.count
-        items.append(push)
+        emit(push)
         if case .pushTransform = push {
             pushes += 1
             draw()
@@ -478,7 +498,7 @@ final class GPUIMirror {
         } else {
             draw()
         }
-        if items.count == mark + 1 { items.removeLast() } else { items.append(pop) }
+        if items.count == mark + 1 { change(\.items) { $0.removeLast() } } else { emit(pop) }
     }
 
     func children(of node: GPUIMirrorNode, transform: CATransform3D = CATransform3DIdentity, opacity: Float = 1, delay: Double = 0) {
@@ -491,12 +511,16 @@ final class GPUIMirror {
         self.delay += delay
         defer { self.delay = saved }
         let state = node.state
-        var space = node.space
-        if !CATransform3DIsIdentity(transform) {
+        let space: GPUIMirrorSpace
+        if CATransform3DIsIdentity(transform) {
+            space = node.space
+        } else {
             let anchor = state.geometry.anchor
             let x = node.bounds.origin.x + anchor.x * node.bounds.size.width, y = node.bounds.origin.y + anchor.y * node.bounds.size.height
             let around = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-x, -y, 0), transform), CATransform3DMakeTranslation(x, y, 0))
-            space.local = GPUIMirrorSpace.flattened(LoomTransform3D(around), around: CGPoint(x: node.bounds.midX, y: node.bounds.midY)).concatenating(space.local)
+            var turned = node.space
+            turned.local = GPUIMirrorSpace.flattened(LoomTransform3D(around), around: CGPoint(x: node.bounds.midX, y: node.bounds.midY)).concatenating(turned.local)
+            space = turned
         }
         grouped(opacity) {
             var ordered = sublayers
@@ -515,7 +539,7 @@ final class GPUIMirror {
             }
             for sublayer in ordered {
                 visit(sublayer, parent: state, space: space)
-                if sublayer === flattened { items.append(.popLayer) }
+                if sublayer === flattened { emit(.popLayer) }
             }
         }
     }
@@ -523,25 +547,29 @@ final class GPUIMirror {
     private func grouped(_ opacity: Float, _ draw: () -> Void) {
         guard opacity < 1 else { return draw() }
         let mark = items.count
-        items.append(.pushOpacity(opacity))
+        emit(.pushOpacity(opacity))
         draw()
         if items.count == mark + 1 {
-            items.removeLast()
+            change(\.items) { $0.removeLast() }
         } else if items.count == mark + 2, let faded = Self.faded(items[mark + 1], opacity) {
-            items.removeLast()
-            items[mark] = faded
+            change(\.items) {
+                $0.removeLast()
+                $0[mark] = faded
+            }
             forgetReuse(from: mark)
         } else if let resource = Self.sliced(items[(mark + 1)...]) {
-            items.remove(at: mark)
-            forgetReuse(from: mark)
-            for index in mark ..< items.count {
-                if case var .image(image) = items[index], image.resource == resource {
-                    image.opacity *= opacity
-                    items[index] = .image(image)
+            change(\.items) { items in
+                items.remove(at: mark)
+                for index in mark ..< items.count {
+                    if case var .image(image) = items[index], image.resource == resource {
+                        image.opacity *= opacity
+                        items[index] = .image(image)
+                    }
                 }
             }
+            forgetReuse(from: mark)
         } else {
-            items.append(.popOpacity)
+            emit(.popOpacity)
         }
     }
 
@@ -588,9 +616,8 @@ final class GPUIMirror {
         let start = items.count, native = natives.count
         if move.leaves {
             statistics.reused += 1
-            var next = known
-            next.leave(in: sequence, depth: pushes, items: start, natives: native, space: space, extent: move.extent)
-            keep(state, as: next)
+            state.emitted?.leave(in: sequence, depth: pushes, items: start, natives: native, space: space, extent: move.extent)
+            keep(state, extent: move.extent, isSnapped: known.isSnapped)
             return true
         }
         if move.shift != .zero {
@@ -598,7 +625,7 @@ final class GPUIMirror {
         } else if !known.items.isEmpty {
             repeatItems(known.items)
         }
-        if !known.natives.isEmpty { natives.append(contentsOf: lastNatives[known.natives]) }
+        if !known.natives.isEmpty { change(\.natives) { $0.append(contentsOf: lastNatives[known.natives]) } }
         keep(state, known, items: start, natives: native, in: space, extent: move.extent)
         return true
     }
@@ -608,82 +635,83 @@ final class GPUIMirror {
               let next = known.rewrap(lastItems, in: space, frame: sequence, scale: scale, pushesTransform: state.pushesTransform,
                                       opacity: (state.emittedOpacity, state.opacity)) else { return false }
         let start = items.count
-        if let transform = next.transform { items.append(.pushTransform(transform)) }
-        if let opacity = next.opacity { items.append(.pushOpacity(opacity)) }
+        if let transform = next.transform { emit(.pushTransform(transform)) }
+        if let opacity = next.opacity { emit(.pushOpacity(opacity)) }
         if next.shift == .zero {
             repeatItems(next.content)
         } else if !copy(next.content, by: next.shift) {
-            items.removeSubrange(start...)
+            change(\.items) { $0.removeSubrange(start...) }
             return false
         }
-        if next.opacity != nil { items.append(.popOpacity) }
-        if next.transform != nil { items.append(.popTransform) }
+        if next.opacity != nil { emit(.popOpacity) }
+        if next.transform != nil { emit(.popTransform) }
         keep(state, known, items: start, natives: natives.count, in: space, extent: next.extent)
         state.emittedOpacity = state.opacity
         return true
     }
 
     private func repeatItems(_ range: Range<Int>) {
-        reuses.append((items.count, range))
+        let start = items.count
+        change(\.reuses, from: GPUIRepeats()) { $0.append((start, range)) }
         for item in lastItems[range] { resources.keep(item) }
-        items.append(contentsOf: lastItems[range])
+        change(\.items) { $0.append(contentsOf: lastItems[range]) }
     }
 
     private func keep(_ state: GPUILayerState, _ known: GPUIEmission, items start: Int, natives native: Int, in space: GPUIMirrorSpace, extent moved: CGRect) {
         statistics.reused += 1
         statistics.unsupported += known.unsupported
         statistics.drawn += known.drawn
-        var next = known
-        next.reuse(in: sequence, depth: pushes, items: start, natives: native, space: space, extent: moved)
-        keep(state, as: next)
+        state.emitted?.reuse(in: sequence, depth: pushes, items: start, natives: native, space: space, extent: moved)
+        keep(state, extent: moved, isSnapped: known.isSnapped)
     }
 
-    private func keep(_ state: GPUILayerState, as next: GPUIEmission) {
-        state.emitted = next
-        extent = extent.union(next.extent)
-        isSnapped = isSnapped || next.isSnapped
-        emitted.append(state)
+    private func keep(_ state: GPUILayerState, extent moved: CGRect, isSnapped snapped: Bool) {
+        extent = extent.union(moved)
+        isSnapped = isSnapped || snapped
+        change(\.emitted) { $0.append(state) }
     }
 
     private func copy(_ range: Range<Int>, by shift: CGPoint) -> Bool {
         guard !range.isEmpty else { return true }
-        let start = items.count
-        var depth = 0
-        for item in lastItems[range] {
-            resources.keep(item)
-            switch item {
-            case var .pushTransform(transform):
-                if depth == 0 {
-                    transform.tx += shift.x
-                    transform.ty += shift.y
+        return change(\.items, from: []) { items in
+            let start = items.count
+            var depth = 0
+            for item in lastItems[range] {
+                resources.keep(item)
+                switch item {
+                case var .pushTransform(transform):
+                    if depth == 0 {
+                        transform.tx += shift.x
+                        transform.ty += shift.y
+                    }
+                    depth += 1
+                    items.append(.pushTransform(transform))
+                case .popTransform:
+                    depth -= 1
+                    items.append(item)
+                case var .quad(quad) where depth == 0:
+                    quad.rect = quad.rect.offsetBy(dx: shift.x, dy: shift.y)
+                    items.append(.quad(quad))
+                case var .image(image) where depth == 0:
+                    image.rect = image.rect.offsetBy(dx: shift.x, dy: shift.y)
+                    items.append(.image(image))
+                case var .text(run) where depth == 0:
+                    run.rect = run.rect.offsetBy(dx: shift.x, dy: shift.y)
+                    items.append(.text(run))
+                case var .gradient(gradient) where depth == 0:
+                    gradient.rect = gradient.rect.offsetBy(dx: shift.x, dy: shift.y)
+                    items.append(.gradient(gradient))
+                case let .pushClip(rect, radii) where depth == 0:
+                    items.append(.pushClip(rect.offsetBy(dx: shift.x, dy: shift.y), radii))
+                case .path where depth == 0, .backdrop where depth == 0:
+                    items.removeSubrange(start...)
+                    return false
+                default:
+                    items.append(item)
                 }
-                depth += 1
-                items.append(.pushTransform(transform))
-            case .popTransform:
-                depth -= 1
-                items.append(item)
-            case var .quad(quad) where depth == 0:
-                quad.rect = quad.rect.offsetBy(dx: shift.x, dy: shift.y)
-                items.append(.quad(quad))
-            case var .image(image) where depth == 0:
-                image.rect = image.rect.offsetBy(dx: shift.x, dy: shift.y)
-                items.append(.image(image))
-            case var .text(run) where depth == 0:
-                run.rect = run.rect.offsetBy(dx: shift.x, dy: shift.y)
-                items.append(.text(run))
-            case var .gradient(gradient) where depth == 0:
-                gradient.rect = gradient.rect.offsetBy(dx: shift.x, dy: shift.y)
-                items.append(.gradient(gradient))
-            case let .pushClip(rect, radii) where depth == 0:
-                items.append(.pushClip(rect.offsetBy(dx: shift.x, dy: shift.y), radii))
-            case .path where depth == 0, .backdrop where depth == 0:
-                items.removeSubrange(start...)
-                return false
-            default:
-                items.append(item)
             }
+            return true
         }
-        return true
     }
 
     private func visit(_ state: GPUILayerState, parent: GPUILayerState, space: GPUIMirrorSpace) {
@@ -703,7 +731,7 @@ final class GPUIMirror {
         }
         if waits { refresh(state) }
         guard state.opacity > 0.001, state.kind != .backdrop else { return }
-        let placed = space.child(state.geometry, of: parent.geometry)
+        let placed = state.space(in: space, of: parent)
         guard !placed.facesAway else { return }
         let redrawn = state.takeRedraw()
         if clean, !redrawn, state.opacity == state.emittedOpacity ? reuse(state, in: placed.space) || rewrap(state, in: placed.space) : rewrap(state, in: placed.space) { return }
@@ -717,8 +745,8 @@ final class GPUIMirror {
             isSnapped = isSnapped || wasSnapped
         }
         if let known = state.emitted, known.hasMoved(before: sequence) {
-            for child in state.children { child.emitted?.follow(known) }
-            state.mask?.emitted?.follow(known)
+            for child in state.children { child.follow(known) }
+            state.mask?.follow(known)
         }
         state.emitted = nil
         emit(state, space: placed.space)
@@ -726,7 +754,7 @@ final class GPUIMirror {
         state.emittedOpacity = state.opacity
         state.emitted = GPUIEmission(in: sequence, depth: pushes, items: start ..< items.count, natives: native ..< natives.count, extent: extent, isSnapped: isSnapped,
                                      space: placed.space, unsupported: statistics.unsupported - unsupported, drawn: statistics.drawn - drawn)
-        emitted.append(state)
+        change(\.emitted) { $0.append(state) }
     }
 
     private func staysOutside(_ state: GPUILayerState, of parent: GPUILayerState, in space: GPUIMirrorSpace) -> Bool {
@@ -787,8 +815,7 @@ final class GPUIMirror {
         state.preparedImage = resources.prepare(image, replacing: state.preparedImage)
     }
 
-    private func placed(_ target: GPUIMirrorNode, opacity: Float, sublayers: [GPUILayerState]) {
-        var node = target
+    private func placed(_ node: GPUIMirrorNode, opacity: Float, sublayers: [GPUILayerState]) {
         node.state.pushesTransform = false
         if node.kind == .transform {
             grouped(opacity) { children(of: node, sublayers: sublayers) }
@@ -799,10 +826,10 @@ final class GPUIMirror {
         }
         node.state.pushesTransform = true
         guard let pushed = node.space.pushed() else { return }
-        node.space = pushed.space
+        let inner = GPUIMirrorNode(state: node.state, space: pushed.space)
         let outer = extent
         extent = .null
-        scoped(.pushTransform(pushed.transform), .popTransform) { masked(node, opacity: opacity, sublayers: sublayers) }
+        scoped(.pushTransform(pushed.transform), .popTransform) { masked(inner, opacity: opacity, sublayers: sublayers) }
         extent = extent.isNull ? outer : outer.union(extent.applying(pushed.transform))
     }
 
@@ -862,8 +889,7 @@ final class GPUIMirror {
         }
         guard !mask.isHidden else { return }
         if let clip = hook?.clip(mask, of: node, in: self) ?? plainClip(mask, of: node) {
-            var inner = node
-            inner.space.clip = node.space.clip.intersection(clip.rect)
+            let inner = node.clipped(to: clip.rect)
             include(clip.rect)
             guard !inner.space.clip.isEmpty else { return }
             let outer = extent
@@ -872,22 +898,22 @@ final class GPUIMirror {
             return
         }
         let mark = items.count
-        items.append(.beginMask)
+        emit(.beginMask)
         let unsupported = statistics.unsupported
         visit(mask, parent: node.state, space: node.space)
         if items.count == mark + 1 {
-            items.removeLast()
+            change(\.items) { $0.removeLast() }
             if statistics.unsupported > unsupported { grouped(opacity) { paint(node, sublayers: sublayers) } }
             return
         }
         let content = items.count
-        items.append(.maskContent)
+        emit(.maskContent)
         grouped(opacity) { paint(node, sublayers: sublayers) }
         if items.count == content + 1 {
-            items.removeSubrange(mark...)
+            change(\.items) { $0.removeSubrange(mark...) }
             forgetReuse(from: mark)
         } else {
-            items.append(.endMask)
+            emit(.endMask)
         }
     }
 
@@ -907,10 +933,12 @@ final class GPUIMirror {
             path.append((parent, current))
             child = parent
         }
-        if child === node.layer {
-            for (parent, only) in path { onlyChild[ObjectIdentifier(parent)] = .some(only) }
-        } else {
-            onlyChild[ObjectIdentifier(node.layer)] = .some(nil)
+        change(\.onlyChild, from: [:]) { known in
+            if child === node.layer {
+                for (parent, only) in path { known[ObjectIdentifier(parent)] = .some(only) }
+            } else {
+                known[ObjectIdentifier(node.layer)] = .some(nil)
+            }
         }
         return color(tint)
     }
@@ -951,9 +979,11 @@ final class GPUIMirror {
         volatile += 1
         forgetReuse(from: first)
         let visible = clip.applying(node.space.surface)
-        for index in native ..< natives.count {
-            let area = natives[index].intersection(visible)
-            natives[index] = area.isNull ? .zero : area
+        change(\.natives) { natives in
+            for index in native ..< natives.count {
+                let area = natives[index].intersection(visible)
+                natives[index] = area.isNull ? .zero : area
+            }
         }
     }
 
@@ -968,7 +998,7 @@ final class GPUIMirror {
 
     private func shadowPath(_ path: CGPath, in node: GPUIMirrorNode) {
         let item = GPUIItem.path(GPUIPath(resource: resources.path(path), color: 0x000000FF))
-        withLocalSpace(node) { _ in items.append(item) }
+        withLocalSpace(node) { _ in emit(item) }
     }
 
     private func paintContent(_ node: GPUIMirrorNode, sublayers: [GPUILayerState]) {
@@ -992,7 +1022,7 @@ final class GPUIMirror {
                 if let video = videoFrames.frame(of: node.layer) { return paint(video, in: node) }
             }
             let area = rect.intersection(node.space.clip)
-            if !area.isNull, !area.isEmpty { natives.append(area.applying(node.space.surface)) }
+            if !area.isNull, !area.isEmpty { change(\.natives) { $0.append(area.applying(node.space.surface)) } }
             return
         }
         let first = items.count
@@ -1003,18 +1033,16 @@ final class GPUIMirror {
         if visible, node.kind != .material || hook == nil { quad.fill = state.background }
         if !masks, state.shadowOpacity > 0 { shadow(node, into: &quad) }
         let hasBase = quad.fill != 0 || quad.shadow.color != 0
-        if hasBase { items.append(.quad(quad)) }
+        if hasBase { emit(.quad(quad)) }
         let base = items.count
-        var walks = true
         let clips = masks && (!radii.isZero || !rect.contains(node.space.clip))
-        var inner = node
-        if masks {
-            if !clips, rect.width > 0 { include(.infinite) }
-            inner.space.clip = node.space.clip.intersection(rect)
-        }
+        if masks, !clips, rect.width > 0 { include(.infinite) }
+        let inner = masks ? node.clipped(to: rect) : node
         let outer = extent
         let contents = visible || (!masks && contentsOverflow(node)) ? contents(of: node) : nil
+        var walks = true
         if node.kind.isSpecial {
+            var drewSubtree = false
             let draw = {
                 if inner.kind == .emitter {
                     self.particles(inner)
@@ -1023,18 +1051,19 @@ final class GPUIMirror {
                 switch self.hook?.paint(inner, in: self) ?? .unsupported {
                 case .unsupported: self.statistics.unsupported += 1
                 case .paint: break
-                case .subtree: walks = false
+                case .subtree: drewSubtree = true
                 }
             }
             if clips { scoped(.pushClip(rect, radii), .popClip, draw) } else { draw() }
-            if visible, glassTint != 0 { items.append(.quad(GPUIQuad(rect: rect, radii: radii, fill: glassTint))) }
+            walks = !drewSubtree
+            if visible, glassTint != 0 { emit(.quad(GPUIQuad(rect: rect, radii: radii, fill: glassTint))) }
         }
         let hasChildren = walks && !sublayers.isEmpty
         let flattened = hasChildren && visible ? flattens(node, sublayers: sublayers) : nil
         let draw = {
             if flattened != nil {
-                self.items.append(.pushLayer)
-                if state.background & 0xFF == 0xFF { self.items.append(.quad(GPUIQuad(rect: rect, fill: state.background))) }
+                self.emit(.pushLayer)
+                if state.background & 0xFF == 0xFF { self.emit(.quad(GPUIQuad(rect: rect, fill: state.background))) }
             }
             if let contents { self.image(contents, in: inner, rounded: false) }
             if let drawing = state.drawing { self.draw(drawing, in: inner) }
@@ -1053,9 +1082,9 @@ final class GPUIMirror {
             if hasBase, items.count == base, quad.rect == rect {
                 quad.borderWidth = width
                 quad.border = state.border
-                items[base - 1] = .quad(quad)
+                change(\.items) { $0[base - 1] = .quad(quad) }
             } else {
-                items.append(.quad(GPUIQuad(rect: rect, radii: radii, borderWidth: width, border: state.border)))
+                emit(.quad(GPUIQuad(rect: rect, radii: radii, borderWidth: width, border: state.border)))
             }
         }
         if items.count > first { statistics.drawn += 1 }
@@ -1069,7 +1098,7 @@ final class GPUIMirror {
         if box == quad.rect, radii == quad.radii {
             quad.shadow = drawn
         } else {
-            items.append(.quad(GPUIQuad(rect: box, radii: radii, shadow: drawn)))
+            emit(.quad(GPUIQuad(rect: box, radii: radii, shadow: drawn)))
         }
     }
 
@@ -1162,7 +1191,7 @@ final class GPUIMirror {
             isSnapped = isSnapped || text.hasQuotes || figures?.quads.isEmpty == false
             if figures == nil {
                 if let picture = text.picture {
-                    if let shown = resources.picture(picture, in: node.layer) { return items.append(.image(GPUIImage(resource: shown.resource, rect: target))) }
+                    if let shown = resources.picture(picture, in: node.layer) { return emit(.image(GPUIImage(resource: shown.resource, rect: target))) }
                     volatile += 1
                 }
                 figures = text.flat
@@ -1170,14 +1199,14 @@ final class GPUIMirror {
         }
         for var quad in figures?.quads ?? [] {
             quad.rect = CGRect(x: target.minX + quad.rect.minX / scale, y: target.minY + quad.rect.minY / scale, width: quad.rect.width / scale, height: quad.rect.height / scale)
-            if quad.rect.intersects(node.space.clip) { items.append(.quad(quad)) }
+            if quad.rect.intersects(node.space.clip) { emit(.quad(quad)) }
         }
         for layer in figures?.layers ?? [] { append(layer, in: target) }
         if !text.spots.isEmpty { append(text, in: target) }
     }
 
     private func append(_ text: GPUIText, in target: CGRect) {
-        items.append(.text(GPUITextRun(resource: resources.text(text), rect: target, size: CGSize(width: text.width, height: text.height), layered: text.layered)))
+        emit(.text(GPUITextRun(resource: resources.text(text), rect: target, size: CGSize(width: text.width, height: text.height), layered: text.layered)))
     }
 
     private func isWhole(_ target: CGRect, of text: GPUIText, in space: GPUIMirrorSpace) -> Bool {
@@ -1197,7 +1226,7 @@ final class GPUIMirror {
             guard quad.rect.intersects(clip) else { return }
             quad.radii = quad.radii.scaled(by: Float(ratio))
             quad.borderWidth *= Float(ratio)
-            items.append(.quad(quad))
+            emit(.quad(quad))
         case let .image(image, rect, source, radius, opacity):
             let target = placed(rect)
             include(target)
@@ -1206,7 +1235,7 @@ final class GPUIMirror {
                 volatile += 1
                 return
             }
-            items.append(.image(GPUIImage(resource: shown.resource, rect: target, radii: GPUIRadii(all: radius * Float(ratio)), source: source, opacity: opacity)))
+            emit(.image(GPUIImage(resource: shown.resource, rect: target, radii: GPUIRadii(all: radius * Float(ratio)), source: source, opacity: opacity)))
         case let .text(text, rect):
             emit(text, in: placed(rect), of: node)
         case let .group(opacity, parts):
@@ -1249,7 +1278,7 @@ final class GPUIMirror {
         guard cut.limits.intersects(node.space.clip) else { return true }
         let radii = rounded ? node.radii : .zero
         if !radii.isZero, cut.leavesGap(in: rect) { return false }
-        items.append(.image(GPUIImage(resource: contents.resource, rect: cut.limits, radii: radii, source: cut.source)))
+        emit(.image(GPUIImage(resource: contents.resource, rect: cut.limits, radii: radii, source: cut.source)))
         return true
     }
 
@@ -1273,7 +1302,7 @@ final class GPUIMirror {
                 shown[particle.cell, default: [:]][particle.tint] = made
                 picture = made
             }
-            items.append(.image(GPUIImage(resource: picture.resource, rect: rect, opacity: particle.opacity)))
+            emit(.image(GPUIImage(resource: picture.resource, rect: rect, opacity: particle.opacity)))
         }
     }
 
@@ -1297,7 +1326,7 @@ final class GPUIMirror {
         for row in 0 ..< 3 {
             for column in 0 ..< 3 {
                 guard let target = slices.target(row: row, column: column), target.intersects(node.space.clip) else { continue }
-                items.append(.image(GPUIImage(resource: contents.resource, rect: target, source: slices.source(row: row, column: column))))
+                emit(.image(GPUIImage(resource: contents.resource, rect: target, source: slices.source(row: row, column: column))))
             }
         }
     }

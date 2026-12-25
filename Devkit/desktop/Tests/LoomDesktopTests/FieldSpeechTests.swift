@@ -59,6 +59,29 @@ final class FieldSpeechTests: XCTestCase {
         XCTAssertEqual(box.characters.reduce(0) { $0 + $1.width }, Double(box.frame.width), accuracy: 0.01)
     }
 
+    func testCharacterFramesExcludeTheFixedPartsOfAField() throws {
+        let screen = try note("news", #".prefix("@").suffix("bot")"#)
+        try select(screen, "0 0 0 4")
+        let field = try XCTUnwrap(screen.painter.field), speech = try speech(screen)
+        XCTAssertEqual(field.edit.selected, "news")
+        let box = try XCTUnwrap(speech.boxes.first.flatMap { $0 })
+        XCTAssertEqual(box.characters.count, 4)
+        for (index, character) in box.characters.enumerated() {
+            let rect = try XCTUnwrap(screen.caret(field.session, index..<index + 1))
+            XCTAssertEqual(box.frame.minX + character.x, rect.minX, accuracy: 0.01)
+            XCTAssertEqual(character.width, rect.width, accuracy: 0.01)
+        }
+    }
+
+    func testAFieldPrefixCanOccupyALineBeforeTheValue() throws {
+        let screen = try note("ab\\ncd", #".lineLimit(4).prefix("名\n@")"#)
+        let speech = try speech(screen)
+        XCTAssertEqual(texts(speech, "ab\ncd"), ["ab\n", "cd"])
+        XCTAssertEqual(speech.runs.runs.map(\.line), [1, 2])
+        try select(screen, "1 0 1 2")
+        XCTAssertEqual(screen.painter.field?.edit.selected, "cd")
+    }
+
     func testWrappedLinesAndBreaksAreRunsOfTheirLines() throws {
         let text = "one two three four five six\n\nend\n"
         let screen = try note("one two three four five six\\n\\nend\\n", ".lineLimit(9)", width: 100)

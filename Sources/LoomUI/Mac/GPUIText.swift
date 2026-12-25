@@ -231,7 +231,10 @@ final class GPUIGlyphFace {
         let box = font.bounds(of: glyph)
         let origin = CGPoint(x: colored ? -box.minX * scale : fraction, y: rise)
         let made = GPUIGlyph(glyph, box: box, font: font, scale: scale, origin: origin, ink: ink, smooth: smooth, colorSpace: colorSpace)
-        glyphs[key] = .some(made)
+        var known: [UInt32: GPUIGlyph?] = [:]
+        swap(&known, &glyphs)
+        known[key] = .some(made)
+        swap(&known, &glyphs)
         Self.drawn += 1
         return made
     }
@@ -343,8 +346,7 @@ final class GPUIText: GPUIDrawing {
             let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
             let left = at.x + (plan.mode == 0 ? box.outset.width : 0), top = at.y + box.outset.height
             let placement = box.canReuseWrappedLines && box.lines.count <= 512 && box.lines.count == box.origins.count
-                ? LinePlacement(box, context: LineContext(origin: CGPoint(x: left, y: top), width: pixels.width,
-                                                         scale: scale, smooth: box.smoothFonts(at: scale), color: color,
+                ? LinePlacement(box, context: LineContext(origin: CGPoint(x: left, y: top), scale: scale, smooth: box.smoothFonts(at: scale), color: color,
                                                          space: plan.key.space, palette: box.paletteIdentity, inks: box.inkColors)) : nil
             let backgrounds = box.backgrounds.isEmpty ? [] : box.backgroundFigures()
             if let refusal = refusal(box) ?? refusal(box, backgrounds, left: left, top: top, width: pixels.width, height: pixels.height, scale: scale)
@@ -444,7 +446,6 @@ final class GPUIText: GPUIDrawing {
 
     private struct LineContext: Equatable {
         let origin: CGPoint
-        let width: Int
         let scale: CGFloat
         let smooth: Bool
         let color: CGColor

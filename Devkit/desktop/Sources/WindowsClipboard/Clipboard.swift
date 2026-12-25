@@ -25,6 +25,7 @@ protocol ClipboardOwner: AnyObject {
 }
 
 final class Clipboard {
+    private static let patience = 0.1
     private let lock = NSLock()
     private let owner: ClipboardOwner
     private var published = Set<Format>()
@@ -40,14 +41,15 @@ final class Clipboard {
     private func access<T>(writing: Bool = false, _ body: () -> T?) -> (value: T, revision: Int)? {
         lock.lock()
         defer { lock.unlock() }
-        for attempt in 0..<5 {
-            guard !cancelled() else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.patience
+        while !cancelled() {
             if owner.open(writing: writing) {
                 let value = cancelled() ? nil : body()
                 guard let revision = owner.close(), let value else { return nil }
                 return (value, Int(revision))
             }
-            if attempt < 4 { Thread.sleep(forTimeInterval: 0.002) }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            Thread.sleep(forTimeInterval: 0.005)
         }
         return nil
     }

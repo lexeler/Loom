@@ -16,25 +16,18 @@ public extension LoomView {
     }
 
     func snapshot(id: String) -> LoomPixelImage? { element(id: id).flatMap { surface.picture(of: $0, scale: max(1, window?.backingScaleFactor ?? 1)) } }
-    var preservesPointerFocus: ((CGPoint) -> Bool)? {
-        get { surface.keepsFocus }
-        set { surface.keepsFocus = newValue }
-    }
-
     func setPointerCursor(_ name: ((CGPoint) -> String?)?) { surface.pointerCursor = name }
     static func keyName(_ event: LoomInputEvent) -> String? { LoomKeyNames.navigation(event.keyCode) }
     func isLifted(_ element: Element) -> Bool { surface.isLifted(element) }
     func renderedImage(ofElement id: String, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
-        guard let element = element(id: id), let image = surface.picture(in: rect(of: element), scale: scale) else { return nil }
-        return (image, rect(of: element))
+        updateIfPending()
+        guard let frame = element(id: id).map({ rect(of: $0) }), let image = renderedImage(of: frame, scale: scale) else { return nil }
+        return (image, frame)
     }
 
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? {
         surface.textAction(at: point).map { hit in (hit.id, hit.payload, hit.frame, hit.cursor) }
     }
-
-    @discardableResult
-    func releaseNativeControl(id: String) -> LoomHostView? { element(id: id).flatMap { releaseNative(for: $0) } }
 
     func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void, retire: @escaping (LoomLazyRowLifetime) -> Void) -> Bool {
         trust == .app && runtime.bindLazyRowResources(to: list, prepare: prepare, retire: retire)

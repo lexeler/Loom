@@ -1,5 +1,5 @@
 use super::{panes, window};
-use gpui::{App, Bounds, Pixels, Size, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -84,22 +84,31 @@ fn settled(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Bounds<Pixels> 
     }
 }
 
-pub fn opening(id: u32, extent: Size<Pixels>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>) {
+fn holder(frame: Bounds<Pixels>, screens: &[(DisplayId, Bounds<Pixels>)]) -> Option<DisplayId> {
+    let shared = screens.iter().map(|(id, screen)| {
+        let size = frame.intersect(screen).size;
+        (*id, f32::from(size.width) * f32::from(size.height))
+    });
+    shared.filter(|(_, area)| *area > 0.).reduce(|most, next| if next.1 > most.1 { next } else { most }).map(|(id, _)| id)
+}
+
+pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
     let least = start.minimum.unwrap_or_default();
     let saved = start.place.and_then(|place| Some((place.state, place.frame()?)));
     let Some((state, mut frame)) = saved else {
-        return (WindowBounds::Windowed(Bounds::centered(None, extent.max(&least), cx)), start.minimum);
+        return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), start.minimum, near);
     };
     frame.size = frame.size.max(&least);
-    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.bounds()).collect();
-    let frame = settled(frame, &screens);
+    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| (display.id(), display.bounds())).collect();
+    let frame = settled(frame, &screens.iter().map(|(_, screen)| *screen).collect::<Vec<_>>());
+    let display = if cfg!(target_os = "windows") { holder(frame, &screens) } else { None };
     let bounds = match state {
         1 => WindowBounds::Maximized(frame),
         2 => WindowBounds::Fullscreen(frame),
         _ => WindowBounds::Windowed(frame),
     };
-    (bounds, start.minimum)
+    (bounds, start.minimum, display)
 }
 
 pub fn report(window: &Window) {
@@ -175,17 +184,28 @@ mod tests {
     }
 
     #[test]
+    fn a_window_belongs_to_the_screen_that_holds_most_of_it() {
+        let [main, side] = [DisplayId::new(1), DisplayId::new(2)];
+        let screens = [(main, bounds(0., 0., 1920., 1080.)), (side, bounds(-1080., -509., 1080., 1920.))];
+        assert_eq!(holder(bounds(100., 100., 500., 400.), &screens), Some(main));
+        assert_eq!(holder(bounds(-790., 227., 500., 400.), &screens), Some(side));
+        assert_eq!(holder(bounds(-300., 100., 500., 400.), &screens), Some(side));
+        assert_eq!(holder(bounds(-250., 100., 500., 400.), &screens), Some(main));
+        assert_eq!(holder(bounds(5000., 100., 500., 400.), &screens), None);
+    }
+
+    #[test]
     fn a_start_is_used_once_and_keeps_the_minimum() {
         TestAppContext::single().update(|cx| {
             loom_host_place_window(90, LoomWindowPlace { state: 1, x: 10., y: 20., width: 300., height: 200. });
             loom_host_limit_window(90, 320., 150.);
-            let (first, least) = opening(90, extent(500., 400.), cx);
+            let (first, least, _) = opening(90, extent(500., 400.), None, cx);
             assert_eq!(first, WindowBounds::Maximized(bounds(10., 20., 320., 200.)));
             assert_eq!(least, Some(extent(320., 150.)));
-            let (second, least) = opening(90, extent(500., 400.), cx);
+            let (second, least, _) = opening(90, extent(500., 400.), None, cx);
             assert_eq!((second.get_bounds().size, least), (extent(500., 400.), None));
             loom_host_place_window(90, LoomWindowPlace { state: 0, x: f32::NAN, y: 0., width: 300., height: 200. });
-            assert_eq!(opening(90, extent(500., 400.), cx).0, second);
+            assert_eq!(opening(90, extent(500., 400.), None, cx).0, second);
         });
     }
 

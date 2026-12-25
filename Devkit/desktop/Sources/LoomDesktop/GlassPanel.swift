@@ -42,6 +42,7 @@ extension Painter {
         }
         let panel = panel(backdrop), radii = panel.radii(own, in: bounds.size)
         if panel.spec.shadow { c.shadow(bounds, radii, dx: 0, dy: 1, blur: 6, Ink(0, 0, 0, 0.12)) }
+        if GlassSetting.frosts, c.isFlat, c.place.isEven { needsWindow = true }
         let isFrosted = GlassSetting.frosts && c.backdrop(panel.frost, bounds, radii)
         c.fill(bounds, radii, isFrosted ? .clear : panel.fill, border: panel.line == nil ? 0 : 0.5, borderInk: panel.line ?? .clear)
     }

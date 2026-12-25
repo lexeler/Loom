@@ -97,7 +97,10 @@ public struct LoomTextEdit: Equatable, Sendable {
         return start < text.endIndex ? text.index(after: start).utf16Offset(in: text) : length
     }
 
-    public func pasted(_ text: String) -> String { multiline ? text : LoomSingleLine.joined(text) ?? text }
+    public func pasted(_ text: String) -> String {
+        guard !multiline, let line = LoomSingleLine.joined(text), !line.isEmpty else { return text }
+        return line
+    }
 
     public static func isWord<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Bool {
         let c = characters[at]

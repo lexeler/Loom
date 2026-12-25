@@ -125,12 +125,14 @@ public enum LoomScreenBuild {
         } catch {
             throw Failure(description: "\(file.path): error: \(error)")
         }
+        #if os(macOS)
         do {
             try LoomShaderBuild.embedLibrary(&document, file: file.path)
         } catch {
             throw Failure(description: "\(file.path): error: \(error)")
         }
-        let data = document.encoded()
+        #endif
+        let data = document.withoutUnusedExpressions().encoded()
         do {
             _ = try Document(data: data, limits: .bundled)
         } catch {
