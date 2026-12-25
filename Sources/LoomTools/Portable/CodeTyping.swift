@@ -122,7 +122,7 @@ struct CodeTyping {
 
     func imports(_ library: String, replacing selection: NSRange = NSRange()) -> Bool {
         if syntax == .loom {
-            let remaining = selection.length == 0 ? source : text.replacingCharacters(in: selection, with: " ")
+            let remaining = selection.length == 0 ? source : text.replacingExactly(in: selection, with: " ")
             return LoomCompletion.imports(library, in: remaining)
         }
         return source.split(whereSeparator: { $0.isNewline }).contains { line in

@@ -561,6 +561,17 @@ extension RasterFrame3D {
             surface.texture = textures.count
             textures.append(texture)
         }
+        if surface.kind != RasterSurface3D.unlit, surface.glyph < 0 {
+            if material.normalScale != 0, asset.textures.indices.contains(material.normalIndex), let map = RasterTexture3D.of(asset.textures[material.normalIndex]) {
+                surface.normalMap = textures.count
+                surface.normalScale = material.normalScale
+                textures.append(map)
+            }
+            if !node.hasMaterialOverride, asset.textures.indices.contains(material.finishIndex), let map = RasterTexture3D.of(asset.textures[material.finishIndex]) {
+                surface.finishMap = textures.count
+                textures.append(map)
+            }
+        }
         let override = node.hasColorOverride ? node.color : nil
         let color = own.flags & MaterialTint3D.overrides != 0 ? own.packed(material: material.packedColor, node: override) : override.map { SceneColor3D.multiplied(material.packedColor, $0) } ?? material.packedColor
         let paint = Self.unpacked(color)

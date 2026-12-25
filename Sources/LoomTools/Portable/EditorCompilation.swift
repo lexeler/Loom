@@ -17,6 +17,14 @@ struct EditorCompilation {
         return document.state[0].initial
     }
 
+    init(_ source: String, configuration: LoomEditorConfiguration) throws {
+        if let isolated = configuration.isolatedCompiler {
+            try self.init(source, compile: isolated)
+        } else {
+            try self.init(source, prelude: configuration.prelude, libraries: configuration.context.libraries, trust: configuration.trust, modules: configuration.moduleResolver, sourceID: configuration.sourceID)
+        }
+    }
+
     init(_ source: String, compile: (String) throws -> Document) throws {
         let start = LoomTraceClock.uptimeNanoseconds()
         self.source = source
@@ -40,3 +48,5 @@ struct EditorCompilation {
         ms = Double(LoomTraceClock.uptimeNanoseconds() - start) / 1_000_000
     }
 }
+
+extension LoomCompilation.Failure: LoomPreviewCompilationFailure {}

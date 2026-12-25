@@ -108,7 +108,7 @@ public struct LoomSegmentsLayout {
 
     public func pressedSlot(at p: CGPoint, slots: [CGRect]) -> Int? {
         guard !slots.isEmpty else { return nil }
-        if compactStyle != nil { return slots.firstIndex { p.x >= $0.minX && p.x < $0.maxX } }
+        if compactStyle != nil { return LoomSegmentsGeometry.slot(at: p.x, frames: slots) }
         if overlapping, let nearest = LoomSegmentsGeometry.nearestSlot(to: p.x, frames: slots) { return nearest }
         let mirrored = rightToLeft
         return slots.firstIndex { mirrored ? p.x >= $0.minX : p.x < $0.maxX } ?? slots.count - 1
@@ -156,6 +156,7 @@ public struct LoomSegmentsState {
 
     public var layout = LoomSegmentsLayout()
     private var choice = LoomSegmentSelection()
+    private var options: Value = .null
     public var lifted = false
     public private(set) var scrollOffset: CGFloat = 0
     public private(set) var position: CGFloat?
@@ -194,19 +195,23 @@ public struct LoomSegmentsState {
         tracking = nil
     }
 
-    public mutating func forgetAppliedPosition() {
+    public mutating func follow(_ steps: Value, overlapping: Bool, index: Int?, count: Int) -> (restarts: Bool, change: Change) {
+        let next = overlapping ? steps : .null
+        defer { options = next }
+        if options != next || overlapping && isTracking && selectedIndex != index {
+            choice.requestedID = nil
+            return (true, cancel())
+        }
+        guard isTracking, count < layout.labelSizes.count else { return (false, .none) }
         choice.followedPosition = nil
-    }
-
-    public static func documentReplacesPress(overlapping: Bool, tracking: Bool, selected: Int?, next: Int?) -> Bool {
-        overlapping && tracking && selected != next
+        return (false, cancel())
     }
 
     public mutating func apply(index: Int?, position next: Double?, count: Int, resets: Bool, clears: Bool = false) -> Change {
-        if Self.documentReplacesPress(overlapping: layout.overlapping, tracking: isTracking, selected: selectedIndex, next: index) {
-            _ = cancel()
+        guard tracking == nil else {
+            if index != nil || clears { selectedIndex = index }
+            return .layout(.immediate)
         }
-        guard tracking == nil else { return .layout(.immediate) }
         switch choice.update(to: index, position: next, shown: position, count: count, overlapping: layout.overlapping || clears, contentChanged: resets) {
         case .keep:
             return .layout(.immediate)

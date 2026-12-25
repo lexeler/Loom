@@ -70,6 +70,8 @@ struct Canvas {
     var blend: Blend?
     var frame: Affine?
     var isFlat = false
+    var isBetween = false
+    var isShifted = false
     var fade = 1.0
     var isExact = false
     var mixing: Element?
@@ -249,7 +251,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed && !isExact else {
+        guard t.isStraight && !dashed && !isExact && !isBetween else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }

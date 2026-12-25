@@ -82,14 +82,21 @@ final class TextBox {
         usedInks.map { theme.color(inks[$0].ref, default: inks[$0].fallback) } + backgroundInks.map { theme.colorOrNil($0) }
     }
 
-    func noteColors(_ text: LoomCoreTextBackend.Label, _ theme: LoomTheme) {
+    func noteColors(_ text: LoomCoreTextBackend.Label, _ theme: LoomTheme, knownInks: [Int]? = nil) {
         guard !inks.isEmpty || !backgroundInks.isEmpty else { return }
-        var used = Set<Int>()
         if !inks.isEmpty {
-            text.collectInks(&used, limit: inks.count)
-            if truncated { used.formUnion(inks.indices) }
+            if truncated {
+                usedInks = Array(inks.indices)
+            } else if let knownInks {
+                usedInks = knownInks
+            } else {
+                var used = Set<Int>()
+                text.collectInks(&used, limit: inks.count)
+                usedInks = used.sorted()
+            }
+        } else {
+            usedInks = []
         }
-        usedInks = used.sorted()
         drawnColors = colors(theme)
         truncationInk = key.font.style.flatMap(theme.nativeRichTruncationInk)
     }

@@ -163,6 +163,26 @@ final class HitWalkTests: XCTestCase {
         }
     }
 
+    func testOnlyTheHeaderOfAPinnedRowIsHitWhereItIsPinned() throws {
+        for posing in [false, true] {
+            let host = try Host("""
+            ScrollView { List(spacing: 0) { for i in range(0, 6) key i {
+                if i == 0 { Rect().frame(width: 200, height: 20).sticky().id("head") }
+                Rect().frame(width: 200, height: 20).id("r\\(i)")
+            } } }.id("list")
+            """)
+            let rows = try XCTUnwrap(host.runtime.lazyForEaches.first)
+            for index in 0..<6 { host.runtime.realize(rows, row: index) }
+            host.layout()
+            rows.pinnedRow = (try XCTUnwrap(rows.lazyRows?[0]), 60)
+            XCTAssertEqual(host.all(10, 65, posing: posing).filter { !$0.isEmpty }, ["head", "r2", "list"])
+            XCTAssertEqual(host.hit(10, 25, posing: posing), "r0 10,5")
+            XCTAssertEqual(host.hit(10, 85, posing: posing), "r3 10,5")
+            XCTAssertEqual(host.hit(10, 5, posing: posing), "list 10,5")
+            XCTAssertEqual(rows.pinnedViews.map(\.style.id), ["head"])
+        }
+    }
+
     private func pose(_ id: String, _ pose: LoomTransform3D, in host: Host) throws {
         Host.poses[id] = pose
         Host.notePose(try host.element(id), true)

@@ -5,7 +5,7 @@ import LoomSIMD
 struct RasterSurface3D {
     static let unlit: UInt8 = 0
     static let glyphs: UInt8 = 3
-    private static let faintestHighlight: Float = -20
+    static let faintestHighlight: Float = -20
 
     var kind: UInt8
     var asciiStyle: UInt8 = 0
@@ -15,6 +15,9 @@ struct RasterSurface3D {
     var shininess: Float = 0
     var highlightEdge: Float = 0
     var texture = -1
+    var normalMap = -1
+    var normalScale: Float = 1
+    var finishMap = -1
     var glyph = -1
     var motion: Float = 0
     var cutout = false
@@ -35,6 +38,56 @@ struct RasterSurface3D {
         gloss = 1 - rough
         shininess = exp2(10 * gloss + 1)
         highlightEdge = exp2(Self.faintestHighlight / shininess)
+    }
+}
+
+struct RasterPolish3D {
+    var metalness: F4
+    var gloss: F4
+    var shininess: F4
+    var highlightEdge: F4
+
+    @inline(__always)
+    init(_ surface: RasterSurface3D) {
+        metalness = F4(repeating: surface.metalness)
+        gloss = F4(repeating: surface.gloss)
+        shininess = F4(repeating: surface.shininess)
+        highlightEdge = F4(repeating: surface.highlightEdge)
+    }
+
+    init(_ surface: RasterSurface3D, roughness: F4, metalness: F4) {
+        self.init(surface)
+        self.metalness = metalness * surface.metalness
+        gloss = 1 - roughness * (1 - surface.gloss)
+        for i in 0..<4 {
+            shininess[i] = exp2(10 * gloss[i] + 1)
+            highlightEdge[i] = exp2(RasterSurface3D.faintestHighlight / shininess[i])
+        }
+    }
+}
+
+struct RasterRelief3D {
+    private var alongU: F3
+    private var alongV: F3
+
+    init(_ a: RasterVertex3D, _ b: RasterVertex3D, _ c: RasterVertex3D, isUpsideDown: Bool = false) {
+        let p1 = b.world - a.world, p2 = c.world - a.world, t1 = b.uv - a.uv, t2 = c.uv - a.uv
+        alongU = p1 * t2.x - p2 * t1.x
+        alongV = p2 * t1.y - p1 * t2.y
+        if isUpsideDown { alongV = -alongV }
+        let out = simd_cross(p1, p2)
+        if simd_dot(out, a.normal + b.normal + c.normal) < 0 { (alongU, alongV) = (-alongU, -alongV) }
+    }
+
+    func normal(_ plain: RasterQuad3D, _ texel: RasterQuad3D, scale: Float) -> RasterQuad3D {
+        let up = plain.unit, right = up.cross(RasterQuad3D(F4(alongU, 0))), above = up.cross(RasterQuad3D(F4(alongV, 0)))
+        let longest = pointwiseMax(right.dot(right), above.dot(above)).squareRoot()
+        let usable = longest .> 0
+        let share = F4.zero.replacing(with: scale / longest, where: usable)
+        let across: F4 = (texel.x * 2 - 1) * share, along: F4 = (texel.y * 2 - 1) * share
+        let outwards: F4 = F4(repeating: 1).replacing(with: texel.z * 2 - 1, where: usable)
+        let tilted: RasterQuad3D = right * across + above * along
+        return tilted + up * outwards
     }
 }
 
@@ -84,7 +137,7 @@ struct RasterLight3D {
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {
-        guard surface.texture < 0, surface.finish < 0, surface.shader < 0 else { return false }
+        guard surface.texture < 0, surface.normalMap < 0, surface.finishMap < 0, surface.finish < 0, surface.shader < 0 else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
         return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
@@ -92,7 +145,7 @@ struct RasterLight3D {
     @inline(__always)
     func color(_ surface: RasterSurface3D, base: F4, occlusion: Float, world: F4, normal: F4) -> F4 {
         guard surface.kind != RasterSurface3D.unlit else { return base }
-        return lit(surface, base: RasterQuad3D(base), occlusion: F4(repeating: occlusion), world: RasterQuad3D(world),
+        return lit(surface, RasterPolish3D(surface), base: RasterQuad3D(base), occlusion: F4(repeating: occlusion), world: RasterQuad3D(world),
                    normal: RasterQuad3D(Self.unit(normal)), seen: SIMD4(0, 1, 2, 3) .< Int32(1)).first
     }
 
@@ -109,7 +162,13 @@ struct RasterLight3D {
     @inline(__always)
     func color(_ surface: RasterSurface3D, base: RasterQuad3D, occlusion: F4, world: RasterQuad3D, normal: RasterQuad3D,
                seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
-        surface.kind == RasterSurface3D.unlit ? base : lit(surface, base: base, occlusion: occlusion, world: world, normal: normal.unit, seen: seen)
+        color(surface, RasterPolish3D(surface), base: base, occlusion: occlusion, world: world, normal: normal, seen: seen)
+    }
+
+    @inline(__always)
+    func color(_ surface: RasterSurface3D, _ finish: RasterPolish3D, base: RasterQuad3D, occlusion: F4, world: RasterQuad3D, normal: RasterQuad3D,
+               seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        surface.kind == RasterSurface3D.unlit ? base : lit(surface, finish, base: base, occlusion: occlusion, world: world, normal: normal.unit, seen: seen)
     }
 
     @inline(__always)
@@ -141,7 +200,7 @@ struct RasterLight3D {
     }
 
     @inline(__always)
-    private func lit(_ surface: RasterSurface3D, base: RasterQuad3D, occlusion: F4, world: RasterQuad3D, normal: RasterQuad3D,
+    private func lit(_ surface: RasterSurface3D, _ finish: RasterPolish3D, base: RasterQuad3D, occlusion: F4, world: RasterQuad3D, normal: RasterQuad3D,
                      seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
         let towardsSun = RasterQuad3D(towardsSun), sun = RasterQuad3D(sun), ambient = RasterQuad3D(ambient)
         let facing = Self.positive(normal.dot(towardsSun))
@@ -186,15 +245,15 @@ struct RasterLight3D {
         let towardsEye = (RasterQuad3D(eye) - world).unit
         let mirrored = normal.dot((towardsEye + towardsSun).unit)
         var highlight = F4.zero
-        for i in 0..<4 where seen[i] && facing[i] > 0 && mirrored[i] > surface.highlightEdge {
-            highlight[i] = pow(mirrored[i], surface.shininess) * (surface.shininess + 8) / 25 * facing[i]
+        for i in 0..<4 where seen[i] && facing[i] > 0 && mirrored[i] > finish.highlightEdge[i] {
+            highlight[i] = pow(mirrored[i], finish.shininess[i]) * (finish.shininess[i] + 8) / 25 * facing[i]
         }
         let plastic = RasterQuad3D(F4(repeating: Self.plasticReflectance))
-        let mirror = plastic + (base - plastic) * F4(repeating: surface.metalness)
+        let mirror = plastic + (base - plastic) * finish.metalness
         let graze = 1 - Self.positive(normal.dot(towardsEye))
         let squared = graze * graze
-        let reflected = mirror + (RasterQuad3D(F4(repeating: 1)) - mirror) * (squared * squared * graze * surface.gloss * Self.rimShare)
-        return base * light * F4(repeating: 1 - surface.metalness) + reflected * (sun * (highlight * visibility) + ambient * (Self.ambientReflection * occlusion))
+        let reflected = mirror + (RasterQuad3D(F4(repeating: 1)) - mirror) * (squared * squared * graze * finish.gloss * Self.rimShare)
+        return base * light * (1 - finish.metalness) + reflected * (sun * (highlight * visibility) + ambient * (Self.ambientReflection * occlusion))
     }
 }
 
@@ -263,10 +322,10 @@ final class RasterTexture3D {
         return (start, (start + 1) % size, at - left)
     }
 
-    func sample(_ u: F4, _ v: F4, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+    func sample(_ u: F4, _ v: F4, _ seen: SIMDMask<SIMD4<Int32>>, _ wrap: ModelPreviewPayload.Wrap = .init()) -> RasterQuad3D {
         var texels = RasterQuad3D(F4(repeating: 1))
         for i in 0..<4 where seen[i] {
-            let texel = sample(SIMD2(u[i], v[i]))
+            let texel = sample(SIMD2(u[i], v[i]), wrap)
             (texels.x[i], texels.y[i], texels.z[i]) = (texel.x, texel.y, texel.z)
         }
         return texels

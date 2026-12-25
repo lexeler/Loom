@@ -62,6 +62,26 @@ struct WallpaperPattern {
 }
 
 final class WallpaperMotion {
+    struct PictureKey: Hashable {
+        let width: Int
+        let height: Int
+        let colors: [[UInt32]]
+        let positions: [UInt64]
+
+        init(_ size: CGSize, _ colors: [[Float]], _ positions: [CGPoint]) {
+            width = Int(size.width)
+            height = Int(size.height)
+            self.colors = colors.map { $0.map(\.bitPattern) }
+            var coords: [UInt64] = []
+            coords.reserveCapacity(positions.count * 2)
+            for point in positions {
+                coords.append(Double(point.x).bitPattern)
+                coords.append(Double(point.y).bitPattern)
+            }
+            self.positions = coords
+        }
+    }
+
     struct Picture {
         let bgra: [UInt8]
         let width: Int
@@ -83,6 +103,11 @@ final class WallpaperMotion {
     private var shown: (step: CGFloat, picture: Picture)?
 
     func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double, reducesMotion: Bool = false) -> (picture: Picture, moving: Bool)? {
+        var empty: [PictureKey: Picture] = [:]
+        return picture(wallpaper, in: frame, at: time, reducesMotion: reducesMotion, cache: &empty, cachesStill: false)
+    }
+
+    func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double, reducesMotion: Bool = false, cache: inout [PictureKey: Picture], cachesStill: Bool = true) -> (picture: Picture, moving: Bool)? {
         let size = LoomWallpaperGradient.imageSize(frame), colors = wallpaper.colors
         guard size.width > 0, size.height > 0 else { return nil }
         if reducesMotion { steps = [] }
@@ -102,7 +127,21 @@ final class WallpaperMotion {
             shown = nil
         }
         if let shown, shown.step == progress { return (shown.picture, !steps.isEmpty) }
-        let picture = Self.picture(size, colors, positions(at: progress))
+        let points = positions(at: progress)
+        let picture: Picture
+        if cachesStill, steps.isEmpty {
+            let key = PictureKey(size, colors, points)
+            if let cached = cache[key] {
+                picture = cached
+            } else {
+                let made = Self.picture(size, colors, points)
+                if cache.count >= 4 { cache.removeAll(keepingCapacity: true) }
+                cache[key] = made
+                picture = made
+            }
+        } else {
+            picture = Self.picture(size, colors, points)
+        }
         shown = (progress, picture)
         return (picture, !steps.isEmpty)
     }
@@ -158,7 +197,7 @@ extension Painter {
             let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
             wallpapers[ObjectIdentifier(e)] = motion
             motion.turn = turn
-            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time, reducesMotion: reducesMotion) else { return }
+            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time, reducesMotion: reducesMotion, cache: &wallpaperPictures) else { return }
             c.pixels(picture.bgra, width: picture.width, visible, picture: picture.frame(over: frame), radii)
             if moving { again(1.0 / 60) }
         }

@@ -42,7 +42,8 @@ struct Filter {
     rate: u64,
     phases: u64,
     half: usize,
-    rows: Vec<Vec<[f32; LANES]>>,
+    row_len: usize,
+    rows: Vec<[f32; LANES]>,
 }
 
 impl Filter {
@@ -56,8 +57,9 @@ impl Filter {
         let scale = (target as f64 / rate as f64).min(1.) * CUTOFF;
         let half = ((REACH / scale).ceil() as usize).next_multiple_of(LANES / 2);
         let span = half * 2;
+        let row_len = span / LANES;
         let mut weights = Vec::with_capacity(span);
-        let mut rows = Vec::with_capacity(phases as usize + 1);
+        let mut rows = Vec::with_capacity((phases as usize + 1) * row_len);
         for phase in 0..=phases {
             let first = 1. - half as f64 - phase as f64 / phases as f64;
             weights.clear();
@@ -67,9 +69,14 @@ impl Filter {
                 sum += weight;
                 weights.push(weight);
             }
-            rows.push(weights.as_chunks::<LANES>().0.iter().map(|lanes| lanes.map(|weight| (weight / sum) as f32)).collect());
+            rows.extend(weights.as_chunks::<LANES>().0.iter().map(|lanes| lanes.map(|weight| (weight / sum) as f32)));
         }
-        Self { rate, phases, half, rows }
+        Self { rate, phases, half, row_len, rows }
+    }
+
+    fn row(&self, phase: usize) -> &[[f32; LANES]] {
+        let start = phase * self.row_len;
+        &self.rows[start..start + self.row_len]
     }
 
     fn cached(rate: u32) -> Arc<Self> {
@@ -82,7 +89,7 @@ impl Filter {
             return filter;
         }
         let built = Arc::new(Self::new(rate));
-        if built.rows.len() * built.half * 2 > MAX_CACHED_TAPS {
+        if (built.phases as usize + 1) * built.half * 2 > MAX_CACHED_TAPS {
             return built;
         }
         if let Ok(mut cache) = FILTERS.lock() {
@@ -109,7 +116,7 @@ impl Filter {
 
     fn sum(&self, phase: usize, window: &[f32]) -> f32 {
         let mut sums = [0f32; LANES];
-        for (weights, samples) in self.rows[phase].iter().zip(window.as_chunks::<LANES>().0) {
+        for (weights, samples) in self.row(phase).iter().zip(window.as_chunks::<LANES>().0) {
             for lane in 0..LANES {
                 sums[lane] += weights[lane] * samples[lane];
             }

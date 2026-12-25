@@ -33,7 +33,7 @@ final class GlassRenderer {
     static let groupLimit = 4096.0
 
     var send: ([UInt8]) -> Bool = { loom_glass_paint($0, $0.count) }
-    var keyWindow: () -> Bool = { GlassHost.capturing || loom_host_active() }
+    var keyWindow: () -> Bool = { GlassHost.capturing || RenderWindows.current.isActive }
     private(set) var builds = 0
     private(set) var paints = 0
     private(set) var contentCaptures = 0

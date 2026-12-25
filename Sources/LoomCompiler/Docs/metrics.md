@@ -45,7 +45,7 @@ when the titles don't fit, the wheel and drags scroll the strip and a selection 
 `position: p` moves the pill to a fractional index (0.5 is halfway between the first two slots, interpolating their frames) for a `Pager`'s `.onPage { pos = position }`: at once while `p` differs from `selected`, with the spring when it lands on it; a change of `selected` itself still springs, and a stale `position` never overrides it.
 VoiceOver: a radio group whose value is the selected title, with an action per title.
 `compact` is 30 pt high, regular 40; the width defaults to 68 per title + 6, or the titles (each + 32, plus 6) when wider, up to the space it gets; disabled draws at 0.45. `.padding` insets the drawn capsule and its clicks from the element's frame. `overlapping: true` uses intrinsic slots: each slot is its label width plus 24 pt and overlaps the next by 8 pt;
-its parent handles overflow. `selected: -1` hides the selection. Pass `["id": key, "title": label]` records to keep individual VoiceOver radio buttons stable as the options change.
+its parent handles overflow. `selected: -1` hides the selection; another value outside the titles selects the nearest one, or none when `overlapping: true`. A `glassSize:` control always shows a title: the first for -1, the nearest for another value outside the titles. Pass `["id": key, "title": label]` records to keep individual VoiceOver radio buttons stable as the options change.
 
 ### CodeField metrics
 

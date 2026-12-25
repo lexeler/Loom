@@ -137,9 +137,9 @@ final class Scenes {
 
     private var models: LoomModelAssetSource? {
         #if os(macOS)
-        screen.options?.models
+        screen.models
         #else
-        screen.hostingView?.models ?? screen.options?.models
+        screen.hostingView?.models ?? screen.models
         #endif
     }
 

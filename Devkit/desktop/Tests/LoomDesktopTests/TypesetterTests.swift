@@ -590,4 +590,42 @@ final class TypesetterTests: XCTestCase {
         }
         XCTAssertGreaterThan(shared, 300)
     }
+
+    func testStreamedMultilingualRichSpansReuseLinesAndMatchFreshTypesetter() throws {
+        let chunks = [
+            "Alpha beta gamma delta ",
+            "привет мир длинный текст ",
+            "مرحبا بالعالم عندما نلتقي ",
+            "日本語のテキスト確認 ",
+            "🎉👍🏽 streaming token ",
+            "code_identifier_value ",
+            "highlighted phrase words "
+        ]
+        var items: [Value] = []
+        for step in 0..<36 {
+            var fields: [String: Value] = ["text": .string(chunks[step % chunks.count])]
+            switch step % 7 {
+            case 1: fields["weight"] = .string("semibold")
+            case 2: fields["italic"] = .bool(true)
+            case 3: fields["code"] = .bool(true)
+            case 4: fields["link"] = .string("https://example.com")
+            case 5: fields["strike"] = .bool(true)
+            case 6: fields["background"] = .string("accent@0.15")
+            default: break
+            }
+            items.append(.record(LoomRecord(fields)))
+            let spans = Value.list(items)
+            var style = Style()
+            style.font = FontSpec(size: 14)
+            style.markdown = "rich"
+            let made = try XCTUnwrap(type.laid(spans, style: style, maxWidth: 356, lineLimit: nil))
+            let fresh = try XCTUnwrap(Typesetter(palette: type.palette, images: type.images).laid(spans, style: style, maxWidth: 356, lineLimit: nil))
+            let actual = try XCTUnwrap(made.block as? TextBlock)
+            let expected = try XCTUnwrap(fresh.block as? TextBlock)
+            XCTAssertEqual(actual.size, expected.size, "step \(step)")
+            XCTAssertEqual(actual.widths, expected.widths, "step \(step)")
+            XCTAssertEqual(actual.baselines, expected.baselines, "step \(step)")
+            XCTAssertEqual((0..<actual.lines).map { actual.start($0)..<actual.end($0) }, (0..<expected.lines).map { expected.start($0)..<expected.end($0) }, "step \(step)")
+        }
+    }
 }

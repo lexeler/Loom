@@ -15,7 +15,7 @@ extension LoomMenuPointHost {
 
     func segmentIndex(_ e: Element, at point: CGPoint) -> Int {
         guard e.kind == .segments, let segments = menuSegments(e, at: point) else { return -1 }
-        return segments.slots.firstIndex { segments.x >= $0.minX && segments.x < $0.maxX } ?? -1
+        return LoomSegmentsGeometry.slot(at: segments.x, frames: segments.slots) ?? -1
     }
 
     func tapPointArguments(_ e: Element, _ local: CGPoint?) -> [Value] {

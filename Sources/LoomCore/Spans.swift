@@ -596,6 +596,14 @@ public enum LoomSpans {
         return out
     }
 
+    public static func plainUTF16Count(_ v: Value) -> Int {
+        if case let .spans(s) = v { return s.string.utf16.count }
+        guard case let .list(items) = v else { return 0 }
+        var total = 0
+        for item in items.prefix(maxSpans) { total += text(item).utf16.count }
+        return total
+    }
+
     static func text(_ item: Value) -> String {
         switch item {
         case let .record(r): return r["text"]?.text ?? ""
@@ -706,30 +714,49 @@ public enum LoomSpans {
                     let key = keys[k]
                     let val = values[k]
                     k += 1
-                    switch key {
-                    case "text": t = val.text
-                    case "weight": if val != .null { run.weight = val.text }
-                    case "italic": run.italic = val.isTruthy
-                    case "mono": run.mono = val.isTruthy
-                    case "rounded": run.rounded = val.isTruthy
-                    case "name": if val != .null { let n = val.text; if !n.isEmpty && n.utf8.count <= 128 { run.fontName = n } }
-                    case "code": run.code = val.isTruthy
-                    case "kern": if let v = val.asDouble, v.isFinite, v != 0 { run.kern = Swift.max(-100, Swift.min(100, v)) }
-                    case "size": if let s = val.asDouble, s.isFinite { run.size = Swift.max(1, Swift.min(200, s)) }
-                    case "color": run.color = ColorRef.operand(val)
-                    case "background": run.background = ColorRef(val)
-                    case "backgroundPadding": if let v = val.asDouble, v.isFinite { run.backgroundPadding = Swift.max(0, Swift.min(16, v)) }
-                    case "badge": run.badge = val.isTruthy
-                    case "block": run.block = val.isTruthy
-                    case "pill": run.pill = val.isTruthy
-                    case "strike": run.strike = val.isTruthy
-                    case "underline": run.underline = val.isTruthy
-                    case "link": if val != .null { let l = val.text; if !l.isEmpty { run.link = l } }
-                    case "spoiler": run.spoiler = val.isTruthy
-                    case "emoji": if val != .null { let e = val.text; if !e.isEmpty { run.emoji = e } }
-                    case "image": if val != .null { let i = val.text; if !i.isEmpty { run.image = i } }
-                    case "style": if val != .null { let st = val.text; if !st.isEmpty, st.utf8.count <= 64 { run.style = st } }
-                    case "quote": run.quote = LoomQuote.parse(val)
+                    switch key.utf8.count {
+                    case 4:
+                        switch key {
+                        case "text": t = val.text
+                        case "link": if !val.isNull { let l = val.text; if !l.isEmpty { run.link = l } }
+                        case "mono": run.mono = val.isTruthy
+                        case "name": if !val.isNull { let n = val.text; if !n.isEmpty && n.utf8.count <= 128 { run.fontName = n } }
+                        case "code": run.code = val.isTruthy
+                        case "kern": if let v = val.asDouble, v.isFinite, v != 0 { run.kern = Swift.max(-100, Swift.min(100, v)) }
+                        case "size": if let s = val.asDouble, s.isFinite { run.size = Swift.max(1, Swift.min(200, s)) }
+                        case "pill": run.pill = val.isTruthy
+                        default: break
+                        }
+                    case 5:
+                        switch key {
+                        case "color": run.color = ColorRef.operand(val)
+                        case "badge": run.badge = val.isTruthy
+                        case "block": run.block = val.isTruthy
+                        case "emoji": if !val.isNull { let e = val.text; if !e.isEmpty { run.emoji = e } }
+                        case "image": if !val.isNull { let i = val.text; if !i.isEmpty { run.image = i } }
+                        case "style": if !val.isNull { let st = val.text; if !st.isEmpty, st.utf8.count <= 64 { run.style = st } }
+                        case "quote": run.quote = LoomQuote.parse(val)
+                        default: break
+                        }
+                    case 6:
+                        switch key {
+                        case "weight": if !val.isNull { run.weight = val.text }
+                        case "italic": run.italic = val.isTruthy
+                        case "strike": run.strike = val.isTruthy
+                        default: break
+                        }
+                    case 7:
+                        switch key {
+                        case "rounded": run.rounded = val.isTruthy
+                        case "spoiler": run.spoiler = val.isTruthy
+                        default: break
+                        }
+                    case 9:
+                        if key == "underline" { run.underline = val.isTruthy }
+                    case 10:
+                        if key == "background" { run.background = ColorRef(val) }
+                    case 17:
+                        if key == "backgroundPadding", let v = val.asDouble, v.isFinite { run.backgroundPadding = Swift.max(0, Swift.min(16, v)) }
                     default: break
                     }
                 }

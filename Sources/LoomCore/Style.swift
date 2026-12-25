@@ -26,10 +26,12 @@ public enum ColorRef: Hashable {
     }
 
     private static func packedHex(_ text: String) -> UInt32? {
-        let bytes = text.utf8
-        guard bytes.first == UInt8(ascii: "#"), bytes.count == 9 else { return nil }
+        let count = text.utf8.count
+        guard count == 9 || count == 7 || count == 4 else { return nil }
+        var bytes = text.utf8.makeIterator()
+        guard bytes.next() == UInt8(ascii: "#") else { return nil }
         var packed: UInt32 = 0
-        for byte in bytes.dropFirst() {
+        while let byte = bytes.next() {
             let digit: UInt8
             switch byte {
             case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - UInt8(ascii: "0")
@@ -39,7 +41,64 @@ public enum ColorRef: Hashable {
             }
             packed = packed << 4 | UInt32(digit)
         }
-        return packed
+        return count == 9 ? packed : opaque(packed, digits: count - 1)
+    }
+
+    private static func opaque(_ hex: UInt32, digits: Int) -> UInt32 {
+        guard digits == 3 else { return hex << 8 | 0xff }
+        let red = (hex >> 8) & 0xf, green = (hex >> 4) & 0xf, blue = hex & 0xf
+        return (red * 17) << 24 | (green * 17) << 16 | (blue * 17) << 8 | 0xff
+    }
+
+    private static func isClear(_ text: String) -> Bool {
+        text.utf8.count <= 5 && (text == "clear" || text == "none")
+    }
+
+    private static func number(_ text: Substring) -> Double? {
+        var digits: UInt64 = 0, scale: UInt64 = 1, count = 0, dotted = false
+        for byte in text.utf8 {
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"):
+                digits = digits &* 10 &+ UInt64(byte - UInt8(ascii: "0"))
+                if dotted { scale = scale &* 10 }
+                count += 1
+            case UInt8(ascii: ".") where count > 0 && !dotted: dotted = true
+            default: return Double(text)
+            }
+        }
+        guard count > 0, count <= 15, dotted == (scale > 1) else { return Double(text) }
+        return Double(digits) / Double(scale)
+    }
+
+    private struct Marks: OptionSet {
+        let rawValue: UInt8
+
+        static let bar = Marks(rawValue: 1 << 0)
+        static let bracket = Marks(rawValue: 1 << 1)
+        static let plus = Marks(rawValue: 1 << 2)
+        static let at = Marks(rawValue: 1 << 3)
+        static let equals = Marks(rawValue: 1 << 4)
+        static let star = Marks(rawValue: 1 << 5)
+        static let hash = Marks(rawValue: 1 << 6)
+
+        init(rawValue: UInt8) { self.rawValue = rawValue }
+
+        init(of text: String) {
+            var found: Marks = []
+            for byte in text.utf8 {
+                switch byte {
+                case UInt8(ascii: "|"): found.insert(.bar)
+                case UInt8(ascii: "("): found.insert(.bracket)
+                case UInt8(ascii: "+"): found.insert(.plus)
+                case UInt8(ascii: "@"): found.insert(.at)
+                case UInt8(ascii: "="): found.insert(.equals)
+                case UInt8(ascii: "*"): found.insert(.star)
+                case UInt8(ascii: "#"): found.insert(.hash)
+                default: break
+                }
+            }
+            self = found
+        }
     }
 
     public init?(string s: String) {
@@ -47,20 +106,25 @@ public enum ColorRef: Hashable {
             self = .rgba(packed)
             return
         }
-        guard !s.isEmpty, s != "clear", s != "none", ColorRef.fits(s) else { return nil }
-        if let bar = s.utf8.firstIndex(of: UInt8(ascii: "|")) {
+        guard !s.isEmpty, !ColorRef.isClear(s), ColorRef.fits(s) else { return nil }
+        let marks = Marks(of: s)
+        if marks.isEmpty {
+            self = .token(s)
+            return
+        }
+        if marks.contains(.bar), let bar = s.utf8.firstIndex(of: UInt8(ascii: "|")) {
             let rest = s[s.utf8.index(after: bar)...]
-            guard !rest.utf8.contains(UInt8(ascii: "|")), let light = ColorRef(side: s[..<bar]), let dark = ColorRef(side: rest) else { return nil }
+            guard !rest.utf8.contains(UInt8(ascii: "|")), let light = ColorRef(side: s[..<bar], marks), let dark = ColorRef(side: rest, marks) else { return nil }
             self = .themed(light, dark)
             return
         }
-        guard let side = ColorRef(side: Substring(s)) else { return nil }
+        guard let side = ColorRef(side: Substring(s), marks) else { return nil }
         self = side
     }
 
-    init?(side: Substring) {
-        let hsb = side.hasPrefix("mixhsb(")
-        if hsb || side.hasPrefix("mix(") {
+    private init?(side: Substring, _ marks: Marks) {
+        let hsb = marks.contains(.bracket) && side.hasPrefix("mixhsb(")
+        if hsb || marks.contains(.bracket) && side.hasPrefix("mix(") {
             var arguments = side.dropFirst(hsb ? 7 : 4)
             func nextColor() -> ColorRef? {
                 var depth = 0
@@ -73,14 +137,14 @@ public enum ColorRef: Hashable {
                     case UInt8(ascii: ",") where depth == 0:
                         let part = arguments[..<index]
                         arguments = arguments[arguments.utf8.index(after: index)...]
-                        return ColorRef(side: part)
+                        return ColorRef(side: part, marks)
                     default: break
                     }
                 }
                 return nil
             }
             guard let from = nextColor(), let to = nextColor(), let close = arguments.utf8.firstIndex(of: UInt8(ascii: ")")),
-                  let fraction = Double(arguments[..<close]), fraction.isFinite else { return nil }
+                  let fraction = ColorRef.number(arguments[..<close]), fraction.isFinite else { return nil }
             let rest = arguments[arguments.utf8.index(after: close)...]
             let clamped = Swift.max(0, Swift.min(1, fraction))
             let mixed = hsb ? ColorRef.mixHSB(from, to, clamped) : ColorRef.mixColors(from, to, clamped)
@@ -88,41 +152,41 @@ public enum ColorRef: Hashable {
                 self = mixed
                 return
             }
-            guard rest.hasPrefix("@"), let made = ColorRef.faded(mixed, rest.dropFirst()) else { return nil }
+            guard rest.hasPrefix("@"), let made = ColorRef.faded(mixed, rest.dropFirst(), marks) else { return nil }
             self = made
             return
         }
-        if let plus = side.utf8.firstIndex(of: UInt8(ascii: "+")) {
+        if marks.contains(.plus), let plus = side.utf8.firstIndex(of: UInt8(ascii: "+")) {
             let rest = side[side.utf8.index(after: plus)...]
             guard !rest.utf8.contains(UInt8(ascii: "+")), let tilde = rest.utf8.lastIndex(of: UInt8(ascii: "~")),
-                  let a = ColorRef(operand: side[..<plus]), let b = ColorRef(operand: rest[..<tilde]),
+                  let a = ColorRef(operand: side[..<plus], marks), let b = ColorRef(operand: rest[..<tilde], marks),
                   !a.isMix, !b.isMix,
-                  let t = Double(rest[rest.utf8.index(after: tilde)...]), t.isFinite,
+                  let t = ColorRef.number(rest[rest.utf8.index(after: tilde)...]), t.isFinite,
                   let mixed = ColorRef.mixed(a, b, t) else { return nil }
             self = mixed
             return
         }
-        guard let operand = ColorRef(operand: side) else { return nil }
+        guard let operand = ColorRef(operand: side, marks) else { return nil }
         self = operand
     }
 
-    init?(operand: Substring) {
-        if let at = operand.utf8.firstIndex(of: UInt8(ascii: "@")) {
-            guard let base = ColorRef(shaded: operand[..<at]), let made = ColorRef.faded(base, operand[operand.utf8.index(after: at)...]) else { return nil }
+    private init?(operand: Substring, _ marks: Marks) {
+        if marks.contains(.at), let at = operand.utf8.firstIndex(of: UInt8(ascii: "@")) {
+            guard let base = ColorRef(shaded: operand[..<at], marks), let made = ColorRef.faded(base, operand[operand.utf8.index(after: at)...], marks) else { return nil }
             self = made
             return
         }
-        guard let base = ColorRef(shaded: operand) else { return nil }
+        guard let base = ColorRef(shaded: operand, marks) else { return nil }
         self = base
     }
 
-    init?(shaded: Substring) {
-        guard let star = shaded.utf8.firstIndex(of: UInt8(ascii: "*")) else {
-            guard let base = ColorRef(base: shaded) else { return nil }
+    private init?(shaded: Substring, _ marks: Marks) {
+        guard marks.contains(.star), let star = shaded.utf8.firstIndex(of: UInt8(ascii: "*")) else {
+            guard let base = ColorRef(base: shaded, marks) else { return nil }
             self = base
             return
         }
-        guard let base = ColorRef(base: shaded[..<star]), let k = Double(shaded[shaded.utf8.index(after: star)...]),
+        guard let base = ColorRef(base: shaded[..<star], marks), let k = ColorRef.number(shaded[shaded.utf8.index(after: star)...]),
               let made = ColorRef.shaded(base, k) else { return nil }
         self = made
     }
@@ -137,8 +201,8 @@ public enum ColorRef: Hashable {
     }
 
     public static func operand(_ v: Value) -> ColorRef? {
-        if case let .string(s) = v, s == "clear" || s == "none" { return .rgba(0) }
-        return ColorRef(v)
+        guard case let .string(s) = v else { return nil }
+        return ColorRef(string: s) ?? (isClear(s) ? .rgba(0) : nil)
     }
 
     public static func shaded(_ c: ColorRef, _ factor: Double) -> ColorRef? {
@@ -243,28 +307,24 @@ public enum ColorRef: Hashable {
         return (packByte(r * ratio) << 24) | (packByte(g * ratio) << 16) | (packByte(b * ratio) << 8) | (v & 0xff)
     }
 
-    init?(base: Substring) {
+    private init?(base: Substring, _ marks: Marks) {
         guard !base.isEmpty else { return nil }
-        if base.hasPrefix("#") {
+        if marks.contains(.hash), base.hasPrefix("#") {
             let hex = base.dropFirst()
-            guard var n = UInt32(hex, radix: 16) else { return nil }
+            guard let value = UInt32(hex, radix: 16) else { return nil }
             switch hex.count {
-            case 6: n = n << 8 | 0xff
-            case 8: break
-            case 3:
-                let r = (n >> 8) & 0xf, g = (n >> 4) & 0xf, b = n & 0xf
-                n = (r * 17) << 24 | (g * 17) << 16 | (b * 17) << 8 | 0xff
+            case 3, 6: self = .rgba(ColorRef.opaque(value, digits: hex.count))
+            case 8: self = .rgba(value)
             default: return nil
             }
-            self = .rgba(n)
         } else {
             self = .token(String(base))
         }
     }
 
-    static func faded(_ base: ColorRef, _ text: Substring) -> ColorRef? {
-        if text.hasPrefix("=") { return Double(text.dropFirst()).flatMap { withAlpha(base, $0) } }
-        guard let o = Double(text), o.isFinite else { return nil }
+    private static func faded(_ base: ColorRef, _ text: Substring, _ marks: Marks) -> ColorRef? {
+        if marks.contains(.equals), text.hasPrefix("=") { return number(text.dropFirst()).flatMap { withAlpha(base, $0) } }
+        guard let o = number(text), o.isFinite else { return nil }
         return withOpacity(base, o)
     }
 

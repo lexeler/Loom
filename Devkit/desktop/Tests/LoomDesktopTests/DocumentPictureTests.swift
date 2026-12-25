@@ -146,6 +146,15 @@ final class DocumentPictureTests: XCTestCase {
         XCTAssertEqual(pixel(image, 50, 30), [0, 0, 0, 0])
     }
 
+    func testALargePictureKeepsWhatIsDrawnWithACuttingBlend() throws {
+        let line = "for i in [1] { Path(\"M0 5L40 5\").contentMode(\"original\").border(\"#ff0000\", width: 4).frame(width: 40, height: 20).blend(\"copy\") }"
+        for scale in [1, 100] {
+            let image = try XCTUnwrap(ink("ZStack(alignment: .topLeading) { \(line) }.frame(width: 40, height: 20)").renderedImage(scale: CGFloat(scale)))
+            XCTAssertEqual(pixel(image, 20 * scale, 5 * scale), [0, 0, 255, 255])
+            XCTAssertEqual(pixel(image, 20 * scale, 15 * scale), [0, 0, 0, 0])
+        }
+    }
+
     func testAPictureIsTheSameFromAnotherThreadAndDrawnOverAnEarlierOne() throws {
         let words = "Text(\"Ag\").fontSize(12).color(\"#0000ff\").frame(width: 40, height: 20)"
         let first = try XCTUnwrap(ink(words).renderedImage(scale: 2))

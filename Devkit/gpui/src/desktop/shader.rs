@@ -382,7 +382,7 @@ impl Store {
             entry.frame = self.frame;
             return Some((entry.image.clone(), entry.side));
         }
-        let image = BgraImage::from_premultiplied_bgra(side, side, key.pixels(side)?).ok()?;
+        let image = BgraImage::keep_premultiplied(side, side, key.pixels(side)?).ok()?;
         let image = Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]));
         self.sharpened += usize::from(side == SHARP_SIDE);
         if let Some(coarse) = self.entries.insert(key, Entry { image: image.clone(), side, frame: self.frame }) {

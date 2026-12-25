@@ -61,6 +61,18 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertEqual(try run("emojiWithSkinTone(v, fromCodepoints([127997]))", inputs), cases.map { .string($0.3) })
     }
 
+    func testPreviewPrefixDropsLooseMarksInAnyText() {
+        XCTAssertEqual(Array("\n\u{300}\u{200D}a".previewPrefix(lines: 1).utf16), [0x0A, 0x200D, 0x61])
+        XCTAssertEqual(Array("\u{300}\u{94D}\u{200D}🏽".previewPrefix(lines: 1).utf16), [0x200D, 0xD83C, 0xDFFD])
+        let pieces = ["\n", "\u{1}", " ", "a", "\u{300}", "\u{33D}", "\u{200D}", "👍", "🏽", "\u{FE0F}", "\u{20E3}", "क", "\u{94D}", "\r\n", "🇫"]
+        for _ in 0 ..< 3_000 {
+            let text = (0 ..< 8).map { _ in pieces.randomElement() ?? "" }.joined(), (end, removals) = text.previewBounds(visibleCharacters: 400, markBudget: 400)
+            XCTAssertTrue(zip(removals, removals.dropFirst()).allSatisfy { NSMaxRange($0) <= $1.location }, "\(removals)")
+            let removed = IndexSet(removals.flatMap { $0.location ..< NSMaxRange($0) }), units = Array(text.utf16)
+            XCTAssertEqual(Array(text.previewPrefix(lines: 1).utf16), (0 ..< end).filter { !removed.contains($0) }.map { units[$0] }, "\(units)")
+        }
+    }
+
     func testEmojiHelpersTreatEveryScalarByItsProperties() {
         for code in 0 ... UInt32(0x10FFFF) {
             guard let scalar = Unicode.Scalar(code) else { continue }

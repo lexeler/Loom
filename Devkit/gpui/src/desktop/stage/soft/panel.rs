@@ -30,6 +30,9 @@ pub struct LoomPanel {
 #[ffi_export]
 pub fn loom_panel_begin(width: f32, height: f32) {
     stage(|s| {
+        if s.scale == 0. {
+            s.scale = 1.;
+        }
         let outer = std::mem::replace(&mut s.clips, vec![rect(0., 0., width, height)]);
         s.layers.open.push(Capture { start: s.frame.items.len(), outer: Some(outer) });
         s.layers.open_panels += 1;
@@ -94,7 +97,7 @@ pub fn loom_panel_close(id: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{STAGE, begin, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset};
+    use super::super::super::{STAGE, begin, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset, soft::{loom_turn_begin, loom_turn_end}};
     use super::*;
     use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
 
@@ -131,6 +134,22 @@ mod tests {
         STAGE.with_borrow(|s| assert_eq!((s.frame.items.len(), s.clips.len(), s.layers.open.len(), s.layers.drawn.len()), (1, 1, 0, 0)));
         loom_panel_close(1);
         assert_eq!(panel(1, 1., || square(1., 0., 0x0000ffff)).state, DRAWN);
+        reset();
+    }
+
+    #[test]
+    fn a_panel_drawn_before_the_first_frame_keeps_its_mirrored_part() {
+        let _guard = exclusive();
+        reset();
+        let drawn = panel(1, 1., || {
+            assert!(loom_turn_begin());
+            loom_clip_push(0., 0., 5., 10.);
+            square(0., 0., 0xff0000ff);
+            loom_clip_pop();
+            assert!(loom_turn_end(-1., 0., 0., 1., 20., 0., 1.));
+        });
+        let drawn = pixels(1, drawn).unwrap();
+        assert_eq!([drawn[2], drawn[12], drawn[17]], [[0; 4], [0; 4], [255, 0, 0, 255]]);
         reset();
     }
 

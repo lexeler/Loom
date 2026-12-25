@@ -35,6 +35,8 @@ struct GlossSlide3D: Equatable {
 }
 
 struct GlossMap3D: Equatable {
+    static let ownPicture = F4(1, -1, 0, 1)
+
     private(set) var texture: Value = .null
     private(set) var picture: LoomShaderTextureSpec?
     var offset = SIMD2<Float>(0, 0)

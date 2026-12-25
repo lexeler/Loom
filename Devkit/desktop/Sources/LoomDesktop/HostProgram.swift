@@ -23,11 +23,21 @@ extension Desktop {
         #elseif os(Linux)
         guard loom_host_watch_main_queue() else { return }
         loom_host_attend { RunLoopAlarm.attend(Desktop.runMainQueue) }
+        #else
+        if loom_host_watch_main_queue({ RunLoopAlarm.ring() }) { RunLoopAlarm.ring() }
         #endif
         pause = { seconds in
             let end = Date().addingTimeInterval(seconds)
             while Date() < end { _ = RunLoop.main.run(mode: .default, before: min(end, Date().addingTimeInterval(0.02))) }
         }
+    }
+}
+
+extension DesktopStage {
+    func show() {
+        Desktop.stage = self
+        Desktop.begin(with: Desktop.Layer(document: screen, card: nil))
+        Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
     }
 }
 

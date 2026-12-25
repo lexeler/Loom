@@ -188,7 +188,7 @@ public extension String {
         let source = self as NSString
         if removals.isEmpty { return end == source.length ? self : source.substring(to: end) }
         let result = NSMutableString(string: source.substring(to: end))
-        for range in removals.reversed() { result.deleteCharacters(in: range) }
+        for range in removals.reversed() { result.replaceExactly(in: range, with: "") }
         return result as String
     }
 
@@ -239,8 +239,7 @@ public extension String {
         var keptMarks = 0
         var removals: [NSRange] = []
         while end < length, visible < limit {
-            let cluster = string.rangeOfComposedCharacterSequence(at: end)
-            if cluster.location != end { cursor = utf16.index(cursor, offsetBy: cluster.location - end) }
+            let cluster = NSRange(end ..< NSMaxRange(string.rangeOfComposedCharacterSequence(at: end)))
             let removalsBefore = removals.count
             let result = scan(cluster, removals: &removals)
             if keptMarks + result.keptMarks > markBudget {

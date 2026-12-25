@@ -1,8 +1,8 @@
-use super::super::stage::{self, corners, rect};
+use super::super::stage::{self, KeyHasher, corners, rect};
 use super::{Draw, enlarged::Enlarged};
 use gpui::{BgraImage, Bounds, ImageFrame, Pixels, RenderImage, Window};
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, hash::BuildHasherDefault, sync::Arc, time::Duration};
 
 const MAX_BYTES: usize = 1 << 22;
 
@@ -29,7 +29,7 @@ impl Held {
 
 #[derive(Default)]
 pub struct Cache {
-    buckets: HashMap<u64, Vec<Held>>,
+    buckets: HashMap<u64, Vec<Held>, BuildHasherDefault<KeyHasher>>,
     enlarged: Enlarged,
 }
 

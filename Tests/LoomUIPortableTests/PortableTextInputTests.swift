@@ -67,6 +67,7 @@ final class PortableTextInputTests: XCTestCase {
         XCTAssertEqual(text.doubleClick(at: 5), NSRange(location: 4, length: 3))
         XCTAssertEqual(text.doubleClick(at: 99), NSRange(location: 4, length: 3))
         XCTAssertEqual(NSAttributedString(string: "").doubleClick(at: 0), NSRange(location: 0, length: 0))
+        XCTAssertEqual(NSAttributedString(string: "我们周末去").doubleClick(at: 3), NSRange(location: 2, length: 2))
     }
     #endif
 }

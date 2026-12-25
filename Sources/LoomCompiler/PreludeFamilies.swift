@@ -76,13 +76,14 @@ extension LoomCompiler {
             funcBindings.merge(family.funcBindings) { _, later in later }
         }
 
-        func functions(reachableFrom texts: [String]) -> [PureFunction] {
+        func functions(reachableFrom words: Set<String>) -> [PureFunction] {
             guard !functions.isEmpty else { return [] }
-            let references = references.reduce(into: [:]) { $0.merge($1.value) { _, later in later } }
-            var reached = Set(texts.flatMap(LoomPreludeNames.words(in:)))
+            let tables = references.reversed().map(\.value)
+            var reached = words
             var queue = Array(reached)
             while let name = queue.popLast() {
-                for word in references[name]?.value ?? [] where reached.insert(word).inserted { queue.append(word) }
+                guard let table = tables.first(where: { $0[name] != nil }) else { continue }
+                for word in table[name]?.value ?? [] where reached.insert(word).inserted { queue.append(word) }
             }
             return functions.values.filter { reached.contains($0.name) }.sorted { $0.loc.offset < $1.loc.offset }
         }
@@ -204,10 +205,15 @@ final class PreludeFamilyIndex {
     let families: [PreludeSection]
     let owner: [String: Int]
     let required: [Int]
+    static let maximumCombinations = 8
+
+    private let core: PreludeSection
     private let lock = NSLock()
     private var dependencies: [Int: [Int]] = [:]
+    private var combinations: [(families: [Int], parts: LoomCompiler.PreludeParts)] = []
 
     init(core: PreludeSection, families: [PreludeSection]) {
+        self.core = core
         self.families = families
         var owner: [String: Int] = [:]
         for (index, family) in families.enumerated() {
@@ -237,10 +243,35 @@ final class PreludeFamilyIndex {
         indices.formUnion(LoomPreludeNames.words(in: source).compactMap { owner[$0] })
     }
 
-    func needed(referencing texts: [String], including appended: Set<Int> = []) -> [Int] {
+    var keptCombinations: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return combinations.count
+    }
+
+    func combined(_ indices: [Int]) throws -> LoomCompiler.PreludeParts {
+        lock.lock()
+        if let index = combinations.lastIndex(where: { $0.families == indices }) {
+            let known = combinations.remove(at: index)
+            combinations.append(known)
+            lock.unlock()
+            return known.parts
+        }
+        lock.unlock()
+        var parts = try core.parts()
+        for index in indices { parts.add(try families[index].parts()) }
+        lock.lock()
+        defer { lock.unlock() }
+        combinations.removeAll { $0.families == indices }
+        if combinations.count >= Self.maximumCombinations { combinations.removeFirst() }
+        combinations.append((indices, parts))
+        return parts
+    }
+
+    func needed(naming words: Set<String>, including appended: Set<Int> = []) -> [Int] {
         var needed = appended
         needed.formUnion(required)
-        for text in texts { collect(text, into: &needed) }
+        for word in words { if let family = owner[word] { needed.insert(family) } }
         var queue = Array(needed)
         while let next = queue.popLast() {
             for dependency in dependencies(of: next) where needed.insert(dependency).inserted {

@@ -4,7 +4,7 @@ extension Codegen {
     static let effectOptions: [String: Set<String>] = {
         let animation: Set<String> = ["value", "duration", "curve", "delay", "spring", "response", "bounce", "mass", "stiffness", "damping", "springDuration", "appear"]
         let surface: Set<String> = ["value", "material", "radius", "cornerRadius", "tint", "tintAlpha", "customTint", "appearance", "interactive", "border", "shadow", "look", "style", "clip", "image", "forceBlur", "fadesOut",
-                                    "reuse", "ancestorPress", "contentLensing", "blur", "saturation", "brightness", "blending", "followsWindow", "edge", "edgeSize", "fade"]
+                                    "reuse", "ancestorPress", "contentLensing", "blur", "saturation", "brightness", "blending", "followsWindow", "edge", "edgeSize", "fade", "displacement"]
         return [
             "shadow": ["color", "radius", "x", "y", "opacity", "path"],
             "rotation3D": ["value", "angle", "axis", "perspective"],

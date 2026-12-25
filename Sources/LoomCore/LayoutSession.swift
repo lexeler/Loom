@@ -51,6 +51,7 @@ public final class LoomLayoutSession {
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
+        engine.fractionalFrames = document.usesFractionalFrames
     }
 
     public func holdsRowContent(_ element: Element) -> Bool {

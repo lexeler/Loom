@@ -170,6 +170,12 @@ class LoomLayer: LoomMotionLayer {
     final var colorCurve: LoomCurve? { didSet { hasColorCurve = colorCurve != nil } }
     final var pixelSteps = false
     final var zIndexed = false
+    final var isDisplacementMap = false {
+        didSet {
+            name = isDisplacementMap ? LoomBackdropDisplacement.mapName : nil
+            zPosition = isDisplacementMap ? -1 : 0
+        }
+    }
     final private(set) var hasKeyframes = false
     final var keyframes: LoomKeyframes? { didSet { hasKeyframes = keyframes != nil } }
     final var sampledTrack: LoomSampledTrack?
@@ -456,7 +462,7 @@ final class StreamedText {
         for (index, top) in stride(from: 0, to: canvas.height, by: Self.bandHeight).enumerated() {
             let height = min(Self.bandHeight, canvas.height - top)
             let old = index < bands.count ? bands[index] : nil
-            if let old, old.image.height == height, top + height <= keptRows {
+            if let old, old.image.width == canvas.width, old.image.height == height, top + height <= keptRows {
                 drawn.append(old)
                 continue
             }
@@ -508,19 +514,22 @@ final class StreamedText {
     }
 
     private static func copy(_ image: CGImage, rows: Int, in ctx: CGContext, width: Int, height: Int) {
+        let copyWidth = min(image.width, width)
         ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: height - rows, width: width, height: rows))
+        ctx.clip(to: CGRect(x: 0, y: height - rows, width: copyWidth, height: rows))
         ctx.setBlendMode(.copy)
         ctx.interpolationQuality = .none
-        ctx.draw(image, in: CGRect(x: 0, y: height - image.height, width: width, height: image.height))
+        ctx.draw(image, in: CGRect(x: 0, y: height - image.height, width: image.width, height: image.height))
         ctx.restoreGState()
         ctx.clip(to: CGRect(x: 0, y: 0, width: width, height: height - rows))
     }
 
     private func keptRows(_ next: TextBox, _ canvas: Canvas) -> (top: CGFloat, rows: Int)? {
         let new = canvas.plan.key
-        guard let old = key, let box, box.outset == canvas.outset, pixels.width == canvas.width, old.ink == box.inkVersion, old.mode == new.mode,
-              pixels.height == canvas.height || !box.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }) && !next.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }),
+        guard let old = key, let box, box.outset == canvas.outset,
+              pixels.width == canvas.width || (pixels.width < canvas.width && new.mode == 0 && old.align == .start && new.align == .start && !box.key.naturalAlignment && !next.key.naturalAlignment),
+              old.ink == box.inkVersion, old.mode == new.mode,
+              (pixels.width == canvas.width && pixels.height == canvas.height) || !box.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }) && !next.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }),
               old.scale == new.scale, old.color == new.color, old.space == new.space, old.inset == new.inset,
               canvas.origin == TextLayer.origin(box, bounds: CGRect(origin: .zero, size: old.size), inset: old.inset, align: old.align),
               let top = next.unchangedHeight(since: box) else { return nil }
@@ -891,6 +900,13 @@ final class TextRasterizer {
         swap(&taken, &syncJobs)
         var live: [LiveJob] = []
         swap(&live, &liveJobs)
+        if taken.count == 1, live.isEmpty {
+            let job = taken[0]
+            let drawing = LoomParallel.mapOffMain(1, queue: queue) { _ in job.draw() }[0]
+            keep(drawing, job.plan.key, box: job.box)
+            job.completion(drawing)
+            return
+        }
         let jobs = taken
         var unique: [Key: Int] = [:]
         unique.reserveCapacity(jobs.count)

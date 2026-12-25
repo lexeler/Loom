@@ -5,12 +5,6 @@ import LoomCore
 import protocol LoomUI.LoomModelAssetSource
 #endif
 
-struct Failure: Error, CustomStringConvertible {
-    let description: String
-
-    init(_ description: String) { self.description = description }
-}
-
 struct Options {
     struct HelpRequested: Error {}
 

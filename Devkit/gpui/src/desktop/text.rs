@@ -904,13 +904,16 @@ impl<'a> Shaper<'a> {
             if ink != row.range {
                 if self.has_tabs {
                     let mut line = Line::new(row.clone(), raw_width, segments);
-                    let end = ink.end;
-                    let edge = line.x(end);
+                    let is_break = |c| matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+                    let ends_a_line = self.text[row.range.end..].chars().next().is_none_or(is_break) || self.text[..row.range.end].ends_with(is_break);
+                    let hung = match self.text[ink.end..row.range.end].rfind('\t') {
+                        Some(tab) if rtl && ends_a_line => ink.end + tab + 1,
+                        _ => ink.end,
+                    };
+                    let edge = line.x(hung);
                     let width = if rtl { line.width - edge } else { edge };
                     if rtl {
-                        let hung = self.text[end..row.range.end].rfind('\t').map_or(end, |tab| end + tab + 1);
-                        let dx = -line.x(hung);
-                        shift_segments(&mut line.segments, dx);
+                        shift_segments(&mut line.segments, -edge);
                     }
                     return Line::new(line.row, width, line.segments);
                 }
@@ -1119,7 +1122,7 @@ const TAB_INTERVAL: f32 = 28.;
 const TAB_STOPS: f32 = 12.;
 
 fn tab_advance(x: f32, word: f32, rtl: bool) -> f32 {
-    let space = (((x / TAB_INTERVAL).floor() + 1.).min(TAB_STOPS) * TAB_INTERVAL - x).max(0.);
+    let space = ((((x + 0.01) / TAB_INTERVAL).floor() + 1.).min(TAB_STOPS) * TAB_INTERVAL - x).max(0.);
     if rtl && word <= space { space - word } else { space }
 }
 
@@ -2076,19 +2079,25 @@ pub fn loom_text_end() -> u32 {
         }
         let shaper = Shaper::new(&system, &s.text, &s.spans);
         let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
+        let last_start = s.rows.last().map(|r| r.range.start).unwrap_or(0);
         let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
             let ids = s.sources.get(&key)?;
-            ids.iter()
-                .filter_map(|id| s.blocks.get(id))
-                .filter_map(|candidate| {
-                    let source = candidate.source.as_ref()?;
-                    if source.base != base || source.text.len() <= first_end {
-                        return None;
+            let mut found: Option<(&Rc<Block>, usize)> = None;
+            for id in ids.iter().rev() {
+                let Some(candidate) = s.blocks.get(id) else { continue };
+                let Some(source) = candidate.source.as_ref() else { continue };
+                if source.base != base || source.text.len() <= first_end {
+                    continue;
+                }
+                let unchanged = shaper.unchanged(source);
+                if unchanged > first_end && found.is_none_or(|(_, best)| unchanged > best) {
+                    found = Some((candidate, unchanged));
+                    if unchanged >= last_start {
+                        break;
                     }
-                    let unchanged = shaper.unchanged(source);
-                    (unchanged > first_end).then_some((candidate, unchanged))
-                })
-                .max_by_key(|(_, unchanged)| *unchanged)
+                }
+            }
+            found
         });
         let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
         let mut block = shaper.block_with_kept(&s.rows, &base, known, kept);
@@ -2494,6 +2503,8 @@ pub mod tests {
         near(parts.x(3), 28.);
         near(parts.x(6), 56.);
 
+        near(tab_advance(27.999998, 0., false), 28.);
+        near(tab_advance(27.999998, 6., true), 22.);
         let far = whole(&"\t".repeat(14));
         near(far.x(12), 336.);
         near(far.x(14), 336.);
@@ -2507,6 +2518,11 @@ pub mod tests {
         let hung = whole("\u{5d0}\t  ");
         near(hung.x(3), 0.);
         near(hung.x(5), -whole("\u{5d0}  \u{5d0}").width + 2. * whole("\u{5d0}").width);
+        near(hung.width, 28. + hung.x(5));
+        near(whole("\u{5d0}\t").width, 28.);
+        let text = "\u{5d0}\t\u{5d1}";
+        let wrapped = line(text, &sized(text, &[(text.len(), 13.)]), Row { range: 0..3, cut: None });
+        near(wrapped.width, whole("\u{5d0}").width);
 
         let text = "a\tbcdef\tg";
         let cut = line(text, &sized(text, &[(text.len(), 13.)]), Row { range: 0..text.len(), cut: Some(3..6) });

@@ -163,18 +163,14 @@ impl Drawing {
 
 fn tinted_bitmap(width: u32, height: u32, mut pixels: Vec<u8>, tint: u32) -> Option<Arc<RenderImage>> {
     let [r, g, b, a] = tint.to_be_bytes().map(u32::from);
-    let data = pixels.as_chunks_mut::<4>().0;
-    let ink = |cover: u8| {
-        let alpha = a * u32::from(cover);
-        let mut color = [r, g, b, 255].map(|channel| ((channel * alpha + 32512) / 65025) as u8);
-        gpui::swap_rgba_pa_to_bgra(&mut color);
-        color
-    };
-    let inks: [[u8; 4]; 256] = std::array::from_fn(|cover| ink(cover as u8));
-    for pixel in data {
+    let inks: [[u8; 4]; 256] = std::array::from_fn(|cover| {
+        let alpha = a * cover as u32;
+        [b, g, r, 255].map(|channel| ((channel * alpha + 32512) / 65025) as u8)
+    });
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         *pixel = inks[usize::from(pixel[3])];
     }
-    let image = BgraImage::from_bgra(width, height, pixels).ok()?;
+    let image = BgraImage::keep_premultiplied(width, height, pixels).ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
 
@@ -191,11 +187,9 @@ pub(super) struct Drawings {
     held: HashMap<u64, Held, BuildHasherDefault<KeyHasher>>,
 }
 
-fn fade_alpha(pixels: &mut [u8], opacity: u8) {
-    let scale: [u8; 256] = std::array::from_fn(|alpha| ((alpha as u16 * u16::from(opacity) + 127) / 255) as u8);
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel[3] = scale[usize::from(pixel[3])];
-    }
+fn fade(pixels: &[u8], opacity: u8) -> Vec<u8> {
+    let scale: [u8; 256] = std::array::from_fn(|channel| ((channel as u16 * u16::from(opacity) + 127) / 255) as u8);
+    pixels.iter().map(|channel| scale[usize::from(*channel)]).collect()
 }
 
 impl Drawings {
@@ -211,9 +205,8 @@ impl Drawings {
             return Some(image.clone());
         }
         let size = held.whole.size(0);
-        let mut pixels = held.whole.as_bytes(0)?.to_vec();
-        fade_alpha(&mut pixels, opacity);
-        let image = BgraImage::from_bgra(u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?, pixels).ok()?;
+        let pixels = fade(held.whole.as_bytes(0)?, opacity);
+        let image = BgraImage::keep_premultiplied(u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?, pixels).ok()?;
         let image = Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]));
         held.retired.extend(held.faded.replace((opacity, image.clone())).map(|(_, old)| old));
         Some(image)
@@ -481,7 +474,7 @@ mod tests {
                 area(0., 0., 4., 4.);
                 loom_drawing_fill(0x80, false);
             });
-            near(at(2, 2), [0, 0, 255, 128], 1);
+            near(at(2, 2), [0, 0, 128, 128], 1);
         }
     }
 
@@ -515,7 +508,7 @@ mod tests {
             loom_drawing_fill(RED, false);
             loom_drawing_close_group();
         });
-        near(at(5, 5), [255, 0, 0, 128], 1);
+        near(at(5, 5), [128, 0, 0, 128], 1);
         assert_eq!([at(15, 5), at(25, 5)], [at(5, 5); 2]);
     }
 
@@ -535,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn tinted_bitmaps_match_the_premultiplied_image_path() {
+    fn a_tinted_drawing_is_its_coverage_in_one_color() {
         for (width, height) in [(1, 1), (31, 1), (32, 1), (33, 1), (64, 16), (127, 64), (128, 64), (129, 64), (255, 128), (256, 128), (257, 128), (256, 256)] {
             let count = width * height;
             for tint in [0x3174d801_u32, 0x3174d87f, 0x3174d8fe, 0x3174d8ff, 0xffffff80, 0x000000ff] {
@@ -558,11 +551,10 @@ mod tests {
                         let alpha = a * u32::from(pixel[3]);
                         *pixel = [b, g, r, 255].map(|channel| ((channel * alpha + 32512) / 65025) as u8);
                     }
-                    let expected = BgraImage::from_premultiplied_bgra(width, height, expected).unwrap();
                     let mut drawing = Drawing::new(width, height).unwrap();
                     drawing.map.data_mut().copy_from_slice(&pixels);
                     let actual = drawing.finish(tint).unwrap();
-                    assert_eq!(actual.as_bytes(0).unwrap(), expected.as_bytes());
+                    assert!(actual.is_premultiplied(0) && actual.as_bytes(0).unwrap() == expected);
                 }
             }
         }
@@ -576,8 +568,8 @@ mod tests {
             area(10., 0., 10., 10.);
             loom_drawing_fill(0x0000ff80, false);
         });
-        near(at(5, 5), [0, 255, 0, 128], 1);
-        near(at(15, 5), [0, 255, 0, 64], 1);
+        near(at(5, 5), [0, 128, 0, 128], 1);
+        near(at(15, 5), [0, 64, 0, 64], 1);
     }
 
     #[test]
@@ -601,7 +593,7 @@ mod tests {
         let images: Vec<_> = scene.items().iter().filter_map(|item| if let Shape::Image(draw) = &item.shape { Some(draw.data.clone()) } else { None }).collect();
         assert_eq!(images.len(), 3);
         assert!(Arc::ptr_eq(&images[0], &images[1]));
-        assert_eq!(images[2].as_bytes(0).unwrap()[..4], [0, 0, 255, 128]);
+        assert_eq!(images[2].as_bytes(0).unwrap()[..4], [0, 0, 128, 128]);
         assert_eq!(sweep(), 0);
         begin(rect(0., 0., 100., 100.), 1.);
         assert!(paint(0., 0.25));
@@ -621,14 +613,11 @@ mod tests {
     }
 
     #[test]
-    fn fade_alpha_matches_rounded_division_for_every_level() {
+    fn a_fade_scales_every_level_of_a_channel() {
+        let levels: Vec<u8> = (0..=255).collect();
         for opacity in [0u8, 1, 63, 127, 128, 180, 254, 255] {
-            let mut pixels: Vec<u8> = (0u8..=255).flat_map(|a| [10, 20, 30, a]).collect();
-            let expected: Vec<u8> = (0u8..=255)
-                .flat_map(|a| [10, 20, 30, ((u16::from(a) * u16::from(opacity) + 127) / 255) as u8])
-                .collect();
-            super::fade_alpha(&mut pixels, opacity);
-            assert_eq!(pixels, expected, "opacity {opacity}");
+            let expected: Vec<u8> = levels.iter().map(|level| ((u16::from(*level) * u16::from(opacity) + 127) / 255) as u8).collect();
+            assert_eq!(super::fade(&levels, opacity), expected, "opacity {opacity}");
         }
     }
 }
