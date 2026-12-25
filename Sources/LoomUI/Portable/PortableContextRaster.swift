@@ -25,7 +25,7 @@ final class LoomContextTexts {
     func picture(of label: LoomCoreTextBackend.Label, width: CGFloat, scale: CGFloat) -> Picture? {
         let key = Key(label: label, width: width, scale: scale)
         if let known = pictures[key] { return known }
-        guard let backend = LoomPictureBackends.current as? LoomContextPictureBackend, let layout = label.layout(width: width), !layout.pieces.isEmpty else { return nil }
+        guard let backend = LoomPictureBackends.current as? LoomContextPictureBackend, let layout = label.layout(width: width), layout.size.width > 0 else { return nil }
         let margin = Self.margin
         let columns = ((layout.size.width + margin * 2) * scale).rounded(.up)
         let rows = ((layout.size.height + margin * 2) * scale).rounded(.up)

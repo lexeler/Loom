@@ -69,7 +69,6 @@ A `LoomView` made with `trust: .app, usesContextInk: true` can host an editor wi
 The view then becomes the `NSTextInputClient` and the Services requestor, and routes keys, editing commands, drags and VoiceOver (`textArea` role, value, selection, lines) to it.
 Edit menu actions reach it through the responder chain: cut, copy, paste, Paste and Match Style, delete, undo, redo, select all, the spelling panel and the spelling and substitution toggles; `validateItem` can set a menu item's state.
 The property is weak: the host keeps the editor alive. The editor paints with `setContextualPaint(_:)` or `setContextualPaint(_:invalidating:)`, which do nothing on a view without context ink.
-On Linux and Windows the paint is drawn in software into tiles of 512×256 points, only for the visible part, and `invalidating:` draws that rectangle again. The paint is shown over the view's own document and under its subviews. `LoomContextText` takes a label and a point or a rectangle.
 - **Ranges** are UTF-16 offsets. `rect(for:)` and `accessibilityRect(for:)` return view coordinates; the view converts them to the screen for the input method's candidate window.
 - **Marked text.** `mark` replaces the marked range (or the selection) and selects inside it; an empty string cancels the composition. The view calls `unmark()` when it resigns first responder.
 - **Drags.** The view registers `draggedTypes` and asks `dragOperation` and `performDrop` before its document's drop targets; `nil` means the input does not take the drag.

@@ -86,7 +86,9 @@ public struct LoomContextCanvas: LoomPaintCanvas {
     public func restore() { raster.restore() }
     public func translate(x: CGFloat, y: CGFloat) { raster.concatenate(LoomTransform(translationX: x, y: y)) }
     public func scale(x: CGFloat, y: CGFloat) { raster.concatenate(LoomTransform(scaleX: x, y: y)) }
-    public func concatenate(_ transform: CGAffineTransform) { raster.concatenate(transform) }
+    public func concatenate(_ transform: CGAffineTransform) {
+        raster.concatenate(LoomTransform(a: transform.a, b: transform.b, c: transform.c, d: transform.d, tx: transform.tx, ty: transform.ty))
+    }
     public func clip(to shape: Shape) { raster.clip(to: shape) }
     public func clip(to rect: CGRect, mask: LoomPixelImage) { raster.clip(to: rect, mask: mask) }
     public func setFill(_ color: Color) { raster.state.fill = color.color }
