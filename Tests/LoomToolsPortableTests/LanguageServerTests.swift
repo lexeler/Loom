@@ -80,6 +80,34 @@ final class LanguageServerTests: XCTestCase {
         XCTAssertEqual(client.issues()["untitled:a"]?.count, 0)
     }
 
+    func testARowThatChangesItsHeightGetsTheWarningOfTheCheck() throws {
+        for (height, count) in [(64, 1), (24, 0)] {
+            let client = Client()
+            client.open("""
+            import time
+            state rows = [1, 2]
+            state details = [:]
+            ScrollView {
+                List {
+                    for row in rows key row {
+                        if details[row] == nil {
+                            Rect().frame(height: 24).onAppear { details[row] = await time.sleep(250) }
+                        } else {
+                            Text("Ready").frame(height: \(height))
+                        }
+                    }
+                }
+            }.frame(height: 200)
+            """)
+            let issues = try XCTUnwrap(client.issues()["untitled:a"])
+            XCTAssertEqual(issues.count, count)
+            for issue in issues {
+                XCTAssertEqual(issue["severity"] as? Int, 2)
+                XCTAssertEqual((issue["message"] as? String)?.hasPrefix("This list row changes height from 24"), true)
+            }
+        }
+    }
+
     func testEditsAsRangesGiveTheSameTextAsTheWholeText() {
         var state: UInt64 = 2861
         func next(_ limit: Int) -> Int {

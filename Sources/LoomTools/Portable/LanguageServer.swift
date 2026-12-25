@@ -308,7 +308,7 @@ extension LoomLanguageServer {
                 _ = try LoomCompiler.compile(
                     document.content.text, prelude: try prelude.get(), libraries: registry(for: document.file), trust: trust,
                     resources: folder.map { LoomSVG.fileResolver(base: $0) }, modules: document.file.map(resolver), sourceID: document.file?.path, theme: nil,
-                    warnings: { issues.append(($0.file, $0.line, $0.column, $0.message, $0.strict)) },
+                    performanceChecks: true, warnings: { issues.append(($0.file, $0.line, $0.column, $0.message, $0.strict)) },
                     localizationReferences: strings.isEmpty ? nil : { [strings] references in
                         for reference in references where strings[reference.key] == nil { issues.append((nil, reference.line, 1, "unknown localization key \(reference.key)", true)) }
                     })
