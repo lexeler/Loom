@@ -822,6 +822,45 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(next.events, ["shown", "hidden"])
     }
 
+    func testTheCodeEditorTypesCompletesAndSearchesInItsWindow() throws {
+        let page = Page("Code", try LoomCompiler.compile("Rect()"), context(.standard))
+        try start(page)
+        let editor = LoomCodeEditorView(frame: CGRect(origin: .zero, size: size))
+        window.root.addSubview(editor)
+        editor.setText("Text(\"a\")\n", language: .loom)
+        var saves = 0
+        editor.onSave = { saves += 1 }
+        settle()
+        func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
+        let screen = try XCTUnwrap(editor.view.surface as? Screen)
+        var session: UInt32 = 0
+        screen.onFieldSync = { field, _ in session = field?.session ?? 0 }
+        func type(_ text: String) { for character in text { screen.edit(0, session: session, range: nil, text: String(character), selected: nil) } }
+        for kind: UInt32 in 0...2 { mouse(kind, 200, 300, 0, 1, 0) }
+        draw()
+        XCTAssertTrue(screen.editing)
+        type("VStac")
+        XCTAssertEqual(editor.text, "Text(\"a\")\nVStac")
+        try press("tab")
+        XCTAssertTrue(editor.text.hasPrefix("Text(\"a\")\nVStack"), editor.text)
+        try press("home", 18)
+        try press("down")
+        type("// ")
+        XCTAssertTrue(editor.text.hasPrefix("Text(\"a\")\n// VStack"), editor.text)
+        try press("z", 18)
+        XCTAssertFalse(editor.text.contains("//"), editor.text)
+        try press("s", 18)
+        XCTAssertEqual(saves, 1)
+        try press("f", 18)
+        settle()
+        type("text")
+        XCTAssertEqual(editor.view.runtime.value(of: "found"), "1 of 1")
+        try press("escape")
+        settle()
+        type("Rect")
+        XCTAssertTrue(editor.text.hasPrefix("Rect(\"a\")"), editor.text)
+    }
+
     func testEscapeAndASwipeGoBackAndAShortSwipeDoesNot() throws {
         let root = try startList()
         try click("first", in: root.document)

@@ -114,7 +114,7 @@ public struct LoomTextEdit: Equatable, Sendable {
         }
     }
 
-    private static func joinsWords(_ c: Character) -> Bool {
+    static func joinsWords(_ c: Character) -> Bool {
         switch c {
         case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true
         default: return false
