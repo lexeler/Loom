@@ -269,6 +269,29 @@ final class PluginHooksTests: XCTestCase {
         XCTAssertEqual(probe.log, [])
     }
 
+    func testTheHandlersOfTheWindowComeBeforeAPlugin() throws {
+        let probe = Probe()
+        _ = try show(Self.list, probe)
+        var takes = true, heard: [LoomEventKind] = []
+        func answer(_ event: LoomInputEvent) -> KeyHandlerResult {
+            heard.append(event.eventKind)
+            return takes ? .invoked : .rejected
+        }
+        window.router.setKey(try XCTUnwrap(LoomKeyNames.code(of: "tab")), with: self, priority: .low, answer)
+        window.router.setPointer(.scroll, with: self, priority: .low, answer)
+        let tab = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "tab")))
+        key(0, tab, 18)
+        scroll(100, 100, 0, -20, true)
+        XCTAssertEqual(heard, [.keyDown, .scroll])
+        XCTAssertEqual(probe.log, [])
+        takes = false
+        probe.eats = ["key", "wheel"]
+        key(0, tab, 18)
+        scroll(100, 100, 0, -20, true)
+        XCTAssertEqual(heard, [.keyDown, .scroll, .keyDown, .scroll])
+        XCTAssertEqual(probe.log, ["down tab", "wheel -20"])
+    }
+
     func testAnOpenMenuKeepsTheWheelFromAPlugin() throws {
         let probe = Probe()
         probe.eats = ["wheel"]

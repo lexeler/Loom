@@ -138,9 +138,9 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.leavePopovers(at: p)
-    if Desktop.stage?.pluginsTakeWheel(at: p, dx: Double(dx), dy: Double(dy), precise: precise) == true { return }
     if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true { return }
+    if Desktop.stage?.pluginsTakeWheel(at: p, dx: Double(dx), dy: Double(dy), precise: precise) == true { return }
     Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
 }
 
@@ -149,7 +149,6 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
-        if Desktop.screen?.editing != true, Desktop.stage?.pluginsTakeKey(name, modifiers: modifiers, down: true) == true { return }
         if name == "menu" {
             if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
             return
@@ -157,6 +156,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         let isTyping = Desktop.stage?.takesTyping == true
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if modifiers & 14 != 0 || isTyping || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if Desktop.screen?.editing != true, Desktop.stage?.pluginsTakeKey(name, modifiers: modifiers, down: true) == true { return }
         if Int(code) >= Screen.editKeys.count { return }
         if name == "escape", Desktop.card?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
