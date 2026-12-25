@@ -19,6 +19,7 @@ const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
 const MENU_PATH: &str = "/StatusNotifierItem/Menu";
 const COUNT_LIMIT: usize = 256;
+const PICTURE_SIDE: usize = 256;
 
 const APPEARED: u32 = 0;
 const LOST: u32 = 1;
@@ -57,6 +58,7 @@ struct Content {
     title: String,
     icon: String,
     tooltip: String,
+    picture: Option<Pixmap>,
     rows: Vec<Row>,
 }
 
@@ -68,6 +70,7 @@ struct Tray {
     names: u32,
     revision: u32,
     staged: Vec<Row>,
+    staged_picture: Option<Pixmap>,
     shown: Content,
 }
 
@@ -183,6 +186,11 @@ impl Item {
     #[zbus(property)]
     fn icon_name(&self) -> String {
         shown(|c| c.icon.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn icon_pixmap(&self) -> Vec<Pixmap> {
+        shown(|c| c.picture.clone()).flatten().into_iter().collect()
     }
 
     #[zbus(property)]
@@ -368,7 +376,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
-    *lock() = Some(Tray { connection: connection.clone(), event, name: None, place: Place::default(), names: 0, revision: 0, staged: Vec::new(), shown: Content::default() });
+    *lock() = Some(Tray { connection: connection.clone(), event, name: None, place: Place::default(), names: 0, revision: 0, staged: Vec::new(), staged_picture: None, shown: Content::default() });
     thread::Builder::new().name("loom-tray".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
@@ -409,13 +417,29 @@ pub fn loom_tray_command(id: i32, parent: i32, label: char_p::Ref<'_>, checked: 
     tray(|t| t.staged.push(Row { id, parent, label: Some(label.to_string()), checked, enabled }));
 }
 
+/// Sets the picture that the next `loom_tray_publish` shows in place of the named icon: `width * height` pixels of four bytes each, alpha first
+/// (what the StatusNotifierItem `IconPixmap` property wants). A publish without it goes back to the named icon.
+fn picture_of(width: i32, height: i32, bytes: &[u8]) -> Option<Pixmap> {
+    let side = |n: i32| usize::try_from(n).ok().filter(|n| (1..=PICTURE_SIDE).contains(n));
+    (side(width)? * side(height)? * 4 == bytes.len()).then(|| (width, height, bytes.to_vec()))
+}
+
+#[ffi_export]
+pub fn loom_tray_picture(width: i32, height: i32, argb: c_slice::Ref<'_, u8>) {
+    let picture = picture_of(width, height, argb.as_slice());
+    tray(|t| t.staged_picture = picture);
+}
+
 #[ffi_export]
 pub fn loom_tray_publish(id: char_p::Ref<'_>, title: char_p::Ref<'_>, icon: char_p::Ref<'_>, tooltip: char_p::Ref<'_>) {
     let Some((connection, icon_changed, tooltip_changed, rows_changed, revision)) = tray(|t| {
         let rows = std::mem::take(&mut t.staged);
+        let picture = t.staged_picture.take();
+        let picture_changed = t.shown.picture != picture;
+        t.shown.picture = picture;
         replace_str(&mut t.shown.id, id.to_str());
         replace_str(&mut t.shown.title, title.to_str());
-        let icon_changed = replace_str(&mut t.shown.icon, icon.to_str());
+        let icon_changed = replace_str(&mut t.shown.icon, icon.to_str()) || picture_changed;
         let tooltip_changed = replace_str(&mut t.shown.tooltip, tooltip.to_str());
         let rows_changed = t.shown.rows != rows;
         t.shown.rows = rows;
@@ -581,5 +605,23 @@ mod tests {
         assert!(replace_str(&mut value, "beta"));
         assert_eq!(value, "beta");
         assert_eq!(value.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn a_picture_needs_four_bytes_for_each_pixel_and_a_size_that_is_allowed() {
+        assert_eq!(picture_of(2, 1, &[1; 8]), Some((2, 1, vec![1; 8])));
+        assert_eq!(picture_of(2, 2, &[1; 8]), None);
+        assert_eq!(picture_of(0, 1, &[]), None);
+        assert_eq!(picture_of(-2, -1, &[1; 8]), None);
+        assert_eq!(picture_of(1, 257, &vec![0; 257 * 4]), None);
+        assert!(picture_of(256, 256, &vec![0; 256 * 256 * 4]).is_some());
+    }
+
+    #[test]
+    fn a_picture_goes_out_as_the_array_of_width_height_and_bytes_that_panels_read() {
+        let picture: Vec<Pixmap> = vec![(2, 1, vec![255, 1, 2, 3, 255, 4, 5, 6])];
+        let value = Value::from(picture.clone());
+        assert_eq!(value.value_signature().to_string(), "a(iiay)");
+        assert_eq!(Vec::<Pixmap>::try_from(value).unwrap(), picture);
     }
 }

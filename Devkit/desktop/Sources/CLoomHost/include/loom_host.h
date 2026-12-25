@@ -843,6 +843,8 @@ void loom_player_withdraw(void);
 bool loom_tray_connect(void (*_Nonnull event)(uint32_t kind, int32_t id));
 void loom_tray_separator(int32_t id, int32_t parent);
 void loom_tray_command(int32_t id, int32_t parent, const char *_Nonnull label, bool checked, bool enabled);
+typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomTrayPixels;
+void loom_tray_picture(int32_t width, int32_t height, LoomTrayPixels argb);
 void loom_tray_publish(const char *_Nonnull id, const char *_Nonnull title, const char *_Nonnull icon, const char *_Nonnull tooltip);
 bool loom_tray_register(void);
 void loom_tray_withdraw(void);

@@ -13,6 +13,7 @@ public final class HostStatusBus: StatusNotifierBus {
     private var handlers: [UInt64: (StatusNotifierEvent) -> Void] = [:]
     private var numbers: [String: Int32] = [:]
     private var names: [Int32: String] = [:]
+    private var picture: (width: Int32, height: Int32, argb: [UInt8])?
 
     init() {}
 
@@ -47,6 +48,11 @@ public final class HostStatusBus: StatusNotifierBus {
         calls.async { self.publish(item) }
     }
 
+    /// The picture the panel shows in place of the named icon, from the next `register` or `update` on: `width * height` pixels of four bytes, alpha first. An empty list takes it back.
+    public func setPicture(width: Int32, height: Int32, argb: [UInt8]) {
+        lock.withLock { picture = argb.isEmpty ? nil : (width, height, argb) }
+    }
+
     public func remove() {
         calls.async { loom_tray_withdraw() }
     }
@@ -54,6 +60,12 @@ public final class HostStatusBus: StatusNotifierBus {
     private func publish(_ item: StatusNotifierItemDescriptor) {
         var separators = 0
         add(item.menu, to: 0, separators: &separators)
+        var none: UInt8 = 0
+        if let picture = lock.withLock({ self.picture }) {
+            picture.argb.withUnsafeBufferPointer { loom_tray_picture(picture.width, picture.height, LoomTrayPixels(ptr: $0.baseAddress!, len: $0.count)) }
+        } else {
+            withUnsafePointer(to: &none) { loom_tray_picture(0, 0, LoomTrayPixels(ptr: $0, len: 0)) }
+        }
         loom_tray_publish(item.id, item.title, item.iconName ?? "", item.tooltip)
     }
 
