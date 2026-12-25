@@ -1868,7 +1868,7 @@ mod tests {
         let first = PREPARED.get();
         let states = [0.05, 0.1].map(|time| {
             TEST_TIME.set(Some(10. + time));
-            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.advance_clock(Duration::from_millis(50));
             visual.run_until_parked();
             let follows = FOLLOWING.get();
             visual.platform_window().simulate_scheduled_frame();
