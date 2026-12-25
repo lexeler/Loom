@@ -119,7 +119,7 @@ private final class PicturesWindow: LoomRenderWindow {
     func copy(_ text: String) {}
     func paste() {}
     func open(link: String) {}
-    func dragFiles(_ paths: [String], from screen: Screen) -> Bool { false }
+    func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
 }
 
 public final class LoomHostPictures {
