@@ -674,6 +674,7 @@ final class DesktopStage: LoomWindowSystem {
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private var session: UInt32 = 0
+    var onFieldSync: ((LoomDocumentTextInput) -> Void)?
 
     init(_ window: LoomViewWindow, title: String) throws {
         self.window = window
@@ -775,6 +776,7 @@ final class DesktopStage: LoomWindowSystem {
         let isComposing = marked.location != NSNotFound
         loom_host_field(session, input.string, false, UInt32(selection.location), UInt32(NSMaxRange(selection)), isComposing ? UInt32(marked.location) : .max, isComposing ? UInt32(NSMaxRange(marked)) : .max,
                         Float(caret.minX), Float(caret.minY), Float(caret.width), Float(caret.height))
+        onFieldSync?(input)
     }
 
     func index(_ asked: UInt32, _ point: CGPoint) -> Int? {
@@ -1214,7 +1216,10 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {
-        if let edited = edited(asked) { return edit(edited.input, kind, range: range, text: text, selected: selected) }
+        if let edited = edited(asked) {
+            defer { publish(edited.input, of: edited.view) }
+            return edit(edited.input, kind, range: range, text: text, selected: selected)
+        }
         guard asked != 0, asked == session, let (pane, shown) = typing else { return false }
         switch kind {
         case 1: pane.edit(.compose(text))
