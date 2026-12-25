@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -26,12 +27,13 @@ final class NativeContainerStageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         DesktopStage.install()
+        HeldClock.catchUp()
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
+        HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         stage = nil
         super.tearDown()
@@ -101,6 +103,11 @@ final class NativeContainerStageTests: XCTestCase {
         _ = try show(root, ".frame(width: 200, height: 100).cornerRadius(20)")
         XCTAssertEqual(pictures().map { $0["radius"] }, [.double(20), .double(0)])
         XCTAssertEqual(root.cornerRadius, 0)
+    }
+
+    func testAContainerRoundsOnlyTheCornersThatItsStyleNames() throws {
+        _ = try show(pictured(.zero), ".frame(width: 200, height: 100).cornerRadius(topLeading: 6, topTrailing: 9)")
+        XCTAssertEqual(numbers(pictures().first, "radiusTL", "radiusTR", "radiusBL", "radiusBR"), [9, 9, 0, 0])
     }
 
     func testAMirroredContainerTurnsTheRoundedCornersOfItsPartsOver() throws {

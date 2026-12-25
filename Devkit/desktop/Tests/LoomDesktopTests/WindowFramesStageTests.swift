@@ -3,6 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomNavigation
 import LoomUI
 import XCTest
@@ -21,7 +22,7 @@ final class WindowFramesStageTests: XCTestCase {
     override func tearDown() {
         (Desktop.drivesFrames, Desktop.front, Desktop.isHidden, Desktop.frameHost) = (false, nil, loom_window_hidden, Desktop.FrameHost())
         Screen.isWindowActive = isWindowActive
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
         (window, stage) = (nil, nil)
@@ -118,6 +119,17 @@ final class WindowFramesStageTests: XCTestCase {
         XCTAssertFalse(other.frames.isRunning)
         XCTAssertTrue(Desktop.main.frames.isRunning)
         link.invalidate()
+    }
+
+    func testAHiddenWindowStopsTheLoadingRingUntilShownAgain() throws {
+        let stage = try PaintStage("InfiniteProgress(nil).frame(width: 40, height: 40)")
+        let previous = RenderWindows.current
+        defer { RenderWindows.current = previous }
+        RenderWindows.current = HostWindow(id: 42)
+        Desktop.isHidden = { $0 == 42 }
+        XCTAssertNil(stage.frame(0))
+        Desktop.isHidden = { _ in false }
+        XCTAssertEqual(stage.frame(1), 1.0 / 60)
     }
 
     func testAWindowThatIsGoneAsksForNothing() throws {

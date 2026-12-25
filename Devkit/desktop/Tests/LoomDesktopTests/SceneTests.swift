@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -251,7 +252,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testALetterReachesTheSceneOfAModal() throws {
-        defer { (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil) }
+        defer { Desktop.endDocuments() }
         let page = try open("Rect()")
         let modal = try open("meta presentation = \"modal\"\nstate pressed = \"\"\non key(code, down) { pressed = code }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
         Desktop.screen = try Desktop.start(with: page)

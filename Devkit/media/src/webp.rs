@@ -2,7 +2,7 @@ use super::{
     MAX_DURATION, Media, Size, Source,
     colors::Colors,
     frames::Frames,
-    shown_for,
+    premultiply, shown_for,
     still::widen_in_place,
     vp8::{chunks, decode_anmf},
 };
@@ -11,8 +11,11 @@ use image_webp::WebPDecoder;
 use std::{
     io::Cursor,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
+
+const MAX_FILM_FRAMES: usize = 15_000;
+const MAX_FILM_PIXELS: usize = 1 << 30;
 
 struct AnmfFrame {
     offset: usize,
@@ -27,7 +30,7 @@ struct AnmfFrame {
 }
 
 struct FastDecoder {
-    data: Vec<u8>,
+    data: Arc<[u8]>,
     frames: Vec<AnmfFrame>,
     index: usize,
     has_alpha: bool,
@@ -38,7 +41,7 @@ struct FastDecoder {
 
 enum Decoder {
     Fast(FastDecoder),
-    Fallback(WebPDecoder<Cursor<Vec<u8>>>),
+    Fallback(WebPDecoder<Cursor<Arc<[u8]>>>),
 }
 
 fn u24(bytes: &[u8]) -> Option<usize> {
@@ -71,6 +74,9 @@ fn parse_anmf(data: &[u8], size: Size) -> Option<Vec<AnmfFrame>> {
             continue;
         }
         if !found_anim || ended || body.len() < 32 || !body.len().is_multiple_of(2) {
+            return None;
+        }
+        if frames.len() == MAX_FILM_FRAMES {
             return None;
         }
         let x = u24(&body[0..3])?.checked_mul(2)?;
@@ -155,7 +161,7 @@ impl Film {
                 size,
                 num_frames,
                 decoder: Decoder::Fast(FastDecoder {
-                    data: data.to_vec(),
+                    data: Arc::from(data),
                     frames,
                     index: 0,
                     has_alpha,
@@ -167,7 +173,7 @@ impl Film {
                 spare: Vec::new(),
             });
         }
-        let mut decoder = WebPDecoder::new(Cursor::new(data.to_vec())).ok()?;
+        let mut decoder = WebPDecoder::new(Cursor::new(Arc::from(data))).ok()?;
         decoder.set_background_color([0; 4]).ok()?;
         let num_frames = decoder.num_frames() as usize;
         Some(Self {
@@ -180,14 +186,14 @@ impl Film {
     }
 
     fn read_fallback(
-        decoder: &mut WebPDecoder<Cursor<Vec<u8>>>,
+        decoder: &mut WebPDecoder<Cursor<Arc<[u8]>>>,
         size: Size,
         spare: &mut Vec<u8>,
         colors: Option<&Colors>,
     ) -> Option<(u64, Vec<u8>)> {
         let mut pixels = std::mem::take(spare);
         pixels.resize(size.bytes, 0);
-        let stored = &mut pixels[..decoder.output_buffer_size()?];
+        let stored = pixels.get_mut(..decoder.output_buffer_size()?)?;
         let decode = AssertUnwindSafe(|| decoder.read_frame(stored));
         let milliseconds = catch_unwind(decode).ok()?.ok()?;
         if !decoder.has_alpha() {
@@ -219,16 +225,23 @@ impl Film {
                 };
                 if decoded.is_none() {
                     let target = fast.index;
-                    let data = std::mem::take(&mut fast.data);
+                    let data = Arc::clone(&fast.data);
                     let mut fallback = WebPDecoder::new(Cursor::new(data)).ok()?;
                     fallback.set_background_color([0; 4]).ok()?;
-                    let mut discard = vec![0; fallback.output_buffer_size()?];
+                    self.spare.resize(self.size.bytes, 0);
+                    let discard = self.spare.get_mut(..fallback.output_buffer_size()?)?;
                     for _ in 0..target {
-                        let decode = AssertUnwindSafe(|| fallback.read_frame(&mut discard));
+                        let decode = AssertUnwindSafe(|| fallback.read_frame(discard));
                         catch_unwind(decode).ok()?.ok()?;
                     }
+                    let frame = Self::read_fallback(
+                        &mut fallback,
+                        self.size,
+                        &mut self.spare,
+                        self.colors.as_ref(),
+                    )?;
                     self.decoder = Decoder::Fallback(fallback);
-                    return self.read();
+                    return Some(frame);
                 }
                 if let Some([px, py, pw, ph]) = fast.prev_dispose.take() {
                     if !direct {
@@ -286,6 +299,17 @@ impl Film {
         }
     }
 
+    fn rewind(&mut self) {
+        match &mut self.decoder {
+            Decoder::Fallback(decoder) => decoder.reset_animation(),
+            Decoder::Fast(fast) => {
+                fast.index = 0;
+                fast.canvas.fill(0);
+                fast.prev_dispose = None;
+            }
+        }
+    }
+
     fn read_all(&mut self) -> Option<Media> {
         let mut frames = Frames::new(self.size);
         let (mut starts, mut duration) = (Vec::new(), 0);
@@ -304,12 +328,12 @@ impl Film {
     }
 }
 
-struct Player {
+struct Cached {
     film: Option<Film>,
     frames: Frames,
 }
 
-impl Player {
+impl Cached {
     fn reach(&mut self, index: usize) -> Option<usize> {
         while let Some(film) = &mut self.film
             && self.frames.len() <= index
@@ -331,19 +355,60 @@ impl Player {
     }
 }
 
+struct Stream {
+    film: Film,
+    drawn: usize,
+    pixels: Vec<u8>,
+}
+
+impl Stream {
+    fn reach(&mut self, index: usize) -> Option<&[u8]> {
+        if index + 1 < self.drawn {
+            self.film.rewind();
+            self.drawn = 0;
+        }
+        let start = self.drawn;
+        while self.drawn <= index && self.drawn < self.film.num_frames {
+            let Some((_, pixels)) = self.film.read() else {
+                self.film.num_frames = self.drawn;
+                break;
+            };
+            self.film.spare = std::mem::replace(&mut self.pixels, pixels);
+            self.drawn += 1;
+        }
+        if self.drawn > start {
+            premultiply(&mut self.pixels);
+        }
+        (self.drawn > 0).then_some(&self.pixels)
+    }
+}
+
+enum Player {
+    Cached(Cached),
+    Stream(Stream),
+}
+
 pub(super) struct Webp(Mutex<Player>);
 
 impl Webp {
     pub(super) fn take(&self, index: usize) -> Option<Vec<u8>> {
-        let mut player = self.0.lock().ok()?;
-        let index = player.reach(index)?;
-        Some(player.frames.take(index))
+        match &mut *self.0.lock().ok()? {
+            Player::Cached(player) => {
+                let index = player.reach(index)?;
+                Some(player.frames.take(index))
+            }
+            Player::Stream(stream) => Some(stream.reach(index)?.to_vec()),
+        }
     }
 
     pub(super) fn render(&self, index: usize, out: &mut [u8]) -> Option<()> {
-        let mut player = self.0.lock().ok()?;
-        let index = player.reach(index)?;
-        player.frames.render(index, out);
+        match &mut *self.0.lock().ok()? {
+            Player::Cached(player) => {
+                let index = player.reach(index)?;
+                player.frames.render(index, out);
+            }
+            Player::Stream(stream) => out.copy_from_slice(stream.reach(index)?),
+        }
         Some(())
     }
 }
@@ -362,6 +427,12 @@ fn delays(data: &[u8]) -> Option<Vec<u64>> {
 pub(super) fn animation(data: &[u8]) -> Option<Media> {
     let mut film = Film::new(data)?;
     let count = film.num_frames;
+    let size = film.size;
+    if !(2..=MAX_FILM_FRAMES).contains(&count)
+        || count.checked_mul(size.bytes / 4)? > MAX_FILM_PIXELS
+    {
+        return None;
+    }
     let Some(delays) = delays(data).filter(|delays| delays.len() == count) else {
         return film.read_all();
     };
@@ -372,15 +443,26 @@ pub(super) fn animation(data: &[u8]) -> Option<Media> {
         start
     });
     let starts: Vec<u64> = starts.collect();
-    let (size, frames) = (film.size, Frames::new(film.size));
-    if count < 2 || duration > MAX_DURATION || !frames.fits(count) {
+    if duration > MAX_DURATION {
         return None;
     }
-    let mut player = Player {
-        film: Some(film),
-        frames,
+    let frames = Frames::new(size);
+    let player = if count.checked_mul(size.bytes).is_some() && frames.fits(count) {
+        let mut player = Cached {
+            film: Some(film),
+            frames,
+        };
+        player.reach(0)?;
+        Player::Cached(player)
+    } else {
+        let mut stream = Stream {
+            film,
+            drawn: 0,
+            pixels: Vec::new(),
+        };
+        stream.reach(0)?;
+        Player::Stream(stream)
     };
-    player.reach(0)?;
     Some(Media {
         size,
         starts,
@@ -443,11 +525,21 @@ mod tests {
         let mut params = EncoderParams::default();
         params.use_lossy = rng.is_one_of(2);
         params.lossy_quality = rng.below(101) as u8;
+        encode(&pixels, width, height, color, params)
+    }
+
+    fn encode(
+        pixels: &[u8],
+        width: usize,
+        height: usize,
+        color: ColorType,
+        params: EncoderParams,
+    ) -> Vec<u8> {
         let mut file = Vec::new();
         let mut encoder = WebPEncoder::new(&mut file);
         encoder.set_params(params);
         encoder
-            .encode(&pixels, width as u32, height as u32, color)
+            .encode(pixels, width as u32, height as u32, color)
             .unwrap();
         let header = if &file[12..16] == b"VP8X" { 30 } else { 12 };
         file.split_off(header)
@@ -540,7 +632,9 @@ mod tests {
         let Source::Webp(webp) = &media.source else {
             panic!("read at once")
         };
-        let player = webp.0.lock().unwrap();
+        let Player::Cached(player) = &*webp.0.lock().unwrap() else {
+            panic!("not cached")
+        };
         (player.frames.len(), player.film.is_some())
     }
 
@@ -661,19 +755,63 @@ mod tests {
     }
 
     #[test]
+    fn a_long_animation_rewinds_and_holds_the_last_good_frame() {
+        let size = [3, 1];
+        let dot = |left, pixel: [u8; 4], flags, lossy| {
+            let place = [left, 0, 0, 0, 20].map(short);
+            let mut params = EncoderParams::default();
+            params.use_lossy = lossy;
+            let data = encode(&pixel, 1, 1, ColorType::Rgba8, params);
+            chunk(b"ANMF", &[place.as_flattened(), &[flags], &data].concat())
+        };
+        for lossy in [false, true] {
+            let mut frames = vec![
+                dot(0, [200, 0, 0, 128], 2, false),
+                dot(0, [0, 110, 0, 128], 1, lossy),
+                dot(1, [0, 0, 222, 127], 2, false),
+            ];
+            let expected = read_at_once(&file(size, &frames, &mut Rng(2))).unwrap();
+            frames.resize(MAX_FRAMES + 1, frames[2].clone());
+            for broken in [false, true] {
+                if broken {
+                    let payload = &mut frames[2][24..];
+                    assert_eq!(&payload[..4], b"VP8L");
+                    payload[8] = 0;
+                }
+                let media = Media::open(&file(size, &frames, &mut Rng(2))).unwrap();
+                assert_eq!(media.starts.len(), frames.len());
+                assert_eq!(media.duration, frames.len() as u64 * 20_000);
+                for index in [0, 1, MAX_FRAMES, MAX_FRAMES, 0, 2, 1, MAX_FRAMES] {
+                    let reference = shown(&expected, index.min(if broken { 1 } else { 2 }));
+                    assert_eq!(shown(&media, index), reference);
+                    let mut out = [255; 12];
+                    media.render(index as f64 / 50.0, &mut out).unwrap();
+                    assert_eq!(out.as_slice(), reference);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_animation_over_the_limits_is_left_to_the_still_reader() {
         let mut rng = Rng(3);
-        let one = frame(&mut rng, [1, 1], 40);
+        let one = frame(&mut rng, [1, 1], 11);
         for (count, side, plays) in [
             (MAX_FRAMES, 1, true),
-            (MAX_FRAMES + 1, 1, false),
+            (MAX_FRAMES + 1, 1, true),
             (MAX_OUTPUT / (512 * 512 * 4), 512, true),
-            (MAX_OUTPUT / (512 * 512 * 4) + 1, 512, false),
+            (MAX_OUTPUT / (512 * 512 * 4) + 1, 512, true),
+            (15_000, 1, true),
+            (15_001, 1, false),
+            (1024, 1024, true),
+            (1025, 1024, false),
         ] {
             let data = file([side, side], &vec![one.clone(); count], &mut rng);
             assert_eq!(animation(&data).is_some(), plays, "{count}");
             let expected = if plays { count } else { 1 };
             assert_eq!(Media::open(&data).unwrap().starts.len(), expected);
         }
+        let slow = frame(&mut rng, [1, 1], 500);
+        assert!(animation(&file([1, 1], &vec![slow; MAX_FRAMES + 1], &mut rng)).is_none());
     }
 }

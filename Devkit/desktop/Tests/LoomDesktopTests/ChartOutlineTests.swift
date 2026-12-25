@@ -1,5 +1,6 @@
 import CLoomHost
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCore
 import XCTest
 
@@ -148,7 +149,7 @@ final class ChartOutlineTests: XCTestCase {
         for type in ["line", "bars", "stackedBars"] {
             let changes: [(String, (PaintStage) -> Void)] = [
                 ("pointer", { stage in
-                    stage.painter.hovered = try? self.find("chart", stage)
+                    stage.painter.hoveredChart = try? self.find("chart", stage)
                     stage.painter.chartPointer = CGPoint(x: 150, y: 90)
                 }),
                 ("scale", { $0.painter.scale = 2 }),
@@ -172,6 +173,39 @@ final class ChartOutlineTests: XCTestCase {
                 if name != "scale" { XCTAssertNotEqual(shot, plain, "\(type) \(name)") }
             }
         }
+    }
+
+    func testTheCrosshairStandsWithoutATooltipWhenNoSeriesIsShown() throws {
+        let hidden = ["visible": Value.list([.bool(false), .bool(false)])], pointed = try stage("line", hidden)
+        let shot = try picture(pointed, {
+            _ = pointed.frame(0)
+            pointed.painter.hoveredChart = try? self.find("chart", pointed)
+            pointed.painter.chartPointer = CGPoint(x: 150, y: 90)
+        }, last: 1)
+        XCTAssertNil(ChartState.of(try find("chart", pointed)).tooltip)
+        XCTAssertNotEqual(shot, try picture(stage("line", hidden), last: 1))
+    }
+
+    func testARangeChosenUnderARestingPointerKeepsTheTooltipOfTheDayThatLiesThere() throws {
+        let pointed = try stage("line", [:])
+        var tooltips: [CGRect?] = []
+        func state() -> ChartState? { (try? self.find("chart", pointed)).map(ChartState.of) }
+        try picture(pointed, {
+            _ = pointed.frame(0)
+            pointed.painter.hoveredChart = try? self.find("chart", pointed)
+            pointed.painter.chartPointer = CGPoint(x: 150, y: 90)
+            _ = pointed.frame(0.1)
+            tooltips.append(state()?.tooltip)
+            state()?.applyInteractiveRange(0.4...0.9, dragging: false)
+            _ = pointed.frame(0.2)
+            tooltips.append(state()?.tooltip)
+            _ = pointed.frame(2)
+            tooltips.append(state()?.tooltip)
+        }, last: 1)
+        XCTAssertEqual(tooltips.count, 3)
+        XCTAssertNotNil(tooltips.first ?? nil)
+        XCTAssertNotNil(tooltips.dropFirst().first ?? nil)
+        XCTAssertNotNil(tooltips.last ?? nil)
     }
 
     func testTheStepsOfATraceArePlacedPointsInOrder() {

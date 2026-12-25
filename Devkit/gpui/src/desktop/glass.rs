@@ -274,6 +274,7 @@ impl LabelScratch {
 
 thread_local! {
     static WINDOW_EFFECTS: Cell<Option<bool>> = const { Cell::new(None) };
+    static SOFTWARE: Cell<Option<(f64, bool)>> = const { Cell::new(None) };
     static PROGRAMS: RefCell<ProgramCache> = RefCell::default();
     static SCRATCH: RefCell<LabelScratch> = RefCell::default();
 }
@@ -281,6 +282,7 @@ thread_local! {
 pub fn reset() {
     crate::glass::reset();
     WINDOW_EFFECTS.set(None);
+    SOFTWARE.set(None);
     PROGRAMS.with_borrow_mut(|cache| *cache = ProgramCache::default());
     SCRATCH.with_borrow_mut(|scratch| *scratch = LabelScratch::default());
 }
@@ -326,6 +328,22 @@ pub fn loom_glass_supported() -> bool {
     WINDOW_EFFECTS
         .get()
         .unwrap_or(is_allowed())
+}
+
+const RENDERER_ASKED_EVERY: f64 = 1.;
+
+pub fn ask_renderer(time: f64, software: impl FnOnce() -> Option<bool>) {
+    if SOFTWARE.get().is_some_and(|(asked, _)| (0. ..RENDERER_ASKED_EVERY).contains(&(time - asked))) {
+        return;
+    }
+    if let Some(software) = software() {
+        SOFTWARE.set(Some((time, software)));
+    }
+}
+
+#[ffi_export]
+pub fn loom_renderer_is_software() -> bool {
+    SOFTWARE.get().is_some_and(|(_, software)| software)
 }
 
 #[derive_ReprC]
@@ -624,6 +642,24 @@ mod tests {
         set_window_effects(true);
         assert!(loom_glass_supported());
         reset();
+    }
+
+    #[test]
+    fn the_renderer_is_asked_again_and_keeps_its_answer_while_the_device_is_away() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        reset();
+        assert!(!loom_renderer_is_software());
+        ask_renderer(5., || Some(true));
+        assert!(loom_renderer_is_software());
+        ask_renderer(5.5, || unreachable!());
+        ask_renderer(6., || None);
+        assert!(loom_renderer_is_software());
+        ask_renderer(6.1, || Some(false));
+        assert!(!loom_renderer_is_software());
+        ask_renderer(2., || Some(true));
+        assert!(loom_renderer_is_software());
+        reset();
+        assert!(!loom_renderer_is_software());
     }
 
     #[test]

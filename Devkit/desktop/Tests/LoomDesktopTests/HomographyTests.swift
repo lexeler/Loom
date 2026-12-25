@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomGeometry
 import XCTest
 

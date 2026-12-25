@@ -3,51 +3,6 @@ import Foundation
 import XCTest
 
 final class WritingDirectionTests: XCTestCase {
-    private var probes: [String] = []
-
-    private func firstStrongIsRightToLeft(_ text: String) -> Bool {
-        probes.append(text)
-        for scalar in text.unicodeScalars {
-            if LoomBidiLine.isRightToLeft(scalar) { return true }
-            if scalar.properties.isAlphabetic { return false }
-        }
-        return false
-    }
-
-    private func resolves(_ text: String) -> Bool {
-        probes = []
-        return LoomWritingDirection.resolvesRightToLeft(text, trailingSpaceIsRightToLeft: firstStrongIsRightToLeft)
-    }
-
-    func testAShortParagraphIsAskedForAsAWhole() {
-        XCTAssertFalse(resolves(""))
-        XCTAssertEqual(probes, [])
-        XCTAssertTrue(resolves("שלום hello"))
-        XCTAssertEqual(probes, ["שלום hello"])
-        XCTAssertFalse(resolves("hello שלום"))
-        XCTAssertEqual(probes.count, 1)
-    }
-
-    func testALongParagraphIsDecidedByTheFirstPrefixWithAStrongLetter() {
-        XCTAssertFalse(resolves("abc " + String(repeating: "שלום ", count: 5000)))
-        XCTAssertEqual(probes.map(\.utf16.count), [64, 65])
-        XCTAssertTrue(resolves("שלום " + String(repeating: "abc ", count: 5000)))
-        XCTAssertEqual(probes.map(\.utf16.count), [64])
-        XCTAssertTrue(resolves(String(repeating: "1 ", count: 80) + "שלום abc" + String(repeating: " abc", count: 5000)))
-        XCTAssertEqual(probes.map(\.utf16.count), [64, 65, 128, 129, 256])
-    }
-
-    func testAParagraphWithAnIsolateIsNotCut() {
-        let text = "\u{2067}שלום\u{2069} " + String(repeating: "hello ", count: 100)
-        _ = resolves(text)
-        XCTAssertEqual(probes, [text])
-    }
-
-    func testAPrefixNeverSplitsACharacter() {
-        _ = resolves(String(repeating: "1", count: 63) + "👩‍👩‍👧 " + String(repeating: "a", count: 100))
-        XCTAssertEqual(probes.first?.last, "👩‍👩‍👧")
-    }
-
     func testParagraphContentsLeaveOutTheLineEnd() {
         let text = "ab\ncd\r\n\nef" as NSString
         func contents(_ index: Int) -> NSRange? { LoomWritingDirection.paragraphContents(text, at: index) }

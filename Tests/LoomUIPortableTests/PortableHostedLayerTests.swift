@@ -9,6 +9,9 @@ import XCTest
 final class PortableHostedLayerTests: XCTestCase {
     private final class Sticker: LoomHostedArtwork {
         var spaces: [LoomColorSpace] = []
+        var events: [String] = []
+        override func hostChanged() { events.append(attachedHost == nil ? "detach" : "attach") }
+        override func playbackChanged() { events.append(isPlayable ? "play" : "pause") }
         override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { spaces.append(colorSpace) }
     }
 
@@ -87,12 +90,17 @@ final class PortableHostedLayerTests: XCTestCase {
         #endif
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
         let sticker = Sticker(), host = LoomHostView(frame: .zero)
+        XCTAssertIdentical(sticker.colorSpace, LoomRasterSpace.sRGB)
         sticker.update(view.runtime.root, size: CGSize(width: 8, height: 8), scale: 2, space: wide, theme: .light)
         XCTAssertEqual(sticker.colorSpace, wide)
         XCTAssertEqual(sticker.spaces, [wide])
         XCTAssertNil(sticker.host)
         sticker.attached(to: host)
         XCTAssertIdentical(sticker.host, host)
+        sticker.setPlayable(true)
+        sticker.setPlayable(false)
+        sticker.attached(to: nil)
+        XCTAssertEqual(sticker.events, ["attach", "play", "pause", "detach"])
         XCTAssertIdentical(sticker.layer.appKitLayer, sticker.layer)
         XCTAssertNil(view.runtime.root.appKitLayer)
         XCTAssertFalse(view.runtime.root.isMounted)
@@ -389,6 +397,39 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertNil(clip.radius(filling: clip.rect))
         XCTAssertEqual(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.offsetBy(dx: 0.2, dy: 0)), 8)
         XCTAssertNil(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.insetBy(dx: 0, dy: 3)))
+    }
+
+    func testAScaleMovesAHostedLayerWithoutArrangingItAgain() throws {
+        let picture = Picture()
+        try XCTUnwrap(picture.nativeContent as? SimpleLayer).backgroundColor = red
+        window.backingScaleFactor = 1
+        let view = try hosting("state zoom = 1.0\nMedia(\"sticker\").frame(width: 40, height: 40).scale(zoom).anchor(.topLeading)", picture)
+        let hosted = try XCTUnwrap(view.subviews.first as? LoomLayerView), arranged = picture.scales.count
+        view.runtime.set("zoom", .double(0.5))
+        view.updateNow()
+        XCTAssertEqual(hosted.frame, CGRect(x: 0, y: 0, width: 20, height: 20))
+        XCTAssertEqual(hosted.contentScale, CGSize(width: 0.5, height: 0.5))
+        XCTAssertEqual(picture.nativeContent.bounds.size, CGSize(width: 40, height: 40))
+        view.moveHostedLayers()
+        XCTAssertLessThanOrEqual(picture.scales.count, arranged + 1)
+        XCTAssertFalse(view.slotsLag)
+        let grid = try XCTUnwrap(LoomPixelGrid(view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1)))
+        XCTAssertEqual([grid.bytes(10, 10), grid.bytes(18, 18), grid.bytes(22, 10), grid.bytes(10, 22)].map { [Int($0.z), Int($0.x)] }, [[255, 0], [255, 0], [0, 255], [0, 255]])
+        view.runtime.set("zoom", .double(0))
+        view.updateNow()
+        XCTAssertEqual(hosted.contentScale, .zero)
+    }
+
+    func testAPosedLayerKnowsItsFrameAndWhatShowsOfIt() {
+        let still = LoomPosedLayer(size: CGSize(width: 40, height: 20), toView: CGAffineTransform(translationX: 10, y: 5))
+        XCTAssertEqual(still.frame, CGRect(x: 10, y: 5, width: 40, height: 20))
+        XCTAssertEqual(still.scale, CGSize(width: 1, height: 1))
+        XCTAssertEqual(still.visible(in: CGRect(x: 0, y: 0, width: 100, height: 50)), CGRect(x: -10, y: -5, width: 100, height: 50))
+        let halved = LoomPosedLayer(size: still.size, toView: CGAffineTransform(scaleX: 0.5, y: 0.25))
+        XCTAssertEqual(halved.frame, CGRect(x: 0, y: 0, width: 20, height: 5))
+        XCTAssertEqual(halved.visible(in: CGRect(x: 0, y: 0, width: 100, height: 50)), CGRect(x: 0, y: 0, width: 200, height: 200))
+        XCTAssertTrue(LoomPosedLayer(size: still.size, toView: CGAffineTransform(scaleX: 0, y: 1)).visible(in: still.frame).isNull)
+        XCTAssertEqual(LoomPosedLayer().scale, CGSize(width: 1, height: 1))
     }
 
     func testAShrunkPictureFollowsTheMinificationFilter() throws {
@@ -743,6 +784,21 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual(SimpleLayer(layer: filling).autoresizingMask, filling.autoresizingMask)
     }
 
+    func testLayersInTheLayerOfAViewFollowTheSizeOfTheView() throws {
+        let view = LoomHostView(frame: CGRect(x: 5, y: 5, width: 100, height: 100)), own = try XCTUnwrap(view.layer)
+        let filling = SimpleLayer(frame: view.bounds), cornered = SimpleLayer(frame: CGRect(x: 90, y: 90, width: 10, height: 10)), still = SimpleLayer(frame: CGRect(x: 1, y: 2, width: 3, height: 4))
+        filling.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        cornered.autoresizingMask = [.layerMinXMargin, .layerMinYMargin]
+        [filling, cornered, still].forEach(own.addSublayer)
+        let changes: [(CGSize) -> Void] = [{ view.frame = CGRect(origin: .zero, size: $0) }, view.setFrameSize, { own.bounds.size = $0 }]
+        for (change, size) in zip(changes, [CGSize(width: 150, height: 60), CGSize(width: 40, height: 30), CGSize(width: 200, height: 90)]) {
+            change(size)
+            XCTAssertEqual(filling.frame, view.bounds)
+            XCTAssertEqual(cornered.frame, CGRect(x: size.width - 10, y: size.height - 10, width: 10, height: 10))
+            XCTAssertEqual(still.frame, CGRect(x: 1, y: 2, width: 3, height: 4))
+        }
+    }
+
     func testASublayerGoesUnderOrOverItsSibling() {
         let layer = SimpleLayer(), first = SimpleLayer(), second = SimpleLayer(), third = SimpleLayer()
         layer.addSublayer(first)
@@ -899,6 +955,27 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertTrue(load.image === new)
         XCTAssertEqual(shown, [4, 5])
         XCTAssertEqual(load.layer.animationKeys(), ["contents"])
+    }
+
+    func testReentrantImageLoadCancelsObsoleteRequestAndPreventsCaptureClears() throws {
+        let load = LoomImageLoad(), picture = try solid([255, 0, 0, 255], side: 3)
+        var cancellations = 0
+        load.load { old in
+            load.load { current in
+                current(picture, false)
+                return LoomImageRequest { cancellations += 1 }
+            }
+            old(nil, false)
+            return LoomImageRequest { cancellations += 1 }
+        }
+        XCTAssertTrue(load.image === picture)
+        XCTAssertEqual(cancellations, 1)
+        load.preventsCapture = true
+        XCTAssertTrue(load.layer.isHeldFromCapture)
+        XCTAssertNil(load.image)
+        XCTAssertEqual(cancellations, 2)
+        load.preventsCapture = false
+        XCTAssertFalse(load.layer.isHeldFromCapture)
     }
 }
 #endif

@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomRenderer
 
 struct WindowPlace: Codable, Equatable {
     enum State: String, Codable, CaseIterable { case normal, maximized, fullScreen }
@@ -46,9 +47,18 @@ extension HostWindow {
         }
     }
 
+    func stands(at corner: CGPoint) {
+        #if LOOM_PORTABLE
+        stage?.window.origin = corner
+        #endif
+    }
+
     func moved(to place: WindowPlace) {
         guard place != self.place else { return }
         self.place = place
+        #if LOOM_PORTABLE
+        stage?.moved(fullScreen: place.state == .fullScreen)
+        #endif
         placeChanged?(place)
     }
 }

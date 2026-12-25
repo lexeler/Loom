@@ -56,14 +56,9 @@ public struct ChartPreviewState {
         visibleMask = ChartVisibility.parse(.list(ids.map { .string($0) }), series: data.series)
     }
 
-    public mutating func beginPieZoom(data: ChartData, range: ClosedRange<Double>) {
-        pieData = data
-        self.range = range
-    }
-
-    public mutating func endPieZoom() {
-        pieData = nil
-        range = selection.range
+    public mutating func showPie(_ zoom: ChartPieZoom?) {
+        pieData = zoom?.data
+        range = zoom?.range ?? selection.range
     }
 
     public mutating func setInteractiveRange(_ range: ClosedRange<Double>) {

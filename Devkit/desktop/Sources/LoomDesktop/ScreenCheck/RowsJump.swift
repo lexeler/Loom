@@ -1,6 +1,7 @@
 #if LOOM_CAPTURE
 import Foundation
 import LoomCore
+import LoomRenderer
 
 final class RowsJump: CheckKind {
     static let name = "rows-jump"

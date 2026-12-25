@@ -106,9 +106,8 @@ enum ChartTextCache {
     }
 }
 
-extension ChartSiblings {
-    static func find(from element: Element) -> (chart: ChartLayer?, preview: ChartPreviewLayer?, legend: ChartLegendLayer?) {
-        find(from: element, chartLayer: { $0.renderObject as? ChartLayer }, previewLayer: { $0.renderObject as? ChartPreviewLayer },
-             legendLayer: { $0.renderObject as? ChartLegendLayer })
+extension ChartCard where Chart == ChartLayer, Preview == ChartPreviewLayer {
+    init(around element: Element) {
+        self.init(around: element, chart: { $0.renderObject as? ChartLayer }, preview: { $0.renderObject as? ChartPreviewLayer })
     }
 }

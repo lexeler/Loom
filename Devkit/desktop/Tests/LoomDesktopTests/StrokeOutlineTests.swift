@@ -1,6 +1,7 @@
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class StrokeOutlineTests: XCTestCase {
     private var random = SystemRandomNumberGenerator()

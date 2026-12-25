@@ -64,6 +64,10 @@ final class TextDirectionTests: XCTestCase {
         XCTAssertTrue(LoomTextDirection.isRightToLeft("\u{200F}more"))
         XCTAssertFalse(LoomTextDirection.isRightToLeft("\u{200E}\u{05D0}"))
         XCTAssertFalse(LoomTextDirection.isRightToLeft("\u{0661}\u{0662} more"))
+        XCTAssertFalse(LoomTextDirection.isRightToLeft("\u{2067}\u{05D0}\u{2069} more"))
+        XCTAssertTrue(LoomTextDirection.isRightToLeft("\u{2066}one \u{2068}two\u{2069}\u{2069} \u{05D0}"))
+        XCTAssertFalse(LoomTextDirection.isRightToLeft("1 \u{2067}\u{05D0} more"))
+        XCTAssertTrue(LoomTextDirection.isRightToLeft("\u{2069}\u{05D0}"))
     }
 
     func testTextPastTheLimitIsLeftToRight() throws {

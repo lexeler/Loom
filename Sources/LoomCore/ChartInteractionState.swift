@@ -17,6 +17,8 @@ public struct ChartInteractionState {
     private var selection = ChartRangeSelection()
     private var configuredRange = Value.null
     private var pickedSeries: [String]?
+    public private(set) var restsAt: CGPoint?
+    private var looksAgain = false
 
     public init() {}
 
@@ -41,7 +43,10 @@ public struct ChartInteractionState {
                           reduceMotion: @autoclosure () -> Bool) -> ChartInteractiveModel {
         let change = ChartInteractiveModel(data: data, type: chartType, options: options, nextData: nextData, nextType: nextType,
                                            nextOptions: nextOptions, rendered: hasRendered, reduceMotion: reduceMotion(), overrideIDs: &pickedSeries)
-        if change.changedData { pieZoom = nil }
+        if change.changedData {
+            pieZoom = nil
+            looksAgain = restsAt != nil
+        }
         return change
     }
 
@@ -61,35 +66,46 @@ public struct ChartInteractionState {
         let previous = range
         guard ChartInteractiveModel.updateRange(value, configured: &configuredRange, previous: previous, selection: &selection,
                                                 options: options, pie: pieZoom != nil) else { return nil }
+        looksAgain = restsAt != nil
         let animate = animates(reduceMotion: reduceMotion())
         if animate { motion.startRange(from: previous) }
         return animate
     }
 
     public mutating func select(_ range: ClosedRange<Double>, dragging: Bool, reduceMotion: @autoclosure () -> Bool) -> ChartInteractiveModel.RangeChange? {
-        ChartInteractiveModel.applyInteractiveRange(range, target: targetRange, motion: &motion, pieZoom: &pieZoom, selection: &selection,
-                                                    dragging: dragging, type: type, rendered: hasRendered, options: options, reduceMotion: reduceMotion())
+        let change = ChartInteractiveModel.applyInteractiveRange(range, target: targetRange, motion: &motion, pieZoom: &pieZoom, selection: &selection,
+                                                                 dragging: dragging, type: type, rendered: hasRendered, options: options, reduceMotion: reduceMotion())
+        if change != nil { looksAgain = restsAt != nil }
+        return change
     }
 
     public mutating func pick(_ series: [String]) {
         visibleMask = ChartInteractiveModel.applyInteractiveVisible(series, overrideIDs: &pickedSeries, series: data.series)
     }
 
-    public mutating func openPie(_ zoom: ChartPieZoom) {
-        motion.clearRange()
+    public mutating func showPie(_ zoom: ChartPieZoom?) {
+        if zoom != nil { motion.clearRange() }
         pieZoom = zoom
-        pointer.clear()
+        _ = clearHover()
     }
 
-    public mutating func closePie() { pieZoom = nil }
-
     public mutating func hover(at point: CGPoint?, plotRect: CGRect, presentedRange: ClosedRange<Double>?) -> ChartPointerState.HoverUpdate {
+        restsAt = point
+        looksAgain = point != nil && !ChartHoverState.canHover(options: options, data: data)
         let shown = range
         return pointer.move(at: point, plotRect: plotRect, type: type, data: data, options: options, pieSlices: pieSlices,
                             presentedRange: presentedRange, effectiveRange: shown)
     }
 
-    public mutating func clearHover() -> Bool { pointer.clear() }
+    public mutating func clearHover() -> Bool {
+        looksAgain = restsAt != nil
+        return pointer.clear()
+    }
+
+    public mutating func lookAgain(plotRect: CGRect, presentedRange: ClosedRange<Double>?) -> ChartPointerState.HoverUpdate? {
+        guard looksAgain, let point = restsAt else { return nil }
+        return hover(at: point, plotRect: plotRect, presentedRange: presentedRange)
+    }
 
     package mutating func popSlice(_ hover: ChartMotion.PieHover, reduceMotion: @autoclosure () -> Bool) -> Bool {
         if ChartPieHoverPolicy.shouldTick(animated: options.animated, reduceMotion: reduceMotion()) { return true }

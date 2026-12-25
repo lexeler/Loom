@@ -1,10 +1,11 @@
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if (os(Linux) || os(Windows)) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import HostInput
 import LoomCore
+import LoomRenderer
 import LoomUI
 import PlatformServices
-import WindowsClipboard
 
 final class CameraLayer: SimpleLayer, PlatformVideoSurface {
     private let lock = NSLock()
@@ -17,7 +18,7 @@ final class CameraLayer: SimpleLayer, PlatformVideoSurface {
     }
 
     func show(_ frame: PlatformVideoFrame) {
-        present(CameraStill(frame).flatMap { LoomPixelImage(width: $0.width, height: $0.height, bytesPerRow: $0.width * 4, pixels: $0.rgba) })
+        present(CameraStill(frame).flatMap { LoomPixelImage.of(rgba: $0.rgba, width: $0.width, height: $0.height) })
     }
 
     func clear() { present(nil) }

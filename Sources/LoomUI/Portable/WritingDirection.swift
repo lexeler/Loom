@@ -1,23 +1,32 @@
 import Foundation
+import LoomCore
 
 public enum LoomWritingDirection {
-    private static let isolateInitiators = CharacterSet(charactersIn: "\u{2066}\u{2067}\u{2068}")
-    private static let strongRightToLeftCharacter = "\u{05D0}"
-    private static let initialPrefixLength = 64
+    public static func resolvesRightToLeft(_ paragraph: String) -> Bool { LoomTextDirection.startsRightToLeft(paragraph) }
 
-    static func resolvesRightToLeft(_ paragraph: String, trailingSpaceIsRightToLeft: (String) -> Bool) -> Bool {
-        let text = paragraph as NSString
-        guard text.length > 0 else { return false }
-        if text.rangeOfCharacter(from: isolateInitiators).location == NSNotFound {
-            var prefixLength = initialPrefixLength
-            while prefixLength < text.length {
-                let prefix = text.substring(with: text.rangeOfComposedCharacterSequences(for: NSRange(location: 0, length: prefixLength)))
-                if trailingSpaceIsRightToLeft(prefix) { return true }
-                if !trailingSpaceIsRightToLeft(prefix + strongRightToLeftCharacter) { return false }
-                prefixLength *= 2
-            }
+    static func isRightToLeft(_ paragraph: String, style: TextEditorParagraphStyle) -> Bool {
+        style.baseIsRightToLeft ?? resolvesRightToLeft(paragraph)
+    }
+
+    static func paragraphIsRightToLeft(_ text: NSAttributedString, at index: Int) -> Bool? {
+        paragraphIsRightToLeft(text, characters: text.string as NSString, at: index)
+    }
+
+    static func paragraphIsRightToLeft(_ text: NSAttributedString, characters: NSString, at index: Int) -> Bool? {
+        paragraphContents(characters, at: index).map { contents in
+            let style = contents.location < text.length ? text.attribute(.paragraphStyle, at: contents.location, effectiveRange: nil) : nil
+            return isRightToLeft(characters.substring(with: contents), style: TextEditorParagraphStyle(style))
         }
-        return trailingSpaceIsRightToLeft(paragraph)
+    }
+
+    static func paragraphAlignmentChanges(in text: NSAttributedString, paragraph: NSRange, rightToLeft: Bool) -> [(range: NSRange, value: Any)] {
+        var changes: [(range: NSRange, value: Any)] = []
+        text.enumerateAttribute(.paragraphStyle, in: paragraph, options: []) { value, range, _ in
+            let style = TextEditorParagraphStyle(value)
+            guard style.isJustified || style.alignment != (rightToLeft ? .right : nil) else { return }
+            changes.append((range, TextEditorParagraphStyle.aligned(value, toRight: rightToLeft)))
+        }
+        return changes
     }
 
     static func paragraphContents(_ text: NSString, at index: Int) -> NSRange? {

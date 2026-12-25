@@ -23,16 +23,6 @@ public extension LoomView {
 
     internal var textSelectionPermitted: Bool { permitsTextSelection?() != false }
 
-    var selectedTextRange: NSRange? {
-        guard textSelectionPermitted, let range = surface.textSelection?.range, range.length > 0 else { return nil }
-        return range
-    }
-
-    var selectedText: String? {
-        guard let range = selectedTextRange, let text = surface.textSelection.flatMap({ surface.text(of: $0.element) }) else { return nil }
-        return LoomShownTextSelection.copy(in: text as NSString, utf16: range)
-    }
-
     func setTextSelection(_ element: Element?, _ range: NSRange) {
         guard let element, range.location != NSNotFound else {
             surface.textSelection = nil
@@ -43,7 +33,6 @@ public extension LoomView {
         surface.textSelection = LoomSurfaceSelection(element, range)
     }
 
-    func hasTextSelection(in element: Element) -> Bool { selectedTextRange != nil && surface.textSelection?.element === element }
     func clearTextSelection() { surface.textSelection = nil }
     func clearTextSelection(in element: Element) {
         if surface.textSelection?.element === element { clearTextSelection() }
@@ -70,6 +59,11 @@ public extension LoomView {
         } else if nativeParagraphText != nil { window?.makeFirstResponder(nil) }
     }
 
+    func takePointerFocus() {
+        guard acceptsFocus, nativeParagraphText == nil else { return }
+        window?.makeFirstResponder(self)
+    }
+
     func openTextMenu(_ text: LoomSurfaceText, anywhere: Bool) -> Bool? {
         guard textMenu != nil, let event = menuEvent ?? activationEvent, let copied = copied(text.element) else { return nil }
         return openTextMenu(text.element, anywhere ? .anywhere : .linksOrSelection, copied, link: text.link.map { ($0.target, text.linkRange, text.linkHeader) }, event: event) { _ in
@@ -79,6 +73,8 @@ public extension LoomView {
 }
 
 extension LoomView {
+    var activeTextSelection: (element: Element, range: NSRange)? { surface.textSelection.map { ($0.element, $0.range) } }
+
     var selectedPart: (element: Element, range: NSRange, text: LoomCopiedText)? {
         guard let range = selectedTextRange, let element = surface.textSelection?.element, let text = copied(element), NSMaxRange(range) <= text.string.length else { return nil }
         return (element, range, text)

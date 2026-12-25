@@ -484,6 +484,31 @@ extension Codegen {
     }
 
     mutating func node3D(_ name: String, _ args: [Arg], _ children: [ViewAST]?, _ trailing: [StmtAST]?, _ modifiers: [Modifier], _ scope: Scope, _ loc: Location) throws -> [Int32]? {
+        if name == "NavGrid" { return try navGridNode(args, children, trailing, modifiers, scope, loc) }
+        if name == "Panel3D" {
+            let panel = try panelFields(args, loc)
+            guard let children else { throw error("Panel3D { … } needs its views", loc) }
+            panel3D = true
+            return try panel3DNode(fields: [("kind", .literal(.string("panel")))], panel: panel, children, trailing, modifiers, scope, loc)
+        }
+        guard let fields = try fields3D(name, args, scope, loc) else { return nil }
+        guard name == "Group" || name == "Model" || children == nil else { throw error("\(name) takes no children", loc) }
+        let (rest, all) = try node3DModifiers(modifiers, fields, terrain: name == "Terrain")
+        if name != "Model", all.contains(where: { $0.0 == "materialColors" }) { throw error(".materialColors colours the glTF materials of a Model, not a \(name)", loc) }
+        var props: [Prop] = [Prop(.node3d, try propValue(.record(all), scope))]
+        var childIdx: [Int32] = []
+        if let c = children {
+            let was = in3D
+            in3D = true
+            defer { in3D = was }
+            childIdx = try views(c, scope)
+        }
+        for m in rest { try modifier(m, props: &props, scope: scope) }
+        if let t = trailing { props.append(Prop(.onTap, .action(try action(t, scope)))) }
+        return [add(Node(kind: (name == "Group" || name == "Model") ? .zstack : .rect, props: Codegen.dedupe(props), children: childIdx))]
+    }
+
+    private mutating func fields3D(_ name: String, _ args: [Arg], _ scope: Scope, _ loc: Location) throws -> [(String, ExprAST)]? {
         var fields: [(String, ExprAST)] = []
         switch name {
         case "Mesh":
@@ -564,54 +589,38 @@ extension Codegen {
         case "GlyphGrass":
             Self.setField("kind", .literal(.string("grass")), in: &fields)
             Self.setField("grass", try glyphGrass(args, loc), in: &fields)
-        case "NavGrid":
-            return try navGridNode(args, children, trailing, modifiers, scope, loc)
         case "Group":
             Self.setField("kind", .literal(.string("group")), in: &fields)
             guard args.isEmpty else { throw error("Group takes no arguments inside Scene3D", loc) }
-        case "Panel3D":
-            Self.setField("kind", .literal(.string("panel")), in: &fields)
-            var panel: [(String, ExprAST)] = [("mode", .literal(.string("layers")))]
-            for (i, a) in args.enumerated() {
-                let loc = a.loc ?? loc
-                guard case let .expr(e) = a.value else { throw error("Panel3D takes values", loc) }
-                if a.label == nil && i == 0 {
-                    guard case let .enumCase(mode, _) = e, Codegen.panelModes.contains(mode) else { throw error("Panel3D mode is .layers or .texture", loc) }
-                    panel[0].1 = .literal(.string(mode))
-                } else if a.label == "width" {
-                    panel.append(("width", e))
-                } else if a.label == "depth" {
-                    guard case let .enumCase(d, _) = e, Codegen.panelDepths.contains(d) else { throw error("Panel3D depth: is .auto, .front or .back", loc) }
-                    panel.append(("depth", .literal(.string(d))))
-                } else if a.label == "bevel" {
-                    panel.append(("bevel", e))
-                } else if a.label == "shade" {
-                    panel.append(("shade", e))
-                } else {
-                    throw error("Panel3D takes a mode (.layers or .texture), then width:, depth:, bevel: and shade:", loc)
-                }
-            }
-            guard let children else { throw error("Panel3D { … } needs its views", loc) }
-            panel3D = true
-            return try panel3DNode(fields: fields, panel: panel, children, trailing, modifiers, scope, loc)
         default:
             guard in3D else { return nil }
             throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Emitter3D, Sprites3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
         }
-        guard name == "Group" || name == "Model" || children == nil else { throw error("\(name) takes no children", loc) }
-        let (rest, all) = try node3DModifiers(modifiers, fields, terrain: name == "Terrain")
-        if name != "Model", all.contains(where: { $0.0 == "materialColors" }) { throw error(".materialColors colours the glTF materials of a Model, not a \(name)", loc) }
-        var props: [Prop] = [Prop(.node3d, try propValue(.record(all), scope))]
-        var childIdx: [Int32] = []
-        if let c = children {
-            let was = in3D
-            in3D = true
-            defer { in3D = was }
-            childIdx = try views(c, scope)
+        return fields
+    }
+
+    private func panelFields(_ args: [Arg], _ loc: Location) throws -> [(String, ExprAST)] {
+        var panel: [(String, ExprAST)] = [("mode", .literal(.string("layers")))]
+        for (i, a) in args.enumerated() {
+            let loc = a.loc ?? loc
+            guard case let .expr(e) = a.value else { throw error("Panel3D takes values", loc) }
+            if a.label == nil && i == 0 {
+                guard case let .enumCase(mode, _) = e, Codegen.panelModes.contains(mode) else { throw error("Panel3D mode is .layers or .texture", loc) }
+                panel[0].1 = .literal(.string(mode))
+            } else if a.label == "width" {
+                panel.append(("width", e))
+            } else if a.label == "depth" {
+                guard case let .enumCase(d, _) = e, Codegen.panelDepths.contains(d) else { throw error("Panel3D depth: is .auto, .front or .back", loc) }
+                panel.append(("depth", .literal(.string(d))))
+            } else if a.label == "bevel" {
+                panel.append(("bevel", e))
+            } else if a.label == "shade" {
+                panel.append(("shade", e))
+            } else {
+                throw error("Panel3D takes a mode (.layers or .texture), then width:, depth:, bevel: and shade:", loc)
+            }
         }
-        for m in rest { try modifier(m, props: &props, scope: scope) }
-        if let t = trailing { props.append(Prop(.onTap, .action(try action(t, scope)))) }
-        return [add(Node(kind: (name == "Group" || name == "Model") ? .zstack : .rect, props: Codegen.dedupe(props), children: childIdx))]
+        return panel
     }
 
     static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach", "ascii", "hoverable"]

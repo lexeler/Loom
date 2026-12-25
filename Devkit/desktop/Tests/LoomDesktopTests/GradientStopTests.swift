@@ -1,5 +1,6 @@
 import Foundation
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest

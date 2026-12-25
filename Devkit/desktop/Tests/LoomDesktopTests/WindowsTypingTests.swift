@@ -3,6 +3,7 @@ import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 @_spi(LoomTools) @testable import LoomUI
 @testable import LoomTools
 import LoomNavigation

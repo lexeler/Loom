@@ -1,8 +1,6 @@
 import AppKit
 import LoomCore
 
-extension LoomTextInlineAttachment: TextEditorInlineItem {}
-
 extension TextEditorParagraphStyle {
     init(_ value: Any?) {
         guard let style = value as? NSParagraphStyle else { return }

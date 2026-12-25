@@ -484,6 +484,26 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(try log(), ["d1 false false"])
     }
 
+    func testAHeaderMayChangeTheRowsWhileItHearsThatItFloats() throws {
+        let (list, pins, scroll) = try pair("""
+        on rowPinHeld(id, held, away) { emit("held", id) }
+        ZStack(alignment: .topLeading) {
+            for day in range(4) key day { Rect().frame(height: 20).fillWidth().rowPin(id: "d\\(day)", from: day * 10, to: day * 10 + 9, line: 8).id("d\\(day)") }
+        }.fillWidth().fillHeight()
+        """)
+        var heard: [String] = []
+        pins.onEmit = { name, arguments in
+            guard name == "held", let id = arguments.first?.asString else { return }
+            heard.append(id)
+            list.publish("rows", .list((0 ..< 41 + heard.count).map { .int($0) }))
+            list.updateNow()
+        }
+        self.scroll(list, scroll, to: 200)
+        self.scroll(list, scroll, to: 700)
+        XCTAssertEqual(heard, ["d0", "d0", "d1"])
+        XCTAssertEqual(try y("d1", in: pins), 8)
+    }
+
     func testAViewSlidesWhenItPassesFromOneLeaderToTheNext() throws {
         let (list, pins, scroll) = try pair("""
         ZStack(alignment: .topLeading) {
@@ -522,6 +542,26 @@ final class RowPinsTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(to: 3)"))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 1, to: 3, until: 4)"))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 3, edge: .leading)"))
+    }
+
+    func testRowsArrivingWithoutMovementDoNotStartRowPinScroll() throws {
+        let (list, pins, scroll) = try pair("""
+        state log = []
+        on rowPinScroll(moving) { log = log + [moving] }
+        ZStack(alignment: .topLeading) { Rect().frame(height: 20).fillWidth().rowPin(from: 0, until: nil) }.fillWidth().fillHeight()
+        """)
+        list.applyScroll(scroll)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
+        list.publish("rows", .list((0 ..< 60).map { .int($0) }))
+        list.updateNow()
+        list.applyScroll(scroll)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
+        self.scroll(list, scroll, to: 10)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
+        let rested = expectation(description: "rest")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
+        wait(for: [rested], timeout: 2)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 
     func testOnlyGlassInsideAPinLeavesItsGroup() throws {

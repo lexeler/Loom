@@ -35,10 +35,7 @@ public struct ChartAccessibility: Equatable {
 
     public static func previewSteps(zoomed: Bool, localized: (String) -> String?) -> [(name: String, step: Step)] {
         guard zoomed else { return Period.allCases.map { ($0.name, .period($0)) } }
-        return [("Previous", -1), ("Next", 1)].map { fallback, offset in
-            let key = "VoiceOver.Common.\(fallback)", text = localized(key) ?? key
-            return (text == key ? fallback : text, .page(offset))
-        }
+        return [("Previous", -1), ("Next", 1)].map { word, offset in (LoomAppText("VoiceOver.Common.\(word)", word).text(localized), .page(offset)) }
     }
 
     public static func seriesSteps(_ series: [ChartSeries]) -> [(name: String, step: Step)] {

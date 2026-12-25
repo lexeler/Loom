@@ -2,6 +2,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class ElementTextTests: XCTestCase {
     private var type: Typesetter!

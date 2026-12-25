@@ -1,6 +1,7 @@
 #if LOOM_CAPTURE
 import Foundation
 import LoomCore
+import LoomRenderer
 
 enum CheckData {
     static let many = 20_000

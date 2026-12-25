@@ -1,6 +1,8 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCore
+@testable import LoomNavigation
 import XCTest
 
 final class LiveReloadTests: XCTestCase {
@@ -18,6 +20,7 @@ final class LiveReloadTests: XCTestCase {
         Log.record = { self.notes.append($0) }
         (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (false, true)
         prepareDesktopText()
+        time = HeldClock.start
     }
 
     override func tearDownWithError() throws {
@@ -26,7 +29,9 @@ final class LiveReloadTests: XCTestCase {
             window.ended()
             Desktop.windows[id] = nil
         }
-        (Desktop.layers, Desktop.screen, Desktop.back, Log.record) = ([], nil, nil, nil)
+        Desktop.endDocuments()
+        HeldClock.letGo()
+        Log.record = nil
         (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (nil, false)
         try FileManager.default.removeItem(at: folder)
     }
@@ -49,6 +54,7 @@ final class LiveReloadTests: XCTestCase {
 
     private func draw() {
         time += 0.02
+        LoomHostMotion.now = { [unowned self] in time }
         frame(Float(size.width), Float(size.height), 1, time)
     }
 
@@ -69,8 +75,8 @@ final class LiveReloadTests: XCTestCase {
         draw()
     }
 
-    private var page: Screen? { Desktop.layers.first?.document ?? Desktop.screen }
-    private var top: Screen? { Desktop.layers.last?.document }
+    private var page: Screen? { Desktop.layers.first?.screen ?? Desktop.screen }
+    private var top: Screen? { Desktop.layers.last?.screen }
 
     private func element(_ id: String, in screen: Screen? = nil) throws -> Element { try XCTUnwrap((screen ?? page)?.element(withId: id), id) }
 
@@ -311,6 +317,8 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(held.count, 1)
         XCTAssertTrue(Desktop.close())
         draw()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        draw()
         XCTAssertNil(card, "the thread that compiles must not be the last to let go of a screen")
         held[0]()
         XCTAssertEqual(Desktop.layers.count, 1)
@@ -467,16 +475,14 @@ final class LiveReloadTests: XCTestCase {
         try save("page.loom", Self.counter("New page", open))
         XCTAssertEqual(Desktop.layers.count, 2)
         XCTAssertTrue(top === opened)
-        XCTAssertTrue(Desktop.screen === Desktop.card?.window)
         XCTAssertEqual(try text("label"), "New page 0")
-        XCTAssertTrue(Desktop.card?.window.nestedScreens.contains { $0 === page } == true, "the new page is drawn under the card")
+        XCTAssertTrue(Desktop.stage?.embeddedScreens.contains { $0 === page } == true, "the new page is drawn under the card")
 
         let under = page
         try save("card.loom", card("New card"))
         XCTAssertTrue(page === under)
         XCTAssertFalse(top === opened)
         XCTAssertEqual(try element("label", in: top).style.text, "New card 1")
-        XCTAssertTrue(Desktop.screen === Desktop.card?.window)
         XCTAssertEqual(top?.send("missing"), false)
         XCTAssertTrue(Desktop.close())
         draw()
@@ -506,7 +512,7 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(page?.send("show"), true)
         for _ in 0..<40 { draw() }
         try tap("add")
-        func bar(_ id: String) -> Element? { Desktop.layers.last?.page?.window.element(withId: id) }
+        func bar(_ id: String) -> Element? { Desktop.holder(of: id)?.element(withId: id) }
         XCTAssertEqual(bar("navigation.title")?.style.text, "Next")
 
         try save("next.loom", source("New title", "New next"))
@@ -515,9 +521,8 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(bar("navigation.title")?.style.text, "New title")
         XCTAssertNotNil(bar("navigation.back"))
         XCTAssertNotNil(bar("navigation.action.done"))
-        XCTAssertTrue(Desktop.screen === Desktop.layers.last?.page?.window)
-        XCTAssertTrue(Desktop.layers.last?.page?.window.nestedScreens.contains { $0 === top } == true, "the window of the page draws the new document")
-        XCTAssertEqual(Desktop.layers.last?.page?.isMoving, false, "the page does not slide in again")
+        XCTAssertTrue(Desktop.stage?.embeddedScreens.contains { $0 === top } == true, "the window of the page draws the new document")
+        XCTAssertEqual(top?.placement.apply(.zero).x, 0, "the page does not slide in again")
 
         try save("page.loom", "title \"Chats\"\n" + Self.counter("New page", open))
         XCTAssertEqual(try element("label", in: top).style.text, "New next 1")
@@ -527,21 +532,21 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(notes, [])
     }
 
-    private var pose: Pose? { Desktop.card?.window.painter.poses["card"] }
+    private var rise: CGFloat? { Desktop.card?.rise }
 
     func testAnOpenCardDoesNotOpenAgainWhenItIsReloaded() throws {
         _ = try openMovingCard()
         for _ in 0..<5 { draw() }
-        let moving = try XCTUnwrap(pose)
-        XCTAssertNotEqual(moving.y, 0)
+        let moving = try XCTUnwrap(rise)
+        XCTAssertGreaterThan(moving, 0)
         try save("card.loom", "meta presentation = \"modal\"\n" + Self.counter("New card"))
         XCTAssertEqual(try element("label", in: top).style.text, "New card 0")
-        XCTAssertLessThan(abs(try XCTUnwrap(pose).y), abs(moving.y), "the card goes on from where it was")
+        XCTAssertLessThan(try XCTUnwrap(rise), moving, "the card goes on from where it was")
         for _ in 0..<60 { draw() }
-        XCTAssertNil(pose)
+        XCTAssertEqual(rise, 0)
         try save("card.loom", "meta presentation = \"modal\"\n" + Self.counter("Last card"))
         XCTAssertEqual(try element("label", in: top).style.text, "Last card 0")
-        XCTAssertNil(pose, "a card at rest stays at rest")
+        XCTAssertEqual(rise, 0, "a card at rest stays at rest")
     }
 
     func testAClosingCardGoesOnClosingOverAReloadedPage() throws {
@@ -549,13 +554,13 @@ final class LiveReloadTests: XCTestCase {
         for _ in 0..<60 { draw() }
         XCTAssertTrue(Desktop.close())
         draw()
-        XCTAssertEqual(page?.departures.count, 1)
+        XCTAssertEqual(Desktop.leaving, 1)
         let old = page
         try save("page.loom", Self.counter("New page", open))
         XCTAssertFalse(page === old)
-        XCTAssertEqual(page?.departures.count, 1)
+        XCTAssertEqual(Desktop.leaving, 1)
         for _ in 0..<60 { draw() }
-        XCTAssertEqual(page?.departures.count, 0)
+        XCTAssertEqual(Desktop.leaving, 0)
         XCTAssertEqual(try text("label"), "New page 0")
     }
 
@@ -567,10 +572,10 @@ final class LiveReloadTests: XCTestCase {
         try write("page.loom", source(20, ".id(\"anchor\")"))
         try start()
         try tap("anchor")
-        let before = try XCTUnwrap(Desktop.card?.frame)
+        let before = try XCTUnwrap(Desktop.card?.box)
         try save("page.loom", source(70, ".id(\"anchor\")"))
         draw()
-        XCTAssertEqual(Desktop.card?.frame, before.offsetBy(dx: 0, dy: 50))
+        XCTAssertEqual(Desktop.card?.box, before.offsetBy(dx: 0, dy: 50))
         try save("page.loom", source(20, ""))
         XCTAssertNil(Desktop.card, "its control is gone")
 
@@ -578,10 +583,10 @@ final class LiveReloadTests: XCTestCase {
         mouse(0, 5, 35, 0, 1, 0)
         for kind: UInt32 in 1...2 { mouse(kind, 5, 35, 0, 1, 0) }
         draw()
-        let nameless = try XCTUnwrap(Desktop.card?.frame)
+        let nameless = try XCTUnwrap(Desktop.card?.box)
         try save("page.loom", source(70, ""))
         draw()
-        XCTAssertEqual(Desktop.card?.frame, nameless, "a control without an id can't be found again")
+        XCTAssertEqual(Desktop.card?.box, nameless, "a control without an id can't be found again")
     }
 
     func testACardFollowsTheThemeOfItsPage() throws {
@@ -605,18 +610,18 @@ final class LiveReloadTests: XCTestCase {
         try tap("add")
         XCTAssertEqual(page?.send("show"), true)
         let other = try XCTUnwrap(Desktop.windows.values.first { $0.id != 0 })
-        func label() throws -> String { try element("label", in: other.layers.first?.document).style.text }
+        func label() throws -> String { try element("label", in: other.layers.first?.screen).style.text }
         other.perform { draw() }
         try other.perform { try tap("add") }
-        let ink = other.screen?.ink("background"), first = page, opened = other.layers.first?.document
+        let ink = other.layers.first?.screen.ink("background"), first = page, opened = other.layers.first?.screen
         XCTAssertEqual(ink, first?.ink("background"))
         try write("second.loom", Self.counter("New second"))
         reload()
         other.perform { draw() }
         XCTAssertEqual(try label(), "New second 1")
-        XCTAssertEqual(other.screen?.ink("background"), ink)
+        XCTAssertEqual(other.layers.first?.screen.ink("background"), ink)
         XCTAssertTrue(page === first)
-        XCTAssertFalse(other.layers.first?.document === opened)
+        XCTAssertFalse(other.layers.first?.screen === opened)
         XCTAssertTrue(Desktop.window === Desktop.main)
         try save("page.loom", Self.counter("New page"))
         XCTAssertEqual(try text("label"), "New page 1")

@@ -3,6 +3,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class WindowPlaceTests: XCTestCase {
     private var asked: [Bool?] = []
@@ -12,7 +13,7 @@ final class WindowPlaceTests: XCTestCase {
 
     override func tearDown() {
         Desktop.turnFullScreen = turn
-        (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil)
+        Desktop.endDocuments()
         (Desktop.main.place, Desktop.main.placeChanged) = (nil, nil)
     }
 
@@ -33,7 +34,7 @@ final class WindowPlaceTests: XCTestCase {
 
     private func tap(_ ids: String...) throws {
         for id in ids {
-            let p = try XCTUnwrap(XCTUnwrap(Desktop.screen).tapPoint(id))
+            let p = try XCTUnwrap(XCTUnwrap(Desktop.document).tapPoint(id))
             for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
             frame(300, 200, 1, 1)
         }

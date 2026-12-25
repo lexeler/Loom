@@ -16,6 +16,10 @@ final class PlatformTests: XCTestCase {
         first.stop()
         second.stop()
     }
+
+    func testTheSystemProxyComesFromWindows() {
+        XCTAssertTrue(WindowsPlatform(FakeOwner()).systemProxy as? WindowsSystemProxy === WindowsSystemProxy.system)
+    }
     #endif
 
     func testRegistryAndNamedBoards() {
@@ -62,6 +66,22 @@ final class PlatformTests: XCTestCase {
         let video = PlatformH264EncoderConfiguration(width: 320, height: 240, frameRate: 30, keyFrameInterval: 30, bitRate: 500_000, timescale: 600)
         XCTAssertEqual(platform.makeH264Encoder(video) == nil, base.makeH264Encoder(video) == nil)
     }
+
+    #if os(Windows)
+    func testTheWindowKeepsTheServicesOfTheProgram() {
+        let saved = Platform.current, audio = HeadlessAudio()
+        defer { Platform.install(saved) }
+        let program = Platform.headless(audio: audio)
+        Platform.install(program)
+        let helper = IsolatedHelper(name: "helper", operations: [.echo])
+        for _ in 0 ..< 2 {
+            WindowsPlatform.install()
+            XCTAssertTrue((Platform.current as? WindowsPlatform)?.base === program)
+            XCTAssertTrue(Platform.current.audio === audio)
+            XCTAssertFalse(Platform.current.isolatedService(helper) === program.isolatedService(helper))
+        }
+    }
+    #endif
 
     func testIdleTimeComesFromTheReadings() {
         let input = WindowsPlatform(FakeOwner(), idle: { 90 }).input

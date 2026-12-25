@@ -22,14 +22,12 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     init(width: CGFloat = 0, padding: CGFloat = 0) {
         settings = TextEditorTypesetSettings(width: width, padding: padding)
-        #if LOOM_PORTABLE && !canImport(ObjectiveC)
-        let storage = TextEditorStorage()
+        let storage = TextEditorStorage.empty()
         self.storage = storage
         storage.onChange = { [weak self] in self?.follow($0, length: $1, characters: $2) }
-        #else
-        storage = NSMutableAttributedString(string: "")
-        #endif
     }
+
+    var linePadding: CGFloat { settings.padding }
 
     var padding: CGFloat {
         get { settings.padding }
@@ -234,11 +232,6 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         return (height.ascent + height.bottom).rounded()
     }
 
-    func emptyLine(_ attributes: [NSAttributedString.Key: Any]) -> LoomEmptyLine {
-        let style = TextEditorParagraphStyle(attributes[.paragraphStyle])
-        return LoomEmptyLine(edge: style.edge, indent: style.firstIndent, padding: settings.padding, width: settings.width)
-    }
-
     func line(at character: Int) -> TextEditorLine {
         guard let (line, _, start, top) = place(at: character) else {
             return TextEditorLine(range: NSRange(location: 0, length: 0), rect: lastEmptyLine, used: used)
@@ -292,24 +285,14 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
     }
 
-    func isRightToLeft(at index: Int) -> Bool {
-        guard let contents = LoomWritingDirection.paragraphContents(characters, at: index) else { return false }
-        let style = storage.attribute(.paragraphStyle, at: contents.location, effectiveRange: nil)
-        return LoomWritingDirection.isRightToLeft(characters.substring(with: contents), style: TextEditorParagraphStyle(style))
-    }
+    func isRightToLeft(at index: Int) -> Bool { LoomWritingDirection.paragraphIsRightToLeft(storage, characters: characters, at: index) ?? false }
 
     func alignParagraphs(around range: NSRange, interfaceRightToLeft: Bool) {
         let first = min(range.location, storage.length)
         guard characters.paragraphRange(for: NSRange(location: first, length: 0)).length > 0 else { return }
         for index in paragraphs(from: first, through: max(first, min(NSMaxRange(range), storage.length) - 1)) {
             let paragraph = NSRange(location: starts[index], length: entries[index].length)
-            let right = isRightToLeft(at: paragraph.location) || interfaceRightToLeft
-            var changes: [(range: NSRange, value: Any)] = []
-            storage.enumerateAttribute(.paragraphStyle, in: paragraph, options: []) { value, range, _ in
-                let style = TextEditorParagraphStyle(value)
-                guard style.isJustified || style.alignment != (right ? .right : nil) else { return }
-                changes.append((range, TextEditorParagraphStyle.aligned(value, toRight: right)))
-            }
+            let changes = LoomWritingDirection.paragraphAlignmentChanges(in: storage, paragraph: paragraph, rightToLeft: isRightToLeft(at: paragraph.location) || interfaceRightToLeft)
             guard let first = changes.first, let last = changes.last else { continue }
             changesItself = true
             for change in changes { storage.addAttribute(.paragraphStyle, value: change.value, range: change.range) }
@@ -318,12 +301,6 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
             moved(from: index)
             onEdit?(NSUnionRange(first.range, last.range), 0, false, true)
         }
-    }
-
-    func aligned(_ attributes: [NSAttributedString.Key: Any], toRight: Bool) -> [NSAttributedString.Key: Any] {
-        var result = attributes
-        result[.paragraphStyle] = TextEditorParagraphStyle.aligned(attributes[.paragraphStyle], toRight: toRight)
-        return result
     }
 
     func word(at index: Int) -> NSRange {
@@ -349,15 +326,6 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     private func edit(_ start: Int, _ length: Int) -> LoomTextEdit {
         LoomTextEdit(characters.substring(with: NSRange(location: start, length: length)), multiline: true)
-    }
-
-    func attachments(in range: NSRange) -> [TextEditorAttachment] {
-        var found: [TextEditorAttachment] = []
-        storage.enumerateAttributes(in: range, options: []) { fields, range, _ in
-            guard let item = fields[.attachment] as? TextEditorInlineItem else { return }
-            found.append(TextEditorAttachment(value: item, text: item.text, box: item.box(in: fields), range: range))
-        }
-        return found
     }
 
     func underline(_ range: NSRange, _ underline: TextEditorUnderline) { underlines.set(underline, in: range) }

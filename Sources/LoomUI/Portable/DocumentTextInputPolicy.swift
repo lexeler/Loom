@@ -1,4 +1,26 @@
 import Foundation
+import LoomCore
+import LoomGeometry
+
+public protocol LoomDocumentTextInputBase: AnyObject {
+    var selection: NSRange { get }
+    var markedRange: NSRange { get }
+    var accessibility: LoomEditorAccessibility { get }
+    func setAccessibilityLabel(_ label: String?)
+    func accessibilitySelect(_ range: NSRange)
+    func accessibilityRect(for range: NSRange) -> CGRect
+    func insert(_ text: String, replacing range: NSRange)
+    func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
+    func unmark()
+    func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)?
+    func index(at point: CGPoint) -> Int
+    func handleKey(_ event: LoomPlatformEvent) -> Bool
+}
+
+public extension LoomDocumentTextInputBase {
+    func setAccessibilityLabel(_ label: String?) {}
+    func handleKey(_ event: LoomPlatformEvent) -> Bool { false }
+}
 
 public enum LoomDocumentTextInputPolicy {
     public static let requiredActionNames: Set<String> = [

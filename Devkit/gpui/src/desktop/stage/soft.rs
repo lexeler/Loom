@@ -10,7 +10,7 @@ pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
 use still::EDGE_CELLS;
-use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
+use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
     blur::{self, blur, blur_last},
@@ -109,9 +109,7 @@ const GRID: f32 = 64.;
 
 pub(super) struct Drawn {
     item: usize,
-    style: PathStyleKey,
-    steps: Vec<Step>,
-    dash: Vec<f32>,
+    contours: Rc<Contours>,
 }
 
 #[derive(Clone)]
@@ -123,7 +121,7 @@ enum Ink {
 enum Part {
     Quad(Bounds<Pixels>, Corners<Pixels>, Ink, f32, Hsla),
     Path(usize, Bounds<Pixels>, Ink),
-    Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla },
+    Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla, zooms: bool },
     Shadow(Bounds<Pixels>, Corners<Pixels>, f32, Hsla),
     Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, f32, Arc<RenderImage>),
     Turned(Rc<Turned>),
@@ -284,9 +282,9 @@ impl Layers {
         self.clips.clear();
     }
 
-    pub(super) fn record(&mut self, holds: bool, item: usize, style: PathStyleKey, steps: &[Step], dash: &[Pixels]) {
+    pub(super) fn record(&mut self, holds: bool, item: usize, contours: &Rc<Contours>) {
         if holds || !self.open.is_empty() {
-            self.drawn.push(Drawn { item, style, steps: steps.to_vec(), dash: dash.iter().map(|d| f32::from(*d)).collect() });
+            self.drawn.push(Drawn { item, contours: Rc::clone(contours) });
         }
     }
 
@@ -473,7 +471,7 @@ impl Group {
                     cursor = Some(at + 1);
                     group.add(item.clip, outline.area, Part::Path(at, outline.bounds, Ink::new(*fill, stops)));
                 }
-                Shape::Text(id, line, x, baseline, scale, _, opacity, ink) => {
+                Shape::Text(id, line, x, baseline, scale, zooms, opacity, ink) => {
                     let marks = text::block(*id).and_then(|block| block.marks(*line as usize, *x, *baseline, *scale, *opacity, *ink));
                     if marks.is_none() {
                         if !partial {
@@ -498,7 +496,7 @@ impl Group {
                                     dilation: UNSMOOTHED_GLYPH,
                                 };
                                 let (side, [x, y]) = (f32::from(size), origin);
-                                group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color });
+                                group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms });
                             }
                         }
                     }
@@ -562,11 +560,19 @@ impl Group {
             *clip == boundless()
                 && match part {
                     Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
-                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].style, PathStyleKey::Fill(_)),
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].contours.style, PathStyleKey::Fill(_)),
                     Part::Picture(_, _, radii, _, data) => (upright && !layers.made(data) || conics.holds(data)) && sides(radii) == [0.; 4] || even && conics.holds(data),
                     _ => false,
                 }
         })
+    }
+
+    fn step_letters(&mut self, resolution: f32) {
+        for (_, part) in &mut self.parts {
+            if let Part::Glyph { params, zooms, .. } = part {
+                params.font_size = text::raster_size(f32::from(params.font_size), *zooms, params.is_emoji, resolution);
+            }
+        }
     }
 
     fn write_key(&self, key: &mut Vec<u32>, resolution: f32, sigma: f32, drawn: &[Drawn]) {
@@ -593,7 +599,7 @@ impl Group {
                     ink.sign(key);
                 }
                 Part::Path(index, bounds, ink) => {
-                    let drawn = &drawn[*index];
+                    let drawn = &drawn[*index].contours;
                     let (kind, width, miter) = match drawn.style {
                         PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0, 0),
                         PathStyleKey::Stroke { width, cap, join, miter } => (2 + cap * 4 + join * 16, width, miter),
@@ -634,7 +640,8 @@ impl Group {
                         Layer::Over(opacity) => (3, *opacity),
                         Layer::Erase => (4, 0.),
                         Layer::Outside => (5, 0.),
-                        Layer::Mix(blend, opacity) => (6 + blend.code(), *opacity),
+                        Layer::Cross(progress) => (6, *progress),
+                        Layer::Mix(blend, opacity) => (7 + blend.code(), *opacity),
                     };
                     key.extend([8, kind, opacity.to_bits()]);
                     place(bounds, key);
@@ -655,7 +662,7 @@ impl Group {
                         key.extend(radii.map(f32::to_bits));
                     }
                 }
-                Part::Glyph { origin, params, color } => {
+                Part::Glyph { origin, params, color, .. } => {
                     key.extend([4, params.font_id.0 as u32, params.glyph_id.0, f32::from(params.font_size).to_bits()]);
                     key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color))]);
                 }
@@ -757,7 +764,7 @@ impl Group {
                     }
                 }
                 Part::Path(index, bounds, ink) => {
-                    let drawn = &drawn[*index];
+                    let drawn = &drawn[*index].contours;
                     let (Some(path), Some(paint)) = (outline(&drawn.steps), ink.paint(bounds)) else { continue };
                     match drawn.style {
                         PathStyleKey::Fill(even_odd) => map.fill_path(&path, &paint, rule(even_odd), view, mask),
@@ -889,7 +896,7 @@ impl Group {
                         map.draw_pixmap(x, y, sheet.as_ref(), &paint, Transform::identity(), rounds.as_ref().or(mask));
                     }
                 }
-                Part::Glyph { origin, params, color } => {
+                Part::Glyph { origin, params, color, .. } => {
                     let mut params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let is_emoji = params.is_emoji;
                     let mut at = [origin[0] - left, origin[1] - top].map(|v| (v * resolution).round() as i32);
@@ -939,6 +946,13 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
                         *drawn = [0, 1, 2, 3].map(|i| (f32::from(first[i]) * inv + f32::from(second[i]) * alpha + 0.5) as u8);
                     }
                 }
+            }
+        }
+        Layer::Cross(progress) => {
+            for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(kept[1].data().as_chunks::<4>().0) {
+                let top = [0, 1, 2, 3].map(|i| f32::from(second[i]) * (1. - progress) + f32::from(drawn[i]) * progress);
+                let inv = 1. - top[3] / 255.;
+                *drawn = [0, 1, 2, 3].map(|i| (top[i] + f32::from(first[i]) * inv + 0.5) as u8);
             }
         }
         Layer::Over(opacity) => {
@@ -1733,6 +1747,10 @@ fn begin_layer(bend: bool) {
     });
 }
 
+pub(super) fn is_quick(area: &Bounds<Pixels>, scale: f32) -> bool {
+    f32::from(area.size.width) * f32::from(area.size.height) * scale * scale <= MOVING_AREA
+}
+
 fn stepped(resolution: f32) -> f32 {
     ((resolution.log2() * 2.).ceil() / 2.).exp2()
 }
@@ -2091,7 +2109,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, turn: Placement, clips: Vec<fl
         return false;
     }
     if (turn.is_flat() || loom_glass_supported())
-        && let Some(sprite::Placed { id, picture, place, alpha }) = sprite::zooming_emoji(s, start, &group, turn)
+        && let Some(sprite::Placed { id, picture, place, alpha }) = sprite::zooming_emoji(s, &group, turn)
     {
         s.frame.items.truncate(start);
         let clip = s.clips.last().copied().unwrap_or_else(boundless);
@@ -3700,12 +3718,7 @@ mod tests {
             }).collect();
             assert_eq!(indices, expected_drawn);
             assert!(s.layers.drawn.windows(2).all(|w| w[0].item < w[1].item));
-            let missing_one: Vec<Drawn> = s.layers.drawn.iter().skip(1).map(|d| Drawn {
-                item: d.item,
-                style: d.style,
-                steps: d.steps.clone(),
-                dash: d.dash.clone(),
-            }).collect();
+            let missing_one: Vec<Drawn> = s.layers.drawn.iter().skip(1).map(|d| Drawn { item: d.item, contours: Rc::clone(&d.contours) }).collect();
             assert!(Group::gather(&s.frame.items[2..], 2, &s.frame.stops, &missing_one).is_none());
             group.parts.len()
         });
@@ -3737,9 +3750,9 @@ mod tests {
         assert!(loom_shade_end(0., 3., 1., 0x00ff0080));
         STAGE.with_borrow(|s| assert!(s.layers.drawn.is_empty()));
         stage(|s| {
-            let style = PathStyleKey::Fill(false);
+            let contours = Contours::new(PathStyleKey::Fill(false), &[], &[]);
             for item in [2, 7, 10, 15, 22, 30] {
-                s.layers.drawn.push(Drawn { item, style, steps: Vec::new(), dash: Vec::new() });
+                s.layers.drawn.push(Drawn { item, contours: Rc::clone(&contours) });
             }
             s.layers.shift(10);
             let shifted: Vec<usize> = s.layers.drawn.iter().map(|d| d.item).collect();
@@ -3785,7 +3798,7 @@ mod tests {
             let [width, height] = [right - left, bottom - top].map(|side| (side * resolution).ceil() as u32);
             let mut plain = Pixmap::new(width, height).unwrap();
             for (_, part) in &group.parts {
-                let Part::Glyph { origin, params, color } = part else { panic!() };
+                let Part::Glyph { origin, params, color, .. } = part else { panic!() };
                 let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                 let (place, coverage) = letter(&params, *color).unwrap();
                 let at = [(origin[0] - left, place.origin.x), (origin[1] - top, place.origin.y)].map(|(v, by)| (v * resolution).round() as i32 + by.0);
@@ -3796,6 +3809,52 @@ mod tests {
             assert!(drawn == plain, "{resolution}");
             assert!((glyphs.len() - known) * 3 < group.parts.len(), "{} {known} {}", glyphs.len(), group.parts.len());
         });
+        reset();
+        text::reset();
+    }
+
+    #[test]
+    fn a_zooming_letter_in_a_picture_is_rastered_in_the_steps_of_the_window() {
+        let _guard = exclusive();
+        text::reset();
+        text::tests::install_bundled();
+        set_window_effects(false);
+        let id = written(&[(c"o", 0xff)], &[14.])[0];
+        let paint = |scale: f32| super::super::loom_text_paint(id, 0, 10. * scale, 20., scale, 1., false, 0);
+        let rastered = || STAGE.with_borrow_mut(|s| {
+            s.layers.sweep(drop);
+            s.layers.glyphs.keys().map(|(params, _)| f32::from(params.font_size)).collect::<Vec<_>>()
+        });
+        let scales = [0.9, 0.904, 0.92, 0.92];
+        let sizes = |open: fn(), close: fn()| {
+            reset();
+            scales.map(|scale| {
+                begin(rect(0., 0., 400., 400.), 2.);
+                square(0., 0.);
+                open();
+                square(0., 0.);
+                paint(scale);
+                close();
+                rastered()
+            })
+        };
+        let steps = [12.625, 12.625, 12.875, 14. * 0.92].map(|size| vec![size]);
+        assert_eq!(sizes(|| loom_round_begin(), || loom_round_end(0., 0., 400., 400., 60., 60., 60., 60., true)), steps);
+        assert_eq!(sizes(|| assert!(loom_fade_begin()), || assert!(loom_fade_end(0.5))), steps);
+        assert_eq!(sizes(|| assert!(loom_fade_begin()), || assert!(loom_mix_end(1, false, 1.))), steps);
+        assert_eq!(sizes(|| {}, || { loom_blend(1, false); square(0., 0.); }), steps);
+        let [first, second, third, _] = scales.map(|scale| vec![14. * scale]);
+        let exact = [first, second, third, vec![]];
+        assert_eq!(sizes(|| loom_blur_begin(), || assert!(loom_blur_end(1.))), exact);
+        assert_eq!(sizes(|| assert!(loom_turn_begin()), || assert!(quarter(100., 0.))), exact);
+        super::super::end();
+        loom_snapshot_begin();
+        assert!(loom_fade_begin());
+        square(0., 0.);
+        paint(0.904);
+        assert!(loom_fade_end(0.5));
+        loom_snapshot_end(0, 0., 0., 40., 40.);
+        assert_eq!(rastered(), [14. * 0.904]);
         reset();
         text::reset();
     }
@@ -4252,7 +4311,7 @@ mod mixing {
         let side = levels.len() as u32;
         let first = Pixmap::from_vec(first_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
         let second = Pixmap::from_vec(second_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
-        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
+        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Cross(0.25), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
             let mut fast = Pixmap::from_vec(drawn_bytes.clone(), IntSize::from_wh(side, side).unwrap()).unwrap();
             combine(&mut fast, layer, &[first.clone(), second.clone()]);
             let mut reference = drawn_bytes.clone();
@@ -4263,6 +4322,10 @@ mod mixing {
                         Layer::Keep { .. } | Layer::Mix(..) => f32::from(d[i]),
                         Layer::Mask => f32::from(f[i]) * (1. - alpha) + f32::from(s[i]) * alpha,
                         Layer::Over(opacity) => f32::from(d[i]) * opacity + f32::from(f[i]) * (1. - alpha * opacity),
+                        Layer::Cross(progress) => {
+                            let top = |v: u8, s: u8| f32::from(s) * (1. - progress) + f32::from(v) * progress;
+                            top(d[i], s[i]) + f32::from(f[i]) * (1. - top(d[3], s[3]) / 255.)
+                        }
                         Layer::Erase => f32::from(f[i]) * (1. - alpha),
                         Layer::Outside => f32::from(d[i]) * (1. - f32::from(f[3]) / 255.),
                     };

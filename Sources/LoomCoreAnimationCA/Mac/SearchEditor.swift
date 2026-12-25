@@ -17,16 +17,6 @@ extension LoomSearchEditor {
     }
 }
 
-extension CGColor {
-    package var searchHex: String {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let components = converted(to: space, intent: .defaultIntent, options: nil)?.components,
-              components.count == 4 else { return "#00000000" }
-        let channels = components.map { Int((min(1, max(0, $0)) * 255).rounded()) }
-        return String(format: "#%02x%02x%02x%02x", channels[0], channels[1], channels[2], channels[3])
-    }
-}
-
 extension CGContext {
     package func recolor(_ image: CGImage, _ color: CGColor) {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)

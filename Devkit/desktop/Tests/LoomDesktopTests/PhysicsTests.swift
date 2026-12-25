@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 @testable import Loom2D
 import LoomCompiler
 import LoomCore

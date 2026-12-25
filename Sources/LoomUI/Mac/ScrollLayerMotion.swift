@@ -274,8 +274,7 @@ extension ScrollLayer {
         guard glideTrack != nil else { return }
         glideTrack = nil
         glidePins = []
-        glideReach = 0
-        glideBehind = 0
+        clearGlideReach()
         let key = LoomLayerScrolling.glideKey
         content.removeAnimation(forKey: key)
         mirror?.removeAnimation(forKey: key)

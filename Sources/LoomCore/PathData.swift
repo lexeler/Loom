@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public protocol LoomPathSink: AnyObject {
     func pathMove(_ point: CGPoint)
@@ -283,5 +284,19 @@ package enum LoomNumberText {
     package static func readSlow(_ bytes: [UInt8], begin: Int, end: Int) -> Double? {
         guard let value = Double(String(decoding: bytes[begin..<end], as: UTF8.self)), value.isFinite else { return nil }
         return value
+    }
+}
+
+public enum LoomPathPlacement {
+    public static func fit(_ box: CGRect, in size: CGSize) -> CGAffineTransform {
+        guard box.width > 0 || box.height > 0, size.width > 0, size.height > 0 else { return .identity }
+        let k = min(box.width > 0 ? size.width / box.width : .infinity, box.height > 0 ? size.height / box.height : .infinity)
+        return CGAffineTransform(translationX: (size.width - box.width * k) / 2, y: (size.height - box.height * k) / 2)
+            .scaledBy(x: k, y: k)
+            .translatedBy(x: -box.minX, y: -box.minY)
+    }
+
+    public static func transform(boundingBox: CGRect, in size: CGSize, contentMode: String) -> CGAffineTransform {
+        contentMode == "original" ? .identity : fit(boundingBox, in: size)
     }
 }

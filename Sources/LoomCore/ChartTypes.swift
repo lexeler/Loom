@@ -244,15 +244,6 @@ public enum ChartVisibility {
     }
 }
 
-public struct ChartPoint: Equatable {
-    public var x: Double
-    public var y: Double
-    public init(x: Double, y: Double) {
-        self.x = x
-        self.y = y
-    }
-}
-
 public struct ChartBarBucket: Equatable {
     public var x: Double
     public var width: Double

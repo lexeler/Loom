@@ -331,6 +331,22 @@ extension LayoutEngine {
         swap(&heights, &s.rowHeights)
     }
 
+    private func clearUnrealizedGridCells(_ s: ScrollState) {
+        guard let rows = s.lazyRows else { return }
+        var heights: [CGFloat] = []
+        swap(&heights, &s.rowHeights)
+        let sections = s.sectionRows ?? []
+        var start = 0
+        for section in 0...sections.count {
+            let end = section == sections.count ? heights.count : sections[section]
+            for i in start..<end where rows[i] == nil && heights[i] != 0 {
+                heights[i] = 0
+            }
+            start = end + 1
+        }
+        swap(&heights, &s.rowHeights)
+    }
+
     func lazyGrid(_ e: Element, _ c: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {
         let g = GridGeometry.of(e, width: inner.width)
         let s = c.lazyState
@@ -363,6 +379,9 @@ extension LayoutEngine {
         let headerEstimate0 = c.estimatedHeaderHeight
         let estimate = uniform ? g.cellHeight : (estimate0 > 0 ? estimate0 : 44)
         let headerEstimate = headerEstimate0 > 0 ? headerEstimate0 : estimate
+        let widthChanged = !uniform && prev.map { $0.cellWidth != g.cellWidth } == true
+        var firstCellHeight: CGFloat = 0
+        var cellHeightChanged = false
         let unsettled = measureAll ? c.children : c.unsettledChildren()
         for row in unsettled {
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { continue }
@@ -389,18 +408,32 @@ extension LayoutEngine {
             }
             if header {
                 if c.estimatedHeaderHeight == 0 && h > 0 { c.estimatedHeaderHeight = h }
-            } else if c.estimatedRowHeight == 0 && h > 0 {
-                c.estimatedRowHeight = h
+            } else {
+                if firstCellHeight == 0 && h > 0 { firstCellHeight = h }
+                if c.estimatedRowHeight == 0 && h > 0 { c.estimatedRowHeight = h }
             }
             let old = s.rowHeights[i]
             let measured = LayoutEngine.measured(old)
             if !measured || old != h {
-                if measured { rowsResized = true }
+                if measured {
+                    rowsResized = true
+                    if !header && widthChanged { cellHeightChanged = true }
+                }
                 s.setRowHeight(i, LayoutEngine.stored(h))
                 if i < changedFrom, measured || h != rowEstimate {
                     if measured && !uniform && !refillAll && sections.hasSibling(atLeast: max(old, h), for: i, columns: g.columns, heights: s.rowHeights) { continue }
                     changedFrom = i
                 }
+            }
+        }
+        if widthChanged, firstCellHeight > 0 {
+            if c.estimatedRowHeight != firstCellHeight {
+                c.estimatedRowHeight = firstCellHeight
+                changedFrom = 0
+            }
+            if cellHeightChanged {
+                clearUnrealizedGridCells(s)
+                changedFrom = 0
             }
         }
         if uniform, let prev, prev.cellHeight != g.cellHeight {

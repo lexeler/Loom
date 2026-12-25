@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -23,7 +24,7 @@ final class HostedWheelTests: XCTestCase {
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.now = { LoomHostClock.now }
         LoomHostMotion.onNeedsFrame = nil
@@ -73,7 +74,7 @@ final class HostedWheelTests: XCTestCase {
     }
 
     private func lift() {
-        guard stage.endScroll(.ended) != true, !Desktop.liftScroll() else { return }
+        guard stage.endScroll(.ended) != true else { return }
         _ = stage.screen.lift()
     }
 
@@ -355,7 +356,7 @@ final class HostedWheelTests: XCTestCase {
                 return false
             }
         }
-        Desktop.wheel(CGPoint(x: 100, y: 100), dx: 0, dy: -20, precise: false, modifiers: 1)
+        _ = stage.screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -20, precise: false, modifiers: 1)
         XCTAssertEqual(held, ["r0": .shift, "page": .shift])
     }
 

@@ -1,6 +1,7 @@
 #if os(Linux) || os(Windows)
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 #if os(Windows)
 import WinSDK
 #endif

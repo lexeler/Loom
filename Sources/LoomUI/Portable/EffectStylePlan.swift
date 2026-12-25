@@ -2,27 +2,6 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-struct LoomPathOutlineSpec: Equatable {
-    let widths: [CGFloat]
-    let cap: LoomStrokeCap
-    let join: LoomStrokeJoin
-
-    init?(_ record: LoomRecord) {
-        guard let value = record["outline"], value != .null else { return nil }
-        var parsed: [CGFloat] = []
-        if case let .list(items) = value {
-            parsed = items.compactMap { LoomGradientPlan.number($0) }
-        } else if let width = LoomGradientPlan.number(value) {
-            parsed = [width]
-        }
-        parsed = parsed.filter { $0.isFinite && $0 > 0 }
-        guard !parsed.isEmpty else { return nil }
-        widths = Array(parsed.prefix(8))
-        cap = LoomStrokeCap(named: record["cap"]?.asString ?? "")
-        join = LoomStrokeJoin(named: record["join"]?.asString ?? "")
-    }
-}
-
 struct LoomShimmerCornerPlan: Equatable {
     let corner: CGFloat
     let drawnRadius: CGFloat

@@ -103,8 +103,6 @@ extension LoomEditorView {
         if pendingCompile != nil { compile(immediately: true) }
     }
 
-    public func saveForTesting() { save() }
-
     public func acceptCompletion() {
         codeView.pressReturn()
         if pendingCompile != nil { compile(immediately: true) }

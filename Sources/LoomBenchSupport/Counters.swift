@@ -47,8 +47,6 @@ public enum LoomBenchCounters {
                 info.value(at: MemoryLayout<task_power_info_v2>.offset(of: \.cpu_energy.task_platform_idle_wakeups)))
     }
 
-    public static func gpuNanoseconds() -> UInt64 { power().gpu }
-
     public static let unavailableReason: String? = {
         #if DEBUG || LOOM_BENCH
         return nil

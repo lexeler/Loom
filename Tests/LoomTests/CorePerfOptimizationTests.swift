@@ -31,23 +31,6 @@ final class CorePerfOptimizationTests: XCTestCase {
         XCTAssertEqual(parsedPlain.runs.count, 2)
     }
 
-    func testColorRefScalarMixAndBrightnessMatchArrayPath() {
-        let colors: [UInt32] = [0x00000000, 0xFF0000FF, 0x00FF0080, 0x123456CC, 0xABCDEF40, 0xFFFFFFFF]
-        let factors: [Double] = [0, 0.25, 0.5, 0.75, 1, 1.5]
-        for a in colors {
-            for b in colors {
-                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                    let expected = ColorRef.packed(ColorRef.mixedComponents(ColorRef.components(a), ColorRef.components(b), t))
-                    XCTAssertEqual(ColorRef.mixedRGBA(a, b, t), expected)
-                }
-            }
-            for k in factors {
-                let expected = ColorRef.packed(ColorRef.scaledBrightness(ColorRef.components(a), k))
-                XCTAssertEqual(ColorRef.scaledBrightness(a, k), expected)
-            }
-        }
-    }
-
     func testDetachedLazyGridRowsAreParkedAndReusedAfterFilter() throws {
         let source = """
         state items = []

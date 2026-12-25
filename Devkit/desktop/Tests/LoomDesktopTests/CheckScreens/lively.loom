@@ -1,0 +1,10 @@
+state open = false
+VStack(spacing: 8) {
+    Text("Messages")
+    if !open {
+        Rect().fill("accent").frame(width: 20, height: 20).keyframes(rotation: [0, 360], duration: 1, repeat: true)
+    }
+    Rect().fill("accent").frame(width: open ? 200 : 100, height: 4)
+}.onAppear {
+    after(0.6) { withAnimation(0.3) { open = true } }
+}

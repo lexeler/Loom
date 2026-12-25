@@ -33,6 +33,8 @@ extension TextEditorInlineItem {
     func box(in _: [NSAttributedString.Key: Any]) -> InlineAttachmentBox { box }
 }
 
+extension LoomTextInlineAttachment: TextEditorInlineItem {}
+
 #if LOOM_PORTABLE
 final class TextEditorParagraphValue: LoomAttributeValue {
     let style: TextEditorParagraphStyle

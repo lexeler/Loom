@@ -3,45 +3,7 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-public final class LoomCoreTextLayout: LoomTextLayout {
-    public let host: LoomHostTextLayout
-    public let lineGeometry: [LoomTextLine]
-    public let truncated: Bool
-    public let selectionText: NSAttributedString?
-    public let paragraph: TextSystem.AttributedParagraphShape?
-
-    init(host: LoomHostTextLayout, truncated: Bool, selectionText: NSAttributedString?, paragraph: TextSystem.AttributedParagraphShape?) {
-        (self.host, self.truncated, self.selectionText, self.paragraph) = (host, truncated, selectionText, paragraph)
-        lineGeometry = zip(host.lines, host.origins).map { line, origin in
-            LoomTextLine(range: line.characterRange, origin: origin, width: line.metrics.inkWidth, rightToLeft: line.containsRightToLeft, glyphCount: line.glyphCount)
-        }
-    }
-
-    public var size: CGSize { host.size }
-    public var lineHeight: CGFloat { host.lineHeight }
-
-    public func characterIndex(at point: CGPoint) -> Int? {
-        guard !lineGeometry.isEmpty else { return nil }
-        let index = (0 ..< lineGeometry.count - 1).first { point.y < (lineGeometry[$0].origin.y + lineGeometry[$0 + 1].origin.y) / 2 } ?? lineGeometry.count - 1
-        return host.lines[index].character(at: CGPoint(x: point.x - lineGeometry[index].origin.x, y: 0))
-    }
-
-    public func offset(ofCharacter index: Int) -> CGPoint? {
-        guard index >= 0, index <= host.string.length else { return nil }
-        let inside = lineGeometry.firstIndex { NSLocationInRange(index, $0.range) }
-        guard let line = inside ?? lineGeometry.lastIndex(where: { NSMaxRange($0.range) == index }) else { return nil }
-        let origin = lineGeometry[line].origin
-        return CGPoint(x: origin.x + host.lines[line].caret(at: index).primary, y: origin.y)
-    }
-}
-
 extension LoomCoreTextBackend: LoomTextBackend {
-    public static let shared = LoomCoreTextBackend()
-
-    public func layout(_ request: LoomTextRequest, palette: LoomTextPalette) -> LoomTextLayout? {
-        coreLayout(request, theme: palette as? LoomTheme ?? .light)
-    }
-
     public func lineHeight(_ font: FontSpec, palette: LoomTextPalette) -> CGFloat {
         let resolved = LoomTextMetrics.font(font, theme: palette as? LoomTheme)
         return floor(resolved.ascender - resolved.descender)
@@ -79,7 +41,7 @@ extension LoomCoreTextBackend: LoomTextBackend {
             emojis = shape.embeddedItems.compactMap { attributed.emojis.indices.contains($0.index) ? ($0.range, attributed.emojis[$0.index].id, $0.rect) : nil }
             paragraph = shape
         } else {
-            guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: Self.truncation(request.truncation), mode: request.lineMode) else { return nil }
+            guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: Self.truncation(request.truncation), mode: request.lineMode, wrapsBeforeTruncating: request.wrapsBeforeTruncating) else { return nil }
             (lines, origins, size, lineHeight, truncated) = (stacked.lines, stacked.origins, stacked.size, stacked.lineHeight, stacked.truncated)
             let placed = attributed.emojis.filter { $0.range.location >= 0 && $0.range.length > 0 && NSMaxRange($0.range) <= label.length }
             let rects = placed.isEmpty ? [] : LoomEmbeddedText.rects(placed.map(\.range), lines: lines, origins: origins)

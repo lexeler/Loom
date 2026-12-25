@@ -33,12 +33,19 @@ final class PortableViewScrollTests: XCTestCase {
             view.advanceScrolling()
             XCTAssertEqual(offsets, [100, 70])
         }
-        let view = try open(), scroll = try XCTUnwrap(view.firstScroll())
-        var offsets: [CGFloat] = []
-        view.onScroll = { offsets.append($0.scrollOffset.y) }
-        scroll.scrollOffset.y = 30
-        view.advanceScrolling()
-        XCTAssertEqual(offsets, [30])
+        for rendersInitially in [true, false] {
+            let view = try open(rendersInitially: rendersInitially)
+            var offsets: [CGFloat] = []
+            view.onScroll = { offsets.append($0.scrollOffset.y) }
+            view.updateIfPending()
+            try XCTUnwrap(view.element(id: "first")).scrollOffset.y = 30
+            view.advanceScrolling()
+            view.runtime.set("second", .bool(true))
+            view.updateNow()
+            try XCTUnwrap(view.element(id: "second")).scrollOffset.y = 50
+            view.advanceScrolling()
+            XCTAssertEqual(offsets, [30, 50])
+        }
     }
 
     func testAnObserverHearsOnlyWhatHappensAfterItIsAdded() throws {

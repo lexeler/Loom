@@ -55,7 +55,7 @@ final class ThemeListenersTests: XCTestCase {
     func testComponentsOfTheClearTokenAreTransparent() {
         func value(_ color: Value) -> Value {
             LoomThemeComponents.value(of: color) { ref in
-                if case let .rgba(packed) = ref { return ColorRef.components(packed) }
+                if ref == .rgba(0) { return [0, 0, 0, 0] }
                 return ref == ColorRef(string: "accent") ? [0.25, 0.5, 0.75, 1] : nil
             }
         }

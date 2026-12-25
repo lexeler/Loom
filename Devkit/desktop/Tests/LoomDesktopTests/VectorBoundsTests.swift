@@ -2,6 +2,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class VectorBoundsTests: XCTestCase {
     private struct Span {

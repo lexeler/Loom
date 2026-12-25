@@ -11,7 +11,7 @@ final class DocumentSearchField: LoomSearchField {
 
     init(_ element: Element, in owner: LoomView) {
         (self.element, self.owner) = (element, owner)
-        super.init(unstyled: Style(background: .clear, searchImage: Self.noImage, clearImage: Self.noImage, placeholder: "", textColor: .clear, placeholderColor: .clear))
+        super.init(frame: .zero, style: Style(background: .clear, searchImage: Self.noImage, clearImage: Self.noImage, placeholder: "", textColor: .clear, placeholderColor: .clear))
     }
 
     private var search: LoomSurfaceSearch? { element.flatMap { owner?.surface.search(in: $0) } }

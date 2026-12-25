@@ -66,8 +66,6 @@ public struct LoomContextText {
     public func calibrated(_ enabled: Bool = true) -> LoomContextText { self }
 }
 
-public typealias LoomContextPaint = LoomPaintPlan<LoomContextCanvas>
-
 public struct LoomContextCanvas: LoomPaintCanvas {
     public enum Shape {
         case rect(CGRect)

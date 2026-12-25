@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -246,6 +247,18 @@ final class PointerLockTests: XCTestCase {
         scroll(100, 190, 0, -40, true)
         draw(0.2)
         XCTAssertEqual(screen.hit(CGPoint(x: 100, y: 190), { $0.kind == .scroll })?.element.scrollOffset.y, 40)
+    }
+
+    func testALockedPointerTurnsTheViewItWasLockedOver() throws {
+        _ = try lock("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 100).onLook { emit("look", dx, dy, locked) }.onRotate { emit("turn", degrees, x, y) }
+            Rect().frame(width: 200, height: 100).onRotate { emit("other") }
+        }
+        """)
+        PointerLock.active?.twist(by: 4, .began)
+        PointerLock.active?.twist(by: -2, .changed)
+        XCTAssertEqual(take(), ["turn 4 50 50", "turn -2 50 50"])
     }
 
     func testANestedScreenLocksAtItsOwnPlace() throws {

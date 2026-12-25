@@ -1,7 +1,8 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if LOOM_PLATFORM_SERVICES && LOOM_PORTABLE
+import LoomRenderer
+#if LOOM_PLATFORM_SERVICES
 import PlatformServices
 #endif
 
@@ -10,26 +11,19 @@ extension Desktop {
         guard let screenURL = options.screen else { throw Failure(Options.usage) }
         let base = screenURL.deletingLastPathComponent().deletingLastPathComponent()
         let screens = try DemoScreens.list(base)
-        let made = try Screen(options, state: ["screens": DemoScreens.value(screens)])
-        let cache = options.watch ? nil : Screen.Cache()
-        func serve(_ home: Screen) {
-            home.served = serve
-            home.emitted = { [weak home] name, args in
-                guard let home, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
-                do {
-                    var next = try Options([screens[index].file.path])
-                    next.watch = options.watch
-                    try show(Screen(next, cache: cache), from: home, asPage: false)
-                } catch {
-                    Log.warn("\(error)")
-                    home.show(["problem": .string("\(error)")])
-                }
-                return true
+        let home = try Screen(options, state: ["screens": DemoScreens.value(screens)]), cache = options.watch ? nil : Screen.Cache()
+        return try start(with: home) { name, arguments in
+            guard name == "open", let index = arguments.first?.asInt, screens.indices.contains(index), let documents, let page = documents.layers.first else { return false }
+            do {
+                var next = try Options([screens[index].file.path])
+                next.watch = options.watch
+                try documents.show(Screen(next, cache: cache), from: page, asPage: false)
+            } catch {
+                Log.warn("\(error)")
+                page.screen.show(["problem": .string("\(error)")])
             }
+            return true
         }
-        serve(made)
-        begin(with: Layer(document: made, card: nil))
-        return made
     }
 }
 
@@ -44,7 +38,6 @@ public enum LoomDesktopProgram {
         do {
             let options = try Options(Array(CommandLine.arguments.dropFirst()))
             Log.verbose = options.verbose
-            #if LOOM_PORTABLE
             if let text = options.spell {
                 do {
                     let found = try Speller.check(text)
@@ -55,8 +48,7 @@ public enum LoomDesktopProgram {
                     exit(2)
                 }
             }
-            #endif
-            #if LOOM_CAPTURE && LOOM_PORTABLE
+            #if LOOM_CAPTURE
             if let path = options.tests {
                 let report = try DesktopDocumentTests.run(path, options: options)
                 print(report.summary)
@@ -139,10 +131,8 @@ public enum LoomDesktopProgram {
             if options.followsSystem { ReducedMotion.followTransparency() }
             #endif
             GlassSetting.requested = options.glass
-            #if LOOM_PORTABLE
             Desktop.installPlatform(followsSystem: options.followsSystem)
-            #endif
-            #if LOOM_PLATFORM_SERVICES && LOOM_PORTABLE
+            #if LOOM_PLATFORM_SERVICES
             if options.verbose {
                 func describe() -> String {
                     Platform.current.screens.all.map { "\($0.displayID ?? 0) \(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " | ")
@@ -175,7 +165,6 @@ public enum LoomDesktopProgram {
                 })
             }
             #endif
-            #if LOOM_PORTABLE
             if options.shot == nil, options.bench == nil {
                 SoundFiles.advice = ", --sounds can name its file"
                 options.sounds?.prepare()
@@ -185,7 +174,6 @@ public enum LoomDesktopProgram {
             if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
                 Desktop.installSpeller(Speller.make(inBackground: options.shot == nil))
             }
-            #endif
             let screen: Screen
             if let name = options.bench {
                 #if LOOM_CAPTURE
@@ -201,9 +189,7 @@ public enum LoomDesktopProgram {
             } else {
                 screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
             }
-            #if LOOM_PORTABLE
             if options.watch { Desktop.follow(screen) }
-            #endif
             let finished = try Desktop.run(screen, options)
             exit(finished ? 0 : 1)
         } catch is Options.HelpRequested {

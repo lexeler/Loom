@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 @testable import LoomDesktop
+@testable import LoomRenderer
 import XCTest
 
 final class SpecksTests: XCTestCase {

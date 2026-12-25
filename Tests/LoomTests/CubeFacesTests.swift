@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import LoomCore
 import LoomGeometry
 import XCTest
@@ -47,5 +48,97 @@ final class CubeFacesTests: XCTestCase {
             XCTAssertEqual(LoomCubeGeometry.transform(state: state, face: face, at: 0.4, around: box, in: box), small)
             XCTAssertNotEqual(LoomCubeGeometry.transform(state: state, face: face, at: 0.4, around: frame, in: frame), small)
         }
+    }
+
+    private func element(id: String, in root: Element) -> Element? {
+        if root.style.id == id { return root }
+        for child in root.children {
+            if let found = element(id: id, in: child) { return found }
+        }
+        return nil
+    }
+
+    func testContainerAndFacesHandleDirectLoopGroupAndConditionalWrappers() throws {
+        let source = """
+        state on = true
+        state show = true
+        VStack {
+            ZStack {
+                for name in ["a", "b", "c"] key name {
+                    Rect().id(name)
+                }
+            }.cube(on ? ["progress": 0.4, "direction": "left"] : nil).id("loopCube")
+            ZStack {
+                Group {
+                    Rect().id("g0")
+                }
+                if show {
+                    VStack {
+                        Rect().id("nested")
+                    }.id("g1")
+                }
+            }.cube(["progress": 0.5, "direction": "right"]).id("wrappedCube")
+        }
+        """
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        runtime.flush()
+        let loopCube = try XCTUnwrap(element(id: "loopCube", in: runtime.root))
+        let a = try XCTUnwrap(element(id: "a", in: runtime.root))
+        let b = try XCTUnwrap(element(id: "b", in: runtime.root))
+        let c = try XCTUnwrap(element(id: "c", in: runtime.root))
+        XCTAssertTrue(LoomCubeGeometry.container(of: a) === loopCube)
+        XCTAssertTrue(LoomCubeGeometry.container(of: b) === loopCube)
+        XCTAssertEqual(LoomCubeGeometry.faces(of: loopCube).map(ObjectIdentifier.init), [ObjectIdentifier(a), ObjectIdentifier(b)])
+        XCTAssertEqual(LoomCubeGeometry.face(of: a)?.index, 0)
+        XCTAssertEqual(LoomCubeGeometry.face(of: b)?.index, 1)
+        XCTAssertNil(LoomCubeGeometry.face(of: c))
+        XCTAssertEqual(LoomCubeGeometry.faceState(of: a)?.state.direction, -1)
+        let forEach = try XCTUnwrap(loopCube.children.first)
+        XCTAssertNil(LoomCubeGeometry.container(of: forEach))
+        XCTAssertNil(LoomCubeGeometry.face(of: forEach))
+
+        let wrappedCube = try XCTUnwrap(element(id: "wrappedCube", in: runtime.root))
+        let g0 = try XCTUnwrap(element(id: "g0", in: runtime.root))
+        let g1 = try XCTUnwrap(element(id: "g1", in: runtime.root))
+        let nested = try XCTUnwrap(element(id: "nested", in: runtime.root))
+        XCTAssertEqual(LoomCubeGeometry.faces(of: wrappedCube).map(ObjectIdentifier.init), [ObjectIdentifier(g0), ObjectIdentifier(g1)])
+        XCTAssertEqual(LoomCubeGeometry.face(of: g0)?.index, 0)
+        XCTAssertEqual(LoomCubeGeometry.face(of: g1)?.index, 1)
+        XCTAssertNil(LoomCubeGeometry.container(of: nested))
+        XCTAssertNil(LoomCubeGeometry.face(of: nested))
+
+        runtime.set("on", .bool(false))
+        runtime.flush()
+        XCTAssertNil(LoomCubeGeometry.container(of: a))
+        XCTAssertNil(LoomCubeGeometry.face(of: a))
+        XCTAssertNil(LoomCubeGeometry.faceState(of: a))
+        XCTAssertEqual(LoomCubeGeometry.faces(of: loopCube).map(ObjectIdentifier.init), [ObjectIdentifier(a), ObjectIdentifier(b)])
+    }
+
+    func testFacePoseReturnsFlatIdentityAtEndsAndHidesBackfaces() throws {
+        let state = try cube(["direction": .string("left")])
+        let box = CGRect(x: 270, y: 20, width: 360, height: 640)
+        let anchor = CGPoint(x: 450, y: 350)
+        let start0 = LoomCubeGeometry.facePose(state: state, face: 0, at: 0, around: box, in: box, anchor: anchor)
+        XCTAssertEqual(start0.transform, .identity)
+        XCTAssertEqual(start0.opacity, 1, accuracy: 1e-6)
+        XCTAssertTrue(start0.isVisible)
+
+        let start1 = LoomCubeGeometry.facePose(state: state, face: 1, at: 0, around: box, in: box, anchor: anchor)
+        XCTAssertEqual(start1.opacity, 0, accuracy: 1e-6)
+        XCTAssertFalse(start1.isVisible)
+
+        let edge1 = LoomCubeGeometry.facePose(state: state, face: 1, at: 0.01, around: box, in: box, anchor: anchor)
+        XCTAssertGreaterThan(edge1.opacity, 0)
+        XCTAssertFalse(edge1.isVisible)
+
+        let end1 = LoomCubeGeometry.facePose(state: state, face: 1, at: 1, around: box, in: box, anchor: anchor)
+        XCTAssertEqual(end1.transform, .identity)
+        XCTAssertEqual(end1.opacity, 1, accuracy: 1e-6)
+        XCTAssertTrue(end1.isVisible)
+
+        let end0 = LoomCubeGeometry.facePose(state: state, face: 0, at: 1, around: box, in: box, anchor: anchor)
+        XCTAssertEqual(end0.opacity, 0, accuracy: 1e-6)
+        XCTAssertFalse(end0.isVisible)
     }
 }

@@ -23,6 +23,12 @@ public struct LoomCornerGeometry: Equatable {
                   bottomLeading: radius("bottomLeading"), bottomTrailing: radius("bottomTrailing"))
     }
 
+    public static let wholeMask: UInt = 15
+
+    public var mask: UInt {
+        (topLeading > 0 ? 1 : 0) | (topTrailing > 0 ? 2 : 0) | (bottomLeading > 0 ? 4 : 0) | (bottomTrailing > 0 ? 8 : 0)
+    }
+
     public func fitted(to size: CGSize, inset: CGFloat = 0, proportional: Bool = false) -> LoomCornerGeometry {
         let limit = min(size.width, size.height) / 2
         func radius(_ value: CGFloat) -> CGFloat {
@@ -37,5 +43,14 @@ public struct LoomCornerGeometry: Equatable {
                                         scale(size.height, tl, bl), scale(size.height, tr, br)) : 1
         return LoomCornerGeometry(topLeading: tl * factor, topTrailing: tr * factor,
                                   bottomLeading: bl * factor, bottomTrailing: br * factor)
+    }
+
+    public var uniform: CGFloat? {
+        var value: CGFloat = 0
+        for radius in [topLeading, topTrailing, bottomLeading, bottomTrailing] where radius > 0 {
+            if value > 0 && radius != value { return nil }
+            value = radius
+        }
+        return value
     }
 }

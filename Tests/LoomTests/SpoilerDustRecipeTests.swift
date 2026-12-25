@@ -20,6 +20,15 @@ final class SpoilerDustRecipeTests: XCTestCase {
         XCTAssertEqual(twinkle(.text), [0, 0, 1, 0, -1])
         XCTAssertEqual(twinkle(.stationaryMedia)?.count, 40)
         XCTAssertEqual(twinkle(.movingMedia), twinkle(.stationaryMedia))
+        XCTAssertEqual([0.125, 0.375, 0.625, 0.875].map(SpoilerDustPlan.twinkle), [0, 0.5, 0.5, -0.5])
+    }
+
+    func testMediaDustGrowsInTheTimeOfItsRecipe() throws {
+        for recipe in [SpoilerDustRecipe.movingMedia, .stationaryMedia] {
+            XCTAssertEqual(recipe.growthDuration, 0.4)
+            guard case let .life("scale", _, locations?, _)? = recipe.behaviors.last else { return XCTFail() }
+            XCTAssertEqual(try XCTUnwrap(locations.last) * Double(recipe.lifetime), recipe.growthDuration)
+        }
     }
 
     func testOnlyMovingDustLeavesTheMedia() {

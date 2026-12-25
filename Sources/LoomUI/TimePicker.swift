@@ -8,12 +8,6 @@ extension LoomView {
         return responder.view === self
     }
 
-    public static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
-
-    public func keyFieldTakes(_ keyCode: UInt16) -> Bool {
-        LoomView.keyFieldKeyCodes.contains(keyCode) && focusesKeyField
-    }
-
     func timePicker(at p: CGPoint) -> TimePickerLayer? {
         guard renderer.timePickersCount > 0, let e = uncoveredControl(.timePicker, at: p) else { return nil }
         return e.renderObject as? TimePickerLayer
@@ -319,8 +313,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     private var becoming = false
 
     func becameFocused() -> Bool {
-        guard isEnabled else { return false }
-        state.begin()
+        guard state.beginFocus(enabled: isEnabled) else { return false }
         becoming = true
         redraw()
         becoming = false
@@ -335,8 +328,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     var acceptsFocus: Bool { isEnabled }
 
     func keyDown(_ event: LoomInputEvent) -> Bool {
-        guard isEnabled else { return true }
-        switch LoomTimePickerState.key(event.keyCode, shift: event.eventModifiers.contains(.shift), busy: isBusy) {
+        switch LoomTimePickerState.key(event.keyCode, shift: event.eventModifiers.contains(.shift), busy: isBusy, enabled: isEnabled) {
         case let .digit(digit): type(digit)
         case let .move(right): focus(state.neighbor(right: right))
         case .leave:
@@ -348,7 +340,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     }
 
     func type(_ digit: Int) {
-        guard let entry = state.type(digit) else { return }
+        guard let entry = state.type(digit, busy: isBusy, enabled: isEnabled) else { return }
         if entry.advances { focus(state.neighbor(right: true)) }
         apply(entry.time)
     }
@@ -360,7 +352,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     }
 
     func adjust(_ index: Int, up: Bool) -> Bool {
-        guard isEnabled, !isBusy, let value = state.adjust(index, up: up) else { return false }
+        guard let value = state.adjust(index, up: up, busy: isBusy, enabled: isEnabled) else { return false }
         apply(value)
         return true
     }

@@ -2,47 +2,41 @@
 import Foundation
 import LoomCore
 
-public protocol LoomViewPlugin: AnyObject {
-    func didRender(_ view: LoomView)
-    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
-    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool
-    func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool
-    func detach(_ view: LoomView)
-    func windowChanged(_ view: LoomView)
-}
-
-public extension LoomViewPlugin {
-    func didRender(_ view: LoomView) {}
-    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
-    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool { false }
-    func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool { false }
-    func detach(_ view: LoomView) {}
-    func windowChanged(_ view: LoomView) {}
-}
-
-public enum LoomPlugins {
-    public typealias Factory = (LoomView, Document) -> LoomViewPlugin?
-    public private(set) static var factories: [Factory] = []
-    public static func register(_ factory: @escaping Factory) { factories.append(factory) }
-}
+public typealias LoomPluginTransform = LoomTransform3D
 
 extension LoomView {
-    public func plugin<T: LoomViewPlugin>(_ type: T.Type) -> T? { plugins.lazy.compactMap { $0 as? T }.first }
-
     func attachPlugins() {
         plugins.forEach { $0.detach(self) }
-        plugins = LoomPlugins.factories.compactMap { $0(self, runtime.document) }
+        plugins = LoomPluginHostPlan.orderedByRenderOrder(LoomPlugins.factories.compactMap { $0(self, runtime.document) }) { $0.renderOrder }
+        pluginScrolls.map(removeScrollObserver)
+        pluginScrolls = plugins.isEmpty ? nil : addScrollObserver(strips: true) { [weak self] scroll in
+            guard let self else { return }
+            plugins.forEach { $0.didScroll(self, scroll) }
+        }
+        LoomPointerTracking.follow(self)
     }
 
-    func pluginTakes(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        plugins.contains { plugin in
+    func pluginTakes(_ event: LoomInputEvent) -> Bool {
+        guard !plugins.isEmpty else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        return plugins.contains { plugin in
             switch event.eventKind {
             case .primaryDown: return plugin.mouseDown(self, at: point, event: event)
             case .primaryDragged: return plugin.mouseDragged(self, at: point)
             case .primaryUp: return plugin.mouseUp(self, at: point)
+            case .scroll: return plugin.scrollWheel(self, at: point, event: event)
             default: return false
             }
         }
+    }
+
+    @_spi(LoomDesktop) public func pluginTakesKey(_ event: LoomInputEvent, down: Bool) -> Bool {
+        plugins.contains { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }
+    }
+
+    func pointerMoved(to point: CGPoint?) {
+        plugins.forEach { $0.mouseMoved(self, at: point) }
+        onHostPointerMove?(point)
     }
 }
 #endif

@@ -192,6 +192,8 @@ extension CALayer: LoomSampledLayer {
 public typealias LoomLayerPlaybackTarget = LoomKeyframePlaybackTarget<CALayer>
 
 public extension CALayer {
+    var shownCornerRadius: CGFloat { (presentation() ?? self).cornerRadius }
+
     var loomContinuousCorners: Bool {
         get {
             if #available(macOS 10.15, *) { return cornerCurve == .continuous }

@@ -65,4 +65,14 @@ public enum LoomModalMorphContext {
     static func takeOwner() -> AnyObject? {
         handoff.consumeOwner(at: Date.timeIntervalSinceReferenceDate) { ($0 as? LoomHost)?.attachedBounds }
     }
+
+    static func picture(of host: LoomHost, _ rect: CGRect) -> LoomPixelImage? {
+        LoomModalMorph.controlImage(host, rect: rect)
+    }
+
+    public static var current: (() -> LoomPlatformView?)? {
+        sources.current.map { source in { source() as? LoomPlatformView } }
+    }
+
+    public static func consumeOwner() -> LoomPlatformView? { takeOwner() as? LoomPlatformView }
 }

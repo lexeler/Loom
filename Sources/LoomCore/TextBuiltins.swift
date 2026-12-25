@@ -814,90 +814,50 @@ public enum LoomText {
         return bytes[0] >= 0x80 && !hasKelvinLetter ? 2 : -1
     }
 
+    @available(macOS 26, *)
+    private static func fastLowerMatch(_ text: String, _ part: String, characterIndex: Bool) -> Int? {
+        #if compiler(>=6.3)
+        let query = part.utf8Span
+        let input = text.utf8Span
+        let needle = query.span
+        let bytes = input.span
+        let knownASCII = input.isKnownASCII
+        #else
+        let needle = part.utf8.span
+        let bytes = text.utf8.span
+        let knownASCII = false
+        #endif
+        let match: Int?
+        switch classifyLowerNeedle(needle) {
+        case 1:
+            if knownASCII && (!characterIndex || isPlain(bytes)) {
+                return findLowerASCII(bytes, needle, knownASCII: true) ?? -1
+            }
+            match = findLowerASCII(bytes, needle, knownASCII: knownASCII)
+        case 2:
+            if knownASCII { return -1 }
+            match = findLowerCyrillic(bytes, needle)
+        default:
+            return nil
+        }
+        guard let at = match else { return -1 }
+        guard at >= 0, isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) else { return nil }
+        guard characterIndex else { return at }
+        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: at)
+        guard wholeMatch(in: text, at: idx, length: needle.count) else { return nil }
+        return text.distance(from: text.startIndex, to: idx)
+    }
+
     static func containsLower(_ text: String, _ part: String) -> Bool {
         if part.isEmpty { return true }
-        if #available(macOS 26, *) {
-            #if compiler(>=6.3)
-            let query = part.utf8Span
-            let input = text.utf8Span
-            let needle = query.span
-            let bytes = input.span
-            let knownASCII = input.isKnownASCII
-            #else
-            let needle = part.utf8.span
-            let bytes = text.utf8.span
-            let knownASCII = false
-            #endif
-            let kind = classifyLowerNeedle(needle)
-            if kind == 1 {
-                if knownASCII {
-                    return findLowerASCII(bytes, needle, knownASCII: true) != nil
-                }
-                if let at = findLowerASCII(bytes, needle, knownASCII: false) {
-                    if at == -2 {
-                        guard case let .string(lowered) = lower(.string(text)) else { return false }
-                        return contains(lowered, part)
-                    }
-                    if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
-                } else {
-                    return false
-                }
-            } else if kind == 2 {
-                if knownASCII { return false }
-                if let at = findLowerCyrillic(bytes, needle) {
-                    if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
-                } else {
-                    return false
-                }
-            }
-        }
+        if #available(macOS 26, *), let result = fastLowerMatch(text, part, characterIndex: false) { return result >= 0 }
         guard case let .string(lowered) = lower(.string(text)) else { return false }
         return contains(lowered, part)
     }
 
     static func indexOfLower(_ text: String, _ part: String) -> Int {
         if part.isEmpty { return 0 }
-        if #available(macOS 26, *) {
-            #if compiler(>=6.3)
-            let query = part.utf8Span
-            let input = text.utf8Span
-            let needle = query.span
-            let bytes = input.span
-            let knownASCII = input.isKnownASCII
-            #else
-            let needle = part.utf8.span
-            let bytes = text.utf8.span
-            let knownASCII = false
-            #endif
-            let kind = classifyLowerNeedle(needle)
-            if kind == 1 {
-                if knownASCII, isPlain(bytes) {
-                    return findLowerASCII(bytes, needle, knownASCII: true) ?? -1
-                }
-                if let at = findLowerASCII(bytes, needle, knownASCII: knownASCII) {
-                    if at >= 0, isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) {
-                        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: at)
-                        if wholeMatch(in: text, at: idx, length: needle.count) {
-                            return text.distance(from: text.startIndex, to: idx)
-                        }
-                    }
-                } else {
-                    return -1
-                }
-            } else if kind == 2 {
-                if knownASCII { return -1 }
-                if let at = findLowerCyrillic(bytes, needle) {
-                    if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) {
-                        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: at)
-                        if wholeMatch(in: text, at: idx, length: needle.count) {
-                            return text.distance(from: text.startIndex, to: idx)
-                        }
-                    }
-                } else {
-                    return -1
-                }
-            }
-        }
+        if #available(macOS 26, *), let result = fastLowerMatch(text, part, characterIndex: true) { return result }
         guard case let .string(lowered) = lower(.string(text)) else { return -1 }
         return VM.characterIndex(of: part, in: lowered, from: 0)
     }

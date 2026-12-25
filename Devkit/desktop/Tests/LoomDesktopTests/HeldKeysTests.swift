@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 @testable import Loom2D
 import LoomCompiler
 import LoomCore
@@ -25,7 +26,7 @@ final class HeldKeysTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil)
+        Desktop.endDocuments()
         try FileManager.default.removeItem(at: folder)
     }
 

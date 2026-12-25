@@ -1,26 +1,14 @@
 import Foundation
-import LoomCore
 
-struct ChartTooltipTarget: Equatable {
-    let index: Int
-    let pieSum: Double
-    let anchorX: CGFloat
+struct ChartTooltipBox: Equatable {
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let outline: CGRect
 
-    init?(slice: Int?, in slices: [ChartPieSlice], plotRect: CGRect) {
-        guard let slice, slices.indices.contains(slice) else { return nil }
-        index = slices[slice].seriesIndex
-        pieSum = slices[slice].sum
-        anchorX = plotRect.width / 4
-    }
-
-    init(_ overlay: ChartPlotOverlay, plotRect: CGRect) {
-        index = overlay.hoveredIndex
-        pieSum = 0
-        anchorX = plotRect.minX + overlay.x
-    }
-
-    func frame(size: CGSize, plotRect: CGRect, containerWidth: CGFloat, scale: CGFloat) -> CGRect {
-        let x = ChartTooltipLayout.originX(anchor: anchorX, width: size.width, containerWidth: containerWidth)
-        return CGRect(x: floor(x * scale) / scale, y: plotRect.minY + 5, width: size.width, height: size.height)
+    init?(size: CGSize, scale: CGFloat) {
+        pixelWidth = Int(ceil(size.width * scale))
+        pixelHeight = Int(ceil(size.height * scale))
+        guard pixelWidth > 0, pixelHeight > 0 else { return nil }
+        outline = CGRect(x: 0.5, y: 0.5, width: size.width - 1, height: size.height - 1)
     }
 }

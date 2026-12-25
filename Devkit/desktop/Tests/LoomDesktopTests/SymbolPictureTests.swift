@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCore
 import LoomUI
 import XCTest
@@ -23,12 +24,6 @@ final class SymbolPictureTests: XCTestCase {
         for name in ["lock.fill", "sparkles", "doc.on.clipboard", "exclamationmark.triangle.fill", "no.such.symbol"] {
             XCTAssertEqual(LoomImage(symbol: name, size: 20, weight: .bold)?.size, images.systemSymbol(name, points: 20, weight: 700)?.size, name)
         }
-    }
-
-    func testAWeightIsTheOneThatDocumentsNameTheSame() {
-        for name in ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"] { XCTAssertEqual(Palette.weight(LoomFontWeight(named: name)), Palette.weight(name)) }
-        XCTAssertEqual(Palette.weight(LoomFontWeight(rawValue: 0.35)), 600)
-        XCTAssertEqual(Palette.weight(LoomFontWeight(rawValue: -1)), 100)
     }
 
     func testASymbolIsSharpAtItsScaleAndHeavierWithItsWeight() throws {

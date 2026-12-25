@@ -5,41 +5,10 @@ import HostInput
 import PlatformServices
 import PlatformWindows
 
-private final class VisibilityObservers {
-    private let lock = NSLock()
-    private let start: () -> Void
-    private let stop: () -> Void
-    private var lastID = 0
-    private var handlers: [Int: (Bool) -> Void] = [:]
-
-    init(start: @escaping () -> Void = {}, stop: @escaping () -> Void = {}) {
-        (self.start, self.stop) = (start, stop)
-    }
-
-    func add(_ handler: @escaping (Bool) -> Void) -> PlatformObservation {
-        let id = lock.withLock { () -> Int in
-            if handlers.isEmpty { start() }
-            lastID += 1
-            handlers[lastID] = handler
-            return lastID
-        }
-        return PlatformBlockObservation { [self] in
-            lock.withLock {
-                handlers[id] = nil
-                if handlers.isEmpty { stop() }
-            }
-        }
-    }
-
-    func notify(_ isVisible: Bool) {
-        for handler in lock.withLock({ Array(handlers.values) }) { handler(isVisible) }
-    }
-}
-
 final class HostFilePreviews: WindowsFilePreviewBus {
     #if os(Windows)
     private static let replies = HostReplies<Bool>()
-    private static let nativeObservers = VisibilityObservers(
+    private static let nativeObservers = HostEventObservers<Bool>(
         start: { _ = loom_file_preview_observe { isVisible in HostFilePreviews.visibilityChanged(isVisible) } },
         stop: { loom_file_preview_stop() }
     )
@@ -89,7 +58,7 @@ final class HostFilePreviews: WindowsFilePreviewBus {
         window: @escaping () -> UInt64 = { 0 }
     ) {
         var notify: ((Bool) -> Void)?
-        let observers = VisibilityObservers(start: { start { notify?($0) } }, stop: stop)
+        let observers = HostEventObservers<Bool>(start: { start { notify?($0) } }, stop: stop)
         notify = { [weak observers] isVisible in observers?.notify(isVisible) }
         showHandler = show
         hideHandler = hide

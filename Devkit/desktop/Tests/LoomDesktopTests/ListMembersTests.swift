@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -118,6 +119,24 @@ final class ListMembersTests: XCTestCase {
             let end = try shown(10, 11.5)
             XCTAssertEqual(color(end, 90, 30), [255, 255, 255], "\(backdrop ?? "none")")
             XCTAssertEqual(color(end, 50, 30), [255, 0, 0], "\(backdrop ?? "none")")
+        }
+    }
+
+    func testAMovingRowOfAHorizontalListIsDrawnAboveTheOthersToo() throws {
+        for backdrop in ["accent", nil] {
+            func shown(_ times: Double...) throws -> TestPNG.Picture {
+                let view = try moving("""
+                state rows = range(0, 40)
+                ScrollView(.horizontal) { HList(spacing: 0) { for row in rows key row {
+                    ZStack { Rect().fill(row == 3 ? "#ff0000" : "#0000ff").frame(width: 20, height: 40) }.frame(width: 20, height: 100)
+                } } }.frame(width: 100, height: 100).background("#ffffff")
+                """, 3, to: 1) { $0.listMoveBackdrop = backdrop }
+                return try picture(view, times)
+            }
+            let middle = try shown(10, 10.5), lifted = backdrop == "accent"
+            XCTAssertEqual(color(middle, 40, 50), lifted ? [255, 0, 0] : [0, 0, 255], backdrop ?? "none")
+            XCTAssertEqual(color(middle, 40, 90) == [255, 255, 255], !lifted, backdrop ?? "none")
+            XCTAssertEqual(color(try shown(10, 11.5), 30, 50), [255, 0, 0], backdrop ?? "none")
         }
     }
 

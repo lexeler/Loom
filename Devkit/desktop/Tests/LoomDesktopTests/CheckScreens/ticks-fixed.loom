@@ -1,0 +1,7 @@
+state seconds = 0
+VStack(spacing: 8) {
+    Text("Messages")
+    Rect().fill("accent").frame(width: 120 + floor(seconds), height: 4)
+}.onAppear {
+    every(0.016) { seconds += 0.016 }
+}

@@ -59,7 +59,8 @@ open class RowDrag {
     public func land() { drag.land() }
 
     public func finish(emit: Bool) {
+        let moves = emit && drag.hasMoved && isCurrent
         runtime.releaseDisplayOrder()
-        if emit, drag.hasMoved { runtime.performMove(loop, from: drag.from, to: drag.hole) }
+        if moves { runtime.performMove(loop, from: drag.from, to: drag.hole) }
     }
 }

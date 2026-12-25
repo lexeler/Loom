@@ -386,14 +386,10 @@ public final class LoomContextInk {
         func textBrokeLines(_ element: Element) -> Bool? { system.textBrokeLines(element) }
     }
 
-    private let runtime: LoomRuntime
+    let runtime: LoomRuntime
     private let textSystem = TextSystem(theme: .light)
     private lazy var layout = LayoutEngine(measurer: InkMeasurer(textSystem))
     private let displayList = DisplayList()
-
-    public convenience init(document: Document) {
-        self.init(document: document, trust: .app)
-    }
 
     public init(document: Document, trust: LoomTrust) {
         LoomAccessibilityDisplay.installMotionSource()
@@ -401,23 +397,8 @@ public final class LoomContextInk {
         layout.fractionalFrames = true
     }
 
-    public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme) {
-        prepare(state: state, size: size, theme: theme, fonts: [:])
-    }
-
-    public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, images: [String: CGImage], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        guard !images.isEmpty else { return prepare(state: state, size: size, theme: theme, fonts: [:], labels: labels) }
-        var resolved = theme
-        resolved.contextImages = images
-        resolved.images = { images[$0] ?? theme.images?($0) }
-        prepare(state: state, size: size, theme: resolved, fonts: [:], labels: labels)
-    }
-
     public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, fonts: [String: LoomFont], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        for (name, value) in state { runtime.set(name, value) }
-        _ = runtime.flush()
-        var resolved = theme
-        if !fonts.isEmpty { resolved.nativeFonts.merge(fonts) { _, override in override } }
+        let resolved = resolve(state: state, theme: theme, fonts: fonts)
         let refonts = !textSystem.theme.sameFonts(resolved)
         for element in textSystem.themedImagesResized(under: resolved) { element.invalidateLayout() }
         textSystem.theme = resolved
@@ -430,8 +411,6 @@ public final class LoomContextInk {
         displayList.prepare(root: runtime.root, theme: resolved, labels: labels, font: { textSystem.cachedFont($0) })
     }
 
-    public var size: CGSize { runtime.root.frame.size }
-
     public func attachmentImage() -> LoomImage? {
         guard let operations = displayList.snapshot(), size.width > 0, size.height > 0,
               size.width.isFinite, size.height.isFinite else { return nil }
@@ -439,10 +418,6 @@ public final class LoomContextInk {
             operations.draw(in: context, dirtyRect: rect)
         }
     }
-
-    public typealias Geometry = LoomInkGeometry
-
-    public func geometry(of id: String) -> Geometry? { Geometry(of: id, in: runtime.root) }
 
     public func renderedImage(scale: CGFloat, colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGImage? {
         displayList.image(in: CGRect(origin: .zero, size: size), scale: scale, space: colorSpace)

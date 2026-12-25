@@ -2,6 +2,7 @@
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
+import LoomRenderer
 import LoomUI
 
 enum UserScreens {

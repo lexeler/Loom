@@ -1,6 +1,7 @@
 #if LOOM_CAPTURE
 import Foundation
 import LoomCore
+import LoomRenderer
 
 protocol CheckKind: AnyObject {
     static var name: String { get }
@@ -16,7 +17,7 @@ extension CheckKind {
 }
 
 enum CheckKinds {
-    static let all: [any CheckKind.Type] = [RowsJump.self, PictureFlashes.self]
+    static let all: [any CheckKind.Type] = [RowsJump.self, PictureFlashes.self, NeedlessDrawing.self]
 }
 
 struct CheckWork {

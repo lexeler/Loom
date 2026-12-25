@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCore
 import XCTest
 #if LOOM_PORTABLE

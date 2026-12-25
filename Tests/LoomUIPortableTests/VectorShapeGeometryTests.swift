@@ -81,26 +81,40 @@ final class VectorShapeGeometryTests: XCTestCase {
         })
     }
 
+    private func appendRect(_ rect: CGRect, into content: inout VectorContent) -> (verbStart: Int32, verbCount: Int32, pointStart: Int32) {
+        let verbStart = Int32(content.verbs.count), pointStart = Int32(content.points.count)
+        let x0 = Float(rect.minX), y0 = Float(rect.minY), x1 = Float(rect.maxX), y1 = Float(rect.maxY)
+        content.verbs += [VectorVerb.move.rawValue, VectorVerb.line.rawValue, VectorVerb.line.rawValue, VectorVerb.line.rawValue, VectorVerb.close.rawValue]
+        content.points += [x0, y0, x1, y0, x1, y1, x0, y1]
+        return (verbStart, 5, pointStart)
+    }
+
     func testAClipInUserSpaceKeepsItsOwnTransform() {
         var content = VectorContent(), clip = VectorClip()
         content.nodes = [VectorNode()]
         content.transforms = [2, 0, 0, 3, 4, 5]
         content.clips = [clip]
-        XCTAssertEqual(content.clipTransform(0, of: 0) { _ in XCTFail("the shape does not matter"); return nil }, .identity)
+        XCTAssertEqual(content.clipTransform(0, of: 0), .identity)
         clip.transform = 0
         content.clips.append(clip)
-        XCTAssertEqual(content.clipTransform(1, of: 0) { _ in nil }, CGAffineTransform(a: 2, b: 0, c: 0, d: 3, tx: 4, ty: 5))
+        XCTAssertEqual(content.clipTransform(1, of: 0), CGAffineTransform(a: 2, b: 0, c: 0, d: 3, tx: 4, ty: 5))
     }
 
     func testAClipInUnitsOfTheShapeIsStretchedOverIt() throws {
-        var content = VectorContent(), clip = VectorClip()
-        content.nodes = [VectorNode()]
-        content.transforms = [1, 0, 0, 1, 0.5, 0]
-        clip.userSpace = false
-        clip.transform = 0
-        content.clips = [clip]
         func placed(_ box: CGRect?) -> CGRect? {
-            content.clipTransform(0, of: 0) { _ in box }.map { CGRect(x: 0, y: 0, width: 1, height: 1).applying($0) }
+            var content = VectorContent(), clip = VectorClip(), node = VectorNode()
+            if let box {
+                let path = appendRect(box, into: &content)
+                node.verbStart = path.verbStart
+                node.verbCount = path.verbCount
+                node.pointStart = path.pointStart
+            }
+            content.nodes = [node]
+            content.transforms = [1, 0, 0, 1, 0.5, 0]
+            clip.userSpace = false
+            clip.transform = 0
+            content.clips = [clip]
+            return content.clipTransform(0, of: 0).map { CGRect(x: 0, y: 0, width: 1, height: 1).applying($0) }
         }
         XCTAssertEqual(placed(CGRect(x: 10, y: 20, width: 40, height: 8)), CGRect(x: 30, y: 20, width: 40, height: 8))
         XCTAssertNil(placed(CGRect(x: 10, y: 20, width: 40, height: 0)))
@@ -109,21 +123,34 @@ final class VectorShapeGeometryTests: XCTestCase {
     }
 
     func testTheBoundsOfAGroupAreItsTransformedParts() {
-        func node(_ end: Int32, group: Bool = false, transform: Int32 = -1) -> VectorNode {
+        var content = VectorContent(), clip = VectorClip()
+        func node(_ end: Int32, group: Bool = false, transform: Int32 = -1, rect: CGRect? = nil) -> VectorNode {
             var n = VectorNode()
             n.end = end
             n.group = group
             n.transform = transform
+            if let rect {
+                let path = appendRect(rect, into: &content)
+                n.verbStart = path.verbStart
+                n.verbCount = path.verbCount
+                n.pointStart = path.pointStart
+            }
             return n
         }
-        var content = VectorContent(), clip = VectorClip()
         content.transforms = [1, 0, 0, 1, 5, 0, 2, 0, 0, 2, 0, 0, 1, 0, 0, 1, 0, 4]
-        content.nodes = [node(5, group: true, transform: 1), node(2, transform: 0), node(4, group: true, transform: 1), node(4, transform: 2), node(5), node(6), node(7, group: true)]
+        content.nodes = [
+            node(5, group: true, transform: 1),
+            node(2, transform: 0, rect: CGRect(x: 0, y: 0, width: 10, height: 10)),
+            node(4, group: true, transform: 1),
+            node(4, transform: 2, rect: CGRect(x: 1, y: 1, width: 3, height: 2)),
+            node(5),
+            node(6, rect: CGRect(x: 100, y: 100, width: 1, height: 1)),
+            node(7, group: true)
+        ]
         clip.userSpace = false
         content.clips = [clip]
-        let paths: [Int: CGRect] = [1: CGRect(x: 0, y: 0, width: 10, height: 10), 3: CGRect(x: 1, y: 1, width: 3, height: 2), 5: CGRect(x: 100, y: 100, width: 1, height: 1)]
         func bounds(_ index: Int) -> CGRect? {
-            content.clipTransform(0, of: index) { paths[$0] }.map { CGRect(x: 0, y: 0, width: 1, height: 1).applying($0) }
+            content.clipTransform(0, of: index).map { CGRect(x: 0, y: 0, width: 1, height: 1).applying($0) }
         }
         XCTAssertEqual(bounds(3), CGRect(x: 1, y: 1, width: 3, height: 2))
         XCTAssertEqual(bounds(2), CGRect(x: 1, y: 5, width: 3, height: 2))

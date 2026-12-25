@@ -9,8 +9,6 @@ public struct LoomPlatformContext {
     public var textMenu: LoomTextMenuPresenter?
 
     public init() {}
-
-    static func textSystem(theme: LoomTheme) -> LoomContextTextSystem? { TextSystem(theme: theme, hostTextRegistry: nil) }
 }
 
 public extension LoomUIContext {
@@ -29,5 +27,3 @@ public extension LoomUIContext {
         set { platform.makeGlassGroup = newValue }
     }
 }
-
-extension TextSystem: LoomContextTextSystem {}

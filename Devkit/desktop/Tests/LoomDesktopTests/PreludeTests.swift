@@ -3,6 +3,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class PreludeTests: XCTestCase {
     private func prelude(_ files: [String: String]) throws -> Prelude {

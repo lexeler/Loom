@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -12,7 +13,7 @@ final class EditMenuPlaceTests: XCTestCase {
     private static var draws: () -> Void = {}
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.now = { LoomHostClock.now }
         LoomHostMotion.onNeedsFrame = nil
@@ -90,6 +91,32 @@ final class EditMenuPlaceTests: XCTestCase {
             XCTAssertNil(screen.openMenu)
             XCTAssertEqual(screen.painter.field?.edit.selected, "hello")
         }
+    }
+
+    func testTheMenuOfASearchFieldIsInTheLanguageOfTheViewThatShowsIt() throws {
+        let (stage, field, _) = try searchField(at: CGPoint(x: 60, y: 20)), view = field.makeLoomPresentation(document: Document(nodes: []))
+        for word in ["Ausschneiden", "Вырезать"] {
+            view.update(context: LoomUIContext(theme: .light, localize: { $0 == "uRl-iY-unG.title" ? word : $0 }))
+            draw()
+            for kind: UInt32 in 1...2 { mouse(kind, 80, 35, 1, 1, 0) }
+            XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Undo", "Redo", word, "Copy", "Paste", "Delete", "Select All"])
+            try press("escape")
+        }
+    }
+
+    func testPastingWithTheKeyboardClosesTheMenuBeforeTheNextLetter() throws {
+        let (stage, field, screen) = try searchField(at: CGPoint(x: 60, y: 60))
+        defer { withExtendedLifetime(field) {} }
+        let editor = try XCTUnwrap(screen.painter.field)
+        editor.edit.select(0..<5)
+        for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
+        XCTAssertTrue(stage.screen.showsMenu)
+        stage.screen.paste("Anna")
+        draw()
+        XCTAssertEqual(editor.edit.text, "Anna")
+        XCTAssertFalse(stage.screen.showsMenu)
+        stage.screen.edit(0, session: editor.session, range: nil, text: "s", selected: nil)
+        XCTAssertEqual(editor.edit.text, "Annas")
     }
 
     func testTheKeysOfTheMenuLeaveTheSearchFieldAlone() throws {

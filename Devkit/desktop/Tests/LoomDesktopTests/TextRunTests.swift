@@ -1,6 +1,7 @@
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class TextRunTests: XCTestCase {
     func testARunHoldsTheLettersBetweenItsOffsets() throws {

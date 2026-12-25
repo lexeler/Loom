@@ -55,7 +55,15 @@ extension TextKey {
 }
 
 extension LoomView {
+    public var selectedTextRange: NSRange? {
+        guard textSelectionPermitted, let range = activeTextSelection?.range, range.length > 0 else { return nil }
+        return range
+    }
+
+    public var selectedText: String? { selectedPart.flatMap { LoomShownTextSelection.copy(in: $0.text.string, utf16: $0.range) } }
+    public var selectedSpans: LoomRichText? { selectedPart.flatMap { $0.text.spans($0.range) } }
     public var selectedAttributedText: NSAttributedString? { selectedPart.flatMap { attributedText(in: $0.range, of: $0.element, $0.text) } }
+    public func hasTextSelection(in element: Element) -> Bool { selectedTextRange != nil && activeTextSelection?.element === element }
 
     func adoptTextActions(_ context: LoomUIContext?) {
         textMenu = context?.textMenu

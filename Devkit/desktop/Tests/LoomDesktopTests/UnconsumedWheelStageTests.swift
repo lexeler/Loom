@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -24,15 +25,16 @@ final class UnconsumedWheelStageTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         DesktopStage.install()
+        HeldClock.catchUp()
         window = LoomViewWindow(size: size)
         stage = try DesktopStage(window, title: "Loom")
         stage.show()
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
+        HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         (window, stage, heard) = (nil, nil, [])
         super.tearDown()
@@ -62,7 +64,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
     }
 
     private func lift() {
-        guard stage.endScroll(.ended) != true, !Desktop.liftScroll() else { return }
+        guard stage.endScroll(.ended) != true else { return }
         _ = stage.screen.lift()
     }
 
@@ -100,7 +102,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
         let view = try show(plain)
         var held: [LoomModifierFlags] = []
         view.onUnconsumedScrollWheel = { held.append($0.eventModifiers); return true }
-        for mask: UInt32 in [0, 1, 4, 2 | 16, 2] { Desktop.wheel(CGPoint(x: 100, y: 100), dx: 0, dy: -40, precise: false, modifiers: mask) }
+        for mask: UInt32 in [0, 1, 4, 2 | 16, 2] { _ = stage.screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -40, precise: false, modifiers: mask) }
         XCTAssertEqual(held, [[], .shift, .option, .command, .control])
     }
 

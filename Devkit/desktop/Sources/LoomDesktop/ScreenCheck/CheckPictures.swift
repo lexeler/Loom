@@ -1,5 +1,6 @@
 #if LOOM_CAPTURE
 import Foundation
+import LoomRenderer
 
 final class CheckPictures {
     static let earliest = 12

@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -252,15 +253,13 @@ final class TransitionTests: XCTestCase {
         XCTAssertEqual(popped.draw(2), [])
     }
 
-    func testABlurredOrSunkenSideAppearsAndGoesAtOnce() throws {
-        for transition in ["bounce+blur6|shrink+blur6", "slideLeft+below|slideLeft+below", "none"] {
-            let stage = try box(".transition(\"\(transition)\")")
-            stage.draw(0)
-            XCTAssertEqual(stage.draw(1, on: true, animated: 1), [Drawn(name: "a", alpha: 1, rect: full)], transition)
-            XCTAssertNil(stage.wake, transition)
-            XCTAssertEqual(stage.draw(2, on: false, animated: 1), [], transition)
-            XCTAssertNil(stage.wake, transition)
-        }
+    func testAViewWithoutATransitionByNameAppearsAndGoesAtOnce() throws {
+        let stage = try box(".transition(\"none\")")
+        stage.draw(0)
+        XCTAssertEqual(stage.draw(1, on: true, animated: 1), [Drawn(name: "a", alpha: 1, rect: full)])
+        XCTAssertNil(stage.wake)
+        XCTAssertEqual(stage.draw(2, on: false, animated: 1), [])
+        XCTAssertNil(stage.wake)
     }
 
     func testExtremeSidesStillEnd() throws {

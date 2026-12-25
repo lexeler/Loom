@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -117,6 +118,29 @@ final class RowPinsTests: XCTestCase {
     private func check(_ found: [CGFloat], _ expected: [CGFloat], _ message: String = "", line: UInt = #line) {
         XCTAssertEqual(found.count, expected.count, message, line: line)
         for (a, b) in zip(found, expected) where !(abs(a - b) < 0.006) { XCTFail("\(message): \(found) is not \(expected)", line: line) }
+    }
+
+    func testTheDocumentMayChangeTheRowsWhileItHearsWhatFloats() throws {
+        let pair = try Pair("""
+        on rowPinHeld(id, held) { emit("held", id, held) }
+        ZStack(alignment: .topLeading) {
+            for day in range(4) key day { Rect().frame(height: 20).fillWidth().rowPin(id: "d\\(day)", from: day * 10, to: day * 10 + 9, line: 8).id("d\\(day)") }
+        }.fillWidth().fillHeight()
+        """)
+        var heard: [[Value]] = []
+        pair.pins.emitted = { [unowned pair] _, arguments in
+            heard.append(arguments)
+            pair.set(rows: Array(0 ..< 40 + heard.count))
+            pair.list.layOut()
+            pair.pins.painter.rowPins?.update(pair.pins)
+            return true
+        }
+        pair.scroll(to: 700)
+        XCTAssertEqual(heard, [[.string("d0"), .bool(false)], [.string("d1"), .bool(true)]])
+        heard = []
+        check(pair.tops(["d1"]), [8])
+        pair.scroll(to: 1200)
+        XCTAssertEqual(heard, [[.string("d1"), .bool(false)], [.string("d2"), .bool(true)]])
     }
 
     func testThePinsStandWhereLoomUIPutsThem() throws {

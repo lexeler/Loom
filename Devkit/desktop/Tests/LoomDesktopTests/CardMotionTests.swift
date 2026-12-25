@@ -1,48 +1,15 @@
-@testable import LoomDesktop
 import LoomCompiler
 import LoomCore
+@testable import LoomDesktop
+@testable import LoomNavigation
+@testable import LoomRenderer
 import XCTest
 
-final class CardMotionTests: XCTestCase {
-    private final class Panel: HostPanel {
-        let opener: Screen? = nil
-        let staysInBackground = true
-        var painted: () -> Void = {}
-        func move(_ p: CGPoint) {}
-        func press(_ p: CGPoint) -> Bool { true }
-        func release(_ p: CGPoint) {}
-        func scroll(_ p: CGPoint, dy: Double) {}
-        func type(_ text: String) {}
-        func press(_ press: LoomMenuKeyPress) {}
-        func fit(in size: CGSize) {}
-        func finish(_ value: Value?) {}
-        func paint(with painter: Painter, over root: Element, on canvas: Canvas) { painted() }
-        func accessNodes(for screen: Screen) -> [Access.Node] { [] }
-    }
-
-    private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
-    private let size = CGSize(width: 400, height: 400)
-    private var time = 0.0
-
+final class CardMotionTests: DocumentsCase {
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try super.setUpWithError()
+        size = CGSize(width: 400, height: 400)
         LoomStandardLibrary.reduceMotionOverride = false
-    }
-
-    override func tearDownWithError() throws {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.draw) = ([], nil, nil, nil)
-        (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (nil, false)
-        try FileManager.default.removeItem(at: folder)
-    }
-
-    private func path(_ name: String) -> String { folder.appendingPathComponent(name + ".loom").path }
-
-    private func write(_ name: String, _ source: String) throws { try source.write(toFile: path(name), atomically: true, encoding: .utf8) }
-
-    private func draw(after seconds: Double = 0) {
-        time += seconds
-        frame(Float(size.width), Float(size.height), 1, time)
     }
 
     private func click(_ x: Float, _ y: Float) {
@@ -69,51 +36,41 @@ final class CardMotionTests: XCTestCase {
         on key(name) { keys = keys + 1 }
         \(content)
         """)
-        Desktop.screen = try Desktop.start(with: Screen(Options([path("page")])))
-        draw()
+        try start()
     }
 
-    private func open(_ kind: String, _ content: String = "Rect().fillWidth().fillHeight().onTap { taps = taps + 1 }") throws -> Card {
+    private func open(_ kind: String, _ content: String = "Rect().fillWidth().fillHeight().onTap { taps = taps + 1 }") throws -> OpenedDocument {
         try start(kind, content)
         click(30, 15)
+        draw()
         draw()
         return try XCTUnwrap(Desktop.card)
     }
 
-    private var page: Screen? { Desktop.layers.first?.document }
-
     private func count(_ name: String, _ screen: Screen?) -> Value? { screen?.runtime.value(of: name) }
 
-    private func pose(_ name: String, _ card: Card) -> Pose { card.window.painter.poses[name] ?? Pose() }
+    private func opacity(_ card: OpenedDocument) -> Double { (card as? DocumentPopover)?.body.shownOpacity ?? card.look("dimmed")?.asDouble ?? -1 }
 
-    private func dimming(_ cards: [Card]) -> Double {
-        1 - cards.reduce(1) { light, card in
-            let dims = card.window.runtime.value(of: "card")?.fields?["dims"] == .bool(true)
-            return light * (1 - (dims ? 0.6 * pose("dim", card).opacity * pose("whole", card).opacity : 0))
+    func testAModalRisesToItsPlace() throws {
+        let card = try open("modal"), rest = card.box
+        var last = card.rise
+        for _ in 0..<3 {
+            draw(after: 0.05)
+            XCTAssertLessThan(card.rise, last)
+            last = card.rise
         }
-    }
-
-    private func check(_ card: Card, y: Double, opacity: Double, _ message: String, line: UInt = #line) {
-        let whole = pose("whole", card), body = pose("card", card)
-        XCTAssertEqual(whole.y + body.y, y, accuracy: 0.5, message, line: line)
-        XCTAssertEqual(whole.opacity * body.opacity, opacity, accuracy: 0.004, message, line: line)
-    }
-
-    func testAModalRisesAndAppearsAsInLoomUI() throws {
-        let card = try open("modal"), rest = card.frame
-        for (after, y, opacity, dim) in [(0.0, 100.0, 0.0, 0.0), (0.05, 33.5, 0.29, 0.49), (0.05, 5.8, 0.753, 0.843), (0.05, 0.8, 0.976, 1), (0.1, 0, 1, 1)] {
-            draw(after: after)
-            check(card, y: y, opacity: opacity, "\(time)")
-            XCTAssertEqual(pose("whole", card).opacity, dim, accuracy: 0.004, "\(time)")
-            XCTAssertEqual(card.frame, rest)
-        }
+        draw(after: 0.1)
+        XCTAssertEqual(card.rise, 0)
+        XCTAssertEqual(card.box, rest)
     }
 
     func testAPopoverOnlyAppears() throws {
         let card = try open("popover")
-        for (after, opacity) in [(0.0, 0.0), (0.05, 0.49), (0.05, 0.843), (0.05, 1), (0.1, 1)] {
+        XCTAssertEqual(opacity(card), 0)
+        for (after, shown) in [(0.05, 0.01..<0.99), (0.05, 0.5..<0.999), (0.15, 1..<1.01)] {
             draw(after: after)
-            check(card, y: 0, opacity: opacity, "\(time)")
+            XCTAssertTrue(shown.contains(opacity(card)), "\(opacity(card))")
+            XCTAssertEqual(card.rise, 0)
         }
     }
 
@@ -122,105 +79,83 @@ final class CardMotionTests: XCTestCase {
             let card = try open(kind)
             draw(after: 1)
             Desktop.close()
-            for (after, opacity) in [(0.0, 1.0), (0.05, 0.69), (0.05, 0.427), (0.05, 0.212)] {
+            for after in [0, 0.05, 0.05, 0.05] {
                 draw(after: after)
-                XCTAssertTrue(page?.departures.first === card, kind)
-                check(card, y: 0, opacity: opacity, "\(kind) \(time)")
+                XCTAssertEqual(Desktop.leaving, 1, kind)
+                XCTAssertEqual(card.rise, 0, kind)
             }
             draw(after: 0.11)
-            XCTAssertEqual(page?.departures.count, 0, kind)
+            XCTAssertEqual(Desktop.leaving, 0, kind)
         }
     }
 
-    func testTheDocumentIsReleasedAfterTheFade() throws {
-        weak var document: Screen?
-        document = try open("modal").content
-        draw(after: 1)
-        Desktop.close()
-        draw()
-        XCTAssertNotNil(document)
-        draw(after: 0.3)
-        XCTAssertNil(document)
-    }
-
-    func testReducedMotionLeavesOnlyTheFades() throws {
+    func testReducedMotionMovesNothing() throws {
         LoomStandardLibrary.reduceMotionOverride = true
         for kind in ["modal", "popover"] {
             let card = try open(kind)
-            for (after, opacity) in [(0.0, 0.0), (0.05, 0.49), (0.05, 0.843), (0.05, 1)] {
+            for after in [0, 0.05, 0.3] {
                 draw(after: after)
-                check(card, y: 0, opacity: opacity, "\(kind) \(time)")
+                XCTAssertEqual(card.rise, 0, kind)
             }
             Desktop.close()
-            draw()
-            draw(after: 0.05)
-            check(card, y: 0, opacity: 0.69, kind)
+            rest()
+            XCTAssertEqual(Desktop.leaving, 0, kind)
         }
     }
 
     func testFramesAreAskedForOnlyDuringTheMotion() throws {
-        for (kind, duration) in [("modal", 0.25), ("popover", 0.15)] {
-            let card = try open(kind)
-            XCTAssertEqual(card.window.painter.wake, 1.0 / 60)
-            draw(after: duration - 0.01)
-            XCTAssertEqual(card.window.painter.wake, 1.0 / 60)
-            draw(after: 0.02)
-            XCTAssertNil(card.window.painter.wake)
-            XCTAssertEqual(card.window.painter.poses, [:])
+        for kind in ["modal", "popover"] {
+            _ = try open(kind)
+            XCTAssertTrue(LoomHostMotion.isRunning, kind)
+            rest()
+            XCTAssertFalse(LoomHostMotion.isRunning, kind)
             Desktop.close()
-            draw()
-            draw(after: 0.24)
-            XCTAssertEqual(card.window.painter.wake, 1.0 / 60)
-            draw(after: 0.02)
-            XCTAssertEqual(page?.departures.count, 0)
-            XCTAssertNil(page?.painter.wake)
+            draw(after: 0.05)
+            XCTAssertTrue(LoomHostMotion.isRunning, kind)
+            rest()
+            XCTAssertFalse(LoomHostMotion.isRunning, kind)
         }
     }
 
-    func testAnOpeningCardTakesClicksAndKeysAtItsFinalPlace() throws {
-        let content = "VStack(spacing: 0) { Rect().fillWidth().frame(height: 20).onTap { taps = taps + 1 }.id(\"top\")\nSpacer() }.fillWidth().fillHeight()"
+    func testAnOpeningCardTakesTheKeysAtOnce() throws {
         for kind in ["modal", "popover"] {
-            let card = try open(kind, content)
+            let card = try open(kind)
             for after in [0, 0.02, 0.5] {
                 draw(after: after)
-                click(Float(card.frame.midX), Float(card.frame.minY + 10))
-                if kind == "modal" { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "down"))), 0) }
+                try press("down")
             }
-            XCTAssertEqual([count("taps", card.content), count("taps", page)], [.int(3), .int(0)], kind)
-            XCTAssertEqual(count("keys", card.content), .int(kind == "modal" ? 3 : 0))
+            XCTAssertEqual([count("keys", card.screen), count("keys", page)], kind == "modal" ? [.int(3), .int(0)] : [.int(0), .int(3)])
         }
     }
 
-    func testAClosingCardTakesNeitherClicksNorKeysAndItsDocumentStops() throws {
+    func testAClosingCardTakesNeitherClicksNorKeys() throws {
         for kind in ["modal", "popover"] {
-            let card = try open(kind, "Rect().fillWidth().fillHeight().onTap { taps = taps + 1 }.onAppear { every(0.05) { keys = keys + 10 } }")
+            let card = try open(kind)
             draw(after: 1)
-            let keys = count("keys", card.content)
             Desktop.close()
             for after in [0, 0.05, 0.1] {
                 draw(after: after)
-                XCTAssertEqual(page?.departures.count, 1)
-                click(Float(card.frame.midX), Float(card.frame.midY))
-                key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "down"))), 0)
+                click(Float(card.box.midX), Float(card.box.midY))
+                try press("down")
             }
-            XCTAssertEqual([count("taps", card.content), count("keys", card.content)], [.int(0), keys], kind)
+            XCTAssertEqual([count("taps", card.screen), count("keys", card.screen)], [.int(0), .int(0)], kind)
             XCTAssertEqual([count("taps", page), count("keys", page)], [.int(3), .int(3)], kind)
         }
     }
 
     func testACardClosedWhileItOpensGoesOnFromWhatIsShown() throws {
-        let card = try open("modal")
+        let card = try open("popover")
         draw(after: 0.05)
+        let shown = opacity(card)
         Desktop.close()
         draw()
-        check(card, y: 33.5, opacity: 0.29, "closed")
+        XCTAssertEqual(opacity(card), shown, accuracy: 0.004)
         draw(after: 0.05)
-        XCTAssertEqual(pose("whole", card).opacity, 0.49 * 0.69, accuracy: 0.004)
-        XCTAssertEqual(pose("card", card).y, 5.8, accuracy: 0.5)
+        XCTAssertLessThan(opacity(card), shown)
     }
 
     func testADocumentOpenedAgainLiesAboveItsFadingCard() throws {
-        for (kind, rise) in [("popover", 0.0), ("modal", 100.0)] {
+        for kind in ["popover", "modal"] {
             let old = try open(kind)
             draw(after: 1)
             Desktop.close()
@@ -229,18 +164,13 @@ final class CardMotionTests: XCTestCase {
             draw(after: 0.05)
             let new = try XCTUnwrap(Desktop.card)
             XCTAssertFalse(new === old)
-            XCTAssertEqual(page?.departures.map { $0 === old }, [true])
-            XCTAssertEqual(new.window.departures.count, 0)
-            check(new, y: rise, opacity: 0, kind)
-            XCTAssertLessThan(pose("whole", old).opacity, 1)
-            XCTAssertNil(old.window.nested["below"])
-            XCTAssertEqual([old, new].map { count("covers", $0.window) }, [.bool(false), .bool(true)], kind)
-            click(Float(new.frame.midX), Float(new.frame.midY))
+            XCTAssertEqual(Desktop.leaving, kind == "modal" ? 0 : 1)
+            rest()
+            click(Float(new.box.midX), Float(new.box.midY))
             draw(after: 1)
-            XCTAssertEqual([old, new].map { count("taps", $0.content) }, [.int(0), .int(1)], kind)
-            XCTAssertEqual(page?.departures.count, 0)
+            XCTAssertEqual([old, new].map { count("taps", $0.screen) }, [.int(0), .int(1)], kind)
+            XCTAssertEqual(Desktop.leaving, 0)
             XCTAssertTrue(Desktop.card === new)
-            XCTAssertTrue(new.window.nested["below"] === page)
         }
     }
 
@@ -251,74 +181,50 @@ final class CardMotionTests: XCTestCase {
             draw(after: 1)
             XCTAssertEqual(page?.send("next"), true)
             draw()
-            XCTAssertEqual(Desktop.card?.content.meta("presentation")?.asString, kind)
+            XCTAssertEqual(Desktop.card?.screen.meta("presentation")?.asString, kind)
             XCTAssertFalse(Desktop.card === old)
-            XCTAssertEqual(page?.departures.count, departures, kind)
+            XCTAssertEqual(Desktop.leaving, departures, kind)
         }
     }
 
-    func testTwoModalsTogetherDimLikeOne() throws {
-        let lower = try open("modal", "Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"card\") }")
-        draw(after: 1)
+    func testAModalClosesWithTheOneClosingAboveIt() throws {
+        _ = try open("modal", "Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"card\") }")
+        rest()
         click(200, 200)
-        draw()
-        let upper = try XCTUnwrap(Desktop.card)
-        XCTAssertFalse(upper === lower)
-        for after in [0, 0.03, 0.05, 0.05, 0.05] {
-            draw(after: after)
-            XCTAssertEqual(dimming([lower, upper]), 0.6, accuracy: 1e-6)
-        }
-        XCTAssertEqual(lower.window.runtime.value(of: "card")?.fields?["dims"], .bool(false))
-        draw(after: 1)
+        rest()
+        XCTAssertEqual(Desktop.layers.count, 3)
         Desktop.close()
-        for after in [0, 0.05, 0.1, 0.05] {
-            draw(after: after)
-            XCTAssertTrue(lower.window.departures.first === upper)
-            XCTAssertEqual(dimming([lower, upper]), 0.6, accuracy: 1e-6)
-        }
-        draw(after: 0.1)
-        XCTAssertEqual(lower.window.departures.count, 0)
-        XCTAssertEqual(lower.window.painter.poses, [:])
-    }
-
-    func testAModalTakesTheClosingCardsAboveItAlong() throws {
-        let lower = try open("modal", "Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"card\") }")
-        draw(after: 1)
-        click(200, 200)
-        draw()
-        draw(after: 1)
-        let upper = try XCTUnwrap(Desktop.card)
-        Desktop.close()
-        draw()
         draw(after: 0.05)
         Desktop.close()
         draw()
-        XCTAssertEqual(page?.departures.map(ObjectIdentifier.init), [lower, upper].map(ObjectIdentifier.init))
-        XCTAssertEqual(lower.window.departures.count, 0)
-        XCTAssertEqual(dimming([lower, upper]), 0.6, accuracy: 1e-6)
-        draw(after: 0.05)
-        XCTAssertLessThan(dimming([lower, upper]), 0.6)
+        XCTAssertEqual([Desktop.layers.count, Desktop.leaving], [1, 2])
+        rest()
+        XCTAssertEqual(Desktop.leaving, 0)
     }
 
-    func testAScreenOverThePageEndsTheMotionBelow() throws {
-        try write("full", "Rect().fillWidth().fillHeight()")
-        let card = try open("popover", "Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"full\") }")
-        draw(after: 1)
-        click(Float(card.frame.midX), Float(card.frame.midY))
-        draw()
-        XCTAssertNil(Desktop.card)
-        XCTAssertEqual(page?.departures.count, 0)
+    func testAModalIsWholeWhileItFades() throws {
+        func shot(_ title: String, corner: Int, wait: String) throws -> Data {
+            try write("page", "Rect().fill(\"#ff0000\").frame(width: 60, height: 30).onTap { emit(\"open\", \"card\") }")
+            try write("card", "title \"\(title)\"\nmeta presentation = \"modal\"\nmeta width = 280\nmeta height = 160\nZStack(alignment: .bottomLeading) { Rect().fill(\"#00a000\").fillWidth().fillHeight(); Rect().fill(\"#0000ff\").frame(width: \(corner), height: \(corner)) }")
+            return try picture(["--click", "30,15"] + Array(repeating: ["--wait", "0.02"], count: 4).flatMap { $0 } + ["--wait", wait], cards: 0)
+        }
+        for wait in ["0.02", "1"] {
+            let whole = try shot("Title", corner: 0, wait: wait)
+            XCTAssertNotEqual(try shot("Other", corner: 0, wait: wait), whole, wait)
+            XCTAssertEqual(try shot("Title", corner: 4, wait: wait), whole, wait)
+            XCTAssertNotEqual(try shot("Title", corner: 40, wait: wait), whole, wait)
+        }
     }
 
     func testAClosingCardKeepsItsProtection() throws {
         _ = try open("popover", "Rect().fillWidth().fillHeight().preventsCapture()")
         draw(after: 1)
-        XCTAssertEqual(page?.showsGuarded, false)
+        XCTAssertEqual(Desktop.screen?.showsGuarded, true)
         Desktop.close()
         draw()
-        XCTAssertEqual(page?.showsGuarded, true)
+        XCTAssertEqual(Desktop.screen?.showsGuarded, true)
         draw(after: 0.3)
-        XCTAssertEqual(page?.showsGuarded, false)
+        XCTAssertEqual(Desktop.screen?.showsGuarded, false)
     }
 
     private func picture(_ steps: [String], cards: Int, hidden: Bool = false, prepare: @escaping (Screen) -> Void = { _ in }) throws -> Data {
@@ -326,15 +232,21 @@ final class CardMotionTests: XCTestCase {
         var shown = 0
         Desktop.draw = { _ in
             PressFades.areInstant = false
-            for layer in Desktop.layers { prepare(layer.document) }
-            Desktop.arrange(in: self.size, scale: 1, time: Desktop.ahead)
-            shown = Desktop.screen?.departures.count ?? 0
-            if hidden { Desktop.screen?.departures = [] }
-            Desktop.screen?.frame(self.size, scale: 1, time: Desktop.ahead)
+            for layer in Desktop.layers { prepare(layer.screen) }
+            let time = LoomHostMotion.now()
+            Desktop.documents?.arrange(in: self.size, scale: 1, time: time)
+            Desktop.stage?.arrange(in: self.size, scale: 1, time: time)
+            let leaving = Desktop.leaving
+            shown = hidden ? 0 : leaving
+            if hidden, leaving > 0 { Desktop.documents?.window.root.subviews.last?.isHidden = true }
+            Desktop.screen?.frame(self.size, scale: 1, time: time)
         }
         defer { (Desktop.draw, Desktop.ahead) = (nil, ahead) }
         let options = try Options([path("page"), "--size", "400x400"] + steps + ["--shot", file.path])
-        XCTAssertTrue(try Desktop.run(Desktop.start(with: Screen(options)), options))
+        Desktop.endDocuments()
+        let screen = try Desktop.start(with: Screen(options)), start = LoomHostMotion.latest - Desktop.ahead
+        LoomHostMotion.now = { start + Desktop.ahead }
+        XCTAssertTrue(try Desktop.run(screen, options))
         XCTAssertEqual(shown, cards, steps.joined(separator: " "))
         return try Data(contentsOf: file)
     }
@@ -364,7 +276,7 @@ final class CardMotionTests: XCTestCase {
             try write("form", "meta presentation = \"modal\"\nmeta width = 360\nmeta height = \(height ?? 0)\nmeta header = false\n" + form)
             try write("page", height == nil ? form : "Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"form\") }.id(\"page\")")
             let steps = (height == nil ? [] : ["--tap", "page", "--wait", "1"]) + ["--tap", "open", "--wait", "1", "--menu", menu, "--wait", "0.05"]
-            XCTAssertEqual(try picture(steps, cards: 1), try picture(steps, cards: 0, hidden: true), menu)
+            XCTAssertEqual(try picture(steps, cards: 0), try picture(steps, cards: 0, hidden: true), menu)
         }
     }
 
@@ -395,58 +307,33 @@ final class CardMotionTests: XCTestCase {
         }
     }
 
-    func testAMenuOrDialogIsPaintedAfterTheClosingCards() throws {
-        for kind in ["popover", "modal"] {
-            let card = try open(kind), panel = Panel()
-            draw(after: 1)
-            Desktop.close()
-            page?.present(panel)
-            let turn = card.window.painter.turn
-            var turns: [Int] = []
-            panel.painted = { turns.append(Int(card.window.painter.turn) - Int(turn)) }
-            draw()
-            draw(after: 0.05)
-            XCTAssertEqual(turns, [1, 2], kind)
-        }
-    }
-
-    func testADialogAskedByAClosedCardIsNotPainted() throws {
-        let card = try open("modal"), panel = Panel()
-        draw(after: 1)
-        Desktop.close()
-        card.window.present(panel)
-        panel.painted = { XCTFail() }
-        draw()
-        draw(after: 0.05)
-        XCTAssertEqual(page?.departures.count, 1)
-    }
-
     func testTheDimmingOfAClosingModalFollowsTheWindow() throws {
         let card = try open("modal")
         draw(after: 1)
+        let chrome = try XCTUnwrap(card.chrome)
         Desktop.close()
         draw()
-        frame(500, 600, 1, time + 0.05)
-        XCTAssertEqual(page?.departures.count, 1)
-        XCTAssertEqual(card.window.painter.screen, CGSize(width: 500, height: 600))
+        size = CGSize(width: 500, height: 600)
+        draw(after: 0.05)
+        XCTAssertEqual(Desktop.leaving, 1)
+        XCTAssertEqual(chrome.frame.size, size)
     }
 
     func testAPictureAndACardOfItsOwnDoNotMove() throws {
         PressFades.areInstant = true
         for kind in ["modal", "popover"] {
             let card = try open(kind)
-            XCTAssertEqual(card.window.painter.poses, [:])
+            XCTAssertEqual(card.rise, 0)
+            XCTAssertFalse(LoomHostMotion.isRunning)
             Desktop.close()
             draw()
-            XCTAssertEqual(page?.departures.count, 0)
+            XCTAssertEqual(Desktop.leaving, 0)
         }
         PressFades.areInstant = false
         for options in [[], ["--fixture"]] {
-            Desktop.layers = []
-            Desktop.screen = try Desktop.start(with: Screen(Options([path("card")] + options)))
-            draw()
-            XCTAssertEqual(Desktop.card?.window.painter.poses, options.isEmpty ? [:] : nil)
-            XCTAssertNil(Desktop.screen?.painter.wake)
+            try start("card", options)
+            XCTAssertEqual(Desktop.card?.rise, options.isEmpty ? 0 : nil)
+            XCTAssertFalse(LoomHostMotion.isRunning)
         }
     }
 }

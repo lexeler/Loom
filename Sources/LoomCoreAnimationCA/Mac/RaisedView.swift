@@ -59,6 +59,10 @@ package final class LoomRaisedView: NSView {
     }
 }
 
+package protocol LoomGlideHosted: NSView {
+    func show(_ fresh: [CGRect], glidingIn document: LoomMediaDocumentView)
+}
+
 public final class LoomMediaDocumentView: NSView, LoomMediaStackHost {
     public override var isFlipped: Bool { true }
     public override func hitTest(_ point: NSPoint) -> NSView? {
@@ -104,6 +108,29 @@ public final class LoomMediaDocumentView: NSView, LoomMediaStackHost {
         guard let followed = LoomMediaScrollContainerPolicy.follow(contentOrigin: content.position, contentSize: content.bounds.size, currentFrame: frame) else { return }
         frame = followed
         raised?.fit(bounds)
+    }
+
+    package private(set) var glideRect: CGRect?
+
+    package func cover(_ rows: ClosedRange<CGFloat>?) {
+        guard let rows, let superview else {
+            glideRect = nil
+            return
+        }
+        let shown = glideRect ?? convert(superview.bounds, from: superview), covered = shown.minY...shown.maxY
+        guard let next = LoomMediaScrollContainerPolicy.glideCover(covered, reaching: rows, in: bounds.height) else { return }
+        func rect(_ rows: ClosedRange<CGFloat>) -> CGRect {
+            CGRect(x: 0, y: rows.lowerBound, width: bounds.width, height: rows.upperBound - rows.lowerBound)
+        }
+        glideRect = rect(next)
+        show(LoomMediaScrollContainerPolicy.newRows(next, besides: covered).map(rect), in: self)
+    }
+
+    private func show(_ fresh: [CGRect], in view: NSView) {
+        for hosted in view.subviews {
+            (hosted as? LoomGlideHosted)?.show(fresh, glidingIn: self)
+            show(fresh, in: hosted)
+        }
     }
 
     package func pruneRaised(live: Bool) {

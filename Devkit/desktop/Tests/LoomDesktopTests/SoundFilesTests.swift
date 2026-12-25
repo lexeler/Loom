@@ -2,6 +2,7 @@
 import Foundation
 @testable import LoomAudio
 @testable import LoomDesktop
+@testable import LoomRenderer
 import XCTest
 
 final class SoundFilesTests: XCTestCase {

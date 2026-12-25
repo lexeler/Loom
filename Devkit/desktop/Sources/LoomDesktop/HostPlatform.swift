@@ -2,9 +2,11 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomRenderer
 import LoomSpelling
 import LoomUI
 #if LOOM_PLATFORM_SERVICES
+import HostInput
 import PlatformServices
 #if os(Linux)
 import LinuxPortal
@@ -52,12 +54,13 @@ extension Desktop {
         Screen.dragBoard = dragBoard(named: "Apple CFPasteboard drag")
         #if os(Linux)
         HostWebViews.makePane = { WebPane() }
+        CameraRecording.makeLayer = { CameraLayer() }
         LinuxPlatform.speak = { Desktop.announce($0) }
         LinuxPlatform.install()
         running = LinuxPlatform.run
         #elseif os(Windows)
         HostWebViews.makePane = { WebPane() }
-        WindowsPlatform.makeCameraLayer = { CameraLayer() }
+        CameraRecording.makeLayer = { CameraLayer() }
         WindowsPlatform.install()
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
@@ -112,7 +115,7 @@ extension LoomHostAccessibility {
 }
 
 extension DocumentPart: PlatformAccessibilityNode {
-    var role: PlatformAccessibilityRole {
+    public var role: PlatformAccessibilityRole {
         if node.link != nil { return .link }
         switch node.role {
         case .button: return .button
@@ -126,12 +129,12 @@ extension DocumentPart: PlatformAccessibilityNode {
         }
     }
 
-    var label: String? { node.label }
-    var value: Any? { node.value.isEmpty ? nil : node.value }
-    var help: String? { node.help }
-    var isEnabled: Bool { node.enabled }
-    var parent: Any? { nil }
-    var children: [Any]? { links }
+    public var label: String? { node.label }
+    public var value: Any? { node.value.isEmpty ? nil : node.value }
+    public var help: String? { node.help }
+    public var isEnabled: Bool { node.enabled }
+    public var parent: Any? { nil }
+    public var children: [Any]? { links }
 }
 #endif
 #endif

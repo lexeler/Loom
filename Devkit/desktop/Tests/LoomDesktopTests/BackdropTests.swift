@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -71,15 +72,18 @@ final class BackdropTests: XCTestCase {
     }
 
     func testReducedTransparencyDrawsThePlateInPlaceOfTheBlur() throws {
-        let reduced = GlassSetting.reducesTransparency
-        defer { GlassSetting.reducesTransparency = reduced }
-        GlassSetting.reducesTransparency = false
+        let reduced = GlassSetting.systemReducesTransparency
+        defer { GlassSetting.systemReducesTransparency = reduced }
+        GlassSetting.systemReducesTransparency = false
         let blur = try shot(".backdrop(blur: 6)"), live = try shot(".backdrop(material: \"ultraDark\")")
-        GlassSetting.reducesTransparency = true
+        GlassSetting.systemReducesTransparency = true
         XCTAssertNotEqual(try shot(".backdrop(material: \"ultraDark\")"), live)
         try assertColor(".backdrop(material: \"ultraDark\")", [13, 13, 13])
         try assertColor(".backdrop(material: \"menu\")", night: true, [40, 40, 40])
-        XCTAssertEqual(try shot(".backdrop(blur: 6)"), blur)
+        let panel = try XCTUnwrap(try Palette(file: nil, name: "Day").ink(.token("elevatedBackground"), "card"))
+        XCTAssertNotEqual(try shot(".backdrop(blur: 6)"), blur)
+        try assertColor(".backdrop(blur: 6)", [panel.r, panel.g, panel.b].map { Int(($0 * 255).rounded()) })
+        XCTAssertEqual(try shot(".backdrop(material: \"variableBlur\", blur: 6, edgeSize: 30)"), try shot(".hidden(true)"))
     }
 
     func testAPlainBlurReadsItsNumbers() throws {

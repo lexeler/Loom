@@ -74,6 +74,7 @@ public struct LoomStepSliderState {
     private var settle: LoomStepSliderSettle?
     private var press: Press?
     private var committed: (value: Int, until: TimeInterval)?
+    private var reported: Int?
     private var hostCurrent = 0
     private var count = 0
     private var shown = false
@@ -106,6 +107,7 @@ public struct LoomStepSliderState {
         if let held = committed {
             if hostCurrent == held.value || time > held.until || held.value >= count { committed = nil } else { next = held.value }
         }
+        if committed == nil, !tracking { reported = nil }
         guard changed || next != current || !shown else { return false }
         shown = true
         current = next
@@ -141,7 +143,7 @@ public struct LoomStepSliderState {
         current = LoomStepSliderGeometry.index(of: Double(target), count: count)
         press = nil
         move(from: from, reduceMotion: reduceMotion, time: time)
-        let changes = hostCurrent != current
+        let changes = hostCurrent != current || (reported ?? current) != current
         committed = changes ? (current, time + LoomStepSliderMotion.applyDelay + LoomStepSliderMotion.commitHold) : nil
         return Release(from: from, index: current, changes: changes)
     }
@@ -155,6 +157,8 @@ public struct LoomStepSliderState {
     }
 
     package mutating func dropCommit() { committed = nil }
+
+    public mutating func report(_ index: Int) { reported = index }
 
     public mutating func step(_ delta: Int) -> Int? {
         guard count > 0 else { return nil }

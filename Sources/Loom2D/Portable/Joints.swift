@@ -1,4 +1,5 @@
 import Foundation
+import LoomWorkers
 
 public enum P2JointType: UInt8 {
     case distance, revolute, weld, mouse, motor, prismatic, wheel

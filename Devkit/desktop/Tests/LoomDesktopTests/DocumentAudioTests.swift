@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 @testable import Loom2D
 @testable import LoomAudio
 import LoomCompiler

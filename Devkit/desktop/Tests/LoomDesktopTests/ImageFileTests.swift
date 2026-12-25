@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class ImageFileTests: XCTestCase {
     func testIconManifestRecognizesSVGExtensionsWithoutChangingTheFilename() throws {

@@ -2,13 +2,16 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomNavigation
+@testable import LoomRenderer
 
 final class ScreenTimersTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
-    private var time = 1.0
+    private var time = 0.0
     private var capturing = false
 
     override func setUpWithError() throws {
+        time = HeldClock.start
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         LoomStandardLibrary.reduceMotionOverride = true
@@ -25,13 +28,13 @@ final class ScreenTimersTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.finishTurn()
         for (id, window) in Desktop.windows where id != 0 {
-            window.perform { (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil) }
+            window.perform { Desktop.endDocuments() }
             Desktop.windows[id] = nil
         }
         Desktop.window = Desktop.main
-        (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil)
+        Desktop.endDocuments()
+        HeldClock.letGo()
         LoomStandardLibrary.reduceMotionOverride = nil
         GlassHost.capturing = capturing
         try? FileManager.default.removeItem(at: folder)
@@ -62,13 +65,14 @@ final class ScreenTimersTests: XCTestCase {
     private func show(keeps: Bool, every interval: Double = 0.02) throws -> Screen {
         Desktop.screen = try Desktop.start(with: timed(keeps: keeps, every: interval))
         draw()
-        let page = try XCTUnwrap(Desktop.layers.first?.document)
+        let page = try XCTUnwrap(Desktop.layers.first?.screen)
         XCTAssertTrue(page.runtime.handle("run", []))
         return page
     }
 
     private func draw(after seconds: Double = 0.01) {
         time += seconds
+        LoomHostMotion.now = { [unowned self] in time }
         frame(400, 300, 1, time)
     }
 
@@ -81,7 +85,7 @@ final class ScreenTimersTests: XCTestCase {
     }
 
     private func back() {
-        XCTAssertTrue(Desktop.goBack())
+        XCTAssertTrue(Desktop.close())
         draw()
         draw()
     }
@@ -122,12 +126,12 @@ final class ScreenTimersTests: XCTestCase {
         XCTAssertTrue(page.runtime.handle("open", [.string("next")]))
         draw()
         draw(after: 0.05)
-        XCTAssertTrue(Desktop.isTurning)
+        XCTAssertNotEqual(Desktop.document?.placement.apply(.zero).x, 0)
         XCTAssertGreaterThan(ticks(page), 0)
         XCTAssertTrue(page.isAttached)
         draw(after: 1)
         draw()
-        XCTAssertFalse(Desktop.isTurning)
+        XCTAssertEqual(Desktop.document?.placement.apply(.zero).x, 0)
         XCTAssertFalse(page.isAttached)
     }
 
@@ -280,5 +284,14 @@ final class ScreenTimersTests: XCTestCase {
         XCTAssertFalse(fired(page))
         draw(after: 0.2)
         XCTAssertTrue(fired(page))
+    }
+
+    func testAnEarlyKeptTimerDoesNotUnderflowAndKeepsItsBeat() {
+        let due = DispatchTime(uptimeNanoseconds: 5_000_000_000)
+        let early = DispatchTime(uptimeNanoseconds: 4_999_000_000)
+        let late = DispatchTime(uptimeNanoseconds: 5_900_000_000)
+        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: early).uptimeNanoseconds), 5_400_000_000, accuracy: 1)
+        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: due).uptimeNanoseconds), 5_400_000_000, accuracy: 1)
+        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: late).uptimeNanoseconds), 6_200_000_000, accuracy: 1)
     }
 }

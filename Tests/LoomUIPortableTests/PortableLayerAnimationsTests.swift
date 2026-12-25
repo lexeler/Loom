@@ -430,5 +430,132 @@ final class PortableLayerAnimationsTests: XCTestCase {
         wait(0.5)
         XCTAssertEqual([view.shownFrame, CGRect(x: 0, y: 0, width: view.shownOpacity, height: 1)], [view.frame, CGRect(x: 0, y: 0, width: 1, height: 1)])
     }
+
+    private func cut(_ target: SimpleLayer, to part: CGRect, across: LoomCurve = .named("linear", 1), down: LoomCurve = .named("linear", 1)) {
+        let start = LoomLayerPart(showing: part, of: target.bounds, anchor: target.anchorPoint)
+        for (key, curve, way) in [("across", across, start.across), ("down", down, start.down)] {
+            target.apply(curve, keyPath: "bounds", from: way.bounds, to: CGRect.zero, key: key, additive: true)
+            target.apply(curve, keyPath: "position", from: way.position, to: CGPoint.zero, key: key + "Place", additive: true)
+        }
+    }
+
+    private func alpha(_ masked: SimpleLayer, _ points: [(Int, Int)], line: UInt = #line) throws -> [UInt8] {
+        let (image, frame) = try XCTUnwrap(masked.flattened(scale: 1, visible: host.bounds), line: line), grid = try XCTUnwrap(image.bgraPixels(space: LoomRasterSpace.sRGB), line: line)
+        return points.map { x, y in
+            let column = x - Int(frame.minX), row = y - Int(frame.minY)
+            return column < 0 || row < 0 || column >= image.width || row >= image.height ? 0 : grid.pixels[row * grid.bytesPerRow + column * 4 + 3]
+        }
+    }
+
+    func testPlayedBoundsCutALayerAcrossAndDownInTheirOwnTime() throws {
+        let child = SimpleLayer(frame: CGRect(x: 22, y: 26, width: 10, height: 10))
+        child.backgroundColor = .black
+        layer.addSublayer(child)
+        XCTAssertNil(layer.shownContent)
+        cut(layer, to: CGRect(x: 20, y: 20, width: 20, height: 20), across: .named("linear", 0.5))
+        for (seconds, frame) in [(0.0, CGRect(x: 40, y: 40, width: 20, height: 20)), (0.25, CGRect(x: 30, y: 35, width: 30, height: 25)), (0.5, CGRect(x: 20, y: 25, width: 40, height: 35)), (0.25, layer.frame)] {
+            wait(seconds)
+            XCTAssertEqual(layer.shownFrame, frame)
+            XCTAssertEqual(child.shownFrame.offsetBy(dx: frame.minX, dy: frame.minY), CGRect(x: 42, y: 46, width: 10, height: 10), "what lies in the layer stays in place")
+        }
+        XCTAssertNil(layer.shownContent)
+        XCTAssertEqual(layer.bounds, CGRect(x: 0, y: 0, width: 40, height: 40))
+    }
+
+    func testAnOriginThatALayerHasAtRestChangesNothing() {
+        let child = SimpleLayer(frame: CGRect(x: 10, y: 10, width: 10, height: 10))
+        layer.addSublayer(child)
+        layer.bounds.origin = CGPoint(x: 5, y: 7)
+        XCTAssertEqual(child.shownFrame, child.frame)
+        layer.apply(.named("linear", 1), keyPath: "bounds.origin", from: CGPoint(x: -20, y: 0), to: CGPoint.zero, additive: true)
+        wait(0.5)
+        XCTAssertEqual(child.shownFrame, child.frame.offsetBy(dx: 10, dy: 0))
+        XCTAssertEqual(layer.shownFrame, layer.frame)
+        wait(0.5)
+        XCTAssertEqual(child.shownFrame, child.frame)
+    }
+
+    func testPlayedBoundsCutThePictureOfALayer() throws {
+        for isFlipped in [false, true] {
+            let masked = SimpleLayer(frame: host.bounds), mask = SimpleLayer(frame: host.bounds), card = SimpleLayer(frame: CGRect(x: 20, y: 20, width: 100, height: 100)), child = SimpleLayer(frame: CGRect(x: 40, y: 0, width: 20, height: 40))
+            (mask.backgroundColor, masked.mask, child.backgroundColor, card.masksToBounds, card.isGeometryFlipped) = (.black, mask, .black, true, isFlipped)
+            host.hosted.addSublayer(masked)
+            masked.addSublayer(card)
+            card.addSublayer(child)
+            let points = [(70, 30), (70, 70), (70, 110), (30, 70), (110, 70)]
+            cut(card, to: CGRect(x: 0, y: 0, width: 100, height: 40))
+            wait(0)
+            XCTAssertEqual(try alpha(masked, points).map { $0 > 0 }, [true, false, false, false, false], "\(isFlipped)")
+            wait(2)
+            XCTAssertEqual(try alpha(masked, points), isFlipped ? [0, 0, 255, 0, 0] : [255, 0, 0, 0, 0])
+            masked.removeFromSuperlayer()
+        }
+    }
+
+    func testAPathAndAMaskMoveWithPlayedBounds() throws {
+        let card = SimpleLayer(frame: host.bounds), mask = SimpleLayer(frame: CGRect(x: 100, y: 0, width: 50, height: 200)), line = LoomShapeLayer()
+        (card.mask, mask.backgroundColor) = (mask, .black)
+        line.frame = card.bounds
+        line.path = LoomShapePath(polygon: [CGPoint(x: 90, y: 0), CGPoint(x: 120, y: 0), CGPoint(x: 120, y: 200), CGPoint(x: 90, y: 200)])
+        host.hosted.addSublayer(card)
+        card.addSublayer(line)
+        XCTAssertEqual(try alpha(card, [(95, 100), (110, 100), (130, 100)]), [0, 255, 0])
+        card.apply(.named("linear", 1), keyPath: "bounds.origin.x", from: 60, to: 60)
+        wait(0.5)
+        XCTAssertEqual(try alpha(card, [(35, 100), (50, 100), (70, 100), (110, 100)]), [0, 255, 0, 0])
+        wait(1)
+        card.mask = nil
+        line.apply(.named("linear", 1), keyPath: "bounds.origin.x", from: 60, to: 60)
+        wait(0.5)
+        XCTAssertEqual(line.drawnContent?.frame.minX ?? 0, 30, accuracy: 1)
+    }
+
+    func testAFlattenedLayerIsDrawnAgainWhenTheLayerAroundItIsScrolled() throws {
+        let masked = SimpleLayer(frame: CGRect(x: -2000, y: 0, width: 5000, height: 200)), mask = SimpleLayer(frame: masked.bounds), stripe = SimpleLayer(frame: CGRect(x: 2050, y: 0, width: 10, height: 200))
+        (mask.backgroundColor, stripe.backgroundColor, masked.mask) = (.black, .black, mask)
+        host.hosted.addSublayer(masked)
+        masked.addSublayer(stripe)
+        XCTAssertEqual(try alpha(masked, [(55, 100), (25, 100)]), [255, 0])
+        host.hosted.apply(.named("linear", 1), keyPath: "bounds.origin.x", from: 30, to: 30)
+        wait(0.5)
+        XCTAssertEqual(try alpha(masked, [(55, 100), (25, 100)]), [0, 255])
+        wait(1)
+        XCTAssertEqual(try alpha(masked, [(55, 100), (25, 100)]), [255, 0])
+    }
+
+    func testPlayedBoundsCutAViewAndItsPicture() throws {
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 200)), card = LoomHostView(frame: CGRect(x: 20, y: 40, width: 100, height: 100)), child = LoomHostView(frame: CGRect(x: 40, y: 0, width: 20, height: 100))
+        (card.backgroundColor, child.backgroundColor) = (.white, .black)
+        window.root.addSubview(page)
+        page.addSubview(card)
+        card.addSubview(child)
+        let own = try XCTUnwrap(card.layer)
+        XCTAssertNil(card.shownContent)
+        cut(own, to: CGRect(x: 50, y: 60, width: 50, height: 40))
+        wait(0)
+        XCTAssertEqual(card.shownFrame, CGRect(x: 70, y: 100, width: 50, height: 40))
+        XCTAssertEqual(card.shownContent, CGRect(x: -50, y: -60, width: 100, height: 100))
+        XCTAssertEqual([card.frame, card.bounds], [CGRect(x: 20, y: 40, width: 100, height: 100), CGRect(x: 0, y: 0, width: 100, height: 100)])
+        XCTAssertEqual(child.convert(CGPoint.zero, to: nil), CGPoint(x: 60, y: 40))
+        XCTAssertEqual(own.presentation()?.bounds, CGRect(x: 50, y: 60, width: 50, height: 40))
+        let scale = window.backingScaleFactor
+        var grid = try XCTUnwrap(try XCTUnwrap(page.picture(in: page.bounds)).bgraPixels(space: LoomRasterSpace.sRGB))
+        func pixel(_ x: CGFloat, _ y: CGFloat) -> [UInt8] {
+            let at = Int(y * scale) * grid.bytesPerRow + Int(x * scale) * 4
+            return [grid.pixels[at], grid.pixels[at + 3]]
+        }
+        XCTAssertEqual([pixel(75, 120), pixel(100, 120), pixel(65, 120), pixel(75, 90)], [[0, 255], [255, 255], [0, 0], [0, 0]])
+        let mark = SimpleLayer(frame: CGRect(x: 80, y: 80, width: 10, height: 10))
+        mark.backgroundColor = .black
+        own.addSublayer(mark)
+        grid = try XCTUnwrap(try XCTUnwrap(card.picture(in: card.bounds)).bgraPixels(space: LoomRasterSpace.sRGB))
+        XCTAssertEqual([pixel(50, 20), pixel(85, 85), pixel(35, 25), pixel(75, 85)], [[0, 255], [0, 255], [255, 255], [255, 255]], "a picture of the view itself shows it at rest")
+        own.apply(.named("linear", 1), keyPath: "transform.scale", from: 0.5, to: 0.5)
+        wait(0)
+        XCTAssertEqual(card.shownFrame, CGRect(x: 82.5, y: 110, width: 25, height: 20))
+        wait(2)
+        XCTAssertEqual(card.shownFrame, card.frame)
+        XCTAssertNil(card.shownContent)
+    }
 }
 #endif

@@ -1,6 +1,7 @@
 import CLoomHost
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class CursorNameTests: XCTestCase {
     func testEveryNameOfTheLanguageHasACursorOfItsOwn() {

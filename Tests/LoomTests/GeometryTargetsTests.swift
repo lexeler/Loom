@@ -19,6 +19,28 @@ final class GeometryTargetsTests: XCTestCase {
         XCTAssertNotNil(element.style.geometryBinding)
     }
 
+    func testBoundFieldUpdatesMatchMountWithoutRegisteringGeometryTwice() throws {
+        let document = try LoomCompiler.compile("""
+        state draft = ""
+        state geometry = nil
+        TextField("Message", text: $draft).geometry($geometry)
+            .opacity(draft == "" ? 0.5 : 1).scale(draft == "" ? 1 : 1.25)
+        """)
+        let runtime = LoomRuntime(document: document)
+        let field = try XCTUnwrap(runtime.geometryTargets.first?.element)
+        for draft in ["hello", ""] {
+            runtime.set("draft", .string(draft))
+            _ = runtime.flush()
+            let fresh = LoomRuntime(document: document, initialState: ["draft": .string(draft)])
+            let mounted = try XCTUnwrap(fresh.geometryTargets.first?.element)
+            XCTAssertEqual(field.style.text, draft)
+            XCTAssertEqual(field.style.opacity, mounted.style.opacity)
+            XCTAssertEqual(field.style.scale, mounted.style.scale)
+            XCTAssertEqual(runtime.geometryTargets.count, 1)
+            XCTAssertTrue(runtime.geometryTargets.first?.element === field)
+        }
+    }
+
     func testLazyRowsRegisterInOrderAndPruneAfterUnrealization() throws {
         let document = try LoomCompiler.compile(#"""
         state geometry = nil

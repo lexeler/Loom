@@ -1,5 +1,6 @@
 #if os(macOS)
 @testable import LoomDesktop
+@testable import LoomRenderer
 import AppKit
 import LoomCompiler
 import LoomCore

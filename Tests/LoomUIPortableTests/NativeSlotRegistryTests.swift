@@ -258,6 +258,39 @@ final class NativeSlotRegistryTests: XCTestCase {
         XCTAssertTrue(host.childHosts.first === child)
     }
 
+    func testOnlyAFieldIsUpdatedWhenNothingAboutItChanged() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state name = "cover"
+        state text = ""
+        VStack {
+            Media(name)
+            SearchField(text: $text)
+        }
+        """))
+        let host = Host(), elements = runtime.root.children, theme = LoomTheme.light, place = CGRect(x: 1, y: 2, width: 30, height: 24)
+        XCTAssertEqual(elements.map(\.kind), [.media, .searchField])
+        var updates = [0, 0]
+        let registry = LoomNativeSlotRegistry(host: host, factory: { element, _ in
+            let control = HostedControl(Host())
+            control.onUpdate = { _ in updates[element === elements[0] ? 0 : 1] += 1 }
+            return control
+        }, attach: { _, child in (child as? Host).map(host.add) }, onChange: { _, _ in })
+        func mount(_ frame: CGRect, _ theme: LoomTheme) -> [Int] {
+            for element in elements { XCTAssertNotNil(registry.mount(element, frame: frame, theme: theme)) }
+            return updates
+        }
+        XCTAssertEqual(mount(place, theme), [1, 1])
+        XCTAssertEqual(mount(place, theme), [1, 2])
+        let below = place.offsetBy(dx: 0, dy: 5)
+        XCTAssertEqual(mount(below, theme), [2, 3], "it moved")
+        XCTAssertEqual(host.childHosts.map(\.frame), [below, below])
+        XCTAssertEqual(mount(below, .dark), [3, 4], "it has another theme")
+        runtime.set("name", .string("back"))
+        _ = runtime.flush()
+        XCTAssertEqual(mount(below, .dark), [4, 5], "its element changed")
+        XCTAssertEqual(mount(below, .dark), [4, 6])
+    }
+
     func testReplacingTheHostedControlViewMovesTheMountAndPreservesReentrantUnmount() throws {
         let document = try LoomCompiler.compile("VStack { Media(\"cover\") }")
         let runtime = LoomRuntime(document: document)
@@ -307,7 +340,7 @@ final class NativeSlotRegistryTests: XCTestCase {
             $0.nativeHost = rejected
             change(.null)
         }
-        XCTAssertNil(registry.mount(element, frame: latestFrame, theme: theme))
+        XCTAssertNil(registry.mount(element, frame: externalFrame, theme: theme))
         XCTAssertTrue(parent.childHosts.isEmpty)
         XCTAssertEqual(rejected.frame, .zero)
     }

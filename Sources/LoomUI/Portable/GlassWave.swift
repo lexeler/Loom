@@ -5,16 +5,16 @@ struct GlassWaveState<Color: Equatable, Space: AnyObject, Target> {
     weak var frameDriver: LoomFrameDriver?
     fileprivate(set) var spec = LoomGlassWaveSpec()
     fileprivate(set) var shapes = LoomGlassWaveShapes()
+    fileprivate(set) var colors = LoomGlassWaveColors<Color, Float>()
     fileprivate(set) var atlas: GlassWaveAtlas<Space, Target>?
     fileprivate(set) var draws = 0
-    fileprivate(set) var shown: [Float] = []
     fileprivate var visible = false
     fileprivate var dark = false
-    fileprivate var palette: [Color] = []
-    fileprivate var fade: (from: [Float], elapsed: Double)?
     fileprivate var converted: (palette: [Color], space: Space, values: [Float])?
     fileprivate var stopFrames: (() -> Void)?
     fileprivate var stopObserving: (() -> Void)?
+
+    var shown: [Float] { colors.shown }
 
     func stop() {
         stopFrames?()
@@ -101,26 +101,13 @@ extension GlassWaveHost {
         if state.shapes.hears(e.style.value) { state.shapes.setLevel(e.style.value, of: next) }
         installGlass(GlassWaveStatePolicy.wantsGlass(available: Self.hasGlassSupport, enabled: Self.allowsGlass, flat: next.flat))
         if changed { place() }
-        let recolored = recolor((0 ..< 2).map { index in
+        let ends: [Color] = (0 ..< 2).map { index in
             let value = next.color(at: index)
             return color(value == .null ? e.effectiveForeground : ColorRef(value))
-        })
+        }
+        let recolored = state.colors.change(to: ends, fades: state.visible && !Self.reducesMotion() && state.frameDriver != nil)
         refreshFrames()
         if GlassWaveStatePolicy.shouldRedraw(changed: changed, recolored: recolored) { redraw() }
-    }
-
-    private func recolor(_ colors: [Color]) -> Bool {
-        guard colors != state.palette else { return false }
-        let fades = LoomGlassWaveRuntimePlan.shouldFadePalette(
-            hadPalette: !state.palette.isEmpty,
-            visible: state.visible,
-            reducesMotion: Self.reducesMotion(),
-            hasDriver: state.frameDriver != nil,
-            hadShown: !state.shown.isEmpty
-        )
-        state.palette = colors
-        state.fade = fades ? (state.shown, 0) : nil
-        return true
     }
 
     func resize() {
@@ -154,7 +141,7 @@ extension GlassWaveHost {
     }
 
     func refreshFrames() {
-        let wanted = state.visible && state.shapes.model != nil && (animates || state.fade != nil)
+        let wanted = state.visible && state.shapes.model != nil && (animates || state.colors.isFading)
         guard wanted != framesRunning else { return }
         guard wanted, let driver = state.frameDriver else {
             state.stopFrames?()
@@ -170,34 +157,29 @@ extension GlassWaveHost {
             state.shapes.advance(by: seconds)
             if state.shapes.disc?.settled == true { refreshFrames() }
         }
-        if let fade = state.fade {
-            let elapsed = fade.elapsed + seconds
-            state.fade = elapsed >= LoomGlassWaveRuntimePlan.colorDuration ? nil : (fade.from, elapsed)
-            if state.fade == nil { refreshFrames() }
+        if state.colors.isFading {
+            state.colors.advance(by: seconds)
+            if !state.colors.isFading { refreshFrames() }
         }
         redraw()
     }
 
-    private func colors(in space: Space) -> [Float] {
-        let target: [Float]
-        if let converted = state.converted, converted.space === space, converted.palette == state.palette {
-            target = converted.values
-        } else {
-            target = state.palette.flatMap { GlassWaveStatePolicy.components(components(of: $0, in: space)) }
-            state.converted = (state.palette, space, target)
-        }
-        guard let fade = state.fade else { return target }
-        return GlassWaveStatePolicy.mix(fade.from, target, progress: fade.elapsed / LoomGlassWaveRuntimePlan.colorDuration)
+    private func palette(in space: Space) -> [Float] {
+        let palette = state.colors.palette
+        if let converted = state.converted, converted.space === space, converted.palette == palette { return converted.values }
+        let values = palette.flatMap { GlassWaveStatePolicy.components(components(of: $0, in: space)) }
+        state.converted = (palette, space, values)
+        return values
     }
 
     func redraw() {
-        guard state.visible, state.shapes.model != nil, state.palette.count == 2,
+        guard state.visible, state.shapes.model != nil, state.colors.palette.count == 2,
               let raster = LoomGlassWaveRaster(size: size, scale: scale, disc: state.spec.disc != nil), let canvas = makeCanvas() else { return }
         let space = rasterSpace, passes = GlassWavePass.shown(withGlass: hasGlass), sizes = passes.map(raster.size)
         if state.atlas?.fits(sizes, space: space) != true { state.atlas = GlassWaveAtlas(sizes, space: space, make: makeTarget) }
         guard let atlas = state.atlas else { return }
         let slots = atlas.slots
-        state.shown = colors(in: space)
+        state.colors.show(palette(in: space)) { $0 + ($1 - $0) * Float($2) }
         let mode = GlassWaveStatePolicy.mode(flat: state.spec.flat, hasBackdrop: hasGlass)
         guard let drawing = drawing(passes, in: slots, mode: mode, clears: atlas.isFresh), encode(drawing, into: atlas.target, on: canvas) else { return }
         submit(canvas, waitsForSchedule: true)

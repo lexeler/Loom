@@ -59,7 +59,10 @@ package final class ModuleParseCache {
 
 extension Dictionary {
     mutating func fill(from other: [Key: Value]) {
-        if isEmpty { self = other } else { merge(other) { own, _ in own } }
+        guard count < other.count else { return merge(other) { own, _ in own } }
+        var filled = other
+        filled.merge(self) { _, own in own }
+        self = filled
     }
 }
 
@@ -89,6 +92,12 @@ struct ModuleGraph {
 
     func preludeConstant(_ name: String) -> String? {
         visible[ModuleGraph.preludeModule]?[name]
+    }
+
+    mutating func showInModules(_ function: String) {
+        for module in sources.keys where visible[module]?[function] == nil {
+            visible[module, default: [:]][function] = function
+        }
     }
 
     mutating func addPreludeConstants(_ added: LoomCompiler.PreludeConstants) {

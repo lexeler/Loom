@@ -3,6 +3,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class ScenarioTests: XCTestCase {
     private func withMock(_ json: String, _ body: (URL) throws -> Void) throws {

@@ -3,6 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import XCTest
 
 final class ScreenCheckTests: XCTestCase {
@@ -43,6 +44,17 @@ final class ScreenCheckTests: XCTestCase {
 
     func testInsertedRevealedAndReorderedRowsAreNotReported() throws {
         XCTAssertEqual(try lines("meant"), [])
+    }
+
+    func testDrawingWithoutAChangeOfThePictureIsReported() throws {
+        func text(_ name: String) throws -> String {
+            try ScreenCheck.run(file(name), options: Options([file(name).path, "--check", "--data", "mock", "--steps", "open"])).text
+        }
+        XCTAssertEqual(try text("needless"), "needless.loom:4: needless-drawing: asks for a new frame 15 times in a row although the picture stays the same (vstack/rect, data mock, step open, frame 16)")
+        XCTAssertEqual(try text("needless-fixed"), "")
+        XCTAssertEqual(try text("ticks"), "ticks.loom:4: needless-drawing: changes 15 times in a row although the picture stays the same (vstack/rect, data mock, step open, frame 16)")
+        XCTAssertEqual(try text("ticks-fixed"), "")
+        XCTAssertEqual(try text("lively"), "")
     }
 
     func testALoopThatBuildsEveryRowIsGivenFewerRowsBeforeItOpens() throws {

@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 import Foundation
+import LoomRenderer
 #if os(Windows)
 import WinSDK
 #endif

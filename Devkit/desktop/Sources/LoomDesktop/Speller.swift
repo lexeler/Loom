@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import CLoomHost
 import Foundation
+import LoomRenderer
 import LoomSpelling
 
 enum Speller {

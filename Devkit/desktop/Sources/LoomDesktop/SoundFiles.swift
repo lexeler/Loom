@@ -2,6 +2,7 @@
 import Foundation
 import LoomAudio
 import LoomAudioPayload
+import LoomRenderer
 import protocol LoomUI.LoomAudioAssetSource
 
 final class SoundFiles: LoomAudioAssetSource {

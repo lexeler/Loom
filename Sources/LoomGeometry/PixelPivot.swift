@@ -12,8 +12,8 @@ package struct PixelPivot: Equatable {
 
     package init() {}
 
-    package init(size: CGSize, scale: CGFloat) {
-        point = CGPoint(x: (size.width / 2 * scale).rounded(.down) / scale, y: (size.height / 2 * scale).rounded(.down) / scale)
+    package init(size: CGSize, scale: CGFloat, anchor: CGPoint = .zero) {
+        point = CGPoint(x: (size.width / 2 * scale).rounded(.down) / scale - size.width * anchor.x, y: (size.height / 2 * scale).rounded(.down) / scale - size.height * anchor.y)
     }
 
     package func scaled(_ s: CGFloat) -> LoomTransform3D { .scale(s, about: point) }

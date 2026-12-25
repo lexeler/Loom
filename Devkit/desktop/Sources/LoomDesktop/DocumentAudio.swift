@@ -1,26 +1,10 @@
 #if LOOM_PORTABLE
 import CLoomHost
 import Foundation
-import Loom2D
-import Loom3D
 import LoomAudio
 import LoomCore
+import LoomRenderer
 import LoomUI
-
-extension Screen: LoomAudioHost {
-    var bounds: CGRect { CGRect(origin: .zero, size: size) }
-    var sounds: LoomAudioAssetSource? { hostingView?.sounds ?? options?.sounds }
-    var spatialAudioSources: [LoomSpatialAudioSource] {
-        let sources: [LoomSpatialAudioSource?] = [physicsSimulation, scenes?.first]
-        return sources.compactMap { $0 }
-    }
-    var audioPlugin: LoomAudioPlugin? { sound }
-
-    var loomIsVisible: Bool {
-        guard let parent else { return Desktop.windows.values.contains { $0.screen === self } }
-        return parent.loomIsVisible && parent.nested.values.contains { $0 === self }
-    }
-}
 
 final class HostAudio: LoomAudioDevice {
     private static weak var mixer: LoomAudioMixer?

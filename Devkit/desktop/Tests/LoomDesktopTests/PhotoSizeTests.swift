@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class PhotoSizeTests: XCTestCase {
     private var folder = FileManager.default.temporaryDirectory

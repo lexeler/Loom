@@ -18,6 +18,15 @@ public extension LoomHostedLayer {
     }
 }
 
+extension LoomLayerHostSlot: LoomScrollPathContent {
+    public func pageDidRender() { host?.foregroundSlot?.align() }
+
+    public var scrollPaths: [(layer: LoomHostLayer, path: LoomScrollPath)] {
+        guard plane == .content, let host else { return [] }
+        return host.runtime.scrollPathElements().compactMap { found in (found.element.renderObject as? LoomHostLayer).map { ($0, found.path) } }
+    }
+}
+
 extension LoomView {
     @inline(__always) static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool {
         if e.kind == .media, let shape = (e.renderObject as? LoomLayer)?.hosted as? LoomHostedHitShape {

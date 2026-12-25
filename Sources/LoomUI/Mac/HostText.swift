@@ -298,8 +298,6 @@ public struct LoomContextText {
     }
 }
 
-public typealias LoomContextPaint = LoomPaintPlan<LoomContextCanvas>
-
 public struct LoomContextCanvas: LoomPaintCanvas {
     public enum Shape {
         case rect(CGRect)

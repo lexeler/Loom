@@ -1,6 +1,7 @@
 #if os(Windows)
 import CLoomHost
 import Foundation
+import LoomRenderer
 import ucrt
 
 enum SystemTimeZone {

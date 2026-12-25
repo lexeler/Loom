@@ -190,18 +190,3 @@ extension LoomShapedLine {
     }
     #endif
 }
-
-extension LoomWritingDirection {
-    static func isRightToLeft(_ paragraph: String, style: TextEditorParagraphStyle) -> Bool {
-        if let base = style.baseIsRightToLeft { return base }
-        var paragraph = paragraph
-        paragraph.makeContiguousUTF8()
-        guard paragraph.unicodeScalars.contains(where: { LoomBidiLine.isRightToLeft($0) || directionMarks.contains($0.value) }) else { return false }
-        return resolvesRightToLeft(paragraph) { text in
-            let probe = NSAttributedString(string: text + " "), space = probe.length - 1
-            return LoomTypesetter.line(probe).directionRuns.first { NSLocationInRange(space, $0.range) }?.isRightToLeft ?? false
-        }
-    }
-
-    private static let directionMarks: Set<UInt32> = [0x200F, 0x202B, 0x202E, 0x2067]
-}

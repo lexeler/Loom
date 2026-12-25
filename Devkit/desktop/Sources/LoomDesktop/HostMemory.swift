@@ -1,6 +1,7 @@
 #if LOOM_CAPTURE && LOOM_PORTABLE
 #if os(macOS)
 import LoomBenchSupport
+import LoomRenderer
 
 enum HostMemory {
     static let isReadable = true

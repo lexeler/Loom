@@ -45,6 +45,13 @@ public struct LoomKeyframeTrack {
         value(segments.sample(at: progress))
     }
 
+    public func rest(from progress: Double) -> Double? {
+        guard values.count == keys.count, !keys.isEmpty else { return nil }
+        let held = keys.lastIndex { $0 <= progress } ?? 0
+        guard let change = values[held...].dropFirst().firstIndex(where: { $0 != values[held] }) else { return 1 }
+        return keys[change - 1] > progress ? keys[change - 1] : nil
+    }
+
     public func value(at warp: LoomKeyframeWarp) -> Double {
         value(segments.sample(at: warp.progress, shown: warp.shown, key: warp.map))
     }
@@ -71,6 +78,8 @@ public struct LoomKeyframeClock {
         total = k.repeatCount == .infinity ? .infinity : cycle * Double(max(1, k.repeatCount))
     }
 
+    package var end: Double { start - offset + total }
+
     public func elapsed(at now: Double) -> Double { now - start + offset }
 
     public func progress(at now: Double) -> Double? {
@@ -79,6 +88,12 @@ public struct LoomKeyframeClock {
         if elapsed <= 0 { return 0 }
         let phase = elapsed.truncatingRemainder(dividingBy: cycle) / duration
         return phase > 1 ? 2 - phase : phase
+    }
+
+    public func wait(for progress: Double, at now: Double) -> Double? {
+        guard cycle == duration else { return nil }
+        let elapsed = elapsed(at: now), passed = elapsed <= 0 ? elapsed : elapsed.truncatingRemainder(dividingBy: cycle)
+        return min(progress * duration - passed, total - elapsed)
     }
 }
 

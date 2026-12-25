@@ -20,10 +20,4 @@ enum GlassWaveStatePolicy {
         default: return [0, 0, 0, 0]
         }
     }
-
-    static func mix(_ from: [Float], _ target: [Float], progress: Double) -> [Float] {
-        guard from.count == target.count else { return target }
-        let k = Float(min(1, max(0, progress)))
-        return zip(from, target).map { $0 + ($1 - $0) * k }
-    }
 }

@@ -236,7 +236,11 @@ enum GLTFWebPLossless {
                     pixels[index] = color & 0xFF00_FF00 | ((color & 0x00FF_00FF) &+ (green << 16 | green)) & 0x00FF_00FF
                 }
             case let .palette(width, bits, colors):
-                pixels = unpack(pixels, packedWidth, width, height, bits, colors)
+                if bits == 0 {
+                    for index in pixels.indices { pixels[index] = colors[Int(pixels[index] >> 8 & 255)] }
+                } else {
+                    pixels = unpack(pixels, packedWidth, width, height, bits, colors)
+                }
                 packedWidth = width
             }
         }
@@ -493,10 +497,6 @@ enum GLTFWebPLossless {
         var result = [UInt32](repeating: 0, count: width * height)
         let depth = 8 >> bits
         let mask = UInt32(1 << depth - 1)
-        if bits == 0 {
-            for index in result.indices { result[index] = colors[Int(pixels[index] >> 8 & 255)] }
-            return result
-        }
         for row in 0..<height {
             for place in 0..<packedWidth {
                 var packed = pixels[row * packedWidth + place] >> 8 & 255

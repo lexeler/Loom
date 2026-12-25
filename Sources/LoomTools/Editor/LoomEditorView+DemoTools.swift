@@ -333,13 +333,6 @@ extension LoomEditorView {
 
     public var demoRecordedTest: String? { replay.test }
 
-    public func tapDemoElement(_ id: String) {
-        if let preview, let element = preview.element(id: id), preview.automationTap(element) {
-            replay.append(.tap(id))
-            preview.updateNow()
-        }
-    }
-
     public func runDemoAgent(_ name: String, arguments: String) {
         guard let agent = config.demoTools?.agent?() else {
             toolPane.text = "This host has no agent tool connection"

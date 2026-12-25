@@ -473,15 +473,6 @@ public enum LoomApplicationFocus {
     public static var isActive: Bool { NSApp?.isActive == true }
 }
 
-public enum LoomPhysicsColor {
-    private static let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-
-    public static func components(of color: CGColor) -> [CGFloat]? {
-        guard let parts = color.converted(to: space, intent: .defaultIntent, options: nil)?.components, parts.count >= 3 else { return nil }
-        return Array(parts.prefix(3))
-    }
-}
-
 public final class LoomRopeShape {
     public let layer = CAShapeLayer()
 

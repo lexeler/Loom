@@ -5,9 +5,10 @@ import PlatformLinux
 import PlatformServices
 import PlatformWindows
 
-public final class LinuxPlatform: PlatformServicing {
+public final class LinuxPlatform: HostServices {
+    public static var filmEncoders: PlatformMovieEncoders?
     private static var idle: LinuxIdleTime?
-    private let base: PlatformServicing
+    public let base: PlatformServicing
     private let fprintVerification: FprintUserVerification?
     private let host: HostApplication
     private let linux: LinuxApplication
@@ -25,10 +26,11 @@ public final class LinuxPlatform: PlatformServicing {
     public var searchIndex: PlatformSearchIndex { searchLock.withLock { search ?? fallbackSearchIndex } }
     public let location: PlatformLocation
     public let network: PlatformNetwork
+    public let systemProxy: PlatformSystemProxy
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
-    private let devices = LinuxCaptureDevices(microphone: HostMicrophone.bus)
-    private let camera: HostCamera
+    private let devices: LinuxCaptureDevices
+    private let camera: LinuxCameraHost
     public var captureDevices: PlatformCaptureDevices { devices }
     public let accessibility: PlatformAccessibility
     public let sounds: PlatformSounds
@@ -40,19 +42,11 @@ public final class LinuxPlatform: PlatformServicing {
     public let cursor: PlatformCursor
     private let web: HostWebViews?
     public var webViews: PlatformWebViews? { web.flatMap { $0.isAvailable ? $0.views : nil } ?? base.webViews }
-    public var haptics: PlatformHaptics { base.haptics }
-    public var sharing: PlatformSharing { base.sharing }
-    public var glass: PlatformGlassFactory { base.glass }
-    public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public var userVerification: PlatformUserVerification { fprintVerification ?? base.userVerification }
     public let fonts: PlatformFonts = LinuxFonts()
-    public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
-    public var compositor: PlatformCompositor { base.compositor }
-    public var geocoder: PlatformGeocoder { base.geocoder }
     public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
-    public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: HostAssistive? = nil, screenCast: PortalScreenCastBus? = nil, environment: [String: String] = ProcessInfo.processInfo.environment, address: @escaping () -> Data? = HostAddress.current) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus & PortalProxyBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: HostAssistive? = nil, screenCast: PortalScreenCastBus? = nil, environment: [String: String] = ProcessInfo.processInfo.environment, devices: LinuxCaptureDevices = LinuxCaptureDevices(microphone: HostMicrophone.bus), camera: LinuxCameraHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
@@ -65,9 +59,11 @@ public final class LinuxPlatform: PlatformServicing {
         filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
-        network = portal.map { PortalNetwork(bus: SettlingNetworkBus($0), address: address) } ?? base.network
+        network = portal.map { PortalNetwork(bus: $0, address: address) } ?? base.network
+        systemProxy = LinuxSystemProxy(bus: portal)
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
-        camera = HostCamera(portal: portal != nil)
+        self.devices = devices
+        self.camera = camera ?? HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil }, shortcuts: shortcuts)
@@ -99,13 +95,26 @@ public final class LinuxPlatform: PlatformServicing {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
 
-    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
-    public func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { base.makeAACEncoder(configuration) }
-    public func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { base.makeH264Encoder(configuration) }
+    private var recording: CameraRecording {
+        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
+    }
 
-    public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
-    public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
-    public func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
+    private var openFilm: PlatformMovieOpener? {
+        Self.filmEncoders.map { encoders in { PortableMovieWriter($0, $1, encoders) } }
+    }
+
+    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() ?? base.makeStoryCamera() }
+
+    public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
+        openFilm.map { PortableCameraRecorder(queue: queue, makeWriter: $0) } ?? base.cameraVideoRecorder(queue: queue)
+    }
+
+    public var videoMessageMovies: PlatformVideoMessageMovies? {
+        guard let editing = base.mediaEditing, let openFilm else { return base.videoMessageMovies }
+        return recording.roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
+    }
+
+    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
 
     public static func copyThroughPasteboard() -> ((String) -> Bool)? {
         guard let board = Platform.current.pasteboard as? DesktopPasteboard else { return nil }

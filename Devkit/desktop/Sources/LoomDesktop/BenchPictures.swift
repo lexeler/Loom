@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomBenchScenes
+import LoomRenderer
 
 final class BenchPictures {
     struct Bitmap {

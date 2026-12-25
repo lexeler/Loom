@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -542,14 +543,14 @@ final class SegmentsTests: XCTestCase {
     }
 
     private func effects() -> () -> Void {
-        let requested = GlassSetting.requested, supported = GlassSetting.supported, reduced = GlassSetting.reducesTransparency
+        let requested = GlassSetting.requested, supported = GlassSetting.supported, reduced = GlassSetting.systemReducesTransparency
         GlassSetting.requested = .gpui
         GlassSetting.supported = { true }
-        GlassSetting.reducesTransparency = false
+        GlassSetting.systemReducesTransparency = false
         return {
             GlassSetting.requested = requested
             GlassSetting.supported = supported
-            GlassSetting.reducesTransparency = reduced
+            GlassSetting.systemReducesTransparency = reduced
         }
     }
 
@@ -573,11 +574,11 @@ final class SegmentsTests: XCTestCase {
     }
 
     func testVariableBlurUsesTheTintOnlyWithGlass() throws {
-        let requested = GlassSetting.requested, supported = GlassSetting.supported, reduced = GlassSetting.reducesTransparency
+        let requested = GlassSetting.requested, supported = GlassSetting.supported, reduced = GlassSetting.systemReducesTransparency
         defer {
             GlassSetting.requested = requested
             GlassSetting.supported = supported
-            GlassSetting.reducesTransparency = reduced
+            GlassSetting.systemReducesTransparency = reduced
         }
         GlassSetting.requested = .flat
         let control = #"Segments(titles: ["One", "Two"], selected: 0)"#
@@ -592,10 +593,10 @@ final class SegmentsTests: XCTestCase {
         XCTAssertEqual(try draw(tinted + ".rotation(10)"), try draw(".rotation(10)"))
         GlassSetting.requested = .gpui
         GlassSetting.supported = { true }
-        GlassSetting.reducesTransparency = false
+        GlassSetting.systemReducesTransparency = false
         XCTAssertTrue(LoomSegmentsGeometry.isTinted(segments.segmentBackdrop))
         XCTAssertEqual(segments.glassBackdrop.fields?["material"]?.text, "glass")
-        GlassSetting.reducesTransparency = true
+        GlassSetting.systemReducesTransparency = true
         XCTAssertEqual(segments.glassBackdrop, .null)
     }
 

@@ -109,3 +109,5 @@ public indirect enum LoomPaintPlan<Canvas: LoomPaintCanvas> {
         for child in children { child.replay(on: canvas, dirtyRect: dirtyRect) }
     }
 }
+
+public typealias LoomContextPaint = LoomPaintPlan<LoomContextCanvas>

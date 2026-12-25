@@ -1,6 +1,6 @@
 import Foundation
 
-public struct LoomSwipeOptionFields: Equatable {
+public struct LoomSwipeOptionFields: Equatable, LoomSwipeOptionItem {
     public let id: String
     public let title: String
     public let icon: String

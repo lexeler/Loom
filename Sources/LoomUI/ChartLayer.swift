@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
-final class ChartLayer: LoomLayer {
+final class ChartLayer: LoomLayer, ChartDisplaying {
     private final class HeaderLayer: CALayer {
         var layoutTitle: (() -> Void)?
 
@@ -170,12 +170,14 @@ final class ChartLayer: LoomLayer {
         if change.reveal { animateTransition() }
         syncTargets(animate: change.animate)
         autoreleasepool { renderNow() }
+        settleHover()
     }
 
     func updateRange(_ value: Value) {
         guard let animate = state.updateRange(value, reduceMotion: ChartLayer.reduceMotion()) else { return }
         syncTargets(animate: animate)
         renderNow()
+        settleHover()
     }
 
     func applyInteractiveRange(_ newRange: ClosedRange<Double>, dragging: Bool = false) {
@@ -187,6 +189,7 @@ final class ChartLayer: LoomLayer {
         } else {
             renderNow()
         }
+        settleHover()
     }
 
     func applyInteractiveVisible(_ ids: [String]) {
@@ -204,7 +207,17 @@ final class ChartLayer: LoomLayer {
 
     func hover(at point: CGPoint?) {
         let pr = plotRect()
-        switch state.hover(at: point, plotRect: pr, presentedRange: plot.presentedViewport?.range) {
+        showHover(state.hover(at: point, plotRect: pr, presentedRange: plot.presentedViewport?.range), plotRect: pr)
+    }
+
+    private func settleHover() {
+        let pr = plotRect()
+        guard let update = state.lookAgain(plotRect: pr, presentedRange: plot.presentedViewport?.range) else { return }
+        showHover(update, plotRect: pr)
+    }
+
+    private func showHover(_ update: ChartPointerState.HoverUpdate, plotRect pr: CGRect) {
+        switch update {
         case .unchanged:
             break
         case .cleared:
@@ -244,47 +257,24 @@ final class ChartLayer: LoomLayer {
         }
     }
 
-    enum ClickAction: Equatable {
-        case none
-        case zoomOut
-        case zoom(x: Double, index: Int)
-        case internalHandled
-    }
-
-    func click(at point: CGPoint) -> ClickAction {
-        let action = ChartPointerState.click(at: point, zoomOutButton: zoomOutButtonFrame, options: options, showsPie: pieZoom != nil,
+    func click(at point: CGPoint) -> ChartClick {
+        let click = ChartPointerState.click(at: point, zoomOutButton: zoomOutButtonFrame, options: options, showsPie: pieZoom != nil,
                                              tooltipFrame: tooltipLayer.flatMap { $0.isHidden ? nil : $0.frame },
                                              data: data, type: effectiveType) { refreshHover in
             if refreshHover { hover(at: point) }
             return hoveredIndex
         }
-        switch action {
-        case .closePie:
-            animateTransition()
-            clearHover()
-            state.closePie()
-            if let e = owner {
-                ChartSiblings.find(from: e).preview?.endPieZoom()
-            }
-            syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
-            renderNow()
-            return .internalHandled
-        case .zoomOut:
-            return .zoomOut
-        case let .openPie(zoom):
-            animateTransition()
-            state.openPie(zoom)
-            if let e = owner {
-                ChartSiblings.find(from: e).preview?.beginPieZoom(data: zoom.data, range: zoom.range)
-            }
-            syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
-            renderNow()
-            return .internalHandled
-        case let .zoom(x, index):
-            return .zoom(x: x, index: index)
-        case .none:
-            return .none
-        }
+        if let owner { ChartCard(around: owner).show(click, on: self) }
+        return click
+    }
+
+    func showPie(_ zoom: ChartPieZoom?) {
+        animateTransition()
+        if zoom == nil { clearHover() }
+        state.showPie(zoom)
+        syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
+        renderNow()
+        settleHover()
     }
 
     func plotRect() -> CGRect {
@@ -679,19 +669,9 @@ final class ChartLayer: LoomLayer {
     }
 
     private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: ChartPlotViewport? = nil) {
-        let overlay = ChartHoverOverlay(
-            data: data,
-            type: effectiveType,
-            dualAxis: options.dualAxis,
-            visibleMask: visibleMask,
-            hoveredIndex: hoveredIndex,
-            hoveredSlice: hoveredPieSlice,
-            slices: cachedPieSlices,
-            plotRect: pr,
-            viewport: displayed ?? viewport
-        )
+        let overlay = state.overlay(plotRect: pr, viewport: displayed)
 
-        if let crosshairFrame = overlay.crosshair {
+        if let crosshairFrame = overlay?.crosshair {
             let hoverLineLayer = self.hoverLineLayer ?? makeHoverLine(plotRect: pr)
             hoverLineLayer.isHidden = false
             hoverLineLayer.backgroundColor = palette.hoverLine
@@ -700,10 +680,10 @@ final class ChartLayer: LoomLayer {
             hoverLineLayer?.isHidden = true
         }
 
-        if !overlay.bullets.isEmpty, let overlayLayer {
-            ensureShapePool(&bulletLayers, count: overlay.bullets.count, parent: overlayLayer)
+        if let bullets = overlay?.bullets, !bullets.isEmpty, let overlayLayer {
+            ensureShapePool(&bulletLayers, count: bullets.count, parent: overlayLayer)
             let ellipse = CGRect(origin: .zero, size: CGSize(width: ChartPlotOverlay.bulletDiameter, height: ChartPlotOverlay.bulletDiameter))
-            for (index, bullet) in overlay.bullets.enumerated() {
+            for (index, bullet) in bullets.enumerated() {
                 let b = bulletLayers[index]
                 let s = data.series[bullet.seriesIndex]
                 b.isHidden = false
@@ -717,7 +697,7 @@ final class ChartLayer: LoomLayer {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        if let target = overlay.tooltip {
+        if let target = overlay?.tooltip {
             renderTooltip(target, plotRect: pr)
         } else {
             tooltipLayer?.isHidden = true

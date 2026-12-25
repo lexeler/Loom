@@ -242,12 +242,7 @@ extension LoomCornerRadii {
     public static let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
     public var maskedCorners: CACornerMask {
-        var m: CACornerMask = []
-        if topLeading > 0 { m.insert(.layerMinXMinYCorner) }
-        if topTrailing > 0 { m.insert(.layerMaxXMinYCorner) }
-        if bottomLeading > 0 { m.insert(.layerMinXMaxYCorner) }
-        if bottomTrailing > 0 { m.insert(.layerMaxXMaxYCorner) }
-        return m
+        CACornerMask(rawValue: LoomCornerGeometry(topLeading: topLeading, topTrailing: topTrailing, bottomLeading: bottomLeading, bottomTrailing: bottomTrailing).mask)
     }
 
     public func path(_ rect: CGRect, inset d: CGFloat = 0) -> CGPath {

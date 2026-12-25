@@ -1,16 +1,17 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
+use super::{access, drag_out, drops, field, frame, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
+    App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, Window, WindowOptions,
-    Pixels, canvas, div, px, size,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -31,6 +32,7 @@ struct Input {
 #[derive(Default, PartialEq)]
 struct Pending {
     redraw: bool,
+    redraw_alone: bool,
     quit: bool,
     paste: bool,
     paste_selection: bool,
@@ -47,6 +49,7 @@ struct Pending {
     hide: bool,
     full_screen: Option<Option<bool>>,
     moves: Option<u32>,
+    takes_mouse: Option<bool>,
 }
 
 #[derive(Default)]
@@ -69,7 +72,7 @@ thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
-    static PRESENCE: Cell<Option<extern "C" fn(bool, bool)>> = const { Cell::new(None) };
+    static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
@@ -91,6 +94,7 @@ thread_local! {
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static STAGED_AT: Cell<f64> = const { Cell::new(0.) };
     static REFRESH: Cell<f64> = const { Cell::new(0.) };
+    static TURN_AT: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
     static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
@@ -107,9 +111,11 @@ thread_local! {
 #[derive(Clone)]
 struct Shown {
     window: gpui::AnyWindowHandle,
+    view: gpui::EntityId,
     bounds: Bounds<Pixels>,
     scale: f32,
     scene: stage::Scene,
+    steps: Option<Rc<stage::Steps>>,
 }
 
 #[derive(Default)]
@@ -126,6 +132,7 @@ pub struct Kept {
     staging: bool,
     generation: u64,
     staged_at: f64,
+    turn_at: Option<f64>,
     paced: Option<f64>,
     linked: Option<f64>,
     following: bool,
@@ -135,6 +142,20 @@ impl Kept {
     pub fn waits(&self) -> bool {
         self.pending != Pending::default()
     }
+
+    pub fn redraw_alone(&mut self) {
+        self.pending.redraw_alone = true;
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+pub fn is_title_asked() -> bool {
+    PENDING.with_borrow(|p| p.title.is_some())
+}
+
+#[cfg(all(test, feature = "capture"))]
+pub fn is_shield_asked() -> bool {
+    PENDING.with_borrow(|p| p.shield == Some(true))
 }
 
 pub fn asks() -> bool {
@@ -155,6 +176,7 @@ pub fn swap(kept: &mut Kept) {
     kept.staging = STAGING.replace(kept.staging);
     kept.generation = GENERATION.replace(kept.generation);
     kept.staged_at = STAGED_AT.replace(kept.staged_at);
+    kept.turn_at = TURN_AT.replace(kept.turn_at);
     kept.paced = PACED.replace(kept.paced);
     kept.linked = LINKED.replace(kept.linked);
     kept.following = FOLLOWING.replace(kept.following);
@@ -171,11 +193,12 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     media::sweep(cx, window);
     text::install(window.text_system().clone());
     glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
+    glass::ask_renderer(now(), || window.gpu_specs().map(|specs| specs.is_software_emulated));
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
     ACTIVE.set(window.is_window_active());
-    place::report(window);
+    place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
         let time = now();
@@ -188,6 +211,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         #[cfg(feature = "capture")]
         stages::note(window, cx);
         access::begin(window, time);
+        frame::begin(window);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
         media::read_asked();
         stage::sweep(cx, window);
@@ -251,7 +275,7 @@ fn idles() -> bool {
     let Some(tick) = TICK.get() else { return false };
     let time = tick();
     TICK_TIME.set(Some(time));
-    let asked = PENDING.with_borrow_mut(|p| std::mem::take(&mut p.redraw));
+    let asked = PENDING.with_borrow_mut(|p| std::mem::take(&mut p.redraw) | std::mem::take(&mut p.redraw_alone));
     !asked && DUE.get().is_none_or(|due| time < due)
 }
 
@@ -259,9 +283,16 @@ fn advance(window: &mut Window, cx: &mut App) {
     let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
+        if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|shown| shown.scene.turns_by(now()))) {
+            return turn_scene(window, cx);
+        }
         surface::unchanged();
         return settle(window, cx);
     }
+    restage(window, cx);
+}
+
+fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor())
     else {
@@ -272,9 +303,60 @@ fn advance(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        NEXT.set(Some(Shown { scene, ..shown }));
+        NEXT.set(Some(Shown { scene, steps: None, ..shown }));
         window.refresh();
     }
+}
+
+pub fn staged_at() -> f64 {
+    STAGED_AT.get()
+}
+
+fn next_turn() -> Option<f64> {
+    SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_turn())
+}
+
+fn turn_scene(window: &mut Window, cx: &mut App) {
+    if STAGING.get() || NEXT.with_borrow(Option::is_some) {
+        return;
+    }
+    let time = now();
+    let Some(shown) = SHOWN.with_borrow(Option::clone)
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && !window.is_a11y_active())
+        .filter(|s| s.scene.turns_by(time))
+    else {
+        return restage(window, cx);
+    };
+    let steps = shown.steps.clone().unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
+    cx.notify(shown.view);
+    NEXT.set(Some(Shown { scene: shown.scene.at(time), steps: Some(steps), ..shown }));
+}
+
+fn await_turn(window: &mut Window, cx: &mut App) {
+    let Some(at) = next_turn() else { return };
+    if TURN_AT.replace(Some(at)) == Some(at) {
+        return;
+    }
+    let delay = Duration::from_secs_f64((at - now()).clamp(0.001, 3600.));
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = cx.update(|window, _| {
+                panes::enter(window);
+                if TURN_AT.get() != Some(at) {
+                    return;
+                }
+                if next_turn() != Some(at) || !surface::request_redraw() {
+                    return TURN_AT.set(None);
+                }
+                window.on_next_frame(|window, cx| {
+                    panes::enter(window);
+                    TURN_AT.set(None);
+                    turn_scene(window, cx);
+                });
+            });
+        })
+        .detach();
 }
 
 pub fn forget() {
@@ -287,6 +369,7 @@ pub fn forget() {
     SHOWN.set(None);
     NEXT.set(None);
     STAGING.set(false);
+    TURN_AT.set(None);
     PACED.set(None);
     LINKED.set(None);
     FOLLOWING.set(false);
@@ -428,6 +511,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(clicks) = pending.moves.filter(|_| turns) {
         if clicks == 2 { window.titlebar_double_click() } else { window.start_window_move() }
     }
+    if let Some(takes) = pending.takes_mouse {
+        window.set_input_region(if takes { None } else { Some(&[]) });
+    }
     if pending.activate {
         #[cfg(target_os = "linux")]
         super::activation::activate(window);
@@ -440,7 +526,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if pending.quit {
         cx.quit();
     }
-    if pending.redraw && surface::request_redraw() {
+    if (pending.redraw || pending.redraw_alone) && surface::request_redraw() {
         request_frame(window);
     }
     let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
@@ -462,6 +548,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     } else if let Some(due) = linked {
         rest_until(due, window, cx);
     }
+    await_turn(window, cx);
     let Some(delay) = delay else { return };
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
@@ -603,24 +690,33 @@ impl Render for Screen {
                         let scale = window.scale_factor();
                         let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
                         let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
-                        let staged = next.map(|n| n.scene).or_else(|| {
+                        let staged = next.or_else(|| {
                             stage::expect_single_frame();
-                            stage_frame(bounds, window, cx)
+                            let scene = stage_frame(bounds, window, cx)?;
+                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None })
                         });
-                        let Some(scene) = staged else {
+                        let Some(shown) = staged else {
                             if !window.is_visible() {
-                                return SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default();
+                                return (SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default(), None, frame::hitboxes(window, cx));
                             }
                             SHOWN.set(None);
-                            return stage::Scene::default();
+                            return Default::default();
                         };
-                        surface::painted(scene.len());
-                        SHOWN.set(Some(Shown { window: handle, bounds, scale, scene: scene.clone() }));
-                        scene
+                        surface::painted(shown.scene.len());
+                        SHOWN.set(Some(shown.clone()));
+                        let stills = shown.steps.map(|steps| (steps.prepaint(bounds, window, cx), steps));
+                        (shown.scene, stills, frame::hitboxes(window, cx))
                     },
-                    |_, scene, window, cx| {
+                    |_, (scene, stills, zones), window, cx| {
                         panes::enter(window);
-                        scene.paint(window, cx);
+                        if PENDING.with_borrow_mut(|p| p.shield.take_if(|wanted| *wanted)).is_some() {
+                            shield::settle(window, cx, panes::shield(true));
+                        }
+                        match stills {
+                            Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
+                            None => scene.paint(window, cx),
+                        }
+                        frame::paint(&zones, window, cx);
                         listen(window);
                         drops::listen(window);
                         drag_out::listen(window, cx);
@@ -695,12 +791,26 @@ fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
     )
 }
 
+pub(super) fn left(window: &mut Window, cx: &mut App) {
+    input(|h| (h.mouse)(3, -1., -1., 0, 0, 0));
+    settle(window, cx);
+}
+
+pub(super) fn close(window: &mut Window) {
+    if !stay::takes_close(panes::current(), window) {
+        window.remove_window();
+    }
+}
+
 fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
+            if frame::moved(e.position, e.pressed_button.is_some(), window, cx) {
+                return;
+            }
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
             settle(window, cx);
@@ -709,6 +819,11 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            if frame::press(e.position, e.button, e.click_count, window, cx) {
+                input(|h| (h.mouse)(5, -1., -1., button(e.button), 1, mask(e.modifiers)));
+                settle(window, cx);
+                return window.prevent_default();
+            }
             #[cfg(target_os = "linux")]
             super::pointer_lock::pressed(window);
             if e.button == MouseButton::Left {
@@ -727,6 +842,9 @@ fn listen(window: &mut Window) {
         }
         if phase.bubble() && !cx.has_active_drag() {
             panes::enter(window);
+            if frame::release(e.position, window, cx) {
+                return;
+            }
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(2, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             settle(window, cx);
@@ -735,6 +853,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
+            frame::exited(window);
             input(|h| (h.mouse)(3, e.position.x.into(), e.position.y.into(), 0, 0, 0));
             settle(window, cx);
         }
@@ -742,6 +861,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
+            if frame::covers(e.position, window, cx) {
+                return;
+            }
             if e.touch_phase == gpui::TouchPhase::Cancelled {
                 GLIDE.with_borrow_mut(Glide::stop);
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
@@ -848,7 +970,7 @@ pub fn load_fonts(_: &mut App) {}
 
 fn report_presence(window: &Window) {
     let (active, visible) = panes::report(window);
-    if let Some(changed) = PRESENCE.get() {
+    for changed in PRESENCE.with_borrow(Vec::clone) {
         changed(active, visible);
     }
     #[cfg(target_os = "windows")]
@@ -896,10 +1018,19 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         }
         window.refresh();
     });
-    window.on_window_should_close(cx, move |window, _| !stay::takes_close(pane, window));
-    let bounds = cx.observe_window_bounds(window, |_, window, _| {
+    window.on_window_should_close(cx, move |window, cx| {
         panes::enter(window);
-        place::report(window);
+        if stay::takes_close(pane, window) {
+            return false;
+        }
+        let closes = panes::may_close(pane);
+        settle(window, cx);
+        cx.defer(open_asked);
+        closes
+    });
+    let bounds = cx.observe_window_bounds(window, |_, window, cx| {
+        panes::enter(window);
+        place::moved(window, cx);
         #[cfg(target_os = "windows")]
         super::web::moved();
     });
@@ -945,6 +1076,11 @@ pub fn loom_host_attend(work: extern "C" fn()) {
 }
 
 #[ffi_export]
+pub fn loom_host_takes_mouse(takes: bool) {
+    PENDING.with_borrow_mut(|p| p.takes_mouse = Some(takes));
+}
+
+#[ffi_export]
 pub fn loom_host_signal() {
     let Ok(mut signals) = SIGNALS.lock() else { return };
     if !std::mem::replace(&mut signals.waiting, true) {
@@ -967,20 +1103,50 @@ pub(super) fn ask_move(clicks: u32) {
     PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
 }
 
+pub(super) fn change_windows(cx: &mut App) {
+    open_asked(cx);
+    panes::close_asked(cx);
+}
+
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
         let near = if cfg!(target_os = "windows") { panes::front_display(cx) } else { None };
-        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx);
-        let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
-        cx.spawn(async move |cx| {
-            let made = made.await;
-            cx.update(|cx| match made {
-                Ok(_) => panes::close_asked(cx),
-                Err(_) => panes::failed(asked.id),
-            });
-            made.map(|_| ())
-        })
-        .detach_and_log_err(cx);
+        let options = match place::floating(asked.id, cx) {
+            Some((frame, kind)) => floating_options(frame, kind),
+            None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
+        };
+        let window = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
+        await_later(asked.id, window, cx);
+    }
+}
+
+fn await_later(id: u32, window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let window = opened(window, cx).await;
+        cx.update(|cx| {
+            if window.is_some() {
+                return change_windows(cx);
+            }
+            panes::failed(id);
+            if panes::windows().is_empty() && !panes::is_opening() {
+                refuse(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn floating_options(frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
+    let (frame, display_id) = place::destination(frame);
+    WindowOptions {
+        display_id,
+        window_bounds: Some(WindowBounds::Windowed(frame)),
+        titlebar: None,
+        focus: false,
+        kind,
+        is_resizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
     }
 }
 
@@ -998,6 +1164,25 @@ fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui
     }
 }
 
+thread_local! {
+    static REFUSED: Cell<bool> = const { Cell::new(false) };
+}
+
+async fn opened(window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &mut AsyncApp) -> Option<WindowHandle<Screen>> {
+    let window = match cx.update(|cx| cx.compositor_name()) {
+        "headless" if std::env::var_os("GPUI_HEADLESS").is_none() => {
+            Err("there is no display, neither WAYLAND_DISPLAY nor DISPLAY names one".to_owned())
+        }
+        _ => window.await.map_err(|error| format!("{error:#}")),
+    };
+    window.inspect_err(|reason| eprintln!("Loom window: {reason}")).ok()
+}
+
+fn refuse(cx: &mut App) {
+    REFUSED.set(true);
+    cx.quit();
+}
+
 #[ffi_export]
 pub fn loom_host_run(
     title: char_p::Ref<'_>,
@@ -1013,7 +1198,8 @@ pub fn loom_host_run(
     super::trace::install();
     let title = title.to_str().to_owned();
     let extent = place::extent(width, height);
-    std::panic::catch_unwind(|| {
+    REFUSED.set(false);
+    let ended = std::panic::catch_unwind(|| {
         let platform = gpui_platform::current_platform(false);
         text::install_platform(platform.text_system());
         let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
@@ -1040,7 +1226,10 @@ pub fn loom_host_run(
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
-                let window = window.await?;
+                let Some(window) = opened(window, cx).await else {
+                    cx.update(refuse);
+                    return Ok(());
+                };
                 window.update(cx, |_, window, _| glass::prepare(window))?;
                 #[cfg(target_os = "linux")]
                 window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
@@ -1056,8 +1245,8 @@ pub fn loom_host_run(
                     }
                     let switched = signalled && super::screen_reader::changed();
                     cx.update(|cx| {
-                        panes::close_asked(cx);
-                        open_asked(cx);
+                        change_windows(cx);
+                        place::move_asked(cx);
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
                                 panes::enter(window);
@@ -1082,8 +1271,8 @@ pub fn loom_host_run(
             .detach_and_log_err(cx);
             cx.activate(true);
         });
-    })
-    .is_ok()
+    });
+    ended.is_ok() && !REFUSED.get()
 }
 
 #[cfg(feature = "capture")]
@@ -1160,6 +1349,7 @@ pub fn loom_host_capture(
             }
             draw(&mut cx)?;
         }
+        panes::drop_asked();
         let image = cx.update_window(window, |_, window, _| window.render_to_image())??;
         let extent = image.size();
         let mut pixels = image.into_bytes();
@@ -1324,7 +1514,7 @@ pub fn paint_probe(width: f32, height: f32) {
 }
 
 #[cfg(feature = "capture")]
-pub fn retain_probe_text() {
+pub fn retain_probe_text() -> u32 {
     text::loom_text_begin();
     text::loom_text_span(
         c"Loom".into(),
@@ -1337,7 +1527,11 @@ pub fn retain_probe_text() {
         0.,
     );
     text::loom_text_line(0, u32::MAX, false, 0, 0);
-    let _ = text::loom_text_end();
+    text::loom_text_end()
+}
+
+pub fn redraw_alone() {
+    PENDING.with_borrow_mut(|p| p.redraw_alone = true);
 }
 
 #[ffi_export]
@@ -1348,7 +1542,7 @@ pub fn loom_host_redraw() {
 #[ffi_export]
 pub fn loom_host_drawing() {
     panes::share_requests();
-    PENDING.with_borrow_mut(|p| p.redraw = false);
+    PENDING.with_borrow_mut(|p| (p.redraw, p.redraw_alone) = (false, false));
 }
 
 #[ffi_export]
@@ -1369,12 +1563,20 @@ pub fn loom_host_active() -> bool {
 
 #[ffi_export]
 pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
-    PRESENCE.set(Some(changed));
+    PRESENCE.with_borrow_mut(|heard| heard.push(changed));
 }
 
 #[ffi_export]
 pub fn loom_host_activate() {
-    let comes_back = stay::comes_back();
+    activate(stay::comes_back(panes::current() == stay::MAIN));
+}
+
+#[ffi_export]
+pub fn loom_host_activate_main() {
+    activate(stay::comes_back(true));
+}
+
+fn activate(comes_back: bool) {
     PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (!comes_back, false));
     loom_host_signal();
 }
@@ -1474,6 +1676,10 @@ pub fn loom_host_open_url(url: char_p::Ref<'_>) {
     }
 }
 
+pub fn shield_unless_asked(wanted: bool) {
+    PENDING.with_borrow_mut(|p| p.shield = p.shield.or(Some(wanted)));
+}
+
 #[ffi_export]
 pub fn loom_host_shield(wanted: bool) {
     PENDING.with_borrow_mut(|p| p.shield = Some(wanted));
@@ -1486,9 +1692,14 @@ pub fn loom_host_quit() {
 }
 
 #[cfg(all(test, target_os = "linux"))]
+mod start_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod sway_tests;
 #[cfg(all(test, target_os = "linux"))]
 pub mod x11_tests;
+
+#[cfg(all(test, feature = "capture"))]
+mod step_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
@@ -2587,14 +2798,31 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn a_window_reopens_on_the_screen_where_it_was_left() {
+        use super::super::displays::{loom_displays_place, loom_displays_reset};
         thread_local! { static SEEN: RefCell<Vec<(gpui::DisplayId, Bounds<Pixels>, Option<gpui::DisplayId>, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
         gpui_platform::application().run(|cx| {
             let screens = cx.displays();
             let overlap = screens.iter().enumerate().any(|(at, screen)| screens[..at].iter().any(|other| other.bounds().intersects(&screen.bounds())));
+            let recovered = cx.primary_display().map(|screen| {
+                let work = screen.visible_bounds();
+                (screen, work, place::LoomWindowPlace { state: 0, x: 100_000., y: 0., width: work.size.width.into(), height: 8192. })
+            });
+            let primary = cx.primary_display();
             cx.spawn(async move |cx| {
-                for screen in screens.into_iter().filter(|_| !overlap) {
+                let kept = screens.into_iter().filter(|_| !overlap).map(|screen| {
                     let left = Bounds::centered_at(screen.visible_bounds().center(), size(px(500.), px(400.)));
-                    let place = place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. };
+                    (screen, left, place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. })
+                });
+                let shifted = primary.into_iter().map(|screen| {
+                    let app = |frame: Bounds<Pixels>| place::LoomWindowPlace {
+                        state: 0, x: f32::from(frame.left()) + 300., y: frame.top().into(), width: frame.size.width.into(), height: frame.size.height.into(),
+                    };
+                    let work = screen.visible_bounds();
+                    loom_displays_place(0, 0, 1., app(screen.bounds()), app(work));
+                    let left = Bounds::new(work.origin + gpui::point(px(40.), px(40.)), size(px(300.), px(200.)));
+                    (screen, left, app(left))
+                });
+                for (screen, left, place) in kept.chain(recovered).chain(shifted) {
                     let window = cx.update(|cx| {
                         place::loom_host_place_window(90, place);
                         let options = options(90, String::new(), size(px(300.), px(200.)), None, cx);
@@ -2607,6 +2835,7 @@ mod tests {
                         });
                     }
                 }
+                loom_displays_reset();
                 cx.update(|cx| cx.quit());
             })
             .detach();
@@ -2644,6 +2873,50 @@ mod tests {
         assert!(PENDING.with_borrow(|p| !p.activate && !p.attention && !p.hide));
         cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Visible);
         assert_eq!(SEEN.take(), [(true, true)]);
-        PRESENCE.set(None);
+        PRESENCE.take();
+    }
+
+    #[test]
+    fn a_protection_is_there_before_the_frame_that_asks_for_it_is_shown() {
+        extern "C" fn protected(_: f32, _: f32, _: f32, _: f64) {
+            loom_host_shield(true);
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        assert!(!shield::tests::is_wanted());
+        install_hooks(protected, mouse, scroll, key);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            let drawn = window.draw(cx);
+            assert!(shield::tests::is_wanted());
+            drawn.clear(cx);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_protection_asked_for_between_frames_wakes_the_host_and_needs_no_frame() {
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        let mut woken = signals();
+        while woken.try_recv().is_ok() {}
+        attend();
+        loom_host_shield(true);
+        loom_host_signal();
+        assert!(woken.try_recv().is_ok());
+        cx.update_window(handle.into(), |_, window, cx| {
+            settle(window, cx);
+            assert!(shield::tests::is_wanted());
+        })
+        .unwrap();
+        if let Ok(mut signals) = SIGNALS.lock() {
+            signals.send = None;
+        }
     }
 }

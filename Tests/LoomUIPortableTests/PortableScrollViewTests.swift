@@ -121,24 +121,35 @@ final class PortableScrollViewTests: XCTestCase {
         XCTAssertFalse(editor.scrollToVisible(tail))
     }
 
+    func testRevealKeepsTheTargetInsideTheInsets() {
+        document.setFrameSize(CGSize(width: 200, height: 150))
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 8, bottom: 6, right: 12)
+        scroll.offset = CGPoint(x: 20, y: 30)
+        let leading = CGRect(x: 24, y: 35, width: 4, height: 4)
+        XCTAssertTrue(document.scrollToVisible(leading))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 16, y: 25))
+        XCTAssertFalse(document.scrollToVisible(leading))
+
+        let trailing = CGRect(x: 106, y: 72, width: 4, height: 4)
+        XCTAssertTrue(document.scrollToVisible(trailing))
+        XCTAssertEqual(scroll.offset, CGPoint(x: 22, y: 32))
+        XCTAssertFalse(document.scrollToVisible(trailing))
+    }
+
+    func testReplacingTheDocumentKeepsTheLeadingInsetsVisible() {
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 8, bottom: 0, right: 0)
+        XCTAssertEqual(scroll.offset, CGPoint(x: -8, y: -10))
+        scroll.offset.y = 25
+        scroll.documentView = LoomHostView(frame: document.frame)
+        XCTAssertEqual(scroll.offset, CGPoint(x: -8, y: -10))
+    }
+
     func testInvalidGeometryLeavesTheScrollPositionAlone() {
         scroll.offset.y = 40
         for rect in [CGRect.null, .infinite, CGRect(x: CGFloat.nan, y: 96, width: 1, height: 8)] {
             XCTAssertFalse(document.scrollToVisible(rect))
             XCTAssertEqual(scroll.offset.y, 40)
         }
-    }
-
-    func testDustCoversOnlyTheWords() throws {
-        let layer = SpoilerDust.make(), size = CGRect(x: 0, y: 0, width: 60, height: 20)
-        SpoilerDust.update(layer, rect: size, color: .black, wordRects: [CGRect(x: 40, y: 0, width: 20, height: 20)], birthRate: 10)
-        let picture = try XCTUnwrap(layer.picture), scale = Int(layer.contentsScale)
-        XCTAssertEqual(picture.width, 60 * scale)
-        let (row, pixels) = try XCTUnwrap(picture.bgraPixels(space: LoomRasterSpace.sRGB))
-        let painted = pixels.indices.filter { $0 % 4 == 3 && pixels[$0] > 0 }.map { $0 % row / 4 }
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(painted.min()), 40 * scale)
-        SpoilerDust.update(layer, rect: size, color: .black, wordRects: [size], birthRate: 0)
-        XCTAssertNil(layer.contents)
     }
 
     func testRemovingAnAnimationLeavesTheLayerInPlace() {

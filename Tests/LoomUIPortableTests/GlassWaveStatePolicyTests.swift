@@ -13,12 +13,10 @@ final class GlassWaveStatePolicyTests: XCTestCase {
         XCTAssertEqual(enabledEvaluations, 0)
     }
 
-    func testMaskRedrawAndMix() {
+    func testMaskAndRedraw() {
         XCTAssertTrue(GlassWaveStatePolicy.usesMask(hasDisc: false))
         XCTAssertFalse(GlassWaveStatePolicy.usesMask(hasDisc: true))
         XCTAssertTrue(GlassWaveStatePolicy.shouldRedraw(changed: false, recolored: true))
-        XCTAssertEqual(GlassWaveStatePolicy.mix([0, 1], [1, 3], progress: 0.5), [0.5, 2])
-        XCTAssertEqual(GlassWaveStatePolicy.mix([0], [1, 3], progress: 0.5), [1, 3])
     }
 
     func testComponents() {

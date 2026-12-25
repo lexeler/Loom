@@ -33,7 +33,7 @@ struct HostWindowControl {
             return SetForegroundWindow(GetLastActivePopup(window))
         }
         #endif
-        loom_host_activate()
+        loom_host_activate_main()
         return true
     }
     var hide: () -> Void = loom_host_hide

@@ -10,6 +10,14 @@ extension Insets {
         self.init(top: side("top"), leading: side("leading"), bottom: side("bottom"), trailing: side("trailing"))
     }
 
+    public func fittedBorderSides(in size: CGSize) -> Insets {
+        let width = max(0, size.width), height = max(0, size.height)
+        let top = min(height, self.top), leading = min(width, self.leading)
+        return Insets(top: top, leading: leading, bottom: min(height - top, self.bottom), trailing: min(width - leading, self.trailing))
+    }
+
+    public func fittedBorderRects(in size: CGSize) -> [CGRect] { fittedBorderSides(in: size).borderRects(in: size) }
+
     public func borderRects(in size: CGSize) -> [CGRect] {
         let middle = max(0, size.height - top - bottom)
         var rects: [CGRect] = []

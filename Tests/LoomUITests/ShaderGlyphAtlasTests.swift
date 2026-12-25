@@ -4,7 +4,7 @@ import Metal
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 
 final class ShaderGlyphAtlasTests: XCTestCase {
     func testAdmission() {

@@ -7,7 +7,8 @@ import XCTest
 final class SplitHostTests: XCTestCase {
     private final class Pane: LoomSplitPane {
         let splitPaneSlot: LoomSplitSlot
-        var slot: (CGFloat, CGFloat) = (0, 0), events: [String] = []
+        var slot: (CGFloat, CGFloat) = (0, 0) { didSet { layouts += 1 } }
+        var layouts = 0, events: [String] = []
         init(width: CGFloat = 100) { splitPaneSlot = LoomSplitSlot(LoomHostView(frame: CGRect(x: 0, y: 0, width: width, height: 300))) }
         func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) { slot = (leading, trailing) }
         func splitPaneDidAppear(_ animated: Bool) { events.append("shown") }
@@ -73,6 +74,18 @@ final class SplitHostTests: XCTestCase {
         columns.split.layoutSubtreeIfNeeded()
         XCTAssertEqual(columns.chat.slot.0, 0)
         XCTAssertEqual(frame(columns.chat).width, 500)
+    }
+
+    func testANewSizeLaysThePanesOutOnce() {
+        let columns = Columns(width: 1000)
+        for width in [1100, 1200] {
+            columns.chat.layouts = 0
+            columns.split.setFrameSize(CGSize(width: width, height: 300))
+            XCTAssertEqual(columns.chat.layouts, 1)
+            XCTAssertEqual(columns.split.bounds.width, CGFloat(width))
+            columns.split.layout()
+            XCTAssertEqual(columns.chat.layouts, 2, "the next layout is not skipped")
+        }
     }
 
     func testTheListLiesAboveTheChatAlsoWhenItComesBack() throws {

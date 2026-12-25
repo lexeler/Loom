@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomNavigation
+import LoomRenderer
 import LoomUI
 
 final class HostWindow: LoomRenderWindow {
@@ -10,21 +11,19 @@ final class HostWindow: LoomRenderWindow {
         didSet {
             guard let oldValue, oldValue !== screen else { return }
             oldValue.cancelPinch()
-            if let shown = leaving == nil ? screen : layers.last?.screen { Desktop.retitle(shown.title) }
+            if let screen { Desktop.retitle(screen.title) }
             if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
-    var layers: [Desktop.Layer] = [] { didSet { Desktop.layersChanged?() } }
-    var leaving: Page?
+    var documents: Documents?
     var movesByBackground = false
-    var backSwipe = BackSwipe()
-    var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
-    var stage: DesktopStage?
+    var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     var size = CGSize.zero
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
+    var wasClosed: (() -> Void)?
 
     #if LOOM_PORTABLE
     private(set) lazy var frames = LoomWindowFrames(now: { LoomHostMotion.now() }) { [weak self] wait in
@@ -40,10 +39,12 @@ final class HostWindow: LoomRenderWindow {
 
     var isFullScreen: Bool? { place.map { $0.state == .fullScreen } }
     func retitle(_ title: String) { Desktop.retitle(title) }
-    func dragFiles(_ paths: [String], from screen: Screen) -> Bool { Desktop.dragFiles(paths, from: screen) }
+    func shield(_ isShielded: Bool) { Desktop.shield(isShielded) }
+    func signal() { Desktop.signal() }
+    func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { Desktop.dragFiles(paths, from: screen, picture: picture) }
 
     var flights: Flights? { screen?.flights }
-    var shown: [Screen] { ([screen, leaving?.window] + (leaving?.documents ?? []) + layers.flatMap { [$0.screen] + $0.documents }).compactMap { $0 } }
+    var shown: [Screen] { [screen].compactMap { $0 } + (documents?.layers.flatMap(\.screens) ?? []) }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
@@ -55,6 +56,11 @@ final class HostWindow: LoomRenderWindow {
         return try work()
     }
 
+    func open(_ title: String, size: CGSize, at place: WindowPlace?, minimumSize: CGSize?) {
+        start(at: place, minimumSize: minimumSize)
+        loom_host_open_window(id, title, Float(size.width), Float(size.height))
+    }
+
     func close() {
         guard Desktop.windows[id] === self else { return }
         loom_host_close_window(id)
@@ -64,10 +70,9 @@ final class HostWindow: LoomRenderWindow {
         PointerLock.end(in: self)
         screen?.letGoOfFiles()
         flights?.end()
-        for layer in layers.reversed() {
-            layer.leave()
-        }
-        (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
+        documents?.end()
+        documents = nil
+        (screen, back, stage) = (nil, nil, nil)
         Desktop.leaves(self)
     }
 }
@@ -87,10 +92,6 @@ extension Desktop {
         get { window.screen }
         set { window.screen = newValue }
     }
-    static var layers: [Layer] {
-        get { window.layers }
-        set { window.layers = newValue }
-    }
     static var back: (() -> Bool)? {
         get { window.back }
         set { window.back = newValue }
@@ -104,27 +105,46 @@ extension Desktop {
         set { window.size = newValue }
     }
 
+    static var layersChanged: (() -> Void)?
+    static var documents: Documents? { window.documents }
+    static var document: Screen? { documents?.top?.screen ?? screen }
+
+    static func holder(of id: String) -> Screen? { documents?.holder(of: id) ?? stage?.holder(of: id) ?? screen }
+
+    static func start(with document: Screen, opens: ((String, [Value]) -> Bool)? = nil) throws -> Screen {
+        guard document.options?.isFixture != true else { return document }
+        let documents = try Documents(document, opens: opens)
+        window.documents = documents
+        documents.stage.show()
+        return documents.stage.screen
+    }
+
     static func window(of document: Screen) -> HostWindow { windows.values.first { $0.shown.contains { $0 === document } } ?? window }
 
     @discardableResult
     static func openWindow(_ document: Screen, at place: WindowPlace? = nil, minimumSize: CGSize? = nil) throws -> HostWindow {
+        let made = try makeWindow { $0.screen = try start(with: document) }
+        made.open(document.title, size: made.screen?.initialSize ?? document.initialSize, at: place, minimumSize: minimumSize)
+        return made
+    }
+
+    static func makeWindow(_ fill: (HostWindow) throws -> Void) rethrows -> HostWindow {
         lastWindow += 1
         let made = HostWindow(id: lastWindow)
-        try made.perform { made.screen = try start(with: document) }
+        try made.perform { try fill(made) }
         windows[made.id] = made
-        let size = made.screen?.initialSize ?? document.initialSize
-        made.start(at: place, minimumSize: minimumSize)
-        loom_host_open_window(made.id, document.title, Float(size.width), Float(size.height))
         return made
     }
 
     static func followWindows() {
         loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
+        loom_host_on_corner { Desktop.window.stands(at: CGPoint(x: Double($0), y: Double($1))) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }
         }, { id in
             guard let closed = Desktop.windows[id] else { return }
             closed.ended()
+            closed.wasClosed?()
             if id != 0 { Desktop.windows[id] = nil }
             LeftTimers.stop()
         })
@@ -134,6 +154,7 @@ extension Desktop {
 #if LOOM_PORTABLE
 extension HostWindow {
     var isHidden: Bool { Desktop.isHidden(id) }
+    var isOccluded: Bool { isHidden }
     var frameScreen: LoomFrameScreen? { Desktop.drivesFrames ? frames : nil }
     private var takesFocus: Bool { (stage?.window as? LoomPresentedWindow)?.canBecomeKey != false }
     fileprivate var frontOrder: (Int, Int, UInt32) { (isHidden ? 1 : 0, takesFocus ? 0 : 1, id) }
@@ -192,3 +213,13 @@ extension Desktop {
     static func leaves(_: HostWindow) {}
 }
 #endif
+
+extension Desktop {
+    static func announce(_ text: String) {
+        let window = windows.values.first { $0.perform { Screen.isWindowActive() } } ?? main
+        window.perform {
+            window.announcements.add(text)
+            loom_host_redraw()
+        }
+    }
+}

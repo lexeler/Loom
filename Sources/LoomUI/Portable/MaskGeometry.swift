@@ -38,14 +38,3 @@ struct LoomSlicedMaskGeometry: Equatable {
         length.isFinite && length > 0 && (caps == 0 || caps + 1 <= length)
     }
 }
-
-struct LoomShapeMaskGeometry: Equatable {
-    let frame: CGRect
-    let radius: CGFloat
-
-    init(circle: Bool, in size: CGSize) {
-        let bounds = CGRect(origin: .zero, size: size)
-        frame = circle ? bounds.insetBy(dx: max(0, (bounds.width - bounds.height) / 2), dy: max(0, (bounds.height - bounds.width) / 2)) : bounds
-        radius = min(frame.width, frame.height) / 2
-    }
-}

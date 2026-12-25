@@ -4,6 +4,7 @@ import Foundation
 import LoomBenchScenes
 import LoomCompiler
 import LoomCore
+import LoomRenderer
 @_spi(LoomDesktop) import LoomTools
 import LoomUI
 
@@ -613,18 +614,13 @@ enum DesktopDocumentTests {
                 }
                 let background = Ink(0.14, 0.14, 0.14, 1).packed
                 loom_quad(0, 0, width, height, 0, 0, 0, 0, background, 0, 0)
-                let canvas = Canvas()
+                let canvas = Canvas.empty
                 let face = Face(family: "", size: 12, weight: 500)
                 let white = Ink(1, 1, 1, 1)
                 for (index, tile) in capturedTiles.enumerated() {
                     let labelRect = layout.topDownLabel(index)
                     if let typesetter = sheetTypesetter {
-                        let block = typesetter.block(Typesetter.Key(
-                            spans: [Span(text: tile.label, face: face, ink: white)],
-                            width: Double(labelRect.width),
-                            limit: 1,
-                            truncation: .end
-                        ))
+                        let block = typesetter.oneLine(tile.label, face, white, width: Double(labelRect.width))
                         canvas.text(block, x: Double(labelRect.minX), y: Double(labelRect.minY), width: Double(labelRect.width), align: .start)
                     }
                     let picRect = layout.topDownPicture(index)

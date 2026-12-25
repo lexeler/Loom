@@ -15,6 +15,7 @@ extension LoomLayerScrollMotion {
             guard let view, let e else { return }
             view.onGlidePath?(e)
             if !view.rowPinFollowers.isEmpty { view.notePinnedRowsGlide() }
+            view.plugin(LoomScrollPaths.self)?.follow()
         }
     }
 
@@ -165,9 +166,8 @@ extension LoomLayerScrollMotion {
     }
 
     private func updateLookahead(_ layer: ScrollLayer, _ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat) {
-        layer.glideReach = lookahead(plan, at: t, model: y, fraction: glide.reachFraction)
         let now = min(t, glide.now?() ?? LoomHostClock.now)
-        layer.glideBehind = plan.offset(at: now) - y
+        layer.reachGlide(lookahead(plan, at: t, model: y, fraction: glide.reachFraction), behind: plan.offset(at: now) - y, from: y)
     }
 
     func rebaseGlide(_ e: Element, _ layer: ScrollLayer, by delta: CGFloat? = nil) {

@@ -1,8 +1,9 @@
+use super::place::{LoomWindowPlace, SCREENS, Screen};
 use display_info::DisplayInfo;
-use gpui::App;
+use gpui::{App, DisplayId, point, px};
 use safer_ffi::prelude::*;
 use std::{cell::Cell, time::Duration};
-use winsafe::{DEVMODE, EnumDisplayDevices, EnumDisplaySettings, GmidxEnum, HDC, HMONITOR, HWND, MONITORINFOEX, RECT, co, prelude::*};
+use winsafe::{DEVMODE, EnumDisplayDevices, EnumDisplaySettings, GmidxEnum, HDC, HMONITOR, HWND, MONITORINFOEX, POINT, RECT, co, prelude::*};
 
 const SETTLE: Duration = Duration::from_millis(100);
 
@@ -106,6 +107,23 @@ pub fn watch(cx: &mut App) {
 #[ffi_export]
 pub fn loom_displays_observe(changed: extern "C" fn()) {
     CHANGED.set(Some(changed));
+}
+
+#[ffi_export]
+pub fn loom_displays_reset() {
+    SCREENS.take();
+}
+
+#[ffi_export]
+pub fn loom_displays_place(left: i32, top: i32, scale: f32, frame: LoomWindowPlace, work: LoomWindowPlace) {
+    let monitor = HMONITOR::MonitorFromPoint(POINT { x: left, y: top }, co::MONITOR::DEFAULTTONULL);
+    if let (Some(frame), Some(work)) = (frame.bounds(), work.bounds())
+        && monitor != HMONITOR::NULL
+        && scale > 0.
+    {
+        let offset = point(px(left as f32 / scale), px(top as f32 / scale)) - frame.origin;
+        SCREENS.with_borrow_mut(|screens| screens.push(Screen { id: DisplayId::new(monitor.ptr() as u64), frame, work, offset }));
+    }
 }
 
 #[ffi_export]

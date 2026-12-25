@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomRenderer
 @_spi(LoomDesktop) import LoomUI
 
 struct FileWatch {
@@ -99,14 +100,14 @@ final class LiveReload {
     }
 
     private func follow() {
-        let wanted = Desktop.documents.reduce(into: Set<String>()) { $0.formUnion($1.inputs) }
+        let wanted = Desktop.opened.reduce(into: Set<String>()) { $0.formUnion($1.inputs) }
         lock.withLock { files.follow(wanted) }
     }
 
     private func reload(_ changed: Set<String>) {
         waiting.formUnion(changed)
         guard drafts.isEmpty else { return }
-        drafts = Desktop.documents.compactMap { Draft($0, changed: waiting) }
+        drafts = Desktop.opened.compactMap { Draft($0, changed: waiting) }
         waiting = []
         guard !drafts.isEmpty else { return }
         let sources = drafts.map { (options: $0.options, cache: $0.cache) }
@@ -122,11 +123,12 @@ final class LiveReload {
         let compiled = zip(drafts, results)
         drafts = []
         for (draft, result) in compiled {
-            guard let document = draft.document, Desktop.documents.contains(where: { $0 === document }) else { continue }
+            guard let document = draft.document, Desktop.opened.contains(where: { $0 === document }) else { continue }
             document.cache?.files = draft.cache.files
             do {
                 _ = try result.get()
-                try Desktop.window(of: document).perform { try Desktop.replace(document, with: Screen(draft.options, cache: draft.cache)) }
+                let window = Desktop.window(of: document), next = try window.perform { try Screen(draft.options, cache: draft.cache) }
+                window.perform { window.documents?.replace(document, with: next) }
                 problems[draft.path] = nil
             } catch {
                 let problem = "\(error)"
@@ -142,8 +144,8 @@ final class LiveReload {
 extension Desktop {
     static var live: LiveReload?
 
-    fileprivate static var documents: [Screen] {
-        windows.values.sorted { $0.id < $1.id }.flatMap { $0.layers.isEmpty ? [$0.screen].compactMap { $0 } : $0.layers.map(\.document) }
+    fileprivate static var opened: [Screen] {
+        windows.values.sorted { $0.id < $1.id }.flatMap { $0.documents?.layers.map(\.screen) ?? [$0.screen].compactMap { $0 } }
     }
 
     static func follow(_ screen: Screen) {

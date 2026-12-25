@@ -1,26 +1,36 @@
 import CLoomHost
 import LoomCore
 @testable import LoomDesktop
-@_spi(LoomDesktop) import LoomNavigation
+import LoomLayoutPlans
+import LoomNavigation
+@testable import LoomRenderer
+import LoomUI
 import XCTest
 
-final class PageTests: XCTestCase {
+extension DocumentPage {
+    fileprivate var x: CGFloat { sequence(first: room as LoomHostView, next: \.superview).reduce(0) { $0 + $1.shownFrame.minX } }
+    fileprivate var isMoving: Bool { sequence(first: room as LoomHostView, next: \.superview).contains(where: \.isSliding) }
+    fileprivate var isInWindow: Bool { room.window != nil }
+    fileprivate var backdrop: Double { host.page?.backdrop.shownOpacity ?? -1 }
+    fileprivate var actions: [[String: Value]] { bar("bar")?.fields?["actions"]?.asList?.compactMap(\.fields) ?? [] }
+    fileprivate var hasBar: Bool { host.barHeight > 0 }
+    fileprivate var band: LoomHostView? { room.subviews.first { $0 !== document && !$0.isHidden } }
+    fileprivate var bandOffset: Double? { band?.subviews.first.flatMap { $0.isSliding ? Double($0.shownFrame.minY) : nil } }
+    fileprivate var isSearching: Bool { keyView !== document && keyView.screen?.editing == true }
+
+    fileprivate func bar(_ key: String) -> Value? { barView?.runtime.value(of: key) }
+}
+
+final class PageTests: DocumentsCase {
     private static var paint: (() -> Void)?
-    private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
-    private var size = CGSize(width: 480, height: 640)
-    private var time = 0.0
-    private var notes: [String] = []
     private var titles: [String] = []
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        Log.record = { self.notes.append($0) }
-        let retitle = Desktop.retitle
+        try super.setUpWithError()
+        let retitle = Desktop.retitle, lift = Screen.reportsLift, ends = Screen.endsScrollAtRest
         Desktop.retitle = { self.titles.append($0) }
-        let lift = Screen.reportsLift
-        Screen.reportsLift = true
-        addTeardownBlock { (Desktop.retitle, Screen.reportsLift) = (retitle, lift) }
+        (Screen.reportsLift, Screen.endsScrollAtRest) = (true, false)
+        addTeardownBlock { (Desktop.retitle, Screen.reportsLift, Screen.endsScrollAtRest) = (retitle, lift, ends) }
         LoomStandardLibrary.reduceMotionOverride = false
         try write("page", """
         title "Chats"
@@ -33,51 +43,12 @@ final class PageTests: XCTestCase {
         """)
     }
 
-    override func tearDownWithError() throws {
-        Desktop.finishTurn()
-        _ = Desktop.liftScroll()
-        (Desktop.layers, Desktop.screen, Desktop.back, Log.record) = ([], nil, nil, nil)
-        LoomStandardLibrary.reduceMotionOverride = nil
-        try FileManager.default.removeItem(at: folder)
-    }
-
-    private func path(_ name: String) -> String { folder.appendingPathComponent(name + ".loom").path }
-
-    private func write(_ name: String, _ source: String) throws { try source.write(toFile: path(name), atomically: true, encoding: .utf8) }
-
-    private func start(_ name: String = "page", _ options: [String] = []) throws {
-        Desktop.screen = try Desktop.start(with: Screen(Options([path(name)] + options)))
-        draw()
-    }
-
-    private func open(_ source: String, rests: Bool = true, options: [String] = []) throws -> Page {
+    private func open(_ source: String, rests: Bool = true, options: [String] = []) throws -> DocumentPage {
         try write("next", source)
         try start("page", options)
         try tap("open")
         if rests { rest() }
-        return try XCTUnwrap(Desktop.layers.last?.page)
-    }
-
-    private func draw(after seconds: Double = 0) {
-        time += seconds
-        frame(Float(size.width), Float(size.height), 1, time)
-    }
-
-    private func rest() {
-        draw(after: 0.5)
-        draw()
-    }
-
-    private func click(_ p: CGPoint) {
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
-        draw()
-    }
-
-    private func tap(_ id: String) throws { click(try XCTUnwrap(Desktop.holder(of: id)).tapPoint(id)) }
-
-    private func press(_ name: String) throws {
-        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), 0)
-        draw()
+        return try XCTUnwrap(shown)
     }
 
     private func pan(_ dx: Float, _ dy: Float = 0, at p: CGPoint = CGPoint(x: 240, y: 400)) {
@@ -91,41 +62,31 @@ final class PageTests: XCTestCase {
 
     private func lift() -> Bool {
         defer { draw() }
-        return Desktop.liftScroll() || Desktop.screen?.lift() == true
+        return Desktop.stage?.endScroll(.ended) == true || Desktop.screen?.lift() == true
     }
-
-    private func look(_ page: Page, _ key: String) -> Value? { page.window.runtime.value(of: "page")?.fields?[key] }
-
-    private func actions(_ page: Page) -> [[String: Value]] { look(page, "bar")?.fields?["actions"]?.asList?.compactMap(\.fields) ?? [] }
 
     private func value(_ slot: String) -> Value? { Desktop.layers.last?.document.runtime.value(of: slot) }
 
-    private func x(_ screen: Screen) -> CGFloat {
-        var shown = screen, x = Double(screen.placement.apply(.zero).x)
-        while let parent = shown.parent, let slot = parent.nested.first(where: { $0.value === shown })?.key {
-            x += parent.painter.poses[slot == "content" ? "page" : slot]?.x ?? 0
-            shown = parent
-        }
-        return CGFloat(x)
-    }
-
-    private var below: Screen { Desktop.layers[0].document }
+    private var base: DocumentPage { Desktop.layers[0] as! DocumentPage }
+    private var shown: DocumentPage? { Desktop.layers.last as? DocumentPage }
+    private var isTurning: Bool { Desktop.layers.contains { ($0 as? DocumentPage)?.isMoving == true } }
+    private var isBack: Bool { Desktop.layers.count == 1 && Desktop.leaving == 0 && !base.isMoving && Desktop.window.documents?.navigation.view.subviews.count == 1 }
 
     func testAPushedPageHasABarAndCoversThePageBelow() throws {
         let page = try open("title \"Profile\"\nstate opened = true\nRect().fillWidth().fillHeight().id(\"body\")")
-        XCTAssertEqual(look(page, "bar"), .record(["back": .record(["kind": .string("back"), "label": .string("Back")]), "title": .string("Profile"), "status": .string(""), "actions": .list([])]))
-        XCTAssertEqual(page.content.viewport, CGSize(width: 480, height: 576))
-        XCTAssertEqual(page.content.placement.apply(.zero), CGPoint(x: 0, y: 64))
+        XCTAssertEqual(page.bar("bar"), .record(["back": .record(["kind": .string("back"), "label": .string("Back")]), "title": .string("Profile"), "status": .string(""), "actions": .list([])]))
+        XCTAssertEqual(page.screen.viewport, CGSize(width: 480, height: 576))
+        XCTAssertEqual(page.screen.placement.apply(.zero), CGPoint(x: 0, y: 64))
         XCTAssertFalse(page.isMoving)
-        XCTAssertNil(page.window.painter.wake)
-        XCTAssertFalse(page.window.nestedScreens.contains { $0 === below })
+        XCTAssertFalse(isTurning)
+        XCTAssertFalse(base.isInWindow)
         click(CGPoint(x: 240, y: 400))
         scroll(240, 400, 0, -20, true)
-        XCTAssertEqual([below.runtime.value(of: "clicks"), below.runtime.value(of: "scrolls")], [.int(0), .int(0)])
+        XCTAssertEqual([base.screen.runtime.value(of: "clicks"), base.screen.runtime.value(of: "scrolls")], [.int(0), .int(0)])
         try tap("navigation.back")
         rest()
-        XCTAssertTrue(Desktop.screen === below)
-        XCTAssertEqual(below.placement.apply(.zero), .zero)
+        XCTAssertTrue(isBack)
+        XCTAssertEqual(base.screen.placement.apply(.zero), .zero)
         XCTAssertEqual(titles.first, "Profile")
         XCTAssertEqual(Set(titles.dropFirst()), ["Chats"])
         click(CGPoint(x: 240, y: 400))
@@ -133,47 +94,46 @@ final class PageTests: XCTestCase {
     }
 
     func testPushAndPopMoveBothPagesAndStop() throws {
-        let page = try open("title \"Next\"\nRect().fillWidth().fillHeight()", rests: false), push = LoomPageTurn(isPush: true, width: 480, duration: 0.4)
-        var start = time
-        func check(_ turn: LoomPageTurn, at elapsed: Double, line: UInt = #line) {
-            draw(after: start + elapsed - time)
-            let frame = turn.frame(at: elapsed)
-            XCTAssertEqual(x(page.content), frame.upperX, accuracy: 0.001, line: line)
-            XCTAssertEqual(x(below), frame.lowerX, accuracy: 0.001, line: line)
-            XCTAssertEqual(page.window.painter.poses["backdrop"]?.opacity ?? -1, frame.backdrop, accuracy: 0.0001, line: line)
+        let page = try open("title \"Next\"\nRect().fillWidth().fillHeight()", rests: false)
+        func check(from start: CGFloat, to end: CGFloat, line: UInt = #line) {
+            var last = start
+            for step in 1...4 {
+                draw(after: step == 1 ? 0.05 : 0.07)
+                XCTAssertGreaterThan((last - page.x) * (start - end), 0, line: line)
+                XCTAssertEqual(base.x, (page.x - 480) / 3, accuracy: 0.001, line: line)
+                if step == 1 { XCTAssertTrue((0.01..<0.99).contains(page.backdrop), line: line) }
+                last = page.x
+            }
         }
-        XCTAssertEqual(x(page.content), 480)
-        for elapsed in [0.05, 0.1, 0.2, 0.3] { check(push, at: elapsed) }
+        XCTAssertEqual(page.x, 480)
+        check(from: 480, to: 0)
+        XCTAssertEqual(page.backdrop, 1)
         XCTAssertTrue(page.isMoving)
         try press("escape")
         XCTAssertEqual(Desktop.layers.count, 2)
         rest()
         XCTAssertFalse(page.isMoving)
-        XCTAssertEqual(x(page.content), 0)
-        XCTAssertEqual(look(page, "moves"), .bool(false))
+        XCTAssertEqual(page.x, 0)
         try press("escape")
         XCTAssertEqual(Desktop.layers.count, 1)
-        XCTAssertTrue(Desktop.screen === page.window)
-        start = time
-        let pop = LoomPageTurn(isPush: false, width: 480, duration: 0.4)
-        for elapsed in [0.05, 0.1, 0.2, 0.3] { check(pop, at: elapsed) }
+        draw(after: 0.1)
+        XCTAssertTrue((1..<479).contains(page.x))
+        XCTAssertEqual(base.x, (page.x - 480) / 3, accuracy: 0.001)
+        XCTAssertLessThan(page.backdrop, 0.5)
         rest()
-        XCTAssertTrue(Desktop.screen === below)
-        XCTAssertNil(below.painter.wake)
+        XCTAssertTrue(isBack)
+        XCTAssertEqual(base.x, 0)
     }
 
-    func testAPageThatClosesOnItsWayInTurnsRound() throws {
+    func testAPageThatClosesOnItsWayInIsGone() throws {
         let page = try open("on leave() { emit(\"close\") }\nRect().fillWidth().fillHeight()", rests: false)
         draw(after: 0.05)
-        let shown = x(page.content)
+        let shown = page.x
         XCTAssertGreaterThan(shown, 1)
-        page.content.send("leave")
+        page.screen.send("leave")
         draw()
-        XCTAssertEqual(x(page.content), shown, accuracy: 0.001)
-        draw(after: 0.05)
-        XCTAssertGreaterThan(x(page.content), shown)
-        rest()
-        XCTAssertTrue(Desktop.screen === below)
+        XCTAssertFalse(page.isInWindow)
+        XCTAssertTrue(isBack)
     }
 
     private func capture(_ paint: @escaping () -> Void) throws -> URL {
@@ -209,42 +169,44 @@ final class PageTests: XCTestCase {
         let red: [UInt8] = [0, 0, 255], green: [UInt8] = [0, 255, 0], blue: [UInt8] = [255, 0, 0]
         try start()
         try tap("open")
+        let next = shown
         for isPush in [true, false] {
             if !isPush {
                 rest()
                 try press("escape")
             }
-            let frame = LoomPageTurn(isPush: isPush, width: 480, duration: 0.4).frame(at: 0.1), mark = 190 + frame.lowerX
-            XCTAssertLessThan(mark + 70, frame.upperX)
-            let shown = try colors(after: 0.1, at: [mark - 5, mark + 5, mark + 55, mark + 65, frame.upperX - 5, frame.upperX + 5, 475])
+            draw(after: 0.1)
+            let page = try XCTUnwrap(next), edge = page.x, mark = 190 + base.x
+            XCTAssertLessThan(mark + 70, edge)
+            let shown = try colors(after: 0, at: [mark - 5, mark + 5, mark + 55, mark + 65, edge - 5, edge + 5, 475])
             XCTAssertEqual(shown, [red, green, green, red, red, blue, blue], "\(isPush)")
         }
     }
 
-    func testThePageBelowTakesClicksWhileTheUpperOneLeaves() throws {
+    func testThePageBelowTakesClicksWhereItIsSeen() throws {
         let page = try open("state clicks = 0\nRect().fillWidth().fillHeight().onTap { clicks = clicks + 1 }", rests: false)
         draw(after: 0.02)
-        XCTAssertGreaterThan(x(page.content), 5)
+        XCTAssertGreaterThan(page.x, 5)
         click(CGPoint(x: 5, y: 600))
-        XCTAssertEqual([below, page.content].map { $0.runtime.value(of: "clicks") }, [.int(0), .int(1)])
+        XCTAssertEqual([base.screen, page.screen].map { $0.runtime.value(of: "clicks") }, [.int(1), .int(0)])
         rest()
         try press("escape")
         draw(after: 0.1)
-        XCTAssertLessThan(x(page.content), 470)
+        XCTAssertLessThan(page.x, 470)
         click(CGPoint(x: 5, y: 600))
         click(CGPoint(x: 470, y: 600))
-        XCTAssertEqual([below, page.content].map { $0.runtime.value(of: "clicks") }, [.int(2), .int(1)])
+        XCTAssertEqual([base.screen, page.screen].map { $0.runtime.value(of: "clicks") }, [.int(2), .int(0)])
     }
 
     func testReducedMotionMovesNothing() throws {
         LoomStandardLibrary.reduceMotionOverride = true
         let page = try open("Rect().fillWidth().fillHeight()", rests: false)
         XCTAssertFalse(page.isMoving)
-        XCTAssertEqual(x(page.content), 0)
-        XCTAssertNil(page.window.painter.wake)
+        XCTAssertEqual(page.x, 0)
+        XCTAssertFalse(isTurning)
         try press("escape")
-        XCTAssertTrue(Desktop.screen === below)
-        XCTAssertEqual(x(below), 0)
+        XCTAssertTrue(isBack)
+        XCTAssertEqual(base.x, 0)
     }
 
     func testDoneFollowsItsSlotsAndReturnRunsIt() throws {
@@ -260,10 +222,10 @@ final class PageTests: XCTestCase {
         VStack { TextField("Name", text: $name).id("field").frame(width: 200, height: 30) }
         """)
         func set(_ state: [String: Value]) {
-            page.content.send("set", [.record(LoomRecord(pairs: state.map { ($0.key, $0.value) }))])
+            page.screen.send("set", [.record(LoomRecord(pairs: state.map { ($0.key, $0.value) }))])
             draw()
         }
-        XCTAssertEqual(actions(page).map { $0["title"] }, [.string("Done")])
+        XCTAssertEqual(page.actions.map { $0["title"] }, [.string("Done")])
         try tap("navigation.action.done")
         XCTAssertEqual(value("runs"), .int(1))
         try press("enter")
@@ -272,18 +234,18 @@ final class PageTests: XCTestCase {
         try press("enter")
         XCTAssertEqual(value("runs"), .int(3))
         set(["title": .string("Save"), "enabled": .bool(false)])
-        XCTAssertEqual(actions(page).map { [$0["title"], $0["enabled"]] }, [[.string("Save"), .bool(false)]])
+        XCTAssertEqual(page.actions.map { [$0["title"], $0["enabled"]] }, [[.string("Save"), .bool(false)]])
         try tap("navigation.action.done")
         try press("enter")
         set(["loading": .bool(true)])
-        XCTAssertEqual(actions(page).map { [$0["title"], $0["enabled"], $0["loading"]] }, [[.string("Save"), .bool(false), .bool(true)]])
+        XCTAssertEqual(page.actions.map { [$0["title"], $0["enabled"], $0["loading"]] }, [[.string("Save"), .bool(false), .bool(true)]])
         try press("enter")
         set(["hidden": .bool(true)])
-        XCTAssertTrue(actions(page).isEmpty)
+        XCTAssertTrue(page.actions.isEmpty)
         try press("enter")
         XCTAssertEqual(value("runs"), .int(3))
         set([:])
-        XCTAssertEqual(actions(page).map { [$0["title"], $0["enabled"]] }, [[.string("Done"), .bool(true)]])
+        XCTAssertEqual(page.actions.map { [$0["title"], $0["enabled"]] }, [[.string("Done"), .bool(true)]])
         try press("enter")
         XCTAssertEqual(value("runs"), .int(4))
     }
@@ -292,7 +254,7 @@ final class PageTests: XCTestCase {
         let page = try open("meta done = \"Done\"\nmeta doneEnabled = \"ready\"\nstate ready = false\nstate runs = 0\non done() { runs = runs + 1 }\non finish() { ready = true }\nSpacer()")
         try press("enter")
         XCTAssertEqual(value("runs"), .int(0))
-        page.content.send("finish")
+        page.screen.send("finish")
         draw()
         try tap("navigation.action.done")
         XCTAssertEqual(value("runs"), .int(1))
@@ -314,10 +276,10 @@ final class PageTests: XCTestCase {
         on pick(id) { picked = id }
         Spacer()
         """, options: ["--prelude", path("prelude")])
-        XCTAssertEqual(actions(page).map { [$0["image"], $0["label"]] }, [[.string("icon.more"), .string("More")]])
+        XCTAssertEqual(page.actions.map { [$0["image"], $0["label"]] }, [[.string("icon.more"), .string("More")]])
         try tap("navigation.action.rightButton")
-        let menu = try XCTUnwrap(page.window.hostMenu), frame = try XCTUnwrap(menu.levels.first?.frame)
-        let button = try XCTUnwrap(page.window.elementFrame("navigation.action.rightButton"))
+        let menu = try XCTUnwrap(Desktop.screen?.hostMenu), frame = try XCTUnwrap(menu.levels.first?.frame)
+        let button = try place("navigation.action.rightButton")
         XCTAssertEqual([frame.minY, frame.maxX], [button.maxY, button.maxX])
         click(CGPoint(x: menu.levels[0].frame(of: 1).midX, y: menu.levels[0].frame(of: 1).midY))
         for _ in 0..<3 {
@@ -326,7 +288,7 @@ final class PageTests: XCTestCase {
             wait(for: [turn], timeout: 10)
         }
         XCTAssertEqual(value("picked"), .string("b"))
-        XCTAssertNil(page.content.menuButton)
+        XCTAssertNil(page.screen.menuButton)
     }
 
     func testBarButtonsComeInOrderAndReplaceDone() throws {
@@ -340,15 +302,15 @@ final class PageTests: XCTestCase {
         on barButton(id) { log = log + id }
         Spacer()
         """)
-        XCTAssertTrue(actions(page).isEmpty)
+        XCTAssertTrue(page.actions.isEmpty)
         func item(_ fields: [(String, Value)]) -> Value { .record(LoomRecord(pairs: fields)) }
-        page.content.send("set", [.list([item([("id", .string("s")), ("image", .string("icon.search"))]), item([("id", .string("h")), ("title", .string("Hidden")), ("hidden", .bool(true))]),
+        page.screen.send("set", [.list([item([("id", .string("s")), ("image", .string("icon.search"))]), item([("id", .string("h")), ("title", .string("Hidden")), ("hidden", .bool(true))]),
                                          item([("id", .string("m")), ("title", .string("Menu")), ("menu", .bool(true))]), item([("id", .string("e")), ("title", .string("Edit")), ("enabled", .bool(false))])])])
         draw()
-        XCTAssertEqual(actions(page).map { $0["id"] }, [.string("s"), .string("m"), .string("e")])
+        XCTAssertEqual(page.actions.map { $0["id"] }, [.string("s"), .string("m"), .string("e")])
         try tap("navigation.action.s")
         try tap("navigation.action.e")
-        let menu = try XCTUnwrap(page.window.elementFrame("navigation.action.m"))
+        let menu = try place("navigation.action.m")
         for kind: UInt32 in 0...1 { mouse(kind, Float(menu.midX), Float(menu.midY), 0, 1, 0) }
         XCTAssertEqual(value("log"), .string("sm"))
         mouse(2, Float(menu.midX), Float(menu.midY), 0, 1, 0)
@@ -359,8 +321,8 @@ final class PageTests: XCTestCase {
         try write("popover", "meta presentation = \"popover\"\nmeta width = 100\nmeta height = 80\nSpacer()")
         let page = try open("meta done = \"Done\"\non done() { emit(\"open\", \"popover\") }\nRect().fillWidth().fillHeight().onTap {}")
         try tap("navigation.action.done")
-        let button = try XCTUnwrap(page.window.elementFrame("navigation.action.done"))
-        XCTAssertEqual(Desktop.card?.frame.minY, button.maxY + 4)
+        let button = try place("navigation.action.done")
+        XCTAssertEqual(Desktop.card?.box.minY, button.maxY + 4)
         draw()
         XCTAssertNotNil(Desktop.card)
         try press("escape")
@@ -370,13 +332,13 @@ final class PageTests: XCTestCase {
 
     func testAListScrollsUnderTheBar() throws {
         let page = try open("title \"Rows\"\nScrollView { VStack(spacing: 0) { for i in range(0, 40) { Rect().frame(height: 30).fillWidth().id(\"row \\(i)\") } } }")
-        XCTAssertEqual(page.content.viewport, size)
-        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 50)
-        XCTAssertEqual(look(page, "edge"), .bool(false))
+        XCTAssertEqual(page.screen.viewport, size)
+        XCTAssertEqual(page.screen.elementFrame("row 0")?.minY, 50)
+        XCTAssertEqual(page.bar("edge"), .null)
         pan(0, -20)
         draw()
-        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 30)
-        XCTAssertEqual(look(page, "edge"), .bool(true))
+        XCTAssertEqual(page.screen.elementFrame("row 0")?.minY, 30)
+        XCTAssertEqual(page.bar("edge")?.asList?.count, 2)
     }
 
     func testTheBarFollowsTheSelectedListInAPager() throws {
@@ -393,45 +355,45 @@ final class PageTests: XCTestCase {
         }.fillWidth().fillHeight()
         """)
         for _ in 0..<4 { pan(-75) }
-        XCTAssertEqual(page.content.elementFrame("first")?.minY, 50)
-        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 50)
+        XCTAssertEqual(page.screen.elementFrame("first")?.minY, 50)
+        XCTAssertEqual(page.screen.elementFrame("row 0")?.minY, 50)
         _ = lift()
         rest()
-        XCTAssertEqual(page.content.runtime.value(of: "tab"), .int(1))
-        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 50)
+        XCTAssertEqual(page.screen.runtime.value(of: "tab"), .int(1))
+        XCTAssertEqual(page.screen.elementFrame("row 0")?.minY, 50)
         pan(0, -20)
         draw()
-        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 30)
-        XCTAssertEqual(look(page, "edge"), .bool(true))
+        XCTAssertEqual(page.screen.elementFrame("row 0")?.minY, 30)
+        XCTAssertEqual(page.bar("edge")?.asList?.count, 2)
         _ = lift()
         func switchTo(_ index: Int) {
-            page.content.change(0) { $0.set("tab", .int(index)) }
+            page.screen.change(0) { $0.set("tab", .int(index)) }
             draw()
             rest()
         }
         switchTo(2)
-        XCTAssertEqual(page.content.placement.apply(.zero).y, 64)
-        XCTAssertEqual(look(page, "edge"), .bool(false))
+        XCTAssertEqual(page.screen.placement.apply(.zero).y, 64)
+        XCTAssertEqual(page.bar("edge"), .null)
         switchTo(1)
-        XCTAssertEqual(page.content.elementFrame("row 0")?.minY, 30)
+        XCTAssertEqual(page.screen.elementFrame("row 0")?.minY, 30)
         try press("end")
         rest()
-        XCTAssertEqual(page.content.elementFrame("row 24")?.maxY, size.height)
+        XCTAssertEqual(page.screen.elementFrame("row 24")?.maxY, size.height)
         switchTo(2)
         switchTo(1)
-        XCTAssertEqual(page.content.elementFrame("row 24")?.maxY, size.height)
+        XCTAssertEqual(page.screen.elementFrame("row 24")?.maxY, size.height)
     }
 
     func testASwipeFollowsTheFingersAndGoesBack() throws {
         let page = try open("Rect().fillWidth().fillHeight()")
         for dx: Float in [4, 0, 30, 60, 60] { pan(dx) }
-        XCTAssertEqual(x(page.content), 150)
-        XCTAssertEqual(x(below), -110)
+        XCTAssertEqual(page.x, 150)
+        XCTAssertEqual(base.x, -110)
         XCTAssertTrue(lift())
         XCTAssertEqual(Desktop.layers.count, 1)
-        XCTAssertEqual(x(page.content), 150)
+        XCTAssertEqual(page.x, 150)
         rest()
-        XCTAssertTrue(Desktop.screen === below)
+        XCTAssertTrue(isBack)
         XCTAssertFalse(lift())
     }
 
@@ -440,14 +402,14 @@ final class PageTests: XCTestCase {
         for dx: Float in [4, 0, 30, 30] { pan(dx) }
         draw(after: 1)
         pan(0.5)
-        XCTAssertEqual(x(page.content), 60.5)
+        XCTAssertEqual(page.x, 60.5)
         XCTAssertTrue(lift())
         draw(after: 0.1)
-        XCTAssertTrue((1..<60).contains(x(page.content)))
+        XCTAssertTrue((1..<60).contains(page.x))
         rest()
         XCTAssertFalse(page.isMoving)
         XCTAssertEqual(Desktop.layers.count, 2)
-        XCTAssertEqual(page.window.painter.poses, [:])
+        XCTAssertNil(page.bandOffset)
     }
 
     func testOnlyAHorizontalGestureOverNothingThatSwipesGoesBack() throws {
@@ -465,19 +427,19 @@ final class PageTests: XCTestCase {
         }
         XCTAssertEqual(Desktop.layers.count, 2)
         for _ in 0..<6 { pan(60) }
-        XCTAssertTrue(page.isMoving)
+        XCTAssertGreaterThan(page.x, 0)
         _ = lift()
         XCTAssertEqual(Desktop.layers.count, 1)
     }
 
     func testADocumentStartedByItselfHasABarOnlyForItsButtons() throws {
         try start()
-        XCTAssertNil(Desktop.layers[0].page)
-        XCTAssertTrue(Desktop.screen === Desktop.layers[0].document)
+        XCTAssertFalse(base.hasBar)
+        XCTAssertTrue(base.screen.isInWindow)
         try write("alone", "title \"Name\"\nmeta done = \"Done\"\nstate runs = 0\non done() { runs = runs + 1 }\nSpacer()")
         try start("alone")
-        let page = try XCTUnwrap(Desktop.layers[0].page)
-        XCTAssertEqual(look(page, "bar")?.fields?["back"], nil)
+        let page = base
+        XCTAssertEqual(page.bar("bar")?.fields?["back"], nil)
         XCTAssertFalse(page.isMoving)
         try tap("navigation.action.done")
         XCTAssertEqual(value("runs"), .int(1))
@@ -504,11 +466,11 @@ final class PageTests: XCTestCase {
     func testARightToLeftPageComesFromTheOtherSide() throws {
         try "{\"direction\": \"rtl\"}".write(to: folder.appendingPathComponent("next.mock.json"), atomically: true, encoding: .utf8)
         let page = try open("Rect().fillWidth().fillHeight()", rests: false)
-        XCTAssertEqual(x(page.content), -480)
+        XCTAssertEqual(page.x, -480)
         rest()
-        XCTAssertGreaterThan(try XCTUnwrap(page.window.elementFrame("navigation.back")).minX, 400)
+        XCTAssertGreaterThan(try place("navigation.back").minX, 400)
         for dx: Float in [-4, 0, -30] { pan(dx) }
-        XCTAssertEqual(x(page.content), -30)
+        XCTAssertEqual(page.x, -30)
         _ = lift()
     }
 
@@ -517,15 +479,15 @@ final class PageTests: XCTestCase {
         let middle = try open("Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"last\") }.id(\"more\")")
         try tap("more")
         rest()
-        let last = try XCTUnwrap(Desktop.layers.last?.page)
+        let last = try XCTUnwrap(shown)
         for dx: Float in [4, 0, 30] { pan(dx) }
-        last.content.send("leave")
+        last.screen.send("leave")
         draw()
-        XCTAssertEqual(x(last.content), 30, accuracy: 0.001)
+        XCTAssertFalse(last.isInWindow)
         for _ in 0..<50 { pan(30) }
-        XCTAssertFalse(Desktop.isTurning)
+        XCTAssertFalse(isTurning)
         XCTAssertFalse(middle.isMoving)
-        XCTAssertEqual(x(middle.content), 0)
+        XCTAssertEqual(middle.x, 0)
         _ = lift()
         XCTAssertEqual(Desktop.layers.count, 2)
     }
@@ -539,17 +501,17 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(Desktop.layers.count, 3)
         XCTAssertTrue(middle.isMoving)
         rest()
-        XCTAssertFalse(Desktop.isTurning)
-        XCTAssertFalse(try XCTUnwrap(Desktop.screen).nestedScreens.contains { $0 === middle.window })
+        XCTAssertFalse(isTurning)
+        XCTAssertFalse(middle.isInWindow)
         try press("escape")
         rest()
-        XCTAssertTrue(Desktop.screen === middle.window)
+        XCTAssertTrue(shown === middle)
         XCTAssertFalse(middle.isMoving)
-        XCTAssertFalse(middle.window.nestedScreens.contains { $0 === below })
-        XCTAssertEqual(x(middle.content), 0)
+        XCTAssertFalse(base.isInWindow)
+        XCTAssertEqual(middle.x, 0)
         try press("escape")
         rest()
-        XCTAssertTrue(Desktop.screen === below)
+        XCTAssertTrue(isBack)
         XCTAssertEqual(titles.last, "Chats")
     }
 
@@ -558,21 +520,21 @@ final class PageTests: XCTestCase {
         XCTAssertTrue(loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
         let buttons = "meta barButtons = \"bar\"\nstate bar = [[\"id\": \"a\", \"title\": \"Select all\"], [\"id\": \"b\", \"title\": \"Archive\"]]\nSpacer()"
         var page = try open(buttons)
-        XCTAssertEqual(look(page, "bar")?.fields?["title"], .string(""))
+        XCTAssertEqual(page.bar("bar")?.fields?["title"], .string(""))
         page = try open("title \"Name\"\n" + buttons)
-        let middle = try XCTUnwrap(page.window.elementFrame("navigation.title"))
+        let middle = try place("navigation.title")
         XCTAssertEqual(middle.midX, 240, accuracy: 1)
-        let trailing = 490 - (try XCTUnwrap(page.window.elementFrame("navigation.action.a")).minX)
+        let trailing = 490 - (try place("navigation.action.a").minX)
         size.width = 2 * trailing + middle.width - 20
         draw()
         draw()
-        let aside = try XCTUnwrap(page.window.elementFrame("navigation.title"))
+        let aside = try place("navigation.title")
         XCTAssertEqual(aside.width, middle.width)
         XCTAssertEqual(aside.maxX, size.width - trailing, accuracy: 1)
         size.width = 62 + trailing + 40
         page = try open("title \"A title that is far too long for a narrow window\"\n" + buttons)
-        let back = try XCTUnwrap(page.window.elementFrame("navigation.back")), title = try XCTUnwrap(page.window.elementFrame("navigation.title"))
-        let first = try XCTUnwrap(page.window.elementFrame("navigation.action.a")), second = try XCTUnwrap(page.window.elementFrame("navigation.action.b"))
+        let back = try place("navigation.back"), title = try place("navigation.title")
+        let first = try place("navigation.action.a"), second = try place("navigation.action.b")
         XCTAssertEqual(back.minX, 12)
         XCTAssertEqual(second.maxX, size.width - 12)
         XCTAssertEqual(second.minX - first.maxX, 10)
@@ -589,51 +551,60 @@ final class PageTests: XCTestCase {
         try tap("body")
         XCTAssertNotNil(Desktop.card)
         XCTAssertFalse(page.isMoving)
-        XCTAssertEqual(page.content.placement.apply(.zero), CGPoint(x: 0, y: 64))
+        XCTAssertEqual(page.screen.placement.apply(.zero), CGPoint(x: 0, y: 64))
         for _ in 0..<4 { pan(60) }
         XCTAssertFalse(page.isMoving)
         _ = lift()
         try press("escape")
         XCTAssertNil(Desktop.card)
-        XCTAssertTrue(Desktop.screen === page.window)
+        XCTAssertTrue(shown === page)
         try press("escape")
         rest()
-        XCTAssertTrue(Desktop.screen === below)
+        XCTAssertTrue(isBack)
+    }
+
+    func testAPageKeepsTheExactColorOfItsBackground() throws {
+        try write("plain", "title \"Plain\"\nmeta background = \"#efeff3\"\nSpacer()")
+        try write("alone", "meta background = \"#efeff3\"\nSpacer()")
+        for name in ["plain", "alone"] {
+            let picture = try XCTUnwrap(TestPNG.decode(try shot(name))), color = picture.rgb(20, 400)
+            XCTAssertEqual([color.r, color.g, color.b], [239, 239, 243], name)
+        }
     }
 
     func testAClearPageStandsOnTheBackgroundOfTheWindow() throws {
         let page = try open("meta background = \"clear\"\nSpacer()")
-        XCTAssertEqual(look(page, "surface"), Card.hex(page.content.ink("background")))
-        XCTAssertFalse(page.window.nestedScreens.contains { $0 === below })
+        XCTAssertEqual(page.host.backdorColor, .ink(page.screen.ink("background")))
+        XCTAssertFalse(base.isInWindow)
     }
 
     func testAPageMayCloseAndOpenAnotherAtOnce() throws {
         try write("last", "title \"Last\"\nSpacer()")
         _ = try open("on swap() { emit(\"close\")\n emit(\"open\", \"last\") }\nSpacer()")
-        Desktop.document?.send("swap")
+        Desktop.layers.last?.screen.send("swap")
         rest()
-        XCTAssertEqual(Desktop.layers.map(\.document.title), ["Chats", "Last"])
-        XCTAssertNil(Desktop.leaving)
-        XCTAssertTrue(Desktop.screen === Desktop.layers[1].page?.window)
+        XCTAssertEqual(Desktop.layers.map(\.screen.title), ["Chats", "Last"])
+        XCTAssertFalse(isTurning)
+        XCTAssertEqual(Desktop.screen?.nestedScreens.contains { $0 === shown?.screen }, true)
     }
 
     func testAScreenOfTheListOpensWithoutABackButton() throws {
         try write("next", "title \"Next\"\nSpacer()")
         try write("done", "title \"Edit\"\nmeta done = \"Done\"\nSpacer()")
         try start()
-        try Desktop.show(Screen(Options([path("next")])), from: below, asPage: false)
+        try Desktop.show(Screen(Options([path("next")])), from: base.screen, asPage: false)
         draw()
-        XCTAssertNil(Desktop.layers[1].page)
-        XCTAssertEqual(Desktop.screen?.viewport, size)
+        XCTAssertEqual(shown?.hasBar, false)
+        XCTAssertEqual(shown?.screen.viewport, size)
         try press("escape")
-        XCTAssertTrue(Desktop.screen === below)
-        try Desktop.show(Screen(Options([path("done")])), from: below, asPage: false)
+        XCTAssertTrue(isBack)
+        try Desktop.show(Screen(Options([path("done")])), from: base.screen, asPage: false)
         draw()
-        let page = try XCTUnwrap(Desktop.layers[1].page)
+        let page = try XCTUnwrap(shown)
         XCTAssertFalse(page.isMoving)
-        XCTAssertNil(look(page, "bar")?.fields?["back"])
+        XCTAssertNil(page.bar("bar")?.fields?["back"])
         try press("escape")
-        XCTAssertTrue(Desktop.screen === below)
+        XCTAssertTrue(isBack)
     }
 
     func testAClosingModalFadesOverThePageAndAPopoverLeavesWithIt() throws {
@@ -648,45 +619,41 @@ final class PageTests: XCTestCase {
         try tap("modal")
         rest()
         try press("escape")
-        XCTAssertEqual(page.window.departures.count, 1)
-        XCTAssertEqual(page.content.placement.apply(.zero), CGPoint(x: 0, y: 64))
+        XCTAssertEqual(Desktop.leaving, 1)
+        XCTAssertEqual(page.screen.placement.apply(.zero), CGPoint(x: 0, y: 64))
         rest()
-        XCTAssertTrue(page.window.departures.isEmpty)
+        XCTAssertEqual(Desktop.leaving, 0)
         try tap("popover")
         rest()
         XCTAssertNotNil(Desktop.card)
-        Desktop.close(page.content)
+        Desktop.close(page.screen)
         draw()
-        XCTAssertTrue(Desktop.leaving === page)
-        XCTAssertEqual(page.window.departures.count, 1)
-        XCTAssertTrue(below.departures.isEmpty)
+        XCTAssertTrue(page.isInWindow)
+        XCTAssertEqual(Desktop.leaving, 1)
         rest()
-        XCTAssertNil(Desktop.leaving)
-        XCTAssertTrue(Desktop.screen === below)
-        XCTAssertNil(below.parent)
+        XCTAssertEqual(Desktop.leaving, 0)
+        XCTAssertTrue(isBack)
     }
 
-    func testAPageCoversAModalThatOpensItOnlyAtRest() throws {
+    func testAPageTakesThePlaceOfTheModalThatOpensIt() throws {
         try write("modal", "meta presentation = \"modal\"\nmeta height = 100\nRect().fillWidth().fillHeight().onTap { emit(\"open\", \"next\") }.id(\"more\")")
         try write("next", "title \"Next\"\nSpacer()")
         try write("page", "Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"modal\") }.id(\"open\")")
         try start()
         try tap("open")
         rest()
-        let modal = try XCTUnwrap(Desktop.card)
+        XCTAssertNotNil(Desktop.card)
         try tap("more")
-        let page = try XCTUnwrap(Desktop.layers.last?.page)
-        draw(after: 0.1)
-        XCTAssertTrue(page.window.nestedScreens.contains { $0 === modal.window })
+        XCTAssertEqual(try XCTUnwrap(shown).screen.title, "Next")
         rest()
-        XCTAssertFalse(page.window.nestedScreens.contains { $0 === modal.window })
+        XCTAssertNil(Desktop.card)
+        XCTAssertEqual([Desktop.layers.count, Desktop.leaving], [2, 0])
         try press("escape")
         rest()
-        XCTAssertTrue(Desktop.card === modal)
-        XCTAssertEqual(Desktop.layers.count, 2)
+        XCTAssertTrue(isBack)
     }
 
-    private func openWithAFlight() throws -> Page {
+    private func openWithAFlight() throws -> DocumentPage {
         try write("page", """
         ZStack(alignment: .topLeading) {
             Rect().fill("#ff0000").frame(width: 50, height: 40).margin(leading: 30, top: 20)
@@ -705,31 +672,32 @@ final class PageTests: XCTestCase {
 
     func testAViewFliesIntoAnOpeningPageAtItsFinalPlace() throws {
         let page = try openWithAFlight()
+        draw(after: 0.02)
         XCTAssertTrue(page.isMoving)
-        XCTAssertTrue(page.content.isFlightLanding("photo"))
-        let landing = try XCTUnwrap(page.content.runtime.value(of: "seen")?.fields)
+        XCTAssertTrue(page.screen.isFlightLanding("photo"))
+        let landing = try XCTUnwrap(page.screen.runtime.value(of: "seen")?.fields)
         XCTAssertEqual(["x", "y"].map { landing[$0]?.asDouble }, [30 - 200, 20 - 164] as [Double?])
         draw(after: 0.1)
-        XCTAssertGreaterThan(x(page.content), 0)
-        XCTAssertTrue(page.content.isFlightLanding("photo"))
+        XCTAssertGreaterThan(page.x, 0)
+        XCTAssertTrue(page.screen.isFlightLanding("photo"))
         draw(after: 0.6)
         draw()
-        XCTAssertFalse(page.content.isFlightLanding("photo"))
+        XCTAssertFalse(page.screen.isFlightLanding("photo"))
         XCTAssertFalse(page.isMoving)
-        XCTAssertNotEqual(page.window.flights?.isIdle, false)
+        XCTAssertNotEqual(Desktop.screen?.flights?.isIdle, false)
     }
 
     func testAPageThatLeavesTakesTheViewInTheAirAlong() throws {
         let page = try openWithAFlight()
         draw(after: 0.45)
         XCTAssertFalse(page.isMoving)
-        XCTAssertTrue(page.content.isFlightLanding("photo"))
+        XCTAssertTrue(page.screen.isFlightLanding("photo"))
         try press("escape")
-        XCTAssertTrue(Desktop.leaving === page)
-        XCTAssertFalse(page.content.isFlightLanding("photo"))
+        XCTAssertTrue(page.isInWindow)
+        XCTAssertFalse(page.screen.isFlightLanding("photo"))
         rest()
-        XCTAssertTrue(Desktop.screen === below)
-        XCTAssertNotEqual(below.flights?.isIdle, false)
+        XCTAssertTrue(isBack)
+        XCTAssertNotEqual(Desktop.screen?.flights?.isIdle, false)
     }
 
     func testEachWindowTurnsItsOwnPages() throws {
@@ -737,132 +705,113 @@ final class PageTests: XCTestCase {
         try start()
         let other = try Desktop.openWindow(Screen(Options([path("page")])))
         addTeardownBlock {
-            other.perform { (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil) }
+            other.perform { Desktop.endDocuments() }
             Desktop.windows[other.id] = nil
             Desktop.window = Desktop.main
         }
+        LoomHostMotion.now = { self.time }
         other.perform { draw() }
         try tap("open")
         draw(after: 0.05)
-        XCTAssertTrue(Desktop.isTurning)
+        XCTAssertTrue(isTurning)
         XCTAssertEqual([Desktop.layers.count, other.layers.count], [2, 1])
         try other.perform {
-            XCTAssertFalse(Desktop.isTurning)
+            XCTAssertFalse(isTurning)
             try tap("open")
             rest()
-            XCTAssertEqual(Desktop.layers.last?.page?.isMoving, false)
+            XCTAssertEqual(shown?.isMoving, false)
         }
         rest()
         try press("escape")
         draw(after: 0.05)
-        XCTAssertNotNil(Desktop.leaving)
-        XCTAssertNil(other.leaving)
+        XCTAssertTrue(base.isMoving)
+        XCTAssertEqual((other.layers.last as? DocumentPage)?.isMoving, false)
         XCTAssertEqual([Desktop.layers.count, other.layers.count], [1, 2])
         rest()
-        XCTAssertNil(Desktop.leaving)
-        XCTAssertTrue(other.screen === other.layers.last?.page?.window)
+        XCTAssertTrue(isBack)
     }
 
     private final class Trace {
-        weak var page: Page?
-        weak var window: Screen?
-        weak var content: Screen?
+        weak var page: DocumentPage?
+        weak var screen: Screen?
 
-        init(_ page: Page?) { (self.page, window, content) = (page, page?.window, page?.content) }
+        init(_ page: DocumentPage?) { (self.page, screen) = (page, page?.screen) }
 
-        var isGone: Bool { page == nil && window == nil && content == nil }
+        var isGone: Bool { page == nil && screen == nil }
     }
 
-    private func depth(_ screen: Screen?) -> Int {
-        var screen = screen, count = 0
-        while let shown = screen {
-            count += 1
-            screen = shown.nested["below"]
-        }
-        return count
-    }
+    private var pages: [DocumentPage] { Desktop.layers.compactMap { $0 as? DocumentPage } }
 
-    func testAThousandPagesInOneFrameNeedNoDeepStackAndGoAway() throws {
+    func testAHundredPagesInOneFrameGoAway() throws {
         try write("page", "on go() { emit(\"open\", \"next\") }\nSpacer()")
         try write("next", "title \"Next\"\nmeta done = \"Done\"\nSpacer()")
         try start()
-        let done = expectation(description: "thread")
-        let thread = Thread {
-            for _ in 0..<1000 { self.below.send("go") }
-            let traces = Desktop.layers.dropFirst().map { Trace($0.page) }
-            XCTAssertEqual(traces.count, 1000)
-            XCTAssertEqual(Desktop.layers.filter { $0.page?.isMoving == true }.count, 1)
-            self.draw()
-            XCTAssertEqual(self.depth(Desktop.screen), 2)
-            self.rest()
-            XCTAssertEqual(self.depth(Desktop.screen), 1)
-            for _ in 0..<1000 { XCTAssertTrue(Desktop.close()) }
-            self.draw()
-            XCTAssertLessThanOrEqual(self.depth(Desktop.screen), 2)
-            self.rest()
-            XCTAssertTrue(Desktop.screen === self.below)
-            XCTAssertEqual(traces.filter { !$0.isGone }.count, 0)
-            done.fulfill()
-        }
-        thread.stackSize = 2 << 20
-        thread.start()
-        wait(for: [done], timeout: 300)
+        for _ in 0..<100 { base.screen.send("go") }
+        let traces = Desktop.layers.dropFirst().map { Trace($0 as? DocumentPage) }
+        XCTAssertEqual(traces.count, 100)
+        draw()
+        rest()
+        XCTAssertEqual(pages.filter(\.isInWindow).count, 1)
+        for _ in 0..<100 { XCTAssertTrue(Desktop.close()) }
+        draw()
+        XCTAssertEqual(Desktop.layers.count, 1)
+        rest()
+        XCTAssertTrue(isBack)
+        XCTAssertEqual(traces.filter { !$0.isGone }.count, 0)
     }
 
-    func testPagesOpenedFrameByFrameKeepTwoMovingAndNoLinksToTheRest() throws {
+    func testOnlyTheLastOfManyPagesStaysInTheWindow() throws {
         try write("page", "on go() { emit(\"open\", \"next\") }\nSpacer()")
         try write("next", "title \"Next\"\nSpacer()")
         try start()
         for _ in 0..<40 {
-            below.send("go")
+            base.screen.send("go")
             draw(after: 1.0 / 60)
-            XCTAssertLessThanOrEqual(Desktop.layers.filter { $0.page?.isMoving == true }.count, 2)
-            XCTAssertLessThanOrEqual(depth(Desktop.screen), 3)
         }
         rest()
-        XCTAssertTrue(Desktop.layers.allSatisfy { $0.screen.nested["below"] == nil })
+        XCTAssertEqual(pages.filter(\.isInWindow).count, 1)
         try press("escape")
         rest()
-        XCTAssertFalse(Desktop.isTurning)
-        XCTAssertEqual(x(try XCTUnwrap(Desktop.document)), 0)
+        XCTAssertFalse(isTurning)
+        XCTAssertEqual(shown?.x, 0)
     }
 
-    func testAWindowThatChangesItsWidthEndsTheMotion() throws {
+    func testAWindowMayChangeItsWidthWhilePagesMove() throws {
         let page = try open("Rect().fillWidth().fillHeight()", rests: false)
         draw(after: 0.05)
         XCTAssertTrue(page.isMoving)
         size.width = 900
         draw(after: 0.01)
-        XCTAssertFalse(page.isMoving)
-        XCTAssertEqual(x(page.content), 0)
+        rest()
+        XCTAssertEqual([page.x, page.screen.viewport.width], [0, 900])
         try press("escape")
         draw(after: 0.05)
-        XCTAssertTrue(Desktop.leaving === page)
+        XCTAssertTrue(page.isInWindow)
         size.width = 480
         draw(after: 0.01)
-        XCTAssertNil(Desktop.leaving)
-        XCTAssertTrue(Desktop.screen === below)
-        XCTAssertEqual(x(below), 0)
+        rest()
+        XCTAssertFalse(page.isInWindow)
+        XCTAssertTrue(isBack)
+        XCTAssertEqual([base.x, base.screen.viewport.width], [0, 480])
     }
 
     func testAPageCoveredBeforeItsFirstFrameIsAtRestWhenItReturns() throws {
         try write("page", "on go() { emit(\"open\", \"next\") }\nSpacer()")
         try write("next", "title \"Next\"\nSpacer()")
         try start()
-        below.send("go")
-        below.send("go")
-        let first = try XCTUnwrap(Desktop.layers[1].page)
-        XCTAssertFalse(first.isMoving)
+        base.screen.send("go")
+        base.screen.send("go")
+        let first = try XCTUnwrap(pages.dropFirst().first)
         rest()
         rest()
         try press("escape")
         rest()
-        XCTAssertTrue(Desktop.screen === first.window)
+        XCTAssertTrue(shown === first)
         XCTAssertFalse(first.isMoving)
-        XCTAssertEqual(x(first.content), 0)
+        XCTAssertEqual(first.x, 0)
     }
 
-    private func search(_ body: String = "", pass: Bool = false) throws -> Page {
+    private func search(_ body: String = "", pass: Bool = false) throws -> DocumentPage {
         try write("prelude", "")
         try """
         [{"name": "ui", "summary": "Host", "functions": [{"name": "pass", "summary": "Pass", "kind": "action", "access": "user"}]}]
@@ -901,25 +850,25 @@ final class PageTests: XCTestCase {
 
     func testTheSearchOfAPageRunsWhileTheUserTypesAndEscapeEndsIt() throws {
         let page = try search()
-        XCTAssertFalse(page.window.hasElement("navigation.search"))
+        XCTAssertNil(page.band)
         try toggleSearch()
-        XCTAssertEqual(page.window.elementFrame("navigation.search.band"), CGRect(x: 0, y: 64, width: 480, height: 50))
-        XCTAssertTrue(page.window.editing)
-        XCTAssertEqual(page.window.accessNodes().filter { $0.element.style.id.hasPrefix("navigation.search") }.map(\.label), ["Search", "Close"])
+        XCTAssertEqual(try place("navigation.search.band"), CGRect(x: 0, y: 64, width: 480, height: 50))
+        XCTAssertTrue(page.isSearching)
+        XCTAssertEqual((page.keyView.screen?.accessNodes() ?? []).filter { $0.element.style.id.hasPrefix("navigation.search") }.map(\.label), ["Search", "Close"])
         XCTAssertEqual(log, .list([]))
         type("a")
         type("n")
         XCTAssertEqual(log, .list([.string("a"), .string("an")]))
-        XCTAssertEqual(["Anna", "Boris", "Clara"].map(page.content.hasElement), [true, false, false])
+        XCTAssertEqual(["Anna", "Boris", "Clara"].map(page.screen.hasElement), [true, false, false])
         try press("escape")
         XCTAssertEqual([value("searching"), value("query")], [.bool(false), .string("")])
         rest()
-        XCTAssertFalse(page.window.hasElement("navigation.search"))
-        XCTAssertFalse(page.window.editing)
-        XCTAssertTrue(page.content.hasElement("Boris"))
+        XCTAssertNil(page.band)
+        XCTAssertFalse(page.isSearching)
+        XCTAssertTrue(page.screen.hasElement("Boris"))
         XCTAssertEqual(Desktop.layers.count, 2)
         try toggleSearch()
-        XCTAssertEqual(page.window.text("navigation.search"), "")
+        XCTAssertEqual(page.keyView.screen?.text("navigation.search"), "")
         try press("escape")
         rest()
         try press("escape")
@@ -928,7 +877,7 @@ final class PageTests: XCTestCase {
 
     func testTheSearchBandSlidesUnderTheBar() throws {
         let page = try search(), curve = LoomTimingCurve(.named("easeOut"))
-        func offset() -> Double? { page.window.painter.poses["navigation.search.band"]?.y }
+        func offset() -> Double? { page.bandOffset }
         try tap("navigation.action.search")
         XCTAssertEqual(offset() ?? 0, -50, accuracy: 0.001)
         draw(after: 0.1)
@@ -939,11 +888,11 @@ final class PageTests: XCTestCase {
         draw(after: 0.1)
         XCTAssertEqual(offset() ?? 0, half - (50 + half) * curve.value(at: 0.5), accuracy: 0.001)
         draw(after: 0.11)
-        XCTAssertEqual(page.window.painter.poses, [:])
-        XCTAssertFalse(page.window.hasElement("navigation.search"))
+        XCTAssertNil(page.bandOffset)
+        XCTAssertNil(page.band)
         LoomStandardLibrary.reduceMotionOverride = true
         try tap("navigation.action.search")
-        XCTAssertTrue(page.window.hasElement("navigation.search"))
+        XCTAssertNotNil(page.band)
         XCTAssertNil(offset())
     }
 
@@ -954,7 +903,7 @@ final class PageTests: XCTestCase {
         try toggleSearch()
         XCTAssertEqual(log, .list([.string("b"), .string("")]))
         try toggleSearch()
-        XCTAssertEqual(page.window.text("navigation.search"), "")
+        XCTAssertEqual(page.keyView.screen?.text("navigation.search"), "")
         try tap("navigation.search.cancel")
         rest()
         XCTAssertEqual(value("searching"), .bool(false))
@@ -967,19 +916,19 @@ final class PageTests: XCTestCase {
     func testSelectedTextKeepsTheKeyboardFromTheSearch() throws {
         let page = try search()
         try toggleSearch()
-        XCTAssertTrue(page.window.editing)
+        XCTAssertTrue(page.isSearching)
         _ = try capture {
             self.draw()
-            guard let text = page.content.elementFrame("total") else { return }
+            guard let text = page.screen.elementFrame("total") else { return }
             for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
             self.draw()
         }
-        XCTAssertEqual(page.window.selectedText, "Six")
-        XCTAssertFalse(page.window.editing)
+        XCTAssertEqual(page.screen.selectedText, "Six")
+        XCTAssertFalse(page.isSearching)
         click(CGPoint(x: 240, y: 600))
         draw()
-        XCTAssertNil(page.window.selectedText)
-        XCTAssertTrue(page.window.editing)
+        XCTAssertNil(page.screen.selectedText)
+        XCTAssertTrue(page.isSearching)
     }
 
     func testTheSearchTakesTheKeyboardWhenItOpens() throws {
@@ -988,18 +937,19 @@ final class PageTests: XCTestCase {
             if selects {
                 _ = try capture {
                     self.draw()
-                    guard let text = page.content.elementFrame("total") else { return }
+                    guard let text = page.screen.elementFrame("total") else { return }
                     for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
                     self.draw()
                 }
-                XCTAssertEqual(page.window.selectedText, "Six")
+                XCTAssertEqual(page.screen.selectedText, "Six")
             } else {
                 try press("tab")
             }
             key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f"))), 18)
+            draw()
             rest()
             type("a")
-            XCTAssertTrue(page.window.editing)
+            XCTAssertTrue(page.isSearching)
             XCTAssertEqual(value("query"), .string("a"))
         }
     }
@@ -1015,9 +965,9 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(value("clicks"), .int(1))
         type("a")
         XCTAssertEqual(value("query"), .string("a"))
-        page.content.send("show")
+        page.screen.send("show")
         rest()
-        XCTAssertFalse(page.window.editing)
+        XCTAssertFalse(page.isSearching)
         try tap("note")
         type("x")
         XCTAssertEqual(value("note"), .string("x"))
@@ -1026,16 +976,16 @@ final class PageTests: XCTestCase {
         type("n")
         XCTAssertEqual(value("query"), .string("an"))
         try press("tab")
-        XCTAssertFalse(page.window.editing)
-        XCTAssertEqual(page.content.focused?.style.id, "Anna")
+        XCTAssertFalse(page.isSearching)
+        XCTAssertEqual(page.screen.focused?.style.id, "Anna")
         try press("escape")
-        XCTAssertNil(page.content.focused)
-        XCTAssertTrue(page.window.editing)
+        XCTAssertNil(page.screen.focused)
+        XCTAssertTrue(page.isSearching)
         XCTAssertEqual(value("searching"), .bool(true))
         try tap("navigation.back")
-        XCTAssertFalse(page.window.editing)
+        XCTAssertFalse(page.isSearching)
         rest()
-        XCTAssertTrue(Desktop.screen === below)
+        XCTAssertTrue(isBack)
     }
 
     func testThePageTakesKeysOfItsSearchFirst() throws {
@@ -1047,15 +997,16 @@ final class PageTests: XCTestCase {
         """, pass: true)
         func control(_ letter: String) throws {
             key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: letter))), 18)
+            draw()
             rest()
         }
         try control("f")
-        XCTAssertTrue(page.window.editing)
+        XCTAssertTrue(page.isSearching)
         type("abc")
         for name in ["up", "backspace", "enter", "escape"] { try press(name) }
         XCTAssertEqual([value("query"), value("keys")], [.string("ab"), .string("up sent escape ")])
         try control("f")
-        XCTAssertFalse(page.window.editing)
+        XCTAssertFalse(page.isSearching)
         XCTAssertEqual(value("query"), .string(""))
     }
 
@@ -1071,9 +1022,9 @@ final class PageTests: XCTestCase {
     func testAPageThatOpensInItsSearchShowsItAtOnce() throws {
         try write("alone", "title \"Name\"\nmeta search = \"searching\"\nstate searching = true\nstate query = \"\"\non search(text) { query = text }\nSpacer()")
         try start("alone")
-        let page = try XCTUnwrap(Desktop.layers[0].page)
-        XCTAssertTrue(page.window.editing)
-        XCTAssertEqual(page.window.painter.poses, [:])
+        let page = base
+        XCTAssertTrue(page.isSearching)
+        XCTAssertNil(page.bandOffset)
         type("q")
         XCTAssertEqual(value("query"), .string("q"))
         try press("escape")

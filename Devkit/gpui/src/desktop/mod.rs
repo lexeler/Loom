@@ -30,6 +30,7 @@ mod drops;
 mod badge;
 mod blur;
 mod field;
+mod frame;
 #[cfg(any(target_os = "windows", test))]
 mod file_name;
 #[cfg(target_os = "linux")]
@@ -130,6 +131,8 @@ mod speech;
 mod spelling;
 mod stage;
 mod stages;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod still;
 mod stay;
 mod surface;
 #[cfg(target_os = "windows")]

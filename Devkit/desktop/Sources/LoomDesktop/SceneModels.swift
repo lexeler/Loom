@@ -1,6 +1,7 @@
 #if !os(Android)
 import Foundation
 import Loom3D
+import LoomRenderer
 import protocol LoomUI.LoomModelAssetSource
 
 final class SceneModels: LoomModelAssetSource {

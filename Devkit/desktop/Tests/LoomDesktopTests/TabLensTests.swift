@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 @testable import LoomCore
@@ -6,7 +7,7 @@ import XCTest
 
 final class TabLensTests: XCTestCase {
     private let size = CGSize(width: 440, height: 100)
-    private let saved = (TabGroup.lensEnabled, GlassSetting.requested, GlassSetting.supported, GlassSetting.reducesTransparency, GlassClock.override)
+    private let saved = (TabGroup.lensEnabled, GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override)
     private var time = 0.0
 
     private static let bar = """
@@ -42,12 +43,12 @@ final class TabLensTests: XCTestCase {
         prepareDesktopText()
         time = 0
         TabGroup.lensEnabled = { true }
-        (GlassSetting.requested, GlassSetting.supported, GlassSetting.reducesTransparency) = (.gpui, { true }, false)
+        (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
         GlassClock.override = { [unowned self] in time }
     }
 
     override func tearDown() {
-        (TabGroup.lensEnabled, GlassSetting.requested, GlassSetting.supported, GlassSetting.reducesTransparency, GlassClock.override) = saved
+        (TabGroup.lensEnabled, GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override) = saved
     }
 
     private func group(_ selected: Int, reorder: Bool = false) -> Value {
@@ -96,7 +97,7 @@ final class TabLensTests: XCTestCase {
         ]
         for (name, wish, wanted, supported, reduced) in cases {
             TabGroup.lensEnabled = { wish }
-            (GlassSetting.requested, GlassSetting.supported, GlassSetting.reducesTransparency) = (wanted, { supported }, reduced)
+            (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (wanted, { supported }, reduced)
             let screen = try open()
             press(screen, item(1))
             XCTAssertEqual(screen.painter.tabs?.hasLens, name == "all agree", name)

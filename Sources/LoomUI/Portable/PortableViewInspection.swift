@@ -16,6 +16,15 @@ public final class LoomViewInput: LoomFocusObserver {
     }
 }
 
+extension LoomViewInput: LoomFocusProxy {
+    package var focusHost: LoomFocusHost? { view }
+
+    package var resolvedFocus: LoomFocusTarget? {
+        guard let view, let element, view.isRendered(element), !element.style.disabled else { return nil }
+        return view.inputTarget(of: element)
+    }
+}
+
 extension LoomView: LoomFocusObserver {
     public func focusChanged(_ focused: Bool) {
         if !focused {
@@ -49,14 +58,6 @@ public extension LoomHostView {
 }
 
 @_spi(LoomDesktop) extension LoomView {
-    public func raises(_ element: Element) -> Bool {
-        switch LoomRaisedSpace(of: element, raisesInLists: aboveNativesInScrolls && liftsContentOverMedia && mediaFollowsScroll) {
-        case .root?: return true
-        case .scroll?: return aboveNativesInScrolls
-        case nil: return false
-        }
-    }
-
     public var accessibilityRow: Element? {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
         return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
@@ -84,18 +85,8 @@ public extension LoomView {
     }
     var focusesKeyField: Bool { focusedInput.map { [.timePicker, .codeField, .keyEntry].contains($0.kind) } == true }
     var focusesCodeField: Bool { focusedInput?.kind == .codeField }
-    func keyFieldTakes(_ keyCode: UInt16) -> Bool { [48, 123, 124].contains(keyCode) && focusesKeyField }
-
-    func fieldKey(_ name: String, send: Bool) -> Bool {
-        guard let id = focusedFieldId else { return false }
-        return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
-    }
 
     func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
-
-    func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
-    }
 
     func elementActivated(_ element: Element) { activeElement = element }
 
@@ -132,6 +123,7 @@ public enum LoomShaders {
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
     private weak var view: LoomView?
+    var movesIn: LoomHostWindow? { view?.window }
     private let interval: Double
     private let tick: (Double) -> Void
     private var due = -Double.infinity
@@ -140,7 +132,7 @@ private final class LoomViewFrames: LoomHostMotionPlayer {
 
     func advance(to time: TimeInterval) -> Bool {
         guard let view else { return false }
-        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, time >= due - 0.001 else { return true }
+        guard view.showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), time >= due - 0.001 else { return true }
         due = time - due < interval ? due + interval : time + interval
         tick(time)
         return true
@@ -166,10 +158,6 @@ public extension LoomView {
 
     func renderedFrame(_ element: Element) -> CGRect {
         RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
-    }
-
-    func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
@@ -208,7 +196,7 @@ public extension LoomView {
         updateIfPending()
         guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
               let document = surface.snapshot(scale: pixels.scale) else { return nil }
-        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, scale: CGSize(width: 1, height: 1), opacity: Float(1)) }
         let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
         let whole = drawingHostedLayers(over: base, scale: pixels.scale)
         guard let region, region != bounds else { return whole }
@@ -258,9 +246,9 @@ public extension LoomView {
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
         switch event.eventKind {
-        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
+        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
-        case .scroll: return onHostScrollWheel?(event) == true || shouldScroll?(event) == false
+        case .scroll: return takesWheel(event) || shouldScroll?(event) == false
         default: return false
         }
     }
@@ -294,21 +282,6 @@ public extension LoomView {
     internal func focusTarget(of element: Element) -> LoomViewInput {
         if let current = window?.focusTarget as? LoomViewInput, current.view === self, current.element === element { return current }
         return LoomViewInput(element, in: self)
-    }
-
-    func passEvent() {
-        eventPassed = true
-        surface.passEvent()
-    }
-
-    @discardableResult
-    func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
-        guard runtime.document.handlers.contains(where: { $0.name == name }) else { return false }
-        let outer = eventPassed
-        eventPassed = false
-        let taken = handle(name, arguments, directInput: directInput) && !eventPassed
-        eventPassed = outer
-        return taken
     }
 }
 

@@ -2,6 +2,7 @@ import CLoomHost
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class FileDragTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
@@ -45,7 +46,8 @@ final class FileDragTests: XCTestCase {
 
     override func tearDown() {
         (FileDrag.add, FileDrag.show) = system
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.retitle) = ([], nil, nil, retitle)
+        Desktop.endDocuments()
+        Desktop.retitle = retitle
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -54,10 +56,10 @@ final class FileDragTests: XCTestCase {
         return (Float(p.x), Float(p.y))
     }
 
-    private func count() -> Int? { Desktop.screen?.runtime.value(of: "count")?.asInt }
+    private func count() -> Int? { Desktop.document?.runtime.value(of: "count")?.asInt }
 
     func testADocumentDragsTheFilesThatExist() throws {
-        let screen = try XCTUnwrap(Desktop.screen), missing = folder.appendingPathComponent("gone.png").path
+        let screen = try XCTUnwrap(Desktop.document), missing = folder.appendingPathComponent("gone.png").path
         XCTAssertEqual(screen.emitted?("dragFiles", [.list([.string(missing), .string(file), .string("")])]), true)
         XCTAssertEqual(screen.emitted?("dragFiles", [.string(folder.path)]), true)
         XCTAssertEqual(added, [file, folder.path])
@@ -68,7 +70,7 @@ final class FileDragTests: XCTestCase {
     }
 
     func testOnDragAsksForTheFiles() throws {
-        let screen = try XCTUnwrap(Desktop.screen)
+        let screen = try XCTUnwrap(Desktop.document)
         screen.runtime.set("files", .list([.string(file)]))
         let (x, y) = try point("row")
         mouse(0, x, y, 0, 0, 0)
@@ -82,7 +84,7 @@ final class FileDragTests: XCTestCase {
     }
 
     func testAPaddedViewIsDraggedByItsPicture() throws {
-        let screen = try XCTUnwrap(Desktop.screen), whole = try XCTUnwrap(screen.element(withId: "turned")).layoutFrameInRoot
+        let screen = try XCTUnwrap(Desktop.document), whole = try XCTUnwrap(screen.element(withId: "turned")).layoutFrameInRoot
         screen.runtime.set("files", .list([.string(file)]))
         let (x, y) = try point("turned")
         mouse(0, x, y, 0, 0, 0)
@@ -97,7 +99,7 @@ final class FileDragTests: XCTestCase {
     }
 
     func testAHostAndAProtectedViewShowNoPicture() throws {
-        let screen = try XCTUnwrap(Desktop.screen)
+        let screen = try XCTUnwrap(Desktop.document)
         screen.runtime.set("files", .list([.string(file)]))
         let (x, y) = try point("row")
         XCTAssertTrue(Desktop.dragFiles([file]))

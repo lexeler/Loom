@@ -414,24 +414,11 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         }
     }
 
-    public func sidebarRowHeight(forItemIndex index: Int) -> CGFloat? {
-        guard let r = sidebar.row(of: index) else { return nil }
-        return tableView(list, heightOfRow: r)
-    }
-
     public func sidebarRowRectInWindow(forItemIndex index: Int) -> NSRect? {
         guard isSidebarVisible, let r = sidebar.row(of: index), r >= 0, r < sidebar.rows.count else { return nil }
         let rect = list.rect(ofRow: r)
         guard !rect.isEmpty else { return nil }
         return list.convert(rect.insetBy(dx: 8, dy: 1), to: nil)
-    }
-
-    public func sidebarRowShowsSecondaryText(forItemIndex index: Int) -> Bool {
-        guard let r = sidebar.row(of: index),
-              let cell = list.view(atColumn: 0, row: r, makeIfNecessary: true) as? SidebarItemCellView else {
-            return false
-        }
-        return cell.isShowingSecondaryText
     }
 
     private func updateRowVisualState(_ rowIndex: Int) {
@@ -533,16 +520,6 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         quickOpenPalette.show(placeholder: "Quick Open — pages, plugins, projects…", emptyTitle: "No matching documents", entries: entries, parent: window) { [weak self] entry in
             if let idx = Int(entry.id) { self?.select(idx) }
         }
-    }
-
-    public func filterQuickOpen(_ query: String) {
-        quickOpenPalette.setQuery(query)
-    }
-
-    @discardableResult
-    public func confirmQuickOpen() -> Int? {
-        guard let entry = quickOpenPalette.confirmSelection(), let idx = Int(entry.id) else { return nil }
-        return idx
     }
 
     public func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool {

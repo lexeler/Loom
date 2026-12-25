@@ -22,18 +22,7 @@ public struct LoomCornerRadii: Hashable {
         bottomTrailing = corners.bottomTrailing
     }
 
-    func fitted(to size: CGSize, inset: CGFloat) -> LoomCornerGeometry {
-        LoomCornerGeometry(topLeading: topLeading, topTrailing: topTrailing,
-                           bottomLeading: bottomLeading, bottomTrailing: bottomTrailing)
-            .fitted(to: size, inset: inset, proportional: masked)
-    }
-
-    public var uniform: CGFloat? {
-        var value: CGFloat = 0
-        for r in [topLeading, topTrailing, bottomLeading, bottomTrailing] where r > 0 {
-            if value > 0 && r != value { return nil }
-            value = r
-        }
-        return value
-    }
+    private var geometry: LoomCornerGeometry { LoomCornerGeometry(topLeading: topLeading, topTrailing: topTrailing, bottomLeading: bottomLeading, bottomTrailing: bottomTrailing) }
+    func fitted(to size: CGSize, inset: CGFloat) -> LoomCornerGeometry { geometry.fitted(to: size, inset: inset, proportional: masked) }
+    public var uniform: CGFloat? { geometry.uniform }
 }

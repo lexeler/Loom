@@ -1,165 +1,67 @@
+import CoreText
 import Foundation
 import LoomCore
 
-public final class LoomSearchField: LoomSearchEditor {
-    public typealias State = LoomSearchFieldState
-    public typealias Snapshot = LoomSearchFieldSnapshot
+open class LoomSearchFieldBase: LoomSearchEditor {
+    public static let defaultEditorOnly = false
 
-    public struct Style {
-        public var background: CGColor
-        public var searchImage: CGImage
-        public var clearImage: CGImage
-        public var placeholder: String
-        public var textColor: CGColor
-        public var placeholderColor: CGColor
-        public var font: LoomFont
-        public var cornerRadius: CGFloat
-        public var imageScale: CGFloat
+    private var spinnerRun = LoomSpinnerRun()
+    private var loomEditor: LoomSearchEditorControl?
 
-        public init(background: CGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: CGColor, placeholderColor: CGColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
-            self.background = background
-            self.searchImage = searchImage
-            self.clearImage = clearImage
-            self.placeholder = placeholder
-            self.textColor = textColor
-            self.placeholderColor = placeholderColor
-            self.font = font
-            self.cornerRadius = cornerRadius
-            self.imageScale = imageScale
+    public var bareInsets: LoomSearchFieldLayout.BareInsets? {
+        didSet {
+            guard bareInsets != oldValue, let field else { return }
+            if (bareInsets == nil) != (oldValue == nil) { field.applyStyle() } else { field.layoutParts(animated: false) }
         }
     }
 
-    public private(set) var state: State = .none
-    public var onState: ((State, String?, Bool) -> Void)?
-    public var onText: ((String) -> Void)?
-    public var onResponder: ((Bool) -> Void)?
-    public var onSnapshot: ((Snapshot) -> Void)?
-    public var onEditCommand: ((LoomFieldCommand) -> Bool)?
-    public var onCancel: (() -> Void)?
-    public var onWindowDeparture: (() -> Void)?
-    public private(set) var snapshot = Snapshot(state: .none, query: "", responder: false)
-
-    public var isLoading = false {
-        didSet { if isLoading != oldValue { updateLoading() } }
+    var label = "" {
+        didSet {
+            guard label != oldValue, let field else { return }
+            styleInput(ink: field.style.textColor, title: field.style.placeholder)
+        }
     }
 
-    public private(set) var isResponder = false
-    public var isLeftOriented = false {
-        didSet { if isLeftOriented != oldValue { layoutParts(animated: false) } }
+    private var field: LoomSearchField? { self as? LoomSearchField }
+    var baseBareInsets: LoomSearchFieldLayout.BareInsets? { bareInsets }
+    var isBare: Bool { bareInsets != nil }
+    var scale: CGFloat { window?.loomRasterScale ?? LoomMenuScreen.main?.scale ?? 2 }
+    var spinnerFrame: CGRect { field?.layout.spinnerFrame ?? .zero }
+    var searchEditorControl: LoomNativeControl? { loomEditor }
+    var searchEditorView: LoomPlatformView? { scroll }
+    func clearFrame(scale: CGFloat) -> CGRect { field?.layout.clearFrame(scale: scale) ?? .zero }
+    public override var inputFrame: CGRect { field?.layout.inputFrame ?? .zero }
+
+    func configureField() {
+        setup = { [unowned self] in
+            let style = field!.style
+            return Setup(frame: editorOnly ? .zero : hostRect(inputFrame), font: style.font, ink: style.textColor, title: style.placeholder,
+                         hidden: !editorOnly && field?.state != .focus)
+        }
+        bidi = { storage, range in
+            TextKitLayout.bidiLine(storage, range: range, full: range).map { line in
+                (line.rightToLeftBase, { line.neighbor(of: $0, right: $1, text: storage.string as NSString) })
+            }
+        }
+        if !editorOnly { field?.applyStyle() }
     }
 
-    public var style: Style {
-        didSet { applyStyle() }
-    }
-
-    public var query: String { text }
-    public var isEmpty: Bool { query.isEmpty && !hasTokens }
-    public var hasTokens = false
-
-    private weak var loomPresentation: LoomView?
-    private var loomImages: LoomSearchImages?
-    private var loomEditor: LoomSearchEditorControl?
-    private var chrome = LoomSearchChromeState()
-    private var loomStateChanging = false
-    private var loomEditorPolicy: LoomRuntime?
-
-    public override func frameChanged(from old: CGRect) {
-        if frame.size != old.size { layoutParts(animated: false) } else { placeParts() }
-    }
-
-    public func installEditorPolicy(_ document: Document) {
-        guard editorOnly else { return }
-        loomEditorPolicy = LoomRuntime(document: document, trust: .app)
-    }
-
-    public func makeLoomPresentation(document: Document) -> LoomView {
-        precondition(editorOnly)
-        if let loomPresentation { return loomPresentation }
-        let assets = LoomSearchImages()
-        let presentation = LoomView(document: document, initialState: ["width": .double(frame.width), "height": .double(frame.height)], frame: frame,
-                                    images: assets, trust: .app, rendersInitially: false)
-        loomPresentation = presentation
+    func configureSearchPresentation(_ presentation: LoomView) {
         self.presentation = presentation
-        loomImages = assets
-        presentation.backgroundToken = "clear"
-        presentation.acceptsFocus = false
         presentation.usesAppKitAccessibility = true
         presentation.pointerTrackingRects = []
-        presentation.onHostPrimaryPointer = { [weak presentation] event, point in
-            guard let presentation else { return false }
-            if event.eventKind == .primaryDown {
-                _ = presentation.handle("searchPointerDown", [.double(point.x), .double(point.y)])
-            } else if event.eventKind == .primaryUp {
-                _ = presentation.handle("searchPointerUp", [.double(point.x), .double(point.y)])
-            }
-            return true
-        }
-        presentation.onHostScrollWheel = { [weak self] event in
-            guard let onScroll = self?.onScroll else { return false }
-            onScroll(event)
-            return true
-        }
         clearElement.setAccessibilityParent(presentation)
         _ = makeInput()
         if let scroll = releaseScroll() {
-            loomEditor = LoomSearchEditorControl(view: scroll) { [weak self] size in
-                self?.sizeEditor(for: size)
-            }
-        }
-        presentation.media = { [weak self] element, _ in
-            element.style.image == "search.editor" ? self?.loomEditor : nil
-        }
-        presentation.onWindowWillChange = { [weak self] next in
-            guard let self else { return }
-            if let window, window !== next { onWindowDeparture?() }
-            if next == nil { answerEditor(.windowDetached) }
-        }
-        presentation.onWindowChange = { [weak self] _ in self?.applyStyle() }
-        presentation.hostHitTest = { [weak self, weak presentation] point, fallback in
-            let hit = fallback()
-            guard let self, let presentation, let hit else { return hit }
-            if !model.showsText, let scroll, hit === scroll || hit.isDescendant(of: scroll) {
-                return presentation.bounds.contains(presentation.convert(point, from: presentation.superview)) ? presentation : nil
-            }
-            return hit
+            loomEditor = LoomSearchEditorControl(view: scroll) { [weak self] size in self?.sizeEditor(for: size) }
         }
         presentation.hostAccessibilityChildren = { [weak self, weak presentation] defaults in
-            guard let self, let presentation else { return defaults() }
-            if !model.showsText { return accessibilityFieldChildren(parent: presentation) }
+            guard let self, let field, let presentation else { return defaults() }
+            if !field.model.showsText { return accessibilityFieldChildren(parent: presentation) }
             let children = defaults() ?? []
             guard clearAccessibilityLabel != nil, loomClearFrame(in: presentation) != nil else { return children }
             return children + [clearElement]
         }
-        presentation.onEmit = { [weak self] event, _ in
-            guard let self else { return }
-            if event == "searchClear" {
-                requestCancel()
-            } else if event == "searchFocus" {
-                answerEditor(.pointer)
-            }
-        }
-        applyStyle()
-        presentation.updateNow()
-        return presentation
-    }
-
-    private func answerEditor(_ event: LoomSearchEditorEvent) {
-        switch event.answer(model, responder: isResponder, policy: loomEditorPolicy) {
-        case let .change(state, animated): change(state: state, animated: animated)
-        case .refocus: focusInput()
-        case .clear: setString("")
-        case nil: break
-        }
-    }
-
-    private func publishLoomChrome(animated: Bool) {
-        guard let loomPresentation else { return }
-        guard let value = chrome.update(model: model, layout: layout, isLeftOriented: isLeftOriented,
-                                        placeholder: loomImages?.placeholder ?? "", icon: loomImages?.search ?? "", clear: loomImages?.clear ?? "",
-                                        background: style.background.searchHex, radius: style.cornerRadius,
-                                        spinnerColor: style.textColor.inSRGB.searchHex) else { return }
-        input?.isHidden = !model.showsText
-        _ = loomPresentation.handle("searchChrome", [value, .bool(animated)])
     }
 
     private func loomClearFrame(in view: LoomView) -> CGRect? {
@@ -168,65 +70,18 @@ public final class LoomSearchField: LoomSearchEditor {
         return frame.isEmpty ? nil : frame
     }
 
-    public var tokensWidth: CGFloat = 0 {
-        didSet { if tokensWidth != oldValue { layoutParts(animated: false) } }
+    func searchWindowDidChange(_ change: LoomWindowChange) {}
+    func focusSearchInput() { focusInput() }
+    func didUpdateLoomChrome() { input?.isHidden = field?.model.showsText != true }
+
+    func applyLoomEditorStyle(_ style: LoomSearchField.Style) {
+        styleInput(ink: style.textColor, title: style.placeholder)
     }
 
-    public var isClearHidden = false {
-        didSet { if isClearHidden != oldValue { updateLoading() } }
-    }
-
-    public var bareInsets: LoomSearchFieldLayout.BareInsets? {
-        didSet {
-            guard bareInsets != oldValue else { return }
-            if (bareInsets == nil) != (oldValue == nil) { applyStyle() } else { layoutParts(animated: false) }
-        }
-    }
-
-    var isBare: Bool { bareInsets != nil }
-    private var placeholderSize = CGSize.zero
-    private var searchImageSize: CGSize { imageSize(style.searchImage) }
-    private var clearSize: CGSize { imageSize(style.clearImage) }
-    private var lock = false
-    private var becoming = false
-
-    public convenience init(frame: CGRect, style: Style) {
-        self.init(frame: frame, style: style, editorOnly: false)
-    }
-
-    public init(frame: CGRect, style: Style, editorOnly: Bool) {
-        self.style = style
-        super.init(frame: frame, editorOnly: editorOnly)
-        setup = { [unowned self] in
-            Setup(frame: editorOnly ? .zero : hostRect(inputFrame), font: self.style.font, ink: self.style.textColor, title: self.style.placeholder,
-                  hidden: !editorOnly && state != .focus)
-        }
-        bidi = { storage, range in
-            TextKitLayout.bidiLine(storage, range: range, full: range).map { line in
-                (line.rightToLeftBase, { line.neighbor(of: $0, right: $1, text: storage.string as NSString) })
-            }
-        }
-        if !editorOnly { applyStyle() }
-    }
-
-    public override func backingPropertiesChanged() { applyStyle() }
-
-    var scale: CGFloat { window?.loomRasterScale ?? LoomMenuScreen.main?.scale ?? 2 }
-
-    private func applyStyle() {
-        if editorOnly && loomPresentation == nil { return }
-        let image = LoomSearchField.placeholderImage(style.placeholder, font: style.font, color: style.placeholderColor, scale: scale)
-        if let loomImages {
-            placeholderSize = image.size
-            loomImages.update(search: style.searchImage, clear: style.clearImage, placeholder: image.image)
-            styleInput(ink: style.textColor, title: style.placeholder)
-            publishLoomChrome(animated: false)
-            return
-        }
+    func applyNativeStyle(_ style: LoomSearchField.Style, placeholderImage: CGImage?) {
         layer.backgroundColor = isBare ? nil : style.background
         layer.cornerRadius = isBare ? 0 : style.cornerRadius
-        placeholderSize = image.size
-        placeholder.contents = isBare ? nil : image.image
+        placeholder.contents = isBare ? nil : placeholderImage
         placeholder.contentsScale = scale
         icon.contents = isBare ? nil : style.searchImage
         icon.contentsScale = scale
@@ -234,20 +89,24 @@ public final class LoomSearchField: LoomSearchEditor {
         clear.contentsScale = scale
         styleInput(ink: style.textColor, title: style.placeholder)
         spinnerRun.stop()
-        updateLoading()
+        loadingDidChange()
         layoutParts(animated: false)
     }
 
-    private var spinnerRun = LoomSpinnerRun()
+    static func drawPlaceholder(_ line: CTLine, string: String, font: LoomFont, color: CGColor, raster: LoomSearchPlaceholderRasterPlan, scale: CGFloat) -> CGImage? {
+        guard let pixels = raster.pixelSize(scale: scale),
+              let ctx = LoomRasterSpace.context(width: pixels.width, height: pixels.height) else { return nil }
+        ctx.drawPlaceholder(line, at: raster.textOrigin, height: pixels.height, scale: scale)
+        return ctx.makeImage()
+    }
 
-    var spinnerFrame: CGRect { layout.spinnerFrame }
-
-    private func updateLoading() {
+    func loadingDidChange() {
+        guard let field else { return }
         if editorOnly {
-            if !loomStateChanging { publishLoomChrome(animated: false) }
+            field.publishLoomChrome(animated: false)
             return
         }
-        let model = self.model, loading = model.showsSpinner
+        let model = field.model, loading = model.showsSpinner
         spinner.isHidden = !loading
         clear.isHidden = !model.showsClear
         guard loading else {
@@ -256,7 +115,7 @@ public final class LoomSearchField: LoomSearchEditor {
             spinnerRun.stop()
             return
         }
-        let color = style.textColor.inSRGB
+        let color = field.style.textColor.inSRGB
         let key = LoomSpinnerKey(color: ImageLayer.colorKey(color), width: LoomSearchFieldLayout.spinnerSize.width, height: LoomSearchFieldLayout.spinnerSize.height, scale: scale)
         guard spinnerRun.restarts(key, isRunning: spinner.animation(forKey: "spin") != nil) else { return }
         spinner.contentsScale = scale
@@ -264,62 +123,16 @@ public final class LoomSearchField: LoomSearchEditor {
         spinner.spin(frames)
     }
 
-    private func report() {
-        let next = Snapshot.reported(state: state, text: query, responder: isResponder)
-        guard next != snapshot else { return }
-        snapshot = next
-        onSnapshot?(next)
-    }
+    func layoutDidChange(animated: Bool) { layoutParts(animated: animated) }
 
-    static func placeholderImage(_ string: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (image: CGImage?, size: CGSize) {
-        let line = LoomCoreTextBackend.line(string, font: font, ink: color)
-        let lineHeight = LoomTextBaseline.lineHeight(font)
-        let spacing = LoomTextBaseline.spacing(lineHeight: lineHeight)
-        let lift = LoomTextBaseline.lift(font, lineHeight: lineHeight, spacing: spacing)
-        let raster = LoomSearchPlaceholderRasterPlan(lineWidth: LoomTypesetter.lineWidth(line), lineHeight: lineHeight, baselineLift: lift)
-        guard let pixels = raster.pixelSize(scale: scale),
-              let ctx = LoomRasterSpace.context(width: pixels.width, height: pixels.height) else { return (nil, raster.size) }
-        ctx.drawPlaceholder(line, at: raster.textOrigin, height: pixels.height, scale: scale)
-        return (ctx.makeImage(), raster.size)
-    }
-
-    private func imageSize(_ image: CGImage) -> CGSize {
-        LoomSearchFieldGeometry.imageSize(width: image.width, height: image.height, scale: style.imageScale)
-    }
-
-    private var model: LoomSearchFieldModel {
-        LoomSearchFieldModel(state: state, hasText: !query.isEmpty, hasTokens: hasTokens, isLoading: isLoading, isClearHidden: isClearHidden, isBare: isBare)
-    }
-
-    private var layout: LoomSearchFieldLayout {
-        LoomSearchFieldLayout(size: bounds.size, placeholderSize: placeholderSize, searchImageSize: searchImageSize, clearSize: clearSize, tokensWidth: tokensWidth,
-                              alignsLeft: isLeftOriented || model.showsText, bareInsets: bareInsets)
-    }
-
-    func clearFrame(scale: CGFloat) -> CGRect { layout.clearFrame(scale: scale) }
-    public override var inputFrame: CGRect { layout.inputFrame }
-
-    public func setSize(_ size: CGSize, animated: Bool) {
+    func layoutParts(animated: Bool) {
+        guard let field else { return }
         if editorOnly {
-            guard let loomPresentation, loomPresentation.frame.size != size else { return }
-            _ = loomPresentation.handle("searchResize", [.bool(animated)])
-            loomPresentation.setFrameSize(size)
-            return
-        }
-        guard animated, size != frame.size else {
-            frame.size = size
-            return
-        }
-        animateResize { frame.size = size }
-    }
-
-    private func layoutParts(animated: Bool) {
-        if editorOnly {
-            if !loomStateChanging { publishLoomChrome(animated: animated) }
+            field.publishLoomChrome(animated: animated)
             return
         }
         if layer.bounds.size != frame.size { layer.bounds = bounds }
-        let layout = self.layout, h = layout.holderFrame
+        let layout = field.layout, h = layout.holderFrame
         icon.frame = layout.iconFrame
         placeholder.frame = layout.placeholderFrame
         let moves = holder.frame.minX != h.minX
@@ -330,120 +143,61 @@ public final class LoomSearchField: LoomSearchEditor {
         spinner.frame = layout.spinnerFrame
         placeParts()
         if slides {
-            slideHolder(by: previousX - h.minX, editor: state == .focus)
+            slideHolder(by: previousX - h.minX, editor: field.state == .focus)
         } else if moves {
             holder.removeAnimation(forKey: "search.slide")
         }
-        if moves && (!animated || state == .none) {
+        if moves && (!animated || field.state == .none) {
             input?.layer?.removeAnimation(forKey: "search.slide")
         }
     }
 
-    public override func editorFocused(_ focused: Bool) {
-        guard isResponder != focused else { return }
-        isResponder = focused
-        onResponder?(focused)
+    func enterFocusState() {
+        let input = makeInput()
+        if scroll?.isHidden == true { scroll?.isHidden = false }
+        input.isHidden = false
+        if field?.becoming != true { focusInput() }
+    }
+
+    func leaveFocusState() {
+        resignInput()
+        if !editorOnly { scroll?.isHidden = true }
+        if let input, !input.string.isEmpty { input.string = "" }
+    }
+
+    func didTransitionState(focused: Bool, animated: Bool) {
+        guard !editorOnly else { return }
         if focused {
-            becoming = true
-            answerEditor(.became)
-            becoming = false
-        } else if !lock {
-            answerEditor(.resigned)
-        }
-        report()
-    }
-
-    public func change(state: State, animated: Bool) {
-        guard state != self.state, !lock, isEnabled || state == .none else { return }
-        self.state = state
-        loomStateChanging = true
-        lock = true
-        if state == .focus {
-            let input = makeInput()
-            if scroll?.isHidden == true { scroll?.isHidden = false }
-            input.isHidden = false
-            if !becoming { focusInput() }
-            lock = false
-            if !isEnabled, isEmpty {
-                change(state: .none, animated: false)
-                return
-            }
-            if !editorOnly {
-                clear.isHidden = false
-                clear.opacity = 1
-                if animated { fadeClear(from: 0, to: 1) }
-            }
+            clear.isHidden = false
+            clear.opacity = 1
+            if animated { fadeClear(from: 0, to: 1) }
         } else {
-            resignInput()
-            if !editorOnly { scroll?.isHidden = true }
-            if let input, !input.string.isEmpty { input.string = "" }
-            lock = false
-            if !editorOnly {
-                placeholder.isHidden = false
-                clear.isHidden = true
-                if animated { fadeClear(from: 1, to: 0) }
-                clear.opacity = 0
-            }
+            placeholder.isHidden = false
+            clear.isHidden = true
+            if animated { fadeClear(from: 1, to: 0) }
+            clear.opacity = 0
         }
-        let text = LoomSearchFieldText.query(query)
-        updateLoading()
-        onState?(state, state == .none ? nil : text, animated)
-        report()
-        loomStateChanging = false
-        layoutParts(animated: animated)
     }
 
-    public func setString(_ string: String) {
+    func applyEditorString(_ string: String) {
         if string.isEmpty, input == nil { return }
-        fillInput(LoomSearchFieldText.singleLine(string))
+        fillInput(string)
     }
 
-    public func cancel(_ animated: Bool) {
-        change(state: .none, animated: animated)
-    }
-
-    public override func requestCancel() {
-        if let onCancel { onCancel() } else { cancelSearch() }
-    }
-
-    public func cancelSearch() {
-        answerEditor(.cancel)
-    }
-
-    public func focus(animated: Bool = true) {
-        guard isEnabled else { return }
-        if state == .focus { cancelSearch() } else { change(state: .focus, animated: animated) }
-    }
-
-    public override func editorAccepts(_ string: String?, in range: NSRange, isEmpty: Bool) -> Bool {
-        let replacement = LoomSearchFieldReplacement(string, range: range, fieldIsEmpty: isEmpty)
-        guard let policy = loomEditorPolicy else { return replacement.isAccepted }
-        guard policy.handle("searchValidateReplacement", [.bool(replacement.insertsAtStart), .bool(replacement.isBlank), .bool(replacement.isNewline), .bool(replacement.fieldIsEmpty)]),
-              case let .bool(allowed)? = policy.value(of: "allowsReplacement") else { return false }
-        return allowed
-    }
-
-    public override func editorChanged() {
-        guard let input else { return }
-        if !input.hasMarkedText(), let storage = input.textStorage {
-            LoomWritingDirection.alignParagraphs(storage, around: NSRange(location: 0, length: storage.length))
-        }
-        let trimmed = LoomSearchChromeState.trimmed(input.string)
-        if trimmed != input.string {
-            setString(trimmed)
+    func resizeHost(to size: CGSize, animated: Bool) {
+        guard animated, size != frame.size else {
+            frame.size = size
             return
         }
-        onText?(LoomSearchFieldText.query(trimmed))
-        report()
-        showTypedText()
+        animateResize { frame.size = size }
     }
 
     private func showTypedText() {
-        guard input != nil else { return }
-        switch LoomSearchChromeState.typedText(model, editorOnly: editorOnly, changing: loomStateChanging) {
+        guard let field, input != nil else { return }
+        switch LoomSearchChromeState.typedText(field.model, editorOnly: editorOnly, changing: field.loomStateChanging) {
         case let .editor(publish):
             layoutInput()
-            if publish { publishLoomChrome(animated: false) }
+            if publish { field.publishLoomChrome(animated: false) }
         case let .focused(hidden):
             if placeholder.isHidden != hidden { placeholder.isHidden = hidden }
             layoutInput()
@@ -451,53 +205,76 @@ public final class LoomSearchField: LoomSearchEditor {
             if placeholder.isHidden != hidden { placeholder.isHidden = hidden }
             if scroll?.isHidden != !shown { scroll?.isHidden = !shown }
             clear.opacity = shown ? 1 : 0
-            updateLoading()
+            loadingDidChange()
             layoutParts(animated: false)
         }
+    }
+
+    public override func frameChanged(from old: CGRect) {
+        if frame.size != old.size { layoutParts(animated: false) } else { placeParts() }
+    }
+
+    public override func backingPropertiesChanged() { field?.applyStyle() }
+    public override func editorFocused(_ focused: Bool) { field?.performResponderChange(focused) }
+
+    public override func editorAccepts(_ string: String?, in range: NSRange, isEmpty: Bool) -> Bool {
+        field?.validateReplacement(string, in: range, isEmpty: isEmpty) ?? false
+    }
+
+    public override func editorChanged() {
+        guard let field, let input else { return }
+        if !input.hasMarkedText(), let storage = input.textStorage {
+            LoomWritingDirection.alignParagraphs(storage, around: NSRange(location: 0, length: storage.length))
+        }
+        let trimmed = LoomSearchChromeState.trimmed(input.string)
+        if trimmed != input.string {
+            field.setString(trimmed)
+            return
+        }
+        field.onText?(LoomSearchFieldText.query(trimmed))
+        field.reportSnapshot()
+        showTypedText()
     }
 
     public override func editorMoved() { showTypedText() }
 
     public override func editorHandles(_ command: Selector) -> Bool {
-        guard let onEditCommand, let command = LoomFieldCommand(NSStringFromSelector(command)) else { return false }
+        guard let onEditCommand = field?.onEditCommand, let command = LoomFieldCommand(NSStringFromSelector(command)) else { return false }
         return onEditCommand(command)
     }
 
     public override func editorCancelled() {
-        setString("")
-        focus()
+        field?.setString("")
+        field?.focus()
     }
 
-    public override func editorEditing(_ began: Bool) {
-        answerEditor(began ? .editingBegan : .editingEnded)
-    }
-
-    public override func editorLeaves(for newWindow: LoomHostWindow?) {
-        if window !== newWindow { onWindowDeparture?() }
-        if newWindow == nil { answerEditor(.windowDetached) }
-    }
+    public override func editorEditing(_ began: Bool) { field?.answerEditor(began ? .editingBegan : .editingEnded) }
+    public override func editorLeaves(for newWindow: LoomHostWindow?) { field?.handleWindowDeparture(to: newWindow) }
 
     public override func mouseDown(at p: CGPoint) {
-        guard isEnabled, !editorOnly else { return }
-        pressedClear = model.pressesClear(at: p, in: layout, scale: scale)
+        guard let field, isEnabled, !editorOnly else { return }
+        pressedClear = field.model.pressesClear(at: p, in: field.layout, scale: scale)
     }
 
     public override func mouseUp(at p: CGPoint) {
-        guard let pressedClear else { return }
+        guard let field, let pressedClear else { return }
         self.pressedClear = nil
-        switch model.release(at: p, pressedClear: pressedClear, isResponder: isResponder, in: layout, scale: scale) {
+        switch field.model.release(at: p, pressedClear: pressedClear, isResponder: field.isResponder, in: field.layout, scale: scale) {
         case .ignore: break
         case .cancel: requestCancel()
-        case .focus: change(state: .focus, animated: true)
+        case .focus: field.change(state: .focus, animated: true)
         case .refocus: focusInput()
         }
     }
 
-    public override var accessibilityShowsField: Bool { editorOnly ? !model.showsText : scroll?.isHidden != false }
+    public override var accessibilityShowsField: Bool {
+        guard let field else { return false }
+        return editorOnly ? !field.model.showsText : scroll?.isHidden != false
+    }
 
     public override func accessibilityPress() -> Bool {
         guard isEnabled else { return false }
-        answerEditor(.accessibility)
+        field?.answerEditor(.accessibility)
         return true
     }
 
@@ -512,27 +289,26 @@ public final class LoomSearchField: LoomSearchEditor {
     }
 
     public override var showsClearForAccessibility: Bool {
-        isEnabled && !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || model.showsSpinner)
+        guard let field else { return false }
+        return isEnabled && !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || field.model.showsSpinner)
     }
 
-    public override var accessibleTitle: String { label.isEmpty ? style.placeholder : label }
-
-    var label = "" {
-        didSet { if label != oldValue { styleInput(ink: style.textColor, title: style.placeholder) } }
+    public override var accessibleTitle: String {
+        label.isEmpty ? (field?.style.placeholder ?? "") : label
     }
 
     public override var clearScreenFrame: CGRect {
-        guard window != nil else { return .zero }
+        guard let field, window != nil else { return .zero }
         if editorOnly {
-            guard let loomPresentation, let frame = loomClearFrame(in: loomPresentation) else { return .zero }
-            return loomPresentation.screenRect(frame)
+            guard let presentation = field.loomPresentation, let frame = loomClearFrame(in: presentation) else { return .zero }
+            return presentation.screenRect(frame)
         }
-        return host?.screenRect(hostRect(model.showsSpinner ? spinner.frame : clear.frame)) ?? .zero
+        return host?.screenRect(hostRect(field.model.showsSpinner ? spinner.frame : clear.frame)) ?? .zero
     }
 
     public override var screenFrame: CGRect {
         guard window != nil else { return .zero }
-        if let loomPresentation { return loomPresentation.screenRect(loomPresentation.bounds) }
+        if let presentation = field?.loomPresentation { return presentation.screenRect(presentation.bounds) }
         return host?.screenRect(hostRect(bounds)) ?? .zero
     }
 }

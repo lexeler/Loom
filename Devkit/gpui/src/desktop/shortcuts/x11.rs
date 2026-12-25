@@ -225,6 +225,12 @@ mod tests {
         }
     }
 
+    // Xvfb starts over when its last client leaves, and a client that arrives meanwhile cannot connect: one connection stays until the process ends
+    fn keep_the_server_up() {
+        static HELD: std::sync::OnceLock<Server> = std::sync::OnceLock::new();
+        HELD.get_or_init(|| Server::connect().unwrap());
+    }
+
     fn threads() -> usize {
         let names = fs::read_dir("/proc/self/task").unwrap().filter_map(|task| fs::read_to_string(task.unwrap().path().join("comm")).ok());
         names.filter(|name| name.trim() == "loom-raw-input").count()
@@ -244,6 +250,7 @@ mod tests {
     #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
     fn keys_are_heard_behind_another_window_until_the_listener_ends() {
         assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        keep_the_server_up();
         let other = Server::connect().unwrap();
         let connection = &other.connection;
         let window = connection.generate_id().unwrap();
@@ -300,6 +307,7 @@ mod tests {
     #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
     fn locked_modifiers_change_no_key() {
         assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        keep_the_server_up();
         let other = Server::connect().unwrap();
         let connection = &other.connection;
         let fake = |kind: u8, detail: u8| connection.xtest_fake_input(kind, detail, 0, x11rb::NONE, 0, 0, 0).unwrap().check().unwrap();
@@ -330,6 +338,7 @@ mod tests {
     #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
     fn a_lost_connection_ends_the_thread() {
         assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        keep_the_server_up();
         let server = Server::connect().unwrap();
         server.select().unwrap();
         let client = server.connection.generate_id().unwrap();

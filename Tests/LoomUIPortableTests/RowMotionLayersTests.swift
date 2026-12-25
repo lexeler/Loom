@@ -35,6 +35,15 @@ final class RowMotionLayersTests: XCTestCase {
         XCTAssertEqual(row.innerStart(of: fresh, from: old, to: target, settled: CGRect(x: 0, y: 95, width: 5, height: 5)), 65)
     }
 
+    func testADrawnPartSlidesByItsMiddleWhereSizesChange() {
+        let old = CGRect(x: 10, y: 100, width: 40, height: 20), new = CGRect(x: 50, y: 160, width: 60, height: 80)
+        for (resizes, grows, from, to) in [(false, false, CGPoint(x: 80, y: 100), CGPoint(x: 80, y: 160)), (true, false, CGPoint(x: 30, y: 100), CGPoint(x: 80, y: 160)), (true, true, CGPoint(x: 30, y: 110), CGPoint(x: 80, y: 200))] {
+            let path = LoomRowCapture.drawnPath(from: old, to: new, resizes: resizes, grows: grows)
+            XCTAssertEqual(path.from, from, "\(resizes) \(grows)")
+            XCTAssertEqual(path.to, to, "\(resizes) \(grows)")
+        }
+    }
+
     func testAClipCoversTheRowFromItsTopEdge() {
         let row = CGRect(x: 10, y: 100, width: 50, height: 40)
         XCTAssertEqual(LoomRowCapture.clipRegion(of: row, height: 60, down: 1), CGRect(x: -40, y: 100, width: 150, height: 60))
@@ -50,11 +59,15 @@ final class RowMotionLayersTests: XCTestCase {
         tops[ObjectIdentifier(deep)] = 45
         tops[ObjectIdentifier(close)] = 10
         var settled: [(Layer, Layer, CGFloat)] = []
-        motion.hold(root, start: 0, end: 100, captured: tops) { settled.append(($0, $1, $2)) }
+        motion.hold(root, start: 0, end: 100, captured: tops, movesItself: { _ in false }) { settled.append(($0, $1, $2)) }
         XCTAssertEqual(settled.map(\.2), [-10, 15, 0])
         XCTAssertTrue(settled[0].0 === moved && settled[0].1 === root)
         XCTAssertTrue(settled[1].0 === deep && settled[1].1 === moved)
         XCTAssertTrue(settled[2].0 === close)
+        settled = []
+        motion.hold(root, start: 0, end: 100, captured: tops, movesItself: { $0 === moved }) { settled.append(($0, $1, $2)) }
+        XCTAssertEqual(settled.map(\.2), [15, 0])
+        XCTAssertTrue(settled[0].0 === deep && settled[1].0 === close)
     }
 
     func testCaptureStopsAtItsDepthAndItsCount() {
@@ -81,6 +94,7 @@ final class RowMotionLayersTests: XCTestCase {
             Rect().id("loose")
             Media("a").id("own")
             Media("b").id("covered")
+            Media("c").id("again")
         }
         """), trust: .app)
         let root = try XCTUnwrap(runtime.root)
@@ -97,10 +111,21 @@ final class RowMotionLayersTests: XCTestCase {
         }
         let drawn = LoomRowLayers.drawn(in: root, parent: \Layer.parent)
         XCTAssertEqual(drawn.map(ObjectIdentifier.init), [card, lifted].map(ObjectIdentifier.init))
-        let hosts = ["own": own, "covered": covered]
+        let hosts = ["own": own, "covered": covered, "again": own]
         let hosted = LoomRowLayers.hosted(in: root, outside: drawn, parent: \Layer.parent) { hosts[$0.style.id] }
         XCTAssertEqual(hosted.map(ObjectIdentifier.init), [ObjectIdentifier(own)])
         XCTAssertTrue(own.parent === stage)
+    }
+
+    func testANativeStartsWhereItWasUnlessItsRowEnters() {
+        let native = Layer(), other = Layer(), place = CGRect(x: 4, y: 60, width: 8, height: 8)
+        let row = LoomRowCapture(frame: CGRect(x: 0, y: 50, width: 40, height: 20), wasClipping: false, drawnFrames: [:], nativeFrames: [ObjectIdentifier(native): place], inner: [:])
+        for entry in [.stays, [.stays, .fades]] as [LoomRowEntry] {
+            XCTAssertEqual(entry.nativeStart(of: native, in: row), place)
+            XCTAssertNil(entry.nativeStart(of: other, in: row))
+            XCTAssertNil(entry.nativeStart(of: native, in: nil))
+        }
+        for entry in [[], .fades, .enters, [.stays, .enters]] as [LoomRowEntry] { XCTAssertNil(entry.nativeStart(of: native, in: row), "\(entry.rawValue)") }
     }
 
     func testAFollowKeepsShiftsOrReplacesItsTrack() throws {

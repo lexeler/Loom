@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -155,6 +156,15 @@ final class RowReplayTests: XCTestCase {
                 XCTAssertEqual(copied.replayed, scrolls ? (copiesWhileScrolling ? scrolled : 0) : (copiesAtRest ? still : 0), "\(icon), scrolls: \(scrolls)")
                 XCTAssertEqual(copied.picture, painted.picture, "\(icon), scrolls: \(scrolls)")
             }
+        }
+    }
+
+    func testARowWithASpinnerIsPaintedAgain() throws {
+        let spinner = "Spinner().frame(width: 24, height: 24)"
+        for scrolls in [false, true] {
+            let painted = try shelf(spinner, steps: 6, scrolls: scrolls, reuses: false), copied = try shelf(spinner, steps: 6, scrolls: scrolls)
+            XCTAssertEqual(copied.replayed, 0, "scrolls: \(scrolls)")
+            XCTAssertEqual(copied.picture, painted.picture, "scrolls: \(scrolls)")
         }
     }
 
@@ -783,6 +793,64 @@ final class RowReplayTests: XCTestCase {
             return step < 16
         }))
         return (picture, screen.painter.replayed)
+    }
+
+    private func slide(_ places: [CGPoint], width: Double = 200, scale: Float, reuses: Bool) throws -> (picture: Data, replays: [Int]) {
+        let size = CGSize(width: 200, height: 180)
+        func place(_ p: CGPoint) -> [String: Value] { ["x": .double(Double(p.x)), "y": .double(Double(p.y))] }
+        let window = try Screen(document: LoomCompiler.compile("""
+        state x = 0
+        state y = 0
+        ZStack(alignment: .topLeading) { Media("child").frame(width: \(width), height: 180).offset(x: x, y: y) }.fillWidth().fillHeight()
+        """), title: "", size: size, state: place(places[0]))
+        let child = try Screen(document: LoomCompiler.compile("""
+        ScrollView {
+            List(spacing: 2) {
+                for i in range(0, 9) key i {
+                    HStack(spacing: 6) { Rect().fill("accent").frame(width: 30, height: 14); Text("Song"); Spacer(); Text("no. " + i); Rect().fill("red").frame(width: 12, height: 14) }.padding(3).fillWidth()
+                }
+            }
+        }
+        """), title: "", size: CGSize(width: width, height: 180), state: [:])
+        window.embedded = { _ in child }
+        var time = 0.0, counts: [Int] = []
+        for screen in [window, child] {
+            screen.painter.reusesRows = reuses
+            screen.clock.uptime = { time }
+        }
+        let picture = try picture(Film(size: size, scale: scale, frame: { window.frame(size, scale: $0, time: time) }, step: { step in
+            counts.append(child.painter.replayed)
+            guard step + 1 < places.count else { return false }
+            time = Double(step + 1) / 60
+            window.show(place(places[step + 1]))
+            return true
+        }))
+        return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
+    }
+
+    func testRowsOfADocumentThatSlidesPastTheEdgeOfTheWindow() throws {
+        let ways: [[CGPoint]] = [
+            [190, 190, 150, 90, 30, 0, 0].map { CGPoint(x: $0, y: 0) },
+            [-190, -190, -110, -40, 0, 0].map { CGPoint(x: $0, y: 0) },
+            [0, 0, -60, -170, -170, -60, 0].map { CGPoint(x: $0, y: 0) },
+            [170, 170, 95, 20, 0, 0].map { CGPoint(x: 0, y: $0) },
+            [-171, -171, -88, -9, 0, 0].map { CGPoint(x: 0, y: $0) }
+        ]
+        for way in ways {
+            for count in 2...way.count {
+                for scale in [Float(1), 2] {
+                    let places = Array(way.prefix(count)), painted = try slide(places, scale: scale, reuses: false), replayed = try slide(places, scale: scale, reuses: true)
+                    XCTAssertEqual(replayed.picture, painted.picture, "\(places) at \(scale)x")
+                }
+            }
+        }
+    }
+
+    func testRowsOfADocumentThatMovesInsideTheWindowAreCopied() throws {
+        let places = [0, 0, 10, 30, 60, 80].map { CGPoint(x: $0, y: 0) }
+        let painted = try slide(places, width: 120, scale: 2, reuses: false), replayed = try slide(places, width: 120, scale: 2, reuses: true)
+        XCTAssertEqual(replayed.picture, painted.picture)
+        XCTAssertGreaterThan(try XCTUnwrap(replayed.replays[1...].min()), 5)
     }
 
     func testAChildPastTheWindowComesBackWithItsRow() throws {

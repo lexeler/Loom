@@ -3,6 +3,7 @@ import Foundation
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class DocumentTests: XCTestCase {
     private var folder: URL!

@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -116,6 +117,13 @@ final class VectorPictureTests: XCTestCase {
         let three = two + "<rect x='20' width='60' height='100' fill='red'/>"
         XCTAssertEqual(try shot("<g opacity='.5'>\(two)</g>"), try shot("<g opacity='.5'>\(three)</g>"))
         XCTAssertNotEqual(try shot("<g opacity='.5'>\(two)</g>"), try shot(two))
+    }
+
+    func testStrokeReachUsesSharedSqrtTwoLimit() throws {
+        let separated = "<g opacity='.5'><path d='M10 10 H90' fill='none' stroke='red' stroke-width='10' stroke-linejoin='round'/><path d='M10 24.5 H90' fill='none' stroke='blue' stroke-width='10' stroke-linejoin='round'/></g>"
+        let touching = "<g opacity='.5'><path d='M10 10 H90' fill='none' stroke='red' stroke-width='10' stroke-linejoin='round'/><path d='M10 24 H90' fill='none' stroke='blue' stroke-width='10' stroke-linejoin='round'/></g>"
+        XCTAssertFalse(try needsPicture(separated, at: Affine()))
+        XCTAssertTrue(try needsPicture(touching, at: Affine()))
     }
 
     func testAStretchedStrokeMatchesTheStretchedOutline() throws {

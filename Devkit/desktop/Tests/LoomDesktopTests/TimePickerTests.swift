@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -382,9 +383,8 @@ final class TimePickerTests: XCTestCase {
     func testFieldNamesComeFromTheHostsStrings() throws {
         let screen = try open("[\"hours\": 9, \"minutes\": 5]")
         XCTAssertEqual(nodes(screen).map(\.label), ["Time", "Hours", "Minutes"])
-        let access = Access(screen: screen, type: try typesetter(), field: nil, timeEntry: nil, texts: FieldTexts(), strings: ["VoiceOver.Common.Time": "Zeit", "VoiceOver.Common.Hours": "Stunden"],
-                            place: { _ in Affine() }, embedded: { _ in nil })
-        XCTAssertEqual(access.nodes(try picker(screen)).map(\.label), ["Zeit", "Stunden", "Minutes"])
+        screen.environment.strings = ["VoiceOver.Common.Time": "Zeit", "VoiceOver.Common.Hours": "Stunden"]
+        XCTAssertEqual(nodes(screen).map(\.label), ["Zeit", "Stunden", "Minutes"])
     }
 
     func testAScreenReaderStepsAFieldAroundItsEnds() throws {

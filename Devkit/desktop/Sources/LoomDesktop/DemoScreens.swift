@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomRenderer
 
 enum DemoScreens {
     static func list(_ base: URL) throws -> [(title: String, file: URL)] {

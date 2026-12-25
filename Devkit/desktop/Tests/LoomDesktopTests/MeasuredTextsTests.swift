@@ -1,6 +1,7 @@
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class MeasuredTextsTests: XCTestCase {
     private static let questions: [[Value]] = [

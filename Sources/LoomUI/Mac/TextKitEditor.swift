@@ -4,7 +4,6 @@ import LoomCore
 public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
     private let textKit: TextKitLayout
     private let undoHistory: EditorUndoManager
-    public private(set) weak var view: LoomView?
 
     public var textStorage: NSTextStorage { textKit.storage }
     public var layoutManager: NSLayoutManager { textKit.manager }
@@ -15,7 +14,6 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
 
     public var commandHandler: ((Selector, Any?) -> Bool)?
     public var commandValidator: ((Selector) -> Bool?)?
-    public var keyHandler: ((NSEvent) -> Bool)?
     public var menuProvider: ((NSEvent) -> NSMenu?)?
     public var showsStandardMenu = true
     public var usesCalibratedTextDrawing = false { didSet { refresh() } }
@@ -59,17 +57,9 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         if let spellDocumentTag { NSSpellChecker.shared.closeSpellDocument(withTag: spellDocumentTag) }
     }
 
-    public func attach(to view: LoomView) {
-        self.view = view
-        view.documentTextInput = self
-        view.onHostPrimaryPointer = { [weak self] event, point in self?.routePointer(event, at: point) ?? false }
-        view.onKeyboardFocus = { [weak self] focused in self?.setFocused(focused) }
-        view.onHostLayout = { [weak self] in self?.layout() }
-        view.onHostScrollWheel = { [weak self] event in self?.handleScrollWheel(event) ?? false }
-        focused = view.window?.firstResponder === view
+    override func didAttach(to _: LoomView) {
         Self.registerServiceTypes()
         applyBackground()
-        layout()
     }
 
     func applyBackground() {
@@ -78,22 +68,9 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         view.layer?.backgroundColor = backgroundColor?.cgColor
     }
 
-    public func detach() {
-        guard let view else { return }
-        unmark()
-        if view.documentTextInput === self { view.documentTextInput = nil }
-        view.onHostPrimaryPointer = nil
-        view.onKeyboardFocus = nil
-        view.onHostLayout = nil
-        view.onHostScrollWheel = nil
+    override func didDetach(from view: LoomView) {
         view.setContextualPaint(nil)
         if backgroundColor != nil { view.layer?.backgroundColor = nil }
-        setFocused(false)
-        self.view = nil
-    }
-
-    public func handleKey(_ event: NSEvent) -> Bool {
-        keyHandler?(event) ?? false
     }
 
     public func menu(for event: NSEvent) -> NSMenu? {
@@ -130,26 +107,14 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         return pointInSelection(point)
     }
 
-    func routePointer(_ event: NSEvent, at point: CGPoint) -> Bool {
+    override func routePointer(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        guard let event = event as? NSEvent else { return press(event, at: point) }
         guard event.type == .leftMouseDown, let pressHandler else { return handlePointer(event, at: point) }
         return pressHandler(event, point) { self.handlePointer(event, at: point) }
     }
 
     public func handlePointer(_ event: NSEvent, at point: CGPoint) -> Bool {
         press(event, at: point)
-    }
-
-    override var viewport: CGSize? { view?.bounds.size }
-
-    override func location(of event: LoomInputEvent) -> CGPoint {
-        view?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-    }
-
-    override func isVisible(_ point: CGPoint) -> Bool { view?.visibleRect.contains(point) == true }
-
-    override func takeFocus() {
-        guard let view, view.window?.firstResponder !== view else { return }
-        view.window?.makeFirstResponder(view)
     }
 
     override func inputMethodTakes(_ event: LoomInputEvent) -> Bool {

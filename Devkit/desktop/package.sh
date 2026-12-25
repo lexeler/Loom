@@ -9,9 +9,9 @@ export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
 out=dist/LoomDesktop
 
 case "$(uname -s)" in
-    Darwin) name=libloom_gpui.dylib; link=(-- -C "link-arg=-Wl,-install_name,@rpath/$name"); swift=() ;;
+    Darwin) export LOOM_PORTABLE=1; name=libloom_gpui.dylib; link=(-- -C "link-arg=-Wl,-install_name,@rpath/$name"); swift=() ;;
     Linux) name=libloom_gpui.so; link=(-- -C "link-arg=-Wl,-soname,$name"); swift=(--static-swift-stdlib -Xlinker --no-export-dynamic) ;;
-    *) name=loom_gpui.dll; link=(); swift=() ;;
+    *) name=loom_gpui.dll; link=(-- -C "link-arg=-MANIFEST:EMBED,ID=2" -C "link-arg=-MANIFESTUAC:NO" -C "link-arg=-MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df'"); swift=() ;;
 esac
 if [[ "$name" == *.so ]] && pkg-config --atleast-version=1.0 libpipewire-0.3; then
     features+=,pipewire-camera

@@ -11,7 +11,7 @@ public protocol WindowTextEditor: AnyObject {
 extension NSTextView: WindowTextEditor {}
 
 extension LoomView: WindowTextEditor {
-    public var isEditable: Bool { (documentTextInput as? LoomTextKitEditor)?.isEditable == true }
+    public var isEditable: Bool { (documentTextInput as? LoomTextEditor)?.isEditable == true }
 }
 
 public extension NSWindow {

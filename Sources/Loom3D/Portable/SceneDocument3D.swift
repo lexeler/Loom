@@ -19,7 +19,6 @@ public enum LoomSceneDocument {
         return false
     }
 
-    public static let pluginEngine190 = "1.9.0"
     public static let legacyParticleSystems = 16
 
     public static func pluginEngine190Feature(_ document: Document) -> String? {

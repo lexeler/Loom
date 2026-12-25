@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -39,6 +40,21 @@ final class ToggleDragTests: XCTestCase {
             XCTAssertEqual(drag(try open(source), from: 20, by: toward * 12, 0), [])
             XCTAssertEqual(drag(try open(source), from: 20, by: toward * 90), turned, "released outside of the switch")
         }
+    }
+
+    func testADisabledSwitchTapsOnAClickButNotOnADrag() throws {
+        let source = "Toggle(value: false).onTap { emit(\"tap\") }.disabled(true)"
+        XCTAssertEqual(drag(try open(source), from: 20), ["tap"])
+        XCTAssertEqual(drag(try open(source), from: 20, by: 1), ["tap"])
+        XCTAssertEqual(drag(try open(source), from: 20, by: 8), [])
+        XCTAssertEqual(drag(try open(source), from: 20, by: 8, 0), [])
+    }
+
+    func testADraggedSwitchTapsAtItsCenter() throws {
+        let source = "state on = false\nToggle(isOn: $on).onTap { emit(\"tap\", x, y) }"
+        XCTAssertEqual(drag(try open(source), from: 10, by: 9), ["tap 22 12"])
+        XCTAssertEqual(drag(try open(source), from: 10, by: 90), ["tap 22 12"], "released outside of the switch")
+        XCTAssertEqual(drag(try open(source), from: 10), ["tap 10 12"])
     }
 
     func testAPaddedSwitchTurnsHalfwayAlongItsOwnTrack() throws {

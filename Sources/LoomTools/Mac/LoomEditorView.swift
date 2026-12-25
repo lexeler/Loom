@@ -1158,15 +1158,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
     }
 
-    public func filterCommandPalette(_ query: String) {
-        commandPalette.setQuery(query)
-    }
-
-    @discardableResult
-    public func confirmCommandPalette() -> String? {
-        commandPalette.confirmSelection()?.id
-    }
-
     @discardableResult
     public func runCommand(_ id: String) -> Bool {
         switch id {

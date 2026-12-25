@@ -1,5 +1,6 @@
 import Foundation
 import LoomSIMD
+import LoomWorkers
 
 struct P3V3W {
     var x = FW(), y = FW(), z = FW()

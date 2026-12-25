@@ -6,7 +6,7 @@ public enum LoomTextDirection {
     }
 
     public static func startsRightToLeft(_ text: String) -> Bool {
-        text.unicodeScalars.lazy.compactMap(strongDirection).first ?? false
+        firstStrongDirection(text.unicodeScalars) ?? false
     }
 
     public static func isRightToLeftLine(_ index: Int, lineLimit: Int?, starts: Bool, contains: Bool) -> Bool {
@@ -14,11 +14,7 @@ public enum LoomTextDirection {
     }
 
     static func isRightToLeft(_ text: String) -> Bool {
-        guard text.utf16.count <= limit else { return false }
-        for scalar in text.unicodeScalars {
-            if let decided = strongDirection(scalar) { return decided }
-        }
-        return false
+        text.utf16.count <= limit && startsRightToLeft(text)
     }
 
     public static func lines(_ text: String, starts: [Int]) -> [Bool] {
@@ -26,10 +22,22 @@ public enum LoomTextDirection {
         var paragraphs: [(start: Int, isRightToLeft: Bool)] = [], isRightToLeft = false
         for paragraph in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let start = text.utf8.distance(from: text.startIndex, to: paragraph.startIndex)
-            isRightToLeft = paragraph.unicodeScalars.lazy.compactMap(strongDirection).first ?? isRightToLeft
+            isRightToLeft = firstStrongDirection(paragraph.unicodeScalars) ?? isRightToLeft
             paragraphs.append((start, isRightToLeft))
         }
         return starts.map { line in paragraphs.last { $0.start <= line }?.isRightToLeft ?? false }
+    }
+
+    private static func firstStrongDirection(_ scalars: some Sequence<Unicode.Scalar>) -> Bool? {
+        var isolates = 0
+        for scalar in scalars {
+            switch scalar.value {
+            case 0x2066...0x2068: isolates += 1
+            case 0x2069: isolates = max(0, isolates - 1)
+            default: if isolates == 0, let decided = strongDirection(scalar) { return decided }
+            }
+        }
+        return nil
     }
 
     private static func strongDirection(_ scalar: Unicode.Scalar) -> Bool? {

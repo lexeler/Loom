@@ -1,5 +1,6 @@
 import CLoomHost
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import XCTest
 

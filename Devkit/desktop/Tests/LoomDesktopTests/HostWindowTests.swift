@@ -2,6 +2,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class HostWindowTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
@@ -45,11 +46,12 @@ final class HostWindowTests: XCTestCase {
 
     override func tearDown() {
         for (id, window) in Desktop.windows where id != 0 {
-            window.perform { (Desktop.layers, Desktop.screen, Desktop.back) = ([], nil, nil) }
+            window.perform { Desktop.endDocuments() }
             Desktop.windows[id] = nil
         }
         Desktop.window = Desktop.main
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.retitle) = ([], nil, nil, retitle)
+        Desktop.endDocuments()
+        Desktop.retitle = retitle
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -67,7 +69,7 @@ final class HostWindowTests: XCTestCase {
 
     private func escape() throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape"))), 0) }
 
-    private func count() -> Int? { Desktop.layers.first?.document.runtime.value(of: "count")?.asInt }
+    private func count() -> Int? { Desktop.layers.first?.screen.runtime.value(of: "count")?.asInt }
 
     private func open() throws -> HostWindow {
         try tap("open")
@@ -80,7 +82,7 @@ final class HostWindowTests: XCTestCase {
         let page = Desktop.screen, second = try open()
         XCTAssertTrue(Desktop.window === Desktop.main && Desktop.screen === page)
         XCTAssertEqual(Desktop.layers.count, 1)
-        XCTAssertEqual(second.layers.first?.document.runtime.value(of: "name")?.asString, "Anna")
+        XCTAssertEqual(second.layers.first?.screen.runtime.value(of: "name")?.asString, "Anna")
         XCTAssertEqual(second.screen?.title, "Second")
     }
 
@@ -168,7 +170,7 @@ final class HostWindowTests: XCTestCase {
     }
 
     func testALateEventOfADocumentReachesItsOwnWindow() throws {
-        let second = try open(), document = try XCTUnwrap(second.layers.first?.document)
+        let second = try open(), document = try XCTUnwrap(second.layers.first?.screen)
         XCTAssertEqual(document.emitted?("launchFlight", [.string("box")]), true)
         XCTAssertEqual(second.screen?.isFlightPending("box"), true)
         XCTAssertEqual(document.emitted?("open", [.string("card")]), true)

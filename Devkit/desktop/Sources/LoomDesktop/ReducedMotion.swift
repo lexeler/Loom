@@ -1,5 +1,6 @@
 import CLoomHost
 import LoomCore
+import LoomRenderer
 #if os(macOS)
 import AppKit
 

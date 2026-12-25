@@ -1,8 +1,8 @@
 import LoomCore
 
 final class PieChartLayer: LoomLayer {
-    typealias Model = PieChartModel<CGColor, LoomCoreTextBackend.Label, CGImage>
-    typealias Item = Model.Item
+    typealias State = PieChartState<CGColor, LoomCoreTextBackend.Label, CGImage>
+    typealias Model = State.Model
 
     final class Section: CALayer {
         let shape = CAShapeLayer()
@@ -30,7 +30,7 @@ final class PieChartLayer: LoomLayer {
             gradient.type = .radial
             gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
             gradient.endPoint = CGPoint(x: 1, y: 1)
-            gradient.locations = PieChartSectionPlan.gradientLocations.map { NSNumber(value: Double($0)) }
+            gradient.locations = PieChartShade.stops.map { NSNumber(value: $0.place) }
             stroke.fillColor = nil
             stroke.lineCap = .round
             mask = shape
@@ -52,8 +52,8 @@ final class PieChartLayer: LoomLayer {
             if stroke.lineWidth != strokeWidth { stroke.lineWidth = strokeWidth }
             if state.recolors(c) {
                 let n = LoomTheme.deviceRGB(c) ?? CGColor(gray: 1, alpha: 1)
-                let darker = LoomTheme.brightness(n, PieChartSectionPlan.edgeBrightnessFactor) ?? n
-                gradient.colors = [darker, n, n, n, darker]
+                let darker = LoomTheme.brightness(n, PieChartShade.brightness) ?? n
+                gradient.colors = PieChartShade.stops.map { $0.amount > 0 ? darker : n }
             }
             shape.path = path
         }
@@ -118,8 +118,9 @@ final class PieChartLayer: LoomLayer {
     private let chart = CALayer()
     let total = CounterLayer()
     private var sections: [String: Section] = [:]
-    private(set) var model = Model()
-    private var drawn: (Model, CGSize, CGFloat, Int)?
+    private(set) var state = State()
+    private var pointer: CGPoint?
+    private var drawn: (Model, CGSize, CGFloat)?
     private var totalKey: (String, CGFloat)?
     private var totalBox: CounterBox?
 
@@ -134,18 +135,14 @@ final class PieChartLayer: LoomLayer {
 
     func reset() {
         stopTicking()
-        countUp = PieChartCountUp()
-        started = false
+        state = State()
+        pointer = nil
         tooltip?.removeFromSuperlayer()
         leaving?.removeFromSuperlayer()
         tooltip = nil
         leaving = nil
-        hoverPoint = nil
-        hovered = nil
-        hovering = PieChartHover()
         for s in sections.values { s.removeFromSuperlayer() }
         sections = [:]
-        model = Model()
         drawn = nil
         totalKey = nil
         total.reset()
@@ -163,52 +160,37 @@ final class PieChartLayer: LoomLayer {
         m.tooltipTint = theme.color(PieChartBubble.tint, default: "card")
         m.dark = theme.isDark
         m.particleScale = theme.resolvedImageScale(fallback: max(1, contentsScale))
-        let previous = model
-        model = m
-        startCountUp(from: previous)
-        redraw()
-        if let hoverPoint { hover(hoverPoint, animated: false) }
+        advance(to: m)
     }
 
-    override func layoutContent() {
-        redraw()
+    override func layoutContent() { advance() }
+
+    func hover(_ point: CGPoint?) {
+        pointer = point
+        advance()
     }
+
+    func click(at point: CGPoint) -> String? {
+        let id = state.click(at: point)
+        advance()
+        return id
+    }
+
+    func tick(at time: CFTimeInterval) { advance(at: time) }
 
     static var reduceMotion: () -> Bool = { LoomMotionPreferences.reduceMotion }
 
-    private var countUp = PieChartCountUp()
-    private var countGeneration = 0
+    private var frameGeneration = 0
     private var stopFrames: (() -> Void)?
 
-    var counting: [String: Model.Count] { countUp.counts }
-    var isCounting: Bool { countUp.isRunning }
-
-    private func startCountUp(from previous: Model) {
-        guard !PieChartLayer.reduceMotion() else {
-            countUp.cancel()
-            return
-        }
-        countUp.begin(model, from: previous, animated: started, at: convertTime(CACurrentMediaTime(), from: nil))
-        if countUp.isRunning { startTicking() }
-    }
-
-    func tick(at time: CFTimeInterval) {
-        let countsChanged = countUp.advance(model, to: time)
-        let frame = hovering.frame(at: time)
-        let tick = PieChartTickPolicy(countsChanged: countsChanged, isCounting: countUp.isRunning, frame: frame,
-                                     shownHoverFrame: shownHoverFrame, hoverFrameCount: hovering.frames)
-        if tick.shouldLayout(isOnScreen: isOnScreen) {
-            layoutSections(size: bounds.size, scale: max(1, contentsScale), time: time)
-            switch tick.hoverAction(hasHoverPoint: hoverPoint != nil, idChanged: hoverPoint.flatMap { item(at: $0)?.id } != hovered) {
-            case .none: break
-            case .rehover: hover(hoverPoint)
-            case .repositionTooltip:
-                if let tooltip, let hovered, let point = tooltipOrigin(hovered) { tooltip.position = point }
-            }
-        }
-        if PieChartTickPolicy.shouldStopTicking(isDone: tick.done, shownHoverFrame: shownHoverFrame, hoverFrameCount: hovering.frames) {
-            stopTicking()
-        }
+    private func advance(to model: Model? = nil, at time: CFTimeInterval? = nil, finish: Bool = false) {
+        let now = time ?? convertTime(CACurrentMediaTime(), from: nil)
+        state.update(model: model ?? state.model, size: bounds.size, pointer: pointer, still: finish || PieChartLayer.reduceMotion(), at: now)
+        let isHidden = state.isMoving(at: now) && (finish || !isOnScreen)
+        if isHidden { state.finishHover(at: now) }
+        let isMoving = state.isMoving(at: now)
+        if time == nil || !isHidden || !isMoving { redraw(at: now) }
+        if isMoving { startTicking() } else { stopTicking() }
     }
 
     var isOnScreen: Bool {
@@ -220,16 +202,20 @@ final class PieChartLayer: LoomLayer {
         return root.bounds.intersects(convert(bounds, to: root))
     }
 
-    private func startTicking() {
-        guard stopFrames == nil else { return }
+    private var frameHost: LoomView? {
         var host: CALayer? = superlayer
         while let l = host, !((l.delegate as AnyObject?) is LoomView) { host = l.superlayer }
-        guard let view = (host?.delegate as AnyObject?) as? LoomView else {
-            countGeneration += 1
-            let generation = countGeneration
+        return host?.delegate as? LoomView
+    }
+
+    private func startTicking() {
+        guard stopFrames == nil else { return }
+        guard let view = frameHost else {
+            frameGeneration += 1
+            let generation = frameGeneration
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.countGeneration == generation, self.countUp.isRunning else { return }
-                self.startTicking()
+                guard let self = self, self.frameGeneration == generation else { return }
+                self.advance(finish: self.frameHost == nil)
             }
             return
         }
@@ -240,7 +226,7 @@ final class PieChartLayer: LoomLayer {
     }
 
     private func stopTicking() {
-        countGeneration += 1
+        frameGeneration += 1
         stopFrames?()
         stopFrames = nil
     }
@@ -251,54 +237,18 @@ final class PieChartLayer: LoomLayer {
         stopFrames?()
     }
 
-    private var started = false
-
-    private func redraw() {
-        let size = bounds.size
-        let scale = max(1, contentsScale)
-        started = true
-        if let d = drawn, d.0 == model, d.1 == size, d.2 == scale, d.3 == countUp.steps { return }
-        drawn = (model, size, scale, countUp.steps)
+    private func redraw(at now: CFTimeInterval) {
+        let size = bounds.size, scale = max(1, contentsScale), isNew = drawn.map { $0 != (state.model, size, scale) } ?? true
+        drawn = (state.model, size, scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        chart.frame = CGRect(origin: .zero, size: size)
-        layoutSections(size: size, scale: scale, force: true)
-        layoutTotal(size: size, scale: scale)
-        CATransaction.commit()
-    }
-
-    typealias HoverState = PieChartHoverPresentationPolicy.HoverState
-
-    private var hoverPoint: CGPoint?
-    private(set) var hovered: String?
-    private var hovering = PieChartHover()
-
-    var isHoverAnimating: Bool { hovering.isRunning(at: convertTime(CACurrentMediaTime(), from: nil)) }
-
-    private var shownHoverFrame = 0
-
-    private func resimulateHover(at now: CFTimeInterval) {
-        hovering.retarget(model.items.map { $0.id }, selected: hovered, at: now)
-        shownHoverFrame = 0
-        if PieChartHoverPresentationPolicy.shouldFinishImmediatelyOnRetarget(frameCount: hovering.frames, isOnScreen: isOnScreen) {
-            hovering.finish(at: now)
+        if isNew {
+            chart.frame = CGRect(origin: .zero, size: size)
+            layoutTotal(scale: scale)
         }
-        if PieChartHoverPresentationPolicy.shouldStartTickingOnRetarget(frameCount: hovering.frames) { startTicking() }
-    }
-
-    func simulateHover(from state: HoverState) -> [HoverState] {
-        let ids = model.items.map { $0.id }
-        let (sel, rad, count) = LoomPieChartSimulation.simulate(ids.map { state.selection[$0] ?? 0 }, ids.map { state.radius[$0] ?? 0 }, selected: hovered.flatMap { ids.firstIndex(of: $0) })
-        return PieChartHoverPresentationPolicy.projectHoverFrames(ids: ids, selection: sel, radius: rad, count: count)
-    }
-
-    private func slice(_ id: String) -> LoomPieChartSimulation.SliceRange? {
-        guard let sector = sections[id]?.state.outline?.sector else { return nil }
-        return .init(id: id, start: Double(sector.start), end: Double(sector.end))
-    }
-
-    func item(at point: CGPoint) -> Item? {
-        model.item(at: point, size: bounds.size, slice: slice)
+        layoutSections(scale: scale, force: isNew)
+        CATransaction.commit()
+        updateTooltip(scale: scale, at: now)
     }
 
     var particlesFrozen = false {
@@ -309,27 +259,6 @@ final class PieChartLayer: LoomLayer {
                 if let box = section.particleBox { SpoilerDust.freeze(box, frozen) }
             }
         }
-    }
-
-    func click(at point: CGPoint) -> String? {
-        hoverPoint = nil
-        let id = model.click(at: point, size: bounds.size, slice: slice)
-        hideTooltip()
-        return id
-    }
-
-    func hover(_ point: CGPoint?, animated: Bool = true) {
-        hoverPoint = point
-        let id = point.flatMap { item(at: $0)?.id }
-        let idChanged = id != hovered
-        if idChanged {
-            hovered = id
-            resimulateHover(at: convertTime(CACurrentMediaTime(), from: nil))
-        }
-        if PieChartHoverPresentationPolicy.shouldRelayoutOnHoverChange(idChanged: idChanged, isTicking: isTicking) {
-            layoutSections(size: bounds.size, scale: max(1, contentsScale))
-        }
-        updateTooltip(animated: animated)
     }
 
     final class Tooltip: CALayer {
@@ -359,17 +288,8 @@ final class PieChartLayer: LoomLayer {
     private(set) var tooltip: Tooltip?
     private var leaving: Tooltip?
 
-    func tooltipOrigin(_ id: String) -> CGPoint? {
-        guard let range = slice(id) else { return nil }
-        return PieChartLayout(size: bounds.size, strokeWidth: model.strokeWidth).tooltipOrigin(range)
-    }
-
-    private func updateTooltip(animated: Bool) {
-        guard let id = hovered, let item = model.items.first(where: { $0.id == id }), let badge = item.badge, let point = tooltipOrigin(id) else {
-            hideTooltip()
-            return
-        }
-        let scale = max(1, contentsScale)
+    private func updateTooltip(scale: CGFloat, at now: CFTimeInterval) {
+        guard let bubble = state.bubble else { return hideTooltip(at: now) }
         let current: Tooltip
         if let t = tooltip {
             current = t
@@ -377,60 +297,42 @@ final class PieChartLayer: LoomLayer {
             current = Tooltip()
             tooltip = current
             addSublayer(current)
-            if animated {
-                current.add(PieChartLayer.fade(from: 0, to: 1), forKey: "opacity")
-            }
+            let opacity = bubble.opacity(at: now)
+            if opacity < 1 { current.add(PieChartBubble.fade.animation(keyPath: "opacity", from: opacity, to: 1), forKey: "opacity") }
         }
-        let tint = model.tooltipTint ?? CGColor(gray: 1, alpha: 0.8)
-        let line = PieChartText.badgeLine(badge)
-        let metrics = PieChartBubble(label: line.labelSize)
-        if let k = current.key, k.0 == badge, k.1 == scale, k.2 == tint, k.3 == model.dark {
+        let tint = state.model.tooltipTint ?? CGColor(gray: 1, alpha: 0.8), dark = state.model.dark
+        if let k = current.key, k.0 == bubble.badge, k.1 == scale, k.2 == tint, k.3 == dark {
         } else {
-            current.key = (badge, scale, tint, model.dark)
+            let line = PieChartText.badgeLine(bubble.badge), metrics = PieChartBubble(label: line.labelSize)
+            current.key = (bubble.badge, scale, tint, dark)
             current.text.contentsScale = scale
             current.text.bounds = CGRect(origin: .zero, size: line.labelSize)
             current.text.contents = PieChartText.image(line, size: line.labelSize, color: CGColor(gray: 0, alpha: 1), scale: scale, space: rasterSpace)
             if let material = LoomMaterialTemplates.material("window") {
-                current.material.configure(key: LoomMaterialKey(material: material, dark: model.dark), tint: tint)
+                current.material.configure(key: LoomMaterialKey(material: material, dark: dark), tint: tint)
             }
+            current.bounds.size = metrics.size
+            current.text.position = metrics.textPosition
+            current.material.layout(size: metrics.materialSize, radius: 0, curve: nil)
+            if current.material.root.position != metrics.materialOrigin { current.material.root.position = metrics.materialOrigin }
         }
-        current.bounds.size = metrics.size
-        current.position = point
-        current.text.position = metrics.textPosition
-        current.material.layout(size: metrics.materialSize, radius: 0, curve: nil)
-        if current.material.root.position != metrics.materialOrigin { current.material.root.position = metrics.materialOrigin }
+        if current.position != bubble.origin { current.position = bubble.origin }
     }
 
-    private func hideTooltip() {
+    private func hideTooltip(at now: CFTimeInterval) {
         guard let t = tooltip else { return }
         tooltip = nil
         leaving?.removeFromSuperlayer()
         leaving = t
-        let from = t.presentation()?.opacity ?? t.opacity
         t.opacity = 0
-        t.add(PieChartLayer.fade(from: from, to: 0), forKey: "opacity")
+        t.add(PieChartBubble.fade.animation(keyPath: "opacity", from: state.leaving?.opacity(at: now) ?? 0, to: 0), forKey: "opacity")
     }
 
-    static func fade(from: Float, to: Float) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = from
-        a.toValue = to
-        a.duration = 0.2
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        return a
-    }
-
-    private func layoutSections(size: CGSize, scale: CGFloat, time: CFTimeInterval? = nil, force: Bool = false) {
-        let layout = PieChartLayout(size: size, strokeWidth: model.strokeWidth)
-        let chartFrame = layout.chartFrame
+    private func layoutSections(scale: CGFloat, force: Bool) {
+        let model = state.model, layout = state.layout, chartFrame = layout.chartFrame
         let stroke = model.stroke ?? CGColor(gray: 1, alpha: 1)
         let labelColor = model.labelColor ?? CGColor(gray: 1, alpha: 1)
-        let now = time ?? convertTime(CACurrentMediaTime(), from: nil)
-        if !hovering.ids.elementsEqual(model.items.lazy.map(\.id)) { resimulateHover(at: now) }
-        let frame = hovering.frame(at: now)
-        shownHoverFrame = frame
-        let (sectors, total) = layout.sectors(model, counting: countUp.counts) { hovering.shrink($0, frame: frame) }
-        for sector in sectors {
+        for sector in state.sectors {
             let item = model.items[sector.index]
             let section: Section
             if let current = sections[item.id] {
@@ -449,20 +351,19 @@ final class PieChartLayer: LoomLayer {
             }
             section.updateParticles(item.particle, imageScale: model.particleScale, frozen: particlesFrozen || PieChartLayer.reduceMotion())
             let (fontSize, labelCenter) = layout.label(sector.middle, sector.radius)
-            section.updateLabel(layout.percentage(sector.count, total: total), fontSize: fontSize, color: labelColor, center: labelCenter, scale: scale, space: rasterSpace)
+            section.updateLabel(layout.percentage(sector.count, total: state.total), fontSize: fontSize, color: labelColor, center: labelCenter, scale: scale, space: rasterSpace)
         }
-        if sectors.count != sections.count {
-            let active = sectors.map { model.items[$0.index].id }
-            for id in PieChartHoverPresentationPolicy.staleSectionIDs(existing: sections.keys, active: active) {
-                sections[id]?.removeFromSuperlayer()
-                sections[id] = nil
-            }
+        guard state.sectors.count != sections.count else { return }
+        let shown = Set(state.sectors.map { model.items[$0.index].id })
+        for (id, section) in sections where !shown.contains(id) {
+            section.removeFromSuperlayer()
+            sections[id] = nil
         }
     }
 
-    private func layoutTotal(size: CGSize, scale: CGFloat) {
-        let color = model.textColor ?? CGColor(gray: 0, alpha: 1)
-        let limit = PieChartSectionPlan.totalLimit(for: size)
+    private func layoutTotal(scale: CGFloat) {
+        let model = state.model, color = model.textColor ?? CGColor(gray: 0, alpha: 1)
+        let limit = state.layout.totalLimit
         let counter: CounterBox
         if !LoomPieChartLabelPlan.shouldRebuildTotal(currentText: totalKey?.0, currentLimit: totalKey?.1, nextText: model.text, nextLimit: limit, hasBox: totalBox != nil), let current = totalBox {
             counter = current
@@ -471,7 +372,7 @@ final class PieChartLayer: LoomLayer {
             totalKey = (model.text, limit)
             totalBox = counter
         }
-        let frame = PieChartSectionPlan.totalFrame(containerSize: size, counterSize: counter.size)
+        let frame = state.layout.totalFrame(counter.size)
         if total.frame != frame { total.frame = frame }
         if total.contentsScale != scale { total.contentsScale = scale }
         if total.rasterSpace !== rasterSpace { total.rasterSpace = rasterSpace }

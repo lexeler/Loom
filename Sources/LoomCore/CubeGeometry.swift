@@ -50,6 +50,60 @@ public enum LoomCubeGeometry {
             .concatenating(pivoted(sublayerTransform(progress: progress, direction: state.direction, half: cube.width / 2), dx: cube.midX, dy: cube.midY))
     }
 
+    public struct FacePose: Equatable, Sendable {
+        public let transform: LoomTransform
+        public let opacity: Float
+        public let isVisible: Bool
+
+        public init(transform: LoomTransform, opacity: Float, isVisible: Bool) {
+            (self.transform, self.opacity, self.isVisible) = (transform, opacity, isVisible)
+        }
+    }
+
+    public static func container(of e: Element) -> Element? {
+        guard !e.kind.isTransparent, let parent = e.layoutParent, parent.style.cube != .null else { return nil }
+        return parent
+    }
+
+    public static func faces(of container: Element) -> [Element] {
+        var faces: [Element] = []
+        func collect(_ e: Element) {
+            for child in e.children where faces.count < 2 {
+                if child.kind.isTransparent { collect(child) } else { faces.append(child) }
+            }
+        }
+        collect(container)
+        return faces
+    }
+
+    public static func face(of e: Element) -> (container: Element, index: Int)? {
+        guard let container = container(of: e), let index = faces(of: container).firstIndex(where: { $0 === e }) else { return nil }
+        return (container, index)
+    }
+
+    public static func faceState(of e: Element) -> (container: Element, index: Int, state: LoomCubeState)? {
+        guard let (container, index) = face(of: e), let state = LoomCubeState(container.style.cube) else { return nil }
+        return (container, index, state)
+    }
+
+    public static func isFrontFacing(_ transform: LoomTransform) -> Bool {
+        transform.a * transform.d - transform.b * transform.c > 1e-12
+    }
+
+    public static func facePose(state: LoomCubeState, face index: Int, at progress: CGFloat, around face: CGRect, in cube: CGRect, anchor: CGPoint) -> FacePose {
+        let flat = transform(state: state, face: index, at: progress, around: face, in: cube).flattened(around: CGPoint(x: face.midX, y: face.midY))
+        var local = LoomTransform(
+            a: flat.a, b: flat.b, c: flat.c, d: flat.d,
+            tx: flat.a * anchor.x + flat.c * anchor.y + flat.tx - anchor.x,
+            ty: flat.b * anchor.x + flat.d * anchor.y + flat.ty - anchor.y
+        )
+        if abs(local.a - 1) < 1e-9, abs(local.b) < 1e-9, abs(local.c) < 1e-9, abs(local.d - 1) < 1e-9, abs(local.tx) < 1e-9, abs(local.ty) < 1e-9 {
+            local = .identity
+        }
+        let opacity = state.faceOpacity(index, at: progress)
+        return FacePose(transform: local, opacity: opacity, isVisible: opacity > 0 && isFrontFacing(flat))
+    }
+
     public static func boxOffset(_ state: LoomCubeState, center: CGPoint) -> (dx: CGFloat, dy: CGFloat) {
         guard let box = state.box else { return (0, 0) }
         return (box.midX - center.x, box.midY - center.y)

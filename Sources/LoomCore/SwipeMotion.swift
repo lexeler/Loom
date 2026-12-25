@@ -1,6 +1,10 @@
 import LoomGeometry
 import Foundation
 
+public enum LoomSwipeStart {
+    public static func isSideways(dx: Double, dy: Double) -> Bool { dy == 0 && dx != 0 }
+}
+
 public struct LoomSwipeSpring {
     public var value: Double = 0
     public var velocity: Double = 0

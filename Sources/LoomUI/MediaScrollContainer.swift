@@ -6,6 +6,8 @@ import LoomCore
 @_exported import class LoomCore.TableScrollListener
 @_exported import enum LoomCore.TableScrollState
 
+extension LoomView: LoomGlideHosted {}
+
 extension LoomView {
     func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>) -> (view: LoomMediaScrollContainer, content: CALayer)? {
         guard let (x, s) = LoomMediaScrollPolicy.container(for: e, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll, layer: {

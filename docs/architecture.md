@@ -52,6 +52,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomCore` | Values, bytecode, the binary codec and its limits, the reactive runtime, layout. No AppKit. |
 | `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
 | `LoomUI` | `LoomView`, the renderer, the CoreText text system, themes, images, native controls, accessibility, `LoomSections`. |
+| `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
@@ -71,11 +72,11 @@ Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`
 |---|---|
 | A rule or state without a view: text editing, gesture phases, layout, timing | `LoomCore` |
 | Windows, modals, navigation, menus of the host | `LoomUI` |
-| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `Screen` and `Painter` of LoomDesktop on Linux and Windows, with as few rules of its own as possible |
+| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `LoomRenderer` on Linux and Windows, with as few rules of its own as possible |
 | A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
 | Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
 
-Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs. The renderer in LoomDesktop will move to LoomUI ([#3425](https://github.com/TelegramMessenger/Loom/issues/3425)).
+Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs.
 
 ## Host profile
 
@@ -278,17 +279,6 @@ LoomDesktop takes the same rules from `AlphaMorphologyPlan` in LoomCore and appl
 ## Pointer-driven transforms
 
 `.pointerTransform` maps absolute hover coordinates into the bounds of the element or a named ancestor. One per-view frame subscriber writes the composed matrices into the existing layers in one transaction. Pointer input does not write document state. Each layer may use its own parallax, rotation, perspective, depth and zoom and may forward the pose to a shader argument. The frame clock requests the fast display rate up to 120 Hz at app trust. Untrusted documents use the existing 30 Hz cap. See the [surface reference](../Sources/LoomCompiler/Docs/surface.md#pointertransform) for a layered example.
-
-## Inverting transforms
-
-`LoomTransform3D.checkedInverse()` returns nil when a transform has no usable 3D inverse. Nil doesn't mean the layer is invisible: a layer flattened along z has no inverse and is still on screen, while an edge-on layer has one. To map a pointer into a layer, intersect the layer's plane; passing z = 0 through the inverse is wrong for any tilted layer.
-
-Comparing the determinant with zero isn't enough, because rounding leaves most rotated singular transforms a tiny nonzero one. Two checks catch different cases:
-
-- **Cancellation.** The determinant must exceed 1e-12 of the summed magnitude of its 24 products. This catches two flattened axes, where the inverse can look moderate.
-- **Condition.** The summed magnitude of the entries times that of the inverse entries must stay below 1e12, with lengths measured in units of the transform's own largest offset, or of 1 when that is smaller. This catches a flattened layer that is turned and turned back, where one column holds only rounding noise. The unit keeps a long scroll from looking singular.
-
-A determinant below the smallest normal number and nonfinite values give nil too. The checks compare against rounding noise, so extreme inputs can still fall on the wrong side: a flattened layer whose noise is then scaled up along z by far more than 1000, or nested perspective layers with tiny scales or offsets of many perspective distances.
 
 ## Image sampling
 

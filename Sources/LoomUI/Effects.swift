@@ -215,6 +215,7 @@ struct LoomEffectSublayers {
 
 extension Renderer {
     func applyEffects(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) {
+        if !s.hasEffects && !s.hasBoxShape && !s.hardEdges && s.mask == .null && l.carriesNoEffects { return }
         var fx = LoomEffectSublayers(l)
         applyGradient(l, e, s, &fx)
         applyPath(l, s, fx.path, animated: l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil)
@@ -228,7 +229,7 @@ extension Renderer {
         }
         applyBlur(l, s)
         if s.hardEdges && l.edgeAntialiasingMask != [] { l.edgeAntialiasingMask = [] }
-        if l.isDoubleSided == s.hidesBackface { l.isDoubleSided = !s.hidesBackface }
+        if l.modelIsDoubleSided == s.hidesBackface { l.isDoubleSided = !s.hidesBackface }
         applyMask(l, s)
         applyBox(l, e, fx, s)
         if let band = fx.band { finishShimmer(l, s, band) }
@@ -458,8 +459,16 @@ extension Renderer {
 
     private func applyBoxBorder(_ l: LoomLayer, _ s: ElementStyle, _ border: LoomBorderLayer?, width: CGFloat, radii: LoomCornerRadii?, needsPath: Bool) {
         let sides = s.borderSides
-        let dashed = LoomSurfaceValues.dashPattern(s.dash)
-        let strokeBorder = sides == .null && width > 0 && (dashed != nil || needsPath)
+        let dash = sides == .null ? LoomStrokeDash(s.dash) : nil
+        let intervals = dash.map { LoomStrokeDash.borderIntervals($0.pattern) }
+        if case .some(nil) = intervals {
+            if border != nil { l.removeAnimation(forKey: "borderWidth") }
+            border?.retireFromSuperlayer()
+            if l.borderWidth != 0 { l.borderWidth = 0 }
+            return
+        }
+        let dashed = (intervals ?? nil).flatMap { $0.isEmpty ? nil : $0.map { NSNumber(value: $0) } }
+        let strokeBorder = sides == .null && width > 0 && (dash != nil || needsPath)
         guard sides != .null || strokeBorder else {
             if border != nil { l.removeAnimation(forKey: "borderWidth") }
             border?.retireFromSuperlayer()
@@ -491,10 +500,10 @@ extension Renderer {
             if b.lineWidth != width, !l.geometryOnly, let shapeCurve { b.add(shapeCurve.animation(keyPath: "lineWidth", from: (b.presentation() ?? b).lineWidth), forKey: "lineWidth") }
             b.lineWidth = width
             b.lineDashPattern = dashed
-            b.lineDashPhase = LoomSurfaceValues.number(s.dash, "phase", default: 0)
+            b.lineDashPhase = CGFloat(dash?.phase ?? 0)
         } else {
             let p = CGMutablePath()
-            for rect in LoomEffectGeometry.borderSideRects(sides, in: l.bounds.size) {
+            for rect in Insets(borderSides: sides).fittedBorderRects(in: l.bounds.size) {
                 p.addRect(rect)
             }
             setPath(b, p)
@@ -756,9 +765,10 @@ extension Renderer {
             gradientColorCache[items] = colors
             gradientColors = (items, colors)
         }
-        layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors
         let plan = LoomGradientPlan(g, colorCount: items.count)
-        layer.locations = plan.locations?.map { NSNumber(value: $0) }
+        let ordered = plan.locations.map { LoomGradientPlan.orderedStops(stops: $0, colors: colors) }
+        layer.colors = ordered?.colors ?? (colors.count == 1 ? [colors[0], colors[0]] : colors)
+        layer.locations = ordered?.stops.map { NSNumber(value: $0) }
         switch plan.kind {
         case .radial:
             layer.type = .radial
@@ -981,13 +991,14 @@ extension Renderer {
         LoomCaptureMask.setRequest(nil, on: l)
         LoomCardFlip.finish(on: l)
         if !cubes.isEmpty, cubes[ObjectIdentifier(l)] != nil { endCube(l) }
-        if !l.isDoubleSided { l.isDoubleSided = true }
+        if !l.modelIsDoubleSided { l.isDoubleSided = true }
         if l.modelHasMask { recycleCaptureMask(l) }
         l.endShading()
-        if l.hasEffectSublayers || !(l is TextLayer || l is FlatLayer || l is ImageLayer) {
+        if l.hasEffectSublayers {
             for layer in l.sublayers ?? [] where layer is LoomGradientLayer || layer is LoomWallpaperLayer || layer is LoomShimmerLayer || layer is LoomShimmerBandLayer || layer is LoomShimmerOutsideLayer || layer is LoomPathLayer || layer is LoomBoxFillLayer || layer is LoomBorderLayer || layer is LoomVectorLayer {
                 layer.retireFromSuperlayer()
             }
+            l.hasEffectSublayers = false
         }
         if l.hasRipples {
             l.hasRipples = false
@@ -996,8 +1007,10 @@ extension Renderer {
         l.shapedCorners = false
         l.setMaskedCorners(LoomCornerRadii.all)
         l.setCornerCurve(continuous: false)
-        if l.filters != nil { l.filters = nil }
-        l.hasFilters = false
+        if l.hasFilters {
+            l.filters = nil
+            l.hasFilters = false
+        }
         resetSurface(l)
     }
 }

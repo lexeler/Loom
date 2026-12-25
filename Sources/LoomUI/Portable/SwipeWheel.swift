@@ -26,7 +26,7 @@ struct LoomSwipeWheel<Held> {
     static func isVertical(dx: CGFloat, dy: CGFloat) -> Bool { dy != 0 && abs(dy) >= abs(dx) }
 
     static func canStart(dx: CGFloat, dy: CGFloat, needsHorizontal: Bool) -> Bool {
-        !needsHorizontal || (dy == 0 && dx != 0)
+        !needsHorizontal || LoomSwipeStart.isSideways(dx: dx, dy: dy)
     }
 
     static func direction(dx: CGFloat, dy: CGFloat, phase: LoomEventPhase) -> CGFloat? {

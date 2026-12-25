@@ -106,6 +106,54 @@ final class PortableNativeHitTests: XCTestCase {
         XCTAssertIdentical(window.root.hitTest(CGPoint(x: 65, y: 50)), high)
     }
 
+    func testContentOverMediaInAScrollTakesThePressBeforeIt() throws {
+        func page(_ label: String) throws -> (LoomView, LoomHostView, LoomHostView) {
+            let doc = try LoomCompiler.compile("""
+            ZStack(alignment: .topLeading) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ZStack(alignment: .topLeading) {
+                            Media("film").frame(width: 100, height: 60)
+                            \(label)
+                        }
+                        Rect().frame(width: 100, height: 100)
+                    }
+                }.id("page").frame(width: 100, height: 60)
+                Media("bar").frame(width: 100, height: 10)
+            }
+            """)
+            let film = LoomHostView(), bar = LoomHostView()
+            let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 100, height: 60), media: { element, _ in LoomViewSlot(element.style.image == "film" ? film : bar) }, trust: .app)
+            window.root.subviews.forEach { $0.removeFromSuperview() }
+            window.root.addSubview(view)
+            view.updateNow()
+            return (view, film, bar)
+        }
+        func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x, y: y)) }
+        let label = "Rect().frame(width: 20, height: 30)"
+        let (view, film, bar) = try page(label)
+        view.mediaFollowsScroll = true
+        XCTAssertIdentical(hit(5, 20), film)
+        view.liftsContentOverMedia = true
+        XCTAssertIdentical(hit(5, 20), view)
+        XCTAssertIdentical(hit(5, 5), bar)
+        XCTAssertIdentical(hit(40, 20), film)
+        view.scroll(id: "page", toOffset: 15, animated: false)
+        view.updateNow()
+        XCTAssertIdentical(hit(5, 12), view)
+        XCTAssertIdentical(hit(5, 20), film)
+        view.mediaFollowsScroll = false
+        XCTAssertIdentical(hit(5, 12), film)
+
+        let (other, video, _) = try page(label + ".aboveNatives()")
+        XCTAssertIdentical(hit(5, 20), video)
+        other.aboveNativesInScrolls = true
+        XCTAssertIdentical(hit(5, 20), other)
+        XCTAssertIdentical(hit(40, 20), video)
+        other.aboveNativesInScrolls = false
+        XCTAssertIdentical(hit(5, 20), video)
+    }
+
     func testPassingSlotsRevealLowerViewsAndReleaseRestoresOrdinaryHits() throws {
         let upper = LoomHostView(), lower = LoomHostView()
         let top = LoomViewSlot(upper), bottom = LoomViewSlot(lower)

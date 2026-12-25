@@ -4,9 +4,5 @@ public struct LoomPlatformContext {
     public var textMenu: LoomTextMenuPresenter?
 
     public init() {}
-
-    static func textSystem(theme: LoomTheme) -> LoomContextTextSystem? { TextSystem(theme: theme, hostTextRegistry: nil) }
 }
-
-extension TextSystem: LoomContextTextSystem {}
 #endif

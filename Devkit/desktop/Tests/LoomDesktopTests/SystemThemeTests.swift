@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class SystemThemeTests: XCTestCase {
     private let day = Ink(rgb: 0xefeff3), night = Ink(rgb: 0x1c1c1e)

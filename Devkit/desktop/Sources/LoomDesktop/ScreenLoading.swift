@@ -1,6 +1,7 @@
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
+import LoomRenderer
 
 private final class ScreenOrigin {
     let options: Options
@@ -26,8 +27,9 @@ extension Screen {
         var diagnostics: LoomDiagnostics? = nil
         var profiler: LoomProfiler? = nil
         var keepsSizeSlots = false
+        var moves = false
 
-        var probe: Probe { Probe(libraries: libraries, prepare: prepare, diagnostics: diagnostics, profiler: profiler, keepsSizeSlots: keepsSizeSlots) }
+        var probe: Probe { Probe(libraries: libraries, prepare: prepare, diagnostics: diagnostics, profiler: profiler, keepsSizeSlots: keepsSizeSlots, moves: moves) }
     }
 
     fileprivate struct Compiled {
@@ -126,12 +128,22 @@ extension Screen {
         images.prepare(document.constantImageNames)
         let clock = Clock(), mock = Mock(scenario.libraries, clock: clock)
         registry = clock.install(in: registry, for: document)
-        self.init(Parts(document: document, title: options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title),
-                        size: options.size ?? Self.size(scenario, document, isFixture: options.isFixture), theme: theme, images: images, environment: environment,
-                        libraries: fixture == nil ? (host ?? mock).libraries(registry, for: document) : registry, clock: clock,
-                        state: scenario.state.merging(extra) { $1 }, updates: options.isFixture ? [:] : scenario.update, rightToLeft: scenario.rightToLeft, background: options.background,
-                        chosenTheme: { try Self.palette(options, mockTheme: scenario.theme) }, nativeControls: prelude.nativeControls, isFixture: options.isFixture,
-                        probe: fixture?.probe, models: options.models, origin: try ScreenOrigin(options, cache, scenario, mock)))
+        var parts = Parts(document: document, title: options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title),
+                          size: options.size ?? Self.size(scenario, document, isFixture: options.isFixture), theme: theme, images: images, environment: environment,
+                          libraries: fixture == nil ? (host ?? mock).libraries(registry, for: document) : registry, clock: clock)
+        parts.state = scenario.state.merging(extra) { $1 }
+        parts.updates = options.isFixture ? [:] : scenario.update
+        (parts.rightToLeft, parts.background) = (scenario.rightToLeft, options.background)
+        parts.chosenTheme = { try Self.palette(options, mockTheme: scenario.theme) }
+        (parts.nativeControls, parts.isFixture, parts.probe) = (prelude.nativeControls, options.isFixture, fixture?.probe)
+        #if !os(Android)
+        parts.models = options.models
+        #endif
+        #if LOOM_PORTABLE
+        parts.sounds = options.sounds
+        #endif
+        parts.origin = try ScreenOrigin(options, cache, scenario, mock)
+        self.init(parts)
     }
 
     private static func size(_ scenario: Scenario, _ document: Document, isFixture: Bool) -> CGSize {

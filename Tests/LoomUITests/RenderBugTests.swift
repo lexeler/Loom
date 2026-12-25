@@ -132,18 +132,26 @@ final class RenderBugTests: XCTestCase {
             calls.append((element.style.id, transform != nil, motion))
             return true
         }
-        func send(_ type: NSEvent.EventType) {
-            let p = view.convert(NSPoint(x: 20, y: view.isFlipped ? 20 : 180), to: nil)
+        func send(_ type: NSEvent.EventType, x: CGFloat = 20) {
+            let p = view.convert(NSPoint(x: x, y: view.isFlipped ? 20 : 180), to: nil)
             let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            default: view.mouseUp(with: event)
+            }
         }
         send(.leftMouseDown)
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls.first?.0, "button")
         XCTAssertEqual(calls.first?.1, true)
         XCTAssertEqual(calls.first?.2, .liftOn)
-        send(.leftMouseUp)
+        send(.leftMouseDragged, x: 32)
         XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.last?.1, true)
+        XCTAssertEqual(calls.last?.2, .immediate)
+        send(.leftMouseUp)
+        XCTAssertEqual(calls.count, 3)
         XCTAssertEqual(calls.last?.1, false)
         XCTAssertEqual(calls.last?.2, .liftOff)
     }

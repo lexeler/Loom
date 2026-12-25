@@ -113,16 +113,6 @@ public extension NSView {
         return image
     }
 
-    func snapshotLayers() -> CGImage? {
-        guard let layer else { return nil }
-        let scale = backingScaleFactor
-        let size = CGSize(width: (bounds.width * scale).rounded() / scale, height: (bounds.height * scale).rounded() / scale)
-        return LoomRaster.image(in: CGRect(origin: .zero, size: size), scale: scale) { context in
-            displayLayersForSnapshot()
-            layer.render(in: context)
-        }
-    }
-
     private func displayLayersForSnapshot() {
         layer?.setNeedsDisplay()
         layer?.displayIfNeeded()
@@ -331,73 +321,6 @@ final class CheckboxLayer: LoomLayer {
         if mark.bounds != frame { mark.bounds = frame }
         let center = CGPoint(x: frame.midX, y: frame.midY)
         if mark.position != center { mark.position = center }
-    }
-}
-
-public final class LoomInteractionView: NSView, LoomInteractionProxy {
-    weak var host: LoomView?
-    let elementId: String
-    var capturesSnapshot = true
-
-    init(host: LoomView, elementId: String) {
-        self.host = host
-        self.elementId = elementId
-        super.init(frame: .zero)
-        wantsLayer = true
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public override var isFlipped: Bool { true }
-
-    public override var isHidden: Bool {
-        didSet { if isHidden != oldValue { syncHold() } }
-    }
-
-    public override func makeBackingLayer() -> CALayer {
-        let layer = LoomInteractionLayer()
-        layer.onOpacity = { [weak self] in self?.syncHold() }
-        return layer
-    }
-
-    private var hold = LoomInteractionHold()
-    var isHeld: Bool { hold.isHeld }
-
-    private func syncHold() {
-        guard let held = hold.change(isHidden: isHidden, opacity: layer?.opacity, isAttached: host != nil) else { return }
-        host?.holdInteraction(held, id: elementId)
-    }
-
-    func place(_ frame: CGRect, cornerRadius: CGFloat) {
-        if self.frame != frame { self.frame = frame }
-        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
-    }
-
-    func detach() {
-        host = nil
-        removeFromSuperview()
-    }
-
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    public override func accessibilityIsIgnored() -> Bool { true }
-
-    public var elementSnapshot: CGImage? {
-        capturesSnapshot ? host?.snapshot(id: elementId) : nil
-    }
-
-    public override func copy() -> Any {
-        let view = NSView(frame: bounds)
-        view.wantsLayer = true
-        view.layer?.contents = elementSnapshot
-        view.layer?.contentsGravity = .resize
-        view.layer?.masksToBounds = true
-        if let host, let element = host.element(id: elementId) {
-            view.layer?.cornerRadius = host.interactionRadius(element)
-        }
-        return view
     }
 }
 

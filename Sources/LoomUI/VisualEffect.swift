@@ -506,7 +506,8 @@ struct GPUIMirrorLayers {
     }
 
     var filterName: String? {
-        model.compositingFilter.map(LoomBackdropFilters.name)
+        if let loom = model as? LoomLayer, !loom.modelHasCompositingFilter { return nil }
+        return model.compositingFilter.map(LoomBackdropFilters.name)
     }
 
     var motionReach: LoomMotionReach {
@@ -537,16 +538,22 @@ extension GPUILayerState {
 }
 
 extension GPUILayerGeometry {
-    init(_ layer: CALayer, isTransformLayer: Bool) {
+    init(_ layer: CALayer, isTransformLayer: Bool, isModel: Bool = false) {
         self.init()
         bounds = layer.bounds
-        anchor = layer.anchorPoint
         position = layer.position
-        zPosition = layer.zPosition
         isFlipped = layer.isGeometryFlipped
         self.isTransformLayer = isTransformLayer
         transform = LoomTransform3D(layer.transform)
-        sublayerTransform = LoomTransform3D(layer.sublayerTransform)
+        if isModel, let motion = layer as? LoomMotionLayer {
+            anchor = motion.modelAnchorPoint
+            zPosition = motion.modelZPosition
+            sublayerTransform = motion.modelHasSublayerTransform ? LoomTransform3D(layer.sublayerTransform) : .identity
+        } else {
+            anchor = layer.anchorPoint
+            zPosition = layer.zPosition
+            sublayerTransform = LoomTransform3D(layer.sublayerTransform)
+        }
         let plain = transformIsIdentity && sublayerTransformIsIdentity && !isTransformLayer
         anchorZ = plain ? 0 : layer.anchorPointZ
         isDoubleSided = plain || layer.isDoubleSided
@@ -583,7 +590,11 @@ final class GPUILayerContents {
         }
         rect = shown.contentsRect
         center = shown.contentsCenter
-        gravity = LoomGravity(shown.contentsGravity)
+        if shown === model, let motion = model as? LoomMotionLayer {
+            gravity = motion.gravity
+        } else {
+            gravity = LoomGravity(shown.contentsGravity)
+        }
         scale = shown.contentsScale
     }
 

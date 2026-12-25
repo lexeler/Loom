@@ -14,7 +14,6 @@ final class TreeQueryTests: XCTestCase {
 
     private func changingTree(_ r: inout P3Scenes.Random, _ check: (P3Tree, [Int32: P3AABB], inout P3Scenes.Random) -> Void) {
         var tree = P3Tree()
-        defer { tree.free() }
         var leaves: [Int32: Int32] = [:], boxes: [Int32: P3AABB] = [:]
         check(tree, boxes, &r)
         for round in 0..<240 {
@@ -92,7 +91,6 @@ final class TreeQueryTests: XCTestCase {
 
     func testPathFollowsAShrinkingLimit() {
         var tree = P3Tree()
-        defer { tree.free() }
         for i in 0..<64 {
             let x = Float((i * 37) % 64)
             _ = tree.insert(P3AABB(lower: V3(x, -1, -1), upper: V3(x + 0.5, 1, 1)), data: Int32(x))
@@ -110,7 +108,6 @@ final class TreeQueryTests: XCTestCase {
     func testPathAlongAFaceSurvivesAVanishingSlope() {
         for axis in 0..<3 {
             var tree = P3Tree(), split = V3(repeating: 1)
-            defer { tree.free() }
             split[axis] = 0
             _ = tree.insert(P3AABB(lower: -split, upper: V3(repeating: 1)), data: 1)
             _ = tree.insert(P3AABB(lower: V3(repeating: -1), upper: split), data: 2)

@@ -5,13 +5,6 @@ final class ContentsOverflowCacheTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
     private let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
 
-    private func measure(pixel: CGSize = CGSize(width: 80, height: 40), gravity: LoomContentsGravity = .center, fills: Bool = false,
-                         drawingSize: CGSize? = nil, drawingGravity: LoomContentsGravity? = nil, bounds: CGRect? = nil) -> CGRect? {
-        LoomContentsOverflow.area(drawingSize: drawingSize, drawingGravity: drawingGravity, fills: fills,
-                                  pixelWidth: pixel.width, pixelHeight: pixel.height, contentsRect: unit, scale: 1,
-                                  gravity: gravity, bounds: bounds ?? self.bounds)
-    }
-
     func testPlacementMatchesEveryGravity() {
         let size = CGSize(width: 20, height: 10)
         let box = CGRect(x: 0, y: 0, width: 40, height: 40)
@@ -48,83 +41,5 @@ final class ContentsOverflowCacheTests: XCTestCase {
         XCTAssertTrue(LoomContentsOverflow.clips(masksToBounds: true, cornerRadius: 0, bounds: bounds, clip: CGRect(x: -10, y: -10, width: 80, height: 80)))
         XCTAssertFalse(LoomContentsOverflow.clips(masksToBounds: true, cornerRadius: 0, bounds: bounds, clip: CGRect(x: 8, y: 8, width: 16, height: 16)))
         XCTAssertTrue(LoomContentsOverflow.clips(masksToBounds: true, cornerRadius: 0, bounds: bounds, clip: CGRect(x: 10, y: 10, width: 80, height: 80)))
-    }
-
-    func testUnchangedCellsHitTheCacheAndSkipMeasure() {
-        let cache = LoomContentsSpillCache()
-        var measures = 0
-        let first = cache.spill(for: 7, bounds: bounds) {
-            measures += 1
-            return measure()
-        }
-        let second = cache.spill(for: 7, bounds: bounds) {
-            measures += 1
-            return measure()
-        }
-        XCTAssertEqual(measures, 1)
-        XCTAssertEqual(cache.hits, 1)
-        XCTAssertEqual(cache.misses, 1)
-        XCTAssertEqual(first, second)
-        XCTAssertEqual(first.area, CGRect(x: -20, y: 0, width: 80, height: 40))
-        XCTAssertEqual(first.bounds, bounds)
-    }
-
-    func testCacheInvalidatesWhenContentsBoundsGravityRadiusMasksSublayersOrTransformChange() {
-        let cache = LoomContentsSpillCache()
-        var measures = 0
-        func load(bounds: CGRect = CGRect(x: 0, y: 0, width: 40, height: 40), pixel: CGSize = CGSize(width: 80, height: 40),
-                  gravity: LoomContentsGravity = .center) -> LoomContentsSpill {
-            cache.spill(for: 3, bounds: bounds) {
-                measures += 1
-                return measure(pixel: pixel, gravity: gravity, bounds: bounds)
-            }
-        }
-        _ = load()
-        XCTAssertEqual(measures, 1)
-        _ = load()
-        XCTAssertEqual(measures, 1)
-        cache.invalidate(3)
-        XCTAssertEqual(load(pixel: CGSize(width: 60, height: 60)).area, CGRect(x: -10, y: -10, width: 60, height: 60))
-        XCTAssertEqual(measures, 2)
-        cache.invalidate(3)
-        _ = load(bounds: CGRect(x: 0, y: 0, width: 20, height: 20), pixel: CGSize(width: 60, height: 60))
-        XCTAssertEqual(measures, 3)
-        cache.invalidate(3)
-        _ = load(bounds: CGRect(x: 0, y: 0, width: 20, height: 20), pixel: CGSize(width: 60, height: 60), gravity: .topLeft)
-        XCTAssertEqual(measures, 4)
-        cache.invalidate(3)
-        _ = load(bounds: CGRect(x: 0, y: 0, width: 20, height: 20), pixel: CGSize(width: 60, height: 60), gravity: .topLeft)
-        XCTAssertEqual(measures, 5)
-        cache.invalidate(3)
-        _ = load(bounds: CGRect(x: 0, y: 0, width: 20, height: 20), pixel: CGSize(width: 60, height: 60), gravity: .topLeft)
-        XCTAssertEqual(measures, 6)
-        cache.invalidate(3)
-        _ = load(bounds: CGRect(x: 0, y: 0, width: 20, height: 20), pixel: CGSize(width: 60, height: 60), gravity: .topLeft)
-        XCTAssertEqual(measures, 7)
-        cache.invalidate(3)
-        _ = load(bounds: CGRect(x: 0, y: 0, width: 20, height: 20), pixel: CGSize(width: 60, height: 60), gravity: .topLeft)
-        XCTAssertEqual(measures, 8)
-        cache.invalidateAll()
-        _ = load()
-        XCTAssertEqual(measures, 9)
-        XCTAssertEqual(load().area, CGRect(x: -20, y: 0, width: 80, height: 40))
-        XCTAssertEqual(measures, 9)
-        XCTAssertEqual(cache.hits, 2)
-    }
-
-    func testBoundsChangeMissesWithoutAnExplicitInvalidate() {
-        let cache = LoomContentsSpillCache()
-        var measures = 0
-        _ = cache.spill(for: 1, bounds: bounds) {
-            measures += 1
-            return measure()
-        }
-        _ = cache.spill(for: 1, bounds: CGRect(x: 0, y: 0, width: 20, height: 20)) {
-            measures += 1
-            return measure(bounds: CGRect(x: 0, y: 0, width: 20, height: 20))
-        }
-        XCTAssertEqual(measures, 2)
-        XCTAssertEqual(cache.hits, 0)
-        XCTAssertEqual(cache.misses, 2)
     }
 }

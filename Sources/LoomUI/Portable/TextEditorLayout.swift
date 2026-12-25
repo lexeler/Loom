@@ -33,6 +33,7 @@ protocol TextEditorLayout: AnyObject {
     func setText(_ text: NSAttributedString)
 
     var width: CGFloat { get set }
+    var linePadding: CGFloat { get }
     var used: CGRect { get }
     var lastEmptyLine: CGRect { get }
     func lineHeight(_ attributes: [NSAttributedString.Key: Any]) -> CGFloat
@@ -59,4 +60,32 @@ protocol TextEditorLayout: AnyObject {
     func clearFlags(in range: NSRange)
     func flagState(at index: Int) -> (state: Int, range: NSRange)?
     func flags() -> [(mark: LoomTextCheckingSession.Mark, range: NSRange)]
+}
+
+extension TextEditorLayout {
+    var linePadding: CGFloat { 0 }
+
+    func emptyLine(_ attributes: [NSAttributedString.Key: Any]) -> LoomEmptyLine {
+        let style = TextEditorParagraphStyle(attributes[.paragraphStyle])
+        return LoomEmptyLine(edge: style.edge, indent: style.firstIndent, padding: linePadding, width: width)
+    }
+
+    func isRightToLeft(at index: Int) -> Bool {
+        LoomWritingDirection.paragraphIsRightToLeft(text, at: index) ?? false
+    }
+
+    func aligned(_ attributes: [NSAttributedString.Key: Any], toRight: Bool) -> [NSAttributedString.Key: Any] {
+        var result = attributes
+        result[.paragraphStyle] = TextEditorParagraphStyle.aligned(attributes[.paragraphStyle], toRight: toRight)
+        return result
+    }
+
+    func attachments(in range: NSRange) -> [TextEditorAttachment] {
+        var found: [TextEditorAttachment] = []
+        text.enumerateAttributes(in: range, options: []) { fields, range, _ in
+            guard let item = fields[.attachment] as? TextEditorInlineItem else { return }
+            found.append(TextEditorAttachment(value: item, text: item.text, box: item.box(in: fields), range: range))
+        }
+        return found
+    }
 }

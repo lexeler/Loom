@@ -1,6 +1,7 @@
 #if os(Linux) && LOOM_PLATFORM_SERVICES
 @testable import LinuxPortal
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomNavigation
 import LoomUI
 import PlatformLinux

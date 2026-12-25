@@ -25,6 +25,8 @@ final class TextKitLayout: TextEditorLayout {
         set { container.size = CGSize(width: newValue, height: CGFloat.greatestFiniteMagnitude) }
     }
 
+    var linePadding: CGFloat { container.lineFragmentPadding }
+
     var used: CGRect {
         complete()
         return manager.usedRect(for: container)
@@ -39,18 +41,6 @@ final class TextKitLayout: TextEditorLayout {
 
     func lineHeight(_ attributes: [NSAttributedString.Key: Any]) -> CGFloat {
         manager.defaultLineHeight(for: LoomFont.attribute(attributes[.font]) ?? LoomFont.systemFont(ofSize: LoomFont.systemFontSize))
-    }
-
-    func emptyLine(_ attributes: [NSAttributedString.Key: Any]) -> LoomEmptyLine {
-        let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle
-        let edge: LoomEmptyLine.Edge
-        switch paragraph?.alignment ?? .natural {
-        case .right: edge = .right
-        case .center: edge = .center
-        case .natural, .justified: edge = paragraph?.baseWritingDirection == .rightToLeft ? .right : .left
-        default: edge = .left
-        }
-        return LoomEmptyLine(edge: edge, indent: paragraph?.firstLineHeadIndent ?? 0, padding: container.lineFragmentPadding, width: container.size.width)
     }
 
     private func glyphs(_ range: NSRange) -> NSRange { manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil) }
@@ -120,31 +110,12 @@ final class TextKitLayout: TextEditorLayout {
         return LoomBidiLine(range: range, full: full, rightToLeftBase: rightToLeft, rightToLeftRuns: runs) { origin + line.caret(at: $0 - range.location).primary }
     }
 
-    func isRightToLeft(at index: Int) -> Bool { LoomWritingDirection.paragraphIsRightToLeft(storage, at: index) ?? false }
-
     func alignParagraphs(around range: NSRange, interfaceRightToLeft: Bool) {
         LoomWritingDirection.alignParagraphs(storage, around: range, interfaceRightToLeft: interfaceRightToLeft)
     }
 
-    func aligned(_ attributes: [NSAttributedString.Key: Any], toRight: Bool) -> [NSAttributedString.Key: Any] {
-        var result = attributes
-        let style = ((attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-        style.alignment = toRight ? .right : .natural
-        result[.paragraphStyle] = style
-        return result
-    }
-
     func word(at index: Int) -> NSRange { storage.doubleClick(at: index) }
     func nextWord(from index: Int, forward: Bool) -> Int { storage.nextWord(from: index, forward: forward) }
-
-    func attachments(in range: NSRange) -> [TextEditorAttachment] {
-        var attachments: [TextEditorAttachment] = []
-        storage.enumerateAttribute(.attachment, in: range, options: []) { value, range, _ in
-            guard let attachment = value as? LoomTextInlineAttachment else { return }
-            attachments.append(TextEditorAttachment(value: attachment, text: attachment.text, box: attachment.box, range: range))
-        }
-        return attachments
-    }
 
     func underline(_ range: NSRange, _ underline: TextEditorUnderline) {
         let style: NSUnderlineStyle = underline == .clause ? .thick : .single
@@ -185,29 +156,8 @@ final class TextKitLayout: TextEditorLayout {
 }
 
 extension LoomWritingDirection {
-    public static func resolvesRightToLeft(_ paragraph: String) -> Bool {
-        resolvesRightToLeft(paragraph, trailingSpaceIsRightToLeft: trailingSpaceIsRightToLeft)
-    }
-
-    private static func trailingSpaceIsRightToLeft(_ text: String) -> Bool {
-        let probe = text + " "
-        let trailingSpaceIndex = (probe as NSString).length - 1
-        return LoomTypesetter.line(probe).directionRuns.first { NSLocationInRange(trailingSpaceIndex, $0.range) }?.isRightToLeft ?? false
-    }
-
     public static func paragraphIsRightToLeft(_ textStorage: NSTextStorage, at index: Int) -> Bool? {
-        LoomWritingDirection.paragraphContents(textStorage.string as NSString, at: index).map {
-            paragraphIsRightToLeft(textStorage, contents: $0, styleLocation: $0.location)
-        }
-    }
-
-    private static func paragraphIsRightToLeft(_ textStorage: NSTextStorage, contents: NSRange, styleLocation: Int) -> Bool {
-        let style = styleLocation < textStorage.length ? textStorage.attribute(.paragraphStyle, at: styleLocation, effectiveRange: nil) as? NSParagraphStyle : nil
-        switch style?.baseWritingDirection {
-        case .rightToLeft?: return true
-        case .leftToRight?: return false
-        default: return LoomWritingDirection.resolvesRightToLeft((textStorage.string as NSString).substring(with: contents))
-        }
+        paragraphIsRightToLeft(textStorage as NSAttributedString, at: index)
     }
 
     public static func alignParagraphs(_ textStorage: NSTextStorage, around editedRange: NSRange, interfaceRightToLeft: Bool = false) {
@@ -217,14 +167,10 @@ extension LoomWritingDirection {
         let paragraphs = string.paragraphRange(for: NSRange(location: location, length: min(editedRange.length, string.length - location)))
         string.enumerateSubstrings(in: paragraphs, options: [.byParagraphs, .substringNotRequired]) { _, contents, enclosing, _ in
             guard enclosing.length > 0 else { return }
-            let rightToLeft = paragraphIsRightToLeft(textStorage, contents: contents, styleLocation: enclosing.location)
-            let target: NSTextAlignment = rightToLeft || interfaceRightToLeft ? .right : .natural
-            textStorage.enumerateAttribute(.paragraphStyle, in: enclosing, options: []) { value, range, _ in
-                let style = value as? NSParagraphStyle ?? NSParagraphStyle.default
-                guard style.alignment != target else { return }
-                let updated = (style.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                updated.alignment = target
-                textStorage.addAttribute(.paragraphStyle, value: updated, range: range)
+            let style = enclosing.location < textStorage.length ? textStorage.attribute(.paragraphStyle, at: enclosing.location, effectiveRange: nil) : nil
+            let rightToLeft = isRightToLeft(string.substring(with: contents), style: TextEditorParagraphStyle(style))
+            for change in paragraphAlignmentChanges(in: textStorage, paragraph: enclosing, rightToLeft: rightToLeft || interfaceRightToLeft) {
+                textStorage.addAttribute(.paragraphStyle, value: change.value, range: change.range)
             }
         }
     }

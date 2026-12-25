@@ -437,27 +437,32 @@ struct Parser {
     }
 
     mutating func pureReturns() throws -> ExprAST {
-        returnChain += 1
-        defer { returnChain -= 1 }
-        if returnChain > Parser.maxReturnChain {
-            returnChainTooLong = true
-            throw error("more than \(Parser.maxReturnChain) chained returns in one function")
+        let outer = returnChain
+        defer { returnChain = outer }
+        var choices: [(condition: ExprAST, then: ExprAST)] = [], endsBlock = false
+        while true {
+            returnChain += 1
+            if returnChain > Parser.maxReturnChain {
+                returnChainTooLong = true
+                throw error("more than \(Parser.maxReturnChain) chained returns in one function")
+            }
+            let last: ExprAST
+            if isIdent("return") {
+                next()
+                last = try expr()
+            } else {
+                guard isIdent("if") else { throw error("not a pure let/return block") }
+                next()
+                choices.append((try expr(), try pureBranch()))
+                guard isIdent("else") else { continue }
+                next()
+                endsBlock = true
+                if isIdent("if") { continue }
+                last = try pureBranch()
+            }
+            guard !endsBlock || isSymbol("}") else { throw error("not a pure let/return block") }
+            return choices.reversed().reduce(last) { .ternary($1.condition, $1.then, $0) }
         }
-        if isIdent("return") {
-            next()
-            return try expr()
-        }
-        guard isIdent("if") else { throw error("not a pure let/return block") }
-        next()
-        let condition = try expr()
-        let then = try pureBranch()
-        if isIdent("else") {
-            next()
-            let otherwise = isIdent("if") ? try pureReturns() : try pureBranch()
-            guard isSymbol("}") else { throw error("not a pure let/return block") }
-            return .ternary(condition, then, otherwise)
-        }
-        return .ternary(condition, then, try pureReturns())
     }
 
     mutating func pureBranch() throws -> ExprAST {
@@ -505,77 +510,113 @@ struct Parser {
     mutating func view() throws -> ViewAST {
         try enter()
         defer { depth -= 1 }
-        if isIdent("if") {
-            next()
-            let cond = try expr()
-            let then = try viewBlock()
-            var otherwise: [ViewAST]? = nil
-            if isIdent("else") {
-                next()
-                otherwise = isIdent("if") ? [try view()] : try viewBlock()
-            }
-            return .conditional(cond, then, otherwise)
-        }
-        if isIdent("inline"), case .ident("for") = tokens[min(p + 1, tokens.count - 1)].kind {
-            let l = loc
-            next()
-            next()
-            let item = try ident()
-            var index: String? = nil
-            if isSymbol(",") { next(); index = try ident() }
-            guard isIdent("in") else { throw error("expected 'in'") }
-            next()
-            let items = try expr()
-            let body = try viewBlock()
-            guard !isSymbol(".") else { throw error("an inline for takes no modifiers") }
-            return .inlineFor(item: item, index: index, items: items, body: body, loc: l)
-        }
-        if isIdent("for") || isIdent("ForEach") {
-            let l = loc
-            next()
-            let item = try ident()
-            var index: String? = nil
-            if isSymbol(",") { next(); index = try ident() }
-            guard isIdent("in") else { throw error("expected 'in'") }
-            next()
-            let items = try expr()
-            var key: ExprAST? = nil
-            if isIdent("key") || isIdent("id") { next(); key = try expr() }
-            let body = try viewBlock()
-            return .forEach(item: item, index: index, items: items, key: key, body: body, modifiers: try modifierList(), loc: l)
-        }
-        if isIdent("slot"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind {
-            let l = loc
-            next()
-            let name = try ident()
-            var arguments: [ExprAST] = []
-            if isSymbol("(") {
-                next()
-                while !isSymbol(")") {
-                    arguments.append(try expr())
-                    if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-                }
-                next()
-            }
-            let body = isSymbol("{") ? try viewBlock() : nil
-            return .slot(name, arguments, body, l)
-        }
-        if isIdent("content") && !isSymbol("(", at: 1) {
+        switch viewForm() {
+        case .conditional: return try conditionalView()
+        case .inlineLoop: return try inlineLoopView()
+        case .loop: return try loopView()
+        case .slot: return try slotView()
+        case .content:
             next()
             return .content
+        case .local: return try localView()
+        case .call: return try callView()
         }
-        if isIdent("let") || isIdent("var"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("=", at: 2) || isSymbol(":", at: 2) {
+    }
+
+    private enum ViewForm { case conditional, inlineLoop, loop, slot, content, local, call }
+
+    private func viewForm() -> ViewForm {
+        guard case .ident(let word) = tokens[p].kind else { return .call }
+        var namesNext = false
+        var loopsNext = false
+        if case .ident(let following) = tokens[min(p + 1, tokens.count - 1)].kind {
+            namesNext = true
+            loopsNext = following == "for"
+        }
+        switch word {
+        case "if": return .conditional
+        case "inline" where loopsNext: return .inlineLoop
+        case "for", "ForEach": return .loop
+        case "slot" where namesNext: return .slot
+        case "content" where !isSymbol("(", at: 1): return .content
+        case "let" where namesNext && (isSymbol("=", at: 2) || isSymbol(":", at: 2)), "var" where namesNext && (isSymbol("=", at: 2) || isSymbol(":", at: 2)): return .local
+        default: return .call
+        }
+    }
+
+    private mutating func conditionalView() throws -> ViewAST {
+        next()
+        let cond = try expr()
+        let then = try viewBlock()
+        var otherwise: [ViewAST]? = nil
+        if isIdent("else") {
             next()
-            let l = loc
-            let name = try ident()
-            var declaredType: LoomType? = nil
-            if isSymbol(":") {
-                next()
-                declaredType = try typeName()
-            }
-            try expect("=")
-            return .local(name, try expr(), l, declaredType)
+            otherwise = isIdent("if") ? [try view()] : try viewBlock()
         }
+        return .conditional(cond, then, otherwise)
+    }
+
+    private mutating func inlineLoopView() throws -> ViewAST {
+        let l = loc
+        next()
+        next()
+        let item = try ident()
+        var index: String? = nil
+        if isSymbol(",") { next(); index = try ident() }
+        guard isIdent("in") else { throw error("expected 'in'") }
+        next()
+        let items = try expr()
+        let body = try viewBlock()
+        guard !isSymbol(".") else { throw error("an inline for takes no modifiers") }
+        return .inlineFor(item: item, index: index, items: items, body: body, loc: l)
+    }
+
+    private mutating func loopView() throws -> ViewAST {
+        let l = loc
+        next()
+        let item = try ident()
+        var index: String? = nil
+        if isSymbol(",") { next(); index = try ident() }
+        guard isIdent("in") else { throw error("expected 'in'") }
+        next()
+        let items = try expr()
+        var key: ExprAST? = nil
+        if isIdent("key") || isIdent("id") { next(); key = try expr() }
+        let body = try viewBlock()
+        return .forEach(item: item, index: index, items: items, key: key, body: body, modifiers: try modifierList(), loc: l)
+    }
+
+    private mutating func slotView() throws -> ViewAST {
+        let l = loc
+        next()
+        let name = try ident()
+        var arguments: [ExprAST] = []
+        if isSymbol("(") {
+            next()
+            while !isSymbol(")") {
+                arguments.append(try expr())
+                if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
+            }
+            next()
+        }
+        let body = isSymbol("{") ? try viewBlock() : nil
+        return .slot(name, arguments, body, l)
+    }
+
+    private mutating func localView() throws -> ViewAST {
+        next()
+        let l = loc
+        let name = try ident()
+        var declaredType: LoomType? = nil
+        if isSymbol(":") {
+            next()
+            declaredType = try typeName()
+        }
+        try expect("=")
+        return .local(name, try expr(), l, declaredType)
+    }
+
+    private mutating func callView() throws -> ViewAST {
         let l = loc
         var name = try ident()
         if moduleAliases.contains(name), isSymbol("."), case .ident = tokens[p + 1].kind {
@@ -670,30 +711,63 @@ struct Parser {
         defer { depth -= 1 }
         let l = loc
         if isTimerAction, hasTimerBody() { return try timerAction(.discard, loc: l) }
+        if isIdent("try"), !mutatesVariable { return try tryStatement(l) }
+        if isIdent("for") { return try loopStatement(l) }
+        if isIdent("withAnimation") || isIdent("animate"), !mutatesVariable { return try animateStatement() }
+        if isIdent("if"), !isQualifiedCall() { return try ifStatement() }
+        return try plainStatement(l)
+    }
+
+    private mutating func tryStatement(_ l: Location) throws -> StmtAST {
+        next()
+        let body = try actionBlock()
+        guard isIdent("catch") else { throw error("expected 'catch' after try block") }
+        next()
+        var errName: String? = nil
+        if case let .ident(n) = tok.kind, !isSymbol("{") { errName = n; nextName() }
+        let catchBody = try actionBlock()
+        return .tryCatch(body: body, error: errName, catchBody: catchBody, loc: l)
+    }
+
+    private mutating func loopStatement(_ l: Location) throws -> StmtAST {
+        next()
+        let item = try ident()
+        var index: String? = nil
+        if isSymbol(",") { next(); index = try ident() }
+        guard isIdent("in") else { throw error("expected 'in'") }
+        next()
+        let items = try expr()
+        return .forEach(item: item, index: index, items: items, body: try actionBlock(), loc: l)
+    }
+
+    private mutating func animateStatement() throws -> StmtAST {
+        next()
+        var d = 0.25
+        if isSymbol("(") {
+            next()
+            if case let .number(v, _) = tok.kind { d = v; next() }
+            try expect(")")
+        }
+        return .animate(d, try actionBlock())
+    }
+
+    private mutating func ifStatement() throws -> StmtAST {
+        next()
+        let c = try expr()
+        let t = try actionBlock()
+        var o: [StmtAST] = []
+        if isIdent("else") {
+            next()
+            o = isIdent("if") ? [try statement()] : try actionBlock()
+        }
+        return .ifElse(c, t, o)
+    }
+
+    private mutating func plainStatement(_ l: Location) throws -> StmtAST {
         if isIdent("await") {
             next()
             let target = try parseAwaitTarget()
             return .awaitStmt(name: target.name, args: target.args, timeout: target.timeout, loc: l)
-        }
-        if isIdent("try"), !mutatesVariable {
-            next()
-            let body = try actionBlock()
-            guard isIdent("catch") else { throw error("expected 'catch' after try block") }
-            next()
-            var errName: String? = nil
-            if case let .ident(n) = tok.kind, !isSymbol("{") { errName = n; nextName() }
-            let catchBody = try actionBlock()
-            return .tryCatch(body: body, error: errName, catchBody: catchBody, loc: l)
-        }
-        if isIdent("for") {
-            next()
-            let item = try ident()
-            var index: String? = nil
-            if isSymbol(",") { next(); index = try ident() }
-            guard isIdent("in") else { throw error("expected 'in'") }
-            next()
-            let items = try expr()
-            return .forEach(item: item, index: index, items: items, body: try actionBlock(), loc: l)
         }
         if isIdent("return") {
             let retLine = l.line
@@ -720,16 +794,6 @@ struct Parser {
             try expect(")")
             return .emit(name, args)
         }
-        if isIdent("withAnimation") || isIdent("animate"), !mutatesVariable {
-            next()
-            var d = 0.25
-            if isSymbol("(") {
-                next()
-                if case let .number(v, _) = tok.kind { d = v; next() }
-                try expect(")")
-            }
-            return .animate(d, try actionBlock())
-        }
         if isIdent("let") || isIdent("var"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("=", at: 2) || isSymbol(":", at: 2) {
             let mutable = isIdent("var")
             next()
@@ -742,17 +806,6 @@ struct Parser {
             try expect("=")
             if isTimerAction, hasTimerBody() { return try timerAction(.local(name, mutable: mutable), loc: l) }
             return .local(name, try expr(), mutable: mutable, l, declaredType)
-        }
-        if isIdent("if") {
-            next()
-            let c = try expr()
-            let t = try actionBlock()
-            var o: [StmtAST] = []
-            if isIdent("else") {
-                next()
-                o = isIdent("if") ? [try statement()] : try actionBlock()
-            }
-            return .ifElse(c, t, o)
         }
         let name = try ident()
         if consume("(") { return .callAction(name: name, args: try callArguments(), loc: l) }

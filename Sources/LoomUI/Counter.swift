@@ -89,7 +89,7 @@ final class CounterLayer: LoomLayer, CounterSweepTarget {
         origin = place(next, in: inset, align: align)
         let absolute = CGPoint(x: frame.minX + origin.x, y: frame.minY + origin.y)
         if animated, curve == nil, let p = placed, placedHost === superlayer {
-            if let dx = CounterGlyphLayout.slide(from: p, to: absolute, widest: max(previous?.size.width ?? 0, next.size.width)) {
+            if let dx = LoomCounterRoll.slide(from: p.x, to: absolute.x, widest: max(previous?.size.width ?? 0, next.size.width)) {
                 Glyph.slide(clip, by: CGPoint(x: dx, y: 0), key: nextSlideKey())
             }
         }
@@ -168,8 +168,8 @@ final class CounterLayer: LoomLayer, CounterSweepTarget {
             return
         }
         let height = next.morphHeight
-        let places = next.segments.enumerated().map { CounterRollPlan.Glyph(segment: $1, position: CounterLayer.position(next, $0)) }
-        let plan = CounterRollPlan(from: old.map { .init(segment: $0.segment, position: $0.position, animates: $0.rollEnd > now) },
+        let places = next.segments.enumerated().map { LoomCounterRoll.Plan.Glyph(segment: $1, position: CounterLayer.position(next, $0)) }
+        let plan = LoomCounterRoll.Plan(from: old.map { .init(segment: $0.segment, position: $0.position, animates: $0.rollEnd > now) },
                                    leaving: outgoing.map { .init(segment: $0.segment, position: $0.position, animates: $0.isFading) },
                                    to: places, animated: animated, reversed: reversed)
         func replace(_ i: Int?, at position: CGPoint) {

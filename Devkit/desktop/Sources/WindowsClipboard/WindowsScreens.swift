@@ -44,11 +44,27 @@ final class WindowsScreens: PlatformScreens, PlatformWindowInspecting {
 
     func follow() {
         Self.followed = self
+        _ = updateLayout()
         loom_displays_observe { WindowsScreens.followed?.changed() }
     }
 
+    private func updateLayout() -> [PlatformScreen] {
+        let monitors = list().map(\.monitor)
+        let layout = WindowsDisplayLayout(monitors)
+        loom_displays_reset()
+        guard Set(layout.screens.map(\.backingScaleFactor)).count > 1, let top = layout.screens.first?.frame.maxY else { return layout.screens }
+        func place(_ frame: CGRect) -> LoomWindowPlace {
+            LoomWindowPlace(state: 0, x: Float(frame.minX), y: Float(top - frame.maxY), width: Float(frame.width), height: Float(frame.height))
+        }
+        for screen in layout.screens {
+            guard let bounds = monitors.map(\.bounds).first(where: { layout.screen(for: $0) == screen }) else { continue }
+            loom_displays_place(Int32(bounds.left), Int32(bounds.top), Float(screen.backingScaleFactor), place(screen.frame), place(screen.visibleFrame))
+        }
+        return layout.screens
+    }
+
     func changed() {
-        let screens = all
+        let screens = updateLayout()
         let ids = lock.withLock { () -> [Int] in
             guard screens != last else { return [] }
             last = screens

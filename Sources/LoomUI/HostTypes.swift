@@ -44,8 +44,6 @@ public extension LoomView {
 
     func layer(of element: Element) -> CALayer? { element.appKitLayer }
 
-    var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
-
     internal static func fieldKeyName(_ selector: Selector, event: LoomInputEvent?) -> String? {
         LoomFieldCommand.keyName(NSStringFromSelector(selector)) ?? event.flatMap { $0.keyCode == 53 ? "escape" : shortcutKeyName($0) }
     }
@@ -57,12 +55,6 @@ public extension LoomView {
             guard self.window?.isVisible == true, let first = self.accessibilityChildren()?.first else { return }
             self.postLayoutChange(focusing: first)
         }
-    }
-}
-
-public extension LoomDocumentModal.Region {
-    init(host: LoomHost, rect: CGRect, cornerRadius: CGFloat = 0, onHold: ((Bool) -> Void)? = nil, landing: (() -> LoomHostLayer?)? = nil) {
-        self.init(view: host.appKitView!, rect: rect, cornerRadius: cornerRadius, onHold: onHold, landingLayer: landing.map { layer in { layer()?.appKitLayer } })
     }
 }
 

@@ -1,6 +1,7 @@
 import Loom3D
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomUI
 import XCTest
 

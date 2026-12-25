@@ -1,6 +1,26 @@
 import Foundation
 import LoomCore
 
+public enum LoomWindowChange {
+    case attachment(LoomPlatformWindow?)
+    case backingProperties(LoomPlatformWindow)
+}
+
+public enum LoomLiveResizeEvent {
+    case began
+    case ended
+}
+
+extension LoomView {
+    func notifyWindowAttachment() { onWindowChange?(.attachment(window)) }
+
+    func notifyWindowBackingChange() {
+        if let window { onWindowChange?(.backingProperties(window)) }
+    }
+
+    func notifyLiveResize(_ resizing: Bool) { onLiveResize?(resizing ? .began : .ended) }
+}
+
 final class LoomWindowActivityObserver<Window: AnyObject, View: AnyObject> {
     enum Change {
         case key, main, display, application, occlusion

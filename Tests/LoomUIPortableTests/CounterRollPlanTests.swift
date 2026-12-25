@@ -3,12 +3,12 @@ import XCTest
 @testable import LoomUI
 
 final class CounterRollPlanTests: XCTestCase {
-    private func glyphs(_ text: String, animates: Bool = false) -> [CounterRollPlan.Glyph] {
+    private func glyphs(_ text: String, animates: Bool = false) -> [LoomCounterRoll.Plan.Glyph] {
         LoomCounterText.segments(text, count: text).enumerated().map { .init(segment: $1, position: CGPoint(x: CGFloat($0) * 8, y: 10), animates: animates) }
     }
 
-    private func plan(_ old: [CounterRollPlan.Glyph], _ next: String, leaving: [CounterRollPlan.Glyph] = [], animated: Bool = true, reversed: Bool = false) -> CounterRollPlan {
-        CounterRollPlan(from: old, leaving: leaving, to: glyphs(next), animated: animated, reversed: reversed)
+    private func plan(_ old: [LoomCounterRoll.Plan.Glyph], _ next: String, leaving: [LoomCounterRoll.Plan.Glyph] = [], animated: Bool = true, reversed: Bool = false) -> LoomCounterRoll.Plan {
+        LoomCounterRoll.Plan(from: old, leaving: leaving, to: glyphs(next), animated: animated, reversed: reversed)
     }
 
     func testOnlyTheChangedDigitRolls() {
@@ -36,13 +36,18 @@ final class CounterRollPlanTests: XCTestCase {
         gone.animates = false
         XCTAssertEqual(plan(old, "18", leaving: [gone]).steps, [.keep(0), .keep(1)])
         var moved = eight
+        moved.position.x += 0.005
+        XCTAssertEqual(plan(old, "18", leaving: [moved]).steps, [.keep(0), .revive(0, replacing: 1)])
         moved.position.x += 1
         XCTAssertEqual(plan(old, "18", leaving: [moved]).steps, [.keep(0), .keep(1)])
+        var lower = eight
+        lower.position.y += 0.5
+        XCTAssertEqual(plan(old, "18", leaving: [lower]).steps, [.keep(0), .keep(1)])
         XCTAssertEqual(plan(old, "18", leaving: [eight], animated: false).steps, [.keep(0), .enter(replacing: 1)])
     }
 
     func testOnlySingleDigitsSwapInPlace() {
-        func swapped(_ old: String, _ next: String) -> [Int]? { CounterRollPlan.swappedDigits(from: glyphs(old).map(\.segment), to: glyphs(next).map(\.segment)) }
+        func swapped(_ old: String, _ next: String) -> [Int]? { LoomCounterRuntimePlan.swappedDigits(from: glyphs(old).map(\.segment), to: glyphs(next).map(\.segment)) }
         XCTAssertEqual(swapped("1,234", "1,335"), [2, 4])
         XCTAssertNil(swapped("12", "12"))
         XCTAssertNil(swapped("99", "100"))
@@ -66,9 +71,12 @@ final class CounterRollPlanTests: XCTestCase {
         XCTAssertEqual(origin(41, .center), CGPoint(x: 40, y: 8))
         XCTAssertEqual(origin(41, .end), CGPoint(x: 69, y: 8))
         XCTAssertEqual(origin(140, .end), CGPoint(x: 10, y: 8))
-        XCTAssertEqual(CounterGlyphLayout.slide(from: CGPoint(x: 5, y: 0), to: CGPoint(x: 2, y: 9), widest: 3), 3)
-        XCTAssertNil(CounterGlyphLayout.slide(from: CGPoint(x: 6, y: 0), to: CGPoint(x: 2, y: 0), widest: 3))
-        XCTAssertNil(CounterGlyphLayout.slide(from: .zero, to: .zero, widest: 3))
+    }
+
+    func testTheNumberSlidesNoFurtherThanItIsWide() {
+        XCTAssertEqual(LoomCounterRoll.slide(from: 5, to: 2, widest: 3), 3)
+        XCTAssertNil(LoomCounterRoll.slide(from: 6, to: 2, widest: 3))
+        XCTAssertNil(LoomCounterRoll.slide(from: 2, to: 2, widest: 3))
     }
 
     func testALeavingGlyphGoesOnlyAfterItsFade() {

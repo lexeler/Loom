@@ -15,9 +15,10 @@ public enum SpoilerDustPlan {
         255, 254, 255, 255
     ]
 
-    public static let maxBirthRate: Float = 100000
-    public static let wordDensity: Float = 0.35
+    public static let maxBirthRate = 100000.0
+    public static let wordDensity = 0.35
     public static let wordInset: CGFloat = 2
+    public static let fadeDuration = 0.2
     public static let attractorFalloffFactor: CGFloat = -0.5
 
     public static let shimmerInitialLocations: [Double] = [0.0, 0.15, 0.3]
@@ -41,8 +42,8 @@ public enum SpoilerDustPlan {
 
     public static func wordUpdate(for rect: CGRect) -> (wordRect: CGRect, birthRate: Float) {
         let word = CGRect(origin: .zero, size: rect.size).insetBy(dx: wordInset, dy: wordInset)
-        let area = word.isNull ? 0 : Float(word.width * word.height)
-        return (word.isNull ? .zero : word, min(maxBirthRate, area * wordDensity))
+        let area = word.isNull ? 0 : Double(word.width * word.height)
+        return (word.isNull ? .zero : word, Float(min(maxBirthRate, area * wordDensity)))
     }
 
     public static func attractor(for size: CGSize) -> (radius: CGFloat, falloff: CGFloat) {
@@ -50,8 +51,13 @@ public enum SpoilerDustPlan {
         return (radius, radius * attractorFalloffFactor)
     }
 
-    public static func mediaBirthRate(size: CGSize, density: Float, cap: Float?, lifetime: Float) -> Float {
-        min(maxBirthRate, Float(size.width * size.height) * density, cap.map { $0 / lifetime } ?? .infinity)
+    public static func mediaBirthRate(size: CGSize, density: Double, cap: Float?, lifetime: Float) -> Double {
+        min(maxBirthRate, Double(size.width * size.height) * density, cap.map { Double($0) / Double(lifetime) } ?? .infinity)
+    }
+
+    @inlinable
+    public static func twinkle(at age: Double) -> Double {
+        age < 0.25 ? 0 : age < 0.5 ? (age - 0.25) * 4 : 1 - (age - 0.5) * 4
     }
 
     public static func freezeStep(

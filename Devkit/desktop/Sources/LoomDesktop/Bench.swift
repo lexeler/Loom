@@ -3,6 +3,7 @@ import CLoomHost
 import Foundation
 import LoomBenchScenes
 import LoomCore
+import LoomRenderer
 #if os(macOS)
 import LoomBenchSupport
 #elseif os(Windows)

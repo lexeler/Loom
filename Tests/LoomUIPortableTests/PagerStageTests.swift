@@ -5,6 +5,7 @@ import XCTest
 
 final class PagerStageTests: XCTestCase {
     private final class Stage: PagerStage {
+        let paging = LoomViewPaging()
         private final class Measurer: TextMeasurer {
             func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
             func imageSize(_ element: Element) -> CGSize { .zero }

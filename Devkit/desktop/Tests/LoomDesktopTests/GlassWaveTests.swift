@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -23,9 +24,87 @@ final class GlassWaveTests: XCTestCase {
         }
     }
 
+    private final class Window: LoomRenderWindow {
+        let id: UInt32
+        var screen: Screen?
+        var wake: Double?
+        private(set) var redraws = 0
+        var announcements = Announcements()
+        var shown: [Screen] { [screen].compactMap { $0 } }
+        var stage: DesktopStage? { nil }
+
+        init(_ id: UInt32) { self.id = id }
+
+        func perform<T>(_ work: () throws -> T) rethrows -> T {
+            let current = RenderWindows.current
+            RenderWindows.current = self
+            defer { RenderWindows.current = current }
+            return try work()
+        }
+
+        func redraw() { redraws += 1 }
+        func wake(after seconds: Double) { wake = seconds }
+        func retitle(_ title: String) {}
+        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
+    }
+
+    private let main = Window(0), call = Window(1)
+
+    private func openTwoWindows() {
+        let kept = (Desktop.windows, Desktop.window, Desktop.main.screen, RenderWindows.isAppActive, Screen.isWindowActive, GlassHost.capturing)
+        addTeardownBlock { (Desktop.windows, Desktop.window, Desktop.main.screen, RenderWindows.isAppActive, Screen.isWindowActive, GlassHost.capturing) = kept }
+        GlassHost.capturing = false
+        Desktop.windows = [0: Desktop.main, 1: HostWindow(id: 1)]
+        RenderWindows.all = [main, call]
+    }
+
     private func spec(_ fields: [String: Value]) -> LoomGlassWaveSpec { LoomGlassWaveSpec(.record(fields)) }
 
-    func testABarMovesOnlyInAnActiveWindow() {
+    private func wake(of window: Window, at time: Double) -> Double? {
+        window.wake = nil
+        Desktop.window = window === main ? Desktop.main : Desktop.windows[1] ?? Desktop.main
+        RenderWindows.current = window
+        frame(400, 100, 1, time)
+        return window.wake
+    }
+
+    func testABarMovesWhileAnyWindowOfTheAppHasTheFocus() throws {
+        openTwoWindows()
+        main.screen = try Screen(document: LoomCompiler.compile("GlassWave(level: 1, seed: 7)"), title: "", size: CGSize(width: 400, height: 100), state: [:])
+        Desktop.main.screen = main.screen
+        RenderWindows.isAppActive = { false }
+        XCTAssertNil(wake(of: main, at: 1), "no window has the focus")
+        RenderWindows.isAppActive = { true }
+        XCTAssertEqual(wake(of: main, at: 2), 1.0 / 60, "the other window has the focus")
+        RenderWindows.isAppActive = { false }
+        XCTAssertNil(wake(of: main, at: 3), "another app has the focus")
+        Desktop.windows[1] = nil
+        RenderWindows.all = [main]
+        Screen.isWindowActive = { false }
+        XCTAssertNil(wake(of: main, at: 4), "the only window does not have the focus")
+        Screen.isWindowActive = { true }
+        XCTAssertEqual(wake(of: main, at: 5), 1.0 / 60)
+    }
+
+    func testAWindowBehindIsDrawnAgainWhenTheAppComesBack() {
+        openTwoWindows()
+        RenderWindows.isAppActive = { false }
+        _ = wake(of: main, at: 1)
+        RenderWindows.isAppActive = { true }
+        _ = wake(of: call, at: 2)
+        XCTAssertEqual([main.redraws, call.redraws], [1, 0])
+        _ = wake(of: call, at: 3)
+        _ = wake(of: main, at: 4)
+        XCTAssertEqual([main.redraws, call.redraws], [1, 0], "the focus stayed in the app")
+        RenderWindows.isAppActive = { false }
+        _ = wake(of: main, at: 5)
+        XCTAssertEqual([main.redraws, call.redraws], [1, 0], "nothing is drawn for an app that rests")
+        RenderWindows.isAppActive = { true }
+        _ = wake(of: main, at: 6)
+        XCTAssertEqual([main.redraws, call.redraws], [1, 1])
+    }
+
+    func testABarMovesOnlyInAnActiveApp() {
         let ends = [Ink(0, 0, 0), Ink(1, 1, 1)], bar = GlassWave(spec(["seed": .int(7)]))
         bar.update(1, ends, active: false, still: false, at: 0)
         XCTAssertFalse(bar.isMoving)
@@ -53,7 +132,7 @@ final class GlassWaveTests: XCTestCase {
             XCTAssertTrue(wave.isMoving)
             wave.update(1, [white, white], active: true, still: true, at: 1)
             XCTAssertFalse(wave.isMoving)
-            XCTAssertEqual(wave.colors(at: 1), [white, white])
+            XCTAssertEqual(wave.colors.shown, [white, white])
         }
     }
 
@@ -99,11 +178,15 @@ final class GlassWaveTests: XCTestCase {
         XCTAssertFalse(wave.isMoving)
         wave.update(0, [white, white], active: true, still: false, at: 1)
         XCTAssertTrue(wave.isMoving)
-        XCTAssertEqual(wave.colors(at: 1)[0].r, 0, accuracy: 1e-9)
-        XCTAssertEqual(wave.colors(at: 1.15)[0].r, 0.5, accuracy: 1e-9)
-        wave.update(0, [white, white], active: true, still: false, at: 1.3)
+        XCTAssertEqual(wave.colors.shown[0].r, 0)
+        for time in [1.03, 1.06, 1.09, 1.12, 1.15] { wave.update(0, [white, white], active: true, still: false, at: time) }
+        XCTAssertTrue(wave.isMoving)
+        XCTAssertEqual(wave.colors.shown[0].r, 0.5, accuracy: 1e-9)
+        wave.update(0, [white, white], active: true, still: false, at: 9)
+        XCTAssertEqual(wave.colors.shown[0].r, 2.0 / 3, accuracy: 1e-9, "a late frame counts for 50 ms")
+        for time in [9.05, 9.11, 9.2] { wave.update(0, [white, white], active: true, still: false, at: time) }
         XCTAssertFalse(wave.isMoving)
-        XCTAssertEqual(wave.colors(at: 1.3), [white, white])
+        XCTAssertEqual(wave.colors.shown, [white, white])
     }
 
     func testCrestsJoinTheEndsOfTheBar() {

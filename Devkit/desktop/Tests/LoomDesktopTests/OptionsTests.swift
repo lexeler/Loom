@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class OptionsTests: XCTestCase {
     #if !LOOM_PORTABLE
