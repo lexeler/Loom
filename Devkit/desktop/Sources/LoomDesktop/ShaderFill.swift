@@ -380,6 +380,7 @@ extension Painter {
         guard place != nil || fields["passes"] ?? .null == .null && fields["textures"] ?? .null == .null else {
             return chained(name, fields, e, c, bounds, radii, arguments, at: seconds, animated: animated) || moving
         }
+        if place == nil, portableFills.paint(name, on: c, bounds, radii, arguments: arguments, time: seconds, moving: animated) { return moving }
         let limit = Double(trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances)
         let count = Int(max(0, min(limit, fields["instances"]?.asDouble ?? 0)))
         let drawn = if let place { portableFills.placed(name, place: place, count: count, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }

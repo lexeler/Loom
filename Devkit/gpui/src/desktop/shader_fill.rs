@@ -1,13 +1,14 @@
 use super::{
-    loom_shader::Source,
+    loom_shader::{Fill, Source},
     passes,
     shade::{Content, Shade},
     shader::{self, Color},
     shader_code::{Frame, Grid, Pictures, Program},
     shader_texture,
-    stage::soft::round_channel,
+    stage::{self, corners, rect, soft::round_channel},
     text::finite,
 };
+use gpui::{App, Window};
 use safer_ffi::prelude::*;
 use std::{array::from_fn, cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -83,6 +84,60 @@ pub fn loom_program_source(id: u32, wgsl: c_slice::Ref<'_, u8>) -> bool {
         s.sources.insert(id, source);
         true
     }))
+}
+
+pub fn prepare(window: &Window, cx: &App) {
+    STORE.with_borrow(|s| s.sources.values().for_each(|source| {
+        source.prepare(window, cx);
+    }));
+}
+
+pub fn prepare_new(window: &Window, cx: &App) -> bool {
+    STORE.with_borrow(|s| s.sources.values().filter(|source| source.is_wanted()).fold(false, |ready, source| source.prepare(window, cx) || ready))
+}
+
+#[cfg(feature = "capture")]
+pub fn builds() -> bool {
+    STORE.with_borrow(|s| s.sources.values().any(Source::is_wanted))
+}
+
+#[ffi_export]
+pub fn loom_program_paint(
+    id: u32,
+    time: f32,
+    across: f32,
+    down: f32,
+    work: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ix: f32,
+    iy: f32,
+    iw: f32,
+    ih: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    opacity: f32,
+) -> f32 {
+    let (size, arguments) = ([across, down].map(finite), shader::arguments());
+    let ready = STORE.with_borrow(|s| Some((s.programs.get(&id)?.work_per_pixel(), s.sources.get(&id)?.ready()?)));
+    let Some((work_per_pixel, program)) = ready.filter(|_| size.iter().all(|side| *side > 0.)) else { return 0. };
+    let fill = Fill {
+        program,
+        size,
+        time: finite(time),
+        arguments,
+        work_per_pixel,
+        work,
+        bounds: rect(x, y, w, h),
+        picture: rect(ix, iy, iw, ih),
+        radii: corners(a, b, c, d),
+        opacity: opacity.clamp(0., 1.),
+    };
+    stage::program(fill).map_or(0., |[columns, rows]| columns as f32 * rows as f32)
 }
 
 #[ffi_export]
@@ -241,6 +296,46 @@ mod tests {
         moves[3] = 2;
         let id = loom_program_open(moves.as_slice().into());
         assert!(id > 0 && !give(id, source.as_bytes()));
+        loom_program_close(id);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn the_cpu_draws_until_the_program_is_built_and_wherever_a_layer_is_calculated() {
+        use crate::desktop::{blend::capture, stage::soft::{loom_turn_begin, loom_turn_end}};
+        use std::cell::{Cell, RefCell};
+
+        thread_local! {
+            static ID: Cell<u32> = const { Cell::new(0) };
+            static DRAWN: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+        }
+
+        fn paint(work: f32) -> f32 {
+            let pixels = loom_program_paint(ID.get(), 0., 60., 60., work, 0., 0., 60., 60., 0., 0., 60., 60., 0., 0., 0., 0., 1.);
+            if pixels == 0. {
+                capture::quad(0., 0., 60., 0x00ff00ff);
+            }
+            DRAWN.with_borrow_mut(|drawn| drawn.push(pixels));
+            pixels
+        }
+
+        let id = loom_program_open(red().as_slice().into());
+        assert!(loom_program_source(id, include_str!("../../../../Tests/Fixtures/shader-language/loom_gradient.wgsl").as_bytes().into()));
+        ID.set(id);
+        let shot = capture::shot("built program", 60., || { paint(1e9); });
+        let drawn = DRAWN.take();
+        assert_eq!((drawn.first(), drawn.last()), (Some(&0.), Some(&14_400.)));
+        assert!(shot.pixels().all(|pixel| pixel[2] > 150));
+        capture::shot("limited program", 60., || { paint(1000. * loom_program_cost(ID.get())); });
+        assert!(DRAWN.take().last().is_some_and(|pixels| (900. ..=1000.).contains(pixels)));
+        capture::shot("turned program", 60., || {
+            loom_turn_begin();
+            paint(1e9);
+            loom_turn_end(0.8, 0.6, -0.6, 0.8, 24., -12., 1.);
+            paint(1e9);
+        });
+        let drawn = DRAWN.take();
+        assert!(drawn.iter().step_by(2).all(|pixels| *pixels == 0.) && drawn.last() == Some(&14_400.), "{drawn:?}");
         loom_program_close(id);
     }
 

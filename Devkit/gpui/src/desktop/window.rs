@@ -1,4 +1,4 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shader_fill, shield, stage, stages, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -176,8 +176,12 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         #[cfg(feature = "capture")]
         stages::note(window, cx);
         access::begin(window, time);
+        shader_fill::prepare(window, cx);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
         media::read_asked();
+        if shader_fill::prepare_new(window, cx) {
+            loom_host_redraw();
+        }
         stage::sweep(cx, window);
     }
     let scene = stage::end();
@@ -1067,7 +1071,11 @@ pub fn loom_host_capture(
                     window.refresh();
                     window.draw(cx).clear(cx);
                 })?;
-                if !media::wait() {
+                let builds = shader_fill::builds();
+                if builds {
+                    cx.run_until_parked();
+                }
+                if !media::wait() && !builds {
                     break;
                 }
             }

@@ -634,6 +634,15 @@ struct Canvas {
                              Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), Float(alpha))
     }
 
+    func program(_ id: UInt32, _ arguments: [SIMD4<Float>], at time: Float, within work: Double, _ rect: CGRect, _ radii: Radii) -> Double {
+        let whole = t.area(rect), (shown, corners) = shaped(rect, radii)
+        guard shown.width > 0, shown.height > 0, alpha > 0 else { return 0 }
+        for v in arguments { loom_shader_argument(v.x, v.y, v.z, v.w) }
+        return Double(loom_program_paint(id, time, Float(rect.width), Float(rect.height), Float(work), Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
+                                         Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                                         Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(alpha)))
+    }
+
     func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
         if let tint, tint.packed & 0xff == 0 { return false }
         let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)

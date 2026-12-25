@@ -64,6 +64,7 @@ final class PortableFills {
     private var lastMovers = 0
     private var sharpened = PortableFills.sharpeningWork
     var drawsOneFrame = false
+    static var usesGPU = true
     private(set) var computed = 0
     let shaders: DocumentShaders
     let textures = ShaderTextures()
@@ -119,6 +120,14 @@ final class PortableFills {
         held.bgra = made.bgra
         computed += 1
         return (made.bgra, width)
+    }
+
+    func paint(_ name: String, on c: Canvas, _ bounds: CGRect, _ radii: Radii, arguments: ShaderArguments, time: Float, moving: Bool) -> Bool {
+        guard Self.usesGPU, let shader = shaders[name], shader.hasSource, bounds.width > 0, bounds.height > 0 else { return false }
+        let work = moving ? max(Self.movingWork - spent, Self.leastWork) : Self.stillWork
+        let pixels = c.program(shader.id, arguments.values, at: time, within: work, bounds, radii)
+        if moving { spent += shader.cost * pixels }
+        return pixels > 0
     }
 
     private static func sides(_ size: CGSize, _ magnitude: Double, _ moving: Bool, cost: Double, work: Double) -> (Int, Int) {

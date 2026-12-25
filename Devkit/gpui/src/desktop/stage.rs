@@ -10,7 +10,7 @@ use super::{
     blend::{Blend, MAX_STOPS, Pattern, soft::Painted},
     glass::{Glass, loom_glass_supported},
     group::{self, Group},
-    media, pointer, shader, text,
+    loom_shader, media, pointer, shader, text,
     turn::Turned,
     window::loom_host_redraw,
 };
@@ -107,6 +107,7 @@ enum Shape {
     Glass(Glass),
     Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
     Pattern(Box<Pattern>),
+    Program(Box<loom_shader::Fill>),
     Backdrop(Box<Backdrop>),
     Turned(Rc<Turned>),
     Group(Group, Bounds<Pixels>),
@@ -823,8 +824,12 @@ impl Shape {
         match self {
             Shape::Masked(shape, bands) => {
                 let clip = window.content_mask().bounds;
+                let shared = bands.iter().filter(|b| b.intersects(&clip)).count();
                 for band in bands.iter().filter(|b| b.intersects(&clip)) {
-                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text, letters));
+                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| match &**shape {
+                        Shape::Program(fill) => fill.paint(shared, window),
+                        shape => shape.paint(stops, window, cx, last_text, letters),
+                    });
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
@@ -879,6 +884,7 @@ impl Shape {
             Shape::Image(draw) => draw.paint(window),
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
             Shape::Pattern(pattern) => pattern.paint(window),
+            Shape::Program(fill) => fill.paint(1, window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
             Shape::Turned(turned) => turned.paint(window),
             Shape::Group(group, bounds) => group.paint(*bounds, window),
@@ -967,6 +973,17 @@ pub fn pattern(pattern: Pattern) -> bool {
             return true;
         }
         soft::paint_below(s, &pattern)
+    })
+}
+
+pub fn program(fill: loom_shader::Fill) -> Option<[u32; 2]> {
+    stage(|s| {
+        if !loom_glass_supported() || s.layers.is_open() || s.depth() > 0 {
+            return None;
+        }
+        let sides = fill.sides(s.scale, 1)?;
+        s.push(Some(fill.bounds), Shape::Program(Box::new(fill)));
+        Some(sides)
     })
 }
 

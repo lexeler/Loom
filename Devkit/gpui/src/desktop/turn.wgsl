@@ -45,6 +45,7 @@ fn behind(pos: vec2f) -> vec4f {
     } else {
         let p = vec3f(pos.xy, 1.0);
         color = texel(vec2f(dot(P.across.xyz, p), dot(P.down.xyz, p)));
+        color = select(color, min(color, vec4f(color.a)), P.depth.x > 0.0);
     }
     var shown = P.down.w;
     for (var i = 0u; i < u32(P.across.w); i++) {

@@ -237,6 +237,7 @@ bool loom_program_source(uint32_t program, LoomTextureBytes wgsl);
 static inline bool loom_program_describe(uint32_t program, const uint8_t *_Nonnull wgsl, size_t length) {
     return length > 0 && loom_program_source(program, (LoomTextureBytes){wgsl, length});
 }
+float loom_program_paint(uint32_t program, float time, float across, float down, float work, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
 bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, LoomTextureBytes before, uint32_t before_columns, LoomMaskBuffer bgra);
 static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_program_picture(program, time, across, down, columns, height, top, (LoomTextureBytes){before, before_length}, before_columns, (LoomMaskBuffer){data, length});

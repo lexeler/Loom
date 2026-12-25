@@ -45,11 +45,12 @@ struct LoomShaderWGSL {
         time: f32,
         scale: f32,
         args: array<vec4<f32>, 8>,
-        contentScale: f32,
-        sourceScale: f32,
+        contentScale: vec2<f32>,
+        sourceScale: vec2<f32>,
         targetSize: vec2<f32>,
         origin: vec2<f32>,
-        lodBias: vec2<f32>,
+        contentOrigin: vec2<f32>,
+        density: vec2<f32>,
         zero: f32,
     }
 
@@ -75,9 +76,9 @@ struct LoomShaderWGSL {
 
     var<private> loom_instance: LoomInstance;
 
-    fn loom_pixel(t: texture_2d<f32>, p: vec2<f32>, scale: f32) -> vec4<f32> {
+    fn loom_pixel(t: texture_2d<f32>, p: vec2<f32>, scale: vec2<f32>) -> vec4<f32> {
         let size = vec2<f32>(textureDimensions(t));
-        let px = p * scale;
+        let px = p * scale + u.contentOrigin;
         let inside = px.x >= 0.0 && px.y >= 0.0 && px.x <= size.x && px.y <= size.y;
         return select(vec4<f32>(0.0), textureSampleLevel(t, loom_linear, px / max(size, vec2<f32>(1.0)), 0.0), inside);
     }
@@ -88,9 +89,7 @@ struct LoomShaderWGSL {
 
     @vertex fn loom_vertex(@builtin(vertex_index) index: u32) -> LoomVertexOut {
         let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
-        let pixels = u.origin + corner * u.size * u.scale;
-        let clip = pixels / max(u.targetSize, vec2<f32>(1.0)) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
-        return LoomVertexOut(vec4<f32>(clip, 0.0, 1.0));
+        return LoomVertexOut(vec4<f32>(corner * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0));
     }
 
     """
@@ -197,10 +196,10 @@ struct LoomShaderWGSL {
         case .instance:
             out += "@fragment fn loom_fragment(@builtin(position) loom_frag: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) cellUV: vec2<f32>, @location(2) @interpolate(flat) misc: vec4<f32>, @location(3) @interpolate(flat) args: vec4<f32>, @location(4) @interpolate(flat) cellRect: vec4<f32>, @location(5) @interpolate(flat) cellBox: vec4<f32>) -> @location(0) vec4<f32> {\n"
             out += "    loom_instance = LoomInstance(uv, cellUV, misc.x, misc.y, misc.z, args, cellRect, cellBox);\n"
-            out += "    let loom_position = (loom_frag.xy - u.origin) / u.scale;\n"
+            out += "    let loom_position = (loom_frag.xy - u.origin) / u.density;\n"
         default:
             out += "@fragment fn loom_fragment(@builtin(position) loom_frag: vec4<f32>) -> @location(0) vec4<f32> {\n"
-            out += "    let loom_position = (loom_frag.xy - u.origin) / u.scale;\n"
+            out += "    let loom_position = (loom_frag.xy - u.origin) / u.density;\n"
             if program.kind == .color { out += "    let loom_color = loom_pixel(loom_content, loom_position, u.contentScale);\n" }
         }
     }

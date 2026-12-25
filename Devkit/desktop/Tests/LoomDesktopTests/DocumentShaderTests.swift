@@ -135,8 +135,10 @@ final class DocumentShaderTests: XCTestCase {
         return out
     }
 
-    private func check(_ shaders: [(name: String, source: String)], arguments: [SIMD4<Float>], call: String, height: Int = 16) throws {
-        let columns = 10, width = 24, limit = 1, rows = (shaders.count + columns - 1) / columns
+    private func check(_ shaders: [(name: String, source: String)], arguments: [SIMD4<Float>], call: String, height: Int = 16, limit: Int = 1, onGPU: Bool = false) throws {
+        PortableFills.usesGPU = onGPU
+        defer { PortableFills.usesGPU = true }
+        let columns = 10, width = 24, rows = (shaders.count + columns - 1) / columns
         let blocks = shaders.map { "shader \($0.name) \"\"\"\n\($0.source)\n\"\"\"" }.joined(separator: "\n")
         let grid = (0..<rows).map { row in
             "HStack(spacing: 0) { " + shaders.dropFirst(row * columns).prefix(columns).map { "MetalView(\"\($0.name)\"\(call)).frame(width: \(width / 2), height: \(height / 2))" }.joined(separator: "\n") + " }"
@@ -155,7 +157,7 @@ final class DocumentShaderTests: XCTestCase {
                     machine.set(.position, SIMD4((Float(x) + 0.5) / 2, (Float(y) + 0.5) / 2, 0, 0))
                     let color = machine.run()
                     let at = ((index / columns * height + y) * columns * width + index % columns * width + x) * 4
-                    for channel in 0..<3 {
+                    for channel in 0..<3 where !onGPU || !color[channel].isNaN {
                         let value = color[channel], wanted = value.isNaN ? 0 : Int((max(0, min(1, value)) * 255).rounded())
                         let far = abs(wanted - Int(bytes[at + channel]))
                         if far > limit, off < 6 { first += " (\(x), \(y), \(channel)): \(value) not \(bytes[at + channel])" }
@@ -173,6 +175,7 @@ final class DocumentShaderTests: XCTestCase {
         var shaders: [(name: String, source: String)] = []
         for index in 0..<120 { shaders.append(("random\(index)", writer.source("random\(index)"))) }
         try check(shaders, arguments: [SIMD4(0.5, 0, 0, 0), SIMD4(1, 2, 3, 4)], call: ", 0.5, [1, 2, 3, 4]")
+        try check(shaders, arguments: [SIMD4(0.5, 0, 0, 0), SIMD4(1, 2, 3, 4)], call: ", 0.5, [1, 2, 3, 4]", limit: 4, onGPU: true)
     }
 
     private func builtInFills() throws -> [(name: String, source: String)] {
@@ -203,7 +206,7 @@ final class DocumentShaderTests: XCTestCase {
             let fill = fills[index % fills.count], name = "\(fill.name)\(index)"
             return (name, fill.source.replacingOccurrences(of: "\(fill.name))", with: "\(name))"))
         }
-        try check(copies, arguments: [], call: "", height: 120)
+        for onGPU in [false, true] { try check(copies, arguments: [], call: "", height: 120, onGPU: onGPU) }
     }
 
     func testTheHostTakesTheGeneratedSourceOfEveryFill() throws {
@@ -288,6 +291,13 @@ final class DocumentShaderTests: XCTestCase {
     \"""
 
     """
+
+    func testAFillWiderThanTheCPUDrawsKeepsEveryPixel() throws {
+        let block = "shader stripes \"\"\"\nLOOM_FILL(stripes) { return half4(half3(fmod(floor(position.x * 2.0), 2.0)), 1.0h); }\n\"\"\"\n"
+        let bytes = try picture(block + "MetalView(\"stripes\").frame(width: 700, height: 20)", CGSize(width: 700, height: 20))
+        let row = 20 * 1400 * 4, wrong = (0..<1400).filter { bytes[row + $0 * 4] != ($0 % 2 == 0 ? 0 : 255) }
+        XCTAssertEqual(wrong.count, 0, "\(wrong.prefix(5))")
+    }
 
     func testATranslucentColorIsMultipliedByItsOpacityOnce() throws {
         let red = "\"#FF000080\"", side = 40

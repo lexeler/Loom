@@ -1,30 +1,112 @@
-#![cfg_attr(not(all(test, feature = "capture")), allow(dead_code))]
-
 use super::{
+    blend::area,
+    shader::Arguments,
     shader_code::{Frame, Program},
     turn,
 };
 use gpui::{
-    BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage, EffectShader, EffectStep, EffectTarget, EffectTexture,
-    ScaledPixels,
+    App, BackdropEffect, Bounds, Corners, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage, EffectProgram, EffectState, EffectStep,
+    EffectTarget, EffectTexture, Pixels, ScaledPixels, Window, point, size,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 use tiny_skia::Transform;
 
 pub const MAX_SOURCE: usize = 1 << 20;
 const MAX_SIDE: f32 = 8192.;
-const UNIFORMS: usize = 48;
+const UNIFORMS: usize = 52;
 
-pub struct Source(Rc<str>);
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Idle,
+    Wanted,
+    Ready,
+    Failed,
+}
+
+pub struct Source {
+    program: Arc<EffectProgram>,
+    state: Cell<State>,
+}
 
 impl Source {
     pub fn new(text: &str, program: &Program) -> Option<Self> {
         let draws = text.contains("@vertex fn loom_vertex(") && text.contains("@fragment fn loom_fragment(");
-        (text.len() <= MAX_SOURCE && draws && !program.moves_pixels()).then(|| Self(text.into()))
+        (text.len() <= MAX_SOURCE && draws && !program.moves_pixels())
+            .then(|| Self { program: Arc::new(EffectProgram { label: "document fill".into(), source: text.into() }), state: Cell::new(State::Idle) })
+    }
+
+    pub fn is_wanted(&self) -> bool {
+        self.state.get() == State::Wanted
+    }
+
+    pub fn ready(&self) -> Option<Arc<EffectProgram>> {
+        if self.state.get() == State::Idle {
+            self.state.set(State::Wanted);
+        }
+        (self.state.get() == State::Ready).then(|| Arc::clone(&self.program))
+    }
+
+    pub fn prepare(&self, window: &Window, cx: &App) -> bool {
+        if !matches!(self.state.get(), State::Wanted | State::Ready) {
+            return false;
+        }
+        let one = Bounds::new(point(ScaledPixels::from(0.), ScaledPixels::from(0.)), size(ScaledPixels::from(1.), ScaledPixels::from(1.)));
+        let frame = Frame { size: [1.; 2], time: 0., arguments: Arguments::default() };
+        let Some(probe) = effect(Arc::clone(&self.program), &frame, [1; 2], &Place { picture: one, shown: one, radii: [0.; 4], opacity: 1. }) else { return false };
+        let state = match window.prepare_backdrop_effect(&probe, cx) {
+            EffectState::Ready => State::Ready,
+            EffectState::Building => State::Wanted,
+            EffectState::Failed(reason) => {
+                eprintln!("Loom shader: the CPU draws a fill because {reason}");
+                State::Failed
+            }
+        };
+        self.state.set(state);
+        state == State::Ready
     }
 }
 
-pub fn sides(pixels: [f32; 2], work_per_pixel: f32, work: f32) -> Option<[u32; 2]> {
+pub struct Fill {
+    pub program: Arc<EffectProgram>,
+    pub size: [f32; 2],
+    pub time: f32,
+    pub arguments: Arguments,
+    pub work_per_pixel: f32,
+    pub work: f32,
+    pub bounds: Bounds<Pixels>,
+    pub picture: Bounds<Pixels>,
+    pub radii: Corners<Pixels>,
+    pub opacity: f32,
+}
+
+impl PartialEq for Fill {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.program, &other.program)
+            && (self.size, self.time, self.arguments) == (other.size, other.time, other.arguments)
+            && (self.work_per_pixel, self.work) == (other.work_per_pixel, other.work)
+            && (self.bounds, self.picture, self.radii, self.opacity) == (other.bounds, other.picture, other.radii, other.opacity)
+    }
+}
+
+impl Fill {
+    pub fn sides(&self, scale: f32, times: usize) -> Option<[u32; 2]> {
+        let whole = area(self.picture, scale)?;
+        sides([whole.size.width, whole.size.height].map(|side| side.as_f32()), self.work_per_pixel, self.work / times as f32)
+    }
+
+    pub fn paint(&self, times: usize, window: &mut Window) {
+        let scale = window.scale_factor();
+        let (Some(sides), Some(picture), Some(shown)) = (self.sides(scale, times), area(self.picture, scale), area(self.bounds, scale)) else { return };
+        let corners = self.radii.map(|radius| f32::from(*radius) * scale);
+        let place = Place { picture, shown, radii: [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left], opacity: self.opacity };
+        let frame = Frame { size: self.size, time: self.time, arguments: self.arguments };
+        if let Some(effect) = effect(Arc::clone(&self.program), &frame, sides, &place) {
+            window.paint_backdrop_effect(Rc::new(effect));
+        }
+    }
+}
+
+fn sides(pixels: [f32; 2], work_per_pixel: f32, work: f32) -> Option<[u32; 2]> {
     let [width, height] = pixels;
     let whole = width * height * work_per_pixel;
     let usable = width >= 1. && height >= 1. && whole.is_finite() && work > 0.;
@@ -32,47 +114,53 @@ pub fn sides(pixels: [f32; 2], work_per_pixel: f32, work: f32) -> Option<[u32; 2
     usable.then(|| pixels.map(|side| (side * fit).floor().max(1.) as u32))
 }
 
-pub fn uniforms(frame: &Frame, sides: [u32; 2]) -> [f32; UNIFORMS] {
+fn uniforms(frame: &Frame, sides: [u32; 2]) -> [f32; UNIFORMS] {
     let ([across, down], [columns, rows]) = (frame.size, sides.map(|side| side as f32));
+    let density = [columns / across, rows / down];
     let mut out = [0.; UNIFORMS];
-    out[..4].copy_from_slice(&[across, down, frame.time, (columns / across).max(rows / down)]);
+    out[..4].copy_from_slice(&[across, down, frame.time, density[0]]);
     out[4..36].copy_from_slice(frame.arguments.as_flattened());
-    out[36..40].copy_from_slice(&[1., 1., columns, rows]);
+    out[36..42].copy_from_slice(&[1., 1., 1., 1., columns, rows]);
+    out[46..48].copy_from_slice(&density);
     out
 }
 
-pub struct Place {
-    pub picture: Bounds<ScaledPixels>,
-    pub shown: Bounds<ScaledPixels>,
-    pub radii: [f32; 4],
-    pub opacity: f32,
+struct Place {
+    picture: Bounds<ScaledPixels>,
+    shown: Bounds<ScaledPixels>,
+    radii: [f32; 4],
+    opacity: f32,
 }
 
-fn clear() -> EffectBinding {
-    let texture = EffectTexture { size: [1; 2], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
-    EffectBinding::Image(Rc::new(EffectImage { texture, contents: EffectContents::Pixels(vec![0; 4]) }))
+thread_local! {
+    static CLEAR: Rc<EffectImage> = Rc::new(EffectImage {
+        texture: EffectTexture { size: [1; 2], format: EffectFormat::Rgba8Unorm, mip_levels: 1 },
+        contents: EffectContents::Pixels(vec![0; 4]),
+    });
 }
 
-pub fn effect(shader: EffectShader, frame: &Frame, sides: [u32; 2], place: &Place) -> Option<BackdropEffect> {
+fn effect(program: Arc<EffectProgram>, frame: &Frame, sides: [u32; 2], place: &Place) -> Option<BackdropEffect> {
     let edges = |area: Bounds<ScaledPixels>| [area.left(), area.top(), area.size.width, area.size.height].map(|side| side.as_f32());
     let [left, top, width, height] = edges(place.picture);
     let back = Transform::from_row(width, 0., 0., height, left, top).invert()?;
-    let clear = clear();
+    let clear = EffectBinding::Image(CLEAR.with(Rc::clone));
     let mut bindings = vec![EffectBinding::Uniform(uniforms(frame, sides).as_slice().into())];
     bindings.extend([clear.clone(), clear.clone(), clear.clone(), clear]);
     bindings.extend([EffectBinding::LinearSampler, EffectBinding::LinearSampler, EffectBinding::LinearSampler]);
-    let program = EffectStep::Draw {
-        shader,
+    let program = EffectStep::Program {
+        program,
         vertex: "loom_vertex",
         fragment: "loom_fragment",
         bindings,
         target: EffectTarget::Texture { index: 0, mip: 0 },
         blend: EffectBlend::Replace,
         vertices: 0..4,
+        instances: 0..1,
         area: None,
     };
     let shown = [place.shown.left(), place.shown.top(), place.shown.right(), place.shown.bottom()].map(|edge| edge.as_f32());
-    let params = turn::flat(back, &[(shown, place.radii)], place.opacity);
+    let mut params = turn::flat(back, &[(shown, place.radii)], place.opacity);
+    params[8] = 1.;
     Some(BackdropEffect {
         bounds: place.shown,
         textures: vec![EffectTexture { size: sides, format: EffectFormat::Rgba8Unorm, mip_levels: 1 }],
@@ -83,6 +171,7 @@ pub fn effect(shader: EffectShader, frame: &Frame, sides: [u32; 2], place: &Plac
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::stage::rect;
     use std::path::Path;
 
     #[test]
@@ -115,16 +204,17 @@ mod tests {
         assert_eq!(*span as usize, UNIFORMS * 4);
         let arguments = std::array::from_fn(|i| std::array::from_fn(|j| (100 + 4 * i + j) as f32));
         let given = uniforms(&Frame { size: [50., 20.], time: 7., arguments }, [100, 41]);
-        let expected: [(&str, &[f32]); 10] = [
+        let expected: [(&str, &[f32]); 11] = [
             ("size", &[50., 20.]),
             ("time", &[7.]),
-            ("scale", &[2.05]),
+            ("scale", &[2.]),
             ("args", &std::array::from_fn::<f32, 32, _>(|i| (100 + i) as f32)),
-            ("contentScale", &[1.]),
-            ("sourceScale", &[1.]),
+            ("contentScale", &[1., 1.]),
+            ("sourceScale", &[1., 1.]),
             ("targetSize", &[100., 41.]),
             ("origin", &[0., 0.]),
-            ("lodBias", &[0., 0.]),
+            ("contentOrigin", &[0., 0.]),
+            ("density", &[2., 2.05]),
             ("zero", &[0.]),
         ];
         assert_eq!(members.len(), expected.len());
@@ -147,11 +237,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_fill_painted_in_bands_shares_its_work() {
+        let program = Arc::new(EffectProgram { label: "bands".into(), source: String::new() });
+        let whole = rect(0., 0., 100., 50.);
+        let fill = Fill { program, size: [100., 50.], time: 0., arguments: Arguments::default(), work_per_pixel: 10., work: 2e5, bounds: whole, picture: whole, radii: Corners::default(), opacity: 1. };
+        assert_eq!(fill.sides(2., 1), Some([200, 100]));
+        assert_eq!(fill.sides(2., 4), Some([100, 50]));
+    }
+
     #[cfg(feature = "capture")]
     mod pictures {
         use super::super::*;
         use crate::desktop::{blend::capture, glass::Glass, shader, stage};
-        use gpui::{point, size};
 
         const SIDE: f32 = 128.;
         const TIME: f32 = 3.25;
@@ -168,20 +266,24 @@ mod tests {
 
         macro_rules! fixture {
             ($name:literal) => {
-                EffectShader { label: $name, source: include_str!(concat!("../../../../Tests/Fixtures/shader-language/loom_", $name, ".wgsl")), half_source: None }
+                program($name, include_str!(concat!("../../../../Tests/Fixtures/shader-language/loom_", $name, ".wgsl")))
             };
+        }
+
+        fn program(label: &'static str, source: &str) -> Arc<EffectProgram> {
+            Arc::new(EffectProgram { label: label.into(), source: source.into() })
         }
 
         fn whole() -> Bounds<ScaledPixels> {
             Bounds::new(point(ScaledPixels::from(0.), ScaledPixels::from(0.)), size(ScaledPixels::from(SIDE), ScaledPixels::from(SIDE)))
         }
 
-        fn paint(shader: EffectShader, sides: [u32; 2], place: &Place) {
+        fn paint(shader: Arc<EffectProgram>, sides: [u32; 2], place: &Place) {
             let frame = Frame { size: [SIDE / 2.; 2], time: TIME, arguments: ARGUMENTS };
             stage::glass(Glass::of(effect(shader, &frame, sides, place).unwrap()));
         }
 
-        fn alone(shader: EffectShader) {
+        fn alone(shader: Arc<EffectProgram>) {
             paint(shader, [SIDE as u32; 2], &Place { picture: whole(), shown: whole(), radii: [0.; 4], opacity: 1. });
         }
 
@@ -224,11 +326,20 @@ mod tests {
         }
 
         #[test]
+        fn a_color_above_its_alpha_is_held_as_on_the_cpu() {
+            let shot = capture::shot("held program", SIDE / 2., || {
+                capture::quad(0., 0., SIDE / 2., 0x000000ff);
+                let source = include_str!("../../../../Tests/Fixtures/shader-language/loom_gradient.wgsl");
+                let (head, _) = source.rsplit_once("    return mix(").unwrap();
+                alone(program("light", &format!("{head}    return vec4<f32>(0.6f, 0.1f, 0.4f, 0.2f);\n}}\n")));
+            });
+            assert!(shot.pixels().all(|pixel| pixel.0.iter().zip([51_u8, 26, 51, 255]).all(|(a, b)| a.abs_diff(b) <= 1)), "{:?}", shot.get_pixel(9, 9));
+        }
+
+        #[test]
         fn a_return_in_the_last_pass_of_a_loop_is_kept_for_a_uniform() {
-            let source = include_str!("../../../../Tests/Fixtures/shader-language/leaving_loop.wgsl");
-            assert!(source.contains("k0 < 4i + i32(u.zero)"), "{source}");
             let shot = capture::shot("leaving loop", SIDE / 2., || {
-                alone(EffectShader { label: "leaving", source: include_str!("../../../../Tests/Fixtures/shader-language/leaving_loop.wgsl"), half_source: None });
+                alone(program("search", include_str!("../../../../Tests/Fixtures/shader-language/leaving_loop.wgsl")));
             });
             assert!(shot.pixels().all(|pixel| pixel.0.iter().zip([77_u8, 128, 51, 255]).all(|(a, b)| a.abs_diff(b) <= 1)), "{:?}", shot.get_pixel(9, 9));
         }
@@ -237,7 +348,7 @@ mod tests {
         fn a_faulty_program_leaves_the_picture_below() {
             let shot = capture::shot("faulty program", SIDE / 2., || {
                 capture::quad(0., 0., SIDE / 2., 0x336699ff);
-                alone(EffectShader { label: "faulty", source: "@vertex fn loom_vertex(", half_source: None });
+                alone(program("faulty", "@vertex fn loom_vertex("));
             });
             assert!(shot.pixels().all(|pixel| pixel.0 == [0x33, 0x66, 0x99, 255]));
         }
