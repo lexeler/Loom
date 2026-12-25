@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomCore
 @_spi(LoomDesktop) import LoomUI
 

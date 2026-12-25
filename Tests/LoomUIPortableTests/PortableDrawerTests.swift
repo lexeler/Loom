@@ -20,6 +20,7 @@ final class PortableDrawerTests: XCTestCase {
     }
 
     override func tearDown() {
+        for view in root.subviews { view.removeFromSuperview() }
         LoomDrawer.reducesMotion = savedReduce
         LoomHostMotion.now = { LoomHostClock.now }
     }

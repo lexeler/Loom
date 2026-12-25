@@ -722,6 +722,17 @@ final class LoomAsepriteLimitsTests: XCTestCase {
         XCTAssertEqual(try pixels(plain)[0], above + [255])
     }
 
+    func testABlendModeInsideANormalGroupBlendsWithTheGroupAlone() throws {
+        let below: [UInt8] = [128, 64, 32], above: [UInt8] = [255, 0, 255]
+        func stack(flags: Int) throws -> [UInt8] {
+            try pixels(file(flags: flags, [layer("below"), layer("group", group: true), layer("mul", level: 1, blend: 1),
+                              (0x2005, rawCel(layer: 0, width: 2, height: 2, pixels: Array(repeating: below + [255], count: 4).flatMap { $0 })),
+                              (0x2005, rawCel(layer: 2, width: 2, height: 2, pixels: Array(repeating: above + [255], count: 4).flatMap { $0 }))]))[0]
+        }
+        XCTAssertEqual(try stack(flags: 3), [255, 0, 255, 255])
+        XCTAssertEqual(try stack(flags: 1), [128, 0, 32, 255])
+    }
+
     func testRefusesAnUnknownBlendMode() {
         XCTAssertThrowsError(try pixels(file([layer("a", blend: 19), (0x2005, redCel)])))
         XCTAssertThrowsError(try pixels(file([layer("a", blend: 60), (0x2005, redCel)])))

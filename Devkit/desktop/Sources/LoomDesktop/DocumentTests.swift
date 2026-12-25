@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomBenchScenes
@@ -215,11 +215,11 @@ enum DesktopDocumentTests {
             profiled.screen.runtime.profiler = nil
 
             func sample<T>(_ work: () throws -> T) rethrows -> (value: T, milliseconds: Double, memoryDeltaBytes: Int) {
-                let memoryBefore = ProcessMemory.isReadable ? ProcessMemory.megabytes : 0
+                let memoryBefore = HostMemory.isReadable ? HostMemory.megabytes : 0
                 let start = ContinuousClock.now
                 let value = try work()
                 let elapsed = (.now - start) / .milliseconds(1)
-                let memoryDelta = ProcessMemory.isReadable ? Int((ProcessMemory.megabytes - memoryBefore) * 1_048_576) : 0
+                let memoryDelta = HostMemory.isReadable ? Int((HostMemory.megabytes - memoryBefore) * 1_048_576) : 0
                 return (value, elapsed, memoryDelta)
             }
 
@@ -290,19 +290,19 @@ enum DesktopDocumentTests {
             var scrolled = false
             let count = max(1, repetitions)
             let samples = try (0..<count).map { _ -> [String: Double] in
-                let memoryBefore = ProcessMemory.isReadable ? ProcessMemory.megabytes : 0
+                let memoryBefore = HostMemory.isReadable ? HostMemory.megabytes : 0
                 let cpuBefore = Usage().seconds
                 let start = ContinuousClock.now
                 let session = try open()
                 let firstFrameMs = (.now - start) / .milliseconds(1)
-                var peak = ProcessMemory.isReadable ? max(memoryBefore, ProcessMemory.megabytes) : 0
+                var peak = HostMemory.isReadable ? max(memoryBefore, HostMemory.megabytes) : 0
                 try session.playScenario()
                 var frames = [Double]()
                 func measureFrame(_ action: () throws -> Void) rethrows {
                     let begin = ContinuousClock.now
                     try action()
                     frames.append((.now - begin) / .milliseconds(1))
-                    if ProcessMemory.isReadable { peak = max(peak, ProcessMemory.megabytes) }
+                    if HostMemory.isReadable { peak = max(peak, HostMemory.megabytes) }
                 }
                 if let target = firstScrollable(in: session, includeHorizontal: false) {
                     scrolled = true
@@ -328,7 +328,7 @@ enum DesktopDocumentTests {
                     "frameMs": frames.max() ?? 0,
                     "hitches": Double(frames.filter { $0 > 1000 / 60 }.count),
                 ]
-                if ProcessMemory.isReadable {
+                if HostMemory.isReadable {
                     values["memoryMB"] = max(0, peak - memoryBefore)
                 }
                 return values

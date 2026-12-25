@@ -439,6 +439,7 @@ public struct LoomClusterBreaker {
     private let isHardBreak: [Bool]
     private let paragraphs: [(end: Int, isRightToLeft: Bool)]
     private let containsTabs: Bool
+    private let holdsSpaces: Bool
     private var measuring = false
     public let length: Int
 
@@ -536,6 +537,7 @@ public struct LoomClusterBreaker {
         self.isHardBreak = isHardBreak
         self.paragraphs = paragraphs
         self.containsTabs = containsTabs
+        holdsSpaces = earlier?.holdsSpaces == true || units.contains { Self.keepsLineTogether(UInt32($0)) }
         if let lineBreaks {
             var next = 0
             breaks = clusters.map { cluster in
@@ -546,7 +548,7 @@ public struct LoomClusterBreaker {
             return
         }
         breaks = scalars.indices.map { index in
-            if clusters[index].isWhitespace { return ![0xA0, 0x2007, 0x202F].contains(scalars[index]) }
+            if clusters[index].isWhitespace { return !Self.keepsLineTogether(scalars[index]) }
             if scalars[index] == 0x2D, index + 1 < scalars.count, (0x30...0x39).contains(scalars[index + 1]) { return false }
             if [0x2D, 0xAD, 0x200B, 0x2010, 0x2013, 0x2014].contains(scalars[index]) { return true }
             guard index + 1 < scalars.count else { return Self.isIdeograph(scalars[index]) }
@@ -562,22 +564,23 @@ public struct LoomClusterBreaker {
         var stops = LoomTabStops(isRightToLeft: isRightToLeft)
         var lastBreak = first
         var end = clusters.count
-        var hangs = false, hasTabs = false
+        var hanging = -1, hasTabs = false
         for index in first..<clusters.count {
             if isHardBreak[index] { end = index + 1; break }
             let cluster = clusters[index]
             stops.add(cluster.advance, isTab: cluster.isTab)
             hasTabs = hasTabs || cluster.isTab
             if stops.x > width {
-                if !cluster.isWhitespace {
-                    end = lastBreak > first ? lastBreak : max(index, first + 1)
+                let hangs = hanging >= first && hanging == index - 1
+                if hangs ? !cluster.isWhitespace : !isBlank(cluster) {
+                    end = hangs ? index : lastBreak > first ? lastBreak : max(index, first + 1)
                     break
                 }
                 if hangs, cluster.isTab {
                     end = index
                     break
                 }
-                hangs = true
+                hanging = index
             }
             if breaks[index] { lastBreak = index + 1 }
         }
@@ -589,6 +592,12 @@ public struct LoomClusterBreaker {
         }
         return count()
     }
+
+    private func isBlank(_ cluster: LoomClusterLine.Cluster) -> Bool {
+        cluster.isWhitespace && !(holdsSpaces && Self.keepsLineTogether(UInt32(source.character(at: cluster.range.location))))
+    }
+
+    private static func keepsLineTogether(_ scalar: UInt32) -> Bool { scalar == 0xA0 || scalar == 0x2007 || scalar == 0x202F }
 
     private func splitsRun(at index: Int) -> Bool {
         guard index > 0, index < clusters.count, !breaks[index - 1] else { return false }
@@ -610,29 +619,56 @@ public struct LoomClusterBreaker {
     }
 
     public func widths(keeping lines: [NSRange], at width: CGFloat) -> Range<CGFloat>? {
-        var narrowest = CGFloat.leastNonzeroMagnitude, next = CGFloat.infinity, end = 0
+        var narrowest = CGFloat.leastNonzeroMagnitude, next = CGFloat.infinity, end = lines.first.map { index(at: $0.location) } ?? 0
         for line in lines {
-            var x: CGFloat = 0, widest: CGFloat = 0
+            var x: CGFloat = 0, widest: CGFloat = 0, held: CGFloat = 0, isAfterBlank = false
             func add(_ cluster: LoomClusterLine.Cluster) -> Bool {
                 x += cluster.advance
-                if !cluster.isWhitespace, x > widest { widest = x }
+                isAfterBlank = cluster.isWhitespace && (isAfterBlank || isBlank(cluster))
+                if !isAfterBlank { widest = max(widest, x) }
                 end += 1
-                return !cluster.isTab
+                return !cluster.isTab && cluster.advance >= 0
             }
             while end < clusters.count, clusters[end].range.location < NSMaxRange(line) {
-                guard add(clusters[end]) else { return nil }
+                let cluster = clusters[end], before = x
+                guard add(cluster) else { return nil }
+                if isBlank(cluster) { continue }
+                if cluster.isWhitespace, x > width { next = min(next, before) } else { held = max(held, x) }
             }
-            narrowest = max(narrowest, widest)
+            let spacesGoOn = end > 0 && end < clusters.count && !isHardBreak[end - 1] && clusters[end].isWhitespace
+            narrowest = max(narrowest, spacesGoOn ? x : held)
             guard end > 0, end < clusters.count, !isHardBreak[end - 1] else { continue }
-            guard breaks[end - 1] else { return nil }
+            if !breaks[end - 1] {
+                guard clusters[end - 1].isWhitespace else { return nil }
+                next = min(next, x > width ? x : x + clusters[end].advance)
+                continue
+            }
             let start = end
-            repeat {
-                guard add(clusters[end]) else { return nil }
-            } while end < clusters.count && !breaks[end - 1] && !isHardBreak[end]
+            isAfterBlank = false
+            while true {
+                repeat {
+                    let cluster = clusters[end], before = x, isHeld = isAfterBlank && cluster.isWhitespace && !isBlank(cluster)
+                    guard add(cluster) else { return nil }
+                    if isHeld, before <= width, x > width {
+                        narrowest = max(narrowest, before)
+                        widest = x
+                        break
+                    }
+                } while end < clusters.count && !breaks[end - 1] && !isHardBreak[end] && (!isAfterBlank || clusters[end].isWhitespace)
+                guard x <= width, end < clusters.count, !breaks[end - 1], !isHardBreak[end] else { break }
+                narrowest = max(narrowest, x)
+            }
             next = min(next, widest)
             end = start
         }
         return narrowest <= width && width < next ? narrowest..<next : nil
+    }
+
+    public func size(_ size: CGFloat, width: CGFloat, keeping lines: [(range: NSRange, inset: CGFloat, room: CGFloat?)]) -> CGFloat {
+        let widest = containsTabs || width >= .greatestFiniteMagnitude ? size : width
+        var size = size
+        while let line = lines.first(where: { ($0.room ?? widest) > size && suggestedCount(at: $0.range.location, width: size - $0.inset) != $0.range.length }) { size = line.room ?? widest }
+        return size
     }
 
     public func line(at start: Int, count: Int, offset: Double? = nil) -> LoomClusterLine {

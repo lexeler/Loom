@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomCore
@@ -8,7 +8,12 @@ final class PicturePixels: LoomPictureBackend {
     private lazy var palette = try? Palette(file: nil, name: "Day")
 
     static func show(_ image: LoomPixelImage, as id: UInt32) -> Bool {
-        loom_image_show_rows(id, UInt32(image.width), UInt32(image.height), UInt32(image.bytesPerRow), image.pixels, image.pixels.count)
+        #if os(macOS)
+        guard let pixels = LoomBitmap.packedRows(image) else { return false }
+        return loom_image_show_rows(id, UInt32(image.width), UInt32(image.height), UInt32(image.width * 4), pixels, pixels.count)
+        #else
+        return loom_image_show_rows(id, UInt32(image.width), UInt32(image.height), UInt32(image.bytesPerRow), image.pixels, image.pixels.count)
+        #endif
     }
 
     func image(of picture: LoomVectorPicture) -> LoomPixelImage? {
@@ -16,7 +21,7 @@ final class PicturePixels: LoomPictureBackend {
         guard width > 0, height > 0, width.isFinite, height.isFinite, max(width, height) <= 4096 else { return nil }
         let columns = max(1, Int(width.rounded())), rows = max(1, Int(height.rounded()))
         guard let pixels = picture.vector.pixels(width: columns, height: rows, current: Ink(0, 0, 0, 1)),
-              let image = LoomPixelImage(width: columns, height: rows, bytesPerRow: columns * 4, pixels: pixels) else { return nil }
+              let image = LoomBitmap.image(pixels, width: columns, height: rows, bytesPerRow: columns * 4, space: LoomRasterSpace.sRGB) else { return nil }
         return LoomImage(image).image(scale: 1, tint: picture.tint)
     }
 }
@@ -71,7 +76,7 @@ extension PicturePixels: LoomInkBackend {
         let scale = Double(width) / Double(scene.frame.width), stretch = Double(height) / Double(scene.frame.height) / scale
         let sheet = CGSize(width: scene.frame.width, height: scene.frame.height * CGFloat(stretch))
         guard case let .drawn(columns, rows, texels) = draw(scene, size: sheet, scale: scale, transform: .scale(1, stretch)) else { return nil }
-        let under = previous.map { image in (0 ..< height).flatMap { image.pixels[$0 * image.bytesPerRow ..< $0 * image.bytesPerRow + width * 4] } }
+        let under = previous.flatMap { LoomBitmap.packedRows($0) }
         return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: under, space: space)
     }
 

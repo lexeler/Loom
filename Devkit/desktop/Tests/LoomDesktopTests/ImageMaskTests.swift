@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 import LoomCore
 import XCTest
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 #endif
 
@@ -48,7 +48,7 @@ final class ImageMaskTests: XCTestCase {
         }
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testThemeBitmapMaskKeepsAlphaInDayAndNight() throws {
         let width = 120, height = 90
         let name = "theme:RibbonMask"
@@ -67,7 +67,7 @@ final class ImageMaskTests: XCTestCase {
                     let alpha: UInt8 = stripe == 1 ? 128 : (stripe == (dark ? 2 : 0) ? 255 : 0)
                     return [0, 0, 0, alpha]
                 }
-                let bitmap = try XCTUnwrap(LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels))
+                let bitmap = try XCTUnwrap(LoomPixelImage.made(width: width, height: height, bytesPerRow: width * 4, pixels: pixels))
                 theme.images = { $0 == name ? bitmap : nil }
 
                 func render(_ body: String) throws -> TestPNG.Picture {

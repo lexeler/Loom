@@ -125,9 +125,7 @@ public extension LoomView {
 
     func hostedGlassFrame(id: String) -> CGRect? {
         guard let element = element(id: id), !element.style.backdrop.isNull else { return nil }
-        #if os(Linux) || os(Windows)
         if let frame = (surface as? LoomDesktopGlassPressSurface)?.pressedGlassFrame(of: element) { return frame }
-        #endif
         return rect(of: element)
     }
 

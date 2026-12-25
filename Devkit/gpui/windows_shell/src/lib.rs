@@ -1,6 +1,5 @@
 #![allow(unsafe_code)]
 
-pub mod encoders;
 mod pictures;
 pub mod assistive;
 pub mod hello;

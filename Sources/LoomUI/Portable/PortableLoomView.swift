@@ -24,6 +24,12 @@ public protocol LoomViewSurface: AnyObject {
     func focusInput(_ element: Element) -> Bool
     func showInputCaptureHint()
     func releasePointerLock()
+    var holdsPointer: Bool { get }
+    var showsInputCaptureHint: Bool { get }
+    func hideInputCaptureHint()
+    func takesGameKey(_ name: String, down: Bool, isRepeat: Bool) -> Bool
+    func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool
+    func deliverGesture(_ event: LoomInputEvent, at point: CGPoint)
     func passEvent()
     func conceal(_ element: Element, _ hidden: Bool)
     func press(_ element: Element, _ pressed: Bool)
@@ -56,6 +62,7 @@ public protocol LoomViewSurface: AnyObject {
     var makeSwipeIcon: LoomRevealIconFactory? { get set }
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
+    func isScrollTouched(_ element: Element) -> Bool
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func shownOpacity(of element: Element) -> Double
@@ -154,6 +161,12 @@ public extension LoomViewSurface {
     func focusInput(_ element: Element) -> Bool { false }
     func showInputCaptureHint() {}
     func releasePointerLock() {}
+    var holdsPointer: Bool { false }
+    var showsInputCaptureHint: Bool { false }
+    func hideInputCaptureHint() {}
+    func takesGameKey(_ name: String, down: Bool, isRepeat: Bool) -> Bool { false }
+    func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool { false }
+    func deliverGesture(_ event: LoomInputEvent, at point: CGPoint) {}
     func passEvent() {}
     func conceal(_ element: Element, _ hidden: Bool) {}
     func press(_ element: Element, _ pressed: Bool) {}
@@ -215,6 +228,7 @@ public extension LoomViewSurface {
     }
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
+    func isScrollTouched(_ element: Element) -> Bool { false }
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func shownOpacity(of element: Element) -> Double { element.style.opacity }
@@ -443,6 +457,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
+    @_spi(LoomDesktop) public var onHostFieldCommand: ((LoomFieldCommand) -> Bool)?
     public var onHostAppearanceChange: (() -> Void)?
     private(set) var contextPaint: LoomContextPaintTiles?
     public var onHostMagnify: ((LoomInputEvent) -> Bool)?
@@ -831,9 +846,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
-        #if os(Linux) || os(Windows)
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
-        #endif
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
@@ -1313,9 +1326,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
-        #if os(Linux) || os(Windows)
         if self.window != nil, self.window !== window { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
-        #endif
         isPointerInside = false
         onWindowWillChange?(window)
     }

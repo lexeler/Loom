@@ -2,7 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import struct LoomUI.LoomInkScene
 #endif
 
@@ -177,7 +177,7 @@ final class Painter {
         }
     }
     var closingMenu: EditMenu?
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     var inkScene: LoomInkScene?
     var leftFields: [Field] = []
     #endif
@@ -190,8 +190,6 @@ final class Painter {
     var poses: [String: CardMotion.Pose] = [:]
     var departures: [Card] = []
     var drift = CGPoint.zero
-    var holdsMenus = false
-    var heldMenus: [() -> Void] = []
     var hostMenu: HostPanel?
     var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
     var scrolled: (element: Element, at: Double)?
@@ -359,7 +357,7 @@ final class Painter {
         if let next = overlays?(canvas) { again(next) }
         paintDepartures(on: canvas)
         flightsPaint?(canvas)
-        if !holdsMenus { paintMenus(on: canvas) }
+        editMenus(on: canvas)
         hostMenu?.paint(with: self, over: root, on: canvas)
     }
 
@@ -1586,6 +1584,10 @@ final class Painter {
         if inks.count == 1 { inks.append(inks[0]) }
         var places = shown?.gradientStops ?? (g["stops"] ?? g["locations"])?.asList?.compactMap(\.asDouble) ?? []
         if places.count != inks.count { places = inks.indices.map { Double($0) / Double(inks.count - 1) } }
+        if zip(places, places.dropFirst()).contains(where: { $0 > $1 }) {
+            let order = places.indices.sorted { (places[$0], $0) < (places[$1], $1) }
+            (places, inks) = (order.map { places[$0] }, order.map { inks[$0] })
+        }
         #if !os(Android)
         if g["type"]?.asString == "conic" {
             func unit(_ name: String) -> CGPoint? {
@@ -1802,7 +1804,7 @@ final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if let scene = inkScene, !e.style.id.isEmpty, let label = scene.labels[e.style.id] {
             let color = scene.theme.color(e.effectiveForeground, default: "text")
             guard let layout = LabelShaper.pictureLayout(label.replacingForeground(color), using: type.shaper) else { return }
@@ -2313,7 +2315,7 @@ final class Painter {
             let dots = layout.dots
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
             if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left + layout.hang, y: layout.top, width: Double(layout.area.width), align: layout.align) }
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             spelling(active, e, layout, inner)
             #endif
             if let spot = drop?.spot { inner.fill(layout.caret(spot.offset, at: spot), palette.ink(e.style.caretColor, "accent")) }

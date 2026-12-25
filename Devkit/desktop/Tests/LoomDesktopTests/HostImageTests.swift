@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 @testable import LoomDesktop
 import CLoomHost
 import LoomCompiler
@@ -42,7 +42,7 @@ final class HostImageTests: XCTestCase {
     private func solid(_ color: [UInt8]) throws -> LoomPixelImage {
         let width = 48
         let pixels = (0..<width * 24).flatMap { _ in color }
-        return try XCTUnwrap(LoomPixelImage(width: width, height: 24, bytesPerRow: width * 4, pixels: pixels))
+        return try XCTUnwrap(LoomPixelImage.made(width: width, height: 24, bytesPerRow: width * 4, pixels: pixels))
     }
 
     private let document = """

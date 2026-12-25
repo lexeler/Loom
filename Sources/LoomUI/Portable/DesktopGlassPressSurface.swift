@@ -1,4 +1,4 @@
-#if LOOM_PORTABLE && (os(Linux) || os(Windows))
+#if LOOM_PORTABLE
 import LoomCore
 import LoomGeometry
 
