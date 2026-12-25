@@ -304,6 +304,26 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertNil(container?.superlayer)
     }
 
+    func testACloseActionRunsOncePerOpenSwipe() throws {
+        let (view, window, box) = try make()
+        defer { window.close() }
+        XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 30), direction: -1))
+        view.updateReveal(translation: -150, velocity: 0)
+        view.endReveal(translation: -150, velocity: 0)
+        let s = try XCTUnwrap(view.revealSession)
+        Self.waitForSimulation()
+        s.catchUp(to: CACurrentMediaTime() + 5)
+        view.settleReveal(s, s.time)
+        let pin = s.buttons[0]
+        let p = view.content.convert(CGPoint(x: pin.slot.frame.midX, y: pin.slot.frame.midY), from: s.container)
+        for _ in 0..<2 {
+            XCTAssertTrue(view.revealMouseDown(p))
+            XCTAssertTrue(view.revealMouseUp(p))
+        }
+        XCTAssertEqual(box.events.count, 1)
+        XCTAssertEqual(box.events.first?.1.last, .string("pin"))
+    }
+
     func testAnOpenButtonOfABusyRowDoesNothing() throws {
         let action = "{ emit(\"reveal\", item.id, action) }"
         let source = "state pending = false\n" + Self.source.replacingOccurrences(of: action, with: action + ".busy(pending)")

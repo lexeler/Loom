@@ -1,0 +1,137 @@
+#if os(Linux) || os(Windows)
+@testable import LoomDesktop
+import CLoomHost
+import LoomCompiler
+import LoomCore
+import LoomNavigation
+@testable import LoomUI
+import XCTest
+
+final class ReloadPlaceTests: XCTestCase {
+    private let size = CGSize(width: 300, height: 300)
+    private var window: LoomViewWindow!
+    private var stage: DesktopStage!
+    private var view: LoomView!
+    private var drew = false
+
+    private static func source(title: String = "Name", field: Bool = true, rows: String = "range(200) key i") -> String {
+        let key = rows.components(separatedBy: " key ").last ?? "i"
+        return """
+        state draft = "hello world"
+        VStack(spacing: 0) {
+            \(field ? "TextField(\"\(title)\", text: $draft).id(\"name\").frame(width: 200, height: 30)" : "Rect().frame(width: 200, height: 30)")
+            ScrollView { List(spacing: 0) { for i in \(rows) { Rect().frame(width: 200, height: 20).id("r\\(\(key))") } } }.frame(width: 200, height: 100).id("feed")
+            Scroll { Rect().frame(width: 40, height: 400) }.frame(width: 40, height: 40).id("side")
+            ScrollView(.horizontal) { HStack(spacing: 0) { for n in range(20) key n { Rect().frame(width: 40, height: 20) } } }.frame(width: 100, height: 20).id("strip")
+        }
+        """
+    }
+
+    override func setUp() {
+        super.setUp()
+        prepareDesktopText()
+        DesktopStage.install()
+        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
+        Screen.isWindowActive = { true }
+    }
+
+    override func tearDown() {
+        (window, stage, view) = (nil, nil, nil)
+        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        LoomView.makeSurface = nil
+        Desktop.drawsFrames = drew
+        LoomHostMotion.now = { LoomHostClock.now }
+        LoomHostMotion.onNeedsFrame = nil
+        Screen.isWindowActive = loom_host_active
+        super.tearDown()
+    }
+
+    private func open(_ source: String) throws {
+        window = LoomViewWindow(size: size)
+        stage = try DesktopStage(window, title: "Reload")
+        view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        draw()
+    }
+
+    private func draw() {
+        for _ in 0..<3 {
+            stage.arrange(in: size, scale: 1, time: 0)
+            stage.screen.frame(size, scale: 1, time: 0)
+        }
+    }
+
+    private func reload(_ source: String) throws {
+        view.reload(context: view.context, document: try LoomCompiler.compile(source))
+        draw()
+    }
+
+    private func element(_ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
+    private func field() throws -> Field { try XCTUnwrap((view.surface as? Screen)?.painter.field) }
+
+    private func scrollEverything() throws {
+        view.scroll(try element("feed"), toOffset: 1005, animated: false)
+        view.scroll(try element("side"), toOffset: 100, animated: false)
+        view.scroll(try element("strip"), byX: 120)
+        draw()
+    }
+
+    private func offsets() throws -> [CGFloat] {
+        [try element("feed").scrollOffset.y, try element("side").scrollOffset.y, try element("strip").scrollOffset.x]
+    }
+
+    func testANewDocumentKeepsTheShownRowAndTheOtherScrolls() throws {
+        try open(Self.source())
+        try scrollEverything()
+        let before = try offsets()
+        XCTAssertEqual(before, [1005, 100, 120])
+        try reload(Self.source(rows: "range(205) key i - 5"))
+        XCTAssertEqual(try offsets(), [1105, 100, 120])
+    }
+
+    func testANewDocumentKeepsTheFocusedFieldWithItsCaretAndSelection() throws {
+        try open(Self.source())
+        for selection in [2..<5, 3..<3] {
+            XCTAssertTrue(view.focusField(id: "name"))
+            draw()
+            try field().edit.select(selection)
+            draw()
+            try reload(Self.source(title: "Full name \(selection.count)"))
+            let edited = try field()
+            XCTAssertEqual(view.focusedFieldId, "name")
+            XCTAssertTrue(edited.element === view.element(id: "name"))
+            XCTAssertEqual(edited.edit.selection, selection)
+        }
+    }
+
+    func testARowAndAFieldThatAreGoneLeaveTheStartAndNoFocus() throws {
+        try open(Self.source())
+        XCTAssertTrue(view.focusField(id: "name"))
+        try scrollEverything()
+        try reload(Self.source(field: false, rows: "range(100) key i + 500"))
+        XCTAssertNil(view.focusedFieldId)
+        XCTAssertNil((view.surface as? Screen)?.painter.field)
+        XCTAssertEqual(try offsets(), [0, 100, 120])
+    }
+
+    func testAReloadInTheMiddleOfAScrollEndsWhereTheScrollWasGoing() throws {
+        try open(Self.source())
+        var ended: [Bool] = []
+        view.scroll(try element("feed"), toOffset: 1005, animated: true, duration: 10, timing: .named("linear")) { ended.append($0) }
+        try reload(Self.source(title: "Full name"))
+        XCTAssertEqual(try element("feed").scrollOffset.y, 1005)
+        XCTAssertEqual(ended, [false])
+    }
+
+    func testAHiddenViewKeepsItsPlaceThroughANewDocument() throws {
+        try open(Self.source())
+        try scrollEverything()
+        view.isHidden = true
+        draw()
+        try reload(Self.source(title: "Full name"))
+        view.isHidden = false
+        draw()
+        XCTAssertEqual(try offsets(), [1005, 100, 120])
+    }
+}
+#endif

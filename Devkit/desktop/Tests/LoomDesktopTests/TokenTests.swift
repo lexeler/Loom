@@ -93,17 +93,17 @@ final class TokenTests: XCTestCase {
     }
 
     func testTokensWrapBeforeTheRowEndsAndLeaveRoomForTheText() {
-        let row = TokenList.place([60, 80, 90], in: 340)
+        let row = LoomTokenFlow.layout(widths: [60, 80, 90], width: 340)
         XCTAssertEqual(row.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 155, y: 4)])
         XCTAssertEqual(row.end, CGPoint(x: 250, y: 4))
-        let text = TokenList.place([60, 80, 90], in: 339)
+        let text = LoomTokenFlow.layout(widths: [60, 80, 90], width: 339)
         XCTAssertEqual(text.origins, row.origins)
         XCTAssertEqual(text.end, CGPoint(x: 5, y: 30))
-        let wrapped = TokenList.place([60, 80, 90], in: 254)
+        let wrapped = LoomTokenFlow.layout(widths: [60, 80, 90], width: 254)
         XCTAssertEqual(wrapped.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 5, y: 30)])
         XCTAssertEqual(wrapped.end, CGPoint(x: 100, y: 30))
-        XCTAssertEqual(TokenList.place([], in: 0).end, CGPoint(x: 5, y: 4))
-        XCTAssertEqual(TokenList.place([500, 500], in: 100).origins.map(\.y), [4, 30])
+        XCTAssertEqual(LoomTokenFlow.layout(widths: [], width: 0).end, CGPoint(x: 5, y: 4))
+        XCTAssertEqual(LoomTokenFlow.layout(widths: [500, 500], width: 100).origins.map(\.y), [4, 30])
     }
 
     func testTheFieldGrowsWithItsRowsUpToFour() throws {
@@ -288,6 +288,35 @@ final class TokenTests: XCTestCase {
         }
     }
 
+    func testReturnStaysInTheTokenField() throws {
+        let screen = try open(Self.plain + ".onTap { emit(\"tap\", query) }")
+        screen.focus(on: "t")
+        type(screen, "a")
+        press(screen, "enter")
+        press(screen, "enter", modifiers: 1)
+        XCTAssertEqual(events, ["change a"])
+    }
+
+    func testReturnOfATokenFieldWithoutATapStillReachesTheKeyOfItsCard() throws {
+        var returns = 0
+        let screen = try open(Self.plain)
+        screen.returned = { returns += 1 }
+        defer { screen.returned = nil }
+        screen.focus(on: "t")
+        press(screen, "enter")
+        XCTAssertEqual(returns, 1)
+        XCTAssertEqual(events, [])
+    }
+
+    func testOnlyAPlainBackspaceAsksToRemoveWhatIsBeforeAnEmptyTokenField() throws {
+        let screen = try open(Self.plain, people: 0)
+        screen.focus(on: "t")
+        press(screen, "backspace", modifiers: 16)
+        XCTAssertEqual(events, [])
+        press(screen, "backspace")
+        XCTAssertEqual(events, ["remove nil"])
+    }
+
     func testPastingOnlyLineBreaksKeepsTheSelectedToken() throws {
         let screen = try open(Self.plain)
         var time = 0.0, told = 0
@@ -440,6 +469,13 @@ final class TokenTests: XCTestCase {
             XCTAssertFalse(screen.editing, state)
             XCTAssertEqual(tokens(screen).map(\.enabled), [false, false, false], state)
         }
+    }
+
+    func testAFieldThatTurnedBusyAsksToRemoveNothing() throws {
+        let screen = try open(Self.plain + ".busy(query == \"\")", people: 0, query: "x")
+        screen.focus(on: "t")
+        press(screen, "backspace", "backspace")
+        XCTAssertEqual(events, ["change "])
     }
 
     func testAScreenThatDeclinesFocusSelectsNoToken() throws {
@@ -754,6 +790,21 @@ final class TokenTests: XCTestCase {
         XCTAssertTrue(screen.editing)
         XCTAssertEqual(selected(screen), [])
         XCTAssertEqual(events, [])
+    }
+
+    func testTheScrollSkinLeavesTheTokenFieldBarAlone() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = nil
+        let screen = try open(Self.plain, people: 40, named: false), field = try element(screen, "t")
+        let plain = try XCTUnwrap(ScrollBar.Track(field))
+        LoomScrollIndicator.style = .init(width: 14, radius: 1, inset: 9, day: .black, night: .white, top: 10, bottom: 10, hoverWidth: 18, hold: 3, fade: 2)
+        let styled = try XCTUnwrap(ScrollBar.Track(field))
+        XCTAssertNil(styled.style)
+        XCTAssertEqual(styled.knob, plain.knob)
+        XCTAssertEqual(styled.rect(expanded: true), plain.rect(expanded: true))
+        XCTAssertEqual(styled.knob.width, 6)
+        XCTAssertEqual(styled.rect(expanded: true).width, 8)
     }
 
     func testADisabledFieldHasNoBar() throws {

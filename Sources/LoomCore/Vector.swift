@@ -74,6 +74,8 @@ public struct VectorNode: Hashable {
     public var dashCount: Int32 = 0
     public var dashOffset: Float = 0
 
+    public var isStroked: Bool { !stroke.isNone && strokeWidth > 0 }
+
     public init() {}
 }
 

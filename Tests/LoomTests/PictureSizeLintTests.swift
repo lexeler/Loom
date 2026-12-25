@@ -127,6 +127,20 @@ final class PictureSizeLintTests: XCTestCase {
         XCTAssertNil(matched.first?.file)
     }
 
+    func testTwoWarningsAtTheSamePreludeCallKeepTheirOwnMessages() throws {
+        var warnings: [CompileError] = []
+        _ = try LoomCompiler.compile("""
+        state rows = []
+        ScrollView { List {
+            for row in rows { Tile(name: row.photo) }
+        } }
+        """, prelude: "component Tile(name) { Image(name).contentMode(\"fill\").glass() }", performanceChecks: true, warnings: { warnings.append($0) })
+        let tile = warnings.filter { $0.message.hasPrefix("Tile has ") }
+        XCTAssertEqual(tile.map(\.line), [3, 3])
+        XCTAssertTrue(tile.contains { $0.message.contains("glass in every row") })
+        XCTAssertTrue(tile.contains { $0.message.contains("without a size or a placeholder") })
+    }
+
     func testOrdinaryCompileSkipsPictureSizeCheck() throws {
         let bad = declarations + "VStack { Image(\"photo:1\") }"
         let ordinary = try LoomCompiler.compile(bad)

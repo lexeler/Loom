@@ -183,6 +183,36 @@ final class TypesetterTests: XCTestCase {
         }
         wait(for: [done], timeout: 10)
     }
+
+    func testInvisibleTextHasNoWidthOnAnyThread() throws {
+        let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "widths")
+        func widths() -> [CGFloat?] {
+            ["\u{3164}", "\u{200B}", "\u{2060}", "\u{FEFF}", "\u{200E}"].map { text in
+                LoomStackedLines(LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 14)))], shaper: shaper), maxWidth: 200)?.size.width
+            }
+        }
+        XCTAssertEqual(widths(), [0, 0, 0, 0, 0], "main thread")
+        DispatchQueue.global().async {
+            XCTAssertEqual(widths(), [0, 0, 0, 0, 0], "another thread")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
+    #endif
+
+    #if LOOM_PORTABLE
+    func testLabelsHaveTheSameWidthsOffTheMainThread() throws {
+        let shaper = LabelShaper(try Palette(file: nil, name: "light")), style = LoomClusterStyle(font: .systemFont(ofSize: 13), kern: 0.25)
+        let texts = ["Look at ", "#samples", "Привет, дом", "שלום 12", "👍 ok\nnext"], shown = texts.map { shaper.clusters(of: $0, style: style) }
+        XCTAssertFalse(shown.contains { $0.isEmpty })
+        XCTAssertNotEqual(shown[0], LoomEstimatedTextShaper().clusters(of: texts[0], style: style))
+        let done = expectation(description: "widths")
+        DispatchQueue.global().async {
+            DispatchQueue.concurrentPerform(iterations: 40) { XCTAssertEqual(shaper.clusters(of: texts[$0 % texts.count], style: style), shown[$0 % texts.count]) }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
     #endif
 
     #if canImport(CoreText)

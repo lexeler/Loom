@@ -78,7 +78,7 @@ extension Screen: LoomPhysicsHost {
         return LoomPhysicsSimulation(host: self, document: document, pointerTime: { [clock] in clock.now })
     }
 
-    func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint? { window(container).inverse?.apply(point) }
+    func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint? { inside(point, of: container) }
 
     func shownPoint(_ point: CGPoint, of container: Element) -> CGPoint { window(container).apply(point) }
 

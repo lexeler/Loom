@@ -113,6 +113,27 @@ final class EntranceTracksTests: XCTestCase {
         XCTAssertEqual(leaving("slideLeft@inf")?.offset, CGPoint(x: -100_000, y: 0))
     }
 
+    private func blurs(_ side: String, limit: CGFloat = 200) throws -> [LoomEntranceTrack?] {
+        let both = LoomTransition("\(side)|\(side)")
+        return [Track.enteringBlur(both.enter, duration: 0.4, limit: limit, own: 3), Track.leavingBlur(try XCTUnwrap(both.exit), duration: 0.4, limit: limit, shown: 5)]
+    }
+
+    func testABlurRunsFromItsSideToTheViewAndFromTheViewToItsSide() throws {
+        XCTAssertEqual(try blurs("fade+blur8"), [Track(property: .blur, from: 8, to: 3, motion: .timed(0.4, .side)), Track(property: .blur, from: 5, to: 8, motion: .timed(0.4, .side), holds: true)])
+        XCTAssertEqual(try blurs("grow/2/spring+blur8/0.1").map(\.?.motion), [.timed(0.1, .out), .timed(0.1, .out)])
+        XCTAssertEqual(try blurs("slideLeft+blur8").map(\.?.from), [8, nil])
+        for side in ["fade", "fade+below", "fade+blur0", "fade+blur-4", "fade+blurnan", "fade+blur"] { XCTAssertEqual(try blurs(side), [nil, nil], side) }
+    }
+
+    func testABlurStopsAtTheLimitOfItsDocument() throws {
+        XCTAssertEqual(LoomTrust.allCases.map(\.blurLimit), [30, 200, 200])
+        XCTAssertEqual(LoomTrust.allCases.map { LoomLimits.of($0).blur }, [30, 200, 200])
+        for side in ["fade+blur31", "fade+blur1e300", "fade+blurinf"] {
+            let both = try blurs(side, limit: 30)
+            XCTAssertEqual([both[0]?.from, both[1]?.to], [30, 30], side)
+        }
+    }
+
     func testAMotionBecomesOneCurveForEveryRenderer() {
         func progress(_ motion: Track.Motion, _ part: Double) -> Double {
             let curve = motion.curve(side: .named("linear"))

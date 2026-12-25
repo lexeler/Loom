@@ -35,6 +35,19 @@ final class PreludeFamilyTests: XCTestCase {
         XCTAssertEqual(LoomPreludeNames.words(in: String(repeating: "one ", count: 500)), ["one"])
     }
 
+    func testAFilterKeepsEveryWordItKnows() {
+        let known = (0..<700).map { "Known\($0)" } + ["a", "_", "k\u{f6}ln"]
+        let text = (0..<9000).map { "Known\($0 * 31 % 900)(\($0), other\($0 % 4001): _ a)" }.joined(separator: " ")
+        for source in [text, "", "a", "k\u{f6}ln", "Known1Known2 Known1"] {
+            let words = LoomWordScan(source).words().map(\.text)
+            let kept = LoomWordScan(source).words(in: LoomWordFilter(known)).map(\.text)
+            XCTAssertEqual(kept.filter(known.contains), words.filter(known.contains))
+            XCTAssertEqual(words.filter(Set(kept).contains), kept)
+        }
+        XCTAssertLessThan(Set(LoomWordScan(text).words(in: LoomWordFilter(known)).map(\.text)).count, 1400)
+        XCTAssertTrue(LoomWordScan(text).words(in: LoomWordFilter([])).isEmpty)
+    }
+
     func testOnlyTheFamiliesADocumentNamesAreParsed() throws {
         let broken = bundle(stars: "component StarBadge(count) { Text(")
         XCTAssertNoThrow(try LoomCompiler.compile("Card(title: \"x\")", prelude: broken.text))
@@ -125,6 +138,36 @@ final class PreludeFamilyTests: XCTestCase {
         var changedCore = bundle(chat: "component ChatBubble(text) { Text(text) }", stars: "component StarBadge(count) { Text(\"★\") }")
         changedCore.core = "let pageInset = 16\ncomponent Card(title) { Text(title).padding(pageInset) }"
         XCTAssertEqual(build(changedCore), ["chat.loom", "plain.loom", "stars.loom"])
+    }
+
+    func testFolderBuildFollowsTheFamiliesThatModulesName() throws {
+        let manager = FileManager.default, root = manager.temporaryDirectory.appendingPathComponent("loom-module-families-\(UUID().uuidString)")
+        let source = root.appendingPathComponent("Loom"), output = root.appendingPathComponent("Output"), cache = root.appendingPathComponent("Cache")
+        try manager.createDirectory(at: source.appendingPathComponent("Shared"), withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let files = [
+            "screen.loom": "import rows from \"./rows.loom\"\nrows.Row(n: 4)", "plain.loom": "Text(\"plain\")",
+            "rows.loom": "import badges from \"./Shared/badges.loom\"\ncomponent Row(n) { badges.Badge(n: n) }", "Shared/badges.loom": "component Badge(n) { StarBadge(count: n) }",
+        ]
+        for (name, text) in files { try text.write(to: source.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        struct Record: Decodable { let inputs: [LoomScreenBuild.Input] }
+        func build(_ prelude: LoomPreludeBundle) throws -> (compiled: [String], families: [[String]]) {
+            let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: prelude.text, libraries: { .standard }, log: { XCTFail($0) })
+            let families = try ["plain", "rows", "screen"].map { name in
+                try JSONDecoder().decode(Record.self, from: Data(contentsOf: cache.appendingPathComponent(name + ".inputs"))).inputs.map(\.path).filter { $0.hasPrefix("prelude:") }
+            }
+            return (result.compiled, families)
+        }
+        func shown() throws -> String? {
+            LoomRuntime(document: try Document(data: Data(contentsOf: output.appendingPathComponent("screen.loomb")))).root.style.text
+        }
+        let first = try build(bundle())
+        XCTAssertEqual(first.compiled, ["plain.loom", "rows.loom", "screen.loom"])
+        XCTAssertEqual(first.families, [["prelude:"], ["prelude:", "prelude:stars"], ["prelude:", "prelude:stars"]])
+        XCTAssertEqual(try shown(), "4")
+        XCTAssertEqual(try build(bundle(chat: "component ChatBubble(text) { Text(text) }")).compiled, [])
+        XCTAssertEqual(try build(bundle(stars: "component StarBadge(count) { Text(\"★\") }")).compiled, ["rows.loom", "screen.loom"])
+        XCTAssertEqual(try shown(), "★")
     }
 
     func testAppendingToAFamilyPreludeMatchesTheComposedText() throws {

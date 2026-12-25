@@ -81,12 +81,12 @@ struct TextQueries {
     private static let inkLimit = 1024
     private static let padding = 5.0
 
-    let lay: (Value, Style, FontSpec, CGFloat, Int?) -> LaidText?
+    let lay: (Value, Style, CGFloat, Int?) -> LaidText?
 
-    init(lay: @escaping (Value, Style, FontSpec, CGFloat, Int?) -> LaidText?) { self.lay = lay }
+    init(lay: @escaping (Value, Style, CGFloat, Int?) -> LaidText?) { self.lay = lay }
 
     init(_ type: Typesetter) {
-        self.init(lay: { type.laid($0, style: $1, lineFont: $2, maxWidth: $3, lineLimit: $4) })
+        self.init(lay: { type.shaped($0, style: $1, maxWidth: $2, lineLimit: $3) })
     }
 
     private static let unhosted = DispatchQueue(label: "loom.desktop.unhosted-text")
@@ -108,6 +108,7 @@ struct TextQueries {
             LoomStandardLibrary.environmentQueries[name] = { args, environment in
                 if let type = (environment as? Environment)?.type { return query(TextQueries(type), args) }
                 if let answer = known?(args, environment), answer != .null { return answer }
+                let args = named(args, by: environment as? LoomTextFontProvider)
                 func answer(_ type: Typesetter) -> Value {
                     let measures = ["text.measure", "text.size", "text.drawingSize"].contains(name)
                     return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? query(TextQueries(type), args)
@@ -125,6 +126,22 @@ struct TextQueries {
         }
     }()
 
+    private static func named(_ args: [Value], by fonts: LoomTextFontProvider?) -> [Value] {
+        #if canImport(CoreText)
+        return args
+        #else
+        let key = LoomTextMeasure.fontKey(argument(args, 1))
+        guard !key.style.isEmpty, case var .record(font) = argument(args, 1),
+              let named = fonts?.loomTextFont(style: key.style, weight: key.explicitWeight ? key.weight : nil, size: key.explicitSize ? key.size : nil) else { return args }
+        (font["style"], font["size"], font["weight"]) = (nil, .double(Double(named.pointSize)), .string(named.face.weight.name))
+        if named.face.isMonospaced { font["monospaced"] = .bool(true) }
+        if named.face.hasFixedDigits { font["digits"] = .bool(true) }
+        var args = args
+        args[1] = .record(font)
+        return args
+        #endif
+    }
+
     private static func argument(_ args: [Value], _ i: Int) -> Value { args.indices.contains(i) ? args[i] : .null }
 
     static func plain(_ font: Value) -> Value {
@@ -132,17 +149,18 @@ struct TextQueries {
         guard let name = record["name"]?.asString else { return font }
         var fields = font.fields ?? [:]
         fields["name"] = nil
-        if ["mono", "menlo", "courier"].contains(where: name.lowercased().contains) { fields["monospaced"] = .bool(true) }
+        if ["mono", "menlo", "courier"].contains(where: name.lowercased().contains) { (fields["monospaced"], fields["design"]) = (.bool(true), nil) }
         return .record(fields)
     }
 
-    static func flat(_ source: Value) -> Value {
+    static func fonts(_ source: Value, base: Value) -> Value {
         guard case let .list(items) = source else { return source }
-        return .list(items.map { item in
-            guard case let .record(span) = item, var fields = item.fields else { return item }
-            for name in ["font", "name", "monospaced"] { fields[name] = nil }
-            fields.merge(plain(LoomTextMeasure.spanFontValue(span, base: .null)).fields ?? [:]) { $1 }
-            if let mono = fields.removeValue(forKey: "monospaced") { fields["mono"] = mono }
+        let base = base == .null ? .int(13) : base
+        return .list(items.prefix(LoomSpans.maxSpans).map { item in
+            var span = LoomRecord()
+            if case let .record(record) = item { span = record }
+            var fields = plain(LoomTextMeasure.spanFontValue(span, base: base)).fields ?? [:]
+            fields["text"] = .string(LoomSpans.plainText(.list([item])))
             return .record(fields)
         })
     }
@@ -159,11 +177,10 @@ struct TextQueries {
     }
 
     func laid(_ args: [Value], width: Value, lineLimit: Value? = nil) -> LaidText? {
-        let source = Self.argument(args, 0), font = Self.plain(Self.argument(args, 1))
-        guard var style = LoomTextMeasure.rendererStyle(font) else { return nil }
-        let line = LoomTextMeasure.lineFont(source, font: font).flatMap { LoomTextMeasure.rendererStyle(Self.plain($0)) } ?? style
+        let font = Self.argument(args, 1)
+        guard var style = LoomTextMeasure.rendererStyle(Self.plain(font)) else { return nil }
         if lineLimit == nil { style.truncation = 0 }
-        return lay(Self.flat(source), style, line.font, LoomTextMeasure.width(width), LoomTextMeasure.lineLimit(lineLimit))
+        return lay(Self.fonts(Self.argument(args, 0), base: font), style, LoomTextMeasure.width(width), LoomTextMeasure.lineLimit(lineLimit))
     }
 
     private func pieces(_ laid: LaidText) -> [Piece] {

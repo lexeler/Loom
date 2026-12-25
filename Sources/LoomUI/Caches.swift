@@ -23,6 +23,7 @@ public enum LoomCaches {
         BareFlatTextKey.cache.removeAll()
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         BareFlatTextKey.purgeScenes()
+        GPUIText.purge()
         #endif
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()

@@ -128,6 +128,19 @@ final class TextKitEditorWritingDirectionTests: XCTestCase {
         }
     }
 
+    func testTheCaretOfAnEmptyLineStandsWhereTheContainerPutsTheLine() {
+        for start in ["", "one\n"] {
+            let container = NSTextContainer(size: CGSize(width: 300, height: 1000))
+            container.exclusionPaths = [NSBezierPath(rect: CGRect(x: 0, y: 0, width: 20, height: 1000))]
+            let editor = LoomTextKitEditor(attributes: [.font: font], textContainer: container)
+            editor.setAttributedText(NSAttributedString(string: start, attributes: [.font: font]))
+            let caret = editor.caretRect(at: start.utf16.count)
+            XCTAssertEqual(caret.minX, 20 + container.lineFragmentPadding)
+            editor.setAttributedText(NSAttributedString(string: start + "M", attributes: [.font: font]))
+            XCTAssertEqual(editor.caretRect(at: start.utf16.count).origin, caret.origin)
+        }
+    }
+
     func testDraggingAnywhereOverMixedDirectionTextYieldsValidSelections() {
         for text in ["hi و 2026", "  iPhone سلام است 0912-345 ", "iPhone\t ؟ 2026 2026 ", "v2ساعت ساعت ... 0912-345"] {
             for width in [90.0, 160, 320] {

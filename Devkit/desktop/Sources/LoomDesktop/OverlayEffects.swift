@@ -33,7 +33,6 @@ final class OverlayEffects {
     var count: Int { running.count }
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
-        (requests, running, finished) = ([], [], [])
         let names = ["effects.play", "effects.fly"].filter(document.functions.contains)
         guard !names.isEmpty else { return libraries }
         let result = LoomLibraries().merged(with: libraries)

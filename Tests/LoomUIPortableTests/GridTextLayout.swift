@@ -167,7 +167,7 @@ final class GridEditor: LoomTextEditor {
     override func startDrag(_ text: NSAttributedString, frame: CGRect, event: LoomInputEvent) { dragged = text.string }
     override func revealInEnclosingView(_ rect: CGRect) { revealed = rect }
 
-    override func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool) -> [LoomTextCheckingSession.CheckResult] {
+    override func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool, typingAt _: Int?) -> [LoomTextCheckingSession.CheckResult] {
         misspellings.filter { NSIntersectionRange($0, range).length > 0 }.map { .spelling($0) }
     }
 

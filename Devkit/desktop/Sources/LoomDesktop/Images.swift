@@ -94,10 +94,18 @@ final class Images {
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
     private var registryObserver: NSObjectProtocol?
     typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
+
+    enum NamedPicture {
+        case vector(LoomVector)
+        case bitmap(ThemePicture)
+    }
+
     private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
+    private var named: ((String) -> NamedPicture?)?
+    private var namedArts: [String: (art: Art, picture: OwnedDerivedImage?)?] = [:]
     private let grays = GrayImages()
     let samples = SampledImages()
     let bitmapScale = 2.0
@@ -129,6 +137,7 @@ final class Images {
         if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }
         for item in registeredImages.values { loom_image_close_lottie(item.image) }
         themePictures.keys.forEach { asking($0, false) }
+        namedArts.keys.forEach { asking($0, false) }
         if session == loom_image_session() {
             handles.values.forEach(close)
             for case let symbol? in symbols.values { loom_image_symbol_close(symbol.id) }
@@ -174,7 +183,7 @@ final class Images {
         let isWatched = isWatched(name)
         note.isAwaited = isWatched && note.art == nil
         if note.art == nil, !isWatched {
-            note.art = packed(name).map { .vector($0, Icon(file: name)) } ?? load(name)
+            note.art = packed(name).map { .vector($0, Icon(file: name)) } ?? load(name) ?? namedArt(name)
             if note.art == nil { Log.missing("image", name) }
         }
         if isWatched || leaving.contains(name) || notes[name] !== note {
@@ -190,7 +199,7 @@ final class Images {
         if hostHandles(name) { return true }
         if let known = arts[name] { return known != nil }
         if notes[name] != nil || isWatched(name) { return art(name) != nil }
-        return lookup(name) != nil || themePicture(name) != nil || packed(name) != nil || icon(name) != nil
+        return lookup(name) != nil || themePicture(name) != nil || packed(name) != nil || icon(name) != nil || namedArt(name) != nil
     }
 
     func isMissing(_ name: String) -> Bool {
@@ -259,6 +268,7 @@ final class Images {
         leaving.remove(name)
         notes.removeValue(forKey: name)?.isHeld = false
         closeThemePicture(name)
+        closeNamedArt(name)
     }
 
     private func closeThemePicture(_ name: String) {
@@ -276,12 +286,41 @@ final class Images {
         lookup(name) == nil ? iconSet?.vector(named: name) : nil
     }
 
-    func takesInk(_ name: String) -> Bool { iconSet != nil && !hostHandles(name) && themePicture(name) == nil && packed(name) != nil }
+    func takesInk(_ name: String) -> Bool {
+        guard !hostHandles(name) else { return false }
+        if iconSet != nil, themePicture(name) == nil, packed(name) != nil { return true }
+        guard named != nil, !isWatched(name) else { return false }
+        if let known = namedArts[name] { return known != nil && themePicture(name) == nil }
+        return icon(name) == nil && themePicture(name) == nil && namedArt(name) != nil
+    }
 
-    func wear(icons: LoomIconCatalog?, pictures: ((String) -> ThemePicture?)?) {
+    private func namedArt(_ name: String) -> Art? {
+        guard let named, lookup(name) == nil, !name.utf8.contains(UInt8(ascii: ":")), LoomRuntimeLimits.isPlainImageName(name) else { return nil }
+        if let known = namedArts[name] { return known?.art }
+        namedArts[name] = .some(nil)
+        asking(name, true)
+        guard !hasSystemSymbol(name), let source = named(name), namedArts[name] != nil else { return nil }
+        switch source {
+        case let .vector(vector): namedArts[name] = (.vector(vector, Icon(file: name)), nil)
+        case let .bitmap(source):
+            guard let picture = OwnedDerivedImage(source.pixels, width: UInt32(source.width)) else { return nil }
+            namedArts[name] = (.bitmap(picture.id, scale: source.scale), picture)
+        }
+        return namedArts[name]??.art
+    }
+
+    private func closeNamedArt(_ name: String) {
+        guard let known = namedArts.removeValue(forKey: name) else { return }
+        asking(name, false)
+        if let picture = known?.picture { discard(picture.id) }
+    }
+
+    func wear(icons: LoomIconCatalog?, pictures: ((String) -> ThemePicture?)?, named: ((String) -> NamedPicture?)? = nil) {
         themePictures.keys.forEach(closeThemePicture)
+        namedArts.keys.forEach(closeNamedArt)
         grays.discardVectors()
         (iconSet, themed, arts, notes, leaving) = (icons, pictures, [:], [:], [])
+        self.named = named
         generation += 1
     }
 

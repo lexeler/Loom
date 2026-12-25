@@ -73,10 +73,14 @@ public final class LoomShaderMachine {
 
     public func set(_ input: LoomShaderInput, lanes x: SIMD4<Float>, _ y: SIMD4<Float> = .zero, _ z: SIMD4<Float> = .zero, _ w: SIMD4<Float> = .zero) {
         let slot = inputs[input.rawValue], at = slot.lowerBound
-        if slot.count > 0 { lanes.r[at] = x }
-        if slot.count > 1 { lanes.r[at + 1] = y }
-        if slot.count > 2 { lanes.r[at + 2] = z }
-        if slot.count > 3 { lanes.r[at + 3] = w }
+        guard slot.count > 0 else { return }
+        func put(_ r: inout [SIMD4<Float>]) {
+            r[at] = x
+            if slot.count > 1 { r[at + 1] = y }
+            if slot.count > 2 { r[at + 2] = z }
+            if slot.count > 3 { r[at + 3] = w }
+        }
+        put(&lanes.r)
     }
 
     public func uses(_ input: LoomShaderInput) -> Bool { !inputs[input.rawValue].isEmpty }
@@ -544,6 +548,10 @@ struct LoomShaderMachineBuilder {
                 pieces.append(Piece(code: code, at: at, count: type(a).components))
             }
             let total = t.components
+            if args.allSatisfy({ if case .float = $0 { true } else { false } }), !t.isMatrix, args.count == 1 || args.count == total {
+                for k in 0 ..< total { initial[dst + k] = initial[pieces[args.count == 1 ? 0 : k].at] }
+                return (nil, dst)
+            }
             if args.count == 1, pieces[0].count == 1 {
                 let code = pieces[0].code, at = pieces[0].at
                 let diagonal = t.isMatrix ? t.size : 0
@@ -589,6 +597,7 @@ struct LoomShaderMachineBuilder {
         case let .swizzle(a, c):
             let (code, at) = try expr(a)
             let dst = try alloc(c.count)
+            if c.count == 1 { return (code, at + c[0]) }
             return ({ s in
                 code?(&s)
                 for (k, lane) in c.enumerated() { s.r[dst + k] = s.r[at + lane] }

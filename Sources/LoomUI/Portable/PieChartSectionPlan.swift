@@ -2,8 +2,6 @@ import Foundation
 import LoomGeometry
 
 enum PieChartSectionPlan {
-    static let gradientLocations: [CGFloat] = [0.5, 0.65, 0.75, 0.85, 1]
-    static let edgeBrightnessFactor: CGFloat = 0.96
     static let fontCacheLimit = 64
     static let labelCacheLimit = 256
 
@@ -19,18 +17,5 @@ enum PieChartSectionPlan {
     static func particleSize(pixelWidth: Int, pixelHeight: Int, imageScale: CGFloat) -> CGSize {
         let factor = particleScale(imageScale)
         return CGSize(width: CGFloat(pixelWidth) / factor, height: CGFloat(pixelHeight) / factor)
-    }
-
-    static func totalLimit(for size: CGSize) -> CGFloat {
-        min(size.width, size.height) / 2.5
-    }
-
-    static func totalFrame(containerSize: CGSize, counterSize: CGSize) -> CGRect {
-        CGRect(
-            x: ((containerSize.width - counterSize.width) / 2).rounded(),
-            y: ((containerSize.height - counterSize.height) / 2).rounded(),
-            width: counterSize.width,
-            height: counterSize.height
-        )
     }
 }

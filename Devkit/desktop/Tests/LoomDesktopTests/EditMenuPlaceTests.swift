@@ -92,6 +92,17 @@ final class EditMenuPlaceTests: XCTestCase {
         }
     }
 
+    func testTheMenuOfASearchFieldIsInTheLanguageOfTheViewThatShowsIt() throws {
+        let (stage, field, _) = try searchField(at: CGPoint(x: 60, y: 20)), view = field.makeLoomPresentation(document: Document(nodes: []))
+        for word in ["Ausschneiden", "Вырезать"] {
+            view.update(context: LoomUIContext(theme: .light, localize: { $0 == "uRl-iY-unG.title" ? word : $0 }))
+            draw()
+            for kind: UInt32 in 1...2 { mouse(kind, 80, 35, 1, 1, 0) }
+            XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Undo", "Redo", word, "Copy", "Paste", "Delete", "Select All"])
+            try press("escape")
+        }
+    }
+
     func testTheKeysOfTheMenuLeaveTheSearchFieldAlone() throws {
         let (stage, field, screen) = try searchField(at: CGPoint(x: 60, y: 60))
         defer { withExtendedLifetime(field) {} }

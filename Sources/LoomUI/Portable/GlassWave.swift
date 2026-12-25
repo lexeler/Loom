@@ -187,7 +187,7 @@ extension GlassWaveHost {
             state.converted = (state.palette, space, target)
         }
         guard let fade = state.fade else { return target }
-        return GlassWaveStatePolicy.mix(fade.from, target, progress: fade.elapsed / LoomGlassWaveRuntimePlan.colorDuration)
+        return GlassWaveStatePolicy.mix(fade.from, target, progress: LoomGlassWaveRuntimePlan.colorProgress(elapsed: fade.elapsed))
     }
 
     func redraw() {

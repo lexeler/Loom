@@ -73,8 +73,7 @@ final class HostTextShaper: LoomTextShaper {
     func index(_ cut: Cut) -> Int {
         if let index = indices[cut] { return index }
         let face = cut.face
-        if let tags = LoomFontFeatures.tags(of: face.features) { loom_text_features(UInt32(face.features), tags) }
-        let made = Self.lineMetrics(loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)), for: face)
+        let made = Self.lineMetrics(withFonts(for: face) { loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)) }, for: face)
         #if canImport(AppKit)
         let font = LoomFont.systemFont(ofSize: CGFloat(face.size))
         #else
@@ -174,10 +173,19 @@ final class HostTextShaper: LoomTextShaper {
 
     private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
         let cut = cuts[key.face]
-        let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
-        return (0..<count).map { index in
-            let cluster = loom_text_cluster(index)
-            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl, hasColor: cluster.color)
+        return withFonts(for: cut.face) {
+            let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
+            return (0..<count).map { index in
+                let cluster = loom_text_cluster(index)
+                return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl, hasColor: cluster.color)
+            }
         }
+    }
+
+    private func withFonts<T>(for face: Face, _ body: () -> T) -> T {
+        let borrows = loom_ink_begin()
+        defer { if borrows { loom_ink_end() } }
+        if let tags = LoomFontFeatures.tags(of: face.features) { loom_text_features(UInt32(face.features), tags) }
+        return body()
     }
 }

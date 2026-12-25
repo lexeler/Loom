@@ -70,6 +70,11 @@ public extension LoomView {
         } else if nativeParagraphText != nil { window?.makeFirstResponder(nil) }
     }
 
+    func takePointerFocus() {
+        guard acceptsFocus, nativeParagraphText == nil else { return }
+        window?.makeFirstResponder(self)
+    }
+
     func openTextMenu(_ text: LoomSurfaceText, anywhere: Bool) -> Bool? {
         guard textMenu != nil, let event = menuEvent ?? activationEvent, let copied = copied(text.element) else { return nil }
         return openTextMenu(text.element, anywhere ? .anywhere : .linksOrSelection, copied, link: text.link.map { ($0.target, text.linkRange, text.linkHeader) }, event: event) { _ in

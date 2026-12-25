@@ -35,7 +35,7 @@ extension LoomTestReport {
             guard FileManager.default.fileExists(atPath: file.path) else { throw LoomToolError("missing test file: \(file.path)") }
             return [file]
         }
-        return LoomPortableCheck.walk(path) { $0.lastPathComponent.hasSuffix(".test.loom") }
+        return LoomPortableCheck.walk(LoomPortableCheck.followingLink(path)) { $0.lastPathComponent.hasSuffix(".test.loom") }
     }
 
     @_spi(LoomDesktop) public static func compileFixture(_ file: URL, source text: String? = nil, _ compile: (String) throws -> Document) throws -> Document {

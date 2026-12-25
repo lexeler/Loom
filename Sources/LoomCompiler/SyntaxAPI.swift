@@ -9,6 +9,15 @@ public struct LoomToken: Equatable {
     public let range: NSRange
 }
 
+package struct LoomTokenPage {
+    package let start: Int
+    package let tokens: [LoomToken]
+
+    package func joined(with next: LoomTokenPage) -> LoomTokenPage {
+        LoomTokenPage(start: start, tokens: tokens + next.tokens.map { LoomToken(kind: $0.kind, range: NSRange(location: $0.range.location + next.start - start, length: $0.range.length)) })
+    }
+}
+
 public struct LoomDiagnostic: Equatable {
     public let message: String
     public let line: Int
@@ -25,23 +34,62 @@ public enum LoomSyntax {
     public static let keywords: Set<String> = ["import", "state", "let", "var", "func", "return", "component", "shader", "if", "else", "for", "in", "key", "id", "title", "content", "true", "false", "nil", "emit", "withAnimation", "animate", "voxels", "pixels", "tilemap", "spritesheet", "type", "enum", "slot", "from", "after", "every", "debounce", "throttle", "async", "await", "try", "catch", "exclusive", "meta", "requires"]
 
     package static func lexed(_ source: String) -> (tokens: [Token], comments: [(Int, Int)]) {
-        var lexer = Lexer(source, skipsInvalidCharacters: true)
+        let scan = Self.scan(source, recordRestartPoints: false)
+        return (scan.tokens, scan.comments)
+    }
+
+    private static func scan(_ source: String, recordRestartPoints: Bool) -> (tokens: [Token], comments: [(Int, Int)], restartPoints: [Lexer.RestartPoint], isClosed: Bool) {
+        var lexer = Lexer(source, recordRestartPoints: recordRestartPoints, skipsInvalidCharacters: true)
         var raw: [Token] = []
         var recoveredComments: [(Int, Int)] = []
+        var isClosed = true
         do {
             raw = try lexer.tokens()
         } catch {
+            isClosed = false
             raw = lexer.produced
             let offset = max(raw.last?.end ?? 0, lexer.comments.last?.1 ?? 0)
             let start = String.Index(utf16Offset: offset, in: source)
             let line = 1 + source[..<start].utf8.filter { $0 == UInt8(ascii: "\n") }.count
             raw += lexerPartial(source[start...], offset: offset, line: line) { recoveredComments += $0 }
         }
-        return (raw, lexer.comments + recoveredComments)
+        var restartPoints = lexer.restartPoints ?? []
+        if let open = lexer.unclosedComment {
+            isClosed = false
+            if recordRestartPoints {
+                var lead = Lexer(source[..<String.Index(utf16Offset: open.offset, in: source)], recordRestartPoints: true, skipsInvalidCharacters: true)
+                _ = try? lead.tokens()
+                restartPoints = lead.restartPoints ?? []
+            }
+        }
+        return (raw, lexer.comments + recoveredComments, restartPoints, isClosed)
     }
 
     public static func tokens(_ source: String) -> [LoomToken] {
         let (raw, comments) = lexed(source)
+        return tokens(raw, comments: comments)
+    }
+
+    package static func tokenPages(_ source: String) -> (pages: [LoomTokenPage], isClosed: Bool) {
+        let scan = Self.scan(source, recordRestartPoints: true), length = source.utf16.count
+        func binds(_ token: Token?) -> Bool { token?.kind == .symbol(".") || token?.kind == .symbol("$") }
+        var starts = [0]
+        for point in scan.restartPoints where point.offset < length && !binds(scan.tokens[..<point.tokenIndex].last) { starts.append(point.offset) }
+        let tokens = Self.tokens(scan.tokens, comments: scan.comments)
+        var next = 0
+        let pages = starts.enumerated().map { index, start in
+            let end = index + 1 < starts.count ? starts[index + 1] : length + 1
+            var own: [LoomToken] = []
+            while next < tokens.count, tokens[next].range.location < end {
+                own.append(LoomToken(kind: tokens[next].kind, range: NSRange(location: tokens[next].range.location - start, length: tokens[next].range.length)))
+                next += 1
+            }
+            return LoomTokenPage(start: start, tokens: own)
+        }
+        return (pages, scan.isClosed && !binds(scan.tokens.last { $0.kind != .eof }))
+    }
+
+    private static func tokens(_ raw: [Token], comments: [(Int, Int)]) -> [LoomToken] {
         var out: [LoomToken] = []
         var previousDot = false
         var previousDollar = false

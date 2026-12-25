@@ -7,7 +7,7 @@ extension LoomTheme {
 
     public static func systemColors(dark: Bool) -> [String: CGColor] {
         let system = LoomNativeColors.system(dark: dark)
-        return LoomThemeBackendPolicy.systemColors(blue: system.blue, teal: system.teal, orange: system.orange, yellow: system.yellow)
+        return ["systemBlue": system.blue, "systemTeal": system.teal, "systemOrange": system.orange, "systemYellow": system.yellow]
     }
 
     static func deviceRGB(_ c: CGColor) -> CGColor? {
@@ -15,12 +15,13 @@ extension LoomTheme {
     }
 
     static func brightness(_ c: CGColor, _ amount: CGFloat) -> CGColor? {
-        LoomNativeColors.adjustingBrightness(c) { LoomThemeBackendPolicy.brightness($0, amount: amount) }
+        LoomNativeColors.adjustingBrightness(c) { $0 * amount }
     }
 
-    static func mixedHSB(_ from: [Double], _ to: [Double], _ fraction: Double) -> CGColor? {
+    static func mixedHSB(_ from: SIMD4<Double>, _ to: SIMD4<Double>, _ fraction: Double) -> CGColor? {
         guard let space = genericRGB else { return nil }
-        return CGColor(colorSpace: space, components: ColorRef.mixedHSBComponents(from, to, fraction).map { CGFloat($0) })
+        let c = ColorRef.mixedHSBComponents(from, to, fraction)
+        return CGColor(colorSpace: space, components: [CGFloat(c.x), CGFloat(c.y), CGFloat(c.z), CGFloat(c.w)])
     }
 
     public static func srgbComponents(_ c: CGColor) -> [Double]? {

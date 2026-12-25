@@ -130,6 +130,11 @@ struct GPUIFigureKey: Hashable {
     private(set) static var bytes = 0
     static let limit = 2 << 20
 
+    static func purge() {
+        masks.removeAll()
+        bytes = 0
+    }
+
     static func spot(_ figure: LoomBackgroundFigure, at offset: CGPoint, in canvas: CGRect, scale: CGFloat, color: UInt32) -> GPUIText.Spot? {
         let rects = figure.rects
         var radius: CGFloat?
@@ -177,6 +182,11 @@ final class GPUIGlyphFace {
     private static var faces: [Key: GPUIGlyphFace] = [:]
     private static var drawn = 0
     static let limit = 8192
+
+    static func purge() {
+        faces.removeAll()
+        drawn = 0
+    }
 
     private init(_ font: GPUIRasterFont, scale: CGFloat, ink: CGColor?, colorSpace: CGColorSpace?) {
         self.font = font
@@ -519,6 +529,12 @@ final class GPUIText: GPUIDrawing {
 
     private static let reach = 4
     private static var clusters: [Cluster: GPUIGlyph] = [:]
+
+    static func purge() {
+        clusters.removeAll()
+        GPUIFigureKey.purge()
+        GPUIGlyphFace.purge()
+    }
 
     private static func overlap(_ a: Spot, _ b: Spot) -> Bool { a.glyph.touches(b.glyph, dx: b.x - a.x, dy: b.y - a.y) }
 

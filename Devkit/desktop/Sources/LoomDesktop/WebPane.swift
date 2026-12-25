@@ -3,7 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomNavigation
-import LoomUI
+@_spi(LoomDesktop) import LoomUI
 import PlatformServices
 #if os(Linux)
 import LinuxPortal
@@ -77,7 +77,7 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     func deliver(_ event: PlatformInputEvent) {}
 
     func observeLayout(_ changed: @escaping () -> Void) -> PlatformObservation {
-        let token = NotificationCenter.default.addObserver(forName: LoomHostView.frameDidChangeNotification, object: self, queue: nil) { _ in changed() }
+        let token = NotificationCenter.default.observe(LoomHostView.frameDidChangeNotification, of: self, changed)
         return PlatformBlockObservation { NotificationCenter.default.removeObserver(token) }
     }
     #endif

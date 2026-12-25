@@ -36,7 +36,7 @@ extension Screen {
         if let problem = reach.tapProblem(Self.tapAdvice, responds: Self.interactive) { throw Failure("cannot tap #\(id): \(problem)") }
         let shown = reach.visibleFrame, e = reach.element
         var p = CGPoint(x: shown.midX, y: shown.midY)
-        if e.kind == .codeField, let local = window(e).inverse?.apply(p), Self.codeCell(of: e, at: local) == nil {
+        if e.kind == .codeField, let local = inside(p, of: e), Self.codeCell(of: e, at: local) == nil {
             p = window(e).apply(CGPoint(x: local.x + LoomCodeCells.gap, y: local.y))
         }
         return placement.apply(p)

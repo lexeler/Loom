@@ -41,6 +41,21 @@ final class ToggleDragTests: XCTestCase {
         }
     }
 
+    func testADisabledSwitchTapsOnAClickButNotOnADrag() throws {
+        let source = "Toggle(value: false).onTap { emit(\"tap\") }.disabled(true)"
+        XCTAssertEqual(drag(try open(source), from: 20), ["tap"])
+        XCTAssertEqual(drag(try open(source), from: 20, by: 1), ["tap"])
+        XCTAssertEqual(drag(try open(source), from: 20, by: 8), [])
+        XCTAssertEqual(drag(try open(source), from: 20, by: 8, 0), [])
+    }
+
+    func testADraggedSwitchTapsAtItsCenter() throws {
+        let source = "state on = false\nToggle(isOn: $on).onTap { emit(\"tap\", x, y) }"
+        XCTAssertEqual(drag(try open(source), from: 10, by: 9), ["tap 22 12"])
+        XCTAssertEqual(drag(try open(source), from: 10, by: 90), ["tap 22 12"], "released outside of the switch")
+        XCTAssertEqual(drag(try open(source), from: 10), ["tap 10 12"])
+    }
+
     func testAPaddedSwitchTurnsHalfwayAlongItsOwnTrack() throws {
         let source = "Toggle(value: false).onChange { emit(\"on\", newValue) }.padding(10).frame(width: 108, height: 68)", size = CGSize(width: 108, height: 68)
         XCTAssertEqual(drag(try open(source, size: size), from: 40, by: 13), [])

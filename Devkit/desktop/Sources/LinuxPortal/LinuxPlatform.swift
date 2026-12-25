@@ -3,10 +3,12 @@ import Foundation
 import HostInput
 import PlatformLinux
 import PlatformServices
+import PlatformWindows
 
-public final class LinuxPlatform: PlatformServicing {
+public final class LinuxPlatform: HostServices {
+    public static var filmEncoders: PlatformMovieEncoders?
     private static var idle: LinuxIdleTime?
-    private let base: PlatformServicing
+    public let base: PlatformServicing
     private let fprintVerification: FprintUserVerification?
     private let host: HostApplication
     private let linux: LinuxApplication
@@ -25,8 +27,8 @@ public final class LinuxPlatform: PlatformServicing {
     public let network: PlatformNetwork
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
-    private let devices = LinuxCaptureDevices(microphone: HostMicrophone.bus)
-    private let camera: HostCamera
+    private let devices: LinuxCaptureDevices
+    private let camera: LinuxCameraHost
     public var captureDevices: PlatformCaptureDevices { devices }
     public let accessibility: PlatformAccessibility
     public let sounds: PlatformSounds
@@ -38,19 +40,11 @@ public final class LinuxPlatform: PlatformServicing {
     public let cursor: PlatformCursor
     private let web: HostWebViews?
     public var webViews: PlatformWebViews? { web.flatMap { $0.isAvailable ? $0.views : nil } ?? base.webViews }
-    public var haptics: PlatformHaptics { base.haptics }
-    public var sharing: PlatformSharing { base.sharing }
-    public var glass: PlatformGlassFactory { base.glass }
-    public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public var userVerification: PlatformUserVerification { fprintVerification ?? base.userVerification }
     public let fonts: PlatformFonts = LinuxFonts()
-    public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
-    public var compositor: PlatformCompositor { base.compositor }
-    public var geocoder: PlatformGeocoder { base.geocoder }
     public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
-    public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, address: @escaping () -> Data? = HostAddress.current) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: HostAssistive? = nil, devices: LinuxCaptureDevices = LinuxCaptureDevices(microphone: HostMicrophone.bus), camera: LinuxCameraHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
@@ -63,22 +57,27 @@ public final class LinuxPlatform: PlatformServicing {
         filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
-        network = portal.map { PortalNetwork(bus: SettlingNetworkBus($0), address: address) } ?? base.network
+        network = portal.map { PortalNetwork(bus: $0, address: address) } ?? base.network
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
-        camera = HostCamera(portal: portal != nil)
+        self.devices = devices
+        self.camera = camera ?? HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
-        input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil })
+        input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil }, shortcuts: shortcuts)
         mediaControls = media?.makeControls() ?? base.mediaControls
         fallbackSearchIndex = (base as? LinuxPlatform)?.fallbackSearchIndex ?? base.searchIndex
         memoryPressure = HostMemoryPressure(LinuxMemoryPressure(bus: portal))
         let appearance = portal.map { PortalAppearance(bus: $0) }
-        accessibility = appearance.map { LinuxAccessibility(source: PortalAccessibilitySource(appearance: $0), deliver: { $0() }) } ?? base.accessibility
+        accessibility = appearance == nil && assistive == nil ? base.accessibility
+            : LinuxAccessibility(source: PortalAccessibilitySource(appearance: appearance, contrast: portal as? PortalContrastBus, assistive: assistive),
+                                 deliver: { Thread.isMainThread ? $0() : HostMainQueue.async($0) })
         self.sounds = sounds.map { LinuxFeedback(cursorHost: $0, soundHost: $0) } ?? base.sounds
         self.secrets = secrets.map { SecretServiceSecrets(bus: $0) } ?? base.secrets
         host = HostApplication(base: base.application, status: status, appearance: appearance, control: control)
         linux = LinuxApplication(host: host, launcher: launcher, displayAwake: portal.map { PortalDisplayAwake(bus: $0) })
     }
+
+    public static var speak: (String) -> Void = { _ in }
 
     public static func run(_ loop: @escaping () -> Bool) -> Bool {
         guard let platform = Platform.current as? LinuxPlatform else { return loop() }
@@ -92,13 +91,26 @@ public final class LinuxPlatform: PlatformServicing {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
 
-    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
-    public func makeAACEncoder(_ configuration: PlatformAACEncoderConfiguration) -> PlatformAACEncoder? { base.makeAACEncoder(configuration) }
-    public func makeH264Encoder(_ configuration: PlatformH264EncoderConfiguration) -> PlatformH264Encoder? { base.makeH264Encoder(configuration) }
+    private var recording: CameraRecording {
+        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
+    }
 
-    public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
-    public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
-    public func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
+    private var openFilm: PlatformMovieOpener? {
+        Self.filmEncoders.map { encoders in { PortableMovieWriter($0, $1, encoders) } }
+    }
+
+    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() ?? base.makeStoryCamera() }
+
+    public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
+        openFilm.map { PortableCameraRecorder(queue: queue, makeWriter: $0) } ?? base.cameraVideoRecorder(queue: queue)
+    }
+
+    public var videoMessageMovies: PlatformVideoMessageMovies? {
+        guard let editing = base.mediaEditing, let openFilm else { return base.videoMessageMovies }
+        return recording.roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
+    }
+
+    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
 
     public static func copyThroughPasteboard() -> ((String) -> Bool)? {
         guard let board = Platform.current.pasteboard as? DesktopPasteboard else { return nil }
@@ -111,6 +123,11 @@ public final class LinuxPlatform: PlatformServicing {
 
     static func systemIdleTime(environment: [String: String] = ProcessInfo.processInfo.environment) -> LinuxIdleTime {
         LinuxIdleTime(isWaylandSession: isWaylandSession(environment), mutter: { UInt64(exactly: loom_idle_mutter()) }, screenSaver: { UInt32(exactly: loom_idle_screen_saver()) })
+    }
+
+    static func globalShortcuts(environment: [String: String] = ProcessInfo.processInfo.environment) -> DesktopShortcutMonitor? {
+        guard !isWaylandSession(environment), environment["DISPLAY"]?.isEmpty == false else { return nil }
+        return WindowsGlobalShortcuts(host: HostShortcuts(), onMain: HostMainQueue.async)
     }
 
     private func reconfigureSearch(_ endpoint: (busName: String, objectPath: String)?) -> Bool {
@@ -142,7 +159,8 @@ public final class LinuxPlatform: PlatformServicing {
         loom_host_identify(HostLauncher.applicationID())
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard, fprint: fprint, session: LinuxSessionBus(host: HostSessionBus.shared), web: HostWebViews.installed())
+        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard, fprint: fprint, session: LinuxSessionBus(host: HostSessionBus.shared), web: HostWebViews.installed(), shortcuts: globalShortcuts(),
+                                     assistive: HostAssistive(announce: { _, text in HostMainQueue.async { speak(text) } }))
         platform.search = HostSearchBus.install(searchProvider)
         Platform.install(platform)
         return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil || clipboard != nil || fprint != nil

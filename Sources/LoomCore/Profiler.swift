@@ -295,10 +295,6 @@ public final class LoomProfiler {
         probe.clearCounters()
     }
 
-    public func clearFaults() {
-        faults.removeAll()
-    }
-
     func record(_ fault: LoomRuntimeFault) {
         if faults.count >= Self.faultLimit { faults.removeFirst() }
         faults.append(fault)

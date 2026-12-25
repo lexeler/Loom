@@ -3912,3 +3912,66 @@ fn a_shadow_far_down_a_slightly_uneven_group_stays_under_its_caster() {
     let (near, far) = (shown(0.), shown(50000.));
     assert!(furthest(&near, &far) <= 2, "{}", furthest(&near, &far));
 }
+
+#[test]
+fn idle_releases_cached_layers_pool_and_scene() {
+    let frame = |alpha: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 160., 160.], WHITE);
+        list.push(9, &[F(alpha)]);
+        list.quad([10., 10., 100., 100.], RED);
+        list.quad([40., 40., 100., 100.], BLUE);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let mut s = surface(160, 160);
+    for step in 0..3 {
+        let _ = s.read(&frame(0.5 + step as f32 * 0.1)).unwrap();
+    }
+    assert!(s.cache.layer_count() > 0);
+    assert!(s.cache.target_bytes().0 > 0);
+    s.idle(false);
+    assert_eq!(s.cache.target_bytes().1, 0);
+    s.idle(true);
+    assert_eq!(s.cache.layer_count(), 0);
+    assert_eq!(s.cache.target_bytes(), (0, 0));
+    assert!(s.scene.quads.is_empty());
+    assert!(s.scene.customs.is_empty());
+    assert!(!s.painted);
+    let next = frame(0.75);
+    assert_eq!(s.read(&next).unwrap(), surface(160, 160).read(&next).unwrap());
+}
+
+#[test]
+fn draw_if_needed_clears_scene_after_successful_encode() {
+    use gpui_renderer_metal::FrameEvent;
+    use objc2_quartz_core::CAMetalLayer;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let layer = CAMetalLayer::new();
+    let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
+    let mut s = Surface::new(renderer, 128, 128, 1.).unwrap();
+
+    let mut list = List::new();
+    list.quad([0., 0., 128., 128.], WHITE);
+    let frame = list.finish();
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let flag = count.clone();
+    s.renderer.observer = Some(Arc::new(move |event| {
+        if matches!(event, FrameEvent::Encoded { .. }) {
+            flag.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    s.prepare(&[&frame]).unwrap();
+    assert!(!s.scene.quads.is_empty());
+    s.draw_if_needed();
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    assert!(s.scene.quads.is_empty());
+    assert!(!s.painted);
+
+    s.prepare(&[&frame]).unwrap();
+    s.draw_if_needed();
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}

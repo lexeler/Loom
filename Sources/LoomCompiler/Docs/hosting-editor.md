@@ -39,3 +39,23 @@ Without a scroll view, `scrollsWithinBounds` makes the editor its own viewport: 
 The caret is kept visible, a shrinking text or a growing view clamps the offset, drag selection autoscrolls, and a trackpad gesture belongs to the editor only when it can scroll when the gesture begins, momentum included, with a rubber band past the ends that springs back over `scrollBounceDuration`; otherwise the wheel passes to the next responder (the outer list).
 In a scroll view the view is the document: `onContentSizeChange` reports the text size (size the view there), and the caret is revealed through `revealHandler(rect)` (true when the host scrolled) or else `scrollToVisible`.
 - **Not covered.** Find, the font and color panels and the Font submenu, writing-direction commands, grammar details in the menu, Translate and Search With (private AppKit items; a host adds its own), link and data detection while typing, and drags of files or images into the text.
+
+## The editor on Linux and Windows
+
+`LoomTypesetEditor` is the `LoomDocumentTextInput` of the portable LoomUI. Editing, selection, undo and spelling marks are the same code as in `LoomTextKitEditor`; Loom lays out and draws the text. It has no menu of its own.
+```swift
+let editor = LoomTypesetEditor(attributes: [.font: font, .foregroundColor: color])
+editor.isContinuousSpellCheckingEnabled = true
+editor.attach(to: view)
+view.onHostSecondaryPointer = { event, point in
+    editor.misspelling(at: point) { word in
+        showMenu(corrections: word?.guesses ?? [], event) { guess in
+            if let word { editor.correct(word, with: guess) }
+        }
+    }
+    return true
+}
+```
+- **Checker.** The static `LoomTypesetEditor.speller`, a `LoomSpellingChecker`, checks the words of every editor; without one nothing is marked. `LoomHostProgram` sets it to the checker of its fields, with the Hunspell dictionaries of Linux or the spell checker of Windows.
+A host that sets its own calls `LoomTypesetEditor.checkSpellingAgain()` from the checker's `onChange`, which reports new dictionaries and ignored or learned words. There is no grammar check and no automatic correction.
+- **Corrections.** `misspelling(at:done:)` gives the marked word under the pointer with up to eight corrections as soon as they are found, or nil if there is no mark. `correct(_:with:)` replaces the word as one undo step and does nothing if the text there has changed since. `ignore(_:)` and `learn(_:)` of the checker take the word's text.

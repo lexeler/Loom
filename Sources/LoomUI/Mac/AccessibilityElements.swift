@@ -1,18 +1,6 @@
 import AppKit
 import LoomCore
 
-public struct LoomHostedAccessibilityList {
-    public let isEnabled: () -> Bool
-    public let rows: () -> [Any]
-    public let supplementaryViews: () -> [NSView]
-
-    public init(isEnabled: @escaping () -> Bool = { true }, rows: @escaping () -> [Any], supplementaryViews: @escaping () -> [NSView] = { [] }) {
-        self.isEnabled = isEnabled
-        self.rows = rows
-        self.supplementaryViews = supplementaryViews
-    }
-}
-
 final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
     let id: String
     weak var view: LoomView?
@@ -470,9 +458,7 @@ extension LoomView {
             guard window != nil, let superview else { return nil }
             return NSAccessibility.unignoredAncestor(of: superview)
         }
-        if !usesAppKitAccessibility, trust == .app, let hostedAccessibilityList, !hostedAccessibilityList.isEnabled() {
-            return nil
-        }
+        if hostedListHidesAccessibilityParent { return nil }
         return super.accessibilityParent()
     }
 
@@ -717,11 +703,6 @@ extension LoomView {
             p = x.parent
         }
         return super.accessibilityFocusedUIElement
-    }
-
-    private var activeHostedAccessibilityList: LoomHostedAccessibilityList? {
-        guard !usesAppKitAccessibility, trust == .app, let hostedAccessibilityList, hostedAccessibilityList.isEnabled() else { return nil }
-        return hostedAccessibilityList
     }
 
     public override func isAccessibilityElement() -> Bool {

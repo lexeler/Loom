@@ -1,10 +1,16 @@
 import Foundation
 
 struct CodeUnits {
-    let units: [UInt16]
-    private let text: NSString
+    private(set) var units: [UInt16]
+    private var text: NSString
 
     init(_ text: String) { (units, self.text) = (Array(text.utf16), text as NSString) }
+
+    mutating func replace(_ change: CodeChange, in text: String) {
+        self.text = text as NSString
+        let inserted = self.text.substring(with: NSRange(location: change.location, length: change.inserted))
+        units.replaceSubrange(change.location..<change.location + change.removed, with: inserted.utf16)
+    }
 
     func next(_ offset: Int) -> Int {
         let next = offset + 1
@@ -15,37 +21,58 @@ struct CodeUnits {
 
 struct CodeLayout {
     struct Row: Equatable {
-        let line: Int
-        let range: Range<Int>
+        fileprivate(set) var line: Int
+        fileprivate(set) var range: Range<Int>
         let isFirst: Bool
     }
 
     static let rowHeight: CGFloat = 19
     static let tabWidth = 4
 
-    let rows: [Row]
     let advance: CGFloat
-    private let text: CodeUnits
-    private let firstRows: [Int]
+    private(set) var rows: [Row] = []
+    private var text: CodeUnits
+    private var firstRows: [Int] = []
+    private let columns: Int
 
     var height: CGFloat { CGFloat(rows.count) * Self.rowHeight }
 
     init(_ buffer: CodeBuffer, width: CGFloat, advance: CGFloat) {
-        let text = CodeUnits(buffer.text)
-        let columns = max(8, advance > 0 ? Int(min(CGFloat(1 << 20), width / advance)) : 1 << 20)
-        var rows: [Row] = [], firstRows: [Int] = []
-        rows.reserveCapacity(buffer.lines.lineCount)
-        for line in 1...buffer.lines.lineCount {
-            let content = buffer.content(ofLineAt: buffer.lines.offset(forLine: line))
-            firstRows.append(rows.count)
+        (text, self.advance) = (CodeUnits(buffer.text), advance)
+        columns = max(8, advance > 0 ? Int(min(CGFloat(1 << 20), width / advance)) : 1 << 20)
+        place(0..<buffer.lines.lineCount, of: buffer, over: 0..<0, moving: 0)
+    }
+
+    mutating func replace(_ change: CodeChange, in buffer: CodeBuffer) {
+        text.replace(change, in: buffer.text)
+        let first = buffer.lines.line(forOffset: change.location) - 1, end = buffer.lines.line(forOffset: change.location + change.inserted)
+        place(first..<end, of: buffer, over: first..<firstRows.count - (buffer.lines.lineCount - end), moving: change.inserted - change.removed)
+    }
+
+    private mutating func place(_ lines: Range<Int>, of buffer: CodeBuffer, over old: Range<Int>, moving delta: Int) {
+        let first = old.lowerBound < firstRows.count ? firstRows[old.lowerBound] : rows.count
+        let end = old.upperBound < firstRows.count ? firstRows[old.upperBound] : rows.count
+        var added: [Row] = [], starts: [Int] = []
+        starts.reserveCapacity(lines.count)
+        for line in lines {
+            let content = buffer.content(ofLineAt: buffer.lines.offset(forLine: line + 1))
+            starts.append(first + added.count)
             var start = content.lowerBound
             repeat {
                 let end = Self.end(of: text, from: start, to: content.upperBound, columns: columns)
-                rows.append(Row(line: line, range: start..<end, isFirst: start == content.lowerBound))
+                added.append(Row(line: line + 1, range: start..<end, isFirst: start == content.lowerBound))
                 start = end
             } while start < content.upperBound
         }
-        (self.rows, self.firstRows, self.advance, self.text) = (rows, firstRows, advance, text)
+        rows.replaceSubrange(first..<end, with: added)
+        firstRows.replaceSubrange(old, with: starts)
+        let movedRows = added.count - (end - first), movedLines = lines.count - old.count
+        if movedRows != 0 { for line in lines.upperBound..<firstRows.count { firstRows[line] += movedRows } }
+        guard delta != 0 || movedLines != 0 else { return }
+        for row in (first + added.count)..<rows.count {
+            rows[row].line += movedLines
+            rows[row].range = rows[row].range.lowerBound + delta..<rows[row].range.upperBound + delta
+        }
     }
 
     func row(at offset: Int, line: Int) -> Int {

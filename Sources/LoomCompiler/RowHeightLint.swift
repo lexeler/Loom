@@ -25,7 +25,7 @@ extension Codegen {
         Self.visitRenderedRepeats(root, nodes: nodes) { index, parent in
             checkExistingRepeat(index, parent: parent, written: written, sites: &sites, effects: &effects)
         }
-        warnAboutRowEffects(effects)
+        warnAtNodeSites(effects)
     }
 
     mutating func warnAboutCheckedRows(_ root: Int32, written: Set<Int32>, state: [StateSlot], sources: [Source]) {
@@ -53,7 +53,7 @@ extension Codegen {
             }
         }
 
-        warnAboutRowEffects(effects)
+        warnAtNodeSites(effects)
 
         if !fallbackSites.isEmpty {
             let moduleFiles = Set(modules?.sources.values.map { $0 } ?? [])

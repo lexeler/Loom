@@ -27,7 +27,7 @@ final class PicturePixels: LoomPictureBackend {
 
     func image(of symbol: LoomSymbolPicture) -> LoomImage? {
         guard Images.isSymbol(symbol.name), symbol.name.utf8.count <= 128,
-              let made = SystemSymbol(.init(name: symbol.name, points: Double(symbol.size), weight: Palette.weight(symbol.weight), scale: Double(min(symbol.scale, 8)))) else { return nil }
+              let made = SystemSymbol(.init(name: symbol.name, points: Double(symbol.size), weight: symbol.weight.number, scale: Double(min(symbol.scale, 8)))) else { return nil }
         defer { loom_image_symbol_close(made.id) }
         let width = Int(loom_image_width(made.id)), height = Int(loom_image_height(made.id))
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -36,13 +36,22 @@ final class PicturePixels: LoomPictureBackend {
     }
 }
 
+extension LoomPixelImage {
+    static func of(rgba: [UInt8], width: Int, height: Int) -> LoomPixelImage? {
+        var pixels = rgba
+        for start in stride(from: 0, to: pixels.count - 3, by: 4) { pixels.swapAt(start, start + 2) }
+        return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels)
+    }
+}
+
 extension PicturePixels: LoomTextPictureBackend {
     func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
         guard Thread.isMainThread, let palette, let type = try? Typesetter(palette: palette, images: Images(icons: nil, media: nil)) else { return nil }
-        let image = PictureSheet.image(CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale), scale: scale) { canvas in
-            for text in texts { HostedText(text.layout, generation: 0, palette: palette).draw(on: canvas, at: text.origin, type: type, current: Ink(0, 0, 0)) }
+        let drawn = PictureSheet().draw(CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale), scale: Double(scale)) { canvas in
+            for text in texts { HostedText(text.layout, generation: 0, palette: palette).draw(on: canvas, at: text.origin, type: type, current: Ink(text.color) ?? Ink(0, 0, 0)) }
         }
-        return image.flatMap { $0.width == width && $0.height == height ? $0 : nil }
+        guard case let .drawn(columns, rows, texels) = drawn else { return nil }
+        return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: nil, space: nil)
     }
 }
 

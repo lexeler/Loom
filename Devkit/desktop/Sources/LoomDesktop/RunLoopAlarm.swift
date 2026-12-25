@@ -8,6 +8,7 @@ import CLoomHost
 #if os(Linux)
 import CoreFoundation
 #elseif os(Windows)
+import WindowsClipboard
 import WinSDK
 #endif
 import Foundation
@@ -33,18 +34,30 @@ enum RunLoopAlarm {
     }
     #endif
 
+    private static func finish(_ work: () -> Void) {
+        work()
+        #if LOOM_PORTABLE
+        PresentedWindows.shared.settle()
+        #endif
+    }
+
     static func attend(_ work: () -> Void) {
         #if os(Windows)
+        guard !keysWait else {
+            source?.cancel()
+            (source, due) = (nil, nil)
+            return schedule(Date.timeIntervalSinceReferenceDate)
+        }
         loom_host_hold_main_queue(true)
         var quit = takeQuit()
         defer {
             if let quit { PostQuitMessage(quit) }
             loom_host_hold_main_queue(false)
         }
-        work()
+        finish(work)
         quit = takeQuit() ?? quit
         #else
-        work()
+        finish(work)
         #endif
         source?.cancel()
         (source, due) = (nil, nil)
@@ -59,8 +72,11 @@ enum RunLoopAlarm {
 
     static var isDue: Bool { next.map { $0 <= Date.timeIntervalSinceReferenceDate } ?? false }
     #else
+    private static var keysWait: Bool { !GlassHost.capturing && WindowsPlatform.keysWait }
+
     private static var next: Double? {
-        RunLoop.main.limitDate(forMode: .default).flatMap { $0 < .distantFuture ? $0.timeIntervalSinceReferenceDate : nil }
+        guard !keysWait else { return Date.timeIntervalSinceReferenceDate }
+        return WindowsPlatform.leavingMessages { RunLoop.main.limitDate(forMode: .default) }.flatMap { $0 < .distantFuture ? $0.timeIntervalSinceReferenceDate : nil }
     }
     #endif
 

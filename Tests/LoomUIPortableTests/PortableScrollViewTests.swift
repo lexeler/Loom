@@ -129,18 +129,6 @@ final class PortableScrollViewTests: XCTestCase {
         }
     }
 
-    func testDustCoversOnlyTheWords() throws {
-        let layer = SpoilerDust.make(), size = CGRect(x: 0, y: 0, width: 60, height: 20)
-        SpoilerDust.update(layer, rect: size, color: .black, wordRects: [CGRect(x: 40, y: 0, width: 20, height: 20)], birthRate: 10)
-        let picture = try XCTUnwrap(layer.picture), scale = Int(layer.contentsScale)
-        XCTAssertEqual(picture.width, 60 * scale)
-        let (row, pixels) = try XCTUnwrap(picture.bgraPixels(space: LoomRasterSpace.sRGB))
-        let painted = pixels.indices.filter { $0 % 4 == 3 && pixels[$0] > 0 }.map { $0 % row / 4 }
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(painted.min()), 40 * scale)
-        SpoilerDust.update(layer, rect: size, color: .black, wordRects: [size], birthRate: 0)
-        XCTAssertNil(layer.contents)
-    }
-
     func testRemovingAnAnimationLeavesTheLayerInPlace() {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         var ends: [Bool] = []

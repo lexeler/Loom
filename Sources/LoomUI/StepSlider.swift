@@ -297,6 +297,7 @@ final class StepSliderLayer: LoomLayer {
         guard release.changes else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.pendingSelect = nil
+            self?.state.report(release.index)
             commit(release.index)
         }
         pendingSelect = work

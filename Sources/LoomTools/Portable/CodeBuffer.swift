@@ -1,5 +1,18 @@
 import Foundation
 
+struct CodeChange: Equatable {
+    private(set) var location: Int
+    private(set) var removed: Int
+    private(set) var inserted: Int
+
+    init(location: Int, removed: Int, inserted: Int) { (self.location, self.removed, self.inserted) = (location, removed, inserted) }
+
+    mutating func join(_ next: CodeChange) {
+        let start = min(location, next.location), end = max(location + inserted, next.location + next.removed)
+        self = CodeChange(location: start, removed: end - start - inserted + removed, inserted: end - start - next.removed + next.inserted)
+    }
+}
+
 struct CodeBuffer {
     enum Move {
         case left, right, wordLeft, wordRight, lineStart, lineEnd, start, end
@@ -25,6 +38,8 @@ struct CodeBuffer {
     private var anchor = 0
     private var done: [Step] = []
     private var undone: [Step] = []
+    private var change: CodeChange?
+    private var characters = [0]
 
     private var source: NSString { text as NSString }
     private var typing: CodeTyping { CodeTyping(text, syntax: syntax) }
@@ -32,6 +47,17 @@ struct CodeBuffer {
     var head: Int { selection.location == anchor ? NSMaxRange(selection) : selection.location }
     var canUndo: Bool { !done.isEmpty }
     var canRedo: Bool { !undone.isEmpty }
+    var selectedCharacters: Range<Int> {
+        let from = characters(before: selection.location) ?? 0, to = characters(before: NSMaxRange(selection)) ?? characters[lines.lineCount]
+        return from..<max(from, to)
+    }
+
+    private func characters(before offset: Int) -> Int? {
+        let units = text.utf16, line = lines.line(forOffset: offset), start = lines.offset(forLine: line)
+        let lineStart = units.index(units.startIndex, offsetBy: start)
+        return units.index(lineStart, offsetBy: offset - start).samePosition(in: text).map { characters[line - 1] + text.distance(from: lineStart, to: $0) }
+    }
+
     var selectedText: String { source.substring(with: selection) }
 
     init(_ text: String = "", syntax: CodeTyping.Syntax = .loom) {
@@ -42,7 +68,9 @@ struct CodeBuffer {
     mutating func reset(_ text: String) {
         self.text = text
         lines.rebuild(text)
-        (done, undone) = ([], [])
+        characters = [0]
+        count(0..<lines.lineCount, over: 0..<0)
+        (done, undone, change) = ([], [], nil)
         select(NSRange(location: 0, length: 0))
     }
 
@@ -162,8 +190,8 @@ struct CodeBuffer {
     }
 
     private mutating func replace(_ range: NSRange, with inserted: String, selection next: NSRange? = nil, typed: Bool = false) {
-        let start = min(max(0, range.location), length)
-        let range = NSRange(location: start, length: min(max(0, range.length), length - start))
+        let last = min(max(0, range.location), length), start = splitsPair(last) ? last - 1 : last, end = last + min(max(0, range.length), length - last)
+        let range = NSRange(location: start, length: (splitsPair(end) ? end + 1 : end) - start)
         guard range.length > 0 || !inserted.isEmpty else { return next.map { select($0) } ?? () }
         let removed = source.substring(with: range), before = selection
         write(inserted, over: range)
@@ -180,9 +208,37 @@ struct CodeBuffer {
         undone = []
     }
 
+    mutating func takeChange() -> CodeChange? {
+        defer { change = nil }
+        return change
+    }
+
     private mutating func write(_ inserted: String, over range: NSRange) {
-        text = source.replacingExactly(in: range, with: inserted)
-        lines.rebuild(text)
+        let units = text.utf16
+        let start = units.index(units.startIndex, offsetBy: range.location), end = units.index(start, offsetBy: range.length)
+        guard !units[start..<end].elementsEqual(inserted.utf16) else { return }
+        text.replaceSubrange(start..<end, with: inserted)
+        let next = CodeChange(location: range.location, removed: range.length, inserted: inserted.utf16.count), lineCount = lines.lineCount
+        lines.replace(range, with: inserted)
+        let first = lines.line(forOffset: next.location) - 1, last = lines.line(forOffset: next.location + next.inserted)
+        count(first..<last, over: first..<last + lineCount - lines.lineCount)
+        if change?.join(next) == nil { change = next }
+    }
+
+    private mutating func count(_ changed: Range<Int>, over old: Range<Int>) {
+        let units = text.utf16
+        var total = characters[old.lowerBound], added: [Int] = [], offset = lines.offset(forLine: changed.lowerBound + 1)
+        var start = units.index(units.startIndex, offsetBy: offset)
+        for line in changed {
+            let next = line + 1 < lines.lineCount ? lines.offset(forLine: line + 2) : length, end = units.index(start, offsetBy: next - offset)
+            total += text.distance(from: start, to: end)
+            added.append(total)
+            (start, offset) = (end, next)
+        }
+        let moved = total - characters[old.upperBound]
+        characters.replaceSubrange(old.lowerBound + 1..<old.upperBound + 1, with: added)
+        guard moved != 0 else { return }
+        for line in (changed.upperBound + 1)..<characters.count { characters[line] += moved }
     }
 
     private mutating func endTyping() {
@@ -200,6 +256,11 @@ struct CodeBuffer {
         guard offset < length else { return length }
         let character = self.character(at: offset)
         return character.location == offset ? offset : forward ? NSMaxRange(character) : character.location
+    }
+
+    private func splitsPair(_ offset: Int) -> Bool {
+        guard offset > 0, offset < length else { return false }
+        return UTF16.isTrailSurrogate(source.character(at: offset)) && UTF16.isLeadSurrogate(source.character(at: offset - 1))
     }
 
     private func character(at offset: Int) -> NSRange {

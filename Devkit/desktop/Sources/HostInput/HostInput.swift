@@ -19,6 +19,7 @@ public final class HostInput: PlatformInput {
 
     public var idleTime: TimeInterval { idle() }
     public var interactionIdleTime: TimeInterval { idle() }
+    public var hardwareClickOrKeyIdleTime: TimeInterval { base.hardwareClickOrKeyIdleTime }
     public var keyboardLanguages: [String] { languages()?.all ?? base.keyboardLanguages }
     public var keyboardLanguage: String? {
         guard let languages = languages() else { return base.keyboardLanguage }

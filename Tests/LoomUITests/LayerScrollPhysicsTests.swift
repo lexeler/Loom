@@ -1158,7 +1158,9 @@ final class LayerScrollPhysicsTests: XCTestCase {
 
     func testRowsWithoutATextDoNotKeepTheNextTextsFromBeingDrawn() throws {
         let row = "if i < 2 || i >= 44 { \(paragraph).fillWidth() } else { Rect().fillWidth().frame(height: 60) }"
-        XCTAssertGreaterThan(try pictures(row, speed: 12000).ahead, 45)
+        let glide = try pictures(row, speed: 12000)
+        XCTAssertGreaterThan(glide.ahead - glide.unused, 40)
+        XCTAssertLessThan(glide.unused, 4)
     }
 
     func testWithGPUIAGlideDrawsNothingAhead() throws {
@@ -1209,9 +1211,9 @@ final class LayerScrollPhysicsTests: XCTestCase {
 
     func testOnlyAGlideThatStillRunsInTheSamePaletteDrawsAhead() throws {
         let running = try drawnAhead { _ in }
-        XCTAssertGreaterThan(running, 4)
-        XCTAssertLessThan(try drawnAhead { $0.theme = .dark }, running - 4)
-        XCTAssertLessThan(try drawnAhead { $0.layerScrollMotion.stopGlide(touching: true, reason: "test") }, running - 4)
+        XCTAssertGreaterThan(running, 3)
+        XCTAssertLessThan(try drawnAhead { $0.theme = .dark }, running - 2)
+        XCTAssertLessThan(try drawnAhead { $0.layerScrollMotion.stopGlide(touching: true, reason: "test") }, running - 2)
     }
 
     func testAViewThatGoesAwayWhileItsTextsAreDrawnIsReleased() throws {

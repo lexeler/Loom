@@ -1,6 +1,6 @@
 import LoomCompiler
 import LoomCore
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
 final class RaisedSpaceTests: XCTestCase {
@@ -54,6 +54,22 @@ final class RaisedSpaceTests: XCTestCase {
         XCTAssertEqual(try space("ScrollView(.horizontal) { HStack { \(asking) } }"), "root")
         XCTAssertEqual(try space("ScrollView { ScrollView(.horizontal) { HStack { \(asking) } } }.id(\"feed\")"), "content")
         XCTAssertEqual(try space("ScrollView(.horizontal) { ScrollView { VStack { \(asking) } }.id(\"feed\") }"), "content")
+    }
+
+    func testAScrollRaisesItsContentOnlyWhenTheViewAllowsIt() throws {
+        func space(_ source: String, inScrolls: Bool, lifts: Bool = false, down: Bool = true) throws -> String {
+            switch LoomRaisedSpace.aboveNatives(try element("pill", in: source), inScrolls: inScrolls, liftsOverMedia: lifts, scrollsDown: { _ in down }) {
+            case .root: return "root"
+            case let .scroll(scroll): return scroll.style.id
+            case nil: return "content"
+            }
+        }
+        let pill = "Rect().id(\"pill\").aboveNatives()", feed = "ScrollView { VStack { \(pill) } }.id(\"feed\")", rows = "ScrollView { \(list("List", pill)) }.id(\"feed\")"
+        XCTAssertEqual(try [false, true].map { try space("VStack { \(pill) }", inScrolls: $0) }, ["root", "root"])
+        XCTAssertEqual(try [false, true].map { try space(feed, inScrolls: $0) }, ["content", "feed"])
+        XCTAssertEqual(try space(feed, inScrolls: true, down: false), "content")
+        XCTAssertEqual(try [false, true].map { try space(rows, inScrolls: true, lifts: $0) }, ["content", "feed"])
+        XCTAssertEqual(try space(rows, inScrolls: false, lifts: true), "content")
     }
 
     func testContentOverMediaNeedsAPlainScrollThatScrollsDown() throws {

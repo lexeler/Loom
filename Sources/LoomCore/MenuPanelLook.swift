@@ -76,6 +76,8 @@ package struct LoomMenuGrowth {
 
 package struct LoomTopPanelGrowth: Equatable {
     package static let seconds = 0.28
+    package static let spring = (mass: 5.0, stiffness: 900.0, damping: 88.0)
+    private static let curve = LoomSpringCurve(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, settlingIn: seconds)
 
     package let from: LoomTransform3D
     package let to: LoomTransform3D
@@ -86,4 +88,6 @@ package struct LoomTopPanelGrowth: Equatable {
         from = .scale(0.2, about: pivot)
         to = .scale(1, about: pivot)
     }
+
+    package func transform(at time: Double) -> LoomTransform3D { to.interpolated(to: from, by: CGFloat(Self.curve.remaining(at: time))) }
 }

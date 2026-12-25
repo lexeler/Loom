@@ -510,9 +510,7 @@ extension LoomLensLayers {
     }
 
     static func fadeContents(of layer: CALayer, duration: TimeInterval) {
-        let fade = TextLayer.contentTransition("fade")
-        fade.duration = duration
-        layer.add(fade, forKey: kCATransition)
+        layer.add(CATransition(.container("fade", animation: duration, rightToLeft: false)), forKey: kCATransition)
     }
 }
 

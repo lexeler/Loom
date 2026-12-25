@@ -92,7 +92,7 @@ public extension LoomAccessibilityReader {
 
     private func holdsReadableViews(_ e: Element) -> Bool {
         e.children.contains { child in
-            guard !child.style.hidden, child.style.accessibilityRole != "none", e.hostsChosenAlternative(child) else { return false }
+            guard !child.style.hidden, child.style.accessibilityRole != "none", LoomFocusTraversal.speaksChild(child, in: e) else { return false }
             return child.kind.isScroll || child.kind.isFieldInput || !child.style.accessibilityLabel.isEmpty
                 || isReadable(child) || role(of: child) != nil || holdsReadableViews(child)
         }

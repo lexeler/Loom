@@ -51,7 +51,7 @@ enum DesktopDocumentTests {
                 file.prelude = options.prelude ?? file.prelude
                 file.strings = options.strings ?? file.strings
                 let prelude = try Prelude.cached(file.prelude)
-                let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
+                let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.withoutDialogs)
                 let document = try LoomTestReport.compileFixture(url) {
                     try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
                 }
@@ -747,7 +747,8 @@ private final class DesktopTestScreen: LoomTestScreen {
                 }
             },
             diagnostics: diagnostics,
-            profiler: profiler
+            profiler: profiler,
+            keepsSizeSlots: true
         )
         screen = try Screen(settings, state: initialState, fixture: fixture)
         currentSize = screen.initialSize

@@ -1,3 +1,4 @@
+import LoomCore
 @testable import LoomUI
 import XCTest
 
@@ -56,6 +57,10 @@ final class TokenFlowTests: XCTestCase {
         XCTAssertEqual(token.size, CGSize(width: 74, height: 22))
         XCTAssertEqual(token.title, CGRect(x: 9, y: 1, width: 40, height: 18))
         XCTAssertEqual(token.clear, CGRect(x: 53, y: 5, width: 13, height: 13))
+        let desktop = LoomTokenFlow.token(title: CGSize(width: 40, height: 18), clear: CGSize(width: 13, height: 13), rasterized: false)
+        XCTAssertEqual(desktop.size, token.size)
+        XCTAssertEqual(desktop.title, CGRect(x: 9, y: 2, width: 40, height: 18))
+        XCTAssertEqual(desktop.clear, CGRect(x: 53, y: 4.5, width: 13, height: 13))
     }
 
     func testTheEditorIsClippedOnlyWhileItIsPartlyScrolledOut() {
