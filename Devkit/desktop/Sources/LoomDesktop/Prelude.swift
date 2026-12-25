@@ -259,7 +259,13 @@ final class Environment: LoomEnvironment {
     init(_ file: URL?) throws {
         _ = TextQueries.install
         guard let file else { return }
-        strings = try Self.parse(String(contentsOf: file, encoding: .utf8))
+        strings = try Self.parse(Self.text(Data(contentsOf: file), of: file))
+    }
+
+    private static func text(_ data: Data, of file: URL) throws -> String {
+        let encoding: String.Encoding = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) ? .utf16 : .utf8
+        guard let text = String(data: data, encoding: encoding) else { throw Failure("\(file.lastPathComponent) is neither UTF-8 nor UTF-16 text") }
+        return text
     }
 
     static func parse(_ text: String) throws -> [String: String] {

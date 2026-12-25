@@ -430,6 +430,14 @@ public final class GlassProgramBuilder {
     }
 
     @discardableResult
+    func light(_ press: GlassProgramPress, canvas: CGSize, scale: Double, gamma: Double) -> Bool {
+        let map: (CGPoint) -> CGPoint = { CGPoint(x: press.frame.minX + $0.x * CGFloat(press.state.scale), y: press.frame.minY + $0.y * CGFloat(press.state.scale)) }
+        return MetalGlassVibrant.glows(press.state, shape: press.frame, map: map, scale: press.state.scale, radius: press.radius, dark: press.dark).allSatisfy {
+            vibrant($0, canvas: canvas, scale: scale, gamma: gamma)
+        }
+    }
+
+    @discardableResult
     public func glass(_ g: GlassProgramGlass, beforeRim: ((GlassProgramBuilder) -> Bool)? = nil) -> Bool {
         let plan = g.plan
         let scene = plan.root
@@ -440,10 +448,7 @@ public final class GlassProgramBuilder {
                 if let highlight = press.highlight {
                     vibrant(highlight, canvas: CGSize(width: scene.canvas[0], height: scene.canvas[1]), scale: scale, gamma: gamma)
                 }
-                let map: (CGPoint) -> CGPoint = { CGPoint(x: press.frame.minX + $0.x * CGFloat(press.state.scale), y: press.frame.minY + $0.y * CGFloat(press.state.scale)) }
-                for v in MetalGlassVibrant.glows(press.state, shape: press.frame, map: map, scale: press.state.scale, radius: press.radius, dark: press.dark) {
-                    vibrant(v, canvas: CGSize(width: scene.canvas[0], height: scene.canvas[1]), scale: scale, gamma: gamma)
-                }
+                light(press, canvas: CGSize(width: scene.canvas[0], height: scene.canvas[1]), scale: scale, gamma: gamma)
             }
             return beforeRim?(self) ?? true
         }

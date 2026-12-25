@@ -233,58 +233,6 @@ extension LoomDeveloperTools {
         let document = try compile(screen)
         return try measureBudget(document, file: screen, scenario: scenario, registry: registry, trust: trust)
     }
-
-    func measureBudget(_ document: Document, file: URL?, scenario: LoomScenario, registry: LoomLibraries, trust: LoomTrust, repetitions: Int = 3, preview: LoomUIContext? = nil) throws -> [String: Any] {
-        let policy = try LoomScreenBudget(document, file: file)
-        let context = preview ?? context(for: scenario)
-        func open() throws -> LoomDeveloperSession {
-            try LoomDeveloperSession(document, context: context, registry: registry, scenario: scenario, diagnostics: nil, recordCalls: false, trust: trust)
-        }
-        try autoreleasepool { _ = try open() }
-        var scrolled = false
-        let samples = try (0..<repetitions).map { _ in
-            try autoreleasepool { () throws -> [String: Double] in
-                LoomLayerTransaction.flush()
-                let memory = LoomBenchCounters.footprintKB()
-                let cpu = clock()
-                let start = LoomHostClock.now
-                let session = try open()
-                LoomLayerTransaction.flush()
-                let first = (LoomHostClock.now - start) * 1000
-                var peak = LoomBenchCounters.footprintKB()
-                try session.playScenario()
-                var frames = [Double]()
-                func frame(_ action: () throws -> Void) rethrows {
-                    let begin = LoomHostClock.now
-                    try action()
-                    LoomLayerTransaction.flush()
-                    frames.append((LoomHostClock.now - begin) * 1000)
-                    peak = max(peak, LoomBenchCounters.footprintKB())
-                }
-                let view = session.view
-                if let scroll = view.elements(where: { $0.kind == .scroll && $0.maxScrollOffset > 0 && view.automationVisible($0) }, limit: 1).first {
-                    scrolled = true
-                    for step in 0..<12 {
-                        frame { view.scroll(scroll, by: step < 6 ? 37 : -37); view.updateNow() }
-                    }
-                }
-                if scenario.update.isEmpty {
-                    var next: LoomDeveloperSession?
-                    try frame { next = try open() }
-                    withExtendedLifetime(next) {}
-                } else { try frame { try session.set(scenario.update) } }
-                let cpuTime = Double(clock() - cpu) * 1000 / Double(CLOCKS_PER_SEC)
-                var values = ["cpuMs": cpuTime, "firstFrameMs": first, "prepareMs": session.prepareMs,
-                              "frameMs": frames.max() ?? 0, "hitches": Double(frames.filter { $0 > 1000 / 60 }.count)]
-                if memory > 0, peak > 0 { values["memoryMB"] = max(0, peak - memory) / 1024 }
-                return values
-            }
-        }
-        var result = policy.report(samples)
-        result["scroll"] = scrolled
-        result["switch"] = scenario.update.isEmpty ? "reopen" : "mock update"
-        return result
-    }
 }
 
 extension LoomProfileReport {
