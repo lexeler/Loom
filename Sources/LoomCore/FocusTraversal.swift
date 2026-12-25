@@ -76,6 +76,10 @@ public enum LoomFocusTraversal {
         return false
     }
 
+    public static func isWithheld(_ e: Element, readsSensitive: Bool) -> Bool {
+        sequence(first: e, next: \.parent).contains { $0.style.hidden || $0.style.accessibilityRole == "none" || $0.style.accessibilityRole == "sensitive" && !readsSensitive }
+    }
+
     public static func fieldId(_ e: Element) -> String? {
         var x: Element? = e
         while let c = x {

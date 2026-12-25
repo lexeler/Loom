@@ -24,7 +24,13 @@ public enum LoomLayerScrolling {
         if let strip, !event.hasPreciseScrollingDeltas, abs(delta) >= abs(event.scrollingDeltaX), let distance = strip.passingWheelDistance(delta) {
             return distance * stripLineScroll
         }
-        if let strip, strip.style.stripWheel || strip.style.pager || delta == 0 { delta = event.scrollingDeltaX }
+        if let strip {
+            if strip.style.stripWheel || strip.style.pager || delta == 0 {
+                delta = event.scrollingDeltaX
+            } else if !event.hasPreciseScrollingDeltas {
+                return strip.plainWheelDistance(delta) * stripLineScroll
+            }
+        }
         return -(event.hasPreciseScrollingDeltas ? delta : delta * (strip == nil ? lineScroll : stripLineScroll))
     }
 }

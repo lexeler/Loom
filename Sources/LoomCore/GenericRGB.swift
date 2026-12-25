@@ -37,6 +37,8 @@ enum LoomGenericRGB {
         return [encoded(r), encoded(g), encoded(b), c[3]]
     }
 
+    static func sRGB(gray: Double) -> Double { gray >= 1 ? 1 : encoded(pow(clamped(gray), gamma)) }
+
     private static func linear(_ value: Double) -> Double {
         let value = clamped(value)
         return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)

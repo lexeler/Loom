@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import CLoomHost
 import Foundation
@@ -53,6 +53,7 @@ final class HostProgramTests: XCTestCase {
         XCTAssertEqual(turns, 5)
     }
 
+    #if !os(macOS)
     func testARunLoopTimerRingsTheHostWithoutOtherWork() {
         let ring = RunLoopAlarm.ring, capturing = GlassHost.capturing, rung = DispatchSemaphore(value: 0)
         RunLoopAlarm.ring = { rung.signal() }
@@ -72,6 +73,7 @@ final class HostProgramTests: XCTestCase {
         XCTAssertEqual(fired, 1)
         XCTAssertFalse(timer.isValid)
     }
+    #endif
 
     #if os(Linux)
     func testAWatchedMainQueueStillWakesTheRunLoop() {

@@ -727,6 +727,7 @@ public final class LayoutEngine {
         e.storedDirection = bits
         guard ownChanged else { return }
         touch(e)
+        if e.kind == .text { e.textStamp = .max }
         if e.storedStyle.anchor != .null { e.dirty.insert(.paint) }
         if e.kind == .hscroll, !e.storedStyle.pager {
             e.contentSize = .zero

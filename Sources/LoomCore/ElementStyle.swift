@@ -65,6 +65,7 @@ public struct ElementStyle {
     public var matchedGeometry: String { element.storedStyle.matchedGeometry }
     public var onDrag: Int32? { element.storedStyle.onDrag }
     public var firstLineIndent: CGFloat { element.storedStyle.firstLineIndent }
+    public var indentsFromRight: Bool { firstLineIndent > 0 && element.rightToLeft && !naturalTextAlignment }
     public var kerning: CGFloat { element.storedStyle.kerning }
     public var glyphRange: Value { element.storedStyle.glyphRange }
     public var truncation: UInt8 { element.storedStyle.truncation }
@@ -371,6 +372,10 @@ package struct PointerCensus: OptionSet {
 
     init(of e: LoomCore.Element) {
         self = []
+        guard e.hasExtendedStyle else {
+            if e.kind == .stepSlider { insert(.cursor) }
+            return
+        }
         if e.storedStyle.hoverColor != nil { insert(.hoverColor) }
         if !e.storedStyle.cursor.isEmpty || e.kind == .stepSlider { insert(.cursor) }
         if e.storedStyle.onTextAction != nil { insert(.textActions) }

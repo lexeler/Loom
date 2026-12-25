@@ -54,7 +54,9 @@ A document without a `presentation` opens as a page over the whole window, by th
 
 The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
 
-A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons` or `search`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: `sections`, and reaching the buttons with Tab. Going back doesn't restore the focused field.
+A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons`, `search` or `sectionScreens`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: reaching the buttons with Tab. Going back doesn't restore the focused field.
+
+A page with `meta sections = "tabs"` shows a segmented control in the bar in place of the title and a document for each title below it, by the rules of the `screens` topic. `meta sectionScreens` names the documents: a list of records with the name of a document of the same folder as `screen`; the other fields are its initial `state`. A click on a title, Tab and a two-finger swipe turn to another section, write `selected` and run `on section(index)`. Tab goes on from the last section to the first, and Shift+Tab goes the same way, as in the app. Each document keeps its state and its scroll position and can open pages. As in the app, a document runs `on appear()` when it is shown for the first time, `on reappear()` when it is shown again, and `on disappear()` when it leaves; the page itself runs `on appear()` and `on disappear()`. Only the selected one is drawn, and its neighbour during a swipe; a neighbour is laid out once before that, to learn where its content starts. `meta sectionsPaging` names a Bool slot that turns the swipe off, and `meta sectionsBottom` a number slot with the height left to the body of the page at the bottom. A document that is missing leaves its section empty and is reported; the app leaves the document out, so the later ones move up. The `ids` of the slot are not read. `demo/sections.loom` has three sections.
 
 ## Windows
 
@@ -64,7 +66,7 @@ A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another
 
 `HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
-`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
 
 ## Dragging selected text
 
@@ -340,10 +342,10 @@ On Linux and Windows, a capture-enabled build can run [document tests](../../Sou
 
 ```sh
 ./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
-./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom
+./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom --strings en.lproj/Localizable.strings
 ```
 
-Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. `--strings` names the file with the texts of `l10n(…)`, in UTF-8 or UTF-16; without it a test sees the keys, unless a `Localizable.strings` lies in the folder of the screen or up to three folders above. Use `--fixture` and `--element` with `--shot` separately from `--test`.
 
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 
@@ -701,14 +703,6 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
-
-## Windows video and sound encoders
-
-`Platform.current.makeH264Encoder` and `makeAACEncoder` use the encoders that are part of Windows. The Rust host loads Media Foundation from the system folder on first use, so the program also starts on an edition of Windows without it, where both encoders are not available. Frames are I420 pictures in a `WindowsVideoSample`, sound is float samples in a `PlatformAudioSample`. Nothing is written to disk.
-
-Video is H.264 High without reordered frames, from 48 to 4096 pixels a side, with even sizes. It always runs on the processor. Windows does not write the color matrix into the stream, so `WindowsH264Stream` adds it to the decoder configuration. All frames of one encoder need the same colors. Sound comes out at 32, 44.1 or 48 kHz with one or two channels, from any rate between 8 and 192 kHz. It is always AAC-LC with 1024 frames in a packet. The lowest bit rate is 64 kbit/s, or 96 kbit/s for two channels at 44.1 and 48 kHz, where Windows would change to HE-AAC below that. Windows damages the first packet of a recording, so 1024 silent frames go before the sound and `primingFrames` tells the player to skip them.
-
-`cargo test -p loom_win32_shell encoders` in `Devkit/gpui` encodes generated pictures and tones and decodes them with the decoders of Windows. `EncoderTests` go the same way through the whole platform.
 
 ## Text in pictures on Windows
 

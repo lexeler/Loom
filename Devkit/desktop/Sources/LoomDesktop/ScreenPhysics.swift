@@ -13,7 +13,7 @@ struct BodySyncStamp: Equatable {
 }
 
 extension Screen: LoomPhysicsHost {
-    #if os(macOS)
+    #if !LOOM_PORTABLE
     var effectBudget: LoomEffectBudget? { nil }
     #else
     var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }

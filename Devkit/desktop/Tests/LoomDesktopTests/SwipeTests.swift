@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 #endif
 import XCTest
@@ -131,7 +131,7 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(heard, Array(repeating: -16, count: 10))
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     func testAHostSeesClosesAndForbidsAnOpenRow() throws {
         let screen = try list()
         XCTAssertFalse(screen.holdsSwipedRow)

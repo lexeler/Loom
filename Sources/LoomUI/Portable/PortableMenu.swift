@@ -44,6 +44,7 @@ public final class LoomMenuPanel: LoomHostView {
         super.init(frame: CGRect(origin: .zero, size: content.frame.size))
         (self.cornerRadius, masksToBounds) = (cornerRadius, false)
         self.fill.backgroundColor = fill
+        materialView?.backgroundColor = LoomColor(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
         for part in [materialView, self.fill].compactMap({ $0 }) {
             (part.cornerRadius, part.isEventLess) = (cornerRadius, true)
             addSubview(part)

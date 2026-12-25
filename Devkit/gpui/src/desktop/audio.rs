@@ -156,7 +156,7 @@ pub(super) fn moved(device: &cpal::Device) -> bool {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "windows"))]
 fn moved(_: &cpal::Device) -> bool {
     false
 }

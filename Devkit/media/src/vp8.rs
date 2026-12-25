@@ -78,7 +78,7 @@ impl ImageDecoder for Webp<'_> {
 
 type Chunk<'a> = (&'a [u8; 4], &'a [u8]);
 
-fn chunks(data: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>> + Clone> {
+pub(super) fn chunks(data: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>> + Clone> {
     let (head, _) = data.split_first_chunk::<12>()?;
     let size = u32::from_le_bytes(*head[4..].first_chunk()?) as usize;
     let mut rest = data.get(12..size.checked_add(8)?)?;

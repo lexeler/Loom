@@ -69,24 +69,9 @@ extension Painter {
         for card in departures { card.window.repaint(in: screen, at: time, on: canvas, flights) }
     }
 
-    func host(_ child: Painter, isBelow: Bool, in rect: CGRect, _ shift: Affine, on canvas: Canvas) {
+    func host(_ child: Painter, isBelow: Bool) {
         let pose = isBelow ? poses["below"] : poses["card"] ?? poses["page"]
         child.drift = CGPoint(x: drift.x + CGFloat(pose?.x ?? 0), y: drift.y + CGFloat(pose?.y ?? 0))
-        child.holdsMenus = !isBelow && (holdsMenus || !departures.isEmpty)
-        guard child.holdsMenus else { return }
-        heldMenus.append {
-            canvas.clipping(rect, Radii()) { inner in
-                var inner = inner
-                inner.t = shift.then(canvas.t)
-                child.paintMenus(on: inner)
-            }
-        }
-    }
-
-    func paintMenus(on canvas: Canvas) {
-        for paint in heldMenus { paint() }
-        heldMenus = []
-        editMenus(on: canvas)
     }
 }
 
@@ -112,7 +97,6 @@ extension Screen {
         (painter.flights, painter.flightsPaint) = (flights, nil)
         painter.embed = { [weak self] name, _, canvas, rect, radii in
             guard let child = self?.nested[name] else { return false }
-            child.painter.holdsMenus = false
             canvas.clipping(rect, radii) { child.repaint(in: rect.size, at: time, on: $0.moved(Double(rect.minX), Double(rect.minY), opacity: 1), flights) }
             return true
         }

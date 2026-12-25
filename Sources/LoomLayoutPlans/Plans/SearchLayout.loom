@@ -7,5 +7,5 @@ state color = "text"
 state size = 13
 
 ZStack(alignment: .topLeading) {
-  TextField(placeholder, text: $query).font(size: size).foreground(color).fillWidth().frame(height: size + 4).accessibilityLabel(placeholder).id("query")
+  TextField("", text: $query).font(size: size).foreground(color).caretColor(color).fillWidth().frame(height: size + 4).accessibilityLabel(placeholder).id("query")
 }.fillWidth().fillHeight()

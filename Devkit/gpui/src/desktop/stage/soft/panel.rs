@@ -32,6 +32,7 @@ pub fn loom_panel_begin(width: f32, height: f32) {
     stage(|s| {
         let outer = std::mem::replace(&mut s.clips, vec![rect(0., 0., width, height)]);
         s.layers.open.push(Capture { start: s.frame.items.len(), outer: Some(outer) });
+        s.layers.open_panels += 1;
     });
 }
 
@@ -61,6 +62,7 @@ pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
             return failed;
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return failed };
+        s.layers.open_panels = s.layers.open_panels.saturating_sub(1);
         let region = std::mem::replace(&mut s.clips, outer).first().copied().unwrap_or_default();
         let drawn = draw(s, start, id, region, finite(resolution)).unwrap_or_else(|| {
             s.layers.panels.0.remove(&id);
@@ -92,9 +94,9 @@ pub fn loom_panel_close(id: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{STAGE, begin, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_quad, reset};
+    use super::super::super::{STAGE, begin, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset};
     use super::*;
-    use crate::desktop::media::tests::exclusive;
+    use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
 
     fn square(x: f32, y: f32, color: u32) {
         loom_quad(x, y, 10., 10., 0., 0., 0., 0., color, 0., 0);
@@ -142,6 +144,42 @@ mod tests {
             assert_eq!(panel(1, resolution, || {}).state, FAILED);
         }
         assert_eq!(loom_panel_end(1, 1.).state, FAILED);
+        reset();
+    }
+
+    #[test]
+    fn a_shape_cut_out_of_a_path_leaves_the_rest_of_the_path_in_any_window() {
+        let _guard = exclusive();
+        for effects in [true, false] {
+            for scale in [None, Some(1.), Some(1.5)] {
+                reset();
+                if let Some(scale) = scale {
+                    begin(rect(0., 0., 400., 400.), scale);
+                }
+                set_window_effects(effects);
+                let drawn = panel(1, 1., || {
+                    square(0., 0., 0xff0000ff);
+                    assert!(loom_group_begin(0., 0., 20., 10., true));
+                    loom_path_begin();
+                    loom_path_move(5., 0.);
+                    loom_path_line(20., 0.);
+                    loom_path_line(20., 10.);
+                    loom_path_line(5., 10.);
+                    loom_path_close();
+                    loom_path_fill(0x000000ff, false);
+                    assert!(loom_group_begin(15., 0., 5., 10., true));
+                    square(15., 0., 0x000000ff);
+                    assert!(loom_group_end(2, 1.));
+                    assert!(loom_group_end(1, 1.));
+                    assert!(loom_fade_begin());
+                    square(18., 0., 0xff0000ff);
+                    square(18., 0., 0x0000ffff);
+                    assert!(loom_fade_end(0.5));
+                });
+                let drawn = pixels(1, drawn).unwrap();
+                assert_eq!([drawn[2], drawn[12], drawn[16], drawn[19]], [[255, 0, 0, 255], [0, 0, 0, 255], [0; 4], [0, 0, 128, 128]], "{effects} {scale:?}");
+            }
+        }
         reset();
     }
 
