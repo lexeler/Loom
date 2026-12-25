@@ -41,6 +41,20 @@ final class LoomContextTexts {
     }
 }
 
+private extension LoomLayerCanvas {
+    @inline(__always)
+    mutating func blend(_ columns: Range<Int>, _ rows: Range<Int>, _ color: (_ index: Int, _ column: Int, _ row: Int) -> Pixel) {
+        var index = 0
+        for row in rows {
+            let start = (row - top) * width - left
+            for column in columns {
+                blend(color(index, column, row), at: start + column)
+                index += 1
+            }
+        }
+    }
+}
+
 final class LoomContextInkRaster {
     private typealias Pixel = LoomLayerCanvas.Pixel
 
@@ -59,6 +73,20 @@ final class LoomContextInkRaster {
     private struct Cover {
         let box: CGRect
         var values: [Float]
+    }
+
+    private struct Clip {
+        private let values: [Float]?
+        private let width: Int
+        private let start: Int
+
+        init(_ state: State) {
+            (values, width) = (state.cover, Int(state.box.width))
+            start = Int(state.box.minY) * width + Int(state.box.minX)
+        }
+
+        @inline(__always)
+        func callAsFunction(_ column: Int, _ row: Int) -> Float { values.map { $0[row * width + column - start] } ?? 1 }
     }
 
     private(set) var canvas: LoomLayerCanvas
@@ -91,11 +119,6 @@ final class LoomContextInkRaster {
         return (Int(area.minX) ..< Int(area.maxX), Int(area.minY) ..< Int(area.maxY))
     }
 
-    private func clipped(_ column: Int, _ row: Int) -> Float {
-        guard let cover = state.cover else { return 1 }
-        return cover[(row - Int(state.box.minY)) * Int(state.box.width) + column - Int(state.box.minX)]
-    }
-
     private func path(_ shape: LoomContextCanvas.Shape) -> LoomShapePath {
         var path = LoomShapePath()
         switch shape {
@@ -125,14 +148,12 @@ final class LoomContextInkRaster {
     private func cover(upright rect: CGRect) -> Cover? {
         let area = rect.integral.intersection(state.box)
         guard let (columns, rows) = pixels(area) else { return nil }
+        let across = columns.map { max(0, min(rect.maxX, CGFloat($0 + 1)) - max(rect.minX, CGFloat($0))) }
         var values: [Float] = []
         values.reserveCapacity(columns.count * rows.count)
         for row in rows {
             let down = max(0, min(rect.maxY, CGFloat(row + 1)) - max(rect.minY, CGFloat(row)))
-            for column in columns {
-                let across = max(0, min(rect.maxX, CGFloat(column + 1)) - max(rect.minX, CGFloat(column)))
-                values.append(Float(across * down))
-            }
+            for part in across { values.append(Float(part * down)) }
         }
         return Cover(box: area, values: values)
     }
@@ -142,22 +163,12 @@ final class LoomContextInkRaster {
         return cover(lines(shape).map { line in line.points.map(device) }, evenOdd: false)
     }
 
-    private func put(_ color: Pixel, _ column: Int, _ row: Int) {
-        canvas.blend(color, at: (row - canvas.top) * canvas.width + column - canvas.left)
-    }
-
     private func blend(_ color: LoomColor, over cover: Cover?) {
         guard let cover, let (columns, rows) = pixels(cover.box) else { return }
         let ink = LoomLayerRaster.premultiplied(color)
         guard ink.w > 0 else { return }
-        var index = 0
-        for row in rows {
-            for column in columns {
-                let amount = cover.values[index] * clipped(column, row)
-                if amount > 0 { put(ink * amount, column, row) }
-                index += 1
-            }
-        }
+        let clip = Clip(state)
+        canvas.blend(columns, rows) { index, column, row in cover.values[index] > 0 ? ink * (cover.values[index] * clip(column, row)) : .zero }
     }
 
     func fill(_ shape: LoomContextCanvas.Shape) { blend(state.fill, over: cover(shape)) }
@@ -248,10 +259,11 @@ final class LoomContextInkRaster {
             return
         }
         if state.cover != nil, let (columns, rows) = pixels(cover.box) {
+            let clip = Clip(state)
             var index = 0
             for row in rows {
                 for column in columns {
-                    cover.values[index] *= clipped(column, row)
+                    cover.values[index] *= clip(column, row)
                     index += 1
                 }
             }
@@ -290,16 +302,21 @@ final class LoomContextInkRaster {
     }
 
     private func composite(_ image: LoomPixelImage, in frame: CGRect) {
-        let area = LoomLayerRaster.box(frame, state.transform).integral.intersection(state.box)
-        guard let (columns, rows) = pixels(area), var scratch = LoomLayerCanvas(covering: area) else { return }
-        LoomLayerRaster.draw(image, in: frame, into: &scratch, state.transform, nearest: false, tint: nil, clip: nil)
-        var index = 0
-        for row in rows {
-            for column in columns {
-                let amount = clipped(column, row)
-                if amount > 0, scratch.pixels[index].w > 0 { put(scratch.color(index) * amount, column, row) }
-                index += 1
+        let box = LoomLayerRaster.box(frame, state.transform), clip = Clip(state), size = CGSize(width: image.width, height: image.height)
+        let whole = CGRect(origin: CGPoint(x: box.minX.rounded(), y: box.minY.rounded()), size: size)
+        let isAligned = isUpright && state.transform.a > 0 && state.transform.d > 0 && [box.minX - whole.minX, box.minY - whole.minY, box.width - size.width, box.height - size.height].allSatisfy { abs($0) < 0.001 }
+        let area = (isAligned ? whole : box.integral).intersection(state.box)
+        guard let (columns, rows) = pixels(area) else { return }
+        if isAligned {
+            guard let grid = LoomPixelGrid(image) else { return }
+            let start = Int(whole.minY) * grid.bytesPerRow + Int(whole.minX) * 4
+            canvas.blend(columns, rows) { _, column, row in
+                let color = grid.pixels[pixel: row * grid.bytesPerRow + column * 4 - start]
+                return color.w > 0 ? LoomPixelGrid.color(color) * clip(column, row) : .zero
             }
+        } else if var scratch = LoomLayerCanvas(covering: area) {
+            LoomLayerRaster.draw(image, in: frame, into: &scratch, state.transform, nearest: false, tint: nil, clip: nil)
+            canvas.blend(columns, rows) { index, column, row in scratch.pixels[index].w > 0 ? scratch.color(index) * clip(column, row) : .zero }
         }
     }
 

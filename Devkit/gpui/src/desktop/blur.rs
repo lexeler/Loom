@@ -329,8 +329,15 @@ fn enlarge<const C: usize>(source: &[[u8; 4]], columns: usize, premultiplied: bo
     let bottom = down.iter().map(|taps| taps.first + taps.weights.len()).max().unwrap_or(0);
     let mut lines = vec![[0.; C]; bottom * width];
     let mut gather = Gather::new(across, columns);
-    for (line, row) in lines.chunks_exact_mut(width).zip(source.chunks_exact(columns)).skip(top) {
-        gather.row(row, premultiplied, line);
+    let mut prev_src: Option<&[[u8; 4]]> = None;
+    for (y, row) in source.chunks_exact(columns).enumerate().take(bottom).skip(top) {
+        if prev_src == Some(row) && y > top {
+            let (before, after) = lines.split_at_mut(y * width);
+            after[..width].copy_from_slice(&before[(y - 1) * width..y * width]);
+        } else {
+            gather.row(row, premultiplied, &mut lines[y * width..(y + 1) * width]);
+            prev_src = Some(row);
+        }
     }
     let mut sums = vec![[0.; C]; width];
     for (taps, pixels) in down.iter().zip(pixels.chunks_exact_mut(width)) {
@@ -776,5 +783,19 @@ mod tests {
         assert_eq!(pixels[511 * 4..512 * 4], [0, 0, 100, 255]);
         assert_eq!(reduce(&source[..6], (3, 2), true).2, source[..6].as_flattened());
         assert_eq!(reduce(&[[255, 100, 0, 128]], (1, 1), false).2, [128, 50, 0, 128]);
+    }
+
+    #[test]
+    fn identical_middle_rows_in_enlarge_stay_uniform() {
+        let mut source = vec![[0u8, 0, 0, 200]; 64 * 40];
+        for x in 0..64 {
+            source[x] = [0, 0, 0, 80];
+            source[39 * 64 + x] = [0, 0, 0, 80];
+        }
+        let shape = Shape::new([64., 40.], [0., 0., 64., 40.], 3.).unwrap();
+        let blurred = blur_last::<1>(&source, (64, 40), true, shape).unwrap();
+        let mid = blurred.height as usize / 2;
+        let w = blurred.width as usize;
+        assert_eq!(&blurred.pixels[mid * w..(mid + 1) * w], &blurred.pixels[(mid + 1) * w..(mid + 2) * w]);
     }
 }

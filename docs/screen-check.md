@@ -67,6 +67,41 @@ Right, the place of the picture is there before the picture:
 Image("photo").frame(width: 120, height: 90)
 ```
 
+## flashes
+
+Run `LoomDesktop screen.loom --check --find flashes --json report.json`. A finding points to the frame in which a visible list row or picture went blank. The same content must come back in the next frame, in the same place. A first load, a lasting placeholder and a different replacement are quiet. The check starts over when the screen scrolls, resizes, animates, changes rows or enters another step.
+
+This row hides its current text while a refresh is in flight. If the answer comes one frame later the user sees the row blink.
+
+```loom
+state r = ["name": "Ana"]
+state loading = false
+Text(r.name).opacity(loading ? 0 : 1)
+```
+
+Keep showing the current value until the new one arrives.
+
+```loom
+state r = ["name": "Ana"]
+Text(r.name)
+```
+
+A picture can lose its pixels for one frame when the host refreshes the same source while a photo opens.
+
+```loom
+state name = "photo"
+Image(name).frame(width: 40, height: 40)
+```
+
+When the opening view needs the first available picture for that name, keep it.
+
+```loom
+state name = "photo"
+Image(name).holdsFirst().frame(width: 40, height: 40)
+```
+
+The check samples the rendered picture on a grid inside each fully visible item. A flat neutral or transparent frame between two identical samples with enough contrast counts as blank. A partial flash between sample points or a low-contrast change can go undetected. Give siblings distinct ids if they share the same path.
+
 ## The report
 
 Each finding is one line of text, `file:line: kind: message (element, data, step, frame)`. One finding is kept for each kind and line of the document: the first, in the order of the data and the steps. `--json` writes the runs and the findings:

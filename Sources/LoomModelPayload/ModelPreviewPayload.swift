@@ -120,9 +120,12 @@ public struct ModelPreviewPayload: Equatable {
         public var coverage: Coverage
         public var wrap: Wrap
         public var emission: Emission
+        public var normalTexture: Int32
+        public var normalScale: Float
+        public var finishTexture: Int32
 
         public init(color: SIMD4<Float>, metalness: Float, roughness: Float, texture: Int32, lighting: Lighting, isDoubleSided: Bool, name: String = "",
-                    coverage: Coverage = .opaque, wrap: Wrap = Wrap(), emission: Emission = Emission()) {
+                    coverage: Coverage = .opaque, wrap: Wrap = Wrap(), emission: Emission = Emission(), normalTexture: Int32 = -1, normalScale: Float = 1, finishTexture: Int32 = -1) {
             self.color = color
             self.metalness = metalness
             self.roughness = roughness
@@ -133,9 +136,13 @@ public struct ModelPreviewPayload: Equatable {
             self.coverage = coverage
             self.wrap = wrap
             self.emission = emission
+            self.normalTexture = normalTexture
+            self.normalScale = normalScale
+            self.finishTexture = finishTexture
         }
 
         fileprivate var isExtended: Bool { coverage != .opaque || wrap != Wrap() || emission != Emission() }
+        fileprivate var hasSurfaceMaps: Bool { normalTexture >= 0 || finishTexture >= 0 }
     }
 
     public struct Texture: Equatable {
@@ -257,6 +264,8 @@ public struct ModelPreviewPayload: Equatable {
     private static let namedFlag: UInt32 = 2
     private static let extendedFlag: UInt32 = 4
     private static let extensionBytes = 32
+    private static let normalMapFlag: UInt32 = 256
+    private static let finishMapFlag: UInt32 = 512
     private static let normalsFlag: UInt32 = 1
     private static let texcoordsFlag: UInt32 = 2
     private static let skinFlag: UInt32 = 4
@@ -268,7 +277,7 @@ public struct ModelPreviewPayload: Equatable {
     private static let trackRotationFlag: UInt32 = 2
     private static let trackScaleFlag: UInt32 = 4
 
-    public var requiresVersion3: Bool { materials.contains { $0.isExtended } || meshes.contains { !$0.colors.isEmpty } }
+    public var requiresVersion3: Bool { materials.contains { $0.isExtended || $0.hasSurfaceMaps } || meshes.contains { !$0.colors.isEmpty } }
 
     public var requiresVersion2: Bool {
         if requiresVersion3 || skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty || !$0.cards.isEmpty }) {
@@ -278,7 +287,7 @@ public struct ModelPreviewPayload: Equatable {
     }
 
     public func estimatedEncodedBytes() -> Int? {
-        var total = requiresVersion2 ? 32 : 20
+        var total = requiresVersion2 || requiresVersion3 ? 32 : 20
         func add(_ amount: Int) -> Bool {
             guard amount >= 0 else { return false }
             let (next, overflow) = total.addingReportingOverflow(amount)
@@ -297,6 +306,9 @@ public struct ModelPreviewPayload: Equatable {
             guard add(4), add(material.name.utf8.count) else { return nil }
         }
         guard addMul(materials.count { $0.isExtended }, Self.extensionBytes) else { return nil }
+        for material in materials {
+            guard add((material.normalTexture >= 0 ? 8 : 0) + (material.finishTexture >= 0 ? 4 : 0)) else { return nil }
+        }
         for texture in textures {
             guard add(8), add(texture.pixels.count) else { return nil }
         }
@@ -468,7 +480,7 @@ public struct ModelPreviewPayload: Equatable {
             guard values.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else {
                 throw ModelPreviewPayloadError.malformed
             }
-            guard material.texture >= -1, Int(material.texture) < textures.count, material.emission.texture >= -1, Int(material.emission.texture) < textures.count else {
+            guard [material.texture, material.emission.texture, material.normalTexture, material.finishTexture].allSatisfy({ $0 >= -1 && Int($0) < textures.count }), material.normalScale.isFinite else {
                 throw ModelPreviewPayloadError.malformed
             }
             let glow = material.emission.color
@@ -623,7 +635,8 @@ public struct ModelPreviewPayload: Equatable {
     }
 
     public func encoded(forceVersion2: Bool = false) -> Data {
-        let useV2 = forceVersion2 || requiresVersion2
+        let useV3 = requiresVersion3
+        let useV2 = forceVersion2 || requiresVersion2 || useV3
         var writer = ModelPreviewWriter()
         writer.u32(ModelPreviewPayload.magic)
         writer.u32(requiresVersion3 ? ModelPreviewPayload.versionSurfaces : (useV2 ? ModelPreviewPayload.versionSkinned : ModelPreviewPayload.version))
@@ -640,10 +653,16 @@ public struct ModelPreviewPayload: Equatable {
             writer.u32(UInt32(bitPattern: material.texture))
             writer.u32(material.lighting.rawValue)
             let named = useV2 && !material.name.isEmpty
+            let maps = (material.normalTexture >= 0 ? ModelPreviewPayload.normalMapFlag : 0) | (material.finishTexture >= 0 ? ModelPreviewPayload.finishMapFlag : 0)
             writer.u32((material.isDoubleSided ? ModelPreviewPayload.doubleSidedFlag : 0) | (named ? ModelPreviewPayload.namedFlag : 0)
-                | (material.isExtended ? ModelPreviewPayload.extendedFlag : 0))
+                | (material.isExtended ? ModelPreviewPayload.extendedFlag : 0) | maps)
             if named { writer.string(material.name) }
             if material.isExtended { writer.surface(material) }
+            if material.normalTexture >= 0 {
+                writer.u32(UInt32(bitPattern: material.normalTexture))
+                writer.floats([material.normalScale])
+            }
+            if material.finishTexture >= 0 { writer.u32(UInt32(bitPattern: material.finishTexture)) }
         }
         for texture in textures {
             writer.u32(UInt32(texture.width))
@@ -747,6 +766,7 @@ public struct ModelPreviewPayload: Equatable {
             throw ModelPreviewPayloadError.malformed
         }
         let isV2 = version >= ModelPreviewPayload.versionSkinned, isV3 = version == ModelPreviewPayload.versionSurfaces
+        let materialFlags = doubleSidedFlag | (isV2 ? namedFlag : 0) | (isV3 ? extendedFlag | normalMapFlag | finishMapFlag : 0)
         let materialCount = Int(try reader.u32())
         let textureCount = Int(try reader.u32())
         let meshCount = Int(try reader.u32())
@@ -791,12 +811,22 @@ public struct ModelPreviewPayload: Equatable {
                 throw ModelPreviewPayloadError.malformed
             }
             let flags = try reader.u32()
-            guard flags & ~(doubleSidedFlag | (isV2 ? namedFlag : 0) | (isV3 ? extendedFlag : 0)) == 0 else {
+            guard flags & ~materialFlags == 0 else {
                 throw ModelPreviewPayloadError.malformed
             }
             let name = flags & namedFlag != 0 ? try reader.string(maxBytes: limits.maxNameBytes) : ""
             var material = Material(color: SIMD4(values[0], values[1], values[2], values[3]), metalness: values[4], roughness: values[5], texture: texture, lighting: lighting, isDoubleSided: flags & doubleSidedFlag != 0, name: name)
             if flags & extendedFlag != 0 { try reader.surface(&material) }
+            if flags & normalMapFlag != 0 {
+                material.normalTexture = Int32(bitPattern: try reader.u32())
+                material.normalScale = try reader.floats(count: 1)[0]
+                guard material.normalTexture >= 0, material.normalScale.isFinite else { throw ModelPreviewPayloadError.malformed }
+            }
+            if flags & finishMapFlag != 0 {
+                material.finishTexture = Int32(bitPattern: try reader.u32())
+                guard material.finishTexture >= 0 else { throw ModelPreviewPayloadError.malformed }
+            }
+            guard Int(material.normalTexture) < textureCount, Int(material.finishTexture) < textureCount else { throw ModelPreviewPayloadError.malformed }
             materials.append(material)
         }
 

@@ -46,6 +46,47 @@ final class PinnedHeaderTests: XCTestCase {
         XCTAssertNil(pin(session))
     }
 
+    private static let mixed = """
+    state items = []
+    ScrollView {
+        List(spacing: 0) {
+            for item in items key item.id {
+                if item.id < 0 { Rect().fillWidth().frame(height: 20) }
+                if item.head { Rect().fillWidth().frame(height: 30).sticky() }
+                Rect().fillWidth().frame(height: 44).id("row-\\(item.id)")
+            }
+        }
+    }.fillWidth().fillHeight()
+    """
+
+    private static func days(_ count: Int, rows: Int = 5) -> [Value] {
+        (0..<count * rows).map { .record(["id": .int($0), "head": .bool($0 % rows == 0)]) }
+    }
+
+    func testOnlyTheHeaderOfARowIsPinnedAndPushed() throws {
+        let session = try open(Self.mixed, Self.days(12))
+        _ = session.layout(in: size)
+        XCTAssertNil(pin(session))
+        for (offset, expected) in [(10, "0 +10"), (100, "0 +100"), (219, "0 +219"), (235, "0 +220"), (251, "5 +1"), (400, "5 +150"), (480, "5 +220")] {
+            scroll(session, to: CGFloat(offset))
+            XCTAssertEqual(pin(session), expected, "\(offset)")
+        }
+        scroll(session, to: 100)
+        let loop = session.runtime.lazyForEaches[0], row = try XCTUnwrap(loop.pinnedHeader).row
+        XCTAssertEqual(row.layoutChildren.count, 2)
+        XCTAssertEqual(row.layoutChildren.map { child in child.parent?.headerShift(of: child) }, [100, nil])
+        XCTAssertNil(loop.headerShift(of: row))
+    }
+
+    func testAHeaderBelowOtherViewsOfItsRowWaitsUntilItReachesTheTop() throws {
+        let session = try open(Self.mixed.replacingOccurrences(of: "item.id < 0", with: "item.head"), Self.days(12))
+        _ = session.layout(in: size)
+        for (offset, expected) in [(15, nil), (25, "0 +5"), (230, "0 +210"), (275, "0 +240"), (285, "0 +240"), (295, "5 +5")] as [(Int, String?)] {
+            scroll(session, to: CGFloat(offset))
+            XCTAssertEqual(pin(session), expected, "\(offset)")
+        }
+    }
+
     func testAFixedHeaderIsNotPushed() throws {
         let session = try open(Self.list.replacingOccurrences(of: ".sticky(item.head)", with: ".sticky(item.head ? \"fixed\" : false)"), Self.sections(12))
         _ = session.layout(in: size)

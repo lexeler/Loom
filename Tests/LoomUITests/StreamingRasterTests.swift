@@ -72,6 +72,29 @@ final class StreamingRasterTests: XCTestCase {
         }
     }
 
+    func testACanvasThatGrowsWithItsTextMatchesFullDrawing() throws {
+        let styles: [[String: Value]] = [
+            [:], ["italic": .bool(true)], ["code": .bool(true), "background": .string("#8040c080")], ["strike": .bool(true)], ["color": .string("#d02040")], ["weight": .string("bold")]
+        ]
+        for (scale, align) in [(CGFloat(1), Align.start), (2, .start), (2, .center), (2, .end)] {
+            let system = TextSystem(theme: .light), streamed = StreamedText()
+            var spans = [Span](repeating: (String(repeating: "m", count: 16) + " ", [:]), count: 40), widths = Set<Int>(), reused = 0, last: TextBox?
+            for step in 0..<48 {
+                spans.append((String(repeating: "m", count: 16 + step / 4) + "gj ", styles[step % styles.count]))
+                let next = try box(system, spans), size = next.size
+                let made = TextRasterizer.plan(next, color: color, size: size, scale: scale, inset: Insets(), align: align, space: LoomRasterSpace.sRGB)
+                let kept = try XCTUnwrap(streamed.draw(next, made)), full = try XCTUnwrap(TextRasterizer.raster(made, box: next, color: made.key.color, scale: scale))
+                XCTAssertEqual([kept.width, kept.height, Int(made.key.mode)], [full.width, full.height, 0])
+                let shownPixels = try pixels(kept), expected = try pixels(full)
+                XCTAssertTrue(shownPixels == expected || zip(shownPixels, expected).allSatisfy { max($0, $1) - min($0, $1) <= 1 }, "scale \(scale) step \(step)")
+                shown = kept
+                if widths.insert(kept.width).inserted, let last, next.unchangedHeight(since: last) != nil { reused += 1 }
+                last = next
+            }
+            XCTAssertGreaterThan(reused, 5)
+        }
+    }
+
     func testKeepsTheLinesBeforeTheChangeAndBreaksTheRestAsWithoutThem() throws {
         let kept = TextSystem(theme: .light)
         let body = (0..<40).map { i -> Span in ("word\(i) longer text привет 日本語 well-known gjpqy ", i % 5 == 0 ? ["weight": .string("bold")] : [:]) }

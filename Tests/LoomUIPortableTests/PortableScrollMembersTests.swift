@@ -52,6 +52,16 @@ final class PortableScrollMembersTests: XCTestCase {
         XCTAssertLessThan(try built(nil), try built(2))
     }
 
+    func testARowOfALongListIsRenderedUntilItLeaves() throws {
+        let view = try list(0..<1000), scroll = try XCTUnwrap(view.firstScroll()), first = try XCTUnwrap(view.element(id: "row.0"))
+        XCTAssertTrue(view.isRendered(first))
+        view.scroll(scroll, toOffset: 10000, animated: false)
+        view.updateNow()
+        XCTAssertNil(view.element(id: "row.0"))
+        XCTAssertFalse(first.style.id == "row.0" && view.isRendered(first))
+        XCTAssertTrue(view.isRendered(try XCTUnwrap(view.element(id: "row.500"))))
+    }
+
     private func wheel(_ dx: CGFloat, _ phase: LoomEventPhase, at time: Double) -> InputEventStub {
         let event = InputEventStub(dx: dx, phase: phase, at: time)
         (event.eventWindow, event.locationInWindow) = (window, CGPoint(x: 50, y: 50))
@@ -65,11 +75,39 @@ final class PortableScrollMembersTests: XCTestCase {
         XCTAssertTrue(view.pagerWheel(wheel(30 * toNext, .changed, at: 0.01)))
         XCTAssertTrue(view.pagerWheel(wheel(40 * toNext, .changed, at: 0.02)))
         XCTAssertNotEqual(pager.pagerOffset, 0)
+        XCTAssertNotEqual(pager.scrollOffset.x, pager.pagerRest, "the page follows the wheel")
+        XCTAssertFalse(view.pagerBlocksSwipeBack)
         XCTAssertFalse(view.pagerWheel(wheel(0, .ended, at: 0.03)))
         XCTAssertEqual(view.runtime.value(of: "page"), .int(1))
         XCTAssertEqual(pager.pagerOffset, 0)
         XCTAssertEqual(pager.scrollOffset.x, pager.pagerRest)
         XCTAssertNotEqual(view.runtime.value(of: "turns"), .int(0))
+        XCTAssertTrue(view.pagerBlocksSwipeBack, "a swipe on the second page goes back to the first one, not out of the screen")
+    }
+
+    func testOnlyTheShownPageIsRenderedAndHoldsTheSwipeBack() throws {
+        func pager(_ frame: String) -> String {
+            """
+            Pager(selection: $page) {
+                Rect().frame(width: 100, height: 100).id("first")
+                Pager(selection: 1) { Rect(); Rect().id("inner") }.frame(width: 100, height: 100)
+            }\(frame).id("pager")
+            """
+        }
+        for body in [pager(".frame(width: 100, height: 100)"), "ScrollView { \(pager(".frame(width: 100)")) }.frame(width: 100, height: 100)"] {
+            let view = try show("state page = 0\n" + body)
+            let first = try XCTUnwrap(view.element(id: "first"), body), inner = try XCTUnwrap(view.element(id: "inner"), body)
+            XCTAssertTrue(view.isRendered(first), body)
+            XCTAssertFalse(view.isRendered(inner), body)
+            XCTAssertFalse(view.pagerBlocksSwipeBack, body)
+            view.runtime.set("page", 1)
+            view.updateNow()
+            XCTAssertTrue(view.isRendered(inner), body)
+            XCTAssertTrue(view.pagerBlocksSwipeBack, body)
+            XCTAssertTrue(view.isRendered(first), "the page that leaves is kept while it slides out")
+            view.releasePages(of: try XCTUnwrap(view.element(id: "pager"), body))
+            XCTAssertFalse(view.isRendered(first), body)
+        }
     }
 
     func testAWheelDoesNotTurnPastTheFirstPageOrWithoutPages() throws {

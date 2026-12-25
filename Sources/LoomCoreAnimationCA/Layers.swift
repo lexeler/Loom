@@ -307,6 +307,51 @@ public final class LoomVariableBlur {
     }
 }
 
+public final class LoomBackdropDisplacement {
+    public static let mapName = "loom.displacementMap"
+    public let layer: CALayer
+    private let filter: NSObject
+    private var amount: CGFloat?
+    private var blur: CGFloat?
+
+    public init?(delegate: CALayerDelegate) {
+        guard let cls = LoomVariableBlur.backdropClass, let filter = LoomVariableBlur.filter("displacementMap") else { return nil }
+        self.filter = filter
+        layer = cls.init()
+        layer.anchorPoint = .zero
+        layer.delegate = delegate
+        filter.setValue(LoomBackdropDisplacement.mapName, forKey: "inputSourceSublayerName")
+        filter.setValue(NSValue(point: CGPoint(x: 0.5, y: 0.5)), forKey: "inputOffset")
+    }
+
+    public func update(on host: CALayer, amount: CGFloat, blur: CGFloat, scale: CGFloat) {
+        LoomLayerTransaction.still {
+            if layer.superlayer !== host { host.addSublayer(layer) }
+            if layer.bounds.size != host.bounds.size { layer.bounds = CGRect(origin: .zero, size: host.bounds.size) }
+            if (layer.value(forKey: "scale") as? CGFloat) != scale { layer.setValue(scale, forKey: "scale") }
+            if layer.rasterizationScale != scale { layer.rasterizationScale = scale }
+            if self.blur != blur {
+                self.blur = blur
+                let gaussian = blur > 0 ? LoomVariableBlur.filter("gaussianBlur") : nil
+                gaussian?.setValue(blur, forKey: "inputRadius")
+                layer.filters = gaussian.map { [$0] }
+            }
+            if self.amount != amount {
+                self.amount = amount
+                filter.setValue(amount, forKey: "inputAmount")
+                host.filters = [filter]
+            }
+        }
+    }
+
+    public func remove(from host: CALayer) {
+        LoomLayerTransaction.still {
+            layer.removeFromSuperlayer()
+            host.filters = nil
+        }
+    }
+}
+
 private final class Stroke: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }

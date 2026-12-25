@@ -76,6 +76,9 @@ public struct ModelMaterial3D {
     public let roughness: UInt8
     public let materialKind: UInt8
     public let textureIndex: Int
+    public let normalIndex: Int
+    public let normalScale: Float
+    public let finishIndex: Int
     public let isDoubleSided: Bool
     public let glyphKey: String
     let coverage: ModelPreviewPayload.Coverage
@@ -103,6 +106,9 @@ public struct ModelMaterial3D {
         default: materialKind = 1
         }
         textureIndex = Int(material.texture)
+        normalIndex = Int(material.normalTexture)
+        normalScale = material.normalScale
+        finishIndex = Int(material.finishTexture)
         isDoubleSided = material.isDoubleSided
     }
 
@@ -751,6 +757,8 @@ public final class Model3DAsset {
         guard index >= 0 && index < materials.count else { return .fallback }
         return materials[index]
     }
+
+    func texture(at index: Int) -> ModelTexture3D? { textures.indices.contains(index) ? textures[index] : nil }
 }
 
 public struct AnimationLayer3D: Equatable {

@@ -66,13 +66,13 @@ Without `LoomView`, supply the same `LoomModelAssetSource` to `SceneDriver3D(tru
 
 ## Payload format (`LoomModelPayload`)
 
-`ModelPreviewPayload` uses the little-endian magic `0x334D4754` (`TGM3`) for both versions; the next 32-bit field is the version.
+`ModelPreviewPayload` uses the little-endian magic `0x334D4754` (`TGM3`) for every version; the next 32-bit field is the version.
 
 | Version | Contents |
 |---|---|
 | v1 | Meshes (positions, normals, optional UVs, triangle indices, material index), PBR/Phong/constant materials, RGBA8 textures. |
 | v2 | All v1 data plus optional per-mesh skinning (`4 × UInt16` joint indices and `4 × Float` normalised weights per vertex), an optional `Skeleton` (joint names, parent indices, local bind transforms, inverse bind matrices) and an `AnimationClip` list (name, duration, per-joint T/R/S keyframe tracks, keyframe event markers). |
-| v3 | All v2 data plus optional fields. Bit 4 in the flags of a material adds 32 bytes after its name: alpha mode (0 opaque, 1 mask, 2 blend), cutoff, wrap modes, emissive colour, emissive texture and its wrap modes. Wrap modes are one `UInt32`: U in bits 0 and 1, V in bits 2 and 3, each 0 repeat, 1 clamp or 2 mirror. Bit 32 in the flags of a mesh adds vertex colours, 4 bytes per vertex, before the indices. |
+| v3 | All v2 data plus optional fields. Bit 4 in the flags of a material adds 32 bytes after its name: alpha mode (0 opaque, 1 mask, 2 blend), cutoff, wrap modes, emissive colour, emissive texture and its wrap modes. Wrap modes are one `UInt32`: U in bits 0 and 1, V in bits 2 and 3, each 0 repeat, 1 clamp or 2 mirror. Bit 32 in the flags of a mesh adds vertex colours, 4 bytes per vertex, before the indices. Bit 256 in the flags of a material adds a normal map after that (texture index and `Float` scale), bit 512 the index of a texture with occlusion in red, roughness in green and metalness in blue. |
 
 `ModelPreviewPayload.encoded()` selects v3 when a model uses one of these fields, v1 when it has no skeleton, skin weights or animation clips, and v2 otherwise. A reader refuses a version or a flag that it doesn't know.
 
@@ -121,7 +121,8 @@ Every decode rejects:
 | Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_n`, sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring); missing normals are generated. |
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` (required or optional) | A compressed buffer view is decompressed when the file is read: attributes, triangles and index sequences, with the octahedral, quaternion, exponential and color filters. If the extension is optional and the file has an uncompressed copy, the copy is read instead. |
 | `KHR_draco_mesh_compression` (required or optional) | The indices and the listed attributes of a primitive are decompressed when it is read. If the extension is optional and the file has uncompressed data, that data is read instead. |
-| Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` is averaged into the two factors. |
+| Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` multiplies them in every pixel, or is averaged into them when it can't be used as a map. |
+| `normalTexture` with `scale`, `occlusionTexture` with `strength`, `metallicRoughnessTexture` | Maps for lit materials. Occlusion, roughness and metalness share one RGBA8 texture. A map is used when it has the same UV set, transform and wrap modes as the base colour, every mesh of the material has these UVs, and the limits have room; base colour and emissive textures come first. A normal map without blue, such as BC5, gets it from red and green. `TANGENT` isn't read: the tangent comes from the positions and UVs of the triangle. A node's own `.material(…)` replaces roughness, metalness and occlusion, and keeps the normal map. Scenes with `linear: true` use the same maps, and `.gloss` counts as a material there. |
 | `alphaMode` and `alphaCutoff` | `MASK` drops the pixels below the cutoff, also in shadows. `BLEND` mixes with what is behind, see [Cut-outs and blending](#cut-outs-and-blending). |
 | `emissiveFactor`, `emissiveTexture`, `KHR_materials_emissive_strength` | Added after the light and before the fog, at most white. Emissive textures are loaded after all base colour textures, so they never push one out of the limits. One that can't be read or uses other UVs than the base colour is dropped with its factor. |
 | `COLOR_0` | Multiplied with the base colour, eight bits per channel. Colours that can't be read are ignored. Their alpha counts when the material’s `alphaMode` is `MASK` or `BLEND`. |
@@ -135,7 +136,7 @@ Every decode rejects:
 | `EXT_mesh_gpu_instancing` (required or optional) | Each instance of a triangle primitive becomes a payload mesh. Its local translation, quaternion rotation and scale are applied before the node’s world transform. Children are not duplicated; animated nodes retain rigid binding. |
 | Morph targets | Baked at the default weights; `weights` channels are ignored. |
 
-Not supported: cameras, lights, normal and occlusion maps, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
+Not supported: cameras, lights, animated morph weights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
 
 `KHR_draco_mesh_compression` is read by a Swift decoder for bitstream 2.2 triangle meshes: sequential and Edgebreaker connectivity (standard and valence), attribute seams, and quantized, integer, float and normal attributes. The indices and the listed attributes come from the compressed view, in the order of the reference decoder, so other attributes and morph targets still match. Accessor counts and types must agree with the compressed mesh. If the extension is optional and the file also has uncompressed data, that data is used. Point clouds, triangle strips and older bitstreams are rejected as unsupported.
 

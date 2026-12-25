@@ -127,7 +127,7 @@ enum PathStyleKey {
 }
 
 #[derive(Default)]
-struct KeyHasher(u64);
+pub struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
@@ -200,6 +200,7 @@ struct Item {
 
 #[derive(Default)]
 struct Frame {
+    viewport: Bounds<Pixels>,
     items: Vec<Item>,
     stops: Vec<Stop>,
     specks: usize,
@@ -311,6 +312,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
             s.frame = s.spares.swap_remove(best);
         }
         s.frame.specks = 0;
+        s.frame.viewport = viewport;
         s.clips.clear();
         s.clips.push(viewport);
         s.stops.clear();
@@ -777,6 +779,56 @@ impl Item {
         color.a == 1. && self.clip == background.clip && bounds == base
             && *radii == Corners::default() && *edges == Edges::default()
     }
+
+    fn covers_viewport(&self, viewport: Bounds<Pixels>, scale: f32) -> bool {
+        if viewport.is_empty() || self.clip.left() > viewport.left() || self.clip.top() > viewport.top()
+            || self.clip.right() < viewport.right() || self.clip.bottom() < viewport.bottom()
+        {
+            return false;
+        }
+        let spans = |b: Bounds<Pixels>| {
+            b.left() <= viewport.left() && b.top() <= viewport.top() && b.right() >= viewport.right() && b.bottom() >= viewport.bottom()
+        };
+        match &self.shape {
+            Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) => {
+                color.a >= 1. && *radii == Corners::default() && *edges == Edges::default() && spans(settled(keep_thin(*bounds, scale), scale))
+            }
+            Shape::Image(draw) => {
+                draw.opacity >= 1. && draw.radii == Corners::default() && media::is_opaque(&draw.data)
+                    && spans(settled(draw.bounds, scale).intersect(&settled(draw.image, scale)))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn visible_tail(all: &[Item], viewport: Bounds<Pixels>, scale: f32) -> &[Item] {
+    let mut depth = 0usize;
+    for i in (1..all.len()).rev() {
+        match &all[i].shape {
+            Shape::Backdrop(_) | Shape::Glass(_) => break,
+            Shape::Blend(..) if depth == 0 => break,
+            Shape::Group(Group::Keep { .. }, _) => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            Shape::Group(Group::Over(_) | Group::Mask, _) => depth += 1,
+            Shape::Group(Group::Mix(..) | Group::Erase | Group::Outside, _) => {
+                if depth == 0 {
+                    break;
+                }
+                depth += 1;
+            }
+            _ if depth == 0 && all[i].covers_viewport(viewport, scale) => return &all[i..],
+            _ => {}
+        }
+    }
+    match all {
+        [background, next, ..] if next.covers(background) => &all[1..],
+        items => items,
+    }
 }
 
 fn clip_run_end(items: &[Item], start: usize) -> usize {
@@ -792,10 +844,7 @@ impl Scene {
     pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
         window.set_window_cursor_style(pointer::style(self.cursor));
         let all = self.items();
-        let items = match all {
-            [background, next, ..] if next.covers(background) => &all[1..],
-            items => items,
-        };
+        let items = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
         let stops = self.stops();
         group::begin_frame();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
@@ -2552,5 +2601,37 @@ mod speck_tests {
         assert_eq!(pixels(batch), shown);
         assert_ne!(pixels(|| {}), shown);
         assert_eq!(faded(&batch), faded(&single));
+    }
+
+    #[test]
+    fn full_viewport_opaque_layer_skips_occluded_prefix_and_respects_blends() {
+        use gpui::{BgraImage, ImageFrame, RenderImage};
+        use std::{sync::Arc, time::Duration};
+        let _guard = crate::desktop::media::tests::exclusive();
+        let viewport = rect(0., 0., 100., 80.);
+        let opaque = Arc::new(RenderImage::from_frames([ImageFrame {
+            image: BgraImage::from_premultiplied_bgra(10, 10, vec![255u8; 10 * 10 * 4]).unwrap(),
+            delay: Duration::ZERO,
+        }]));
+
+        reset();
+        begin(viewport, 1.);
+        loom_quad(0., 0., 100., 80., 0., 0., 0., 0., 0x112233ff, 0., 0);
+        loom_quad(10., 10., 40., 30., 0., 0., 0., 0., 0x445566ff, 0., 0);
+        image(media::Draw::whole(viewport, Arc::clone(&opaque)));
+        loom_quad(20., 20., 20., 20., 0., 0., 0., 0., 0xffffffff, 0., 0);
+        let scene = end();
+        let tail = visible_tail(scene.items(), viewport, 1.);
+        assert_eq!(tail.len(), 2);
+
+        reset();
+        begin(viewport, 1.);
+        loom_quad(0., 0., 100., 80., 0., 0., 0., 0., 0x112233ff, 0., 0);
+        image(media::Draw::whole(viewport, Arc::clone(&opaque)));
+        loom_blend(1, false);
+        loom_quad(20., 20., 20., 20., 0., 0., 0., 0., 0xffffffff, 0., 0);
+        let blended = end();
+        assert_eq!(visible_tail(blended.items(), viewport, 1.).len(), blended.items().len());
+        reset();
     }
 }

@@ -1,4 +1,4 @@
-use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, projected, rounded, seen};
+use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, blended, edges, projected, rounded, seen};
 use crate::desktop::{
     media,
     stage::{Shape, Stage, layer::{is_on_grid, touches, whole_pixels}, rect},
@@ -104,7 +104,7 @@ pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn:
         let t = t.on_grid(x, y, scale);
         let turned = if t.is_flat() {
             let mut turned = Pixmap::new(width, height)?;
-            let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t.flat), anti_alias: true, ..Paint::default() };
+            let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., blended(t.flat)), anti_alias: true, ..Paint::default() };
             let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t.flat)?;
             turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
             turned

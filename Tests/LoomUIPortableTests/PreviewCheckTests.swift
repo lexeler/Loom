@@ -88,9 +88,9 @@ final class PreviewCheckTests: XCTestCase {
     }
 
     func testABudgetOverItsLimitNamesTheReason() throws {
-        let report = try budget("Text(\"Short\")", limits: #"{"memoryMB": 1e9, "cpuMs": 0, "firstFrameMs": 1e9, "prepareMs": 1e9, "frameMs": 1e9, "hitches": 1000}"#)
+        let report = try budget("Text(\"Short\")", limits: #"{"memoryMB": 1e9, "cpuMs": 1e9, "firstFrameMs": 0, "prepareMs": 1e9, "frameMs": 1e9, "hitches": 1000}"#)
         XCTAssertEqual(report["passed"] as? Bool, false)
-        XCTAssertEqual((report["regressions"] as? [String])?.map { $0.prefix(6) }, ["cpuMs "])
+        XCTAssertEqual((report["regressions"] as? [String])?.map { $0.prefix(6) }, ["firstF"])
     }
 
     #if os(Linux)

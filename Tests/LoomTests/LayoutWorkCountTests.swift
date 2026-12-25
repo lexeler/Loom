@@ -484,4 +484,104 @@ final class LayoutWorkCountTests: XCTestCase {
             XCTAssertTrue(widths.contains(199), "\(words) words: \(widths)")
         }
     }
+
+    private final class WideningLog: TextMeasurer {
+        var widths: [CGFloat] = []
+        var stepWidth: CGFloat = 340
+
+        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+            widths.append(maxWidth)
+            let count = element.style.text.count
+            let lines = max(1, CGFloat((count + 39) / 40))
+            let w = min(maxWidth, stepWidth)
+            return CGSize(width: w, height: lines * 16)
+        }
+
+        func imageSize(_ element: Element) -> CGSize { .zero }
+    }
+
+    func testGrowingTextInsideMaxWidthContainerSkipsStaleNarrowWidth() throws {
+        let source = """
+        state answer = ""
+        HStack(spacing: 8, alignment: .bottom) {
+            Rect().frame(width: 34, height: 34)
+            VStack(spacing: 6, alignment: .leading) {
+                Text(answer)
+                Rect().frame(width: 21, height: 5)
+            }.padding(h: 12, v: 8).frame(maxWidth: 380)
+            Spacer()
+        }.padding(h: 12, v: 4)
+        """
+        let doc = try LoomCompiler.compile(source)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        let log = WideningLog()
+        let engine = LayoutEngine(measurer: log)
+        let viewport = CGSize(width: 520, height: 1000)
+        func step(_ chars: Int, width: CGFloat) -> [CGFloat] {
+            log.widths = []
+            log.stepWidth = width
+            let text = String(repeating: "a", count: chars)
+            runtime.set("answer", .string(text))
+            _ = runtime.flush()
+            engine.layout(runtime.root, in: viewport)
+            let fresh = LoomRuntime(document: doc, initialState: ["answer": .string(text)], trust: .app)
+            let freshLog = WideningLog()
+            freshLog.stepWidth = width
+            LayoutEngine(measurer: freshLog).layout(fresh.root, in: viewport)
+            var actual: [CGRect] = [], expected: [CGRect] = []
+            func collect(_ e: Element, _ out: inout [CGRect]) {
+                out.append(e.frame)
+                for c in e.layoutChildren { collect(c, &out) }
+            }
+            collect(runtime.root, &actual)
+            collect(fresh.root, &expected)
+            XCTAssertEqual(actual, expected)
+            return log.widths
+        }
+        _ = step(120, width: 340)
+        for (chars, width, stale) in [(160, CGFloat(348), CGFloat(340)), (200, 354, 348), (240, 356, 354)] {
+            let widths = step(chars, width: width)
+            XCTAssertEqual(widths.first, 356, "\(chars): \(widths)")
+            XCTAssertFalse(widths.contains(stale), "\(chars) should skip stale width \(stale): \(widths)")
+        }
+    }
+
+    func testMaxWidthClampingReusesMeasurementInHStack() throws {
+        let source = """
+        state wide = true
+        ScrollView {
+            HStack(spacing: 8) {
+                Rect().frame(width: 34, height: 34)
+                VStack(spacing: 4, alignment: .leading) {
+                    Text(wide ? "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen" : "short")
+                    Rect().frame(height: 10)
+                }.padding(h: 12, v: 8).frame(maxWidth: 380).id("bubble")
+                Spacer()
+            }
+        }
+        """
+        let doc = try LoomCompiler.compile(source)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        let measurer = RelayoutFuzzTests.Measurer()
+        let engine = LayoutEngine(measurer: measurer)
+        let viewport = CGSize(width: 520, height: 600)
+        _ = runtime.flush()
+        engine.layout(runtime.root, in: viewport)
+        let bubble = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "bubble"))
+        XCTAssertEqual(bubble.frame.width, 380)
+        let countBefore = engine.measureCount
+        let callsBefore = measurer.calls
+        XCTAssertEqual(engine.size(bubble, CGSize(width: 380, height: CGFloat.infinity)), bubble.frame.size)
+        XCTAssertEqual(engine.size(bubble, CGSize(width: 450, height: CGFloat.infinity)), bubble.frame.size)
+        XCTAssertEqual(engine.measureCount, countBefore)
+        XCTAssertEqual(measurer.calls, callsBefore)
+        for wide in [false, true] {
+            runtime.set("wide", .bool(wide))
+            _ = runtime.flush()
+            engine.layout(runtime.root, in: viewport)
+            let fresh = LoomRuntime(document: doc, initialState: ["wide": .bool(wide)], trust: .app)
+            LayoutEngine(measurer: RelayoutFuzzTests.Measurer()).layout(fresh.root, in: viewport)
+            XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "bubble")?.frame, LayoutEngine.descendant(of: fresh.root, id: "bubble")?.frame)
+        }
+    }
 }

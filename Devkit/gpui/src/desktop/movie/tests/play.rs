@@ -107,6 +107,24 @@ fn a_seek_shows_the_frame_of_its_time_in_the_right_colors() {
 }
 
 #[test]
+fn a_seek_ends_with_its_own_picture_on_the_screen() {
+    if !has_encoder() {
+        return;
+    }
+    let film = part(ROUND, 60, |index| planes(ROUND, move |_, _| [3 * index as u8 + 30; 3]));
+    let player = Player::new(&film.path);
+    player.event(0);
+    for index in [5, 40, 13, 51, 27].into_iter().cycle().take(60) {
+        *player.1.lock().unwrap() = Seen::default();
+        loom_film_seek(player.0, (2 * index + 1) * SECOND / 60);
+        player.event(3);
+        let found = f64::from(sample(player.1.lock().unwrap().pictures.last().expect("a picture"), 1)[0]);
+        let wanted = 16. + 219. * (3. * index as f64 + 30.) / 255.;
+        assert!((found - wanted).abs() < 1.5, "{index}: {found}, not {wanted}");
+    }
+}
+
+#[test]
 fn a_film_plays_in_real_time_to_its_end_and_a_closed_one_is_silent() {
     if !has_encoder() {
         return;

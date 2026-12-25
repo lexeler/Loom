@@ -15,19 +15,19 @@ struct PointerCapture {
 }
 
 final class PointerLock {
-    static var capture = PointerCapture.system
+    static var capture = RenderWindows.current.pointer
     static var hint: String? = "Press Esc to exit"
     static var scale = 1.0
     private(set) static var current: PointerLock?
 
     static var active: PointerLock? {
-        guard let look = current, look.window === Desktop.window else { return nil }
+        guard let look = current, look.window === RenderWindows.current else { return nil }
         if look.isValid { return look }
         look.release()
         return nil
     }
 
-    private let window = Desktop.window
+    private let window = RenderWindows.current
     private weak var screen: Screen?
     private weak var root: Screen?
     private weak var element: Element?
@@ -56,7 +56,7 @@ final class PointerLock {
     }
 
     private var isValid: Bool {
-        guard Self.capture.isLocked(), let root, Desktop.screen === root, !root.showsMenu, !root.editing, let element = target?.1 else { return false }
+        guard Self.capture.isLocked(), let root, RenderWindows.current.screen === root, !root.showsMenu, !root.editing, let element = target?.1 else { return false }
         return !element.style.disabled
     }
 
@@ -81,7 +81,7 @@ final class PointerLock {
     }
 
     static func frame(scale: Double) {
-        guard current == nil || current?.window === Desktop.window else { return }
+        guard current == nil || current?.window === RenderWindows.current else { return }
         Self.scale = scale
         guard let look = active else { return }
         guard look.collect() else { return look.release() }
@@ -104,7 +104,7 @@ final class PointerLock {
         }
     }
 
-    static func end(in window: HostWindow) {
+    static func end(in window: LoomRenderWindow) {
         guard let current, current.window === window else { return }
         current.release()
     }

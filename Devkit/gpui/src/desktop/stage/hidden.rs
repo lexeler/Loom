@@ -1,5 +1,5 @@
 use super::{Fill, Item, Shape};
-use crate::desktop::blur::REACH;
+use crate::desktop::{blur::REACH, media};
 use gpui::{Bounds, CornerCurve, Corners, Edges, Pixels, point, px};
 
 const ARC_INSET: f32 = 0.3;
@@ -7,25 +7,50 @@ const ARC_INSET: f32 = 0.3;
 impl Item {
     pub(super) fn hidden_by(&self, next: &Item, scale: f32) -> Option<Bounds<Pixels>> {
         let Shape::Shadow(casts, _, shadow) = &self.shape else { return None };
-        let Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) = &next.shape else { return None };
-        if shadow.inset || color.a < 1. {
+        if shadow.inset {
             return None;
         }
-        let Edges { top, right, bottom, left } = *edges;
-        let border = top.max(right).max(bottom).max(left);
-        let hidden = inside(&bounds.dilate(-border), radii, next.curve, &next.clip.intersect(&self.clip), scale)?;
+        let (bounds, radii, border) = match &next.shape {
+            Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) if color.a >= 1. => {
+                let Edges { top, right, bottom, left } = *edges;
+                (*bounds, *radii, top.max(right).max(bottom).max(left))
+            }
+            Shape::Image(draw) if draw.opacity >= 1. && media::is_opaque(&draw.data) => {
+                (draw.bounds.intersect(&draw.image), draw.radii, Pixels::ZERO)
+            }
+            _ => return None,
+        };
+        let clip = next.clip.intersect(&self.clip);
+        let hidden = inside_exact(&bounds.dilate(-border), &radii, next.curve, &clip, scale, border == Pixels::ZERO)?;
         let drawn = (*casts + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * REACH).intersect(&self.clip);
         (area(hidden) * 2. >= area(drawn)).then_some(hidden)
     }
 }
 
 pub(super) fn inside(bounds: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, clip: &Bounds<Pixels>, scale: f32) -> Option<Bounds<Pixels>> {
+    inside_exact(bounds, radii, curve, clip, scale, false)
+}
+
+pub(super) fn inside_exact(bounds: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, clip: &Bounds<Pixels>, scale: f32, exact_edges: bool) -> Option<Bounds<Pixels>> {
     let radius = radii.top_left.max(radii.top_right).max(radii.bottom_right).max(radii.bottom_left);
     let corner = if curve == CornerCurve::Circular { radius * ARC_INSET } else { radius };
-    let inner = bounds.dilate(-(corner + px(1. / scale))).intersect(clip);
+    let pad = px(1. / scale);
     let near = |at: Pixels| px((f32::from(at) * scale).ceil() / scale);
     let far = |at: Pixels| px((f32::from(at) * scale).floor() / scale);
-    let (left, top, right, bottom) = (near(inner.left()), near(inner.top()), far(inner.right()), far(inner.bottom()));
+    let (left, top, right, bottom) = if exact_edges && radius <= Pixels::ZERO {
+        let whole = |at: Pixels| {
+            let p = f32::from(at) * scale;
+            (p - p.round()).abs() < 1e-4
+        };
+        let l = if bounds.left() <= clip.left() && (bounds.left() <= clip.left() - pad || whole(bounds.left())) { clip.left() } else { (bounds.left() + pad).max(clip.left()) };
+        let t = if bounds.top() <= clip.top() && (bounds.top() <= clip.top() - pad || whole(bounds.top())) { clip.top() } else { (bounds.top() + pad).max(clip.top()) };
+        let r = if bounds.right() >= clip.right() && (bounds.right() >= clip.right() + pad || whole(bounds.right())) { clip.right() } else { (bounds.right() - pad).min(clip.right()) };
+        let b = if bounds.bottom() >= clip.bottom() && (bounds.bottom() >= clip.bottom() + pad || whole(bounds.bottom())) { clip.bottom() } else { (bounds.bottom() - pad).min(clip.bottom()) };
+        (near(l), near(t), far(r), far(b))
+    } else {
+        let inner = bounds.dilate(-(corner + pad)).intersect(clip);
+        (near(inner.left()), near(inner.top()), far(inner.right()), far(inner.bottom()))
+    };
     (right > left && bottom > top).then(|| Bounds::from_corners(point(left, top), point(right, bottom)))
 }
 
@@ -210,6 +235,47 @@ mod tests {
         }
         let whole = rect(10., 10., 20., 20.);
         assert_eq!(around(whole, whole).count(), 0);
+        reset();
+    }
+
+    #[test]
+    fn an_opaque_image_right_after_a_shadow_hides_it_without_visual_change() {
+        use gpui::{BgraImage, ImageFrame, RenderImage};
+        use std::{sync::Arc, time::Duration};
+        let _guard = exclusive();
+        let opaque_bytes = vec![255u8; 40 * 40 * 4];
+        let opaque = Arc::new(RenderImage::from_frames([ImageFrame {
+            image: BgraImage::from_premultiplied_bgra(40, 40, opaque_bytes).unwrap(),
+            delay: Duration::ZERO,
+        }]));
+        let mut clear_bytes = vec![255u8; 40 * 40 * 4];
+        clear_bytes[3] = 128;
+        let translucent = Arc::new(RenderImage::from_frames([ImageFrame {
+            image: BgraImage::from_premultiplied_bgra(40, 40, clear_bytes).unwrap(),
+            delay: Duration::ZERO,
+        }]));
+        assert!(media::is_opaque(&opaque));
+        assert!(!media::is_opaque(&translucent));
+
+        reset();
+        begin(rect(0., 0., WIDE, HIGH), 1.);
+        loom_shadow(0., 0., WIDE, HIGH, 0., 0., 0., 0., -4., 0., 18., 0., false, 0x00000040);
+        super::super::image(media::Draw::whole(rect(0., 0., WIDE, HIGH), Arc::clone(&opaque)));
+        STAGE.with_borrow(|s| {
+            let [shadow, img] = s.frame.items.as_slice() else { panic!() };
+            let occluded = shadow.hidden_by(img, 1.).unwrap();
+            assert_eq!(occluded, rect(0., 0., WIDE, HIGH));
+            assert_eq!(around(shadow.clip, occluded).count(), 0);
+        });
+
+        reset();
+        begin(rect(0., 0., WIDE, HIGH), 1.);
+        loom_shadow(0., 0., WIDE, HIGH, 0., 0., 0., 0., -4., 0., 18., 0., false, 0x00000040);
+        super::super::image(media::Draw::whole(rect(0., 0., WIDE, HIGH), Arc::clone(&translucent)));
+        STAGE.with_borrow(|s| {
+            let [shadow, img] = s.frame.items.as_slice() else { panic!() };
+            assert_eq!(shadow.hidden_by(img, 1.), None);
+        });
         reset();
     }
 }

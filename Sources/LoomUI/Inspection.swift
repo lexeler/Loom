@@ -10,8 +10,10 @@ extension LoomView {
         RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
+    public func isRendered(_ e: Element) -> Bool { e.rendered }
+
     public func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
+        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
     }
 
     public func renderedFrame(_ e: Element) -> CGRect {

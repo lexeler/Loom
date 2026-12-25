@@ -88,6 +88,57 @@ final class HoldsFirstTests: XCTestCase {
         try (1...steps.count).map { name(try picture(Stage(source, steps, reusesImages: reusesImages), $0)) }
     }
 
+    #if LOOM_CAPTURE
+    func testOneBlankFrameWhileOpeningAPhoto() throws {
+        for hold in [false, true] {
+            let findings = try checkPictures([Self.red, nil, Self.red], hold: hold)
+            XCTAssertEqual(findings.map(\.frame), hold ? [] : [1])
+            XCTAssertEqual(findings.map(\.element), hold ? [] : ["photo"])
+            XCTAssertEqual(findings.map(\.line), hold ? [] : [7])
+        }
+    }
+
+    func testAFirstLoadAReplacementAndALongerWaitAreNotFlashes() throws {
+        for colors in [[nil, nil, Self.red], [Self.red, nil, Self.green], [Self.red, nil, nil, Self.red], [Self.red, Self.green, Self.red]] {
+            XCTAssertTrue(try checkPictures(colors).isEmpty)
+        }
+    }
+
+    func testFlashesIgnoreAnAnimationAResizeAndAChangeOfRows() throws {
+        for changes in [CheckFrame.Changes(animating: true), .init(resized: true), .init(rows: true)] {
+            XCTAssertTrue(try checkPictures([Self.red, nil, Self.red], change: changes).isEmpty)
+        }
+    }
+
+    private func checkPictures(_ colors: [Ink?], hold: Bool = false, change: CheckFrame.Changes = .init()) throws -> [CheckFinding] {
+        let stage = try Stage(Self.source, [], state: ["hold": .bool(hold)])
+        let check = PictureFlashes()
+        var findings: [CheckFinding] = []
+        func image(_ element: Element) -> Element? {
+            if element.kind == .image { return element }
+            for child in element.children {
+                if let found = image(child) { return found }
+            }
+            return nil
+        }
+        var index = 0
+        try ScreenCheck.host(scale: 1) {
+            guard index < colors.count else { return false }
+            let color = colors[index]
+            stage.time = Double(index + 1) / 60
+            stage.run(.arrives("one", color))
+            stage.frame()
+            let photo = try XCTUnwrap(stage.screen.runtime.root.flatMap(image))
+            let item = CheckItem(element: photo, name: "photo", line: 7, origin: .zero, size: photo.frame.size, parent: nil, scrollers: [])
+            let frame = CheckFrame(data: "mock", step: "open", index: index, items: [item], changed: index == 1 ? change : .init(), screen: stage.screen)
+            findings += check.see(frame)
+            index += 1
+            return true
+        }
+        return findings + check.finish()
+    }
+    #endif
+
     func testLaterPicturesWaitUntilTheModifierIsOff() throws {
         let steps: [Step] = [.arrives("one", Self.red), .arrives("one", Self.green), .arrives("one", Self.blue), .sets("side", .int(44)), .sets("hold", .bool(false)), .arrives("one", Self.red)]
         for effect in ["", ".layerEffect(\"grayscale\", 0)"] {

@@ -32,6 +32,12 @@ struct GLTFJointEntry {
 }
 
 struct GLTFDocument {
+    private struct FinishKey: Hashable {
+        var occlusion: Int?
+        var strength: Float
+        var metalRough: Int?
+    }
+
     struct TextureKey: Hashable {
         let image: Int
         let keepsAlpha: Bool
@@ -57,11 +63,12 @@ struct GLTFDocument {
     var skinJointMap: [[UInt16]] = []
     var textures: [ModelPreviewPayload.Texture] = []
     var textureForImage: [TextureKey: Int32] = [:]
-    private var baseColorUV: [Int: GLTFTextureCoordinates] = [:]
+    private var materialUV: [Int: GLTFTextureCoordinates] = [:]
+    private var finishTextures: [FinishKey: Int32] = [:]
     private var metalRoughAverages: [Int: (Float, Float)] = [:]
     private var unreadableMetalRough: Set<Int> = []
     private var coordinateSets: [Int: Set<String>]?
-    private var glowUV: Set<Int> = []
+    private var mapUV: Set<Int> = []
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
@@ -90,6 +97,7 @@ struct GLTFDocument {
         }
         let paintings = textures.count
         for (i, m) in materialsJSON.enumerated() { addEmission(m, index: i, to: &materials[i]) }
+        for (i, m) in materialsJSON.enumerated() { try addSurfaceMaps(m, index: i, to: &materials[i]) }
         var defaultMaterial: Int32 = -1
         var meshes: [ModelPreviewPayload.Mesh] = []
         for isHidden in [false, true] where meshes.isEmpty {
@@ -138,7 +146,10 @@ struct GLTFDocument {
             clips = try animation.clips(nodeJoints: nodeJoints)
         }
         var payload = ModelPreviewPayload(meshes: meshes, materials: materials, textures: textures, skeleton: skeleton, animations: clips)
-        if payload.estimatedEncodedBytes().map({ $0 > limits.maxPayloadBytes }) ?? true { payload.leaveOutColorsAndGlow(after: paintings) }
+        if payload.estimatedEncodedBytes().map({ $0 > limits.maxPayloadBytes }) ?? true {
+            for (i, m) in materialsJSON.enumerated() where Int(payload.materials[i].finishTexture) >= paintings { try addAverages(m, to: &payload.materials[i]) }
+            payload.leaveOutColorsGlowAndMaps(after: paintings)
+        }
         return payload
     }
 
@@ -387,9 +398,9 @@ struct GLTFDocument {
             normals = try store.floats(ni, [.vec3], what: "\(what) NORMAL")
         }
         let material = try J.optionalIndex(p, "material", below: materialsJSON.count, what: what)
-        let mapping = material.flatMap { baseColorUV[$0] }
+        let mapping = material.flatMap { materialUV[$0] }
         let uvs: [Float]
-        if let material, glowUV.contains(material) {
+        if let material, mapUV.contains(material) {
             uvs = (try? GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)) ?? []
         } else {
             uvs = try GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)
@@ -575,27 +586,20 @@ struct GLTFDocument {
             guard let v = J.floats(raw, count: 4) else { throw GLTFError.malformed("material \(index) baseColorFactor is invalid") }
             color = GF4(GLTFMath.srgb(v[0]), GLTFMath.srgb(v[1]), GLTFMath.srgb(v[2]), min(1, max(0, v[3])))
         }
-        var metal = Float(J.number(pbr["metallicFactor"]) ?? 1)
-        var rough = Float(J.number(pbr["roughnessFactor"]) ?? 1)
+        let metal = Float(J.number(pbr["metallicFactor"]) ?? 1)
+        let rough = Float(J.number(pbr["roughnessFactor"]) ?? 1)
         var texture: Int32 = -1
         if let raw = pbr["baseColorTexture"] {
             let what = "material \(index) baseColorTexture"
             guard let info = J.object(raw) else { throw GLTFError.malformed("\(what) is invalid") }
             let ti = try J.requiredIndex(info, "index", below: texturesJSON.count, what: what)
-            baseColorUV[index] = try GLTFTextureCoordinates(info: info, material: index)
+            materialUV[index] = try GLTFTextureCoordinates(info: info, material: index)
             texture = try loadTexture(ti, keepsAlpha: (J.string(m["alphaMode"]) ?? "OPAQUE") != "OPAQUE")
-        }
-        if let info = J.object(pbr["metallicRoughnessTexture"]), let ti = J.index(info["index"]), ti < texturesJSON.count,
-           let averages = try averageMetalRough(ti) {
-            rough *= averages.0
-            metal *= averages.1
         }
         let extensions = J.object(m["extensions"]) ?? [:]
         let unlit = extensions["KHR_materials_unlit"] != nil
-        metal = min(1, max(0, metal))
-        rough = min(1, max(0, rough))
         let name = GLTFNames.sanitize(J.string(m["name"]), fallback: "", maxBytes: limits.maxNameBytes)
-        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name,
+        return ModelPreviewPayload.Material(color: color, metalness: min(1, max(0, metal)), roughness: min(1, max(0, rough)), texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name,
                                             coverage: coverage(m), wrap: texture >= 0 ? wrap(J.object(pbr["baseColorTexture"])) : .init())
     }
 
@@ -627,11 +631,11 @@ struct GLTFDocument {
         guard let raw = m["emissiveTexture"] else { return material.emission = .init(color: color) }
         guard let info = J.object(raw), let ti = J.index(info["index"]), ti < texturesJSON.count,
               let mapping = try? GLTFTextureCoordinates(info: info, material: index, texture: "emissiveTexture") ?? .plain else { return }
-        guard material.texture < 0 ? provides(mapping.attribute, material: index) : mapping == baseColorUV[index] ?? .plain,
+        guard material.texture < 0 ? provides(mapping.attribute, material: index) : mapping == materialUV[index] ?? .plain,
               let texture = try? loadTexture(ti, keepsAlpha: false), texture >= 0 else { return }
         if material.texture < 0 {
-            baseColorUV[index] = mapping
-            glowUV.insert(index)
+            materialUV[index] = mapping
+            mapUV.insert(index)
         }
         material.emission = .init(color: color, texture: texture, wrap: wrap(info))
     }
@@ -649,6 +653,69 @@ struct GLTFDocument {
             coordinateSets = sets
         }
         return coordinateSets?[material]?.contains(attribute) == true
+    }
+
+    private mutating func addSurfaceMaps(_ m: JObject, index: Int, to material: inout ModelPreviewPayload.Material) throws {
+        if material.lighting != .constant {
+            let pbr = J.object(m["pbrMetallicRoughness"]) ?? [:], normals = J.object(m["normalTexture"]), shades = J.object(m["occlusionTexture"])
+            var wrap = material.texture < 0 ? nil : material.wrap
+            if let ti = surfaceMap(normals, "normalTexture", material: index, hasTexture: material.texture >= 0, &wrap) {
+                material.normalTexture = try loadTexture(ti, keepsAlpha: false)
+                if material.normalTexture >= 0, material.normalTexture != material.texture {
+                    GLTFFinish.raise(&textures[Int(material.normalTexture)])
+                }
+                material.normalScale = J.number(normals?["scale"]).map(Float.init) ?? 1
+                if !material.normalScale.isFinite { material.normalTexture = -1 }
+            }
+            let gloss = surfaceMap(J.object(pbr["metallicRoughnessTexture"]), "metallicRoughnessTexture", material: index, hasTexture: material.texture >= 0, &wrap)
+            let shade = surfaceMap(shades, "occlusionTexture", material: index, hasTexture: material.texture >= 0, &wrap)
+            let strength = J.number(shades?["strength"]).map { Float(min(1, max(0, $0))) } ?? 1
+            material.finishTexture = try loadFinish(occlusion: strength > 0 ? shade : nil, strength: strength, metalRough: gloss)
+            if let wrap, material.normalTexture >= 0 || material.finishTexture >= 0 { material.wrap = wrap }
+            if material.finishTexture >= 0, gloss != nil { return }
+        }
+        try addAverages(m, to: &material)
+    }
+
+    private mutating func addAverages(_ m: JObject, to material: inout ModelPreviewPayload.Material) throws {
+        guard let ti = J.index(J.object(J.object(m["pbrMetallicRoughness"])?["metallicRoughnessTexture"])?["index"]), ti < texturesJSON.count,
+              let averages = try averageMetalRough(ti) else { return }
+        material.roughness *= averages.0
+        material.metalness *= averages.1
+    }
+
+    private mutating func surfaceMap(_ info: JObject?, _ name: String, material: Int, hasTexture: Bool, _ shared: inout ModelPreviewPayload.Wrap?) -> Int? {
+        guard let info, let ti = J.index(info["index"]), ti < texturesJSON.count,
+              let own = try? GLTFTextureCoordinates(info: info, material: material, texture: name) ?? .plain, provides(own.attribute, material: material) else { return nil }
+        let isFirst = !hasTexture && !mapUV.contains(material), wrap = wrap(info)
+        guard isFirst || own == materialUV[material] ?? .plain, shared == nil || shared == wrap else { return nil }
+        shared = wrap
+        if isFirst {
+            materialUV[material] = own
+            mapUV.insert(material)
+        }
+        return ti
+    }
+
+    private mutating func loadFinish(occlusion: Int?, strength: Float, metalRough: Int?) throws -> Int32 {
+        let key = FinishKey(occlusion: occlusion.flatMap(imageIndex), strength: strength, metalRough: metalRough.flatMap(imageIndex))
+        guard key.occlusion != nil || key.metalRough != nil else { return -1 }
+        if let metalRough, key.occlusion == key.metalRough, strength == 1 { return try loadTexture(metalRough, keepsAlpha: false) }
+        if let found = finishTextures[key] { return found }
+        finishTextures[key] = -1
+        guard textures.count < limits.maxTextures else { return -1 }
+        let shade = try key.occlusion.flatMap { try surfaceImage($0) }, gloss = try key.metalRough.flatMap { try surfaceImage($0) }
+        guard gloss != nil || key.metalRough == nil, let packed = GLTFFinish.packed(occlusion: shade, strength: strength, metalRough: gloss),
+              textureBytes + packed.pixels.count <= limits.maxTextureBytes else { return -1 }
+        let index = Int32(textures.count)
+        textures.append(packed)
+        textureBytes += packed.pixels.count
+        finishTextures[key] = index
+        return index
+    }
+
+    private func surfaceImage(_ image: Int) throws -> ModelPreviewPayload.Texture? {
+        try imageData(image).flatMap { GLTFImages.rgba($0, maxDimension: limits.maxTextureDimension, maxSourcePixels: options.maxSourceImagePixels, keepsAlpha: false) }
     }
 
     private func imageIndex(forTexture ti: Int) -> Int? {
@@ -723,9 +790,13 @@ struct GLTFDocument {
 }
 
 private extension ModelPreviewPayload {
-    mutating func leaveOutColorsAndGlow(after count: Int) {
+    mutating func leaveOutColorsGlowAndMaps(after count: Int) {
         for i in meshes.indices { meshes[i].colors = [] }
         for i in materials.indices where Int(materials[i].emission.texture) >= count { materials[i].emission = Emission() }
+        for i in materials.indices {
+            if Int(materials[i].normalTexture) >= count { materials[i].normalTexture = -1 }
+            if Int(materials[i].finishTexture) >= count { materials[i].finishTexture = -1 }
+        }
         textures.removeLast(textures.count - count)
     }
 }

@@ -560,6 +560,21 @@ impl Store {
 
 thread_local! {
     static STORE: RefCell<Store> = RefCell::default();
+    static OPAQUE: RefCell<HashMap<usize, bool>> = RefCell::default();
+}
+
+pub fn is_opaque(image: &RenderImage) -> bool {
+    OPAQUE.with_borrow_mut(|known| {
+        if let Some(&opaque) = known.get(&image.id.0) {
+            return opaque;
+        }
+        let opaque = image.as_bytes(0).is_some_and(|bytes| !bytes.is_empty() && bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
+        if known.len() >= 2048 {
+            known.clear();
+        }
+        known.insert(image.id.0, opaque);
+        opaque
+    })
 }
 
 pub struct Draw {
@@ -630,6 +645,7 @@ pub fn cpu_bytes() -> usize {
 
 pub fn reset() {
     pixels::reset();
+    OPAQUE.with_borrow_mut(HashMap::clear);
     let next = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     STORE.with_borrow_mut(|s| {
         s.generation = next;

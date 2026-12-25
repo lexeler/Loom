@@ -182,6 +182,67 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
 
+    func testAPressOutlivesNewTitlesUnlessASegmentGoesAway() throws {
+        let saved = (LoomMetalGlass.enabled, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion)
+        (LoomMetalGlass.enabled, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion) = (false, { true }, { false })
+        defer { (LoomMetalGlass.enabled, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion) = saved }
+        let window = window()
+        defer { window.close() }
+        let titles = "[\"One\", \"Two\", \"Three\"]", renamed = "[\"One\", \"Two\", \"Three new\"]"
+        for (next, options, picks, rests) in [
+            (renamed, "", "1", 1), ("[\"One\", \"Two\", \"Three\", \"Four\"]", "", "1", 1), ("[\"One\", \"Two\"]", "", "", 0),
+            (titles, ", overlapping: true", "1", 1), (renamed, ", overlapping: true", "", 0),
+        ] {
+            let view = try makeView("""
+            state tab = 0
+            state picks = ""
+            state later = false
+            ZStack { Segments(titles: later ? \(next) : \(titles), selected: tab\(options)).onChange { picks = picks + "\\(newValue)"; tab = newValue }.id("tabs") }
+            """, window: window)
+            let segments = try XCTUnwrap(view.element(id: "tabs"))
+            let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
+            let frame = view.renderedFrame(segments)
+            let point = CGPoint(x: frame.minX + layer.slotFrames[1].midX, y: frame.midY)
+            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+            XCTAssertTrue(layer.isTracking)
+            view.runtime.set("later", .bool(true))
+            view.updateNow()
+            XCTAssertEqual(layer.isTracking, rests == 1, next + options)
+            XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, next + options)
+            if !options.isEmpty, rests == 0 { XCTAssertFalse(layer.lens.isLifted) }
+            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), next + options)
+            XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, next + options)
+        }
+    }
+
+    func testAReleaseIsJudgedByTheValueThatTheDocumentHasThen() throws {
+        let window = window()
+        defer { window.close() }
+        for (options, start, next, inside, picks, rests) in [
+            ("", 1, 2, true, "1", 1), ("", 0, 1, true, "", 1), ("", 0, 2, false, "", 2), (", overlapping: true", 0, 2, true, "", 2),
+        ] {
+            let view = try makeView("""
+            state tab = \(start)
+            state picks = ""
+            ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab\(options)).onChange { picks = picks + "\\(newValue)"; tab = newValue }.id("tabs") }
+            """, window: window)
+            let segments = try XCTUnwrap(view.element(id: "tabs"))
+            let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
+            let frame = view.renderedFrame(segments)
+            let point = CGPoint(x: frame.minX + layer.slotFrames[1].midX, y: frame.midY)
+            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+            view.runtime.set("tab", .int(next))
+            view.updateNow()
+            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: inside ? point : CGPoint(x: point.x, y: frame.maxY + 30)))
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(start) \(next)\(options)")
+            XCTAssertEqual(view.runtime.value(of: "tab"), .int(rests), "\(start) \(next)\(options)")
+            XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, "\(start) \(next)\(options)")
+        }
+    }
+
     func testUpAndDownArrowsMoveAFocusedVerticalSlider() throws {
         let window = window()
         defer { window.close() }

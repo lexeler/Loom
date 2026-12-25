@@ -86,14 +86,31 @@ final class TextLayout {
         let flowed: [LoomClusterBreaker.Measurer.Line]
         var origins: [CGPoint], size: CGSize, breakWidth = width
         indent = LoomFirstLineIndent(CGFloat(key.indent), in: width, fromRight: key.indentsFromRight)
+        let streamKey = key.quotes.isEmpty && key.indent == 0 && limit == Int.max && key.truncation != .balance && !key.editing && !key.secret && key.spans.count > 1
+            ? Typesetter.StreamLayoutKey(start: key.spans[0].hashValue, width: key.width, face: face, lineHeight: key.lineHeight, truncation: key.truncation, natural: key.natural)
+            : nil
         if key.quotes.isEmpty {
             var flow = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: width, indent: indent)
+            if let streamKey, split.grewFrom != 0, let previous = type.streamLayout(for: streamKey),
+               previous.splitId == split.grewFrom, previous.grid == grid, previous.lines.count >= 3 {
+                let safe = breaker.unchangedBreakLength
+                var kept = 0
+                while kept + 1 < previous.lines.count, NSMaxRange(previous.lines[kept + 1].characterRange) <= safe {
+                    kept += 1
+                }
+                if kept > 0 {
+                    flow.reuse(previous.lines[..<kept], widths: previous.widths, next: previous.lines[kept].characterRange.location)
+                }
+            }
             breakWidth = key.truncation == .balance && limit == .max ? measurer.balancedWidth(width) : width
             flow.wrap(measurer, breakWidth: breakWidth, limit: limit, clips: key.truncation == .clip) { start, count, room in
                 let fitted = last(start, count, room)
                 return (fitted.line, fitted.source)
             }
             (flowed, origins, size, truncated) = (flow.lines, flow.origins, flow.size, flow.truncated)
+            if let streamKey, !truncated, flowed.count >= 3 {
+                type.keepStreamLayout(Typesetter.StreamLayout(splitId: split.id, grid: grid, lines: flowed, widths: flow.widths), for: streamKey)
+            }
             boxes = []
         } else {
             let layout = TextQuoteLayout(measurer, length: text.length, width: width, limit: limit, quotes: key.quotes.map { ($0.range, $0.quote) },
@@ -119,40 +136,70 @@ final class TextLayout {
             if size.width > 0, room ?? .infinity > size.width { wider.append((line.characterRange, inset, room)) }
         }
         size.width = breaker.size(size.width, width: width, keeping: wider)
-        let string = text.string, utf8 = Array(string.utf8), isHardEnd = utf8.last == 0x0A
+        let string = text.string
+        let utf8View = string.utf8
+        let utf8Count = utf8View.count
+        let isHardEnd = string.last?.isNewline == true
         let utf16Count = string.utf16.count
-        let isASCII = utf8.count == utf16Count
-        var utf16ToUtf8: [Int] = []
-        if !isASCII {
-            utf16ToUtf8.reserveCapacity(utf16Count + 1)
-            var byteIndex = 0
-            while byteIndex < utf8.count {
-                let lead = utf8[byteIndex]
-                utf16ToUtf8.append(byteIndex)
-                if lead < 0x80 {
-                    byteIndex += 1
-                } else if lead < 0xE0 {
-                    byteIndex += 2
-                } else if lead < 0xF0 {
-                    byteIndex += 3
-                } else {
-                    utf16ToUtf8.append(byteIndex)
-                    byteIndex += 4
-                }
+        let isASCII = utf8Count == utf16Count
+        var utf8Cursor = utf8View.startIndex
+        var utf8Pos = 0
+        var utf16Pos = 0
+        func byte(_ offset: Int) -> Int {
+            if isASCII { return min(offset, utf8Count) }
+            let target = min(offset, utf16Count)
+            if target < utf16Pos {
+                utf8Cursor = utf8View.startIndex
+                utf8Pos = 0
+                utf16Pos = 0
             }
-            utf16ToUtf8.append(utf8.count)
+            while utf16Pos < target, utf8Cursor < utf8View.endIndex {
+                let lead = utf8View[utf8Cursor]
+                let step: Int
+                let units: Int
+                if lead < 0x80 {
+                    step = 1
+                    units = 1
+                } else if lead < 0xE0 {
+                    step = 2
+                    units = 1
+                } else if lead < 0xF0 {
+                    step = 3
+                    units = 1
+                } else {
+                    step = 4
+                    units = 2
+                }
+                if utf16Pos + units > target { break }
+                utf8Cursor = utf8View.index(utf8Cursor, offsetBy: step)
+                utf8Pos += step
+                utf16Pos += units
+            }
+            return utf8Pos
         }
-        func byte(_ offset: Int) -> Int { isASCII ? offset : utf16ToUtf8[min(offset, utf16ToUtf8.count - 1)] }
         func end(_ line: LoomClusterBreaker.Measurer.Line) -> Int {
             let end = byte(NSMaxRange(line.characterRange))
-            return end > 0 && line.characterRange.length > 0 && utf8[end - 1] == 0x0A ? end - 1 : end
+            guard end > 0, line.characterRange.length > 0 else { return end }
+            if isASCII {
+                return utf8View[utf8View.index(utf8View.startIndex, offsetBy: end - 1)] == 0x0A ? end - 1 : end
+            }
+            return utf8View[utf8View.index(before: utf8Cursor)] == 0x0A ? end - 1 : end
         }
         ellipsisAt = flowed.last.flatMap { last in
             guard last.cut != nil else { return nil }
             return min(text.length - 1, breaker.clusterEnd(at: last.characterRange.location, width: lastRoom))
         }
-        var bounds = flowed.map { byte($0.characterRange.location)..<end($0) }
-        var cuts = flowed.map { $0.cut.map { byte($0.lowerBound)..<byte($0.upperBound) } }
+        var bounds: [Range<Int>] = []
+        var cuts: [Range<Int>?] = []
+        bounds.reserveCapacity(flowed.count)
+        cuts.reserveCapacity(flowed.count)
+        for line in flowed {
+            let lo = byte(line.characterRange.location)
+            let cut = line.cut.map { byte($0.lowerBound)..<byte($0.upperBound) }
+            let hi = end(line)
+            bounds.append(lo..<hi)
+            cuts.append(cut)
+        }
         if key.editing, isHardEnd, !truncated, bounds.count < limit {
             let last = string.utf8.count
             bounds.append(last..<last)
@@ -468,17 +515,38 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     final class Split {
+        let id: Int
+        let grewFrom: Int
         let spans: [Span]
         let text: LoomClusterText
         let breaker: LoomClusterBreaker
 
-        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
+        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, id: Int, growing earlier: Split?) {
+            self.id = id
             self.spans = spans
             text = LoomClusterText(spans.map { span in
                 .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
             }, shaper: shaper)
-            breaker = text.breaker(growing: earlier?.breaker)
+            let built = text.breaker(growing: earlier?.breaker)
+            breaker = built
+            grewFrom = built.unchangedBreakLength > 0 ? (earlier?.id ?? 0) : 0
         }
+    }
+
+    fileprivate struct StreamLayoutKey: Hashable {
+        let start: Int
+        let width: Double
+        let face: Face
+        let lineHeight: Double?
+        let truncation: Truncation
+        let natural: Bool
+    }
+
+    fileprivate struct StreamLayout {
+        let splitId: Int
+        let grid: LoomLineGrid
+        let lines: [LoomClusterBreaker.Measurer.Line]
+        let widths: [CGFloat]
     }
 
     var palette: Palette { didSet { generation += 1 } }
@@ -512,6 +580,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private var olderSplits: [Int: [Split]] = [:]
     private var starts: [Int: Split] = [:]
     private var olderStarts: [Int: Split] = [:]
+    private var streamLayouts: [StreamLayoutKey: StreamLayout] = [:]
+    private var olderStreamLayouts: [StreamLayoutKey: StreamLayout] = [:]
+    private var nextSplitId = 0
     private var splitLength = 0
     static let splitCapacity = 1 << 15
     private(set) var secrets: [String: String] = [:]
@@ -542,6 +613,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         guard frame % 8 == 0 else { return }
         (olderSplits, splits, splitLength) = (splits, [:], 0)
         (olderStarts, starts) = (starts, [:])
+        (olderStreamLayouts, streamLayouts) = (streamLayouts, [:])
         let stale = blocks.compactMap { key, block in block.stamp + (block.lines > 24 ? 8 : 128) > frame ? nil : key }
         for key in stale { blocks[key] = nil }
         for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
@@ -584,12 +656,27 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return made
     }
 
+    fileprivate func streamLayout(for key: StreamLayoutKey) -> StreamLayout? {
+        streamLayouts[key] ?? olderStreamLayouts[key]
+    }
+
+    fileprivate func keepStreamLayout(_ layout: StreamLayout, for key: StreamLayoutKey) {
+        streamLayouts[key] = layout
+    }
+
     fileprivate func split(_ spans: [Span], keeps: Bool = true) -> Split {
         let mark = spans.hashValue
         if let made = splits[mark]?.first(where: { $0.spans == spans }) { return made }
         let start = spans.count > 1 ? spans[0].hashValue : nil
         let earlier = start.flatMap { starts[$0] ?? olderStarts[$0] }
-        let made = olderSplits[mark]?.first { $0.spans == spans } ?? Split(spans, shaper, growing: earlier)
+        let made: Split
+        if let known = olderSplits[mark]?.first(where: { $0.spans == spans }) {
+            made = known
+        } else {
+            nextSplitId &+= 1
+            if nextSplitId == 0 { nextSplitId = 1 }
+            made = Split(spans, shaper, id: nextSplitId, growing: earlier)
+        }
         guard keeps, splitLength + made.text.length <= Self.splitCapacity else { return made }
         splitLength += made.text.length
         splits[mark, default: []].append(made)
@@ -774,12 +861,20 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let units = rich.string.utf16, length = units.count
         var spans: [Span] = [], marks: [Mark] = [], backgrounds: [LoomSpanBackground<Ink>] = [], pictures: [(name: String, size: CGSize?)] = []
         var offset = 0
+        var cursor = units.startIndex
+        var cursorOffset = 0
         for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= length {
             let piece: String
             if run.location == 0 && run.length == length {
                 piece = rich.string
             } else {
-                let start = units.index(units.startIndex, offsetBy: run.location), part = units[start..<units.index(start, offsetBy: run.length)]
+                let start = run.location >= cursorOffset
+                    ? units.index(cursor, offsetBy: run.location - cursorOffset)
+                    : units.index(units.startIndex, offsetBy: run.location)
+                let end = units.index(start, offsetBy: run.length)
+                cursor = end
+                cursorOffset = run.location + run.length
+                let part = units[start..<end]
                 piece = String(part) ?? String(decoding: part, as: UTF16.self)
             }
             var font = spec
@@ -918,11 +1013,6 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)
     }
 
-    func segmentWidths(_ options: [LoomSegmentOption], _ element: Element) -> [CGFloat] {
-        let face = palette.face(element.effectiveFont)
-        return options.map { line($0.title, face, Ink(0, 0, 0)).size.width + $0.iconsWidth + 32 }
-    }
-
     func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
@@ -950,8 +1040,4 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             return nil
         }
     }
-}
-
-extension LoomSegmentOption {
-    var iconsWidth: CGFloat { icons.isEmpty ? 0 : CGFloat(icons.count) * 19 + 1 }
 }

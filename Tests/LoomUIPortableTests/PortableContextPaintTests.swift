@@ -27,7 +27,7 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     private final class Backend: LoomContextPictureBackend, LoomInkBackend {
-        var texts = 0, regions: [CGRect] = []
+        var texts = 0, regions: [CGRect] = [], ink: ((Int, Int) -> [UInt8])?
 
         func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
         func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool { false }
@@ -41,7 +41,8 @@ final class PortableContextPaintTests: XCTestCase {
                 for x in 0 ..< width {
                     let point = CGPoint(x: frame.minX + (CGFloat(x) + 0.5) / scale, y: frame.minY + (CGFloat(y) + 0.5) / scale)
                     guard area.contains(point) else { continue }
-                    for channel in 0 ..< 4 { pixels[(y * width + x) * 4 + channel] = 255 }
+                    let color = ink?(x, y) ?? [255, 255, 255, 255]
+                    for channel in 0 ..< 4 { pixels[(y * width + x) * 4 + channel] = color[channel] }
                 }
             }
             return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels)
@@ -278,6 +279,34 @@ final class PortableContextPaintTests: XCTestCase {
         for y in 0 ..< 40 {
             for x in 0 ..< 40 where !(2 ..< 17).contains(x) || !(3 ..< 9).contains(y) { XCTAssertEqual(boxed.alpha(x, y), 0) }
         }
+    }
+
+    func testUprightTextKeepsEveryPixelOfItsPicture() {
+        LoomTextShapers.current = Shaper()
+        let backend = Backend()
+        LoomPictureBackends.current = backend
+        defer {
+            LoomTextShapers.reset()
+            LoomPictureBackends.current = nil
+        }
+        backend.ink = { x, y in [UInt8(x * 3 % 200), UInt8(y * 5 % 200), UInt8((x + y) % 200), 200] }
+        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        for scale in [CGFloat(1), 1.5, 2] {
+            for place in [CGPoint(x: 2, y: 3), CGPoint(x: 5.3, y: 7.7), CGPoint(x: -12.4, y: -4.1), CGPoint(x: 22.6, y: 33.2)] {
+                let text = Paint.text(LoomContextText(label, at: place)), picture = shot(text, scale: scale)
+                let left = Int(((place.x - 2) * scale).rounded()), top = Int(((place.y - 2) * scale).rounded())
+                XCTAssertGreaterThan(picture.painted, 0)
+                for y in 0 ..< picture.height {
+                    for x in 0 ..< picture.width where picture.alpha(x, y) > 0 { XCTAssertEqual(picture.pixel(x, y), backend.ink?(x - left, y - top)) }
+                }
+                let clipped = shot(.clipped(.ellipse(whole), [text]), scale: scale), middle = Int(20 * scale)
+                XCTAssertEqual(clipped.pixel(middle, middle), picture.pixel(middle, middle))
+                XCTAssertEqual(clipped.alpha(0, 0), 0)
+            }
+        }
+        let turned = shot(.transformed(LoomTransform(rotationAngle: 0.4), [.text(LoomContextText(label, at: CGPoint(x: 6, y: 3)))]))
+        XCTAssertGreaterThan(turned.painted, 100)
+        XCTAssertEqual(turned.alpha(39, 0), 0)
     }
 
     func testPreparedInkIsAskedOnlyForTheDirtyPart() throws {

@@ -51,7 +51,7 @@ impl Sprites {
                 return None;
             }
             let mut map = Pixmap::new(width as u32 + 2, height as u32 + 2)?;
-            overlay(&mut map, [1, 1], width, &pixels, 1., None);
+            overlay(&mut map, [1, 1], width, &pixels, 1., None, None);
             if self.bytes() + map.data().len() > MAX_BYTES {
                 self.kept.retain(|_, sprite| sprite.idle == 0);
                 if self.bytes() + map.data().len() > MAX_BYTES {

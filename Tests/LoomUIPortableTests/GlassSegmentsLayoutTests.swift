@@ -1,5 +1,5 @@
 import XCTest
-import LoomCore
+@testable import LoomCore
 @testable import LoomUI
 
 final class GlassSegmentsLayoutTests: XCTestCase {

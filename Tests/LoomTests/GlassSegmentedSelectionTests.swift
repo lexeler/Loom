@@ -1,5 +1,5 @@
 import XCTest
-import LoomCore
+@testable import LoomCore
 
 final class GlassSegmentedSelectionTests: XCTestCase {
     func testSelectionFollowsTheValueButNotItsOwnRelease() {

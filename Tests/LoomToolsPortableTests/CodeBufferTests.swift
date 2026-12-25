@@ -53,6 +53,49 @@ final class CodeBufferTests: XCTestCase {
         XCTAssertEqual(code.text, "xabce")
     }
 
+    func testUndoTakesBackOnlyWhatJoinedALetter() {
+        for (letter, mark) in [("e", "\u{301}"), ("👍", "🏽"), ("❤", "\u{FE0F}"), ("👩", "\u{200D}👧"), ("🇫", "🇷")] {
+            var code = buffer("a" + letter, at: 1 + letter.utf16.count)
+            code.insert(mark)
+            XCTAssertEqual(Array(code.text.utf16), Array(("a" + letter + mark).utf16))
+            code.undo()
+            XCTAssertEqual(Array(code.text.utf16), Array(("a" + letter).utf16))
+            code.redo()
+            XCTAssertEqual(Array(code.text.utf16), Array(("a" + letter + mark).utf16))
+        }
+    }
+
+    func testEveryEditIsUndoneAndRedoneExactly() {
+        let words = ["a", "e\u{301}", "\u{301}", "👍", "🏽", "\u{200D}", "🇫", "\u{FE0F}", " ", "\n", "\r\n", "क", "\u{94D}", "word"]
+        for _ in 0 ..< 60 {
+            let start = words.shuffled().joined()
+            var code = CodeBuffer(start), texts = [Array(start.utf16)]
+            for _ in 0 ..< 25 {
+                code.select(NSRange(location: .random(in: 0 ... code.length), length: .random(in: 0 ... 3)))
+                switch Int.random(in: 0 ... 3) {
+                case 0: code.delete([.left, .right, .wordLeft, .wordRight].randomElement() ?? .left)
+                default: code.insert(words.randomElement() ?? "")
+                }
+                XCTAssertEqual(code.length, code.text.utf16.count)
+                if Array(code.text.utf16) != texts.last { texts.append(Array(code.text.utf16)) }
+            }
+            var back = [Array(code.text.utf16)]
+            while code.canUndo {
+                code.undo()
+                if Array(code.text.utf16) != back.last { back.append(Array(code.text.utf16)) }
+            }
+            XCTAssertEqual(back, texts.reversed())
+            while code.canRedo { code.redo() }
+            XCTAssertEqual(Array(code.text.utf16), texts.last)
+        }
+    }
+
+    func testAWordIsDeletedWithTheMarksOfItsLastLetter() {
+        var code = buffer("cafe\u{301} x", at: 0)
+        code.delete(.wordRight)
+        XCTAssertEqual(code.text, " x")
+    }
+
     func testUndoRestoresTheSelectionThatWasReplaced() {
         var code = buffer("one two", at: 0)
         code.select(NSRange(location: 4, length: 3))

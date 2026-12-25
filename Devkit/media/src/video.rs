@@ -532,16 +532,28 @@ fn packet_times(info: &str) -> Option<Vec<(i64, u64)>> {
     };
     let mut times = Vec::new();
     for line in info.lines().filter(|s| !s.starts_with('#')) {
-        let fields: Vec<_> = line.split(',').map(str::trim).collect();
-        let flags = fields.iter().find_map(|field| field.strip_prefix("F=0x"));
-        if fields[0] != "0" || times.len() >= MAX_CLIP_FRAMES {
+        let mut fields = line.split(',').map(str::trim);
+        if fields.next()? != "0" || times.len() >= MAX_CLIP_FRAMES {
             return None;
+        }
+        let mut start = None;
+        let mut delay = None;
+        let mut flags = None;
+        for (index, field) in fields.enumerate() {
+            if flags.is_none() {
+                flags = field.strip_prefix("F=0x");
+            }
+            match index {
+                1 => start = Some(field),
+                2 => delay = Some(field),
+                _ => {}
+            }
         }
         if u32::from_str_radix(flags.unwrap_or("0"), 16).ok()? & DISCARDED != 0 {
             continue;
         }
-        let start = micros(fields.get(2)?.parse().ok()?)?;
-        let delay = u64::try_from(micros(fields.get(3)?.parse().ok()?)?).ok()?;
+        let start = micros(start?.parse().ok()?)?;
+        let delay = u64::try_from(micros(delay?.parse().ok()?)?).ok()?;
         times.push((start, delay));
     }
     times.sort_unstable();

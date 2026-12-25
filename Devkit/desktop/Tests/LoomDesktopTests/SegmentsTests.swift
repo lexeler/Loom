@@ -40,16 +40,19 @@ final class SegmentsTests: XCTestCase {
         }
     }
 
-    func testAValueOutsideTheTitlesSelectsNoSegment() throws {
-        let document = try LoomCompiler.compile("""
-        state tab = 0.0
-        Segments(titles: ["One", "Two"], selected: tab).fillWidth()
-        """)
-        let size = CGSize(width: 306, height: 40)
-        for (value, selected) in [(1, [false, true]), (-1, [false, false]), (2, [false, false]), (1e300, [false, false])] as [(Double, [Bool])] {
-            let screen = try Screen(document: document, title: "", size: size, state: ["tab": .double(value)])
-            screen.frame(size, scale: 1, time: 0)
-            XCTAssertEqual(screen.accessNodes().map(\.on), selected, "\(value)")
+    func testAValueOutsideTheTitlesSelectsTheNearestSegment() throws {
+        let values = [1, -1, 2, 1e300, -3]
+        for (options, selected) in [("", [1, nil, 1, 1, 0]), (", overlapping: true", [1, nil, nil, nil, nil])] as [(String, [Int?])] {
+            for (value, index) in zip(values, selected) {
+                let (screen, segments) = try open("""
+                state tab = 0.0
+                ZStack { Segments(titles: ["One", "Two"], selected: tab\(options)).accessibilityLabel("Tabs") }
+                """, state: ["tab": .double(value)])
+                let nodes = screen.accessNodes()
+                XCTAssertEqual(nodes.map(\.on), [nil, index == 0, index == 1], "\(value)\(options)")
+                XCTAssertEqual(nodes.first?.value, index.map { ["One", "Two"][$0] } ?? "", "\(value)\(options)")
+                XCTAssertEqual(screen.painter.strip(segments).pill(at: 0)?.place, index.map { CGFloat($0) }, "\(value)\(options)")
+            }
         }
     }
 
@@ -66,8 +69,8 @@ final class SegmentsTests: XCTestCase {
         XCTAssertEqual(values, ["5", "5", "25", "15", "-1"])
     }
 
-    private func open(_ source: String, _ size: CGSize = CGSize(width: 400, height: 60), rightToLeft: Bool = false) throws -> (screen: Screen, segments: Element) {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
+    private func open(_ source: String, _ size: CGSize = CGSize(width: 400, height: 60), rightToLeft: Bool = false, state: [String: Value] = [:]) throws -> (screen: Screen, segments: Element) {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
         screen.frame(size, scale: 1, time: 0)
         var found: Element?
         screen.runtime.root.forEachDescendant { if $0.kind == .segments { found = $0 } }
@@ -89,6 +92,25 @@ final class SegmentsTests: XCTestCase {
         XCTAssertEqual(segments.frame.size, CGSize(width: 172, height: 50))
         let shown = screen.segmentFrames(of: segments).map { screen.layer(segments).bounds($0).offsetBy(dx: -segments.frame.minX, dy: -segments.frame.minY) }
         XCTAssertEqual(shown, [CGRect(x: 33, y: 11, width: 68, height: 34), CGRect(x: 101, y: 11, width: 68, height: 34)])
+    }
+
+    func testAPressOnTheTitleThatIsShownIsNoChange() throws {
+        for (value, index, picks) in [(1, 1, ["tap"]), (5, 2, ["tap"]), (-3, 0, ["tap"]), (-1, 0, ["0", "tap"])] as [(Double, Int, [String])] {
+            let (screen, segments) = try open("""
+            state tab = 0.0
+            ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab).onChange { emit("pick", newValue) }.onTap { emit("pick", "tap") } }
+            """, state: ["tab": .double(value)])
+            var picked: [String] = []
+            screen.emitted = { picked.append($1.map(\.text).joined()); return true }
+            let point = CGPoint(x: segments.frame.minX + screen.segmentFrames(of: segments)[index].midX, y: 30)
+            screen.down(point, button: 0, clicks: 1, modifiers: 0)
+            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(picked, picks, "\(value)")
+        }
+    }
+
+    func testAPressInThePaddingPicksNothingBeforeTheRelease() throws {
+        XCTAssertEqual(try picks(".padding(leading: 40, trailing: 20).tapOnPress()", rightToLeft: false, at: [20, 42, 290]), ["none", "0", "none"])
     }
 
     func testOverlappingSlotsAreAsWideAsTheirTitles() throws {
@@ -352,7 +374,8 @@ final class SegmentsTests: XCTestCase {
     }
 
     func testAnOrdinaryControlShowsThePillAgainAfterNoSelection() throws {
-        for (hidden, shown) in [("tab = -1", "tab = 1"), ("names = [\"One\"]", "names = [\"One\", \"Two\", \"Three\"]")] {
+        let titles = "names = [\"One\", \"Two\", \"Three\"]"
+        for (hidden, place, shown) in [("tab = -1", nil, "tab = 1"), ("names = [\"One\"]", 0, titles), ("names = []", 1, titles)] as [(String, CGFloat?, String)] {
             let (screen, segments) = try open("""
             state tab = 1
             state names = ["One", "Two", "Three"]
@@ -363,10 +386,11 @@ final class SegmentsTests: XCTestCase {
             screen.clock.uptime = { 0 }
             XCTAssertEqual(try pill(screen, segments, at: 1), 1)
             screen.send("hide")
-            screen.frame(CGSize(width: 400, height: 60), scale: 1, time: 2)
-            XCTAssertNil(screen.painter.strip(segments).pill(at: 2), hidden)
+            for time in [2.0, 3] { screen.frame(CGSize(width: 400, height: 60), scale: 1, time: time) }
+            XCTAssertEqual(screen.painter.strip(segments).pill(at: 3)?.place, place, hidden)
             screen.send("show")
-            XCTAssertEqual(try pill(screen, segments, at: 3), 1, hidden)
+            _ = try pill(screen, segments, at: 4)
+            XCTAssertEqual(try pill(screen, segments, at: 5), 1, hidden)
         }
     }
 
@@ -410,6 +434,69 @@ final class SegmentsTests: XCTestCase {
                 screen.up(end, button: 0, clicks: 1, modifiers: 0)
                 XCTAssertEqual(picked, expected, "\(change) \(drags)")
             }
+        }
+    }
+
+    func testAPressOutlivesNewTitlesUnlessASegmentGoesAway() throws {
+        let same = "[\"One\", \"Two\", \"Three\"]", renamed = "[\"One\", \"Two\", \"Three new\"]"
+        for (titles, options, picks, rests) in [
+            (renamed, "", ["1"], 1), ("[\"One\", \"Two\", \"Three\", \"Four\"]", "", ["1"], 1), ("[\"One\", \"Two\"]", "", [], 0),
+            (same, ", overlapping: true", ["1"], 1), (renamed, ", overlapping: true", [], 0),
+        ] as [(String, String, [String], CGFloat)] {
+            let (screen, segments) = try open("""
+            state tab = 0
+            state names = ["One", "Two", "Three"]
+            on rename() { names = \(titles) }
+            ZStack { Segments(titles: names, selected: tab\(options)).onChange { emit("pick", newValue); tab = newValue } }
+            """)
+            screen.clock.uptime = { 0 }
+            var picked: [String] = []
+            screen.emitted = { picked.append($1.map(\.text).joined()); return true }
+            let point = CGPoint(x: segments.frame.minX + screen.segmentFrames(of: segments)[1].midX, y: 30)
+            screen.down(point, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(try pill(screen, segments, at: 1), 1)
+            screen.send("rename")
+            _ = try pill(screen, segments, at: 2)
+            XCTAssertEqual(try pill(screen, segments, at: 3), rests, "\(titles)\(options)")
+            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(picked, picks, "\(titles)\(options)")
+            _ = try pill(screen, segments, at: 4)
+            XCTAssertEqual(try pill(screen, segments, at: 5), rests, "\(titles)\(options)")
+        }
+    }
+
+    func testNewOverlappingTitlesTakeThePillBackToTheSelection() throws {
+        let (screen, segments) = try open("""
+        state names = ["One", "Two"]
+        on rename() { names = ["One", "Second"] }
+        ZStack { Segments(titles: names, selected: 0, overlapping: true, position: 0.5) }
+        """)
+        screen.clock.uptime = { 0 }
+        XCTAssertEqual(try pill(screen, segments, at: 1), 0.5)
+        screen.send("rename")
+        _ = try pill(screen, segments, at: 2)
+        XCTAssertEqual(try pill(screen, segments, at: 3), 0)
+    }
+
+    func testAPressOnAControlThatBecomesBusyPutsThePillBack() throws {
+        for options in ["", ", overlapping: true"] {
+            let (screen, segments) = try open("""
+            state tab = 0
+            state loads = false
+            on load() { loads = true }
+            ZStack { Segments(titles: ["One", "Two"], selected: tab\(options)).busy(loads).onChange { emit("pick", newValue) } }
+            """)
+            screen.clock.uptime = { 0 }
+            var picked: [String] = []
+            screen.emitted = { picked.append($1.map(\.text).joined()); return true }
+            let point = CGPoint(x: segments.frame.minX + screen.segmentFrames(of: segments)[1].midX, y: 30)
+            screen.down(point, button: 0, clicks: 1, modifiers: 0)
+            screen.send("load")
+            XCTAssertEqual(try pill(screen, segments, at: 1), 1)
+            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(picked, [], options)
+            _ = try pill(screen, segments, at: 2)
+            XCTAssertEqual(try pill(screen, segments, at: 3), 0, options)
         }
     }
 
@@ -520,15 +607,15 @@ final class SegmentsTests: XCTestCase {
     }
 
     func testLeftToRightSegmentsStartOnTheLeft() throws {
-        XCTAssertEqual(try picks(rightToLeft: false, at: [1, 4, 102, 104, 202, 204, 302, 305]), ["0", "0", "0", "1", "1", "2", "2", "none"])
+        XCTAssertEqual(try picks(rightToLeft: false, at: [1, 4, 102, 104, 202, 204, 302, 305]), ["0", "0", "0", "1", "1", "2", "2", "2"])
     }
 
     func testRightToLeftSegmentsStartOnTheRight() throws {
-        XCTAssertEqual(try picks(rightToLeft: true, at: [305, 302, 204, 202, 104, 102, 4, 1]), ["0", "0", "0", "1", "1", "2", "2", "none"])
+        XCTAssertEqual(try picks(rightToLeft: true, at: [305, 302, 204, 202, 104, 102, 4, 1]), ["0", "0", "0", "1", "1", "2", "2", "2"])
     }
 
     func testSegmentsKeptLeftToRightStartOnTheLeft() throws {
-        XCTAssertEqual(try picks(".layoutDirection(.leftToRight)", rightToLeft: true, at: [1, 4, 102, 104, 202, 204, 302, 305]), ["0", "0", "0", "1", "1", "2", "2", "none"])
+        XCTAssertEqual(try picks(".layoutDirection(.leftToRight)", rightToLeft: true, at: [1, 4, 102, 104, 202, 204, 302, 305]), ["0", "0", "0", "1", "1", "2", "2", "2"])
     }
 
     private func control(_ titles: String, _ options: String = "", width: CGFloat = 400, rightToLeft: Bool = false) throws -> (width: CGFloat, slots: [CGRect], icons: [(name: String, rect: CGRect)]) {

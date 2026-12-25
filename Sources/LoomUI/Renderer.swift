@@ -800,6 +800,7 @@ final class Renderer {
         }
         l.removeAllAnimations()
         l.mayMove = false
+        if l.isDisplacementMap { l.isDisplacementMap = false }
         if l.modelZPosition != 0 { l.zPosition = 0 }
         if !CATransform3DIsIdentity(l.transform) { l.transform = CATransform3DIdentity }
         l.pressTransform = nil
@@ -1824,37 +1825,39 @@ final class Renderer {
                 e.touched = false
             }
         }
-        for e in changed where e.dirty.rawValue != 0 {
-            observeBlendingGlassChange(e)
-            let l = e.renderObject as! LoomLayer
-            let s = e.style
-            let motion = LoomStyleMotion(s, held: tracking || suppressesLayoutAnimations)
-            if !motion.runs, !l.animating, !l.pixelSteps {
+        LoomShaders.batched {
+            for e in changed where e.dirty.rawValue != 0 {
+                observeBlendingGlassChange(e)
+                let l = e.renderObject as! LoomLayer
+                let s = e.style
+                let motion = LoomStyleMotion(s, held: tracking || suppressesLayoutAnimations)
+                if !motion.runs, !l.animating, !l.pixelSteps {
+                    paintMotion(e, l)
+                    _ = l.consumeHostChange()
+                    e.dirty = Dirty(rawValue: 0)
+                    e.touched = false
+                    continue
+                }
+                l.curve = motion.curve(s, limit: limits.duration)
+                l.geometryOnly = false
+                l.colorCurve = motion.recolor
+                l.animating = motion.runs
+                let steps = motion.stepsPixels(s, from: l.modelOpacity)
+                if l.pixelSteps != steps { l.pixelSteps = steps }
+                if motion.runs {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(false)
+                    CATransaction.setAnimationDuration(motion.duration(s))
+                }
                 paintMotion(e, l)
                 _ = l.consumeHostChange()
+                if motion.runs { CATransaction.commit() }
+                l.animating = false
+                l.pixelSteps = false
+                l.curve = nil
                 e.dirty = Dirty(rawValue: 0)
                 e.touched = false
-                continue
             }
-            l.curve = motion.curve(s, limit: limits.duration)
-            l.geometryOnly = false
-            l.colorCurve = motion.recolor
-            l.animating = motion.runs
-            let steps = motion.stepsPixels(s, from: l.modelOpacity)
-            if l.pixelSteps != steps { l.pixelSteps = steps }
-            if motion.runs {
-                CATransaction.begin()
-                CATransaction.setDisableActions(false)
-                CATransaction.setAnimationDuration(motion.duration(s))
-            }
-            paintMotion(e, l)
-            _ = l.consumeHostChange()
-            if motion.runs { CATransaction.commit() }
-            l.animating = false
-            l.pixelSteps = false
-            l.curve = nil
-            e.dirty = Dirty(rawValue: 0)
-            e.touched = false
         }
         if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
         if gradientSpaces.hasBindings {
@@ -1978,6 +1981,13 @@ final class Renderer {
 
     private func snapY(_ y: CGFloat) -> CGFloat { (y * scale).rounded() / scale }
 
+    private var pinnedPart: (views: [Element], dy: CGFloat)?
+
+    private func pinnedOffset(of e: Element, _ offset: CGPoint) -> CGPoint {
+        guard let part = pinnedPart, part.views.contains(where: { $0 === e }) else { return offset }
+        return CGPoint(x: offset.x, y: offset.y + part.dy)
+    }
+
     private func applyPin(_ e: Element, _ pin: (row: Element, dy: CGFloat)?, host: CALayer, offset: CGPoint, visible v: CGRect, forced: Bool = false) {
         let old = e.pinnedRow
         if let o = old?.row, o !== pin?.row {
@@ -1997,11 +2007,19 @@ final class Renderer {
         for c in p.row.children { Renderer.touchTops(c) }
         walkingPin = true
         pinning = true
-        walk(p.row, host: host, offset: CGPoint(x: offset.x, y: offset.y + p.dy), forced: forced, visible: nil, revisit: true)
+        let views = e.pinnedViews
+        if views.first === p.row {
+            walk(p.row, host: host, offset: CGPoint(x: offset.x, y: offset.y + p.dy), forced: forced, visible: nil, revisit: true)
+        } else {
+            pinnedPart = (views, p.dy)
+            walk(p.row, host: host, offset: offset, forced: forced, visible: nil, revisit: true)
+            pinnedPart = nil
+            setPinnedZ(p.row, 0)
+        }
+        for view in views { setPinnedZ(view, 1) }
         pinning = false
         walkingPin = false
-        setPinnedZ(p.row, 1)
-        if let sl = scrollLayer, sl.content === host, !sl.counterKeys.isEmpty { sl.syncPinned(Renderer.topLayers(p.row), unpinned: []) }
+        if let sl = scrollLayer, sl.content === host, !sl.counterKeys.isEmpty { sl.syncPinned(views.flatMap(Renderer.topLayers), unpinned: []) }
     }
 
     private func updateStickyPins(in list: Element, scroll: ScrollLayer, visible: CGRect) {
@@ -2058,7 +2076,7 @@ final class Renderer {
     }
 
     private func applyZIndex(_ s: ElementStyle, _ l: LoomLayer) {
-        let z = CGFloat(s.zIndex)
+        let z = l.isDisplacementMap ? -1 : CGFloat(s.zIndex)
         l.zIndexed = z != 0
         if l.modelZPosition != z { l.zPosition = z }
     }
@@ -2354,7 +2372,7 @@ final class Renderer {
                         if e.isLazy, revisit, !forced, visible != nil, skipsUnchangedLazyCell(c, rows: e, keep: e.renderedRange) {
                             counters.skippedRevisits &+= 1
                         } else {
-                            walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                            walk(c, host: host, offset: walkingPin ? pinnedOffset(of: c, offset) : offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
                         }
                     }
                     i += 1
@@ -2847,6 +2865,7 @@ final class Renderer {
     private func attach(_ l: LoomLayer, _ e: Element, to host: CALayer) {
         observeBlendingGlassChange(e, structureChanged: true)
         if !e.style.blend.isEmpty { LoomSurfaceValues.blendThrough(host) }
+        if (host as? LoomLayer)?.surface?.displacement != nil { l.isDisplacementMap = true }
         if initial {
             host.addSublayer(l)
             return

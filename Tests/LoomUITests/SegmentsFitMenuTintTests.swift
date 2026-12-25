@@ -223,4 +223,18 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         XCTAssertEqual(l.selectionLayer.frame.midX, LoomSegmentsGeometry.selectionFrame(at: 1.5, slots: slots).midX, accuracy: 0.5)
         XCTAssertGreaterThan(l.selectionLayer.frame.midX, slots[1].midX + 1)
     }
+
+    func testNewOverlappingTitlesTakeThePillBackToTheSelection() throws {
+        let (v, _) = try hosted("""
+        state second = "Two"
+        VStack(alignment: .leading) {
+            Segments(titles: ["One", second], selected: 0, overlapping: true, position: 0.5).id("s")
+        }
+        """)
+        let l = try layer(v)
+        XCTAssertEqual(l.selectionLayer.frame.midX, LoomSegmentsGeometry.selectionFrame(at: 0.5, slots: l.slotFrames).midX, accuracy: 0.5)
+        v.runtime.set("second", .string("Second"))
+        v.updateNow()
+        XCTAssertEqual(l.selectionLayer.frame.midX, l.slotFrames[0].midX, accuracy: 0.5)
+    }
 }

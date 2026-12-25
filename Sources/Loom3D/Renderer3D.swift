@@ -114,7 +114,7 @@ struct ModelSurface3D {
 
     init(_ material: ModelMaterial3D, _ part: Part = .solid) {
         glow = F4(material.emission.color, 0)
-        mode.z = material.emission.texture >= 0 ? 1 : 0
+        (mode.z, mode.w) = (material.emission.texture >= 0 ? 1 : 0, material.normalScale)
         guard part != .plain else { return }
         switch material.coverage {
         case .opaque: break
@@ -681,6 +681,19 @@ final class Metal3D {
         return tex
     }
 
+    static let relief = """
+    static float3 loom3dRelief(float3 plain, float3 texel, float scale, float3 p1, float3 p2, float2 t1, float2 t2) {
+        float3 up = normalize(plain);
+        float side = dot(cross(p1, p2), up) < 0.0 ? -1.0 : 1.0;
+        float3 right = cross(up, p1 * t2.x - p2 * t1.x) * side;
+        float3 above = cross(up, p2 * t1.y - p1 * t2.y) * side;
+        float longest = sqrt(max(dot(right, right), dot(above, above)));
+        if (!(longest > 0.0)) { return up; }
+        float3 n = texel * 2.0 - 1.0;
+        return (right * n.x + above * n.y) * (scale / longest) + up * n.z;
+    }
+    """
+
     static let source = """
     #include <metal_stdlib>
     using namespace metal;
@@ -914,7 +927,11 @@ final class Metal3D {
         return float4(vid == 1 ? 3 : -1, vid == 2 ? 3 : -1, 1, 1);
     }
 
-    static float3 loom3dShade(VO in, float3 base, float ao, constant U &u, depth2d<float> shadowMap, sampler ss) {
+    static float2 loom3dGloss(uint params) {
+        return float2((params >> 8) & 255u, (params >> 16) & 255u) / 255.0;
+    }
+
+    static float3 loom3dShade(VO in, float3 base, float ao, float2 gloss, constant U &u, depth2d<float> shadowMap, sampler ss) {
         uint mat = in.params & 3u;
         float3 col;
         if (mat == 0u) {
@@ -942,8 +959,8 @@ final class Metal3D {
             }
             col = base * lit;
             if (mat == 2u) {
-                float rough = float((in.params >> 8) & 255u) / 255.0;
-                float metal = float((in.params >> 16) & 255u) / 255.0;
+                float rough = gloss.x;
+                float metal = gloss.y;
                 float3 V = normalize(u.camPos.xyz - in.world);
                 float3 H = normalize(V + L);
                 float shin = exp2(10.0 * (1.0 - rough) + 1.0);
@@ -962,6 +979,10 @@ final class Metal3D {
             col = mix(col, u.fogColor.rgb, u.weather.x * 0.4 * exp(-max(in.world.y, 0.0) * 1.2));
         }
         return col;
+    }
+
+    static float3 loom3dShade(VO in, float3 base, float ao, constant U &u, depth2d<float> shadowMap, sampler ss) {
+        return loom3dShade(in, base, ao, loom3dGloss(in.params), u, shadowMap, ss);
     }
 
     fragment float4 loom3dFragment(VO in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {
@@ -1884,40 +1905,56 @@ final class Metal3D {
         if (ink < g.extra.x) { discard_fragment(); }
     }
 
+    \(relief)
+
     template <bool cuts>
-    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw);
+    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw, texture2d<float> relief, texture2d<float> finish);
 
     fragment float4 loom3dModelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
-            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
-        return loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]],
+            texture2d<float> relief [[texture(5)]], texture2d<float> finish [[texture(6)]]) {
+        return loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw, relief, finish);
     }
 
     fragment float4 loom3dModelFragmentCut(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
-            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
-        return loom3dModelColor<true>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]],
+            texture2d<float> relief [[texture(5)]], texture2d<float> finish [[texture(6)]]) {
+        return loom3dModelColor<true>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw, relief, finish);
     }
 
     fragment GOut loom3dModelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
-            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]],
+            texture2d<float> relief [[texture(5)]], texture2d<float> finish [[texture(6)]]) {
         GOut o;
-        o.color = loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+        o.color = loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw, relief, finish);
         o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
         return o;
     }
 
     template <bool cuts>
-    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw) {
+    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw, texture2d<float> relief, texture2d<float> finish) {
         bool textured = (in.params & 16u) != 0u;
         float alpha = cuts ? loom3dModelAlpha(in.color.a, textured, in.uv, surf, albedo, ms) : 1.0;
         float3 base = loom3dModelBase(in.color.rgb, textured, in.uv, surf, albedo, ms);
+        float3 normal = in.normal;
+        if ((in.params & (1u << 24)) != 0u) {
+            normal = loom3dRelief(normal, relief.sample(ms, in.uv).xyz, surf.mode.w, dfdx(in.world), dfdy(in.world), dfdx(in.uv), dfdy(in.uv));
+        }
+        float ao = 1.0;
+        float2 gloss = loom3dGloss(in.params);
+        if ((in.params & (1u << 25)) != 0u) {
+            float3 t = finish.sample(ms, in.uv).rgb;
+            ao = t.r;
+            gloss *= t.gb;
+        }
         VO v;
         v.position = in.position;
         v.world = in.world;
-        v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
+        v.normal = (front || (in.params & 32u) == 0u) ? normal : -normal;
         v.color = in.color;
         v.lightPos = in.lightPos;
         v.params = in.params;
-        float3 lit = loom3dShade(v, base, 1.0, u, shadowMap, ss) + loom3dModelGlow(in.world, in.uv, surf, u, glow, gw);
+        float3 lit = loom3dShade(v, base, ao, gloss, u, shadowMap, ss) + loom3dModelGlow(in.world, in.uv, surf, u, glow, gw);
         return float4(saturate(lit) * alpha, alpha);
     }
     """
@@ -2149,6 +2186,8 @@ private struct ModelBatch {
     let submesh: ModelSubmesh3D
     let texture: ModelTexture3D?
     let glow: ModelTexture3D?
+    let normalMap: ModelTexture3D?
+    let finishMap: ModelTexture3D?
     let material: ModelMaterial3D
     var indexStart = 0
     var indexCount = -1
@@ -2158,9 +2197,9 @@ private struct ModelBatch {
     var count = 0
 
     init(_ asset: Model3DAsset, _ submesh: ModelSubmesh3D, _ material: ModelMaterial3D, indexStart: Int = 0, indexCount: Int = -1) {
-        func texture(_ index: Int) -> ModelTexture3D? { asset.textures.indices.contains(index) ? asset.textures[index] : nil }
         (self.submesh, self.material, self.indexStart, self.indexCount) = (submesh, material, indexStart, indexCount)
-        (self.texture, glow) = (texture(material.textureIndex), texture(Int(material.emission.texture)))
+        (texture, glow) = (asset.texture(at: material.textureIndex), asset.texture(at: Int(material.emission.texture)))
+        (normalMap, finishMap) = (material.normalScale == 0 ? nil : asset.texture(at: material.normalIndex), asset.texture(at: material.finishIndex))
     }
 }
 
@@ -2700,11 +2739,12 @@ final class SceneRenderer {
                 let overridden = own.flags & MaterialTint3D.overrides != 0
                 let tint = overridden ? own.packed(material: mat.packedColor, node: n.hasColorOverride ? n.color : nil) : (n.hasColorOverride ? SceneColor3D.multiplied(mat.packedColor, n.color) : mat.packedColor)
                 let hasTexFlag: UInt32 = batch.texture != nil && own.flags & MaterialTint3D.dropsTexture == 0 ? 16 : 0
+                let mapFlags: UInt32 = (batch.normalMap != nil ? 1 << 24 : 0) | (batch.finishMap != nil && !n.hasMaterialOverride ? 1 << 25 : 0)
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
                 let hiddenFlag: UInt32 = !n.hiddenSubmeshes.isEmpty && n.hiddenSubmeshes.contains(ObjectIdentifier(batch.submesh)) ? 64 : 0
                 let glyphIndex = n.glyphMaterialSlots.indices.contains(batch.submesh.materialIndex) ? n.glyphMaterialSlots[batch.submesh.materialIndex] : n.glyphIndex
                 if matKind == 3 && glyphIndex >= 0 { modelGlyphs = true }
-                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal, glyphIndex: glyphIndex) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | hiddenFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
+                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal, glyphIndex: glyphIndex) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | mapFlags | doubleSidedFlag | hiddenFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
                 let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1
@@ -2902,6 +2942,8 @@ final class SceneRenderer {
                     enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + start * SceneRenderer.instanceStride, index: 1)
                     enc.setFragmentTexture(b.texture.flatMap { metal.gpu($0) } ?? fallbackTex, index: 1)
                     enc.setFragmentTexture(b.glow.flatMap { metal.gpu($0) } ?? fallbackTex, index: 4)
+                    enc.setFragmentTexture(b.normalMap.flatMap { metal.gpu($0) } ?? fallbackTex, index: 5)
+                    enc.setFragmentTexture(b.finishMap.flatMap { metal.gpu($0) } ?? fallbackTex, index: 6)
                     enc.setFragmentSamplerState(metal.modelSampler(b.material.wrap), index: 1)
                     enc.setFragmentSamplerState(metal.modelSampler(b.material.emission.wrap), index: 3)
                     for cull in culls {

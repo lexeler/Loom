@@ -21,7 +21,7 @@ let rpaths: [LinkerSetting] = [
 #if os(Linux)
 let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui"), .linkedLibrary("xcb"), .linkedLibrary("xkbcommon"), .linkedLibrary("xkbcommon-x11"), .linkedLibrary("asound")]
 #elseif os(macOS)
-let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui"), .linkedFramework("Carbon"), .linkedFramework("UserNotifications")]
+let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui"), .linkedFramework("Carbon"), .linkedFramework("UserNotifications"), .linkedFramework("AudioToolbox"), .linkedFramework("CoreAudio")]
 #else
 let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui")]
 #endif
