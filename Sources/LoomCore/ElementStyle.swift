@@ -371,6 +371,10 @@ package struct PointerCensus: OptionSet {
 
     init(of e: LoomCore.Element) {
         self = []
+        guard e.hasExtendedStyle else {
+            if e.kind == .stepSlider { insert(.cursor) }
+            return
+        }
         if e.storedStyle.hoverColor != nil { insert(.hoverColor) }
         if !e.storedStyle.cursor.isEmpty || e.kind == .stepSlider { insert(.cursor) }
         if e.storedStyle.onTextAction != nil { insert(.textActions) }

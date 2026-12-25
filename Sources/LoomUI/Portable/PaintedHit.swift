@@ -36,20 +36,7 @@ extension LoomPaintedHitHost {
         let inner = CGPoint(x: p.x - f.minX, y: p.y - f.minY)
         if e.children.contains(where: { paintedHit($0, inner) }) { return true }
         guard f.contains(p), inHitShape(e, inner) else { return false }
-        return paintsItself(e)
-    }
-
-    static func paintsItself(_ e: Element) -> Bool {
-        let s = e.style
-        switch e.kind {
-        case .spacer:
-            return false
-        case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:
-            return s.background != nil || s.borderWidth > 0 || s.shadow > 0 || s.hasEffects || s.onTap != nil || s.onDoubleTap != nil || s.onLongPress != nil
-                || s.onPress != nil || s.onDrag != nil || s.onMenu != nil
-        default:
-            return true
-        }
+        return e.paintsItself
     }
 
     static func stopsClick(_ e: Element, interactive: (Element) -> Bool) -> Bool {
@@ -63,6 +50,6 @@ extension LoomPaintedHitHost {
         if interactive(e) || s.onDrag != nil || s.onPress != nil || s.onScroll != nil || s.onMagnify != nil || s.onRotate != nil || s.onDoubleTap != nil || s.onMenu != nil || s.onDrop != nil || s.onDropHover != nil { return true }
         if e.kind.isScroll || e.kind == .list || e.kind == .hlist { return true }
         if e.kind == .media { return false }
-        return paintsItself(e)
+        return e.paintsItself
     }
 }

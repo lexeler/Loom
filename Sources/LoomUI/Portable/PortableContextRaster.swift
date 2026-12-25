@@ -25,15 +25,19 @@ final class LoomContextTexts {
     func picture(of label: LoomCoreTextBackend.Label, width: CGFloat, scale: CGFloat) -> Picture? {
         let key = Key(label: label, width: width, scale: scale)
         if let known = pictures[key] { return known }
-        guard let backend = LoomPictureBackends.current as? LoomContextPictureBackend, let layout = label.layout(width: width), layout.size.width > 0 else { return nil }
+        guard let picture = label.layout(width: width).flatMap({ Self.picture(of: $0, scale: scale) }) else { return nil }
+        if pictures.count >= Self.kept { pictures = [:] }
+        pictures[key] = picture
+        return picture
+    }
+
+    static func picture(of layout: LoomHostTextLayout, scale: CGFloat) -> Picture? {
+        guard let backend = LoomPictureBackends.current as? LoomContextPictureBackend, layout.size.width > 0 else { return nil }
         let margin = Self.margin
         let columns = ((layout.size.width + margin * 2) * scale).rounded(.up)
         let rows = ((layout.size.height + margin * 2) * scale).rounded(.up)
         let frame = CGRect(x: -margin, y: -margin, width: columns / scale, height: rows / scale)
-        guard let image = backend.image(of: layout, in: frame, scale: scale) else { return nil }
-        if pictures.count >= Self.kept { pictures = [:] }
-        pictures[key] = (image, frame)
-        return (image, frame)
+        return backend.image(of: layout, in: frame, scale: scale).map { ($0, frame) }
     }
 }
 
@@ -308,11 +312,21 @@ final class LoomContextInkRaster {
             clip(to: .rect(rect))
             show(label, at: rect.origin, width: rect.width, dirtyRect: dirtyRect)
             restore()
+        case let .lines(layout, pictures, point):
+            guard unit > 0 else { return }
+            if let layout, CGRect(origin: point, size: layout.size).insetBy(dx: -2, dy: -2).intersects(dirtyRect), let picture = LoomContextTexts.picture(of: layout, scale: unit) {
+                show(picture, at: point, dirtyRect: dirtyRect)
+            }
+            for picture in pictures { show(picture, at: point, dirtyRect: dirtyRect) }
         }
     }
 
     private func show(_ label: LoomCoreTextBackend.Label, at point: CGPoint, width: CGFloat, dirtyRect: CGRect) {
         guard unit > 0, label.length > 0, let picture = texts.picture(of: label, width: width, scale: unit) else { return }
+        show(picture, at: point, dirtyRect: dirtyRect)
+    }
+
+    private func show(_ picture: LoomContextTexts.Picture, at point: CGPoint, dirtyRect: CGRect) {
         var frame = picture.frame.offsetBy(dx: point.x, dy: point.y)
         guard frame.intersects(dirtyRect) else { return }
         if isUpright, state.transform.a > 0, state.transform.d > 0 {

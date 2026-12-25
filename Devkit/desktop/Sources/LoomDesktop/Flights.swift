@@ -1,7 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import LoomUI
 #endif
 
@@ -11,7 +11,7 @@ final class FlightPicture {
 
     private init(_ id: UInt32) { self.id = id }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     init?(_ image: LoomPixelImage) {
         id = loom_image_create()
         guard id > 0, PicturePixels.show(image, as: id) else { return nil }
@@ -322,11 +322,11 @@ extension Screen {
     func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, _ draw: () -> Void) {
         painter.betweenFrames(holdingRaised: holdingRaised, holdingContent: holdingContent, embed: { [unowned self] name, element, canvas, rect, radii in
             if let child = raised[name] {
-                child.betweenFrames { child.painter.paintRaised(in: rect, radii, on: canvas) }
+                paint(child, in: rect, radii, on: canvas, betweenFrames: true)
                 return true
             }
             if let child = lifted[name] {
-                child.betweenFrames(holdingRaised: raised.values.contains { $0 === child }) { child.painter.paintLifted(in: rect, radii, on: canvas) }
+                child.betweenFrames(holdingRaised: raised.values.contains { $0.screen === child }) { child.painter.paintLifted(in: rect, radii, on: canvas) }
                 return true
             }
             guard let child = child(in: element) else { return false }
@@ -335,7 +335,7 @@ extension Screen {
                 inner.t = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
                 let root: Element = child.runtime.root, look = child.painter.look(root), bounds = CGRect(origin: .zero, size: rect.size)
                 inner.fill(bounds, child.paintsBackground ? child.background : .clear)
-                if !look.hidden { child.betweenFrames(holdingRaised: raised.values.contains { $0 === child }, holdingContent: lifted.values.contains { $0 === child }) { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
+                if !look.hidden { child.betweenFrames(holdingRaised: raised.values.contains { $0.screen === child }, holdingContent: lifted.values.contains { $0 === child }) { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
             }
             return true
         }, draw)

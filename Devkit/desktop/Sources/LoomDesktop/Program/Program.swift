@@ -1,7 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
+#if LOOM_PLATFORM_SERVICES && LOOM_PORTABLE
 import PlatformServices
 #endif
 
@@ -44,7 +44,7 @@ public enum LoomDesktopProgram {
         do {
             let options = try Options(Array(CommandLine.arguments.dropFirst()))
             Log.verbose = options.verbose
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             if let text = options.spell {
                 do {
                     let found = try Speller.check(text)
@@ -56,7 +56,7 @@ public enum LoomDesktopProgram {
                 }
             }
             #endif
-            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            #if LOOM_CAPTURE && LOOM_PORTABLE
             if let path = options.tests {
                 let report = try DesktopDocumentTests.run(path, options: options)
                 print(report.summary)
@@ -139,10 +139,10 @@ public enum LoomDesktopProgram {
             if options.followsSystem { ReducedMotion.followTransparency() }
             #endif
             GlassSetting.requested = options.glass
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             Desktop.installPlatform(followsSystem: options.followsSystem)
             #endif
-            #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
+            #if LOOM_PLATFORM_SERVICES && LOOM_PORTABLE
             if options.verbose {
                 func describe() -> String {
                     Platform.current.screens.all.map { "\($0.displayID ?? 0) \(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " | ")
@@ -175,7 +175,7 @@ public enum LoomDesktopProgram {
                 })
             }
             #endif
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             if options.shot == nil, options.bench == nil {
                 SoundFiles.advice = ", --sounds can name its file"
                 options.sounds?.prepare()
@@ -201,7 +201,7 @@ public enum LoomDesktopProgram {
             } else {
                 screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
             }
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             if options.watch { Desktop.follow(screen) }
             #endif
             let finished = try Desktop.run(screen, options)

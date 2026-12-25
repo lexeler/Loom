@@ -18,7 +18,7 @@ struct Options {
         case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), keyDown(String), keyUp(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double), handle(String, [Value]), fill(String, String), scrollFirst(Double)
     }
 
-    #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+    #if LOOM_CAPTURE && LOOM_PORTABLE
     static let testUsage = """
 
            LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom] [--strings file.strings]
@@ -43,7 +43,7 @@ struct Options {
     private static let modelsUsage = " [--models file.json]"
     #endif
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     private static let filesUsage = " [--sounds file.json|folder] [--overrides folder]"
     private static let watchUsage = " [--watch]"
     private static let spellUsage = """
@@ -110,7 +110,7 @@ struct Options {
     #if !os(Android)
     var models: LoomModelAssetSource?
     #endif
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE
     var sounds: SoundFiles?
     var overrides: URL?
     #endif
@@ -200,7 +200,7 @@ struct Options {
                 continue
             }
             if argument == "--watch" {
-                #if os(Linux) || os(Windows)
+                #if LOOM_PORTABLE
                 seenOptions.append(argument)
                 watch = true
                 continue
@@ -208,7 +208,7 @@ struct Options {
                 throw Failure("--watch is only available on Linux and Windows")
                 #endif
             }
-            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            #if LOOM_CAPTURE && LOOM_PORTABLE
             if argument == "--inspect" {
                 seenOptions.append(argument)
                 inspect = true
@@ -243,7 +243,7 @@ struct Options {
             guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
             seenOptions.append(argument)
             switch argument {
-            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            #if LOOM_CAPTURE && LOOM_PORTABLE
             case "--test":
                 guard tests == nil else { throw Failure("--test takes one path") }
                 tests = URL(fileURLWithPath: value)
@@ -315,7 +315,7 @@ struct Options {
             #if !os(Android)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
             #endif
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
             case "--overrides":
                 var isFolder: ObjCBool = false
@@ -356,7 +356,7 @@ struct Options {
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], Array(paths), released: argument == "--drop"))
             case "--bench": bench = value
-            #if os(Linux) || os(Windows)
+            #if LOOM_PORTABLE
             case "--spell": spell = value
             #endif
             case "--glass":
@@ -530,14 +530,14 @@ struct Options {
         icons = icons ?? find("icons") ?? find("icons.lvt")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         sounds = sounds ?? find("sounds/sounds.json").flatMap(SoundFiles.found)
         #endif
     }
 
     var files: [URL] {
         var files = [screen, mock, theme, strings].compactMap { $0 } + (prelude.map(Prelude.files) ?? [])
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         if let overrides, let screen { files += ["components.loom", screen.lastPathComponent].map(overrides.appendingPathComponent) }
         #endif
         return files
@@ -553,7 +553,7 @@ struct Options {
         #if !os(Android)
         next.models = models
         #endif
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE
         next.sounds = sounds
         next.overrides = overrides
         #endif

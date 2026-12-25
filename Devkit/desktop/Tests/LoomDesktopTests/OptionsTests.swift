@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomDesktop
 
 final class OptionsTests: XCTestCase {
-    #if os(macOS)
+    #if !LOOM_PORTABLE
     func testWatchSaysThatMacOSDoesNotHaveIt() {
         XCTAssertThrowsError(try Options(["screen.loom", "--watch"])) { XCTAssertEqual("\($0)", "--watch is only available on Linux and Windows") }
     }

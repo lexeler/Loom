@@ -14,9 +14,10 @@ enum GlassSetting {
     static var reducesTransparency = false
 
     static var wanted: GlassBackend { requested ?? environment ?? .gpui }
-    static var active: GlassBackend { wanted == .gpui && !reducesTransparency && supported() ? .gpui : .flat }
+    static var active: GlassBackend { blurs && supported() ? .gpui : .flat }
 
-    static var frosts: Bool { wanted == .gpui && !reducesTransparency && !supported() }
+    static var blurs: Bool { wanted == .gpui && !reducesTransparency }
+    static var frosts: Bool { blurs && !supported() }
 
     static var summary: String {
         guard wanted != active else { return "glass: \(active.rawValue)" }
@@ -53,7 +54,7 @@ extension MetalGlassLook {
 
     static func isGlass(_ value: Value) -> Bool {
         guard let fields = value.fields else { return false }
-        return fields["material"]?.text == "glass" && fields["look"]?.text != "baked"
+        return fields["material"]?.text == "glass" && fields["look"]?.text != "baked" && fields["forceBlur"]?.isTruthy != true
     }
 
     static func isBaked(_ value: Value) -> Bool {

@@ -32,12 +32,42 @@ enum Flattener {
         return s.opacity == 1 && s.borderWidth == 0 && s.borderSides == .null && s.pathData.isEmpty && onlyText(e)
     }
 
-    static func isBareText(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> Bool {
+    enum TextCellKind { case none, bare, solid }
+
+    static func textCellKind(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> TextCellKind {
+        guard isSimpleTextContainer(e, margin: margin) else { return .none }
         let s = e.style
-        guard e.kind == .zstack || e.kind == .hstack || e.kind == .vstack, !e.children.isEmpty, s.opacity == 1, !s.clip, s.borderWidth == 0,
-              s.borderSides == .null, s.pathData.isEmpty, s.matchedGeometry.isEmpty, entersAsBareText(e), s.pressColor == nil,
-              onlyText(e), holdsText(e, in: CGRect(origin: .zero, size: e.frame.size).insetBy(dx: margin.width, dy: margin.height)) else { return false }
-        return !(s.background.map(paints) ?? false)
+        guard let bg = s.background else { return .bare }
+        if bg == .token("clear") { return .bare }
+        if !paints(bg) { return .bare }
+        return s.corners == .null ? .solid : .none
+    }
+
+    static func isBareText(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> Bool {
+        guard isSimpleTextContainer(e, margin: margin) else { return false }
+        return !(e.style.background.map(paints) ?? false)
+    }
+
+    static func isSolidText(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> Bool {
+        let s = e.style
+        guard s.corners == .null, let bg = s.background, isSimpleTextContainer(e, margin: margin) else { return false }
+        return paints(bg)
+    }
+
+    private static func isSimpleTextContainer(_ e: Element, margin: CGSize) -> Bool {
+        guard e.kind == .zstack || e.kind == .hstack || e.kind == .vstack, !e.children.isEmpty, entersAsBareText(e) else { return false }
+        let s = e.style
+        guard s.opacity == 1, !s.clip, s.borderWidth == 0, s.borderSides == .null, s.pathData.isEmpty,
+              s.matchedGeometry.isEmpty, s.pressColor == nil else { return false }
+        let room = CGRect(x: margin.width, y: margin.height, width: e.frame.size.width - margin.width * 2, height: e.frame.size.height - margin.height * 2)
+        guard room.width >= 0, room.height >= 0 else { return false }
+        if e.children.count == 1 {
+            let child = e.children[0]
+            if child.kind == .text {
+                return child.style.opacity == 1 && room.contains(child.frame)
+            }
+        }
+        return onlyText(e) && holdsText(e, in: room)
     }
 
     static func entersAsBareText(_ e: Element) -> Bool {
@@ -48,7 +78,14 @@ enum Flattener {
     private static let bareTransitions: Set<String> = ["pop", "scale", "fade", "opacity"]
 
     private static func holdsText(_ e: Element, in room: CGRect) -> Bool {
-        e.children.allSatisfy { $0.kind == .text ? room.contains($0.frame) : holdsText($0, in: room) }
+        for c in e.children {
+            if c.kind == .text {
+                if !room.contains(c.frame) { return false }
+            } else if !holdsText(c, in: room) {
+                return false
+            }
+        }
+        return true
     }
 
     private static func onlyText(_ e: Element) -> Bool {

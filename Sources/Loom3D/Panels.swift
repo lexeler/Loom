@@ -208,6 +208,9 @@ extension LoomScenePlugin {
         if l.frame != frame {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            if renderer != nil {
+                l.contentsGravity = ScenePluginPolicy.stretchesPicture(width: frame.width, height: frame.height, from: (l.bounds.width, l.bounds.height)) ? .resize : .center
+            }
             l.frame = frame
             CATransaction.commit()
             needsDraw = true

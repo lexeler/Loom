@@ -320,9 +320,12 @@ extension VM {
         case .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration:
             return localizedFormat(fn, args, env)
         case .capitalize:
-            return string(first.text.capitalized)
+            let text = first.text
+            return string(LoomText.capitalized(text) ?? text.capitalized)
         case .percentEncode:
-            guard let allowed = percentAllowed(second), let encoded = first.text.addingPercentEncoding(withAllowedCharacters: allowed) else { return .null }
+            let text = first.text
+            if let encoded = LoomPercentEncoding.encoded(text, second) { return string(encoded) }
+            guard let allowed = percentAllowed(second), let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) else { return .null }
             return string(second == .string("unreserved") ? encoded : encoded.replacingOccurrences(of: "%3B", with: ";"))
         case .placeDisc:
             return LoomDiscPlacement.call(first)

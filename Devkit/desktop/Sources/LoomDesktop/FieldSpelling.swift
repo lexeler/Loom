@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 import CLoomHost
 import Foundation
 import LoomCore
@@ -158,15 +158,15 @@ extension Screen {
         guard let speller = Self.speller, let e = field.element, Field.checksSpelling(e) else { return nil }
         field.spelling.update(field.edit, speller)
         guard let range = field.spelling.mark(at: offset) else { return nil }
-        let word = field.edit[range], room = Int((Double(size.height) - EditMenu.spellingHeight) / EditMenu.row)
-        let waiting = EditMenu(at: p, commands: EditMenu.Misspelling(range: range, word: word, guesses: []).commands + EditMenu.Command.editing, enabled: [], in: size)
+        let word = field.edit[range], room = Int((Double(top.size.height) - EditMenu.spellingHeight) / EditMenu.row)
+        let waiting = EditMenu(at: p, commands: EditMenu.Misspelling(range: range, word: word, guesses: []).commands + EditMenu.Command.editing, enabled: [], in: top.size)
         var made: EditMenu?
         speller.suggestions(for: word, limit: min(TextEditorMenuPolicy.maxSpellingGuesses, max(1, room)), isWanted: { [weak panel = waiting.panel] in panel != nil }) { [weak self, weak panel = waiting.panel] guesses in
             guard let self else { return }
             let menu = self.menu(for: EditMenu.Misspelling(range: range, word: word, guesses: guesses), at: p, enabled: enabled)
             made = menu
-            guard let panel, self.painter.menu?.panel === panel else { return }
-            self.painter.menu = menu
+            guard let panel, self.openMenu?.panel === panel else { return }
+            self.openMenu = menu
             Desktop.window(of: self.top).perform { loom_host_redraw() }
         }
         return made ?? waiting
@@ -175,7 +175,7 @@ extension Screen {
     private func menu(for misspelling: EditMenu.Misspelling, at p: CGPoint, enabled: Set<EditMenu.Command>) -> EditMenu {
         let face = type.palette.face(.init()), widest = misspelling.commands.map { Double(type.line($0.title, face, .clear).size.width) }.max() ?? 0
         return EditMenu(at: p, commands: misspelling.commands + EditMenu.Command.editing, enabled: enabled.union(misspelling.commands).subtracting([.noGuesses]),
-                        width: min(EditMenu.widest, max(EditMenu.width, widest.rounded(.up) + EditMenu.inset * 2 + 20)), misspelling: misspelling, in: size)
+                        width: min(EditMenu.widest, max(EditMenu.width, widest.rounded(.up) + EditMenu.inset * 2 + 20)), misspelling: misspelling, in: top.size)
     }
 
     func choose(_ command: EditMenu.Command, for misspelling: EditMenu.Misspelling) -> Bool {

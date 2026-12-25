@@ -40,6 +40,11 @@ enum ScenePluginPolicy {
         ticking && (clockFps <= 0 || clockFps > 60)
     }
 
+    static func stretchesPicture(width: Double, height: Double, from old: (width: Double, height: Double)) -> Bool {
+        guard old.width > 0, old.height > 0 else { return true }
+        return ![width / old.width, height / old.height].allSatisfy { $0 > 1.25 || $0 < 0.8 }
+    }
+
     static func textureSize(width: Double, height: Double) -> (width: Int, height: Int) {
         (max(1, Int(width)), max(1, Int(height)))
     }

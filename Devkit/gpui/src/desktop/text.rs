@@ -3,7 +3,10 @@ use gpui::{
     App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
-use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
+use icu_properties::{
+    CodePointMapData,
+    props::{BidiMirroringGlyph, LineBreak},
+};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
 use std::{
@@ -426,8 +429,98 @@ fn has_right_to_left_letter(text: &str) -> bool {
     right_to_left(text) && text.chars().any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL))
 }
 
-fn line_breaks(text: &str) -> impl Iterator<Item = usize> + '_ {
-    LineSegmenter::new_dictionary(Default::default()).segment_str(text).filter(|index| !splits_syllable(text, *index))
+fn line_breaks(text: &str, start: usize, mut found: impl FnMut(usize, u32)) {
+    use LineBreak as Class;
+    let is_syllable = |class| matches!(class, Class::Ideographic | Class::H2 | Class::H3);
+    let is_letter = |class| is_syllable(class) || matches!(class, Class::Alphabetic | Class::Numeric | Class::HebrewLetter);
+    let segmenter = LineSegmenter::new_dictionary(Default::default());
+    let (mut standard, mut next) = (None, None);
+    let (mut from, mut units) = (start, 0);
+    let (mut last, mut before_blank, mut before) = (Class::Space, Class::Space, Class::Space);
+    for (index, c) in text[start..].char_indices() {
+        let (index, class) = (start + index, line_class(c));
+        if is_letter(class) && last == Class::Space && is_letter(before_blank) || is_syllable(class) && is_syllable(last) {
+            found(index, units);
+            (from, standard) = (index, None);
+        }
+        let is_plain = match class {
+            Class::Space => is_letter(before_blank),
+            _ => is_letter(class) && (index == from || is_letter(last) && !is_syllable(class) && !is_syllable(last)),
+        };
+        if standard.is_none() && !is_plain {
+            let mut breaks = segmenter.segment_str(&text[from..]).map(move |index| from + index).skip(1);
+            next = breaks.next();
+            standard = Some(breaks);
+        }
+        if let Some(breaks) = &mut standard {
+            let is_standard = next == Some(index);
+            if is_standard {
+                next = breaks.next();
+            }
+            if index > from && breaks_between(text, index, before, class, is_standard) && !splits_syllable(text, index) {
+                found(index, units);
+            }
+        }
+        if class != Class::Space {
+            before_blank = class;
+        }
+        if !joins_the_letter_before(class) {
+            before = class;
+        }
+        last = class;
+        units += c.len_utf16() as u32;
+    }
+    if start < text.len() {
+        found(text.len(), units);
+    }
+}
+
+fn breaks_between(text: &str, index: usize, before: LineBreak, after: LineBreak, is_standard: bool) -> bool {
+    use LineBreak as Class;
+    match (before, after) {
+        (Class::PrefixNumeric | Class::PostfixNumeric, Class::OpenPunctuation) => !opens_a_number(&text[index..]),
+        (Class::BreakSymbols, Class::Numeric) => !ends_with_a_number(&text[..index]),
+        (Class::BreakSymbols | Class::InfixNumeric, Class::PrefixNumeric | Class::PostfixNumeric) => is_standard && !ends_with_a_number(&text[..index]),
+        (Class::ClosePunctuation | Class::CloseParenthesis, Class::PrefixNumeric | Class::PostfixNumeric) => {
+            !text[..index].char_indices().rfind(|(_, c)| line_class(*c) == before).is_some_and(|(bracket, _)| ends_with_a_number(&text[..bracket]))
+        }
+        (Class::Hyphen | Class::BreakAfter | Class::UnambiguousHyphen, Class::Alphabetic | Class::HebrewLetter | Class::Ambiguous | Class::ComplexContext) => {
+            breaks_after_dash(&text[..index], after, is_standard)
+        }
+        _ => is_standard,
+    }
+}
+
+fn line_class(c: char) -> LineBreak {
+    CodePointMapData::<LineBreak>::new().get(c)
+}
+
+fn joins_the_letter_before(class: LineBreak) -> bool {
+    matches!(class, LineBreak::CombiningMark | LineBreak::ZWJ)
+}
+
+fn ends_with_a_number(text: &str) -> bool {
+    let mut classes = text.chars().rev().map(line_class).filter(|class| !joins_the_letter_before(*class));
+    classes.find(|class| !matches!(*class, LineBreak::BreakSymbols | LineBreak::InfixNumeric)) == Some(LineBreak::Numeric)
+}
+
+fn opens_a_number(text: &str) -> bool {
+    let mut classes = text.chars().skip(1).map(line_class);
+    match classes.next() {
+        Some(LineBreak::InfixNumeric) => classes.next() == Some(LineBreak::Numeric),
+        class => class == Some(LineBreak::Numeric),
+    }
+}
+
+fn breaks_after_dash(text: &str, after: LineBreak, is_standard: bool) -> bool {
+    let mut letters = text.chars().rev().filter(|c| !joins_the_letter_before(line_class(*c)));
+    let is_dash = letters.next().is_some_and(|c| matches!(c, '\u{2012}' | '\u{2013}') || matches!(line_class(c), LineBreak::Hyphen | LineBreak::UnambiguousHyphen));
+    match letters.next() {
+        _ if !is_dash => is_standard,
+        None => false,
+        Some(c) if c.is_whitespace() || matches!(c, '\u{200b}' | '\u{fffc}') => false,
+        Some(c) => is_standard || after == LineBreak::HebrewLetter && line_class(c) == LineBreak::HebrewLetter,
+    }
 }
 
 fn is_inside_a_text_without_spaces(text: &str, index: usize) -> bool {
@@ -2130,20 +2223,14 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
     let _stage = stages::enter(stages::Stage::Shaping);
     let text = text.to_str();
     STATE.with_borrow_mut(|s| {
-        let same = text.bytes().zip(s.broken.bytes()).take_while(|(a, b)| a == b).count();
+        let blocks = text.as_bytes().chunks_exact(64).zip(s.broken.as_bytes().chunks_exact(64)).take_while(|(a, b)| a == b).count() * 64;
+        let same = blocks + text.bytes().skip(blocks).zip(s.broken.bytes().skip(blocks)).take_while(|(a, b)| a == b).count();
         s.breaks.truncate(s.breaks.partition_point(|(end, _)| *end < same).saturating_sub(2));
         while s.breaks.last().is_some_and(|(end, _)| is_inside_a_text_without_spaces(text, *end)) {
             s.breaks.pop();
         }
-        let (start, mut units) = s.breaks.last().copied().unwrap_or_default();
-        let mut from = start;
-        for index in line_breaks(&text[start..]) {
-            let end = start + index;
-            units += text[std::mem::replace(&mut from, end)..end].encode_utf16().count() as u32;
-            if index > 0 {
-                s.breaks.push((end, units));
-            }
-        }
+        let (start, counted) = s.breaks.last().copied().unwrap_or_default();
+        line_breaks(text, start, |end, units| s.breaks.push((end, counted + units)));
         s.broken.clear();
         s.broken.push_str(text);
         s.breaks.len() as u32
@@ -2283,6 +2370,65 @@ pub mod tests {
         (0..count).map(|i| loom_text_break(i) as usize).collect()
     }
 
+    fn whole_breaks(text: &str) -> Vec<usize> {
+        let mut ends = vec![];
+        line_breaks(text, 0, |_, units| ends.push(units as usize));
+        ends
+    }
+
+    #[test]
+    fn words_may_break_where_core_text_breaks_them() {
+        for marked in [
+            "see ¦https://¦t.me/¦durov/¦123 ¦now",
+            "at ¦https://¦example.com/¦a/¦b-¦c/¦2025/12?¦x=1&y=2 ¦now",
+            "path /¦usr/¦2/¦bin ¦and ¦a/¦1 ¦or ¦1/2 ¦or ¦24/7",
+            "dates ¦25.12.2025 ¦or ¦2025-12-25 ¦or ¦12/25/2025",
+            "the ¦-v ¦and ¦--¦flag ¦and ¦- ¦x ¦and ¦well-¦known",
+            "range ¦10–¦15 ¦and ¦a ¦–b ¦and ¦x ¦— ¦y",
+            "an ¦arrow ¦-> ¦or ¦=> ¦or ¦<- ¦there",
+            "f(x)¦$ ¦and ¦(a)¦% ¦and ¦(12)% ¦and ¦12)$ ¦and ¦[a]¦+b",
+            "cost ¦$(5) ¦and ¦$¦(a) ¦and ¦$5 ¦and ¦5$ ¦and ¦100%¦(a)",
+            "1.% ¦and ¦1,$ ¦and ¦1/% ¦and ¦a.¦$b",
+            "x)\u{301}¦$y ¦and ¦1)\u{301}$ ¦and ¦1/\u{301}$",
+            "smile :) ¦and :-) ¦and :¦( and ¦wait ... ¦or ! ¦or ?",
+            "( a ) ¦and ¦[ b ] ¦and ¦{ c }",
+            "tabs\t:)\t¦and\t¦a",
+            "ну ¦-то ¦и ¦кто-¦то ¦-ли",
+            "שלום ¦בן-¦אדם ¦אל–¦על ¦תל־¦אביב",
+            "قال ¦-نعم ¦و ¦١٢/١٢ ¦ثم ¦٥٪",
+            "今¦天¦很¦好，¦我¦们¦走¦吧。¦（好）¦50%",
+            "주¦세¦요 ¦-¦네 ¦10%",
+            "one\u{a0}two ¦\u{a0}three",
+            "-a\n¦-b\n¦c",
+            "😀 ¦-¦👍 ¦😀-¦a ¦❤️/¦1",
+        ] {
+            let parts: Vec<&str> = marked.split('¦').collect();
+            let ends: Vec<usize> = (1..=parts.len()).map(|count| parts[..count].concat().encode_utf16().count()).collect();
+            assert_eq!(breaks(&parts.concat()), ends, "{marked}");
+        }
+    }
+
+    #[test]
+    fn a_text_grown_from_any_cut_has_the_breaks_of_the_whole_text() {
+        let parts = [
+            "a", "я", "א", "1", "23", " ", " ", "\u{a0}", "\t", "\n", "/", ".", ",", ":", "-", "–", "־", "(", ")", "[", "]", "$", "%", "№", "!", "…", "\"", "»", "\u{301}", "\u{200b}", "\u{fffc}", "天",
+            "。", "ไทย", "가", "😀", "🇷🇺", "https://", "://",
+        ];
+        let mut seed = 11u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        for _ in 0..4000 {
+            let text: String = (0..2 + next(12)).map(|_| parts[next(parts.len())]).collect();
+            let whole = whole_breaks(&text);
+            for (cut, _) in text.char_indices() {
+                assert_eq!(breaks(&text[..cut]), whole_breaks(&text[..cut]), "{:?}", &text[..cut]);
+                assert_eq!(breaks(&text), whole, "{text:?} from {cut}");
+            }
+        }
+    }
+
     #[test]
     fn languages_without_spaces_break_between_their_words() {
         for words in [
@@ -2325,8 +2471,7 @@ pub mod tests {
         let shrunk = text.char_indices().rev().map(|(i, _)| text[..i].to_owned());
         let edited = text.char_indices().map(|(i, _)| format!("{}ไทย{}", &text[..i], &text[i..]));
         for step in grown.chain(shrunk).chain(edited) {
-            let whole: Vec<usize> = line_breaks(&step).map(|end| step[..end].encode_utf16().count()).filter(|end| *end > 0).collect();
-            assert_eq!(breaks(&step), whole, "{step}");
+            assert_eq!(breaks(&step), whole_breaks(&step), "{step}");
         }
     }
 
@@ -3424,7 +3569,17 @@ pub mod tests {
     }
 
     pub fn bundled() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        bundled_on(gpui_platform::current_text_system())
+    }
+
+    pub fn install_bundled() {
+        let platform = gpui_platform::current_text_system();
+        STATE.with_borrow_mut(|s| s.platform = Some(platform.clone()));
+        install(bundled_on(platform));
+    }
+
+    fn bundled_on(platform: Arc<dyn PlatformTextSystem>) -> Rc<WindowTextSystem> {
+        let mut cx = TestAppContext::builder().with_text_system(platform).build();
         cx.update(super::super::window::load_fonts);
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
@@ -3672,12 +3827,7 @@ pub mod tests {
     fn the_line_breaks_of_a_text_that_changes_match_a_new_search() {
         reset();
         let check = |shown: &str| {
-            let breaks: Vec<usize> = (0..loom_text_breaks(std::ffi::CString::new(shown).unwrap().as_c_str().into())).map(|i| loom_text_break(i) as usize).collect();
-            let expected: Vec<usize> = line_breaks(shown)
-                .skip(1)
-                .map(|end| shown[..end].encode_utf16().count())
-                .collect();
-            assert_eq!(breaks, expected, "{shown:?}");
+            assert_eq!(breaks(shown), whole_breaks(shown), "{shown:?}");
         };
         for shown in ["one two three four", "ones two three four", "one two three four"] {
             check(shown);

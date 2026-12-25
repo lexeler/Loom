@@ -85,14 +85,14 @@ struct TextEditorTypesetting {
 private struct Source {
     let text: NSString
     let offset: Int
-    let items: [(location: Int, item: TextEditorInlineItem)]
+    let items: [(location: Int, box: InlineAttachmentBox)]
     private let breaker: LoomTypesetter.Breaker?
     private let hasTabs: Bool
 
     init(_ storage: NSMutableAttributedString, _ range: NSRange, isFirst: Bool, isRightToLeft: Bool, style: TextEditorParagraphStyle, inks: TextEditorMarks<LoomColor>) {
         let context = isFirst || range.length == 0 ? "" : isRightToLeft ? "\u{05D0}" : "a", offset = context.utf16.count
         let content = NSMutableAttributedString(string: context + storage.mutableString.substring(with: range))
-        var found: [(location: Int, item: TextEditorInlineItem)] = []
+        var found: [(location: Int, box: InlineAttachmentBox)] = []
         self.offset = offset
         text = content.string as NSString
         hasTabs = text.range(of: "\t", options: .literal).length > 0
@@ -110,8 +110,9 @@ private struct Source {
             let local = part.moved(-range.location)
             if offset > 0, local.location == 0 { content.setAttributes(kept, range: NSRange(location: 0, length: offset)) }
             if let item = fields[.attachment] as? TextEditorInlineItem {
-                kept[LoomTypesetter.spacerKey] = LoomTypesetter.field(item.box.spacer)
-                for unit in local.location..<NSMaxRange(local) { found.append((unit, item)) }
+                let box = item.box(in: fields)
+                kept[LoomTypesetter.spacerKey] = LoomTypesetter.field(box.spacer)
+                for unit in local.location..<NSMaxRange(local) { found.append((unit, box)) }
             }
             content.setAttributes(kept, range: local.moved(offset))
         }
@@ -148,7 +149,7 @@ private struct Source {
     }
 
     func height(of line: LoomShapedLine, _ visible: NSRange, _ heights: TextEditorFontHeights) -> TextEditorFontHeight {
-        let spacers = items.lazy.filter { NSLocationInRange($0.location, visible) }.map(\.item.box.spacer)
+        let spacers = items.lazy.filter { NSLocationInRange($0.location, visible) }.map(\.box.spacer)
         let all = line.fonts.map { heights.height($0) } + spacers.map { TextEditorFontHeight(ascent: $0.ascent, descent: $0.descent) }
         return all.dropFirst().reduce(all.first ?? .unstyled) { $0.union($1) }
     }

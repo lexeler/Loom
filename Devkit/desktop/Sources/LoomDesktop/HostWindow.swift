@@ -14,6 +14,7 @@ final class HostWindow {
     }
     var layers: [Desktop.Layer] = [] { didSet { Desktop.layersChanged?() } }
     var leaving: Page?
+    var movesByBackground = false
     var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
