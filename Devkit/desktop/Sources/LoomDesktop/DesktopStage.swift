@@ -967,7 +967,7 @@ final class DesktopStage: LoomWindowSystem {
                     surface.routesKeys = view.routesKeys
                     surface.routesShortcutKeys = view.routesShortcutKeys
                     surface.isAccessibilityHidden = view.hidesElementsFromAccessibility
-                    (surface.viewRole, surface.viewLabel) = (view.accessibilityRole(), view.accessibilityLabel())
+                    if surface.viewSpeech == nil { surface.viewSpeech = { [weak view] in (view?.accessibilityRole(), view?.accessibilityLabel()) } }
                     surface.isSecret = view.isInSecureTextField
                     hosted[id] = surface
                     surface.painter.holdsRaised = raising.contains(ObjectIdentifier(view))

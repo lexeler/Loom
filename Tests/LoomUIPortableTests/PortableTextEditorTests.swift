@@ -67,6 +67,17 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertFalse(key("backspace"))
     }
 
+    func testAViewSpeaksWithTheLabelOfItsEditor() {
+        view.setAccessibilityLabel("Message")
+        XCTAssertEqual(editor.accessibility.label, "Message")
+        XCTAssertEqual(view.accessibilityLabel(), "Message")
+        editor.detach()
+        XCTAssertNil(view.accessibilityLabel())
+        view.setAccessibilityLabel("Page")
+        XCTAssertEqual(view.accessibilityLabel(), "Page")
+        XCTAssertEqual(editor.accessibility.label, "Message")
+    }
+
     func testAHandlerOfTheWindowComesBeforeTheEditor() {
         let owner = NSObject()
         window.router.setKey(LoomKeyNames.code(of: "enter") ?? 0, with: owner, priority: .modal, modifiers: nil) { _ in .invoked }
