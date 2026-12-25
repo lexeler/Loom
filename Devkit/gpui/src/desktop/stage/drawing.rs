@@ -571,13 +571,13 @@ mod tests {
             let mut pixels = vec![0; 16 * 17 * 4];
             assert!(loom_drawing_group_read(whole, pixels.as_mut_slice().into()));
             assert_eq!(pixels[(5 * 16 + 6) * 4..][..4], [0, 0, 255, 255]);
-            pixels[..4].copy_from_slice(&[255, 200, 0, 128]);
+            pixels[..4].copy_from_slice(&[128, 100, 0, 128]);
             assert!(loom_drawing_group_write(whole, pixels.as_mut_slice().into()));
             assert!(!loom_drawing_group_write(LoomDrawingArea { x: 30, ..whole }, pixels.as_mut_slice().into()));
             assert!(!loom_drawing_group_read(whole, pixels[4..].as_mut().into()));
             loom_drawing_close_group();
         });
-        assert_eq!(at(4, 0), [0, 255, 255, 128]);
+        assert_eq!(at(4, 0), [0, 100, 128, 128]);
         assert_eq!(at(10, 5), [255, 0, 0, 255]);
         assert_eq!(at(3, 0), [0; 4]);
     }
