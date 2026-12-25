@@ -907,6 +907,74 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(try colors(), [blue, blue, blue, blue, blue])
     }
 
+    func testAViewRoundsOnlyTheCornersItsMaskNames() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        view.cornerRadius = 20
+        view.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        try show(view)
+        let placed = try XCTUnwrap(shown("id").first { $0["hosts"] == .bool(true) })
+        XCTAssertEqual([placed["radiusTL"], placed["radiusTR"], placed["radiusBR"], placed["radiusBL"]], [.double(20), .double(20), .double(0), .double(0)])
+        func colors() throws -> [[UInt8]] {
+            draw()
+            let root = try XCTUnwrap(stage.screen.runtime.root)
+            let image = try XCTUnwrap(stage.screen.picture(of: root, scale: 1))
+            return [(1, 1), (78, 1), (1, 78), (78, 78), (40, 40)].map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+        }
+        let paper: [UInt8] = [255, 255, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
+        XCTAssertEqual(try colors(), [paper, paper, blue, blue, blue])
+        view.maskedCorners = .all
+        settle()
+        XCTAssertEqual(try colors(), [paper, paper, paper, paper, blue])
+        view.maskedCorners = []
+        settle()
+        XCTAssertEqual(try colors(), [blue, blue, blue, blue, blue])
+    }
+
+    func testALayerRoundsOnlyTheCornersItsMaskNames() throws {
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        layer.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        layer.cornerRadius = 10
+        layer.maskedCorners = [.layerMinXMaxYCorner]
+        layer.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 128, count: 16))
+        try show(LoomLayerView(layer))
+        let drawn = try XCTUnwrap(shown("picture").first)
+        XCTAssertEqual([drawn["radiusTL"], drawn["radiusTR"], drawn["radiusBR"], drawn["radiusBL"]], [.double(0), .double(0), .double(0), .double(10)])
+    }
+
+    func testTheRoleOfAViewReachesTheTreeOfTheScreenReader() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 60), trust: .app)
+        try show(view)
+        func groups() -> [Access.Node] { stage.screen.accessNodes().filter { $0.role == .group } }
+        XCTAssertTrue(groups().isEmpty)
+        view.setAccessibilityRole(.group)
+        settle()
+        let node = try XCTUnwrap(groups().first)
+        XCTAssertEqual(groups().count, 1)
+        XCTAssertEqual(node.frame.size, CGSize(width: 80, height: 60))
+        view.setAccessibilityRole(.image)
+        settle()
+        XCTAssertTrue(groups().isEmpty)
+        XCTAssertEqual(stage.screen.accessNodes().filter { $0.role == .image }.count, 1)
+        view.setAccessibilityRole(nil)
+        settle()
+        XCTAssertTrue(stage.screen.accessNodes().isEmpty)
+    }
+
+    func testTheSnapshotOfAnElementIsWhatTheScreenDraws() throws {
+        let view = LoomView(document: try LoomCompiler.compile("VStack(alignment: .leading, spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 30, height: 10).id(\"head\"); Rect().fill(\"#0000ff\").frame(width: 30, height: 20).id(\"body\") }"),
+                            context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 60), trust: .app)
+        try show(view)
+        let proxy = try XCTUnwrap(view.interactionView(id: "body") as? LoomInteractionView)
+        let image = try XCTUnwrap(proxy.elementSnapshot)
+        XCTAssertEqual([image.width, image.height], [30, 20])
+        XCTAssertEqual(Array(image.pixels[(10 * image.bytesPerRow + 15 * 4)...].prefix(4)), [255, 0, 0, 255])
+        let head = try XCTUnwrap((view.interactionView(id: "head") as? LoomInteractionView)?.elementSnapshot)
+        XCTAssertEqual(Array(head.pixels[0..<4]), [0, 0, 255, 255])
+    }
+
     func testAKeyItsDocumentPassesOnIsNotTaken() throws {
         let view = LoomView(document: try LoomCompiler.compile("on key(name) { if name == \"escape\" { emit(\"pass\") } }\nRect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         view.onEmit = { [weak view] name, _ in if name == "pass" { view?.passEvent() } }

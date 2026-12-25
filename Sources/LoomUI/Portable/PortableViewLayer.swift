@@ -24,6 +24,7 @@ public final class LoomViewLayer: SimpleLayer {
     public override var opacity: Float { get { Float(view.alphaValue) } set { view.alphaValue = CGFloat(newValue) } }
     public override var masksToBounds: Bool { get { view.masksToBounds } set { view.masksToBounds = newValue } }
     public override var cornerRadius: CGFloat { get { view.cornerRadius } set { view.cornerRadius = newValue } }
+    public override var maskedCorners: CACornerMask { get { view.maskedCorners } set { view.maskedCorners = newValue } }
     public override var isHidden: Bool { get { view.isHidden } set { view.isHidden = newValue } }
     public override var backgroundColor: LoomColor? { get { view.backgroundColor } set { view.backgroundColor = newValue ?? .clear } }
     public override var bounds: CGRect { get { view.bounds } set { view.setFrameSize(newValue.size) } }
@@ -61,6 +62,11 @@ public extension LoomHostView {
         let layer = LoomViewLayer(self)
         backing = layer
         return layer
+    }
+
+    var wantsLayer: Bool {
+        get { backing is LoomViewLayer || (self as? LoomLayerView)?.hosted != nil }
+        set { if newValue { _ = layer } }
     }
 
     var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { ($0.backing as? LoomViewLayer)?.zPosition ?? 0 } }

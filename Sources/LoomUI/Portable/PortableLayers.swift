@@ -54,6 +54,7 @@ open class SimpleLayer: LoomHostLayer {
     open var isHidden = false { didSet { if isHidden != oldValue { changed() } } }
     open var opacity: Float = 1 { didSet { if opacity != oldValue { changed() } } }
     open var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { changed() } } }
+    open var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { changed() } } }
     open var masksToBounds = false { didSet { if masksToBounds != oldValue { changed() } } }
     open var backgroundColor: LoomColor? { didSet { changed() } }
     open var contents: Any? {
@@ -94,6 +95,7 @@ open class SimpleLayer: LoomHostLayer {
         guard let layer = layer as? SimpleLayer else { return }
         (position, anchorPoint, bounds, isHidden, opacity) = (layer.position, layer.anchorPoint, layer.bounds, layer.isHidden, layer.opacity)
         (cornerRadius, masksToBounds, backgroundColor, contents) = (layer.cornerRadius, layer.masksToBounds, layer.backgroundColor, layer.contents)
+        maskedCorners = layer.maskedCorners
         (contentsGravity, contentsScale, contentsTint) = (layer.contentsGravity, layer.contentsScale, layer.contentsTint)
         (zPosition, affineTransform) = (layer.zPosition, layer.affineTransform)
     }

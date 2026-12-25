@@ -63,6 +63,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var userInteractionEnabled = true
     public var masksToBounds = true { didSet { LoomHostMotion.requestFrame() } }
     public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame() } }
+    public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame() } }
     open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame() } }
     private let motion = LoomHostMotion.timeline.makeLayer()
     private var slide = 0
@@ -201,6 +202,15 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func setAccessibilitySubrole(_ subrole: LoomAccessibilitySubrole?) {
         guard self.subrole != subrole else { return }
         self.subrole = subrole
+        LoomHostMotion.requestFrame()
+    }
+
+    private var role: LoomAccessibilityRole?
+    open func accessibilityRole() -> LoomAccessibilityRole? { role }
+
+    open func setAccessibilityRole(_ role: LoomAccessibilityRole?) {
+        guard self.role != role else { return }
+        self.role = role
         LoomHostMotion.requestFrame()
     }
 

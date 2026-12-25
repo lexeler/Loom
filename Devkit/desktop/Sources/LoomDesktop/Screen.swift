@@ -130,6 +130,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var routesKeys = true
     var routesShortcutKeys = true
     var isAccessibilityHidden = false
+    var viewRole: LoomAccessibilityRole?
     var isSecret = false
     var dragThreshold = LoomPressTravel.dragThreshold
     var inputCaptureHint: String?
@@ -4078,6 +4079,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive,
                            hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), place: { self.stableLayer($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isAccessibilityHidden ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
+        if let viewRole {
+            nodes.insert(Access.Node(element: runtime.root, screen: self, role: Access.Role(viewRole), frame: area?.intersection(shown) ?? shown, panel: self), at: 0)
+        }
         if !nodes.contains(where: \.focused), let current {
             for e in sequence(first: current, next: \.parent) {
                 let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil }

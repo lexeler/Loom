@@ -16,6 +16,12 @@ public struct LoomPlatformCorners: OptionSet, Sendable {
     public static let all = LoomPlatformCorners(rawValue: 15)
 }
 
+public extension LoomDocumentModal.Region {
+    init(host: LoomHost, rect: CGRect, cornerRadius: CGFloat = 0, onHold: ((Bool) -> Void)? = nil, landing: (() -> LoomHostLayer?)? = nil) {
+        self.init(view: host.hostView ?? LoomPlatformView(), rect: rect, cornerRadius: cornerRadius, onHold: onHold, landingLayer: landing.map { layer in { layer() as? LoomPlatformLayer } })
+    }
+}
+
 public enum LoomModalMorph {
     public static let allCorners = LoomPlatformCorners.all
     public static var reduceMotion: () -> Bool = { LoomPortableInput.shared.reducesMotion }

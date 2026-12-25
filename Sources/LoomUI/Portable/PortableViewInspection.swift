@@ -197,14 +197,14 @@ public extension LoomView {
         return surface.tokenRect(e, token: id)?.offsetBy(dx: origin.x, dy: origin.y)
     }
 
-    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? { interactionView(id: id) }
+    func interactionView(id: String) -> LoomHostView? { interactionView(id: id, capturesSnapshot: true) }
 
-    func interactionView(id: String) -> LoomHostView? {
+    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? {
         updateIfPending()
         interactionViews = interactionViews.filter { $0.value.superview === self }
         guard let element = element(id: id) else { return nil }
-        let view = interactionViews[id] ?? LoomHostView(frame: .zero)
-        view.isEventLess = true
+        let view = (interactionViews[id] as? LoomInteractionView) ?? LoomInteractionView(host: self, elementId: id)
+        view.capturesSnapshot = capturesSnapshot
         view.frame = renderedFrame(element)
         if view.superview == nil { addSubview(view) }
         interactionViews[id] = view
