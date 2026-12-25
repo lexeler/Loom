@@ -969,6 +969,7 @@ pub fn loom_host_run(
         let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
             load_fonts(cx);
+            text::share_platform();
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
             #[cfg(target_os = "windows")]
@@ -1070,6 +1071,7 @@ pub fn loom_host_capture(
         let mut cx = gpui::TestAppContext::builder().with_text_system(fonts).with_renderer_factory(gpui_platform::current_headless_renderer).build();
         if !loaded || cfg!(target_os = "macos") {
             cx.update(load_fonts);
+            text::share_platform();
         }
         let extent = size(px(width.clamp(16., 8192.)), px(height.clamp(16., 8192.)));
         let window: gpui::AnyWindowHandle = cx.open_headless_window(extent, screen)?.into();

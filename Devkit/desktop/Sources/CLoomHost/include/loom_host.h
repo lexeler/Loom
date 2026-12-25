@@ -49,6 +49,7 @@ typedef struct {
     uint32_t start, glyphs;
     bool backwards, emoji;
 } LoomTextGlyph;
+uint32_t loom_text_fonts(void);
 bool loom_ink_begin(void);
 void loom_ink_end(void);
 void loom_text_begin(void);

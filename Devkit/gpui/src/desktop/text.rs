@@ -16,7 +16,10 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class};
 
@@ -293,6 +296,7 @@ thread_local! {
 }
 
 static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
+static FONTS: AtomicU32 = AtomicU32::new(0);
 
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| s.system = Some(system));
@@ -303,8 +307,18 @@ pub fn system() -> Option<Rc<WindowTextSystem>> {
 }
 
 pub fn install_platform(system: Arc<dyn PlatformTextSystem>) {
-    *SHARED.lock().unwrap_or_else(PoisonError::into_inner) = Some(system.clone());
     STATE.with_borrow_mut(|s| s.platform = Some(system));
+}
+
+pub fn share_platform() {
+    let Some(system) = platform() else { return };
+    *SHARED.lock().unwrap_or_else(PoisonError::into_inner) = Some(system);
+    FONTS.fetch_add(1, Ordering::Release);
+}
+
+#[ffi_export]
+pub fn loom_text_fonts() -> u32 {
+    FONTS.load(Ordering::Acquire)
 }
 
 fn shared() -> Arc<dyn PlatformTextSystem> {
@@ -3613,6 +3627,23 @@ pub mod tests {
         .unwrap();
         install(bundled());
         assert!(!loom_ink_begin());
+    }
+
+    #[test]
+    fn a_thread_that_measures_learns_of_new_fonts() {
+        let before = loom_text_fonts();
+        install_platform(gpui_platform::current_text_system());
+        assert_eq!(loom_text_fonts(), before, "fonts are shared once they are loaded");
+        share_platform();
+        assert_ne!(loom_text_fonts(), before);
+        let ours = super::platform().unwrap();
+        std::thread::spawn(move || {
+            assert!(loom_ink_begin());
+            assert!(Arc::ptr_eq(&super::platform().unwrap(), &ours));
+            loom_ink_end();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

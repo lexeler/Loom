@@ -103,7 +103,6 @@ import LoomUI
 final class LabelShaper: LoomTextShaper {
     private static let pictureKey = "LoomDesktop.LabelShaper.picture"
     private let shaper = HostTextShaper()
-    private let estimate = LoomEstimatedTextShaper()
     private let palette: Palette
 
     init(_ palette: Palette) { self.palette = palette }
@@ -121,8 +120,9 @@ final class LabelShaper: LoomTextShaper {
     }
 
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        guard let shaper = current else { return estimate.clusters(of: text, style: style) }
-        return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.isItalic, kern: Double(style.kern)))
+        let face = palette.face(FontSpec(style.font)), kern = Double(style.kern)
+        guard let shaper = current else { return QueueShaper.shared.clusters(of: text, face, italic: style.font.isItalic, kern: kern) }
+        return shaper.clusters(of: text, style: shaper.style(face, italic: style.font.isItalic, kern: kern))
     }
 
     func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }

@@ -54,10 +54,12 @@ final class HostTextShaper: LoomTextShaper {
     private var cuts: [Cut] = []
     private var metrics: [Metrics] = []
     private var indices: [Cut: Int] = [:]
-    private(set) var paragraphs = ParagraphCache()
+    private(set) var paragraphs: ParagraphCache
     private var remembers = true
     let measuredTexts = LoomMeasuredTexts()
     static let capacity = 1024
+
+    init(byteLimit: Int = 4 * 1024 * 1024) { paragraphs = ParagraphCache(byteLimit: byteLimit) }
 
     func withoutRemembering<T>(_ body: () -> T) -> T {
         let before = remembers
@@ -149,6 +151,11 @@ final class HostTextShaper: LoomTextShaper {
         var bytes = [UInt8](repeating: 0, count: Int(made.width) * Int(made.height))
         guard !bytes.isEmpty, loom_label_mask_copy(&bytes, bytes.count) else { return nil }
         return LoomTextMask(x: Int(made.x), y: Int(made.y), width: Int(made.width), height: Int(made.height), bytes: bytes)
+    }
+
+    func remembered(_ text: String, _ face: Face, italic: Bool, kern: Double) -> [LoomGlyphCluster]? {
+        guard let index = indices[Cut(face: face, italic: italic)] else { return nil }
+        return paragraphs.known[Paragraph(text: text, face: index, kern: kern)]
     }
 
     func width(of text: String, style: LoomClusterStyle) -> Double {
