@@ -48,6 +48,19 @@ final class TextRasterTests: XCTestCase {
         XCTAssertEqual(backend.calls.count, 3)
     }
 
+    func testALineIsCentredByItsInk() throws {
+        let label = LoomCoreTextBackend.Label("Ag", font: font, color: .black), ink = label.line.imageBounds
+        XCTAssertNotNil(label.centeredPicture(size: CGSize(width: 40, height: 30), scale: 2))
+        let text = try XCTUnwrap(backend.calls.first?.texts.first), start = try XCTUnwrap(text.layout.origins.first)
+        XCTAssertEqual(text.origin.x + start.x + ink.midX, 20, accuracy: 0.5)
+        XCTAssertEqual(text.origin.y + start.y - ink.midY, 15, accuracy: 0.5)
+        var drawing = LoomPictureDrawing(size: CGSize(width: 40, height: 30), scale: 2)
+        drawing.drawCentered(label, in: drawing.bounds)
+        XCTAssertNotNil(drawing.image())
+        XCTAssertEqual(backend.calls.map(\.scale), [2, 2])
+        XCTAssertNil(LoomCoreTextBackend.Label("", font: font).centeredPicture(size: CGSize(width: 40, height: 30), scale: 2))
+    }
+
     func testTextThatCannotBeDrawnRightGivesNoImage() throws {
         let size = CGSize(width: 40, height: 30), plain = LoomCoreTextBackend.Label("Abc", font: font), span = LoomCoreTextBackend.Label.Span("2", font: font)
         var raised = span, marked = span, spaced = span, thick = span

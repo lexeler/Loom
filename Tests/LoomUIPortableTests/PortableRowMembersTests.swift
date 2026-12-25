@@ -14,6 +14,7 @@ final class PortableRowMembersTests: XCTestCase {
         var holdsSwipedRow = true
         var isReordering = true
         var allowsSwipe: ((CGFloat) -> Bool)?
+        var swipeRules = LoomSwipeWheelRules()
         var image: LoomPixelImage?
         var shown: CGRect?
         var log: [String] = []
@@ -207,6 +208,16 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertFalse(view.isRevealActive)
         view.allowsRevealDirection = { $0 > 0 }
         XCTAssertEqual(surface.allowsSwipe?(1), true)
+        XCTAssertFalse(surface.swipeRules.needsHorizontalStart || surface.swipeRules.claimed != nil)
+        XCTAssertTrue(surface.swipeRules.isInverted())
+        var claimed = 0
+        view.requiresHorizontalRevealStart = true
+        view.revealScrollInverted = { false }
+        view.onClaimedRevealScroll = { _ in claimed += 1 }
+        XCTAssertTrue(surface.swipeRules.needsHorizontalStart)
+        XCTAssertFalse(surface.swipeRules.isInverted())
+        surface.swipeRules.claimed?(InputEventStub())
+        XCTAssertEqual(claimed, 1)
         view.removeLayerAnimations(id: "part")
         var backing: LoomElementBacking? = LoomElementBacking(part, in: view)
         XCTAssertEqual(backing?.isAttached, true)

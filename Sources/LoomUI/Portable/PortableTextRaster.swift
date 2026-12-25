@@ -44,6 +44,15 @@ extension LoomCoreTextBackend.Label {
         return paints
     }
 
+    func centeredPicture(size: CGSize, scale: CGFloat) -> LoomPixelImage? {
+        guard length > 0, paints, let layout = layout(width: .greatestFiniteMagnitude), let start = layout.origins.first,
+              let plan = LoomRasterPlan(CGRect(origin: .zero, size: size), scale: scale, flipped: false) else { return nil }
+        let ink = line.imageBounds
+        let pen = CGPoint(x: floorToScreenPixels(scale, size.width / 2 - ink.midX), y: floorToScreenPixels(scale, size.height / 2 - ink.midY))
+        let origin = CGPoint(x: pen.x - start.x, y: CGFloat(plan.height) / scale - pen.y - start.y)
+        return (LoomPictureBackends.current as? LoomTextPictureBackend)?.image(of: [LoomPlacedText(layout: layout, origin: origin)], width: plan.width, height: plan.height, scale: scale)
+    }
+
     public func draw(at point: CGPoint) {
         guard length > 0, let canvas = LoomTextCanvas.current else { return }
         canvas.add(paints ? layout(width: .greatestFiniteMagnitude) : nil, size: size, at: point)

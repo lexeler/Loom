@@ -24,22 +24,20 @@ public extension LoomPictureDrawing {
     }
 
     internal func draw(in context: CGContext) {
-        var mask: Mask?
+        var masks: [Mask] = []
         for step in steps {
-            if step.mask != mask {
-                if mask != nil { context.restoreGState() }
-                mask = step.mask
-                if let mask {
+            if step.masks != masks {
+                let kept = zip(masks, step.masks).prefix { $0 == $1 }.count
+                for _ in kept ..< masks.count { context.restoreGState() }
+                for mask in step.masks[kept...] {
                     context.saveGState()
-                    context.interpolationQuality = mask.quality.native
-                    context.concatenate(mask.transform)
-                    context.clip(to: mask.rect, mask: mask.image)
-                    context.concatenate(mask.transform.inverted())
+                    mask.clip(context)
                 }
+                masks = step.masks
             }
             step.draw(in: context)
         }
-        if mask != nil { context.restoreGState() }
+        for _ in masks { context.restoreGState() }
     }
 
     func image() -> LoomPixelImage? { render()?.makeImage() }
@@ -72,7 +70,29 @@ private extension LoomPictureDrawing.Blend {
         case .softLight: return .softLight
         case .sourceIn: return .sourceIn
         case .destinationIn: return .destinationIn
+        case .destinationOut: return .destinationOut
+        case .difference: return .difference
         }
+    }
+}
+
+private extension LoomPictureDrawing.Mask {
+    func clip(_ context: CGContext) {
+        context.concatenate(transform)
+        switch shape {
+        case let .image(image, quality):
+            context.interpolationQuality = quality.native
+            context.clip(to: rect, mask: image)
+        case let .roundedRect(radius):
+            context.addPath(LoomImageOptions(radius: radius).cornerPath(in: rect))
+            context.clip()
+        case let .path(data, box):
+            var upright = CGAffineTransform(a: rect.width / box.width, b: 0, c: 0, d: -(rect.height / box.height), tx: rect.minX, ty: rect.minY + rect.height)
+            guard box.width > 0, box.height > 0, let path = LoomPathData.path(data)?.copy(using: &upright) else { break }
+            context.addPath(path)
+            context.clip()
+        }
+        context.concatenate(transform.inverted())
     }
 }
 
@@ -94,12 +114,21 @@ private extension LoomPictureDrawing.Step {
         case let .ellipse(color, rect):
             context.setFillColor(color ?? CGColor(gray: 0, alpha: 1))
             context.fillEllipse(in: rect)
+        case let .ellipseStroke(color, rect, width):
+            context.setStrokeColor(color ?? CGColor(gray: 0, alpha: 1))
+            context.setLineWidth(width)
+            context.strokeEllipse(in: rect)
         case let .image(image, rect, quality):
             if blend == .destinationIn { context.clip(to: rect) }
             context.interpolationQuality = quality.native
             context.draw(image, in: rect)
-        case let .gradient(colors, start, end):
-            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: nil) else { break }
+        case let .line(label, rect):
+            let line = label.line, ink = line.inkBounds
+            context.textPosition = CGPoint(x: floorToScreenPixels(context.scale, rect.midX - ink.midX), y: floorToScreenPixels(context.scale, rect.midY - ink.midY))
+            line.draw(in: context)
+        case let .gradient(colors, locations, start, end):
+            let space = context.colorSpace.flatMap { $0 == deviceColorSpace ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+            guard let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations) else { break }
             context.drawLinearGradient(gradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
         if nested { context.restoreGState() }

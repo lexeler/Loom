@@ -1,6 +1,7 @@
 #if os(Linux) || os(Windows)
 import LoomCompiler
 import LoomCore
+import LoomNavigation
 @testable import LoomDesktop
 import LoomUI
 import XCTest
@@ -81,6 +82,95 @@ final class DocumentHostTests: XCTestCase {
         XCTAssertEqual(submissions, ["draft", "typed"])
         XCTAssertEqual(legacy, ["password draft", "password typed"])
         XCTAssertEqual(host.runtime.value(of: "edits"), .list([.record(["kind": .string("type"), "length": .int(5)])]))
+    }
+
+    private func staged(_ source: String) throws -> (stage: DesktopStage, view: LoomView, draw: () -> Void) {
+        let drew = Desktop.drawsFrames, before = LoomView.makeSurface, window = LoomViewWindow(size: CGSize(width: 300, height: 100))
+        addTeardownBlock { (LoomView.makeSurface, Desktop.drawsFrames) = (before, drew) }
+        prepareDesktopText()
+        DesktopStage.install()
+        Desktop.drawsFrames = true
+        let stage = try DesktopStage(window, title: "Fields")
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let draw = {
+            for _ in 0 ..< 3 {
+                stage.arrange(in: window.root.frame.size, scale: 1, time: 0)
+                stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+            }
+        }
+        draw()
+        return (stage, view, draw)
+    }
+
+    func testAFieldTheHostBringsTakesTheInputOfItsName() throws {
+        let source = #"VStack { TextField("Password").secure(true).secretField("password").id("entry") }"#
+        let (stage, view, draw) = try staged(source)
+        defer { withExtendedLifetime(stage) {} }
+        let early = LoomSecretField(), late = LoomSecretField()
+        var attachments = 0, submissions: [String] = []
+        early.onAttach = { [weak early] in early?.set("saved") }
+        late.onAttach = { attachments += 1 }
+        late.onSubmit = { submissions.append($0) }
+        view.bindSecretField("password", early)
+        XCTAssertEqual(early.text, "saved")
+        view.bindSecretField("password", late)
+        XCTAssertFalse(early.isAttached)
+        XCTAssertTrue(view.secretField("password") === late)
+        XCTAssertEqual(late.text, "saved")
+        view.bindSecretField("password", late)
+        XCTAssertEqual(attachments, 1)
+        late.submit()
+        XCTAssertEqual(submissions, ["saved"])
+        view.bindSecretField("", early)
+        XCTAssertFalse(early.isAttached)
+        view.update(context: view.context, document: try LoomCompiler.compile(source + "\n"))
+        view.update(context: view.context, document: try LoomCompiler.compile("state step = 2\n" + source))
+        draw()
+        XCTAssertTrue(view.secretField("password") === late)
+        XCTAssertTrue(late.isAttached)
+        XCTAssertEqual(late.text, "")
+    }
+
+    func testTheHostOpensFillsAndClosesTheSearchOfADocument() throws {
+        let (stage, view, _) = try staged("""
+        state query = ""
+        VStack {
+            SearchField("Search", text: $query).id("search")
+            TextField("Name").id("name")
+        }
+        """)
+        let window = try XCTUnwrap(view.window)
+        defer { withExtendedLifetime(stage) {} }
+        XCTAssertNil(view.searchField(for: try XCTUnwrap(view.element(id: "name"))))
+        let element = try XCTUnwrap(view.element(id: "search")), field = try XCTUnwrap(view.searchField(for: element))
+        XCTAssertTrue(view.searchField(for: element) === field)
+        XCTAssertEqual(field.state, .none)
+        XCTAssertFalse(field.isResponder)
+        field.change(state: .focus, animated: false)
+        XCTAssertEqual(field.state, .focus)
+        XCTAssertTrue(field.isResponder)
+        XCTAssertTrue(field.window === window)
+        XCTAssertNotNil(field.textInput)
+        field.setString("new \nyork ")
+        XCTAssertEqual(field.query, "new york")
+        XCTAssertEqual(view.runtime.value(of: "query"), .string("new york"))
+        try XCTUnwrap(view.surface as? Screen).unfocus()
+        XCTAssertFalse(field.isResponder)
+        XCTAssertEqual(field.state, .focus)
+        field.setString("york")
+        XCTAssertEqual(field.query, "york")
+        field.cancel(true)
+        XCTAssertEqual(field.state, .none)
+        XCTAssertEqual(field.query, "")
+        XCTAssertEqual(view.runtime.value(of: "query"), .string(""))
+        field.focus()
+        field.setString("again")
+        field.cancelSearch()
+        XCTAssertEqual(field.state, .focus)
+        field.cancelSearch()
+        XCTAssertEqual(field.state, .none)
+        XCTAssertFalse(field.isResponder)
     }
 
     func testCodeBindingLosesTheOldValueAndReattachesOnlyToASecretField() throws {

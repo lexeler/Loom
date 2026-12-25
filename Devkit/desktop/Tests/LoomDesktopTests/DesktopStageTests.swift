@@ -5,6 +5,7 @@ import LoomAudio
 import LoomCompiler
 import LoomCore
 import LoomNavigation
+@testable import LoomTools
 @_spi(LoomTools) import LoomUI
 import XCTest
 
@@ -391,6 +392,69 @@ final class DesktopStageTests: XCTestCase {
         }
         XCTAssertEqual(tapped, ["tapped"])
         XCTAssertNil(Desktop.stage)
+    }
+
+    func testAFixtureOfAViewUsesTheMenuTheFocusTheKeysAndTheRowsOfItsScreen() throws {
+        let drew = Desktop.drawsFrames, reduced = LoomStandardLibrary.reduceMotionOverride
+        defer { (Desktop.drawsFrames, LoomStandardLibrary.reduceMotionOverride) = (drew, reduced) }
+        (Desktop.drawsFrames, LoomStandardLibrary.reduceMotionOverride) = (true, true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("steps.test.loom"), registry = LoomLibraries.standard
+        let document = try LoomCompiler.compile(#"""
+        state picked = 0
+        state opened = false
+        state rows = [1, 2, 3]
+        state code = ""
+        state typed = 0
+        VStack(spacing: 4) {
+            Segments(titles: ["One", "Two"], binding: $picked).id("tabs")
+            Segments(titles: ["One", "Two"], binding: $picked).disabled().id("off")
+            Text(env.reduceMotion ? "still" : "moving").id("motion")
+            Text("menu").frame(width: 80, height: 20).onMenu { opened = true }.id("other")
+            Button("Send") { emit("send") }.id("send")
+            TextField("Code", text: $code).id("code")
+            TextField("Password").secretField("password").onChange { typed = newValue.length }.id("password")
+            List { for r in rows key r { Text("Row").frame(height: 30).fillWidth().id("row-\(r)") }.onMove { emit("moved", from, to) } }
+            ScrollView {
+                List(spacing: 0) { for i in range(60) key i { if i % 10 == 0 { Text("Header").frame(height: 30).fillWidth().sticky().id("header-\(i)") } else { Text("Row").frame(height: 30).fillWidth() } } }
+            }.id("list").grow()
+        }
+        """#, libraries: registry)
+        try """
+        test "steps" {
+            select("tabs", 1); expect(picked == 1)
+            menu("other", x: 2, y: 4); expect(opened)
+            focus("send"); key("return"); expectEvent("send", count: 1)
+            type("code", "12"); expect(code == "12")
+            type("password", "abc"); expect(typed == 3)
+            move("row-3", to: 0); expectEvent("moved", args: [2, 0])
+            expect(element("row-3").frame.y < element("row-1").frame.y)
+        }
+        test "pinned" { scroll(700, id: "list"); expect(element("header-20").visible && element("header-20").frame.y == element("list").frame.y) }
+        test "motion" { expect(element("motion").text == "moving") }
+        test "segments off" { select("off", 0) }
+        test "no menu" { menu("send") }
+        test "no key" { key("wobble") }
+        test "no row" { move("send", to: 0) }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let report = try LoomDeveloperTools().test(fixture: file, document: document, registry: registry)
+        let errors = Dictionary(uniqueKeysWithValues: report.tests.map { ($0.name, $0.error ?? "") })
+        XCTAssertEqual([errors["steps"], errors["pinned"], errors["motion"]], ["", "", ""])
+        XCTAssertEqual(LoomStandardLibrary.reduceMotionOverride, true)
+        XCTAssertEqual(errors["segments off"], "cannot select in #off: it is disabled or busy")
+        XCTAssertEqual(errors["no menu"], "cannot open the menu of #send: neither it nor a view around it has .onMenu { … }")
+        XCTAssertEqual(errors["no key"], "unsupported key wobble")
+        XCTAssertEqual(errors["no row"], "cannot move #send: neither it nor a row around it is in a loop with .onMove { … }")
+
+        let view = LoomView(document: document, context: context(.standard), frame: CGRect(x: 0, y: 0, width: 400, height: 600), trust: .app)
+        view.updateNow()
+        let first = try XCTUnwrap(view.element(id: "row-1")), last = try XCTUnwrap(view.element(id: "row-3")), top = first.frame.minY
+        var placeInTheEvent: CGFloat?
+        view.onEmit = { name, _ in if name == "moved" { placeInTheEvent = last.frame.minY } }
+        XCTAssertNil(try XCTUnwrap(view.surface.controls).move(last, to: 0))
+        XCTAssertEqual(placeInTheEvent, top)
     }
 
     private final class Sheet: LoomHostView, PaintedPane {
