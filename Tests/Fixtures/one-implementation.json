@@ -3,6 +3,7 @@
   "mostLinesOfScreen": 4293,
   "shell": {
     "Android.swift": "the Android activity",
+    "Announcements.swift": "announcements for the screen reader of the platform",
     "Bench.swift": "--bench",
     "BenchPictures.swift": "pictures of the benches",
     "CameraLayer.swift": "camera picture of the platform",
