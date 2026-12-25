@@ -12,6 +12,24 @@ extension Document {
         }
         return found
     }
+
+    var cutHolders: [Bool] {
+        let cuts = nodes.map { node -> Bool in
+            switch node.prop(.blend) {
+            case nil: false
+            case let .constant(name)?: Blend.cuts(name.text)
+            default: true
+            }
+        }
+        var holders = [Bool](repeating: false, count: nodes.count), grows = true
+        while grows {
+            grows = false
+            for index in holders.indices.reversed() where !holders[index] && nodes[index].children.contains(where: { cuts[Int($0)] || nodes[Int($0)].kind.isTransparent && holders[Int($0)] }) {
+                (holders[index], grows) = (true, true)
+            }
+        }
+        return holders
+    }
 }
 
 final class Transitions {
