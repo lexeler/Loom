@@ -33,6 +33,8 @@ final class FieldStepTests: XCTestCase {
         func step() -> LoomFieldStep { LoomFieldStep(.submit, in: field, breaksLine: true, empty: false) }
         XCTAssertFalse(LoomFieldStep.takesLines(field))
         XCTAssertEqual(step(), .handled)
+        field.storedStyle.lineLimit = 1
+        XCTAssertFalse(LoomFieldStep.takesLines(field))
         field.storedStyle.lineLimit = 2
         XCTAssertTrue(LoomFieldStep.takesLines(field))
         XCTAssertEqual(step(), .newline)
