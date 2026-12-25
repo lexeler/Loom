@@ -488,17 +488,47 @@ public enum LoomText {
         i == bytes.count || bytes[i] < 0x80 || startsUnjoined(bytes[i])
     }
 
-    @available(macOS 26, *)
-    static func literalMatches(of part: String, in text: String) -> [Int]? {
-        literalMatches(part.utf8.span, text.utf8.span, text)
+    private static func standsAlone(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0A, 0x20 ... 0x7E, 0xAB, 0xBB, 0xC0 ... 0x24F, 0x400 ... 0x482, 0x48A ... 0x52F:
+            return true
+        case 0x5D0 ... 0x5EA, 0x60C, 0x620 ... 0x64A, 0x671 ... 0x6D3, 0x2010 ... 0x2027:
+            return true
+        case 0x3001, 0x3002, 0x3008 ... 0x3011, 0x3041 ... 0x3096, 0x30A1 ... 0x30FC, 0x4E00 ... 0x9FFF, 0xAC00 ... 0xD7A3, 0xFF01 ... 0xFF5E:
+            return true
+        case 0x1F300 ... 0x1F3FA, 0x1F400 ... 0x1F64F, 0x1F680 ... 0x1F6FF, 0x1F900 ... 0x1F9FF:
+            return true
+        default:
+            return false
+        }
     }
 
     @available(macOS 26, *)
-    private static func literalMatches(_ needle: Span<UInt8>, _ bytes: Span<UInt8>, _ text: String) -> [Int]? {
+    private static func hasWindowsLines(_ bytes: Span<UInt8>) -> Bool {
+        var previous: UInt8 = 0
+        for i in bytes.indices {
+            if previous == 13, bytes[i] == 10 { return true }
+            previous = bytes[i]
+        }
+        return false
+    }
+
+    @available(macOS 26, *)
+    static func literalMatches(of part: String, in text: String) -> [Int]? {
+        literalMatches(part.utf8.span, text.utf8.span, text) {
+            part.unicodeScalars.first.map(standsAlone) == true && part.unicodeScalars.last.map(standsAlone) == true
+        }
+    }
+
+    @available(macOS 26, *)
+    private static func literalMatches(_ needle: Span<UInt8>, _ bytes: Span<UInt8>, _ text: String, standsAlone: () -> Bool) -> [Int]? {
         let length = needle.count
         let isPrintable: (UInt8) -> Bool = { (32 ... 126).contains($0) }
-        guard length > 0, isPrintable(needle[0]) || startsUnjoined(needle[0]),
-              isPrintable(needle[length - 1]) || length > 1 && startsUnjoined(needle[length - 2]) else { return nil }
+        guard length > 0 else { return nil }
+        let startsApart = isPrintable(needle[0]) || startsUnjoined(needle[0])
+        let endsApart = isPrintable(needle[length - 1]) || length > 1 && startsUnjoined(needle[length - 2])
+        guard startsApart && endsApart || standsAlone() else { return nil }
+        if needle[0] == 10, hasWindowsLines(bytes) { return nil }
         var matches: [Int] = []
         var start = 0
         while let at = find(bytes, needle, from: start) {

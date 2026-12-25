@@ -162,10 +162,11 @@ public final class LoomFormattedText {
 
     public func visitLines(_ visit: (Line) -> Bool) {
         let characters = text.string as NSString
-        var location = 0
+        var location = 0, paragraph = NSRange(location: 0, length: 0)
         while location < characters.length {
-            let line = layout.line(at: location), paragraph = characters.paragraphRange(for: NSRange(location: location, length: 0)).location
-            guard visit(Line(paragraph: paragraph, range: line.range, frame: line.used, baseline: line.rect.minY + layout.glyphOrigin(at: location).y)) else { return }
+            if location >= NSMaxRange(paragraph) { paragraph = characters.paragraphRange(for: NSRange(location: location, length: 0)) }
+            let line = layout.line(at: location)
+            guard visit(Line(paragraph: paragraph.location, range: line.range, frame: line.used, baseline: line.rect.minY + layout.glyphOrigin(at: location).y)) else { return }
             location = NSMaxRange(line.range)
         }
     }

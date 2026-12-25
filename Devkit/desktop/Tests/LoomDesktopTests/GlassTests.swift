@@ -4,6 +4,11 @@ import LoomCore
 import XCTest
 
 final class GlassTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        prepareDesktopText()
+    }
+
     private var time = 0.0
     private var programs: [[UInt8]] = []
 

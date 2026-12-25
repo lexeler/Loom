@@ -249,6 +249,54 @@ final class PinnedHeaderTests: XCTestCase {
         XCTAssertFalse(paint(screen, at: 200).contains { $0.name == "row-0" })
     }
 
+    private static func transparent(in e: Element) -> [Element] { (e.kind.isTransparent ? [e] : []) + e.children.flatMap(transparent) }
+
+    func testOnlyARowWithAHeaderIsAskedForIt() throws {
+        for source in [Self.list(), Self.mixed()] {
+            let screen = try open(source)
+            for offset in [0, 100, 215, 240] {
+                _ = paint(screen, at: CGFloat(offset))
+                let conditionals = Self.transparent(in: screen.runtime.root).filter { $0.kind == .conditional }
+                XCTAssertGreaterThan(conditionals.count, 4)
+                for e in conditionals {
+                    let holds = e.children.contains { $0.style.id.hasPrefix("head-") }
+                    XCTAssertEqual(screen.painter.headers.mayHoldHeader(e), holds, "\(offset)")
+                    if !holds { XCTAssertTrue(screen.painter.showsPlainly(e), "\(offset)") }
+                }
+            }
+        }
+    }
+
+    func testNoPinnedViewIsMissedInAnyKindOfRow() throws {
+        let head = "Image(\"head-\\(row.id)\").fillWidth().frame(height: 30)", body = "Image(\"row-\\(row.id)\").fillWidth().frame(height: 40)"
+        let kinds = [
+            "if row.head { \(head).sticky() } else { \(body) }",
+            "if row.head { \(head).sticky() }\n\(body)",
+            "if row.head { \(head).sticky()\n\(body) } else { \(body) }",
+            "\(body)\nif row.id % 2 == 0 { if row.head { \(head).sticky(row.id < 300) } }",
+            "let title = row.id\nif row.head { \(body)\n\(head).sticky(title >= 0) } else { \(body) }",
+            "if row.id % 3 == 0 { \(head).sticky(row.head) } else { \(body).sticky(false) }",
+            "if row.head { let title = row.id\n\(head).sticky().hidden(title == 200)\n\(head).sticky(\"fixed\") }\n\(body)",
+            "\(head).sticky(row.head)",
+            "for part in range(2) key part { if row.head { \(head).sticky() } else { \(body) } }",
+        ]
+        for (kind, list) in kinds.flatMap({ kind in ["List(spacing: 0)", "LazyGrid(columns: 2, spacing: 0)"].map { (kind, $0) } }) {
+            let screen = try open("state rows = []\nScrollView { \(list) { for row in rows key row.id { \(kind) } } }.fillWidth().fillHeight()")
+            var moved = 0
+            for offset in stride(from: 0, through: 1200, by: 19) {
+                _ = paint(screen, at: CGFloat(offset))
+                for parent in Self.transparent(in: screen.runtime.root) {
+                    let asked = screen.painter.pin(around: parent), pin = PinnedRow.around(parent)
+                    for child in parent.children {
+                        XCTAssertEqual(asked?.moves(child) == true, pin?.moves(child) == true, "\(list) \(kind) \(offset)")
+                        if pin?.moves(child) == true { moved += 1 }
+                    }
+                }
+            }
+            XCTAssertEqual(moved > 0, !kind.hasPrefix("for"), "\(list) \(kind)")
+        }
+    }
+
     func testClicksAndHoverFollowAHeaderAndLeaveItsRowInPlace() throws {
         let tap = ".onTap { emit(\"header\", row.id) }.onHover { emit(\"over header\", hovering) }"
         let screen = try open(Self.mixed(tap, row: ".onTap { emit(\"row\", row.id) }.onHover { emit(\"over\", row.id, hovering) }"))

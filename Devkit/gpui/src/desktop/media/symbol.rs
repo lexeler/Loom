@@ -198,6 +198,7 @@ mod tests {
             "eye.slash.fill", "arrow.clockwise", "checkmark.circle.fill", "music.note", "paperplane.fill", "play.fill", "stop.fill", "bell", "exclamationmark.triangle.fill", "folder.fill",
             "hammer.fill", "pencil", "puzzlepiece.extension", "bell.slash.fill", "cube.transparent", "ellipsis", "eye.slash", "pause.fill", "pin.fill", "speaker.slash.fill",
             "speaker.wave.2.fill", "trash", "bolt", "bubble.left", "info.circle", "phone", "qrcode", "doc.fill", "key.fill", "heart.fill", "sidebar.left", "sun.max", "moon",
+            "checklist", "books.vertical", "book", "curlybraces", "gamecontroller", "nosign", "terminal", "sparkle", "repeat", "repeat.1", "shuffle", "rotate.3d", "squareshape.split.3x3", "music.quarternote.3", "leaf", "drop", "snowflake",
         ] {
             let image = symbol(name, 15., 600., 2.);
             assert!(image.id > 0 && image.w > 1. && image.h > 1. && image.w < 40. && image.h < 40., "{name}");
@@ -224,7 +225,7 @@ mod tests {
     fn a_name_without_a_picture_stays_without() {
         let _guard = exclusive();
         reset();
-        for name in ["", "Lock.fill", "lock.fill.fill", "chevron.right.fill", "photo.artframe", "squareshape.split.3x3", "loom.no.such.symbol", "icon.chatActions"] {
+        for name in ["", "Lock.fill", "lock.fill.fill", "chevron.right.fill", "photo.artframe", "loom.no.such.symbol", "icon.chatActions"] {
             assert_eq!(symbol(name, 20., 400., 1.).id, 0, "{name}");
         }
         reset();
@@ -263,7 +264,7 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn every_measured_name_has_its_box_and_only_two_have_no_picture() {
+    fn every_measured_name_has_its_box_and_only_one_has_no_picture() {
         use super::set;
         let _guard = exclusive();
         reset();
@@ -279,7 +280,7 @@ mod tests {
                 assert!(image.w == width && image.h == height, "{name} {weight}");
             }
         }
-        assert_eq!(missing, ["photo.artframe", "squareshape.split.3x3"]);
+        assert_eq!(missing, ["photo.artframe"]);
         assert!(set::BOXES.windows(2).all(|pair| pair[0].0 < pair[1].0));
         reset();
     }

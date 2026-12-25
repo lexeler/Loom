@@ -594,6 +594,40 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 400)
     }
 
+    func testRowsThatChangeDuringAScrollMoveItsGoalAndItGoesOn() throws {
+        _ = try makeScroll()
+        LoomView.makeSurface = { Surface($0, visibleRowsOnly: true) }
+        view = try shown("""
+        state rows = []
+        ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()
+        """)
+        view.publish("rows", .list((0 ..< 30).map { .int($0) }))
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.firstScroll()), goal = scroll.maxScrollOffset
+        var results: [Bool] = [], heard: [CGFloat] = []
+        view.scroll(scroll, toOffset: goal, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
+        XCTAssertEqual(view.restingScrollOffset(of: scroll), goal)
+        view.addScrollObserver { [weak view] in heard.append(view?.restingScrollOffset(of: $0) ?? -1) }
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, goal / 2, accuracy: 0.01)
+        view.setScrollPosition(.init(key: .int(29), offset: 2900 - goal), updateImmediately: false)
+        view.publish("rows", .list(((0 ..< 29) + [40, 29]).map { .int($0) }))
+        view.updateNow()
+        view.setScrollPosition(nil)
+        XCTAssertEqual(view.restingScrollOffset(of: scroll), goal + 100)
+        XCTAssertEqual(scroll.scrollOffset.y, goal / 2 + 100, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(view.scrollFlight(of: scroll)).remaining, 0.5, accuracy: 0.001)
+        advanceScroll(by: 0.25)
+        XCTAssertEqual(scroll.scrollOffset.y, goal * 0.75 + 100, accuracy: 0.01)
+        XCTAssertEqual(results, [])
+        advanceScroll(by: 0.25)
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset)
+        XCTAssertEqual(results, [true])
+        XCTAssertEqual(heard, [goal, goal + 100, goal + 100])
+        view.scrollByUser(scroll, by: -50)
+        XCTAssertEqual(view.restingScrollOffset(of: scroll), scroll.scrollOffset.y)
+    }
+
     func testReleasingTheViewCancelsAllScrollRequestsOnTheNextTurn() throws {
         let scroll = try makeScroll(), ended = expectation(description: "ended")
         ended.expectedFulfillmentCount = 2

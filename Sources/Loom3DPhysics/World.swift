@@ -1445,7 +1445,7 @@ public final class P3World {
                 let v = state.v, w = state.w
                 let maxExtent = sm[i].maxExtent
                 let travels = state.flags & P3BodyFlags.kinematic != 0
-                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != .zero && sm[i].q.vector != sm[i].q0.vector))
+                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != .zero && state.dq != p3Identity.vector && sm[i].q.vector != simd_normalize(sm[i].q0).vector))
                 if travels || state.flags & P3BodyFlags.sleepEnabled == 0 || lenSq3(v) > threshold * threshold || lenSq3(w) * maxExtent * maxExtent > threshold * threshold {
                     sm[i].sleepTime = 0
                 } else {

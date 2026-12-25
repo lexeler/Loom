@@ -3364,16 +3364,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     var pointerCensus: PointerCensus { runtime.pointerCensus }
 
-    struct ToggleDrag {
-        weak var element: Element?
-        var motion: LoomToggleDrag
-    }
-
     private func liftToggle(at p: CGPoint) {
         guard let (t, _) = hit(runtime.root, p, { $0.kind == .toggle && !$0.style.disabled }), let l = t.renderObject as? ToggleLayer else { return }
         l.setLifted(true)
         liftedToggle = l
-        toggleDrag = ToggleDrag(element: t, motion: LoomToggleDrag(at: p, shown: l.isOn, value: t.style.value != 0))
+        toggleDrag = LoomToggleDrag.Session(element: t, at: p, shown: l.isOn, value: t.style.value != 0)
         installToggleEscape()
     }
 
@@ -3387,7 +3382,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func dragToggle(to p: CGPoint) -> Bool {
         guard var d = toggleDrag, let l = liftedToggle else { return false }
-        let dragged = d.motion.move(to: p, unit: l.unit, mirrored: d.element?.style.flipsForRightToLeft == true)
+        let dragged = d.move(to: p, unit: l.unit, mirrored: d.element?.style.flipsForRightToLeft == true)
         toggleDrag = d
         guard dragged else { return true }
         l.setDragOffset(d.motion.offset)
@@ -3640,7 +3635,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var originalTextForCopy: ((Element) -> NSAttributedString?)?
     public var preservesTextSelectionOnPress: ((Element, Element) -> Bool)?
     private weak var liftedToggle: ToggleLayer?
-    private var toggleDrag: ToggleDrag?
+    private var toggleDrag: LoomToggleDrag.Session?
     private var toggleEscape: Any?
     private var toggleResign: [NSObjectProtocol] = []
 
@@ -4115,10 +4110,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 }
             }
         }
-        let toggleMotion = toggleDrag?.motion
-        let toggleDragged = toggleMotion?.isDragged == true ? liftedToggle : nil
-        let draggedToggle = toggleDragged == nil ? nil : toggleDrag?.element
-        let clickedToggle = toggleDragged == nil ? toggleDrag?.element : nil
+        let toggleSession = toggleDrag
+        let toggleDragged = toggleSession?.motion.isDragged == true ? liftedToggle : nil
+        let draggedToggle = toggleDragged == nil ? nil : toggleSession?.element
+        let clickedToggle = toggleDragged == nil ? toggleSession?.element : nil
         dropToggle()
         if let s = pressedSpoiler {
             pressedSpoiler = nil
@@ -4165,10 +4160,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard !dragged, windowPress?.press.isHeld != true else { return }
         guard usesTableRowPointerActivation ? !e.style.tapOnPress : windowPress?.press.activatesOnPress != true else { return }
         let disabledButton = e.kind == .button && e.style.disabled
-        if let toggleMotion, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if case let .turn(side) = toggleMotion.release(toggle: t, in: e, shown: l.isOn, value: t.style.value != 0,
-                                                           isBusy: isBusy(e) || isBusy(t),
-                                                           isAttached: isAttached(e) && isAttached(t), isBelow: true) {
+        if let toggleSession, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
+            if case let .turn(side) = toggleSession.release(in: e, shown: l.isOn, value: t.style.value != 0,
+                                                            isBusy: isBusy(e) || isBusy(t),
+                                                            isAttached: isAttached, isBelow: true) {
                 activate(e, directInput: true, turning: side)
                 updateNow()
             }

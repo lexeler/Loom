@@ -87,6 +87,33 @@ final class LoomLayerHostTests: XCTestCase {
         }
     }
 
+    func testShaderNumbersAreReadyInTheDrawThatNeedsThem() throws {
+        try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
+        let source = """
+        state level = 0.25
+        shader hostedNumbers \"""
+        LOOM_FILL(hostedNumbers) { return half4(half(inputs.sample0(float2(0.5)).r), half(inputs.sample1(position).r), 0.0, 1.0); }
+        \"""
+        MetalView("hostedNumbers", textures: [["values": [level], "width": 1, "height": 1], ["noise": 7, "width": 4, "height": 4]]).frame(width: 10, height: 10)
+        """
+        let host = LoomLayerHost(document: try document(source), size: CGSize(width: 10, height: 10), trust: .app, scale: 1)
+        let shader = { self.layerTree(host.layer).compactMap { ($0 as? LoomLayer)?.shader }.first }
+        let deadline = Date().addingTimeInterval(10)
+        while shader()?.inputs?.binding(1) == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let state = try XCTUnwrap(shader()), noise = try XCTUnwrap(state.inputs?.binding(1))
+        let drawn = state.draws
+        for (step, level) in [0.5, 0.75].enumerated() {
+            host.set("level", .double(level))
+            host.updateNow()
+            let numbers = try XCTUnwrap(state.inputs?.binding(0)?.texture)
+            var value: Float = 0
+            numbers.getBytes(&value, bytesPerRow: 4, from: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0)
+            XCTAssertEqual(value, Float(level))
+            XCTAssertTrue(state.inputs?.binding(1) === noise)
+            XCTAssertEqual(state.draws, drawn + step + 1)
+        }
+    }
+
     func testStateChangesRenderAgain() throws {
         let host = LoomLayerHost(document: try document("""
         state wide = false
