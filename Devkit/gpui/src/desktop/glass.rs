@@ -32,6 +32,11 @@ impl Glass {
         Some(Self { program: Rc::from(program), effect })
     }
 
+    #[cfg(all(test, feature = "capture"))]
+    pub fn of(effect: BackdropEffect) -> Self {
+        Self { program: Rc::from([]), effect: Rc::new(effect) }
+    }
+
     pub fn painted(&self, scale: f32) -> Option<Bounds<Pixels>> {
         let areas = self.effect.steps.iter().filter_map(|step| match step {
             EffectStep::Draw {

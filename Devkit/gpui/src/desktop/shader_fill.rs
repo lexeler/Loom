@@ -1,4 +1,5 @@
 use super::{
+    loom_shader::Source,
     passes,
     shade::{Content, Shade},
     shader::{self, Color},
@@ -19,6 +20,7 @@ const CELLS: f32 = 6.;
 #[derive(Default)]
 struct Store {
     programs: HashMap<u32, Rc<Program>>,
+    sources: HashMap<u32, Source>,
     last: u32,
 }
 
@@ -68,7 +70,19 @@ pub fn loom_program_open(words: c_slice::Ref<'_, u32>) -> u32 {
 
 #[ffi_export]
 pub fn loom_program_close(program: u32) {
-    STORE.with_borrow_mut(|s| s.programs.remove(&program));
+    STORE.with_borrow_mut(|s| {
+        s.programs.remove(&program);
+        s.sources.remove(&program);
+    });
+}
+
+#[ffi_export]
+pub fn loom_program_source(id: u32, wgsl: c_slice::Ref<'_, u8>) -> bool {
+    let source = program(id).and_then(|program| Source::new(std::str::from_utf8(&wgsl).ok()?, &program));
+    STORE.with_borrow_mut(|s| source.is_some_and(|source| {
+        s.sources.insert(id, source);
+        true
+    }))
 }
 
 #[ffi_export]
@@ -167,7 +181,7 @@ pub fn loom_program_blur(across: f32, down: f32, pass: c_slice::Ref<'_, f32>, co
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::shade::Kind;
+    use crate::desktop::{loom_shader::MAX_SOURCE, shade::Kind};
 
     const STILL: [u32; 30] = [1, 48, 44, 4, 1, 0x10000, 44, 0x3f80_0000, 0, 0, 0x10000, 45, 0, 0, 0, 0x10000, 46, 0, 0, 0, 0x10000, 47, 0x3f80_0000, 0, 0, 13, 0x10001, 44, 44, 0];
 
@@ -205,6 +219,29 @@ mod tests {
         assert!(picture(&endless(), 2, 16, 5.).is_none());
         assert_eq!(loom_program_cost(0), f32::INFINITY);
         assert_eq!(loom_program_open([1_u32, 2].as_slice().into()), 0);
+    }
+
+    #[test]
+    fn only_the_generated_source_of_an_open_fill_is_kept() {
+        let source = include_str!("../../../../Tests/Fixtures/shader-language/loom_gradient.wgsl");
+        let give = |id: u32, text: &[u8]| loom_program_source(id, text.into());
+        let kept = |id: u32| STORE.with_borrow(|s| s.sources.contains_key(&id));
+        let id = loom_program_open(red().as_slice().into());
+        assert!(!kept(id));
+        for text in ["", "@fragment fn loom_fragment() {}", include_str!("../../../../Tests/Fixtures/shader-language/place_orbit.wgsl")] {
+            assert!(!give(id, text.as_bytes()));
+        }
+        assert!(!give(id, &[source.as_bytes(), &[0xff]].concat()));
+        assert!(!give(id, &[source.as_bytes(), &vec![b' '; MAX_SOURCE]].concat()));
+        assert!(!kept(id));
+        assert!(give(id, source.as_bytes()) && kept(id));
+        loom_program_close(id);
+        assert!(!kept(id) && !give(id, source.as_bytes()));
+        let mut moves = red();
+        moves[3] = 2;
+        let id = loom_program_open(moves.as_slice().into());
+        assert!(id > 0 && !give(id, source.as_bytes()));
+        loom_program_close(id);
     }
 
     #[test]

@@ -74,6 +74,7 @@ bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, flo
 uint32_t loom_program_open(LoomProgramWords words) { return 0; }
 void loom_program_close(uint32_t program) { }
 float loom_program_cost(uint32_t program) { return 0; }
+bool loom_program_source(uint32_t program, LoomTextureBytes wgsl) { return 0; }
 bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, LoomMaskBuffer bgra) { return 0; }
 uint32_t loom_image_open(const char *_Nonnull path) { return 0; }
 void loom_image_close(uint32_t id) { }

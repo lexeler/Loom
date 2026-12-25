@@ -1,6 +1,6 @@
 use super::{blend::area, stage::rect};
 use gpui::{
-    BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectImage, EffectShader, EffectStep, EffectTarget, Pixels, Window, px,
+    BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectImage, EffectShader, EffectStep, EffectTarget, Pixels, ScaledPixels, Window, px,
 };
 use std::{
     rc::Rc,
@@ -76,6 +76,31 @@ impl Placement {
     }
 }
 
+pub type Clip = ([f32; 4], [f32; 4]);
+
+fn params(mut place: Vec<f32>, clips: &[Clip]) -> Vec<f32> {
+    place.extend(clips.iter().flat_map(|(edges, radii)| edges.iter().chain(radii)));
+    place.resize(12 + 8 * MAX_CLIPS, 0.);
+    place
+}
+
+pub fn flat(back: Transform, clips: &[Clip], opacity: f32) -> Vec<f32> {
+    params(vec![back.sx, back.kx, back.tx, clips.len() as f32, back.ky, back.sy, back.ty, opacity, 0., 0., 0., 0.], clips)
+}
+
+pub fn step(params: Vec<f32>, picture: EffectBinding, area: Bounds<ScaledPixels>) -> EffectStep {
+    EffectStep::Draw {
+        shader: SHADER,
+        vertex: "turn_vert",
+        fragment: "turn_frag",
+        bindings: vec![EffectBinding::Uniform(params.into()), picture, EffectBinding::LinearSampler],
+        target: EffectTarget::Frame,
+        blend: EffectBlend::SourceOver,
+        vertices: 0..3,
+        area: Some(area),
+    }
+}
+
 pub struct Turned {
     pub id: u64,
     pub place: Placement,
@@ -104,32 +129,21 @@ impl Turned {
     pub fn paint(&self, window: &mut Window) {
         let scale = window.scale_factor();
         let Some(area) = area(self.bounds().dilate(px(1. / scale)), scale) else { return };
-        let mut params = if self.place.is_flat() {
+        let clips: Vec<_> = self.clips.iter().map(|(clip, radii)| {
+            ([clip.left(), clip.top(), clip.right(), clip.bottom()].map(|edge| f32::from(edge) * scale), radii.map(|radius| radius * scale))
+        }).collect();
+        let params = if self.place.is_flat() {
             let [w, h] = self.picture.texture.size.map(|side| side as f32);
             let Some(back) = self.place.flat.post_scale(scale, scale).invert().map(|t| t.post_scale(1. / w, 1. / h)) else { return };
-            vec![back.sx, back.kx, back.tx, self.clips.len() as f32, back.ky, back.sy, back.ty, self.opacity, 0., 0., 0., 0.]
+            flat(back, &clips, self.opacity)
         } else {
             let Some([across, down, depth]) = self.place.back(scale, self.picture.texture.size.map(|side| side as f32)) else { return };
-            [(across, self.clips.len() as f32), (down, self.opacity), (depth, 1.)].iter().flat_map(|([x, y, z], last)| [*x, *y, *z, *last]).collect()
+            params([(across, clips.len() as f32), (down, self.opacity), (depth, 1.)].iter().flat_map(|([x, y, z], last)| [*x, *y, *z, *last]).collect(), &clips)
         };
-        for (clip, radii) in &self.clips {
-            params.extend([clip.left(), clip.top(), clip.right(), clip.bottom()].map(|edge| f32::from(edge) * scale));
-            params.extend(radii.map(|radius| radius * scale));
-        }
-        params.resize(12 + 8 * MAX_CLIPS, 0.);
         window.paint_backdrop_effect(Rc::new(BackdropEffect {
             bounds: area,
             textures: Vec::new(),
-            steps: vec![EffectStep::Draw {
-                shader: SHADER,
-                vertex: "turn_vert",
-                fragment: "turn_frag",
-                bindings: vec![EffectBinding::Uniform(params.into()), EffectBinding::Image(Rc::clone(&self.picture)), EffectBinding::LinearSampler],
-                target: EffectTarget::Frame,
-                blend: EffectBlend::SourceOver,
-                vertices: 0..3,
-                area: Some(area),
-            }],
+            steps: vec![step(params, EffectBinding::Image(Rc::clone(&self.picture)), area)],
         }));
     }
 }

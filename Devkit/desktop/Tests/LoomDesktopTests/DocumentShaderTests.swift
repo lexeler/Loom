@@ -206,6 +206,16 @@ final class DocumentShaderTests: XCTestCase {
         try check(copies, arguments: [], call: "", height: 120)
     }
 
+    func testTheHostTakesTheGeneratedSourceOfEveryFill() throws {
+        var writer = Writer(rng: Rng(state: 3142))
+        let fills = try builtInFills() + (0..<40).map { ("random\($0)", writer.source("random\($0)")) }
+        let effect = ("swap", "LOOM_COLOR_EFFECT(swap) { return half4(color.b, color.g, color.r, color.a); }")
+        let blocks = (fills + [effect]).map { "shader \($0.0) \"\"\"\n\($0.1)\n\"\"\"" }.joined(separator: "\n")
+        let shaders = try DocumentShaders(LoomCompiler.compile(blocks + "\nRect()", trust: .untrusted))
+        for (name, _) in fills { XCTAssertTrue(try XCTUnwrap(shaders[name], name).hasSource, name) }
+        XCTAssertFalse(try XCTUnwrap(shaders["swap"]).hasSource)
+    }
+
     func testEffectsReadAndMoveTheContent() throws {
         let halves = "HStack(spacing: 0) { Rect().fill(\"#FF0000\").frame(width: 20, height: 40) Rect().fill(\"#0000FF\").frame(width: 20, height: 40) }.frame(width: 40, height: 40)"
         let bytes = try picture("""

@@ -20,6 +20,7 @@ final class DocumentShader {
     let id: UInt32
     let kind: LoomShaderKind
     let cost: Double
+    let hasSource: Bool
 
     var isEffect: Bool { [.color, .distortion, .layer].contains(kind) }
 
@@ -41,6 +42,8 @@ final class DocumentShader {
             return nil
         }
         cost = Double(loom_program_cost(id))
+        let wgsl: [UInt8] = kind == .fill ? Array(program.wgslSource().utf8) : []
+        hasSource = loom_program_describe(id, wgsl, wgsl.count)
     }
 
     func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil, rows: Range<Int>? = nil) -> ShaderPicture? {
