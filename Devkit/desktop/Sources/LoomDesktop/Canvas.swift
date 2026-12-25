@@ -138,8 +138,10 @@ struct Canvas {
 
     func pixels(_ area: Area) -> CGRect { edges(area).rect }
 
+    private static let tolerance = 1.0 / 256
+
     func edges(_ area: Area) -> Area {
-        func round(_ v: Double) -> Double { (abs(v) - 0.5).rounded(.up) * (v < 0 ? -1 : 1) }
+        func round(_ v: Double) -> Double { (abs(abs(v) - Self.tolerance) - 0.5).rounded(.up) * (v < 0 ? -1 : 1) }
         func edges(_ low: Double, _ high: Double) -> (Double, Double) {
             let low = Double(Float(low) * Float(scale)), high = Double(Float(high) * Float(scale)), from = round(low), to = round(high)
             if isExact { return (low, max(low, high)) }

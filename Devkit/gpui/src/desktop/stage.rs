@@ -33,6 +33,7 @@ use text::finite;
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_SETS: usize = 128;
 const PIXEL_TOLERANCE: f32 = 1. / 1024.;
+const GPUI_TOLERANCE: f32 = 1. / 256.;
 const PATH_CACHE_STEPS: usize = 12;
 const MAX_STEPS: usize = 1 << 20;
 const MITER_LIMIT: f32 = 10.;
@@ -969,7 +970,7 @@ pub fn settled_edge(edge: Pixels, scale: f32) -> Pixels {
 
 pub fn snapped(edge: Pixels, scale: f32) -> f32 {
     let edge = f32::from(settled_edge(edge, scale)) * scale;
-    (edge.abs() - 0.5).ceil().copysign(edge)
+    ((edge.abs() - GPUI_TOLERANCE).abs() - 0.5).ceil().copysign(edge)
 }
 
 fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -2533,6 +2534,23 @@ mod speck_tests {
             .unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
+    }
+
+    #[test]
+    fn an_edge_is_rounded_to_the_pixel_of_gpui() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_headless_window(size(px(80.), px(60.)), |_, cx| cx.new(|_| gpui::Empty)).unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            cx.platform().window(window.into()).unwrap().simulate_scale_factor_change(scale);
+            cx.update_window(window.into(), |_, window, _| {
+                for (pixel, step) in [-700., -9., -1., 0., 3., 8., 1200.].into_iter().flat_map(|pixel| (-12..=12).map(move |step| (pixel, step))) {
+                    let edge = px((pixel + 0.5 + step as f32 / 2048.) / scale);
+                    let shown = f32::from(window.pixel_snap(settled_edge(edge, scale))) * scale;
+                    assert_eq!(snapped(edge, scale), shown.round(), "{edge:?} at scale {scale}");
+                }
+            })
+            .unwrap();
+        }
     }
 
     #[test]

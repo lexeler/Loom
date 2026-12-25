@@ -1427,7 +1427,7 @@ pub mod x11_tests;
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestBackgroundExecutorExt as _};
+    use gpui::TestAppContext;
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
@@ -1534,12 +1534,12 @@ mod tests {
         MOVING.set(false);
         show(&mut visual, 10.25);
         TEST_TIME.set(Some(10.35));
-        visual.executor().advance_clock(Duration::from_millis(100));
+        visual.advance_clock(Duration::from_millis(100));
         visual.run_until_parked();
         show(&mut visual, 10.35);
         assert_eq!(DESCRIBED.take(), [false, true]);
 
-        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.advance_clock(Duration::from_secs(1));
         visual.run_until_parked();
         show(&mut visual, 11.35);
         assert!(DESCRIBED.take().is_empty(), "a still screen wakes no more");

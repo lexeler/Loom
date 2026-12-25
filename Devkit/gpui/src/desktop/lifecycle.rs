@@ -1,6 +1,6 @@
 use super::{surface, window};
 use gpui::{
-    AppContext, TestAppContext, TestBackgroundExecutorExt as _, WindowVisibility, px, size,
+    AppContext, TestAppContext, WindowVisibility, px, size,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -326,7 +326,7 @@ fn lost_surface_recycles() {
     assert!(near(again.width, RESIZED_WIDTH) && near(again.height, RESIZED_HEIGHT));
     assert!(again.items >= 2);
     assert_eq!(again.redraws, 0, "inherited a pending redraw");
-    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(surface::snapshot(), again, "a closed surface woke while idle");
     window::loom_host_redraw();
