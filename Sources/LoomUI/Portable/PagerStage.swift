@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 
 protocol PagerStage: AnyObject {
+    func isRendered(_ element: Element) -> Bool
     func holdsLayout(in page: Element) -> Bool
     func layOutHeldChanges()
     func applyScroll(_ pager: Element)
@@ -9,6 +10,8 @@ protocol PagerStage: AnyObject {
 }
 
 extension PagerStage {
+    func isRendered(_ element: Element) -> Bool { element.rendered }
+
     func catchPager(_ e: Element, at x: CGFloat) {
         e.pagerOffset = e.pagerOffset(showing: x)
         e.scrollOffset.x = x
@@ -29,11 +32,11 @@ extension PagerStage {
                 if page.awaitsLayout || holdsLayout(in: page) {
                     layOutHeldChanges()
                     if e.selectedPage == selected, e.pageCount == pages.count { e.pagerOffset = offset }
-                    if !page.rendered { applyScroll(e) }
+                    if !isRendered(page) { applyScroll(e) }
                     return
                 }
             }
-            if !page.rendered {
+            if !isRendered(page) {
                 e.pagerOffset = offset
                 applyScroll(e)
                 return
@@ -64,9 +67,11 @@ extension PagerStage {
 extension Element {
     var isTurningPages: Bool { pagerOffset != 0 || pagerKeep >= 0 }
 
-    var holdsTurnedPager: Bool {
+    var holdsTurnedPager: Bool { holdsTurnedPager(isRendered: \.rendered) }
+
+    func holdsTurnedPager(isRendered: (Element) -> Bool) -> Bool {
         guard !style.hidden else { return false }
-        return isPager && rendered && !style.disabled && selectedPage > 0 || children.contains(where: \.holdsTurnedPager)
+        return isPager && !style.disabled && selectedPage > 0 && isRendered(self) || children.contains { $0.holdsTurnedPager(isRendered: isRendered) }
     }
 
     fileprivate func keepPage(_ page: Int) {

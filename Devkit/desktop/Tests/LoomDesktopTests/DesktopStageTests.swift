@@ -1088,6 +1088,26 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, phases)
     }
 
+    func testAHostedViewKnowsWhichOfItsElementsAreShown() throws {
+        let document = try LoomCompiler.compile(#"""
+        state isHidden = false
+        VStack(spacing: 0) {
+            VStack { Text("note").id("note") }.frame(height: 20).hidden(isHidden)
+            ScrollView { List(spacing: 0) { for i in range(0, 1000) key i { Rect().fillWidth().frame(height: 50).id("row" + str(i)) } } }.id("feed").fillWidth().fillHeight()
+        }
+        """#)
+        let view = LoomView(document: document, context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(view)
+        let feed = try XCTUnwrap(view.scrollElement(id: "feed")), note = try XCTUnwrap(view.element(id: "note")), first = try XCTUnwrap(view.element(id: "row0"))
+        XCTAssertTrue(view.isRendered(note) && view.isRendered(first))
+        view.runtime.set("isHidden", .bool(true))
+        view.scroll(feed, toOffset: 20000, animated: false)
+        draw(after: 0.01)
+        XCTAssertFalse(view.isRendered(note))
+        XCTAssertNil(view.element(id: "row0"))
+        XCTAssertTrue(view.isRendered(try XCTUnwrap(view.element(id: "row400"))))
+    }
+
     func testAHostedViewHearsWhenTheUserScrollsAndGlides() throws {
         let document = try LoomCompiler.compile(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()"#)
         let view = LoomView(document: document, context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)

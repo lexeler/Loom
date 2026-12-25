@@ -65,11 +65,14 @@ final class PortableScrollMembersTests: XCTestCase {
         XCTAssertTrue(view.pagerWheel(wheel(30 * toNext, .changed, at: 0.01)))
         XCTAssertTrue(view.pagerWheel(wheel(40 * toNext, .changed, at: 0.02)))
         XCTAssertNotEqual(pager.pagerOffset, 0)
+        XCTAssertNotEqual(pager.scrollOffset.x, pager.pagerRest, "the page follows the wheel")
+        XCTAssertFalse(view.pagerBlocksSwipeBack)
         XCTAssertFalse(view.pagerWheel(wheel(0, .ended, at: 0.03)))
         XCTAssertEqual(view.runtime.value(of: "page"), .int(1))
         XCTAssertEqual(pager.pagerOffset, 0)
         XCTAssertEqual(pager.scrollOffset.x, pager.pagerRest)
         XCTAssertNotEqual(view.runtime.value(of: "turns"), .int(0))
+        XCTAssertTrue(view.pagerBlocksSwipeBack, "a swipe on the second page goes back to the first one, not out of the screen")
     }
 
     func testAWheelDoesNotTurnPastTheFirstPageOrWithoutPages() throws {

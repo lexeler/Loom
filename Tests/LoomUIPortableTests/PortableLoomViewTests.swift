@@ -668,7 +668,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 10000, animated: false)
         view.updateNow()
         XCTAssertNil(view.element(id: "row0"))
-        XCTAssertTrue(first.style.id != "row0" || !view.isRendered(first))
+        XCTAssertFalse(first.style.id == "row0" && view.isRendered(first))
         XCTAssertTrue(view.isRendered(try XCTUnwrap(view.element(id: "row500"))))
     }
 
