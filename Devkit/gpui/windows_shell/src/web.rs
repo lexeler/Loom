@@ -98,6 +98,7 @@ pub struct Page {
     waiting: RefCell<VecDeque<Work>>,
     scripts: Cell<usize>,
     focused: Cell<bool>,
+    shown: Cell<bool>,
     opened: Cell<bool>,
     ended: Cell<bool>,
     closed: Cell<bool>,
@@ -161,6 +162,7 @@ impl Page {
                 waiting: RefCell::default(),
                 scripts: Cell::default(),
                 focused: Cell::default(),
+                shown: Cell::default(),
                 opened: Cell::default(),
                 ended: Cell::default(),
                 closed: Cell::default(),
@@ -607,8 +609,15 @@ impl Page {
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
         }
+        self.shown.set(true);
         let (left, top) = (area.x - clip.x, area.y - clip.y);
         self.show(true, Some(RECT { left, top, right: left + area.width, bottom: top + area.height }));
+    }
+
+    pub fn moved(&self) {
+        if self.shown.get() {
+            self.show(true, None);
+        }
     }
 
     pub fn focus(&self, step: i32) {
@@ -632,6 +641,7 @@ impl Page {
 
     pub fn hide(&self) {
         if !self.closed.get() {
+            self.shown.set(false);
             self.unfocus();
             unsafe {
                 let _ = ShowWindow(self.pane, SW_HIDE);

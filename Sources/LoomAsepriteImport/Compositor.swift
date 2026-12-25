@@ -257,24 +257,7 @@ extension LoomAsepriteDocument {
         var clips: [LoomSpriteClip] = []
         var used = Set<String>()
         for tag in tags {
-            var sequence: [Int32] = []
-            switch tag.direction {
-            case .forward:
-                sequence = Array(tag.from ... tag.to).map(Int32.init)
-            case .reverse:
-                sequence = Array((tag.from ... tag.to).reversed()).map(Int32.init)
-            case .pingPong:
-                sequence = Array(tag.from ... tag.to).map(Int32.init)
-                if tag.to > tag.from { sequence += Array((tag.from + 1 ..< tag.to).reversed()).map(Int32.init) }
-            case .pingPongReverse:
-                sequence = Array((tag.from ... tag.to).reversed()).map(Int32.init)
-                if tag.to > tag.from { sequence += Array(tag.from + 1 ..< tag.to).map(Int32.init) }
-            }
-            if tag.repeatCount > 1 {
-                let repeats = max(1, LoomSpriteSheet.maxFramesPerClip / max(1, sequence.count))
-                sequence = Array(repeating: sequence, count: min(tag.repeatCount, repeats)).flatMap { $0 }
-            }
-            if sequence.isEmpty { sequence = [Int32(tag.from)] }
+            let sequence = tag.playedFrames(limit: LoomSpriteSheet.maxFramesPerClip)
             guard sequence.count <= LoomSpriteSheet.maxFramesPerClip else {
                 throw LoomAsepriteError("aseprite tag \(tag.name) needs \(sequence.count) frames, limit \(LoomSpriteSheet.maxFramesPerClip)")
             }
@@ -289,9 +272,26 @@ extension LoomAsepriteDocument {
                 name = "\(name)\(counter)"
             }
             used.insert(name)
-            clips.append(LoomSpriteClip(name: name, frames: sequence, fps: fps))
+            clips.append(LoomSpriteClip(name: name, frames: sequence, fps: fps, loop: tag.repeatCount == 0))
         }
         if clips.isEmpty { clips = [LoomSpriteClip(name: "default", frames: [0], fps: 0)] }
         return clips
+    }
+}
+
+extension LoomAsepriteDocument.Tag {
+    func playedFrames(limit: Int) -> [Int32] {
+        let forward = (from ... to).map(Int32.init), backward = Array(forward.reversed())
+        let turns = direction == .pingPong || direction == .pingPongReverse
+        let first = direction == .forward || direction == .pingPong ? forward : backward
+        let second = turns ? Array(first.reversed()) : first
+        if repeatCount == 0 { return turns ? first + second.dropFirst().dropLast() : first }
+        let shared = turns && first.count > 1 ? 1 : 0
+        var frames = first, pass = 1
+        while pass < repeatCount, frames.count + first.count - shared <= limit {
+            frames += (pass % 2 == 1 ? second : first).dropFirst(shared)
+            pass += 1
+        }
+        return frames
     }
 }

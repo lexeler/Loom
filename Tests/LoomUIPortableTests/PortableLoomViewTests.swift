@@ -42,7 +42,15 @@ final class PortableLoomViewTests: XCTestCase {
         }
         func pointerState(of element: Element) -> LoomPointerState? { element.style.id == "button" ? LoomPointerState(x: 0.5) : nil }
         func setPointerRoll(_ roll: Double, reference: String) { events.append("roll \(roll) \(reference)") }
-        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
+        var snapshotWidth: CGFloat = 1
+
+        func snapshot(scale: CGFloat) -> LoomPixelImage? {
+            let width = Int(snapshotWidth * scale)
+            guard width > 0 else { return nil }
+            var bytes = [UInt8](repeating: 0, count: width * 4)
+            bytes.replaceSubrange((width - 1) * 4 ..< width * 4, with: [255, 255, 255, 255])
+            return LoomBitmap.image(bytes, width: width, height: 1, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        }
     }
 
     private static let source = """
@@ -322,6 +330,24 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(self.view.interactionView(id: "missing"))
         view.removeFromSuperview()
         XCTAssertNotIdentical(self.view.interactionView(id: "field"), view)
+    }
+
+    func testSnapshotCropRoundsOutToBackingPixels() throws {
+        window.backingScaleFactor = 2
+        surface.snapshotWidth = view.bounds.width
+        XCTAssertEqual(view.snapshotPicture(in: view.bounds)?.width, 200)
+        XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 2.25, y: 0, width: 1, height: 0.5))?.width, 3)
+        XCTAssertNil(view.snapshotPicture(in: CGRect(x: 101, y: 0, width: 1, height: 0.5)))
+    }
+
+    func testSnapshotCropUsesTheScaleThatFitsTheBitmap() throws {
+        window.backingScaleFactor = 2
+        surface.snapshotWidth = 5120
+        view.frame = CGRect(x: 0, y: 0, width: surface.snapshotWidth, height: 1)
+        let picture = try XCTUnwrap(view.snapshotPicture(in: CGRect(x: 5118.75, y: 0, width: 1.25, height: 0.5)))
+        XCTAssertEqual(picture.width, 2)
+        let pixels = try XCTUnwrap(LoomImage(picture, size: picture.pixelSize).pixels)
+        XCTAssertEqual(Array(pixels.premultipliedRGBA), [0, 0, 0, 0, 255, 255, 255, 255])
     }
 
     func testAForwardedWheelAndAPictureComeFromTheSurface() {

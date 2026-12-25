@@ -108,6 +108,13 @@ fn page(id: u32) -> Option<Rc<Page>> {
     PAGES.with_borrow(|pages| pages.get(&id).cloned())
 }
 
+pub fn moved() {
+    let pages: Vec<_> = PAGES.with_borrow(|pages| pages.values().cloned().collect());
+    for page in pages {
+        page.moved();
+    }
+}
+
 #[derive_ReprC]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -275,5 +282,74 @@ pub fn loom_web_clear_cache(folder: char_p::Ref<'_>) {
     if let Ok(page) = Page::open(options, Box::new(Silent)) {
         let kept = page.clone();
         page.clear_cache(move || kept.close());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::{panes, processes, window::screen, window_handle::loom_window_handle};
+    use futures::channel::oneshot;
+    use gpui::{AsyncApp, Bounds, WindowBounds, WindowOptions, point, px, size};
+    use std::{fs, thread, time::Duration};
+    use winsafe::{HWND, HwndPlace, POINT, SIZE, co};
+
+    const PAGE: u32 = 900;
+    const INSET: i32 = 10;
+
+    async fn knows_its_place(window: &HWND, cx: &mut AsyncApp) -> bool {
+        let Ok(corner) = window.ClientToScreen(POINT::with(INSET, INSET)) else { return false };
+        let near = format!("Math.hypot(screenX*devicePixelRatio-{},screenY*devicePixelRatio-{})<3", corner.x, corner.y);
+        for _ in 0..50 {
+            let (send, receive) = oneshot::channel();
+            let Some(page) = page(PAGE) else { return false };
+            page.call("Runtime.evaluate", &format!("{{\"expression\":\"{near}\"}}"), move |answer| {
+                let _ = send.send(answer);
+            });
+            if receive.await.ok().flatten().is_some_and(|answer| answer.contains("true")) {
+                return true;
+            }
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    #[test]
+    fn a_page_learns_that_its_window_moved() {
+        thread_local! { static KNOWN: Cell<Option<(bool, bool)>> = const { Cell::new(None) }; }
+        if !available() {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("loom_web_moved_{}", std::process::id()));
+        let name = char_p::Box::try_from(folder.to_string_lossy().into_owned()).unwrap();
+        gpui_platform::application().run(move |cx| {
+            let bounds = Bounds::new(point(px(100.), px(100.)), size(px(600.), px(400.)));
+            let options = WindowOptions { show: false, focus: false, window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+            let opened = cx.open_window(options, screen);
+            cx.spawn(async move |cx| {
+                let opened = opened.await.is_ok();
+                let handle = loom_window_handle(panes::current());
+                if let Some(window) = processes::find(handle).filter(|_| opened) {
+                    let area = WebArea { x: INSET, y: INSET, width: 300, height: 200 };
+                    loom_web_open(PAGE, name.as_ref(), c"".into(), c"".into(), true, false, false);
+                    loom_web_place(PAGE, handle, area, area);
+                    let before = knows_its_place(&window, cx).await;
+                    let flags = co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::NOZORDER;
+                    let moved = window.SetWindowPos(HwndPlace::None, POINT::with(400, 250), SIZE::default(), flags).is_ok();
+                    let after = moved && knows_its_place(&window, cx).await;
+                    KNOWN.set(Some((before, after)));
+                    loom_web_close(PAGE);
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        for _ in 0..50 {
+            if fs::remove_dir_all(&folder).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(KNOWN.get(), Some((true, true)));
     }
 }

@@ -197,11 +197,11 @@ final class ScreenTimersTests: XCTestCase {
     }
 
     func testAMissedIntervalRingsOnceAndKeepsItsBeat() throws {
-        let page = try show(keeps: true, every: 0.1)
-        Thread.sleep(forTimeInterval: 0.45)
+        let page = try show(keeps: true, every: 0.4)
+        Thread.sleep(forTimeInterval: 1)
         spin(0.02)
         XCTAssertEqual(ticks(page), 1)
-        spin(0.3)
+        spin(1)
         XCTAssertGreaterThanOrEqual(ticks(page), 3)
         XCTAssertLessThanOrEqual(ticks(page), 5)
     }

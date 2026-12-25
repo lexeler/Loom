@@ -367,6 +367,11 @@ extension Screen: LoomViewSurface {
     func report(to view: LoomRuntimeDelegate) {
         host = view
         textHost = view as? LoomView
+        overlayEffects.host = { name, arguments, call in
+            guard (call.origin as? LoomView)?.overlayEffects != nil, let run = LoomStandardLibrary.pluginActions[name] else { return false }
+            run(arguments, call)
+            return true
+        }
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         hostActivation = { [weak self] in self?.hostingView?.elementActivated($0) }
         hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
@@ -813,7 +818,13 @@ final class DesktopStage: LoomWindowSystem {
             for layer in document.contextPaintLayers(visible: visible) { collect(layer, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         }
         if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in view.paintedSubviews { collect(child, at: frame.origin, scale: scale, clip: inner, radius: inner.size == child.frame.size ? radius : 0, corners: corners, opacity: opacity, into: &placed) }
+        for child in view.paintedSubviews {
+            if let raised = raisedDocument, let document = raised.document, (child.layer?.zPosition ?? 0) > document.contentLayer.zPosition {
+                placed.append(raised)
+                raisedDocument = nil
+            }
+            collect(child, at: frame.origin, scale: scale, clip: inner, radius: inner.size == child.frame.size ? radius : 0, corners: corners, opacity: opacity, into: &placed)
+        }
         for layer in view.paintedOverlays { collect(layer, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
     }
 

@@ -176,17 +176,22 @@ public extension LoomView {
     var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
-        updateIfPending()
-        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale), let document = surface.snapshot(scale: pixels.scale) else { return nil }
-        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
-        let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
-        return drawingHostedLayers(over: base, scale: pixels.scale)
+        snapshot(scale: scale, region: nil)
     }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
-        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale
-        guard let whole = snapshotImage(scale: scale) else { return nil }
-        guard region != bounds else { return whole }
+        snapshot(scale: window?.backingScaleFactor ?? SimpleLayer.screenScale, region: region)
+    }
+
+    private func snapshot(scale requested: CGFloat, region: CGRect?) -> LoomPixelImage? {
+        updateIfPending()
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
+              let document = surface.snapshot(scale: pixels.scale) else { return nil }
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
+        let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
+        let whole = drawingHostedLayers(over: base, scale: pixels.scale)
+        guard let region, region != bounds else { return whole }
+        let scale = pixels.scale
         return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
     }
 

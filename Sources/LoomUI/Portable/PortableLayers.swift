@@ -227,11 +227,13 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     var keyframes: LoomLayerKeyframes?
+    var concealed: [String: TimeInterval] = [:] { didSet { redraw() } }
+    var isConcealed: Bool { !concealed.isEmpty && concealed.values.contains { $0 > LoomHostMotion.now() } }
 
     var slid: CGPoint? { slides > 0 ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
     var faded: Double? { fades > 0 ? motion.presentation.opacity : nil }
     public var isMoving: Bool { slid != nil || keyframes?.moves == true }
-    public var shownOpacity: Double { runs?.pose.opacity ?? keyframes?.pose.opacity ?? faded ?? Double(opacity) }
+    public var shownOpacity: Double { isConcealed ? 0 : runs?.pose.opacity ?? keyframes?.pose.opacity ?? faded ?? Double(opacity) }
     public var shownCornerRadius: CGFloat { runs?.pose.cornerRadius ?? cornerRadius }
     public var shownBackground: LoomColor? { runs?.pose.background ?? backgroundColor }
     public var shownTurn: Double {

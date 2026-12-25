@@ -197,6 +197,7 @@ Sprite("heroSheet", clip: state, flip: facing < 0, speed: 1, playing: true, scal
 ```
 
 - `frame:` is the cell size (a number or `[w, h]`); `columns:` defaults to the image width / frame width for `pixels` atlases. Each clip has `frames:` (cell indexes, row-major), `fps:` (0 holds), `loop:` (default true), `next:` (clip to switch to when a non-looping clip ends) and `events:` (frame position → event name).
+- With `spritesheet hero(aseprite: "hero.aseprite")` every tag of the file is a clip. A tag without a repeat count loops. A tag with one plays that many times, up to 256 frames, and ends like a clip with `loop: false`. Each way of a ping-pong counts as one time, as in Aseprite.
 - `on spriteEvent(name, id, clip)` fires when a clip enters a marked frame, including frame 0 when a platformer changes clips. `on spriteEnd(id, clip)` fires when a non-looping clip ends. `p2d.play(id, clip, restart?)` switches clips from an action.
 - A sprite that is a `.body(.platformer)` with no `clip:` picks `idle`, `run`, `jump` or `fall` from the controller state and flips with its facing.
 - Frames advance on game time (paused and slowed with the loop) and draw by changing one layer's `contentsRect`; atlases are decoded once per document.
