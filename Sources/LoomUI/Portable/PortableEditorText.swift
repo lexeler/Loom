@@ -15,8 +15,13 @@ public struct LoomEditorLineRules {
 public final class LoomEditorText {
     let layout: TextEditorTypesetterLayout
     var refresh: () -> Void = {}
+    public var onEdit: (() -> Void)?
+    private var known: (revision: Int, drawing: LoomEditorDrawing)?
 
-    public convenience init(width: CGFloat, padding: CGFloat = 5) { self.init(TextEditorTypesetterLayout(width: width, padding: padding)) }
+    public convenience init(width: CGFloat, padding: CGFloat = 5) {
+        self.init(TextEditorTypesetterLayout(width: width, padding: padding))
+        layout.onEdit = { [weak self] _, _, _, _ in self?.onEdit?() }
+    }
 
     init(_ layout: TextEditorTypesetterLayout) { self.layout = layout }
 
@@ -34,6 +39,11 @@ public final class LoomEditorText {
 
     public var rules: LoomEditorLineRules? {
         didSet { layout.rules = rules.map { TextEditorLineRules(line: $0.line, before: $0.before, after: $0.after) } }
+    }
+
+    public var attachmentBounds: ((_ attachment: Any, _ attributes: [NSAttributedString.Key: Any]) -> CGRect?)? {
+        get { layout.attachmentBounds }
+        set { layout.attachmentBounds = newValue }
     }
 
     private var whole: NSRange { NSRange(location: 0, length: layout.text.length) }
@@ -60,6 +70,35 @@ public final class LoomEditorText {
     }
 
     public var endsWithEmptyLine: Bool { layout.lastEmptyLine.height > 0 }
+
+    public func baseline(at character: Int) -> CGFloat {
+        layout.baseline(at: min(max(0, character), max(0, whole.length - 1)))
+    }
+
+    public func caret(at character: Int) -> CGRect {
+        let index = min(max(0, character), whole.length)
+        if index == whole.length, let last = layout.ending?.used { return CGRect(x: last.midX, y: last.minY, width: 0, height: last.height) }
+        let line = layout.line(at: index < whole.length ? index : index - 1), x: CGFloat
+        var letters = line.range
+        if letters.length > 0, layout.storage.mutableString.character(at: NSMaxRange(letters) - 1) == 10 { letters.length -= 1 }
+        if let bidi = layout.bidiLine(letters, in: line), bidi.holdsCaret(at: index) {
+            x = bidi.caret(index)
+        } else if index < whole.length {
+            x = line.rect.minX + layout.glyphOrigin(at: index).x
+        } else {
+            x = layout.trailingX(at: index - 1)
+        }
+        return CGRect(x: x, y: line.used.minY, width: 0, height: line.used.height)
+    }
+
+    var drawing: LoomEditorDrawing? {
+        if let known, known.revision == layout.revision { return known.drawing }
+        let used = layout.used
+        guard whole.length > 0, !used.isNull, let text = layout.drawing(in: used, scale: 1) else { return nil }
+        let drawing = LoomEditorDrawing(text)
+        known = (layout.revision, drawing)
+        return drawing
+    }
 
     public func invalidate() {
         layout.invalidate()
@@ -99,6 +138,7 @@ public final class LoomEditorText {
         guard shown != whole else { return layout.drawing(in: layout.used, scale: scale) }
         let part = TextEditorTypesetterLayout(width: layout.width, padding: layout.padding)
         part.rules = layout.rules
+        part.attachmentBounds = layout.attachmentBounds
         part.setText(layout.text)
         part.setInk(.clear, in: NSRange(location: 0, length: shown.location))
         part.setInk(.clear, in: NSRange(location: NSMaxRange(shown), length: whole.length - NSMaxRange(shown)))

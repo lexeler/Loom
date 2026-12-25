@@ -46,7 +46,10 @@ public struct LoomContextText {
     enum Storage {
         case point(LoomCoreTextBackend.Label, CGPoint)
         case rect(LoomCoreTextBackend.Label, CGRect)
+        case editor(LoomEditorDrawing?, CGPoint, [Picture])
     }
+
+    public typealias Picture = (image: LoomPixelImage, frame: CGRect)
 
     let storage: Storage
 
@@ -56,6 +59,10 @@ public struct LoomContextText {
 
     public init(_ text: LoomCoreTextBackend.Label, in rect: CGRect) {
         storage = .rect(text, rect)
+    }
+
+    public init(_ text: LoomEditorText, at point: CGPoint, pictures: [Picture] = []) {
+        storage = .editor(text.drawing, point, pictures)
     }
 
     public func calibrated(_ enabled: Bool = true) -> LoomContextText { self }

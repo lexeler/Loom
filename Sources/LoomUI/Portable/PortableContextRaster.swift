@@ -37,6 +37,36 @@ final class LoomContextTexts {
     }
 }
 
+final class LoomEditorDrawing {
+    private struct Key: Hashable {
+        let band: Int
+        let scale: CGFloat
+    }
+
+    private static let band: CGFloat = 512
+    private static let margin: CGFloat = 2
+
+    private let text: LoomHostTextLayout
+    private var pictures: [Key: LoomPixelImage] = [:]
+
+    init(_ text: LoomHostTextLayout) { self.text = text }
+
+    func pictures(in area: CGRect, scale: CGFloat) -> [(image: LoomPixelImage, frame: CGRect)] {
+        let whole = CGRect(origin: .zero, size: text.size).insetBy(dx: -Self.margin, dy: -Self.margin), shown = whole.intersection(area)
+        guard scale > 0, !shown.isNull, !shown.isEmpty, let backend = LoomPictureBackends.current as? LoomContextPictureBackend else { return [] }
+        let first = Int((shown.minY - whole.minY) / Self.band), last = Int((shown.maxY - whole.minY) / Self.band)
+        return (first ... last).compactMap { band in
+            let top = whole.minY + CGFloat(band) * Self.band, height = min(Self.band, whole.maxY - top)
+            guard height > 0 else { return nil }
+            let frame = CGRect(x: whole.minX, y: top, width: (whole.width * scale).rounded(.up) / scale, height: (height * scale).rounded(.up) / scale)
+            let key = Key(band: band, scale: scale)
+            guard let image = pictures[key] ?? backend.image(of: text, in: frame, scale: scale) else { return nil }
+            pictures[key] = image
+            return (image, frame)
+        }
+    }
+}
+
 final class LoomContextInkRaster {
     private typealias Pixel = LoomLayerCanvas.Pixel
 
@@ -308,19 +338,24 @@ final class LoomContextInkRaster {
             clip(to: .rect(rect))
             show(label, at: rect.origin, width: rect.width, dirtyRect: dirtyRect)
             restore()
+        case let .editor(drawing, point, pictures):
+            let area = dirtyRect.intersection(LoomLayerRaster.box(state.box, state.transform.inverted())).offsetBy(dx: -point.x, dy: -point.y)
+            for picture in drawing?.pictures(in: area, scale: unit) ?? [] { composite(picture.image, in: snapped(picture.frame.offsetBy(dx: point.x, dy: point.y))) }
+            for picture in pictures where picture.frame.intersects(area) { composite(picture.image, in: picture.frame.offsetBy(dx: point.x, dy: point.y)) }
         }
     }
 
     private func show(_ label: LoomCoreTextBackend.Label, at point: CGPoint, width: CGFloat, dirtyRect: CGRect) {
         guard unit > 0, label.length > 0, let picture = texts.picture(of: label, width: width, scale: unit) else { return }
-        var frame = picture.frame.offsetBy(dx: point.x, dy: point.y)
+        let frame = picture.frame.offsetBy(dx: point.x, dy: point.y)
         guard frame.intersects(dirtyRect) else { return }
-        if isUpright, state.transform.a > 0, state.transform.d > 0 {
-            let corner = device(frame.origin)
-            let snapped = CGPoint(x: corner.x.rounded(), y: corner.y.rounded())
-            frame.origin = LoomLayerRaster.apply(state.transform.inverted(), snapped)
-        }
-        composite(picture.image, in: frame)
+        composite(picture.image, in: snapped(frame))
+    }
+
+    private func snapped(_ frame: CGRect) -> CGRect {
+        guard isUpright, state.transform.a > 0, state.transform.d > 0 else { return frame }
+        let corner = device(frame.origin)
+        return CGRect(origin: LoomLayerRaster.apply(state.transform.inverted(), CGPoint(x: corner.x.rounded(), y: corner.y.rounded())), size: frame.size)
     }
 
     func draw(_ ink: LoomContextInk, dirtyRect: CGRect) {

@@ -9,7 +9,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     }
 
     var onEdit: ((_ range: NSRange, _ delta: Int, _ characters: Bool, _ attributes: Bool) -> Void)?
-    private(set) var underlines = TextEditorMarks<TextEditorUnderline>()
+    private(set) var underlines = TextEditorMarks<TextEditorUnderline>() { didSet { revision += 1 } }
+    private(set) var revision = 0
     let storage: NSMutableAttributedString
     private var changesItself = false
     private var spelling = TextEditorMarks<LoomTextCheckingSession.Mark>()
@@ -36,6 +37,14 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         set {
             guard newValue != settings.padding else { return }
             settings.padding = newValue
+            invalidate()
+        }
+    }
+
+    var attachmentBounds: ((_ attachment: Any, _ attributes: [NSAttributedString.Key: Any]) -> CGRect?)? {
+        get { settings.attachmentBounds }
+        set {
+            settings.attachmentBounds = newValue
             invalidate()
         }
     }
@@ -154,6 +163,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     private func moved(from index: Int) {
         tops.removeSubrange(min(tops.count, index + 1)...)
         knownUsed = nil
+        revision += 1
     }
 
     private func typeset(_ index: Int) -> TextEditorTypesetParagraph {
@@ -208,7 +218,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var lastEmptyLine: CGRect { ending?.rect ?? .zero }
 
-    private var ending: (rect: CGRect, used: CGRect)? {
+    var ending: (rect: CGRect, used: CGRect)? {
         let length = storage.length
         if length > 0 {
             guard let scalar = Unicode.Scalar(characters.character(at: length - 1)), TextEditorTypesetParagraph.lineBreaks.contains(scalar) else { return nil }
@@ -262,6 +272,11 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         guard let (line, window, start, _) = place(at: character), let cell = line.cell(at: character - start) else { return .zero }
         let x = cell.range.location == character - start ? cell.minX : cell.end
         return CGPoint(x: x - line.frame.rect.minX, y: line.frame.baseline + window.drop(at: character - start))
+    }
+
+    func baseline(at character: Int) -> CGFloat {
+        guard let (line, _, _, top) = place(at: character) else { return ending?.used.maxY ?? 0 }
+        return top + line.frame.rect.minY + line.frame.baseline
     }
 
     func trailingX(at character: Int) -> CGFloat {
