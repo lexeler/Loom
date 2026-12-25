@@ -870,7 +870,7 @@ extension Painter {
     private func paintMenuIcon(_ name: String, in rect: CGRect, tint: Ink, on canvas: Canvas) {
         if !name.hasPrefix("lottie:") {
             if art?(name, canvas, rect) == true || hosted(name, canvas, rect, Radii(), mode: "fit", tint: tint) { return }
-            if images.art(name) == nil, !name.hasPrefix("icon.") {
+            if images.art(name) == nil, !images.awaits(name), !name.hasPrefix("icon.") {
                 return draw("lottie:" + name, canvas, rect, Radii(), mode: "fit", current: tint, tint: tint)
             }
         }

@@ -44,6 +44,31 @@ extension LoomCoreTextBackend.Label {
         return paints
     }
 
+    func ink(scale: CGFloat) -> CGRect {
+        let line = line
+        #if canImport(CoreText)
+        return line.imageBounds
+        #else
+        guard let font = line.glyphs.first?.style.font, line.glyphs.allSatisfy({ $0.style.font === font }),
+              let mask = LoomTextShapers.current.mask(of: storage.string, font: font, scale: scale, x: 0) else {
+            return CGRect(x: 0, y: -line.metrics.descent, width: line.metrics.inkWidth, height: line.metrics.ascent + line.metrics.descent)
+        }
+        return CGRect(x: CGFloat(mask.x) / scale, y: -CGFloat(mask.y + mask.height) / scale, width: CGFloat(mask.width) / scale, height: CGFloat(mask.height) / scale)
+        #endif
+    }
+
+    func centeredPicture(size: CGSize, scale: CGFloat) -> LoomPixelImage? {
+        guard length > 0, paints, let layout = layout(width: .greatestFiniteMagnitude), let start = layout.origins.first,
+              let plan = LoomRasterPlan(CGRect(origin: .zero, size: size), scale: scale, flipped: false) else { return nil }
+        let ink = ink(scale: scale)
+        let pen = CGPoint(x: floorToScreenPixels(scale, size.width / 2 - ink.midX), y: floorToScreenPixels(scale, size.height / 2 - ink.midY))
+        let origin = CGPoint(x: pen.x - start.x, y: CGFloat(plan.height) / scale - pen.y - start.y)
+        if let backend = LoomPictureBackends.current as? LoomContextPictureBackend {
+            return backend.image(of: layout, in: CGRect(x: -origin.x, y: -origin.y, width: CGFloat(plan.width) / scale, height: CGFloat(plan.height) / scale), scale: scale)
+        }
+        return (LoomPictureBackends.current as? LoomTextPictureBackend)?.image(of: [LoomPlacedText(layout: layout, origin: origin)], width: plan.width, height: plan.height, scale: scale)
+    }
+
     public func draw(at point: CGPoint) {
         guard length > 0, let canvas = LoomTextCanvas.current else { return }
         canvas.add(paints ? layout(width: .greatestFiniteMagnitude) : nil, size: size, at: point)

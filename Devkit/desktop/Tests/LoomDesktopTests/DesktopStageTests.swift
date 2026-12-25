@@ -5,7 +5,8 @@ import LoomAudio
 import LoomCompiler
 import LoomCore
 import LoomNavigation
-@_spi(LoomTools) import LoomUI
+@testable import LoomTools
+@_spi(LoomTools) @testable import LoomUI
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
@@ -391,6 +392,69 @@ final class DesktopStageTests: XCTestCase {
         }
         XCTAssertEqual(tapped, ["tapped"])
         XCTAssertNil(Desktop.stage)
+    }
+
+    func testAFixtureOfAViewUsesTheMenuTheFocusTheKeysAndTheRowsOfItsScreen() throws {
+        let drew = Desktop.drawsFrames, reduced = LoomStandardLibrary.reduceMotionOverride
+        defer { (Desktop.drawsFrames, LoomStandardLibrary.reduceMotionOverride) = (drew, reduced) }
+        (Desktop.drawsFrames, LoomStandardLibrary.reduceMotionOverride) = (true, true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("steps.test.loom"), registry = LoomLibraries.standard
+        let document = try LoomCompiler.compile(#"""
+        state picked = 0
+        state opened = false
+        state rows = [1, 2, 3]
+        state code = ""
+        state typed = 0
+        VStack(spacing: 4) {
+            Segments(titles: ["One", "Two"], binding: $picked).id("tabs")
+            Segments(titles: ["One", "Two"], binding: $picked).disabled().id("off")
+            Text(env.reduceMotion ? "still" : "moving").id("motion")
+            Text("menu").frame(width: 80, height: 20).onMenu { opened = true }.id("other")
+            Button("Send") { emit("send") }.id("send")
+            TextField("Code", text: $code).id("code")
+            TextField("Password").secretField("password").onChange { typed = newValue.length }.id("password")
+            List { for r in rows key r { Text("Row").frame(height: 30).fillWidth().id("row-\(r)") }.onMove { emit("moved", from, to) } }
+            ScrollView {
+                List(spacing: 0) { for i in range(60) key i { if i % 10 == 0 { Text("Header").frame(height: 30).fillWidth().sticky().id("header-\(i)") } else { Text("Row").frame(height: 30).fillWidth() } } }
+            }.id("list").grow()
+        }
+        """#, libraries: registry)
+        try """
+        test "steps" {
+            select("tabs", 1); expect(picked == 1)
+            menu("other", x: 2, y: 4); expect(opened)
+            focus("send"); key("return"); expectEvent("send", count: 1)
+            type("code", "12"); expect(code == "12")
+            type("password", "abc"); expect(typed == 3)
+            move("row-3", to: 0); expectEvent("moved", args: [2, 0])
+            expect(element("row-3").frame.y < element("row-1").frame.y)
+        }
+        test "pinned" { scroll(700, id: "list"); expect(element("header-20").visible && element("header-20").frame.y == element("list").frame.y) }
+        test "motion" { expect(element("motion").text == "moving") }
+        test "segments off" { select("off", 0) }
+        test "no menu" { menu("send") }
+        test "no key" { key("wobble") }
+        test "no row" { move("send", to: 0) }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let report = try LoomDeveloperTools().test(fixture: file, document: document, registry: registry)
+        let errors = Dictionary(uniqueKeysWithValues: report.tests.map { ($0.name, $0.error ?? "") })
+        XCTAssertEqual([errors["steps"], errors["pinned"], errors["motion"]], ["", "", ""])
+        XCTAssertEqual(LoomStandardLibrary.reduceMotionOverride, true)
+        XCTAssertEqual(errors["segments off"], "cannot select in #off: it is disabled or busy")
+        XCTAssertEqual(errors["no menu"], "cannot open the menu of #send: neither it nor a view around it has .onMenu { … }")
+        XCTAssertEqual(errors["no key"], "unsupported key wobble")
+        XCTAssertEqual(errors["no row"], "cannot move #send: neither it nor a row around it is in a loop with .onMove { … }")
+
+        let view = LoomView(document: document, context: context(.standard), frame: CGRect(x: 0, y: 0, width: 400, height: 600), trust: .app)
+        view.updateNow()
+        let first = try XCTUnwrap(view.element(id: "row-1")), last = try XCTUnwrap(view.element(id: "row-3")), top = first.frame.minY
+        var placeInTheEvent: CGFloat?
+        view.onEmit = { name, _ in if name == "moved" { placeInTheEvent = last.frame.minY } }
+        XCTAssertNil(try XCTUnwrap(view.surface.controls).move(last, to: 0))
+        XCTAssertEqual(placeInTheEvent, top)
     }
 
     private final class Sheet: LoomHostView, PaintedPane {
@@ -1408,6 +1472,44 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(changed[0], 128, accuracy: 40)
     }
 
+    func testATurnedViewInAMirroredContainerIsItsMirrorImage() throws {
+        let grid = stride(from: 1, to: 100, by: 2).flatMap { y in stride(from: 1, to: 100, by: 2).map { x in (x, y) } }
+        for degrees in [CGFloat(30), -30, 90, 120] {
+            func shown(_ side: CGPoint, _ points: [(Int, Int)]) throws -> [[Int]] {
+                try colors(points, [{
+                    let container = LoomNativeContainerView(frame: $0.bounds), turned = LoomHostView(frame: CGRect(x: 8, y: 10, width: 36, height: 18)), half = LoomHostView(frame: CGRect(x: 0, y: 0, width: 18, height: 18))
+                    (turned.backgroundColor, half.backgroundColor) = (LoomColor(red: 0, green: 1, blue: 0, alpha: 1), LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+                    turned.addSubview(half)
+                    turned.frameCenterRotation = degrees
+                    container.addSubview(turned)
+                    container.mirror = side
+                    $0.addSubview(container)
+                }])
+            }
+            for side in [CGPoint(x: -1, y: 1), CGPoint(x: 1, y: -1), CGPoint(x: -1, y: -1)] {
+                let plain = try shown(CGPoint(x: 1, y: 1), grid.map { (side.x < 0 ? 99 - $0 : $0, side.y < 0 ? 99 - $1 : $1) }), mirrored = try shown(side, grid)
+                XCTAssertGreaterThan(plain.filter { $0 != [255, 255, 255] }.count, 100)
+                let wrong = zip(plain, mirrored).filter { zip($0, $1).contains { abs($0 - $1) > 128 } }.count
+                XCTAssertLessThanOrEqual(wrong, 4, "turned by \(degrees), mirrored by \(side)")
+            }
+        }
+    }
+
+    func testATurnedMirroredContainerUndoesTheSameTurnOfItsView() throws {
+        for degrees in [CGFloat(0), 30, -50, 90] {
+            let shown = try colors([(40, 50), (60, 50), (50, 35), (50, 65), (40, 44), (60, 56)], [{
+                let container = LoomNativeContainerView(frame: $0.bounds), turned = LoomHostView(frame: CGRect(x: 15, y: 12, width: 30, height: 16)), half = LoomHostView(frame: CGRect(x: 0, y: 0, width: 15, height: 16))
+                (turned.backgroundColor, half.backgroundColor) = (LoomColor(red: 0, green: 1, blue: 0, alpha: 1), LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+                turned.addSubview(half)
+                container.addSubview(turned)
+                (turned.frameCenterRotation, container.frameCenterRotation) = (degrees, degrees)
+                container.mirror = CGPoint(x: -1, y: 1)
+                $0.addSubview(container)
+            }])
+            XCTAssertEqual(shown, [[0, 255, 0], [255, 0, 0], [255, 255, 255], [255, 255, 255], [0, 255, 0], [255, 0, 0]], "\(degrees)")
+        }
+    }
+
     func testANamedCornerTurnsWithItsView() throws {
         let corners = [(31, 21), (68, 21), (68, 78), (31, 78)], names: [CACornerMask] = [.layerMinXMaxYCorner, .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         for (index, name) in names.enumerated() {
@@ -1535,7 +1637,7 @@ final class DesktopStageTests: XCTestCase {
                             media: { _, _ in LoomNativeContainer.wrapping(LoomViewSlot(slot)) }, trust: .app)
         try show(view)
         let mirrored = try XCTUnwrap(shown("fill").first { $0["width"] == .double(20) })
-        XCTAssertEqual([mirrored["turn"], mirrored["mirrorX"], mirrored["x"]], [.double(-30), .double(-1), .double(60)])
+        XCTAssertEqual([mirrored["turn"], mirrored["mirrorX"], mirrored["x"]], [.double(30), .double(-1), .double(60)])
     }
 
     func testAProtectedVideoOfADocumentIsNotInItsSnapshot() throws {

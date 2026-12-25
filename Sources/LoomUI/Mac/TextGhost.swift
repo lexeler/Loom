@@ -80,3 +80,13 @@ public extension LoomRaster {
         }
     }
 }
+
+extension LoomCoreTextBackend.Label {
+    func centeredPicture(size: CGSize, scale: CGFloat) -> LoomPixelImage? {
+        let line = line, ink = line.inkBounds
+        return LoomRaster.image(in: CGRect(origin: .zero, size: size), scale: scale, flipped: false, space: deviceColorSpace) { context in
+            context.textPosition = CGPoint(x: floorToScreenPixels(scale, size.width / 2 - ink.midX), y: floorToScreenPixels(scale, size.height / 2 - ink.midY))
+            line.draw(in: context)
+        }
+    }
+}

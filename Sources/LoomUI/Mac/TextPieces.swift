@@ -4,6 +4,17 @@ import LoomCore
 extension TextBox {
     var supportsPieces: Bool { key.host == nil && spoilers.isEmpty && emojis.isEmpty && images.isEmpty && backgrounds.isEmpty && quotes.isEmpty }
 
+    func snapshot() -> TextBox {
+        let copy = piece(TextPieceRange(from: 0, to: 0))
+        copy.piece = piece
+        copy.pieceSource = pieceSource
+        copy.backgrounds = backgrounds
+        copy.quotes = quotes
+        copy.inkRanges = inkRanges
+        copy.legacyStrikes = legacyStrikes
+        return copy
+    }
+
     func pieceDevice(_ position: CGFloat, x: CGFloat, in ctx: CGContext) -> CGFloat {
         guard abs(x) < TextPieceSlab.edge else { return position }
         let d = ctx.convertToDeviceSpace(CGPoint(x: position, y: 0))

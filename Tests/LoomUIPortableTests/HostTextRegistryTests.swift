@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE && !canImport(CoreText)
 import Foundation
+import LoomCompiler
 import LoomCore
 @testable import LoomUI
 import XCTest
@@ -54,6 +55,15 @@ final class HostTextRegistryTests: XCTestCase {
         registry.removeScope("row")
         XCTAssertNil(registry.layout("row/1"))
         XCTAssertNotNil(registry.layout("rows/1"))
+    }
+
+    func testALayerHostKeepsItsOwnRegistry() throws {
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: false), document = try LoomCompiler.compile("Rect()")
+        for host in [LoomLayerHost(document: document, trust: .app, hostTextRegistry: registry),
+                     LoomLayerHost(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, hostTextRegistry: registry)] {
+            XCTAssertTrue(host.view.hostTextRegistry === registry)
+        }
+        XCTAssertNil(LoomLayerHost(document: document, trust: .app).view.hostTextRegistry)
     }
 
     func testPiecesFollowStylesLinesAndCuts() throws {

@@ -3,14 +3,15 @@ import LoomCore
 @_spi(LoomDesktop) import LoomUI
 
 final class DesktopSecretInput: LoomSecretHolder {
-    let field = LoomSecretField()
+    let field: LoomSecretField
     private weak var screen: Screen?
     private weak var element: Element?
     private let name: String
     private var codeLimit: Int?
 
-    init(screen: Screen, name: String) {
+    init(screen: Screen, name: String, field: LoomSecretField) {
         self.screen = screen
+        self.field = field
         self.name = name
     }
 

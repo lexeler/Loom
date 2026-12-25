@@ -36,6 +36,6 @@ extension LoomView {
 
     func drawnFrameInRoot(_ e: Element) -> CGRect { LoomViewInspection(self).drawnFrameInRoot(e) }
 
-    func automationTypeSecret(_ input: String, into element: Element) -> Bool { false }
+    func automationTypeSecret(_ input: String, into element: Element) -> Bool { surface.controls?.type(input, intoSecretField: element) ?? false }
 }
 #endif
