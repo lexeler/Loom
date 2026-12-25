@@ -94,8 +94,6 @@ public final class LoomHostProgram {
     }
 }
 
-/// The window that `LoomHostPictures` stands in: it asks the host for nothing. Cursors, links, the clipboard, drags and the field of an input
-/// method go nowhere, and the session of the field that has the keyboard is kept, so that typed text can find it.
 private final class PicturesWindow: LoomRenderWindow {
     let id: UInt32 = 0
     private(set) var session: UInt32 = 0
@@ -124,13 +122,6 @@ private final class PicturesWindow: LoomRenderWindow {
     func dragFiles(_ paths: [String], from screen: Screen) -> Bool { false }
 }
 
-/// Pictures of a LoomView drawn by the software painter, for a program that has no window: no display, no file and no GPU is touched.
-/// The program makes one of these, adds its LoomViews to `window.root`, asks for `picture(scale:)` whenever it wants to show a frame, and
-/// passes the input it received to `pointer`, `wheel`, `key` and `type`. Only the first LoomView of the window is drawn.
-///
-/// A process has one at a time: a second `init` throws while the first lives. It belongs to the thread that made it (the text system of the
-/// fonts is that thread's), and every call from another thread stops the program. Make it before the program gives up its files, because
-/// the fonts are read then. Anything that opens a link, changes the cursor, reaches the clipboard or starts a drag is dropped.
 public final class LoomHostPictures {
     public enum Pointer: UInt32 {
         case move = 0, down, up, leave = 3
@@ -156,8 +147,6 @@ public final class LoomHostPictures {
     private let before: Before
     private let thread = Thread.current
 
-    /// Installs the software surface for every LoomView made after this, so make the views after it. Throws when another one is alive,
-    /// and leaves nothing behind when it throws.
     public init(size: CGSize, title: String) throws {
         guard Self.live == nil else { throw Failure("a LoomHostPictures is alive already: a process has one at a time") }
         let before = Before(drawsFrames: Desktop.drawsFrames, renderWindow: RenderWindows.current, borrowsFonts: loom_ink_begin())
@@ -191,27 +180,21 @@ public final class LoomHostPictures {
         if before.borrowsFonts { loom_ink_end() }
     }
 
-    /// The screen of a LoomView of the window whose field has the keyboard.
     private var typing: Screen? {
         window.root.subviews.lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.painter.field != nil }
     }
 
-    /// The field that has the keyboard, as the host would be told; 0 when none has it.
     var keyboardSession: UInt32 { typing?.painter.field?.session ?? host.session }
 
     private func onItsThread() {
         precondition(Thread.current === thread, "LoomHostPictures is used on the thread that made it")
     }
 
-    /// The window's content changes size here; the next picture has this size.
     public func resize(to size: CGSize) {
         onItsThread()
         window.root.frame.size = size
     }
 
-    /// Runs the document one frame and returns the picture of the first LoomView in the window, `size * scale` pixels, premultiplied BGRA;
-    /// nil when the window has no LoomView or the picture cannot be made. `time` is the clock of the frame in seconds: animations and
-    /// timers advance with it, so a program passes real time and a test passes the time it wants.
     public func picture(scale: CGFloat, at time: Double = LoomHostClock.now) -> LoomPixelImage? {
         onItsThread()
         let size = window.root.frame.size
@@ -229,7 +212,6 @@ public final class LoomHostPictures {
         scroll(Float(point.x), Float(point.y), Float(dx), Float(dy), precise)
     }
 
-    /// A key by its name ("enter", "escape", "left", "a", ...); false for a name the host does not know.
     @discardableResult
     public func key(_ name: String, modifiers: Modifiers = []) -> Bool {
         onItsThread()
@@ -243,8 +225,6 @@ public final class LoomHostPictures {
         LoomDesktop.keyUp(name)
     }
 
-    /// Text as the keyboard types it, character by character, into the field that has the keyboard: the way of the characters of a window,
-    /// not of a paste (the document's paste hook is not asked).
     public func type(_ text: String) {
         onItsThread()
         for character in text {

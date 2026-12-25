@@ -132,7 +132,6 @@ final class HostPicturesTests: XCTestCase {
         let (drew, window) = (Desktop.drawsFrames, RenderWindows.current)
         pictures = try LoomHostPictures(size: CGSize(width: 40, height: 20), title: "First")
         XCTAssertThrowsError(try LoomHostPictures(size: CGSize(width: 40, height: 20), title: "Second"))
-        // the refused one has not taken down what the first one installed
         XCTAssertNotNil(LoomView.makeSurface)
         XCTAssertTrue(Desktop.drawsFrames)
         XCTAssertFalse(RenderWindows.current === window)
